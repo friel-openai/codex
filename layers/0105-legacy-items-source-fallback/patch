@@ -1,0 +1,78 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index d01f5dbfad45f1b13068bbea988f2e4517b8de3c..2d1f284f84bec912f89d1bba8a2865f3c30febaf 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -5254,24 +5254,31 @@ impl ThreadRequestProcessor {
+             .await
+             .contains(&thread_id);
+         let fast_page = if !has_anchor {
+-            match self
++            let result = match self
+                 .thread_store
+                 .as_any()
+                 .downcast_ref::<codex_thread_store::LocalThreadStore>()
+             {
+-                Some(store) if unprojected => store
+-                    .try_list_projected_source_items(&store_params)
+-                    .await
+-                    .map_err(|err| {
+-                        internal_error(format!("failed to check thread item sources: {err}"))
+-                    })?,
+-                Some(store) if !self.has_current_history_certificate(thread_id).await? => store
+-                    .try_list_uncertified_turn_items(&store_params)
+-                    .await
+-                    .map_err(|err| {
+-                        internal_error(format!("failed to check thread item sources: {err}"))
+-                    })?,
+-                Some(_) => None,
++                Some(store) if unprojected => {
++                    Some(store.try_list_projected_source_items(&store_params).await)
++                }
++                Some(store) if !self.has_current_history_certificate(thread_id).await? => {
++                    Some(store.try_list_uncertified_turn_items(&store_params).await)
++                }
++                Some(_) | None => None,
++            };
++            match result {
++                Some(Ok(page)) => page,
++                // A Legacy thread can use the unprojected reader below even though the optional
++                // Paginated source reader does not support it.
++                Some(Err(ThreadStoreError::Unsupported {
++                    operation: "list_items",
++                })) => None,
++                Some(Err(err)) => {
++                    return Err(internal_error(format!(
++                        "failed to check thread item sources: {err}"
++                    )));
++                }
+                 None => None,
+             }
+         } else {
+diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
+index f8bcd24732fdbe2427c547c7c72991cd3644243e..adfa04a8883393e0a34e2c2a546062eb53d0f16e 100644
+--- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
++++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
+@@ -2408,6 +2408,23 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
+     let _: ThreadResumeResponse =
+         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(initial_resume)).await??;
+
++    let direct_items = read_items_page(
++        &mut mcp,
++        thread_id,
++        Some("turn-7"),
++        /*cursor*/ None,
++        Some(20),
++        SortDirection::Asc,
++    )
++    .await?;
++    assert_eq!(direct_items.data.len(), 2);
++    assert!(
++        direct_items
++            .data
++            .iter()
++            .all(|item| item.turn_id == "turn-7")
++    );
++
+     let expected_page = read_turns_page(
+         &mut mcp,
+         thread_id,
