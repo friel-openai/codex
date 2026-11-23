@@ -1,0 +1,1873 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index 9e37fba0481505eecd905b3b986d2c0f885b3d4e..9593936f1eafe5798b14ecc5a49e73f990e1fd6e 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -4618,6 +4618,18 @@ impl ThreadRequestProcessor {
+             .await
+             .map_err(thread_read_view_error)?
+         };
++        if physical_history_mode == ThreadHistoryMode::Paginated
++            && parsed_cursor.is_none()
++            && physical_session_meta.forked_from_id.is_some()
++            && physical_session_meta
++                .history_base
++                .is_some_and(|base| base.thread_id != physical_session_meta.id)
++            && history_window.has_older_reference
++        {
++            // A bounded fork prefix cannot establish ownership or all updates to a split turn.
++            // The store resolves the source lineage and its cutoff before returning the page.
++            return Ok(None);
++        }
+         let has_live_running_thread = match loaded_thread.as_ref() {
+             Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
+             None => false,
+@@ -5586,6 +5598,11 @@ impl ThreadRequestProcessor {
+         // Reference expansion still validates ancestors; publication readers remain strict.
+         let (active_lines, _, _) =
+             codex_rollout::RolloutRecorder::load_rollout_lines(rollout_path).await?;
++        let cross_thread_history_base = active_lines.first().is_some_and(|line| {
++            matches!(&line.item, RolloutItem::SessionMeta(meta)
++                if meta.meta.forked_from_id.is_some()
++                    && meta.meta.history_base.is_some_and(|base| base.thread_id != meta.meta.id))
++        });
+         if matches!(sort_direction, SortDirection::Asc) && cursor.is_none() {
+             return Ok(LegacyHistoryWindow {
+                 items: codex_rollout::materialize_recent_rollout_lines_from(
+@@ -5761,7 +5778,7 @@ impl ThreadRequestProcessor {
+             {
+                 return Ok(LegacyHistoryWindow {
+                     items,
+-                    has_older_reference: cursor.is_some()
++                    has_older_reference: (cursor.is_some() || cross_thread_history_base)
+                         && materialized.has_older_reference
+                         && matches!(sort_direction, SortDirection::Desc),
+                 });
+diff --git a/codex-rs/app-server/tests/common/test_app_server.rs b/codex-rs/app-server/tests/common/test_app_server.rs
+index 33692f5d15e554522c7f603d345cadbabe67133b..66d012d2dbf5caec04e9548956433bc048859036 100644
+--- a/codex-rs/app-server/tests/common/test_app_server.rs
++++ b/codex-rs/app-server/tests/common/test_app_server.rs
+@@ -182,6 +182,11 @@ const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
+ const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+ impl TestAppServer {
++    /// Returns the process ID while the app-server child is running.
++    pub fn process_id(&self) -> Option<u32> {
++        self.process.id()
++    }
++
+     /// Starts building a server with a temporary CODEX_HOME and the standard
+     /// automatic test environment.
+     pub fn builder() -> TestAppServerBuilder {
+diff --git a/codex-rs/app-server/tests/suite/v2/thread_subagent_history_projection.rs b/codex-rs/app-server/tests/suite/v2/thread_subagent_history_projection.rs
+index 3c444ba5863a36302fe06bab5a2247df6313ff98..7cb32695b72ccdad321e51270484d3a8ee9f71dc 100644
+--- a/codex-rs/app-server/tests/suite/v2/thread_subagent_history_projection.rs
++++ b/codex-rs/app-server/tests/suite/v2/thread_subagent_history_projection.rs
+@@ -228,6 +228,644 @@ async fn long_paginated_history_pages_match_cold_resume() -> Result<()> {
+     Ok(())
+ }
+
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn compressed_348_source_full_replay_across_app_server_restart() -> Result<()> {
++    let fixture = build_compressed_348_source_fixture(false, false).await?;
++    let errors = measure_compressed_348_sources(&fixture, "disabled", "fork", None).await?;
++    assert!(errors.is_empty(), "{}", errors.join("\n"));
++    Ok(())
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn default_migration_compressed_348_source_rotation_and_fork() -> Result<()> {
++    measure_default_migration_compressed_348_sources(false).await
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn default_migration_contiguous_348_source_rotation_and_fork() -> Result<()> {
++    measure_default_migration_compressed_348_sources(true).await
++}
++
++#[cfg(target_os = "linux")]
++async fn measure_default_migration_compressed_348_sources(contiguous: bool) -> Result<()> {
++    let baseline = std::env::var_os("FRODEX_BASELINE_APP_SERVER").map(PathBuf::from);
++    let mut errors = Vec::new();
++    let cases = if baseline.is_some() {
++        vec![
++            ("rotation", "baseline"),
++            ("rotation", "treatment"),
++            ("fork", "treatment"),
++            ("fork", "baseline"),
++        ]
++    } else {
++        vec![("rotation", "treatment"), ("fork", "treatment")]
++    };
++    for (topology, program) in cases {
++        let fixture = build_compressed_348_source_fixture(true, contiguous).await?;
++        let server = if program == "baseline" {
++            baseline.as_deref()
++        } else {
++            None
++        };
++        errors.extend(measure_compressed_348_sources(&fixture, program, topology, server).await?);
++    }
++    assert!(errors.is_empty(), "{}", errors.join("\n"));
++    Ok(())
++}
++
++#[cfg(target_os = "linux")]
++struct Compressed348Fixture {
++    home: TempDir,
++    parent_id: ThreadId,
++    child_id: ThreadId,
++    default_migration: bool,
++    contiguous: bool,
++    compressed_bytes: u64,
++    decoded_bytes: u64,
++    paths: Vec<PathBuf>,
++}
++
++#[cfg(target_os = "linux")]
++async fn build_compressed_348_source_fixture(
++    default_migration: bool,
++    contiguous: bool,
++) -> Result<Compressed348Fixture> {
++    use codex_protocol::SegmentId;
++    use codex_protocol::protocol::HistoryPosition;
++    use codex_protocol::protocol::RolloutReferenceItem;
++    use codex_rollout::RolloutLine;
++    use std::io::Write as _;
++
++    const COUNT: usize = 348;
++    let home = TempDir::new()?;
++    if default_migration {
++        assert!(codex_features::Feature::BackgroundPaginatedRolloutMigration.default_enabled());
++    }
++    let config = MockResponsesConfig::new("http://127.0.0.1:1");
++    let config = if default_migration {
++        config
++    } else {
++        config.disable_feature(codex_features::Feature::BackgroundPaginatedRolloutMigration)
++    };
++    config.write(home.path())?;
++    let parent = app_test_support::create_fake_paginated_rollout(
++        home.path(),
++        "2025-01-03T14-00-00",
++        "2025-01-03T14:00:00Z",
++        "synthetic parent",
++        Some("mock_provider"),
++        None,
++    )?;
++    let child = app_test_support::create_fake_paginated_rollout(
++        home.path(),
++        "2025-01-03T14-00-01",
++        "2025-01-03T14:00:01Z",
++        "synthetic child",
++        Some("mock_provider"),
++        None,
++    )?;
++    let parent_id = ThreadId::from_string(&parent)?;
++    let child_id = ThreadId::from_string(&child)?;
++    let parent_path = app_test_support::rollout_path(home.path(), "2025-01-03T14-00-00", &parent);
++    let child_path = app_test_support::rollout_path(home.path(), "2025-01-03T14-00-01", &child);
++    let parent_meta = codex_rollout::read_session_meta_line(&parent_path).await?;
++    let model_item = std::fs::read_to_string(&parent_path)?
++        .lines()
++        .filter_map(|line| codex_rollout::parse_rollout_line(line).ok())
++        .find_map(|line| matches!(&line.item, RolloutItem::ResponseItem(_)).then_some(line.item))
++        .expect("fixture model input");
++    let segment_ids = (0..COUNT).map(|_| SegmentId::new()).collect::<Vec<_>>();
++    let paths = segment_ids
++        .iter()
++        .enumerate()
++        .map(|(index, id)| {
++            if index + 1 == COUNT {
++                parent_path.clone()
++            } else {
++                home.path()
++                    .join(codex_rollout::ROTATED_ROLLOUT_SEGMENTS_SUBDIR)
++                    .join(parent_id.to_string())
++                    .join(id.to_string())
++                    .join(parent_path.file_name().unwrap())
++            }
++        })
++        .collect::<Vec<_>>();
++    for (index, path) in paths.iter().enumerate() {
++        let mut meta = parent_meta.clone();
++        meta.meta.segment_id = Some(segment_ids[index]);
++        let mut items = vec![RolloutItem::SessionMeta(Box::new(meta))];
++        if let Some(previous) = index.checked_sub(1) {
++            items.push(RolloutItem::RolloutReference(RolloutReferenceItem {
++                rollout_id: Some(parent_id),
++                rollout_path: paths[previous].clone(),
++                thread_id: Some(parent_id),
++                rollout_timestamp: None,
++                segment_id: Some(segment_ids[previous]),
++                max_depth: codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH,
++                nth_user_message: None,
++                compacted_replacement_history_filter_texts: None,
++            }));
++        }
++        items.push(model_item.clone());
++        let turn_id = format!("turn-{index}");
++        items.push(turn_started(&turn_id));
++        items.push(RolloutItem::EventMsg(EventMsg::ItemCompleted(
++            ItemCompletedEvent {
++                content_token_count: None,
++                thread_id: parent_id,
++                turn_id: turn_id.clone(),
++                item: CoreTurnItem::UserMessage(UserMessageItem {
++                    id: format!("user-{index}"),
++                    client_id: None,
++                    content: vec![codex_protocol::user_input::UserInput::Text {
++                        text: format!("segment {index}"),
++                        text_elements: Vec::new(),
++                    }],
++                }),
++                started_at_ms: Some(0),
++                completed_at_ms: 1,
++            },
++        )));
++        items.push(turn_completed(&turn_id));
++        if default_migration && index + 1 == COUNT {
++            items.push(RolloutItem::EventMsg(EventMsg::ItemCompleted(
++                ItemCompletedEvent {
++                    content_token_count: None,
++                    thread_id: parent_id,
++                    turn_id: "turn-343".to_string(),
++                    item: CoreTurnItem::UserMessage(UserMessageItem {
++                        id: "late-343".to_string(),
++                        client_id: None,
++                        content: vec![codex_protocol::user_input::UserInput::Text {
++                            text: "late inherited item".to_string(),
++                            text_elements: Vec::new(),
++                        }],
++                    }),
++                    started_at_ms: Some(0),
++                    completed_at_ms: 1,
++                },
++            )));
++        }
++        std::fs::create_dir_all(path.parent().unwrap())?;
++        let mut file = std::fs::File::create(path)?;
++        for (offset, item) in items.into_iter().enumerate() {
++            writeln!(
++                file,
++                "{}",
++                serde_json::to_string(&RolloutLine {
++                    timestamp: "2025-01-03T14:00:00Z".to_string(),
++                    ordinal: Some(
++                        (if contiguous && index > 0 {
++                            index * 6 - 1 + offset
++                        } else {
++                            index * 16 + offset
++                        }) as u64
++                    ),
++                    item,
++                })?
++            )?;
++        }
++    }
++    let cutoff = HistoryPosition {
++        thread_id: parent_id,
++        end_ordinal_exclusive: (if contiguous {
++            (COUNT - 1) * 6 - 1 + 7
++        } else {
++            (COUNT - 1) * 16 + if default_migration { 7 } else { 6 }
++        }) as u64,
++        end_byte_offset: std::fs::metadata(&parent_path)?.len(),
++    };
++    for index in 343..348 {
++        let lines = std::fs::read_to_string(&paths[index])?;
++        let start = lines.lines().filter_map(|line| codex_rollout::parse_rollout_line(line).ok())
++            .find(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::TurnStarted(event)) if event.turn_id == format!("turn-{index}")))
++            .expect("fixture contains turn start");
++        let ordinal = (if contiguous {
++            index * 6 + 2
++        } else {
++            index * 16 + 3
++        }) as u64;
++        assert_eq!(start.ordinal, Some(ordinal));
++        assert!(ordinal < cutoff.end_ordinal_exclusive);
++    }
++    if default_migration {
++        let private = RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
++            content_token_count: None,
++            thread_id: parent_id,
++            turn_id: "turn-347".to_string(),
++            item: CoreTurnItem::UserMessage(UserMessageItem {
++                id: "after-cutoff-private".to_string(),
++                client_id: None,
++                content: vec![codex_protocol::user_input::UserInput::Text {
++                    text: "after cutoff".to_string(),
++                    text_elements: Vec::new(),
++                }],
++            }),
++            started_at_ms: Some(0),
++            completed_at_ms: 1,
++        }));
++        writeln!(
++            std::fs::OpenOptions::new()
++                .append(true)
++                .open(&parent_path)?,
++            "{}",
++            serde_json::to_string(&RolloutLine {
++                timestamp: "2025-01-03T14:00:00Z".to_string(),
++                ordinal: Some(cutoff.end_ordinal_exclusive),
++                item: private,
++            })?
++        )?;
++    }
++    let mut decoded_bytes = 0_u64;
++    let mut compressed_bytes = 0_u64;
++    for path in &paths {
++        let bytes = std::fs::read(path)?;
++        decoded_bytes += bytes.len() as u64;
++        if default_migration && path == &parent_path {
++            continue;
++        }
++        let compressed = zstd::stream::encode_all(bytes.as_slice(), 1)?;
++        compressed_bytes += compressed.len() as u64;
++        std::fs::write(path.with_extension("jsonl.zst"), compressed)?;
++        std::fs::remove_file(path)?;
++    }
++    let mut child_meta = codex_rollout::read_session_meta_line(&child_path).await?;
++    child_meta.meta.forked_from_id = Some(parent_id);
++    child_meta.meta.history_base = Some(cutoff);
++    std::fs::write(
++        &child_path,
++        format!(
++            "{}\n",
++            serde_json::to_string(&RolloutLine {
++                timestamp: "2025-01-03T14:00:01Z".to_string(),
++                ordinal: Some(cutoff.end_ordinal_exclusive),
++                item: RolloutItem::SessionMeta(Box::new(child_meta)),
++            })?
++        ),
++    )?;
++    Ok(Compressed348Fixture {
++        home,
++        parent_id,
++        child_id,
++        default_migration,
++        contiguous,
++        compressed_bytes,
++        decoded_bytes,
++        paths,
++    })
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn compressed_348_fork_cutoff_materializer_and_cursor_diagnostic() -> Result<()> {
++    use codex_protocol::protocol::EventMsg;
++    use codex_rollout::RolloutItem;
++
++    for contiguous in [false, true] {
++        let fixture = build_compressed_348_source_fixture(contiguous, contiguous).await?;
++        let child_path = app_test_support::rollout_path(
++            fixture.home.path(),
++            "2025-01-03T14-00-01",
++            &fixture.child_id.to_string(),
++        );
++        let parent_meta = codex_rollout::read_session_meta_line(&child_path).await?;
++        let cutoff = parent_meta.meta.history_base.expect("fork cutoff");
++        eprintln!(
++            "cutoff contiguous={contiguous} ordinal={} bytes={}",
++            cutoff.end_ordinal_exclusive, cutoff.end_byte_offset
++        );
++        for index in 343..348 {
++            let path = &fixture.paths[index];
++            let bytes = if path.exists() {
++                std::fs::read(path)?
++            } else {
++                zstd::decode_all(std::fs::File::open(path.with_extension("jsonl.zst"))?)?
++            };
++            let lines = std::str::from_utf8(&bytes)?
++                .lines()
++                .map(codex_rollout::parse_rollout_line)
++                .collect::<std::result::Result<Vec<_>, _>>()?;
++            let ordinals = lines.iter().map(|line| line.ordinal).collect::<Vec<_>>();
++            let refs = lines
++                .iter()
++                .filter_map(|line| match &line.item {
++                    RolloutItem::RolloutReference(reference) => Some((
++                        line.ordinal,
++                        reference.rollout_path.clone(),
++                        reference.segment_id,
++                    )),
++                    _ => None,
++                })
++                .collect::<Vec<_>>();
++            eprintln!(
++                "physical contiguous={contiguous} segment={index} path={} bytes={} ordinals={ordinals:?} refs={refs:?}",
++                path.display(),
++                bytes.len()
++            );
++            assert!(lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::TurnStarted(turn)) if turn.turn_id == format!("turn-{index}"))));
++            if index == 347 {
++                assert!(cutoff.end_byte_offset <= bytes.len() as u64);
++                assert_eq!(bytes[cutoff.end_byte_offset as usize - 1], b'\n');
++                let prefix = std::str::from_utf8(&bytes[..cutoff.end_byte_offset as usize])?;
++                assert!(prefix.lines().all(|line| {
++                    codex_rollout::parse_rollout_line(line)
++                        .unwrap()
++                        .ordinal
++                        .unwrap()
++                        < cutoff.end_ordinal_exclusive
++                }));
++                if contiguous {
++                    assert!(
++                        std::str::from_utf8(&bytes[cutoff.end_byte_offset as usize..])?
++                            .contains("after-cutoff-private")
++                    );
++                    assert!(!prefix.contains("after-cutoff-private"));
++                }
++            }
++        }
++        let mut materializer =
++            codex_rollout::BoundedRolloutMaterializer::new(fixture.home.path(), &child_path);
++        for depth in [2, 4, 5, 6] {
++            let result = materializer.materialize(depth).await?;
++            let turns = result
++                .lines
++                .iter()
++                .filter_map(|line| match &line.item {
++                    RolloutItem::EventMsg(EventMsg::TurnStarted(turn)) => {
++                        Some((turn.turn_id.clone(), line.ordinal))
++                    }
++                    _ => None,
++                })
++                .collect::<Vec<_>>();
++            let late = result.lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::ItemCompleted(item)) if item.item.id() == "late-343"));
++            let private = result.lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::ItemCompleted(item)) if item.item.id() == "after-cutoff-private"));
++            eprintln!(
++                "materialized contiguous={contiguous} depth={depth} older={} turns={turns:?} late={late} private={private}",
++                result.has_older_reference
++            );
++            assert!(!private, "fork cutoff must exclude later parent item");
++            assert_eq!(result.has_older_reference, true);
++            if depth == 4 {
++                assert_eq!(
++                    turns.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
++                    ["turn-344", "turn-345", "turn-346", "turn-347"]
++                );
++            }
++            if depth == 5 {
++                assert_eq!(
++                    turns.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
++                    ["turn-343", "turn-344", "turn-345", "turn-346", "turn-347"]
++                );
++                if contiguous {
++                    assert!(late);
++                }
++            }
++        }
++        let mut app_server = TestAppServer::builder()
++            .with_codex_home(fixture.home.path())
++            .without_auto_env()
++            .build_initialized()
++            .await?;
++        let request_id = app_server
++            .send_thread_resume_request(ThreadResumeParams {
++                thread_id: fixture.child_id.to_string(),
++                exclude_turns: true,
++                ..Default::default()
++            })
++            .await?;
++        let _ = timeout(
++            std::time::Duration::from_secs(240),
++            app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
++        )
++        .await??;
++        for cursor in [
++            None,
++            Some(r#"{"turnId":"turn-344","includeAnchor":false}"#.to_string()),
++        ] {
++            let request_id = app_server
++                .send_thread_turns_list_request(ThreadTurnsListParams {
++                    thread_id: fixture.child_id.to_string(),
++                    cursor: cursor.clone(),
++                    limit: Some(5),
++                    sort_direction: Some(SortDirection::Desc),
++                    items_view: Some(TurnItemsView::NotLoaded),
++                })
++                .await?;
++            let response = timeout(
++                std::time::Duration::from_secs(240),
++                app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
++            )
++            .await??;
++            let page = to_response::<ThreadTurnsListResponse>(response)?;
++            let turns = page
++                .data
++                .iter()
++                .map(|turn| turn.id.clone())
++                .collect::<Vec<_>>();
++            eprintln!(
++                "cursor contiguous={contiguous} request={cursor:?} turns={turns:?} next={:?} backwards={:?}",
++                page.next_cursor, page.backwards_cursor
++            );
++            if cursor.is_some() {
++                assert!(
++                    turns.iter().any(|turn| turn == "turn-343"),
++                    "explicit historical cursor must reach turn-343"
++                );
++            }
++        }
++        app_server.send_sigterm()?;
++        app_server.wait_for_exit().await?;
++    }
++    Ok(())
++}
++
++#[cfg(target_os = "linux")]
++async fn measure_compressed_348_sources(
++    fixture: &Compressed348Fixture,
++    program_label: &str,
++    topology: &str,
++    program: Option<&std::path::Path>,
++) -> Result<Vec<String>> {
++    let mut errors = Vec::new();
++    let mut pids = std::collections::HashSet::new();
++    let thread_id = if topology == "rotation" {
++        fixture.parent_id
++    } else {
++        fixture.child_id
++    };
++    for label in ["first", "restart"] {
++        let start = Instant::now();
++        let mut builder = TestAppServer::builder()
++            .with_codex_home(fixture.home.path())
++            .without_auto_env();
++        if let Some(program) = program {
++            builder = builder.with_program(program);
++        }
++        let mut app_server = builder.build_initialized().await?;
++        let pid = app_server.process_id().expect("app-server PID");
++        assert!(pids.insert(pid));
++        let startup = start.elapsed();
++        let request_id = app_server
++            .send_thread_resume_request(ThreadResumeParams {
++                thread_id: thread_id.to_string(),
++                exclude_turns: true,
++                ..Default::default()
++            })
++            .await?;
++        let response: ThreadResumeResponse = timeout(
++            std::time::Duration::from_secs(240),
++            app_server.read_response(request_id),
++        )
++        .await??;
++        let resume = start.elapsed() - startup;
++        assert_eq!(response.thread.id, thread_id.to_string());
++        assert!(response.thread.turns.is_empty());
++        if fixture.default_migration && fixture.contiguous {
++            let original = if topology == "rotation" {
++                fixture.paths[347].clone()
++            } else {
++                app_test_support::rollout_path(
++                    fixture.home.path(),
++                    "2025-01-03T14-00-01",
++                    &fixture.child_id.to_string(),
++                )
++            };
++            let selected = response
++                .thread
++                .path
++                .as_ref()
++                .expect("selected rollout path");
++            eprintln!(
++                "migration program={program_label} topology={topology} run={label} original={} selected={}",
++                original.display(),
++                selected.display()
++            );
++            assert_ne!(
++                selected, &original,
++                "default-on migration must publish a new selected rollout"
++            );
++            let meta = codex_rollout::read_session_meta_line(selected).await?;
++            assert_eq!(meta.meta.id, thread_id);
++            assert!(
++                meta.meta.history_base.is_some(),
++                "migrated selected rollout must name its predecessor"
++            );
++        }
++        let request_id = app_server
++            .send_thread_turns_list_request(ThreadTurnsListParams {
++                thread_id: thread_id.to_string(),
++                cursor: None,
++                limit: Some(5),
++                sort_direction: Some(SortDirection::Desc),
++                items_view: Some(TurnItemsView::NotLoaded),
++            })
++            .await?;
++        let response = timeout(
++            std::time::Duration::from_secs(240),
++            app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
++        )
++        .await??;
++        let page = to_response::<ThreadTurnsListResponse>(response)?;
++        let actual = page
++            .data
++            .iter()
++            .map(|turn| turn.id.clone())
++            .collect::<Vec<_>>();
++        let expected = (343..348)
++            .rev()
++            .map(|index| format!("turn-{index}"))
++            .collect::<Vec<_>>();
++        if actual != expected || page.next_cursor.is_none() {
++            errors.push(format!("program={program_label} topology={topology} run={label}: expected {expected:?} and next cursor, got {actual:?}, next={:?}, backwards={:?}", page.next_cursor, page.backwards_cursor));
++        }
++        if let Some(cursor) = page.next_cursor {
++            let request_id = app_server
++                .send_thread_turns_list_request(ThreadTurnsListParams {
++                    thread_id: thread_id.to_string(),
++                    cursor: Some(cursor),
++                    limit: Some(5),
++                    sort_direction: Some(SortDirection::Desc),
++                    items_view: Some(TurnItemsView::NotLoaded),
++                })
++                .await?;
++            let response = timeout(
++                std::time::Duration::from_secs(240),
++                app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
++            )
++            .await??;
++            let next = to_response::<ThreadTurnsListResponse>(response)?;
++            let actual = next
++                .data
++                .iter()
++                .map(|turn| turn.id.clone())
++                .collect::<Vec<_>>();
++            let expected = (338..343)
++                .rev()
++                .map(|index| format!("turn-{index}"))
++                .collect::<Vec<_>>();
++            if actual != expected || next.next_cursor.is_none() {
++                errors.push(format!("program={program_label} topology={topology} run={label}: continuation expected {expected:?} and next cursor, got {actual:?}, next={:?}", next.next_cursor));
++            }
++        }
++        if fixture.default_migration {
++            for (turn_id, required, forbidden) in [
++                ("turn-343", Some("late-343"), None),
++                (
++                    "turn-347",
++                    Some("user-347"),
++                    (topology == "fork").then_some("after-cutoff-private"),
++                ),
++            ] {
++                let request_id = app_server
++                    .send_thread_items_list_request(ThreadItemsListParams {
++                        thread_id: thread_id.to_string(),
++                        turn_id: Some(turn_id.to_string()),
++                        cursor: None,
++                        limit: Some(100),
++                        sort_direction: Some(SortDirection::Asc),
++                        defer_output: None,
++                    })
++                    .await?;
++                let response = timeout(
++                    std::time::Duration::from_secs(240),
++                    app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
++                )
++                .await??;
++                let items = to_response::<ThreadItemsListResponse>(response)?;
++                let ids = items
++                    .data
++                    .iter()
++                    .map(|item| item.item.id().to_string())
++                    .collect::<Vec<_>>();
++                if required.is_some_and(|id| !ids.iter().any(|actual| actual == id))
++                    || forbidden.is_some_and(|id| ids.iter().any(|actual| actual == id))
++                    || (topology == "rotation"
++                        && turn_id == "turn-347"
++                        && !ids.iter().any(|id| id == "after-cutoff-private"))
++                {
++                    errors.push(format!("program={program_label} topology={topology} run={label} turn={turn_id} item IDs={ids:?}"));
++                }
++            }
++        }
++        let total = start.elapsed();
++        app_server.send_sigterm()?;
++        app_server.wait_for_exit().await?;
++        eprintln!(
++            "app_server program={program_label} topology={topology} run={label} default_migration={} pid={pid} startup_ms={} resume_ms={} total_with_pages_ms={} compressed_bytes={} decoded_bytes={}",
++            fixture.default_migration,
++            startup.as_millis(),
++            resume.as_millis(),
++            total.as_millis(),
++            fixture.compressed_bytes,
++            fixture.decoded_bytes
++        );
++    }
++    Ok(errors)
++}
++
+ #[cfg(target_os = "linux")]
+ #[tokio::test]
+ async fn uncertified_long_history_with_active_checkpoint_cold_resume_and_item_pages() -> Result<()>
+diff --git a/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair.rs b/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair.rs
+index 4f67063e34599388ea54c9cff818b97f0797e72b..9aeb47db64521b20228e82dd324c797f43c0e9ed 100644
+--- a/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair.rs
++++ b/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair.rs
+@@ -54,6 +54,19 @@ use codex_rollout::RolloutLine;
+ use sha2::Digest as _;
+ use sha2::Sha256;
+
++#[cfg(test)]
++tokio::task_local! {
++    pub(super) static TEST_REPAIR_ROOT_SCANS: std::sync::Arc<std::sync::atomic::AtomicUsize>;
++    pub(super) static TEST_REPAIR_PREFLIGHT_PAUSE: std::sync::Arc<TestRepairPreflightPause>;
++}
++
++#[cfg(test)]
++#[derive(Default)]
++pub(super) struct TestRepairPreflightPause {
++    pub(super) paused: tokio::sync::Notify,
++    pub(super) resume: tokio::sync::Notify,
++}
++
+ /// Process-wide restart quarantine keyed by canonical `CODEX_HOME`.
+ ///
+ /// A replacement with unknown directory durability can disappear after a crash. Every store in
+@@ -424,7 +437,12 @@ async fn repair_before_access(
+     } else {
+         ReferencePolicy::Complete
+     };
+-    if !matches!(access, RepairAccess::ActiveOnly) {
++    // A confirmed mutable root is checked again by `discover_scope` after ownership is acquired.
++    // Keep the earlier scan for immutable or unclassifiable roots so their pre-lock rejection and
++    // conservative error handling do not depend on acquiring a writer reservation.
++    if !matches!(access, RepairAccess::ActiveOnly)
++        && !matches!(is_immutable_segment(store, rollout_path).await, Ok(false))
++    {
+         let (preflight, _) = scan_root_for_access(
+             store,
+             thread_id,
+@@ -442,6 +460,11 @@ async fn repair_before_access(
+             });
+         }
+     }
++    #[cfg(test)]
++    if let Ok(pause) = TEST_REPAIR_PREFLIGHT_PAUSE.try_with(std::sync::Arc::clone) {
++        pause.paused.notify_one();
++        pause.resume.notified().await;
++    }
+     let mut lock_ids = vec![thread_id];
+     let mut exclusive = false;
+     let mut scope_changes = 0;
+@@ -750,6 +773,9 @@ async fn scan_root_for_access(
+     access: RepairAccess,
+     reference_policy: ReferencePolicy,
+ ) -> ThreadStoreResult<(RepairRoot, Option<CertifiedActiveHistorySnapshot>)> {
++    #[cfg(test)]
++    let _ = TEST_REPAIR_ROOT_SCANS
++        .try_with(|count| count.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+     if matches!(access, RepairAccess::ActiveOnly)
+         && let Some((root, snapshot)) =
+             scan_clean_certified_active_root(thread_id, rollout_path, reference_policy).await?
+diff --git a/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair_tests.rs b/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair_tests.rs
+index 0984e4a781dd2d1faee377376c4a73658f16473c..aa49b4e9d6d724ffe583f49fd9dad7c479b71b9d 100644
+--- a/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair_tests.rs
++++ b/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair_tests.rs
+@@ -37,12 +37,137 @@ async fn repair_rejects_ambiguous_compressed_source_without_touching_either_copy
+     std::fs::write(&plain, b"different plain bytes").unwrap();
+     let compressed_bytes = zstd::encode_all(b"selected compressed bytes".as_slice(), 0).unwrap();
+     std::fs::write(&compressed, &compressed_bytes).unwrap();
+-    let result = repair_compatibility_history_before_access(&store, ThreadId::new(), &compressed).await;
+-    assert!(matches!(result, Err(crate::ThreadStoreError::Conflict { .. })));
++    let result =
++        repair_compatibility_history_before_access(&store, ThreadId::new(), &compressed).await;
++    assert!(matches!(
++        result,
++        Err(crate::ThreadStoreError::Conflict { .. })
++    ));
+     assert_eq!(std::fs::read(&plain).unwrap(), b"different plain bytes");
+     assert_eq!(std::fs::read(&compressed).unwrap(), compressed_bytes);
+ }
+
++#[tokio::test]
++async fn mutable_compatibility_scan_validates_root_under_ownership_once() {
++    let home = TempDir::new().unwrap();
++    let thread_id = ThreadId::new();
++    let source = supervisor_rollout(
++        thread_id,
++        Some(SegmentId::new()),
++        "gAAAAABqfQkApRY563QcNHss2A4AKN3hJ027UTP8TRjRMwBjGzwdQ1xZ-6mLXPG8wa8TVLFB3ggULSAKlfpl7C4YbWdR4_R28-k0urBPtKk2Amtf8DdoShe_vVF4ffJ0XoIvR1ryVWmP",
++    );
++    let path = write_rollout(home.path(), thread_id, &source);
++    let store = LocalThreadStore::new(test_config(home.path()), None);
++    let scans = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
++    let access = super::goal_supervisor_runtime_repair::TEST_REPAIR_ROOT_SCANS
++        .scope(
++            scans.clone(),
++            repair_compatibility_history_before_access(&store, thread_id, &path),
++        )
++        .await
++        .unwrap();
++    assert_eq!(scans.load(std::sync::atomic::Ordering::SeqCst), 1);
++    drop(access);
++    assert_eq!(std::fs::read(path).unwrap(), source);
++}
++
++#[tokio::test]
++async fn mutable_busy_writer_precedes_malformed_reference_error() {
++    let home = TempDir::new().unwrap();
++    let thread_id = ThreadId::new();
++    let source = active_reference_rollout(
++        thread_id,
++        SegmentId::new(),
++        RolloutReferenceItem {
++            rollout_id: Some(thread_id),
++            rollout_path: home.path().join("missing.jsonl"),
++            thread_id: None,
++            rollout_timestamp: None,
++            segment_id: Some(SegmentId::new()),
++            max_depth: DEFAULT_ROLLOUT_REFERENCE_DEPTH,
++            nth_user_message: None,
++            compacted_replacement_history_filter_texts: None,
++        },
++    );
++    let path = write_rollout(home.path(), thread_id, &source);
++    let store = LocalThreadStore::new(test_config(home.path()), None);
++    let other = LocalThreadStore::new(test_config(home.path()), None);
++    let writer = other.acquire_writer_lock(thread_id).unwrap();
++    let error = repair_compatibility_history_before_access(&store, thread_id, &path)
++        .await
++        .expect_err("busy writer");
++    let expected = format!("thread {thread_id} already has an active writer");
++    assert!(
++        matches!(&error, crate::ThreadStoreError::Conflict { message } if message == &expected),
++        "unexpected error: {error}"
++    );
++    drop(writer);
++    let error = repair_compatibility_history_before_access(&store, thread_id, &path)
++        .await
++        .expect_err("malformed reference");
++    assert!(
++        matches!(&error, crate::ThreadStoreError::InvalidRequest { message } if message.contains("missing thread_id")),
++        "unexpected error: {error}"
++    );
++    assert_eq!(std::fs::read(path).unwrap(), source);
++}
++
++#[cfg(unix)]
++#[tokio::test]
++async fn mutable_root_replaced_by_dirty_immutable_before_ownership_fails_closed() {
++    let home = TempDir::new().unwrap();
++    let thread_id = ThreadId::new();
++    let segment_id = SegmentId::new();
++    let clean = supervisor_rollout(
++        thread_id,
++        Some(segment_id),
++        "gAAAAABqfQkApRY563QcNHss2A4AKN3hJ027UTP8TRjRMwBjGzwdQ1xZ-6mLXPG8wa8TVLFB3ggULSAKlfpl7C4YbWdR4_R28-k0urBPtKk2Amtf8DdoShe_vVF4ffJ0XoIvR1ryVWmP",
++    );
++    let dirty = supervisor_rollout(
++        thread_id,
++        Some(segment_id),
++        "synthetic poisoned supervisor instruction",
++    );
++    let path = write_rollout(home.path(), thread_id, &clean);
++    let immutable = write_immutable_rollout(home.path(), thread_id, segment_id, &dirty);
++    let pause = std::sync::Arc::new(
++        super::goal_supervisor_runtime_repair::TestRepairPreflightPause::default(),
++    );
++    let store = LocalThreadStore::new(test_config(home.path()), None);
++    let child_pause = pause.clone();
++    let child_path = path.clone();
++    let task = tokio::spawn(async move {
++        super::goal_supervisor_runtime_repair::TEST_REPAIR_PREFLIGHT_PAUSE
++            .scope(child_pause, async move {
++                repair_compatibility_history_before_access(&store, thread_id, &child_path)
++                    .await
++                    .map(drop)
++            })
++            .await
++    });
++    tokio::time::timeout(std::time::Duration::from_secs(10), pause.paused.notified())
++        .await
++        .unwrap();
++    let directory = path.parent().unwrap();
++    let moved = directory.with_file_name("13-before-replacement");
++    std::fs::rename(directory, &moved).unwrap();
++    std::os::unix::fs::symlink(immutable.parent().unwrap(), directory).unwrap();
++    pause.resume.notify_one();
++    let error = task
++        .await
++        .unwrap()
++        .expect_err("dirty immutable replacement must fail closed");
++    assert!(
++        error.to_string().contains("immutable"),
++        "unexpected error: {error}"
++    );
++    assert_eq!(std::fs::read(immutable).unwrap(), dirty);
++    assert_eq!(
++        std::fs::read(moved.join(path.file_name().unwrap())).unwrap(),
++        clean
++    );
++}
++
+ fn supervisor_rollout(
+     thread_id: ThreadId,
+     segment_id: Option<SegmentId>,
+@@ -610,6 +735,14 @@ async fn dirty_immutable_root_fails_closed_without_mutation() {
+         "unexpected immutable-root error: {error}"
+     );
+     assert_eq!(std::fs::read(path).expect("reread immutable"), source);
++    assert!(
++        !home
++            .path()
++            .join("thread-writer-locks")
++            .join(format!("{thread_id}.lock"))
++            .exists(),
++        "dirty immutable root must be rejected before writer reservation"
++    );
+ }
+
+ #[tokio::test]
+diff --git a/codex-rs/thread-store/src/local/model_context.rs b/codex-rs/thread-store/src/local/model_context.rs
+index ef6c1b3b541561802328bb21622f3cda00b30c70..efe0715903001f51cfa52094e175b6c9469d8be4 100644
+--- a/codex-rs/thread-store/src/local/model_context.rs
++++ b/codex-rs/thread-store/src/local/model_context.rs
+@@ -184,7 +184,7 @@ pub(super) async fn load_from_rollout_path(
+                 .await?;
+             let mut items = lineage
+                 .read_with_fallback(store, |lineage| {
+-                    scan_model_context_from_lineage(lineage, session_meta.clone())
++                    scan_model_context_with_source_validation(lineage, session_meta.clone())
+                 })
+                 .await?;
+             items.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
+@@ -792,6 +792,48 @@ async fn scan_model_context_from_lineage(
+     }
+ }
+
++async fn scan_model_context_with_source_validation(
++    lineage: RolloutLineage,
++    session_meta: SessionMetaLine,
++) -> ThreadStoreResult<Vec<RolloutItem>> {
++    if session_meta.meta.history_base.is_none() && session_meta.meta.forked_from_id.is_none() {
++        return scan_model_context_from_lineage(lineage, session_meta).await;
++    }
++    let mut revisions = Vec::new();
++    for segment in lineage.segments() {
++        let revision = super::history_revision::read(&segment.rollout_path)
++            .await
++            .ok_or_else(|| ThreadStoreError::Internal {
++                message: format!(
++                    "cannot verify inherited rollout {}",
++                    segment.rollout_path.display()
++                ),
++            })?;
++        revisions.push((segment.rollout_path.clone(), revision));
++    }
++    let reads = lineage.reads.clone();
++    let items = scan_model_context_from_lineage(lineage, session_meta).await?;
++    #[cfg(test)]
++    if let Ok(pause) = TEST_INHERITED_SCAN_PAUSE.try_with(std::sync::Arc::clone) {
++        pause.0.notify_one();
++        pause.1.notified().await;
++    }
++    for (path, revision) in revisions {
++        if super::history_revision::read(&path).await.as_ref() != Some(&revision) {
++            reads.prevent_retry();
++            return Err(ThreadStoreError::Internal {
++                message: format!("inherited rollout changed while reading {}", path.display()),
++            });
++        }
++    }
++    Ok(items)
++}
++
++#[cfg(test)]
++tokio::task_local! {
++    static TEST_INHERITED_SCAN_PAUSE: std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>;
++}
++
+ fn scan_model_context_from_lineage_blocking(
+     lineage: &RolloutLineage,
+     session_meta: &SessionMetaLine,
+diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
+index 8ff65fb592f294b02a56e1c7560c22c52d7fcba1..15cb41fc1b2aee0b91095712e9184dba80c61fc7 100644
+--- a/codex-rs/thread-store/src/local/model_context_tests.rs
++++ b/codex-rs/thread-store/src/local/model_context_tests.rs
+@@ -1924,6 +1924,40 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
+     }
+ }
+
++#[cfg(unix)]
++#[tokio::test]
++async fn inherited_source_replacement_after_scan_is_rejected() {
++    let home = TempDir::new().expect("temp dir");
++    let (thread_id, predecessor, active, _) =
++        write_same_thread_fork_cutoff_fixture(home.path()).await;
++    let replacement = home.path().join("replacement.jsonl");
++    std::fs::copy(&predecessor, &replacement).expect("copy predecessor");
++    let pause = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
++    let worker_pause = pause.clone();
++    let store = LocalThreadStore::new(test_config(home.path()), None);
++    let task = tokio::spawn(async move {
++        super::TEST_INHERITED_SCAN_PAUSE
++            .scope(worker_pause, async move {
++                super::load_from_rollout_path(&store, thread_id, &active, None).await
++            })
++            .await
++    });
++    tokio::time::timeout(std::time::Duration::from_secs(10), pause.0.notified())
++        .await
++        .expect("scanner reached validation barrier");
++    std::fs::rename(&replacement, &predecessor).expect("replace predecessor");
++    pause.1.notify_one();
++    let error = match task.await.expect("join scanner") {
++        Err(error) => error,
++        Ok(_) => panic!("replacement must be rejected"),
++    };
++    assert!(
++        error
++            .to_string()
++            .contains("inherited rollout changed while reading")
++    );
++}
++
+ async fn write_same_thread_fork_cutoff_fixture(
+     home: &Path,
+ ) -> (ThreadId, PathBuf, PathBuf, HistoryPosition) {
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index 5e6af6320a730032960013216b87b7327ceb29a9..bda4a104c52ff93a31de8c76c87467c2f3b2b440 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -13648,12 +13648,218 @@ async fn non_attached_rotated_pages_reject_missing_inherited_source() {
+         ["last-turn", "first-turn", "older-turn", "parent-turn"]
+     );
+     fs::remove_file(hidden).unwrap();
++    let error = store.list_turns(params).await;
++    eprintln!("missing inherited source result: {error:?}");
+     assert!(matches!(
+-        store.list_turns(params).await,
++        error,
+         Err(ThreadStoreError::Conflict { message }) if message == "could not resolve rotated history sources"
+     ));
+ }
+
++#[tokio::test]
++async fn non_attached_corrupt_inherited_source_is_not_reported_missing() {
++    let (_home, store, child, hidden, visible, root, visible_base) =
++        attached_rotated_visibility_fixture().await;
++    update_test_rollout_meta(&visible, |meta| meta.attached_thread = false).await;
++    let base = history_position(
++        &visible,
++        visible_base.thread_id,
++        visible_base.end_ordinal_exclusive,
++    );
++    update_test_rollout_meta(&root, |meta| {
++        meta.attached_thread = false;
++        meta.history_base = Some(base);
++    })
++    .await;
++    fs::write(hidden, b"not a rollout\n").unwrap();
++    let error = store
++        .list_turns(turn_params(
++            child,
++            None,
++            10,
++            SortDirection::Desc,
++            StoredTurnItemsView::NotLoaded,
++        ))
++        .await
++        .expect_err("corrupt source must fail closed");
++    assert!(
++        !matches!(&error, ThreadStoreError::Conflict { message } if message == "could not resolve rotated history sources"),
++        "corruption must not be normalized as a missing source: {error:?}"
++    );
++}
++
++#[tokio::test]
++async fn reference_backed_fork_reselects_each_same_rollout_segment() {
++    let (home, store, child) = store_with_mode(ThreadHistoryMode::Paginated).await;
++    let parent = ThreadId::new();
++    let root = rollout_path(home.path(), child);
++    let parent_root = rollout_path(home.path(), parent);
++    let ids = [SegmentId::new(), SegmentId::new(), SegmentId::new()];
++    let paths = [0, 1].map(|index| {
++        home.path()
++            .join("rotated_rollout_segments")
++            .join(parent.to_string())
++            .join(ids[index].to_string())
++            .join(parent_root.file_name().unwrap())
++    });
++    let starts = [0, 4, 9];
++    for index in 0..3 {
++        let path = if index == 2 {
++            &parent_root
++        } else {
++            &paths[index]
++        };
++        fs::create_dir_all(path.parent().unwrap()).unwrap();
++        let meta = SessionMeta {
++            id: parent,
++            session_id: parent.into(),
++            history_mode: ThreadHistoryMode::Paginated,
++            segment_id: Some(ids[index]),
++            ..Default::default()
++        };
++        let line = RolloutLine {
++            timestamp: "2026-07-16T00:00:00.000Z".to_string(),
++            ordinal: Some(starts[index]),
++            item: RolloutItem::SessionMeta(Box::new(SessionMetaLine { meta, git: None })),
++        };
++        fs::write(path, format!("{}\n", serde_json::to_string(&line).unwrap())).unwrap();
++        let start = if index == 0 {
++            1
++        } else {
++            append_timeline_record(
++                path,
++                starts[index] + 1,
++                RolloutItem::RolloutReference(RolloutReferenceItem {
++                    rollout_id: Some(parent),
++                    rollout_path: paths[index - 1].clone(),
++                    thread_id: Some(parent),
++                    rollout_timestamp: None,
++                    segment_id: Some(ids[index - 1]),
++                    max_depth: codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH,
++                    nth_user_message: None,
++                    compacted_replacement_history_filter_texts: None,
++                }),
++            );
++            starts[index] + 2
++        };
++        let turn_id = format!("turn-{index}");
++        append_timeline_record(
++            path,
++            start,
++            RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
++                turn_id: turn_id.clone(),
++                root_turn_id: None,
++                turn_attribution: None,
++                trace_id: None,
++                started_at: Some(10),
++                model_context_window: None,
++                collaboration_mode_kind: Default::default(),
++            })),
++        );
++        append_timeline_record(
++            path,
++            start + 1,
++            timeline_user_item(parent, &turn_id, &format!("item-{index}"), "visible"),
++        );
++        append_timeline_record(
++            path,
++            start + 2,
++            RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
++                turn_id,
++                root_turn_id: None,
++                last_agent_message: None,
++                error: None,
++                started_at: Some(10),
++                completed_at: Some(20),
++                duration_ms: Some(10_000),
++                time_to_first_token_ms: None,
++            })),
++        );
++    }
++    let base = history_position(&parent_root, parent, 14);
++    write_rollout(&root, child, Some(base));
++    update_test_rollout_meta(&root, |meta| meta.forked_from_id = Some(parent)).await;
++    for path in &paths {
++        let compressed = path.with_extension("jsonl.zst");
++        fs::write(
++            &compressed,
++            zstd::encode_all(fs::read(path).unwrap().as_slice(), 0).unwrap(),
++        )
++        .unwrap();
++        fs::remove_file(path).unwrap();
++    }
++    let (graph, scan) = uncertified_items::indexed_sources(&store, child)
++        .await
++        .unwrap()
++        .unwrap();
++    assert_eq!(graph.lineage.segments().len(), 4);
++    assert_eq!(graph.lineage.segments()[0].rollout_id(), parent);
++    assert_eq!(graph.lineage.segments()[1].rollout_id(), parent);
++    assert_ne!(
++        graph.lineage.segments()[0].segment_id,
++        graph.lineage.segments()[1].segment_id
++    );
++    let page = store
++        .list_turns(turn_params(
++            child,
++            None,
++            2,
++            SortDirection::Desc,
++            StoredTurnItemsView::NotLoaded,
++        ))
++        .await
++        .unwrap();
++    assert_eq!(turn_ids(&page), ["turn-2", "turn-1"]);
++    let older = store
++        .list_turns(turn_params(
++            child,
++            page.next_cursor,
++            2,
++            SortDirection::Desc,
++            StoredTurnItemsView::NotLoaded,
++        ))
++        .await
++        .unwrap();
++    assert_eq!(turn_ids(&older), ["turn-0"]);
++    assert!(older.next_cursor.is_none());
++    let collision = home
++        .path()
++        .join("sessions")
++        .join(parent_root.file_name().unwrap());
++    fs::copy(&parent_root, &collision).unwrap();
++    assert_eq!(
++        codex_rollout::find_rollout_path_by_rollout_id(home.path(), parent)
++            .await
++            .unwrap(),
++        Some(collision.clone())
++    );
++    assert!(
++        uncertified_items::discover_cached(&store, child, &scan)
++            .await
++            .unwrap()
++            .is_none(),
++        "a new selected root candidate must invalidate the scan"
++    );
++    fs::remove_file(collision).unwrap();
++    let pause = uncertified_items::inject_index_pause(child);
++    let concurrent_store = store.clone();
++    let check = tokio::spawn(async move {
++        uncertified_items::discover_cached(&concurrent_store, child, &scan).await
++    });
++    tokio::time::timeout(Duration::from_secs(5), pause.entered.notified())
++        .await
++        .unwrap();
++    let selected = paths[1].with_extension("jsonl.zst");
++    let replacement = home.path().join("replacement.zst");
++    fs::copy(&selected, &replacement).unwrap();
++    fs::rename(&replacement, &selected).unwrap();
++    pause.release.notify_one();
++    assert!(
++        check.await.unwrap().unwrap().is_none(),
++        "a replaced physical segment must invalidate the scan"
++    );
++}
++
+ #[tokio::test]
+ async fn attached_rotated_pages_reject_invalid_visible_cutoff_coordinates() {
+     for coordinate in ["ordinal", "byte"] {
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index 046ab0e45f33f8b73003df7b815b87b712002ace..3e58541e6f40fccbe9b6cb25b1cea76ac980b647 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -461,6 +461,8 @@ fn assert_request_future_is_send(store: &LocalThreadStore, params: &ListItemsPar
+ pub(in crate::local) struct UncertifiedItemScan {
+     #[serde(default)]
+     pub(super) attached: bool,
++    #[serde(default)]
++    reference_backed: bool,
+     root: RolloutLineageSegment,
+     ancestors: Vec<RolloutLineageSegment>,
+     identities: Vec<FileIdentity>,
+@@ -477,6 +479,7 @@ pub(in crate::local) struct UncertifiedItemScan {
+
+ pub(super) struct DiscoveredLineage {
+     attached: bool,
++    reference_backed: bool,
+     pub(super) lineage: RolloutLineage,
+     pub(super) identities: Vec<FileIdentity>,
+ }
+@@ -497,6 +500,13 @@ struct RootReadGuard {
+     expected_digest: Option<[u8; 32]>,
+ }
+
++/// The selected file and preceding physical segment for a reference-backed scan.
++#[derive(Clone)]
++struct ReferenceSourceGuard {
++    identity: FileIdentity,
++    predecessor: Option<RolloutLineageSegment>,
++}
++
+ fn supported_owner_order(graph: &DiscoveredLineage) -> bool {
+     let mut seen = HashSet::new();
+     let mut previous = None;
+@@ -559,6 +569,7 @@ async fn current_cached_native_lineage(
+         return None;
+     };
+     if graph.attached
++        || graph.reference_backed
+         || graph.lineage.root_rollout_id() != root_rollout_id
+         || graph.lineage.leaf_path() != root_path
+         || !supported_owner_order(&graph)
+@@ -811,7 +822,9 @@ pub(super) async fn indexed_sources(
+         ensure_sources_have_no_pending_migration(store, id, &graph).await?;
+         *cached = Some(scan.clone());
+         drop(cached);
+-        persistent_scan::save(store, id, graph.lineage.root_rollout_id(), scan.clone()).await;
++        if !graph.reference_backed {
++            persistent_scan::save(store, id, graph.lineage.root_rollout_id(), scan.clone()).await;
++        }
+         return Ok(Some((graph, scan)));
+     }
+     let Some(graph) = discover(store, id).await? else {
+@@ -837,7 +850,9 @@ pub(super) async fn indexed_sources(
+     // The predecessor index remains reusable if only the mutable root changes.
+     *cached = Some(scan.clone());
+     drop(cached);
+-    persistent_scan::save(store, id, root_rollout_id, scan.clone()).await;
++    if !current.reference_backed {
++        persistent_scan::save(store, id, root_rollout_id, scan.clone()).await;
++    }
+     Ok(Some((current, scan)))
+ }
+
+@@ -848,7 +863,7 @@ async fn extend_rotated_scan(
+     walk: &mut HistoryPageWalk<'_>,
+     cached: &UncertifiedItemScan,
+ ) -> ThreadStoreResult<Option<(DiscoveredLineage, Arc<UncertifiedItemScan>)>> {
+-    if cached.attached || cached.root.thread_id() != id {
++    if cached.attached || cached.reference_backed || cached.root.thread_id() != id {
+         return Ok(None);
+     }
+     let same_rollout_id = walk.root_rollout_id() == cached.root.rollout_id();
+@@ -927,6 +942,7 @@ async fn extend_rotated_scan(
+         identities.extend(walk.deferred_identities().iter().rev().cloned());
+         let graph = DiscoveredLineage {
+             attached: false,
++            reference_backed: false,
+             lineage: RolloutLineage::from_segments(
+                 id,
+                 walk.root_rollout_id(),
+@@ -1058,7 +1074,9 @@ async fn index_uncached_sources(
+         return Ok(None);
+     }
+     ensure_sources_have_no_pending_migration(store, id, &current).await?;
+-    persistent_scan::save(store, id, current.lineage.root_rollout_id(), scan.clone()).await;
++    if !current.reference_backed {
++        persistent_scan::save(store, id, current.lineage.root_rollout_id(), scan.clone()).await;
++    }
+     Ok(Some((current, scan)))
+ }
+
+@@ -1274,6 +1292,7 @@ pub(super) async fn scan_root_index(
+             true,
+             &stop,
+             guard.as_ref(),
++            None,
+         )
+     })
+     .await
+@@ -1318,6 +1337,13 @@ pub(super) async fn scan_selected_items(
+             let turns = turns.clone();
+             let stop = stop.clone();
+             let guard = (index == root_index).then(|| root_guard.clone()).flatten();
++            let source_guard =
++                (graph.reference_backed && index != root_index).then(|| ReferenceSourceGuard {
++                    identity: graph.identities[index].clone(),
++                    predecessor: index
++                        .checked_sub(1)
++                        .map(|previous| graph.lineage.segments()[previous].clone()),
++                });
+             async move {
+                 (
+                     index,
+@@ -1330,6 +1356,7 @@ pub(super) async fn scan_selected_items(
+                             false,
+                             &stop,
+                             guard.as_ref(),
++                            source_guard.as_ref(),
+                         )
+                     })
+                     .await,
+@@ -1569,7 +1596,7 @@ async fn scan_root(
+ ) -> ThreadStoreResult<Option<SourceScan>> {
+     let stop = cancelled.0.clone();
+     Ok(tokio::task::spawn_blocking(move || {
+-        scan_source(&root, Some(&turn), false, None, false, &stop, None)
++        scan_source(&root, Some(&turn), false, None, false, &stop, None, None)
+     })
+     .await
+     .map_err(thread_history_error)?
+@@ -1586,7 +1613,7 @@ pub(super) async fn discover(
+         match walk.next_older_deferred().await? {
+             WalkStep::Segment => {}
+             WalkStep::End => break,
+-            WalkStep::FullResolution => return Ok(None),
++            WalkStep::FullResolution => return discover_reference_backed(store, id).await,
+         }
+     }
+     let mut identities = walk.deferred_identities().to_vec();
+@@ -1597,11 +1624,85 @@ pub(super) async fn discover(
+     }
+     Ok(Some(DiscoveredLineage {
+         attached: false,
++        reference_backed: false,
+         lineage,
+         identities,
+     }))
+ }
+
++// A rollout ID can name many immutable segments. Resolve each recorded segment reference again
++// rather than using the native history-base filename index, which selects one path per rollout ID.
++async fn discover_reference_backed(
++    store: &LocalThreadStore,
++    id: ThreadId,
++) -> ThreadStoreResult<Option<DiscoveredLineage>> {
++    let Some(selected) =
++        super::super::thread_rollout_resolver::resolve_current_including_archived(store, id)
++            .await?
++    else {
++        return Ok(None);
++    };
++    let meta = codex_rollout::read_session_meta_line_exact(&selected.path)
++        .await
++        .map_err(thread_history_error)?;
++    if meta.meta.attached_thread
++        || meta.meta.forked_from_id.is_none()
++        || !meta
++            .meta
++            .history_base
++            .is_some_and(|base| base.thread_id != id)
++    {
++        return Ok(None);
++    }
++    let lineage = match store.resolve_rollout_lineage_for_history_page(id).await {
++        Ok(lineage) => lineage,
++        Err(error) if is_missing_reference_lineage_error(&error) => {
++            return Ok(None);
++        }
++        Err(error) => return Err(error),
++    };
++    if lineage.root_rollout_id() != selected.rollout_id
++        || lineage.leaf_path() != selected.path.as_path()
++        || lineage.segments().is_empty()
++        || !lineage
++            .segments()
++            .iter()
++            .any(|segment| segment.thread_id() != id)
++        || lineage
++            .segments()
++            .iter()
++            .any(|segment| segment.filters_items())
++    {
++        return Ok(None);
++    }
++    let mut identities = Vec::with_capacity(lineage.segments().len());
++    for segment in lineage.segments() {
++        let Some(identity) = leaf_identity(segment.rollout_path()).await else {
++            return Ok(None);
++        };
++        identities.push(identity);
++    }
++    Ok(Some(DiscoveredLineage {
++        attached: false,
++        reference_backed: true,
++        lineage,
++        identities,
++    }))
++}
++
++// The lineage resolver currently exposes missing source rollouts as an InvalidRequest message,
++// not a typed cause. Match only its exact format so other resolver failures remain unchanged.
++fn is_missing_reference_lineage_error(error: &ThreadStoreError) -> bool {
++    let ThreadStoreError::InvalidRequest { message } = error else {
++        return false;
++    };
++    message
++        .strip_prefix("invalid paginated history lineage for ")
++        .and_then(|value| value.strip_suffix(": missing source rollout"))
++        .and_then(|value| ThreadId::from_string(value).ok())
++        .is_some()
++}
++
+ async fn discover_attached(
+     store: &LocalThreadStore,
+     id: ThreadId,
+@@ -1642,6 +1743,7 @@ async fn discover_attached(
+     }
+     Ok(Some(DiscoveredLineage {
+         attached: true,
++        reference_backed: false,
+         lineage,
+         identities,
+     }))
+@@ -1653,6 +1755,23 @@ pub(super) async fn discover_cached(
+     id: ThreadId,
+     cached: &UncertifiedItemScan,
+ ) -> ThreadStoreResult<Option<DiscoveredLineage>> {
++    if cached.reference_backed {
++        #[cfg(test)]
++        pause_index_validation(id).await;
++        let Some(current) = discover_reference_backed(store, id).await? else {
++            return Ok(None);
++        };
++        let Some((root, ancestors)) = current.lineage.segments().split_last() else {
++            return Ok(None);
++        };
++        if root != &cached.root
++            || ancestors != cached.ancestors
++            || current.identities[..current.identities.len() - 1] != cached.identities
++        {
++            return Ok(None);
++        }
++        return Ok(Some(current));
++    }
+     if cached.attached {
+         let Some(current) = discover_attached(store, id).await? else {
+             return Ok(None);
+@@ -1780,6 +1899,7 @@ pub(super) async fn discover_cached(
+         identities.push(identity);
+         return Ok(Some(DiscoveredLineage {
+             attached: false,
++            reference_backed: false,
+             lineage: RolloutLineage::from_segments(
+                 id,
+                 walk.root_rollout_id(),
+@@ -1842,15 +1962,33 @@ async fn scan_ancestors_with_prefix(
+     let stop = cancelled.0.clone();
+     let prefix_len = prefix.map_or(0, |scan| scan.ancestors.len());
+     let ancestors = segments[prefix_len..segments.len() - 1].to_vec();
++    let reference_backed = graph.reference_backed;
++    let identities = graph.identities[prefix_len..segments.len() - 1].to_vec();
++    let preceding_segments = segments.to_vec();
+     let mut scans = futures::stream::iter(ancestors)
+         .enumerate()
+         .map(move |(index, segment)| {
+             let stop = stop.clone();
++            let source_guard = reference_backed.then(|| ReferenceSourceGuard {
++                identity: identities[index].clone(),
++                predecessor: (index + prefix_len)
++                    .checked_sub(1)
++                    .map(|previous| preceding_segments[previous].clone()),
++            });
+             async move {
+                 (
+                     index + prefix_len,
+                     tokio::task::spawn_blocking(move || {
+-                        scan_source(&segment, None, true, None, true, &stop, None)
++                        scan_source(
++                            &segment,
++                            None,
++                            true,
++                            None,
++                            true,
++                            &stop,
++                            None,
++                            source_guard.as_ref(),
++                        )
+                     })
+                     .await,
+                 )
+@@ -1914,6 +2052,7 @@ async fn scan_ancestors_with_prefix(
+     }
+     Ok(Some(UncertifiedItemScan {
+         attached: graph.attached,
++        reference_backed: graph.reference_backed,
+         root,
+         ancestors: segments[..segments.len() - 1].to_vec(),
+         identities: graph.identities[..graph.identities.len() - 1].to_vec(),
+@@ -2037,11 +2176,23 @@ fn scan_source(
+     collect_anchors: bool,
+     stop: &Arc<AtomicBool>,
+     root_guard: Option<&RootReadGuard>,
++    source_guard: Option<&ReferenceSourceGuard>,
+ ) -> io::Result<Option<SourceScan>> {
+     let path = segment.rollout_path();
+     let file = std::fs::File::open(path)?;
+     #[cfg(test)]
+     super::test_observation::opened(path);
++    let source_file = if let Some(guard) = source_guard {
++        let expected = &guard.identity;
++        if file_identity(&file.metadata()?).as_ref() != Some(expected)
++            || file_identity(&std::fs::symlink_metadata(path)?).as_ref() != Some(expected)
++        {
++            return Ok(None);
++        }
++        Some(file.try_clone()?)
++    } else {
++        None
++    };
+     let root_file = if let Some(guard) = root_guard {
+         let Some(opened) = file_identity(&file.metadata()?) else {
+             return Ok(None);
+@@ -2072,7 +2223,10 @@ fn scan_source(
+         stop: stop.clone(),
+     });
+     let boundary = segment.end_ordinal().zip(segment.jsonl_end_byte_offset());
+-    if requested_turn.is_none() && boundary.is_none() {
++    if requested_turn.is_none()
++        && boundary.is_none()
++        && !(source_guard.is_some() && segment.end_ordinal().is_some())
++    {
+         return Ok(None);
+     }
+     let mut bytes = Vec::new();
+@@ -2169,6 +2323,13 @@ fn scan_source(
+                 return Ok(None);
+             }
+         }
++        if source_guard.is_some()
++            && boundary.is_none()
++            && segment.end_ordinal().is_some_and(|end| ordinal >= end)
++        {
++            io::copy(&mut reader, &mut io::sink())?;
++            break;
++        }
+         if previous.is_some_and(|value: u64| value.checked_add(1) != Some(ordinal)) {
+             return Ok(None);
+         }
+@@ -2183,7 +2344,27 @@ fn scan_source(
+             continue;
+         };
+         if record.kind == "rollout_reference" || record.kind == "fork_reference" {
+-            return Ok(None);
++            let Ok(codex_rollout::RolloutLine {
++                item: codex_rollout::RolloutItem::RolloutReference(reference),
++                ..
++            }) = codex_rollout::parse_rollout_line_bytes(&bytes)
++            else {
++                return Ok(None);
++            };
++            let Some(predecessor) = source_guard.and_then(|guard| guard.predecessor.as_ref())
++            else {
++                return Ok(None);
++            };
++            if record_index != 2
++                || reference.thread_id != Some(predecessor.thread_id())
++                || reference.rollout_id.unwrap_or(predecessor.thread_id())
++                    != predecessor.rollout_id()
++                || reference.segment_id != predecessor.segment_id
++            {
++                return Ok(None);
++            }
++            offset = next;
++            continue;
+         }
+         if record.kind == "event_msg" {
+             let Ok(header) = serde_json::from_str::<EventHeader<'_>>(record.payload.get()) else {
+@@ -2341,6 +2522,12 @@ fn scan_source(
+     if pending_malformed_retry {
+         return Ok(None);
+     }
++    if let (Some(guard), Some(file)) = (source_guard, source_file)
++        && (file_identity(&file.metadata()?).as_ref() != Some(&guard.identity)
++            || file_identity(&std::fs::symlink_metadata(path)?).as_ref() != Some(&guard.identity))
++    {
++        return Ok(None);
++    }
+     if let (Some(guard), Some(file), Some(digest)) = (root_guard, root_file, root_digest) {
+         let Some(opened) = file_identity(&file.metadata()?) else {
+             return Ok(None);
+@@ -2378,6 +2565,203 @@ mod tests {
+     use super::has_canonical_compacted_header;
+     use super::truncated_record_ordinal;
+
++    #[test]
++    fn missing_reference_error_mapping_requires_exact_resolver_format() {
++        use crate::ThreadStoreError;
++        let id = codex_protocol::ThreadId::new();
++        let invalid = |message: String| ThreadStoreError::InvalidRequest { message };
++        assert!(super::is_missing_reference_lineage_error(&invalid(
++            format!("invalid paginated history lineage for {id}: missing source rollout")
++        )));
++        for error in [
++            invalid(format!(
++                "invalid paginated history lineage for {id}: corrupt source rollout"
++            )),
++            invalid(
++                "invalid paginated history lineage for not-a-thread: missing source rollout"
++                    .to_string(),
++            ),
++            invalid(format!(
++                "invalid paginated history lineage for {id}: missing source rollout extra"
++            )),
++            ThreadStoreError::Internal {
++                message: "history scan cancelled".to_string(),
++            },
++            ThreadStoreError::Retryable {
++                message: "history scan cancelled".to_string(),
++            },
++        ] {
++            assert!(
++                !super::is_missing_reference_lineage_error(&error),
++                "unexpected mapping: {error:?}"
++            );
++        }
++    }
++
++    #[test]
++    fn reference_backed_scan_checks_descriptor_and_both_cutoffs() {
++        use codex_protocol::SegmentId;
++        use codex_protocol::ThreadId;
++        use codex_protocol::protocol::EventMsg;
++        use codex_protocol::protocol::RolloutReferenceItem;
++        use codex_protocol::protocol::SessionMeta;
++        use codex_protocol::protocol::SessionMetaLine;
++        use codex_protocol::protocol::TurnStartedEvent;
++        use codex_rollout::RolloutItem;
++        use codex_rollout::RolloutLine;
++        use std::sync::Arc;
++        use std::sync::atomic::AtomicBool;
++
++        let home = tempfile::tempdir().unwrap();
++        let id = ThreadId::new();
++        let meta = SessionMeta {
++            id,
++            segment_id: Some(SegmentId::new()),
++            ..Default::default()
++        };
++        let predecessor_id = SegmentId::new();
++        let reference = RolloutReferenceItem {
++            rollout_id: Some(id),
++            rollout_path: home.path().join("predecessor.jsonl"),
++            thread_id: Some(id),
++            rollout_timestamp: None,
++            segment_id: Some(predecessor_id),
++            max_depth: codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH,
++            nth_user_message: None,
++            compacted_replacement_history_filter_texts: None,
++        };
++        let records = [
++            RolloutItem::SessionMeta(Box::new(SessionMetaLine { meta, git: None })),
++            RolloutItem::RolloutReference(reference),
++            RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
++                turn_id: "turn".to_string(),
++                root_turn_id: None,
++                turn_attribution: None,
++                trace_id: None,
++                started_at: None,
++                model_context_window: None,
++                collaboration_mode_kind: Default::default(),
++            })),
++        ];
++        let mut bytes = Vec::new();
++        let mut after_reference = 0_u64;
++        for (ordinal, item) in records.into_iter().enumerate() {
++            let line = RolloutLine {
++                timestamp: "2026-07-16T00:00:00Z".to_string(),
++                ordinal: Some(ordinal as u64),
++                item,
++            };
++            bytes.extend(serde_json::to_vec(&line).unwrap());
++            bytes.push(b'\n');
++            if ordinal == 1 {
++                after_reference = bytes.len() as u64;
++            }
++        }
++        let path = home.path().join("source.jsonl.zst");
++        std::fs::write(&path, zstd::encode_all(bytes.as_slice(), 0).unwrap()).unwrap();
++        let identity = super::file_identity(&std::fs::metadata(&path).unwrap()).unwrap();
++        let mut segment = super::RolloutLineageSegment {
++            thread_id: id,
++            rollout_id: id,
++            segment_id: None,
++            rollout_path: path.clone(),
++            start_ordinal: 0,
++            physical_start_ordinal: 0,
++            history_page_visible: true,
++            history_page_start: None,
++            end_ordinal_exclusive: Some(3),
++            jsonl_end_byte_offset: None,
++            end_byte_offset: None,
++            byte_boundary_recorded: false,
++            physical_size: Some(identity.size()),
++            filter_texts: Vec::new(),
++            goal_supervisor_provenance: Default::default(),
++            uses_history_base: false,
++            uses_fork_boundary: false,
++        };
++        let mut predecessor = segment.clone();
++        predecessor.segment_id = Some(predecessor_id);
++        let guard = super::ReferenceSourceGuard {
++            identity: identity.clone(),
++            predecessor: Some(predecessor),
++        };
++        let stop = Arc::new(AtomicBool::new(false));
++        let scan = super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
++            .unwrap()
++            .unwrap();
++        assert!(scan.turns.iter().any(|event| matches!(event, super::SourceTurnEvent::Turn(2, owner, turn) if *owner == id && turn.turn_id == "turn")));
++        let mut wrong = guard.clone();
++        wrong.predecessor.as_mut().unwrap().segment_id = Some(SegmentId::new());
++        assert!(
++            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&wrong))
++                .unwrap()
++                .is_none()
++        );
++        segment.jsonl_end_byte_offset = Some(after_reference);
++        assert!(
++            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
++                .unwrap()
++                .is_none()
++        );
++        segment.end_ordinal_exclusive = Some(2);
++        let scan = super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
++            .unwrap()
++            .unwrap();
++        assert!(scan.turns.is_empty());
++        segment.jsonl_end_byte_offset = None;
++        let mut corrupted = std::fs::read(&path).unwrap();
++        corrupted.extend_from_slice(b"not a zstd frame");
++        std::fs::write(&path, corrupted).unwrap();
++        let mut corrupted_guard = guard.clone();
++        corrupted_guard.identity =
++            super::file_identity(&std::fs::metadata(&path).unwrap()).unwrap();
++        assert!(
++            !matches!(
++                super::scan_source(
++                    &segment,
++                    None,
++                    true,
++                    None,
++                    true,
++                    &stop,
++                    None,
++                    Some(&corrupted_guard)
++                ),
++                Ok(Some(_))
++            ),
++            "corrupt compressed tail must not be accepted"
++        );
++        std::fs::rename(&path, home.path().join("old.zst")).unwrap();
++        std::fs::write(&path, zstd::encode_all(bytes.as_slice(), 0).unwrap()).unwrap();
++        assert!(
++            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
++                .unwrap()
++                .is_none()
++        );
++    }
++
++    #[test]
++    fn scan_reader_checks_cancellation_during_drain() {
++        use std::io::Read;
++        use std::sync::Arc;
++        use std::sync::atomic::{AtomicBool, Ordering};
++        struct CancelAfterFirstRead(Arc<AtomicBool>);
++        impl Read for CancelAfterFirstRead {
++            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
++                buffer[0] = 1;
++                self.0.store(true, Ordering::Relaxed);
++                Ok(1)
++            }
++        }
++        let stop = Arc::new(AtomicBool::new(false));
++        let mut reader = super::ScanReader {
++            inner: CancelAfterFirstRead(stop.clone()),
++            stop,
++        };
++        let error = std::io::copy(&mut reader, &mut std::io::sink()).expect_err("cancelled drain");
++        assert!(error.to_string().contains("cancelled"));
++    }
++
+     #[test]
+     fn truncated_retry_requires_an_unambiguous_ordinal() {
+         assert_eq!(
+@@ -2461,6 +2845,7 @@ mod tests {
+                 true,
+                 &Arc::new(AtomicBool::new(false)),
+                 Some(&guard),
++                None,
+             )
+             .expect("scan root");
+             assert_eq!(
