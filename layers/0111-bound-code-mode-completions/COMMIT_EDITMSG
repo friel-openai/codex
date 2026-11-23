@@ -1,0 +1,3 @@
+Release execution capacity when code-mode cells stop
+
+Keep completed results under shared count and byte limits, with explicit expiry on eviction. Release active-cell permits after execution and callbacks stop even when results or closure events are uncollected. Bound pending observations without changing cancellation or pending-frontier ordering.
