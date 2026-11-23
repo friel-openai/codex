@@ -1,0 +1,131 @@
+diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
+index e13a7c102ae40b558befbfae19be01627e5044ee..57beabda91cc6ef6d26c7ab278a464896d9b9ff2 100644
+--- a/codex-rs/thread-store/src/local/live_writer.rs
++++ b/codex-rs/thread-store/src/local/live_writer.rs
+@@ -235,6 +235,22 @@ pub(super) async fn resume_thread(
+     };
+     // Repair may have waited for a concurrent rotation. Validate selection again while owned.
+     require_selected_rollout_path(store, params.thread_id, rollout_path.as_path()).await?;
++    let inherited_history = if !supplied_empty_placeholder {
++        let session_meta = codex_rollout::read_session_meta_line(rollout_path.as_path())
++            .await
++            .map_err(thread_store_io_error)?;
++        if session_meta.meta.history_mode != history_mode {
++            return Err(ThreadStoreError::InvalidRequest {
++                message: format!(
++                    "thread {} history format changed before resume; reload the thread",
++                    params.thread_id
++                ),
++            });
++        }
++        session_meta.meta.history_base.is_some() || session_meta.meta.forked_from_id.is_some()
++    } else {
++        false
++    };
+     let history = match params.history {
+         Some(history)
+             if !matches!(
+@@ -245,7 +261,8 @@ pub(super) async fn resume_thread(
+             history
+         }
+         Some(history)
+-            if params.history_revision.is_some()
++            if !inherited_history
++                && params.history_revision.is_some()
+                 && params.history_revision
+                     == super::history_revision::read(&rollout_path).await =>
+         {
+diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
+index 15cb41fc1b2aee0b91095712e9184dba80c61fc7..e5a88e898abbf378803a92ccf499a8c53169f5db 100644
+--- a/codex-rs/thread-store/src/local/model_context_tests.rs
++++ b/codex-rs/thread-store/src/local/model_context_tests.rs
+@@ -1958,6 +1958,89 @@ async fn inherited_source_replacement_after_scan_is_rejected() {
+     );
+ }
+
++#[cfg(unix)]
++#[tokio::test]
++async fn inherited_resume_reloads_predecessor_replaced_after_load() {
++    let home = TempDir::new().expect("temp dir");
++    let (thread_id, predecessor, active, _) =
++        write_same_thread_fork_cutoff_fixture(home.path()).await;
++    append_items(&predecessor, [user_message("after cutoff private")]);
++    let store = LocalThreadStore::new(test_config(home.path()), None);
++    let loaded = store
++        .load_latest_model_context(LoadThreadHistoryParams {
++            thread_id,
++            include_archived: false,
++        })
++        .await
++        .expect("load inherited context");
++    let supplied = std::sync::Arc::new(loaded.items);
++    let before = std::fs::read_to_string(&predecessor).expect("read predecessor");
++    let after = before.replace("included context", "modified context");
++    assert_ne!(before, after);
++    assert_eq!(before.len(), after.len());
++    let replacement = home.path().join("replacement.jsonl");
++    std::fs::write(&replacement, after).expect("write replacement");
++    std::fs::rename(&replacement, &predecessor).expect("replace predecessor");
++    let resumed = store
++        .resume_thread(crate::ResumeThreadParams {
++            history_revision: loaded.revision,
++            thread_id,
++            rollout_path: Some(active),
++            history: Some(supplied.clone()),
++            include_archived: false,
++            metadata: crate::ThreadPersistenceMetadata {
++                cwd: Some(home.path().to_path_buf()),
++                model_provider: "test-provider".to_string(),
++                memory_mode: codex_protocol::protocol::ThreadMemoryMode::Enabled,
++            },
++        })
++        .await
++        .expect("resume inherited context");
++    assert!(!std::sync::Arc::ptr_eq(&supplied, &resumed));
++    let items = serde_json::to_string(&*resumed).expect("serialize history");
++    assert!(items.contains("modified context"));
++    assert!(!items.contains("included context"));
++    assert!(!items.contains("after cutoff private"));
++    store.shutdown_thread(thread_id).await.expect("shutdown");
++}
++
++#[tokio::test]
++async fn inherited_resume_preserves_explicit_history_overrides() {
++    for foreign_header in [false, true] {
++        let home = TempDir::new().expect("temp dir");
++        let (thread_id, _, active, _) = write_same_thread_fork_cutoff_fixture(home.path()).await;
++        let store = LocalThreadStore::new(test_config(home.path()), None);
++        let mut items = Vec::new();
++        if foreign_header {
++            let mut meta = codex_rollout::read_session_meta_line(&active)
++                .await
++                .expect("head");
++            meta.meta.id = ThreadId::new();
++            meta.meta.session_id = meta.meta.id.into();
++            items.push(RolloutItem::SessionMeta(Box::new(meta)));
++        }
++        items.push(user_message("explicit override"));
++        let supplied = std::sync::Arc::new(items);
++        let resumed = store
++            .resume_thread(crate::ResumeThreadParams {
++                history_revision: None,
++                thread_id,
++                rollout_path: Some(active),
++                history: Some(supplied.clone()),
++                include_archived: false,
++                metadata: crate::ThreadPersistenceMetadata {
++                    cwd: Some(home.path().to_path_buf()),
++                    model_provider: "test-provider".to_string(),
++                    memory_mode: codex_protocol::protocol::ThreadMemoryMode::Enabled,
++                },
++            })
++            .await
++            .expect("resume explicit override");
++        assert!(std::sync::Arc::ptr_eq(&supplied, &resumed));
++        store.shutdown_thread(thread_id).await.expect("shutdown");
++    }
++}
++
+ async fn write_same_thread_fork_cutoff_fixture(
+     home: &Path,
+ ) -> (ThreadId, PathBuf, PathBuf, HistoryPosition) {
