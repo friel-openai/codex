@@ -1,0 +1,1846 @@
+diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
+index 18e7f2664d535d0938ff62087ff938b05ef4b0d2..ec7eeeb889cc6f0047331aaf1dd26321449032ee 100644
+--- a/codex-rs/core/src/thread_manager.rs
++++ b/codex-rs/core/src/thread_manager.rs
+@@ -159,6 +159,8 @@ use std::sync::atomic::Ordering;
+ use std::time::Duration;
+ use tokio::sync::Mutex as AsyncMutex;
+ use tokio::sync::OwnedMutexGuard;
++use tokio::sync::OwnedRwLockReadGuard;
++use tokio::sync::OwnedRwLockWriteGuard;
+ use tokio::sync::RwLock;
+ use tokio::sync::broadcast;
+ use tracing::instrument;
+@@ -607,6 +609,61 @@ pub struct StartThreadOptions {
+     pub disabled_plugin_ids: Option<Vec<String>>,
+ }
+
++/// Keeps root registry selection and startup ordered with membership mutation.
++enum RootResumeGuard {
++    Shared {
++        _lifecycle: OwnedRwLockReadGuard<()>,
++        _same_root: RootResumeReservation,
++    },
++    Exclusive {
++        _lifecycle: OwnedRwLockWriteGuard<()>,
++        _same_root: Option<RootResumeReservation>,
++    },
++}
++
++/// Counts active and waiting same-root reservations so cancellation removes unused entries.
++struct RootResumeEntry {
++    lock: Arc<AsyncMutex<()>>,
++    users: usize,
++}
++
++/// Removes the per-ID entry when the last holder or waiter is dropped.
++struct RootResumeTicket {
++    thread_id: ThreadId,
++    locks: Arc<std::sync::Mutex<HashMap<ThreadId, RootResumeEntry>>>,
++}
++
++impl Drop for RootResumeTicket {
++    fn drop(&mut self) {
++        let mut locks = self
++            .locks
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        if let Some(entry) = locks.get_mut(&self.thread_id) {
++            entry.users -= 1;
++            if entry.users == 0 {
++                locks.remove(&self.thread_id);
++            }
++        }
++    }
++}
++
++/// Drops the mutex guard before its ticket can remove the corresponding entry.
++struct RootResumeReservation {
++    _guard: OwnedMutexGuard<()>,
++    _ticket: RootResumeTicket,
++}
++
++// Bounds startup work outside the app-server's own admission limit.
++const MAX_CONCURRENT_ROOT_RESUMES: u32 = 32;
++
++#[cfg(test)]
++#[derive(Default)]
++struct RootStartupPause {
++    reached: tokio::sync::Notify,
++    release: tokio::sync::Notify,
++}
++
+ /// Startup admission policy for an app-server start or cold resume.
+ pub(crate) struct StartupEnvironmentDiscovery {
+     pub(crate) implicit_selection: bool,
+@@ -982,8 +1039,12 @@ pub(crate) struct ThreadManagerState {
+     /// The target's first published persistence setting survives eviction and caller-config drift.
+     thread_ephemeral_intent: std::sync::Mutex<HashMap<ThreadId, bool>>,
+     shared_thread_instructions: shared_instructions::SharedThreadInstructionsProviders,
+-    /// Serializes ownership changes and registry commits across every root in this manager.
+-    lifecycle_mutation: Arc<AsyncMutex<()>>,
++    /// Excludes ownership changes from root startup while allowing independent root startups.
++    lifecycle_mutation: Arc<RwLock<()>>,
++    /// Keeps concurrent startups of the same root ordered before lifecycle admission.
++    root_resume_locks: Arc<std::sync::Mutex<HashMap<ThreadId, RootResumeEntry>>>,
++    #[cfg(test)]
++    root_startup_pauses: std::sync::Mutex<HashMap<ThreadId, Arc<RootStartupPause>>>,
+     /// Threads fenced while archive or delete commits current membership.
+     temporary_membership_eviction_thread_ids: std::sync::Mutex<HashMap<ThreadId, usize>>,
+     /// Root registries with cold current members but no loaded runtime carrying the control.
+@@ -1145,7 +1206,13 @@ impl ThreadManager {
+                 threads: Arc::new(RwLock::new(HashMap::new())),
+                 thread_ephemeral_intent: std::sync::Mutex::new(HashMap::new()),
+                 shared_thread_instructions: Default::default(),
+-                lifecycle_mutation: Arc::new(AsyncMutex::new(())),
++                lifecycle_mutation: Arc::new(RwLock::with_max_readers(
++                    (),
++                    MAX_CONCURRENT_ROOT_RESUMES,
++                )),
++                root_resume_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
++                #[cfg(test)]
++                root_startup_pauses: std::sync::Mutex::new(HashMap::new()),
+                 temporary_membership_eviction_thread_ids: std::sync::Mutex::new(HashMap::new()),
+                 retained_agent_controls: std::sync::Mutex::new(HashMap::new()),
+                 thread_created_tx,
+@@ -1362,7 +1429,13 @@ impl ThreadManager {
+                 threads: Arc::new(RwLock::new(HashMap::new())),
+                 thread_ephemeral_intent: std::sync::Mutex::new(HashMap::new()),
+                 shared_thread_instructions: Default::default(),
+-                lifecycle_mutation: Arc::new(AsyncMutex::new(())),
++                lifecycle_mutation: Arc::new(RwLock::with_max_readers(
++                    (),
++                    MAX_CONCURRENT_ROOT_RESUMES,
++                )),
++                root_resume_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
++                #[cfg(test)]
++                root_startup_pauses: std::sync::Mutex::new(HashMap::new()),
+                 temporary_membership_eviction_thread_ids: std::sync::Mutex::new(HashMap::new()),
+                 retained_agent_controls: std::sync::Mutex::new(HashMap::new()),
+                 thread_created_tx,
+@@ -1979,11 +2052,16 @@ impl ThreadManager {
+     ) -> CodexResult<NewThread> {
+         // An explicit subagent spawn supplies its parent's MCP pool and agent registry.
+         // Other startup callers retain root selection under the lifecycle mutation guard.
++        let share_root = self.shareable_root_resume(&options);
+         let (agent_control, _lifecycle_mutation) = match inherited_agent_control {
+             Some(agent_control) => (agent_control, None),
+             None => {
+                 let (local, lifecycle_mutation) = self
+-                    .agent_control_for_initial_history(&options.config, &options.initial_history)
++                    .agent_control_for_initial_history(
++                        &options.config,
++                        &options.initial_history,
++                        share_root,
++                    )
+                     .await?;
+                 (AgentControlInit::Local(local), lifecycle_mutation)
+             }
+@@ -2189,7 +2267,7 @@ impl ThreadManager {
+         let environments =
+             persisted_root_environment_requests(&config, initial_history.get_rollout_items());
+         let (agent_control, _lifecycle_mutation) = self
+-            .agent_control_for_initial_history(&config, &initial_history)
++            .agent_control_for_initial_history(&config, &initial_history, /*share_root*/ false)
+             .await?;
+         let (session_source, thread_source) = initial_history
+             .get_resumed_session_sources()
+@@ -2240,7 +2318,7 @@ impl ThreadManager {
+             .legacy_initial_history_from_rollout_path(rollout_path)
+             .await?;
+         let (agent_control, _lifecycle_mutation) = self
+-            .agent_control_for_initial_history(&config, &initial_history)
++            .agent_control_for_initial_history(&config, &initial_history, /*share_root*/ false)
+             .await?;
+         let (session_source, thread_source) = initial_history
+             .get_resumed_session_sources()
+@@ -2938,6 +3016,49 @@ impl ThreadManager {
+         )
+     }
+
++    /// Share only an owned root whose history cannot select an inherited agent registry.
++    fn shareable_root_resume(&self, options: &StartThreadOptions) -> bool {
++        if self.state.agent_control_factory.is_some()
++            || options.internal_parent.is_some()
++            || options.attached_thread
++            || options.reserved_thread_id.is_some()
++        {
++            return false;
++        }
++        let InitialHistory::Resumed(resumed) = &options.initial_history else {
++            return false;
++        };
++        let (source, thread_source) = options.effective_sources(&self.state.session_source);
++        if !matches!(
++            source,
++            SessionSource::Cli | SessionSource::VSCode | SessionSource::Exec | SessionSource::Mcp
++        ) || !matches!(thread_source, None | Some(ThreadSource::User))
++        {
++            return false;
++        }
++        let mut found = false;
++        for item in resumed.history.iter() {
++            let RolloutItem::SessionMeta(line) = item else {
++                continue;
++            };
++            let meta = &line.meta;
++            found = true;
++            if meta.id != resumed.conversation_id
++                || meta.session_id != codex_protocol::SessionId::from(resumed.conversation_id)
++                || meta.source != source
++                || meta.parent_thread_id.is_some()
++                || meta.attached_thread
++                || meta.forked_from_id.is_some()
++                || meta.history_base.is_some()
++                || meta.subagent_history_start_ordinal.is_some()
++                || !matches!(meta.thread_source, None | Some(ThreadSource::User))
++            {
++                return false;
++            }
++        }
++        found
++    }
++
+     /// Select the retained registry when a root is resumed after partial archive or delete.
+     ///
+     /// Selection and root creation share `lifecycle_mutation` with membership eviction so a
+@@ -2946,7 +3067,8 @@ impl ThreadManager {
+         &self,
+         config: &Config,
+         initial_history: &InitialHistory,
+-    ) -> CodexResult<(LocalAgentControl, Option<OwnedMutexGuard<()>>)> {
++        share_root: bool,
++    ) -> CodexResult<(LocalAgentControl, Option<RootResumeGuard>)> {
+         let root_thread_id = match initial_history {
+             InitialHistory::Resumed(resumed)
+                 if initial_history.get_resumed_parent_thread_id().is_none() =>
+@@ -2959,6 +3081,39 @@ impl ThreadManager {
+         let Some(root_thread_id) = root_thread_id else {
+             return Ok((self.agent_control_for_config(config), None));
+         };
++        if share_root {
++            let same_root = self.state.lock_root_resume(root_thread_id).await;
++            let lifecycle = Arc::clone(&self.state.lifecycle_mutation)
++                .read_owned()
++                .await;
++            self.state
++                .ensure_current_membership_mutation_allowed([root_thread_id])?;
++            if self.state.retained_agent_control(root_thread_id).is_none() {
++                return Ok((
++                    self.agent_control_for_config(config),
++                    Some(RootResumeGuard::Shared {
++                        _lifecycle: lifecycle,
++                        _same_root: same_root,
++                    }),
++                ));
++            }
++            // Retained registries can contain other current identities; keep their startup exclusive.
++            drop(lifecycle);
++            let lifecycle = self.state.lock_lifecycle_mutation().await;
++            self.state
++                .ensure_current_membership_mutation_allowed([root_thread_id])?;
++            let control = self
++                .state
++                .retained_agent_control(root_thread_id)
++                .unwrap_or_else(|| self.agent_control_for_config(config));
++            return Ok((
++                control,
++                Some(RootResumeGuard::Exclusive {
++                    _lifecycle: lifecycle,
++                    _same_root: Some(same_root),
++                }),
++            ));
++        }
+         let lifecycle_mutation = self.state.lock_lifecycle_mutation().await;
+         self.state
+             .ensure_current_membership_mutation_allowed([root_thread_id])?;
+@@ -2966,7 +3121,13 @@ impl ThreadManager {
+             .state
+             .retained_agent_control(root_thread_id)
+             .unwrap_or_else(|| self.agent_control_for_config(config));
+-        Ok((control, Some(lifecycle_mutation)))
++        Ok((
++            control,
++            Some(RootResumeGuard::Exclusive {
++                _lifecycle: lifecycle_mutation,
++                _same_root: None,
++            }),
++        ))
+     }
+
+     #[cfg(test)]
+@@ -3031,8 +3192,31 @@ impl ThreadManagerState {
+             .for_root(root_thread_id, provider)
+     }
+
+-    pub(crate) async fn lock_lifecycle_mutation(&self) -> OwnedMutexGuard<()> {
+-        Arc::clone(&self.lifecycle_mutation).lock_owned().await
++    pub(crate) async fn lock_lifecycle_mutation(&self) -> OwnedRwLockWriteGuard<()> {
++        Arc::clone(&self.lifecycle_mutation).write_owned().await
++    }
++
++    async fn lock_root_resume(&self, thread_id: ThreadId) -> RootResumeReservation {
++        let lock = {
++            let mut locks = self
++                .root_resume_locks
++                .lock()
++                .unwrap_or_else(std::sync::PoisonError::into_inner);
++            let entry = locks.entry(thread_id).or_insert_with(|| RootResumeEntry {
++                lock: Arc::new(AsyncMutex::new(())),
++                users: 0,
++            });
++            entry.users += 1;
++            Arc::clone(&entry.lock)
++        };
++        let ticket = RootResumeTicket {
++            thread_id,
++            locks: Arc::clone(&self.root_resume_locks),
++        };
++        RootResumeReservation {
++            _guard: lock.lock_owned().await,
++            _ticket: ticket,
++        }
+     }
+
+     /// Updates metadata without requiring a public `ThreadManager` handle.
+@@ -4344,6 +4528,19 @@ impl ThreadManagerState {
+                 thread.session.services.mcp_runtime.revoke_ema();
+             }
+         }
++        #[cfg(test)]
++        if let InitialHistory::Resumed(resumed) = &initial_history {
++            let pause = self
++                .root_startup_pauses
++                .lock()
++                .unwrap_or_else(std::sync::PoisonError::into_inner)
++                .get(&resumed.conversation_id)
++                .cloned();
++            if let Some(pause) = pause {
++                pause.reached.notify_one();
++                pause.release.notified().await;
++            }
++        }
+         let supplied_thread_instructions =
+             thread_extension_init.remove::<InheritedThreadInstructions>();
+         let supplied_exec_policy = thread_extension_init.remove::<InheritedExecPolicy>();
+diff --git a/codex-rs/core/src/thread_manager_tests.rs b/codex-rs/core/src/thread_manager_tests.rs
+index 41e2c3570dd12abd6b340812bf70c088e922f943..b1d0da7b38d5f2f499f1dd5c78f461fc8aece397 100644
+--- a/codex-rs/core/src/thread_manager_tests.rs
++++ b/codex-rs/core/src/thread_manager_tests.rs
+@@ -780,7 +780,7 @@ async fn resumed_root_reuses_retained_agent_control() {
+     });
+
+     let (selected, lifecycle_mutation) = manager
+-        .agent_control_for_initial_history(&config, &history)
++        .agent_control_for_initial_history(&config, &history, /*share_root*/ false)
+         .await
+         .expect("select retained root control");
+
+@@ -788,6 +788,639 @@ async fn resumed_root_reuses_retained_agent_control() {
+     assert!(lifecycle_mutation.is_some());
+ }
+
++fn cold_root_resume_options(config: &Config, thread_id: ThreadId) -> StartThreadOptions {
++    StartThreadOptions {
++        initial_history: InitialHistory::Resumed(ResumedHistory {
++            conversation_id: thread_id,
++            history_revision: None,
++            history: Arc::new(vec![RolloutItem::SessionMeta(Box::new(SessionMetaLine {
++                meta: SessionMeta {
++                    id: thread_id,
++                    session_id: thread_id.into(),
++                    source: SessionSource::VSCode,
++                    ..SessionMeta::default()
++                },
++                git: None,
++            }))]),
++            rollout_path: None,
++        }),
++        environments: Some(Vec::new()),
++        ..StartThreadOptions::new(config.clone())
++    }
++}
++
++fn root_resume_owners(manager: &ThreadManager, thread_id: ThreadId) -> usize {
++    manager
++        .state
++        .root_resume_locks
++        .lock()
++        .expect("root resume locks")
++        .get(&thread_id)
++        .map_or(0, |entry| entry.users)
++}
++
++#[tokio::test]
++async fn root_resume_sharing_requires_unambiguous_owned_metadata() {
++    let (_home, config, manager) = startup_fixture().await;
++    let id = ThreadId::new();
++    let mut options = cold_root_resume_options(&config, id);
++    assert!(manager.shareable_root_resume(&options));
++
++    options.attached_thread = true;
++    assert!(!manager.shareable_root_resume(&options));
++    options.attached_thread = false;
++    options.session_source = Some(SessionSource::Unknown);
++    assert!(!manager.shareable_root_resume(&options));
++    options.session_source = None;
++    let InitialHistory::Resumed(history) = &mut options.initial_history else {
++        panic!("expected resumed history");
++    };
++    let items = Arc::make_mut(&mut history.history);
++    let RolloutItem::SessionMeta(line) = &mut items[0] else {
++        panic!("expected session metadata");
++    };
++    line.meta.parent_thread_id = Some(ThreadId::new());
++    assert!(!manager.shareable_root_resume(&options));
++    let InitialHistory::Resumed(history) = &mut options.initial_history else {
++        unreachable!();
++    };
++    let RolloutItem::SessionMeta(line) = &mut Arc::make_mut(&mut history.history)[0] else {
++        unreachable!();
++    };
++    line.meta.parent_thread_id = None;
++    line.meta.attached_thread = true;
++    assert!(!manager.shareable_root_resume(&options));
++    let InitialHistory::Resumed(history) = &mut options.initial_history else {
++        unreachable!();
++    };
++    let RolloutItem::SessionMeta(line) = &mut Arc::make_mut(&mut history.history)[0] else {
++        unreachable!();
++    };
++    line.meta.attached_thread = false;
++    line.meta.subagent_history_start_ordinal = Some(1);
++    assert!(!manager.shareable_root_resume(&options));
++    let InitialHistory::Resumed(history) = &mut options.initial_history else {
++        unreachable!();
++    };
++    let RolloutItem::SessionMeta(line) = &mut Arc::make_mut(&mut history.history)[0] else {
++        unreachable!();
++    };
++    line.meta.subagent_history_start_ordinal = None;
++    line.meta.id = ThreadId::new();
++    assert!(!manager.shareable_root_resume(&options));
++
++    let mut options = cold_root_resume_options(&config, id);
++    let InitialHistory::Resumed(history) = &mut options.initial_history else {
++        unreachable!();
++    };
++    Arc::make_mut(&mut history.history).clear();
++    assert!(!manager.shareable_root_resume(&options));
++
++    let mut options = cold_root_resume_options(&config, id);
++    let InitialHistory::Resumed(history) = &mut options.initial_history else {
++        unreachable!();
++    };
++    let items = Arc::make_mut(&mut history.history);
++    let RolloutItem::SessionMeta(line) = &items[0] else {
++        unreachable!();
++    };
++    let mut foreign = line.clone();
++    foreign.meta.id = ThreadId::new();
++    items.push(RolloutItem::SessionMeta(foreign));
++    assert!(!manager.shareable_root_resume(&options));
++
++    let mut options = cold_root_resume_options(&config, id);
++    let InitialHistory::Resumed(history) = &mut options.initial_history else {
++        unreachable!();
++    };
++    let RolloutItem::SessionMeta(line) = &mut Arc::make_mut(&mut history.history)[0] else {
++        unreachable!();
++    };
++    line.meta.forked_from_id = Some(ThreadId::new());
++    assert!(!manager.shareable_root_resume(&options));
++
++    let manager = manager.with_agent_control_factory(|_| async {
++        Err(CodexErr::UnsupportedOperation("test factory".to_string()))
++    });
++    assert!(!manager.shareable_root_resume(&cold_root_resume_options(&config, id)));
++}
++
++#[tokio::test]
++async fn retained_root_registry_upgrades_to_exclusive_lifecycle_admission() {
++    let (_home, config, manager) = startup_fixture().await;
++    let id = ThreadId::new();
++    let retained = manager.agent_control_for_config(&config);
++    retained.register_session_root(id, /*current_parent_thread_id*/ None);
++    manager
++        .state
++        .retained_agent_controls
++        .lock()
++        .expect("retained controls")
++        .insert(id, retained.clone());
++    let history = cold_root_resume_options(&config, id).initial_history;
++    let reader = manager.state.lifecycle_mutation.read().await;
++    let mut selection =
++        Box::pin(manager.agent_control_for_initial_history(&config, &history, /*share_root*/ true));
++    assert!(futures::poll!(selection.as_mut()).is_pending());
++    assert!(manager.state.lifecycle_mutation.try_read().is_err());
++    drop(reader);
++    let std::task::Poll::Ready(Ok((selected, Some(guard)))) = futures::poll!(selection.as_mut())
++    else {
++        panic!("retained registry did not acquire exclusive admission");
++    };
++    assert!(selected.shares_current_agent_registry(&retained));
++    assert!(matches!(&guard, RootResumeGuard::Exclusive { .. }));
++    assert!(manager.state.lifecycle_mutation.try_read().is_err());
++    drop(guard);
++}
++
++#[tokio::test]
++async fn bounded_root_startup_readers_wait_behind_a_queued_writer() {
++    let (_home, config, manager) = startup_fixture().await;
++    let mut readers = Vec::new();
++    for _ in 0..MAX_CONCURRENT_ROOT_RESUMES {
++        let history = cold_root_resume_options(&config, ThreadId::new()).initial_history;
++        let (_, guard) = manager
++            .agent_control_for_initial_history(&config, &history, /*share_root*/ true)
++            .await
++            .expect("acquire root reader");
++        readers.push(guard.expect("root guard"));
++    }
++    let mut writer = Box::pin(manager.state.lock_lifecycle_mutation());
++    assert!(futures::poll!(writer.as_mut()).is_pending());
++    let late_history = cold_root_resume_options(&config, ThreadId::new()).initial_history;
++    let mut late = Box::pin(manager.agent_control_for_initial_history(
++        &config,
++        &late_history,
++        /*share_root*/ true,
++    ));
++    assert!(futures::poll!(late.as_mut()).is_pending());
++    drop(readers);
++    assert!(futures::poll!(late.as_mut()).is_pending());
++    let std::task::Poll::Ready(writer) = futures::poll!(writer.as_mut()) else {
++        panic!("queued writer did not acquire before the later root");
++    };
++    assert!(futures::poll!(late.as_mut()).is_pending());
++    let cancelled_id = ThreadId::new();
++    let cancelled_history = cold_root_resume_options(&config, cancelled_id).initial_history;
++    let mut cancelled = Box::pin(manager.agent_control_for_initial_history(
++        &config,
++        &cancelled_history,
++        /*share_root*/ true,
++    ));
++    assert!(futures::poll!(cancelled.as_mut()).is_pending());
++    assert_eq!(root_resume_owners(&manager, cancelled_id), 1);
++    drop(cancelled);
++    assert_eq!(root_resume_owners(&manager, cancelled_id), 0);
++    drop(writer);
++    let std::task::Poll::Ready(Ok((_, Some(late_guard)))) = futures::poll!(late.as_mut()) else {
++        panic!("later root did not acquire after the writer");
++    };
++    drop(late_guard);
++}
++
++#[tokio::test]
++async fn same_root_selection_waits_while_unrelated_root_can_share() {
++    let temp_dir = tempdir().expect("tempdir");
++    let mut config = test_config().await;
++    config.codex_home = temp_dir.path().join("codex-home").abs();
++    config.cwd = config.codex_home.abs();
++    std::fs::create_dir_all(&config.codex_home).expect("create codex home");
++    let manager = ThreadManager::with_models_provider_and_home_for_tests(
++        CodexAuth::from_api_key("dummy"),
++        config.model_provider.clone(),
++        config.codex_home.to_path_buf(),
++        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
++    );
++    let first_id = ThreadId::new();
++    let other_id = ThreadId::new();
++    assert_ne!(first_id, other_id);
++
++    // A resumed startup reaches this map only after it has selected its registry
++    // under lifecycle_mutation. Holding the map makes that point deterministic.
++    let threads = manager.state.threads.write().await;
++    let mut first = Box::pin(manager.start_thread(cold_root_resume_options(&config, first_id)));
++    assert!(futures::poll!(first.as_mut()).is_pending());
++    assert!(manager.state.lifecycle_mutation.try_write().is_err());
++
++    let same_history = cold_root_resume_options(&config, first_id).initial_history;
++    let other_history = cold_root_resume_options(&config, other_id).initial_history;
++    let mut same = Box::pin(manager.agent_control_for_initial_history(
++        &config,
++        &same_history,
++        /*share_root*/ true,
++    ));
++    assert!(futures::poll!(same.as_mut()).is_pending());
++    let mut other = Box::pin(manager.agent_control_for_initial_history(
++        &config,
++        &other_history,
++        /*share_root*/ true,
++    ));
++    let std::task::Poll::Ready(Ok((_, Some(other_guard)))) = futures::poll!(other.as_mut()) else {
++        panic!("unrelated registry selection did not share lifecycle admission");
++    };
++    drop(other_guard);
++
++    drop(first);
++    let std::task::Poll::Ready(Ok((_, Some(same_guard)))) = futures::poll!(same.as_mut()) else {
++        panic!("queued same-ID registry selection did not acquire the lifecycle mutex");
++    };
++    drop(same_guard);
++    assert!(manager.state.lifecycle_mutation.try_write().is_ok());
++    drop(threads);
++}
++
++#[tokio::test]
++async fn cold_root_resume_respects_queued_eviction_and_membership_fence() {
++    let temp_dir = tempdir().expect("tempdir");
++    let mut config = test_config().await;
++    config.codex_home = temp_dir.path().join("codex-home").abs();
++    config.cwd = config.codex_home.abs();
++    std::fs::create_dir_all(&config.codex_home).expect("create codex home");
++    let manager = ThreadManager::with_models_provider_and_home_for_tests(
++        CodexAuth::from_api_key("dummy"),
++        config.model_provider.clone(),
++        config.codex_home.to_path_buf(),
++        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
++    );
++    let first_id = ThreadId::new();
++    let other_id = ThreadId::new();
++    assert_ne!(first_id, other_id);
++
++    let threads = manager.state.threads.write().await;
++    let mut first = Box::pin(manager.start_thread(cold_root_resume_options(&config, first_id)));
++    assert!(futures::poll!(first.as_mut()).is_pending());
++    assert!(manager.state.lifecycle_mutation.try_write().is_err());
++    let mut eviction = Box::pin(manager.prepare_current_agent_membership_eviction(first_id));
++    assert!(futures::poll!(eviction.as_mut()).is_pending());
++    let mut other = Box::pin(manager.start_thread(cold_root_resume_options(&config, other_id)));
++    assert!(futures::poll!(other.as_mut()).is_pending());
++
++    drop(first);
++    assert!(futures::poll!(other.as_mut()).is_pending());
++    assert!(futures::poll!(eviction.as_mut()).is_pending());
++    drop(threads);
++    let std::task::Poll::Ready(eviction) = futures::poll!(eviction.as_mut()) else {
++        panic!("queued eviction did not acquire the lifecycle mutex before the later resume");
++    };
++    let eviction = eviction.expect("prepare membership eviction");
++
++    let threads = manager.state.threads.write().await;
++    assert!(futures::poll!(other.as_mut()).is_pending());
++    assert!(manager.state.lifecycle_mutation.try_write().is_err());
++    drop(other);
++    let rejected = manager
++        .start_thread(cold_root_resume_options(&config, first_id))
++        .await;
++    assert!(matches!(
++        &rejected,
++        Err(error) if matches!(error.details(), CodexErrorDetails::UnsupportedOperation(_))
++    ));
++    drop(eviction);
++    let mut retry = Box::pin(manager.start_thread(cold_root_resume_options(&config, first_id)));
++    assert!(futures::poll!(retry.as_mut()).is_pending());
++    assert!(manager.state.lifecycle_mutation.try_write().is_err());
++    drop(retry);
++    assert!(manager.state.lifecycle_mutation.try_write().is_ok());
++    drop(threads);
++}
++
++async fn saved_cold_root_history(manager: &ThreadManager, config: &Config) -> InitialHistory {
++    let source = Box::pin(manager.start_thread(StartThreadOptions {
++        environments: Some(Vec::new()),
++        ..StartThreadOptions::new(config.clone())
++    }))
++    .await
++    .expect("start source root");
++    source.thread.ensure_rollout_materialized().await;
++    source
++        .thread
++        .flush_rollout()
++        .await
++        .expect("flush source root");
++    let path = source.thread.rollout_path().expect("source root rollout");
++    source
++        .thread
++        .shutdown_and_wait()
++        .await
++        .expect("shutdown source root");
++    manager.remove_thread(&source.thread_id).await;
++    RolloutRecorder::get_rollout_history(&path)
++        .await
++        .expect("read source root history")
++}
++
++#[tokio::test]
++async fn unrelated_root_completes_during_paused_startup_and_same_id_reuses_runtime() {
++    let (_home, config, manager) = startup_fixture().await;
++    let first_history = saved_cold_root_history(&manager, &config).await;
++    let other_history = saved_cold_root_history(&manager, &config).await;
++    let InitialHistory::Resumed(first_saved) = &first_history else {
++        panic!("first source is not resumed history");
++    };
++    let first_id = first_saved.conversation_id;
++    let options = |history| StartThreadOptions {
++        initial_history: history,
++        environments: Some(Vec::new()),
++        ..StartThreadOptions::new(config.clone())
++    };
++    assert!(manager.shareable_root_resume(&options(first_history.clone())));
++    assert!(manager.shareable_root_resume(&options(other_history.clone())));
++    let pause = Arc::new(RootStartupPause::default());
++    manager
++        .state
++        .root_startup_pauses
++        .lock()
++        .expect("startup pauses")
++        .insert(first_id, Arc::clone(&pause));
++    let mut first = Box::pin(manager.start_thread(options(first_history.clone())));
++    tokio::select! {
++        result = &mut first => panic!("first startup did not pause: {}", result.is_ok()),
++        result = tokio::time::timeout(Duration::from_secs(30), pause.reached.notified()) => {
++            result.expect("first startup did not reach the pause");
++        }
++    }
++    let mut same = Box::pin(manager.start_thread(options(first_history.clone())));
++    assert!(futures::poll!(same.as_mut()).is_pending());
++    assert_eq!(root_resume_owners(&manager, first_id), 2);
++    drop(same);
++    assert_eq!(root_resume_owners(&manager, first_id), 1);
++    let mut same = Box::pin(manager.start_thread(options(first_history)));
++    assert!(futures::poll!(same.as_mut()).is_pending());
++    assert_eq!(root_resume_owners(&manager, first_id), 2);
++    let other = tokio::time::timeout(
++        Duration::from_secs(30),
++        Box::pin(manager.start_thread(options(other_history))),
++    )
++    .await
++    .expect("unrelated root waited for paused startup")
++    .expect("resume unrelated root");
++    assert!(futures::poll!(same.as_mut()).is_pending());
++    assert!(futures::poll!(first.as_mut()).is_pending());
++
++    pause.release.notify_one();
++    let first = tokio::time::timeout(Duration::from_secs(30), &mut first)
++        .await
++        .expect("first root timed out after release")
++        .expect("resume first root");
++    let same = tokio::time::timeout(Duration::from_secs(30), &mut same)
++        .await
++        .expect("same-ID resume timed out")
++        .expect("resume same root");
++    assert!(Arc::ptr_eq(&first.thread, &same.thread));
++    assert_eq!(root_resume_owners(&manager, first_id), 0);
++    first
++        .thread
++        .shutdown_and_wait()
++        .await
++        .expect("shutdown first");
++    other
++        .thread
++        .shutdown_and_wait()
++        .await
++        .expect("shutdown other");
++}
++
++#[tokio::test]
++async fn cancelling_paused_root_releases_same_id_reservation() {
++    let (_home, config, manager) = startup_fixture().await;
++    let history = saved_cold_root_history(&manager, &config).await;
++    let InitialHistory::Resumed(saved) = &history else {
++        panic!("source is not resumed history");
++    };
++    let id = saved.conversation_id;
++    let options = |history| StartThreadOptions {
++        initial_history: history,
++        environments: Some(Vec::new()),
++        ..StartThreadOptions::new(config.clone())
++    };
++    assert!(manager.shareable_root_resume(&options(history.clone())));
++    let pause = Arc::new(RootStartupPause::default());
++    manager
++        .state
++        .root_startup_pauses
++        .lock()
++        .expect("startup pauses")
++        .insert(id, Arc::clone(&pause));
++    let mut first = Box::pin(manager.start_thread(options(history.clone())));
++    tokio::select! {
++        result = &mut first => panic!("first startup did not pause: {}", result.is_ok()),
++        result = tokio::time::timeout(Duration::from_secs(30), pause.reached.notified()) => {
++            result.expect("first startup did not reach the pause");
++        }
++    }
++    let mut same = Box::pin(manager.start_thread(options(history)));
++    assert!(futures::poll!(same.as_mut()).is_pending());
++    assert_eq!(root_resume_owners(&manager, id), 2);
++    manager
++        .state
++        .root_startup_pauses
++        .lock()
++        .expect("startup pauses")
++        .remove(&id);
++    drop(first);
++    assert_eq!(root_resume_owners(&manager, id), 1);
++    let resumed = tokio::time::timeout(Duration::from_secs(30), &mut same)
++        .await
++        .expect("same-ID retry waited after cancellation")
++        .expect("resume after cancellation");
++    assert_eq!(root_resume_owners(&manager, id), 0);
++    resumed
++        .thread
++        .shutdown_and_wait()
++        .await
++        .expect("shutdown resumed root");
++}
++
++#[tokio::test]
++async fn queued_eviction_precedes_later_root_and_fences_archive_and_delete() {
++    for archive in [true, false] {
++        let (_home, config, manager) = startup_fixture().await;
++        let first_history = saved_cold_root_history(&manager, &config).await;
++        let other_history = saved_cold_root_history(&manager, &config).await;
++        let InitialHistory::Resumed(first_saved) = &first_history else {
++            panic!("first source is not resumed history");
++        };
++        let first_id = first_saved.conversation_id;
++        let first_path = first_saved
++            .rollout_path
++            .clone()
++            .expect("first rollout path");
++        let InitialHistory::Resumed(other_saved) = &other_history else {
++            panic!("other source is not resumed history");
++        };
++        let other_id = other_saved.conversation_id;
++        let options = |history| StartThreadOptions {
++            initial_history: history,
++            environments: Some(Vec::new()),
++            ..StartThreadOptions::new(config.clone())
++        };
++        assert!(manager.shareable_root_resume(&options(first_history.clone())));
++        assert!(manager.shareable_root_resume(&options(other_history.clone())));
++        let pause = Arc::new(RootStartupPause::default());
++        manager
++            .state
++            .root_startup_pauses
++            .lock()
++            .expect("startup pauses")
++            .insert(first_id, Arc::clone(&pause));
++        let mut first = Box::pin(manager.start_thread(options(first_history.clone())));
++        tokio::select! {
++            result = &mut first => panic!("first startup did not pause: {}", result.is_ok()),
++            result = tokio::time::timeout(Duration::from_secs(30), pause.reached.notified()) => {
++                result.expect("first startup did not reach the pause");
++            }
++        }
++        let mut eviction = Box::pin(manager.prepare_current_agent_membership_eviction(first_id));
++        assert!(futures::poll!(eviction.as_mut()).is_pending());
++        let mut other = Box::pin(manager.start_thread(options(other_history)));
++        assert!(futures::poll!(other.as_mut()).is_pending());
++        assert_eq!(root_resume_owners(&manager, other_id), 1);
++        assert!(manager.state.lifecycle_mutation.try_read().is_err());
++        pause.release.notify_one();
++        let first = tokio::time::timeout(Duration::from_secs(30), &mut first)
++            .await
++            .expect("first root timed out")
++            .expect("resume first root");
++        assert!(futures::poll!(other.as_mut()).is_pending());
++        let eviction = tokio::time::timeout(Duration::from_secs(30), &mut eviction)
++            .await
++            .expect("queued eviction timed out")
++            .expect("capture membership eviction");
++        assert!(eviction.candidate_thread_ids().contains(&first_id));
++        let other = tokio::time::timeout(Duration::from_secs(30), &mut other)
++            .await
++            .expect("unrelated root timed out after eviction capture")
++            .expect("resume unrelated root");
++        let rejected = manager.start_thread(options(first_history)).await;
++        assert!(matches!(
++            &rejected,
++            Err(error) if matches!(error.details(), CodexErrorDetails::UnsupportedOperation(_))
++        ));
++        first
++            .thread
++            .shutdown_and_wait()
++            .await
++            .expect("shutdown first");
++        manager.remove_thread(&first_id).await;
++        if archive {
++            manager
++                .state
++                .thread_store
++                .archive_thread(codex_thread_store::ArchiveThreadParams {
++                    thread_id: first_id,
++                })
++                .await
++                .expect("archive fenced root");
++            let archived = config
++                .codex_home
++                .join(codex_rollout::ARCHIVED_SESSIONS_SUBDIR)
++                .join(first_path.file_name().expect("rollout filename"));
++            assert!(archived.exists());
++        } else {
++            manager
++                .state
++                .thread_store
++                .delete_thread(DeleteThreadParams {
++                    thread_id: first_id,
++                })
++                .await
++                .expect("delete fenced root");
++        }
++        assert!(!first_path.exists());
++        eviction.evict_exact(&[first_id]).await.expect("evict root");
++        other
++            .thread
++            .shutdown_and_wait()
++            .await
++            .expect("shutdown other");
++    }
++}
++
++#[tokio::test]
++async fn completed_cold_roots_preserve_same_id_and_queued_eviction_order() {
++    let temp_dir = tempdir().expect("tempdir");
++    let mut config = test_config().await;
++    config.codex_home = temp_dir.path().join("codex-home").abs();
++    config.cwd = config.codex_home.abs();
++    std::fs::create_dir_all(&config.codex_home).expect("create codex home");
++    let manager = ThreadManager::with_models_provider_and_home_for_tests(
++        CodexAuth::from_api_key("dummy"),
++        config.model_provider.clone(),
++        config.codex_home.to_path_buf(),
++        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
++    );
++    let first_history = saved_cold_root_history(&manager, &config).await;
++    let other_history = saved_cold_root_history(&manager, &config).await;
++    let InitialHistory::Resumed(first_saved) = &first_history else {
++        panic!("first source is not resumed history");
++    };
++    let first_id = first_saved.conversation_id;
++    let InitialHistory::Resumed(other_saved) = &other_history else {
++        panic!("other source is not resumed history");
++    };
++    let other_id = other_saved.conversation_id;
++    assert_ne!(first_id, other_id);
++    let options = |history| StartThreadOptions {
++        initial_history: history,
++        environments: Some(Vec::new()),
++        ..StartThreadOptions::new(config.clone())
++    };
++
++    let threads = manager.state.threads.write().await;
++    let mut first = Box::pin(manager.start_thread(options(first_history.clone())));
++    assert!(futures::poll!(first.as_mut()).is_pending());
++    assert!(manager.state.lifecycle_mutation.try_write().is_err());
++    let mut same = Box::pin(manager.start_thread(options(first_history.clone())));
++    assert!(futures::poll!(same.as_mut()).is_pending());
++    let mut eviction = Box::pin(manager.prepare_current_agent_membership_eviction(first_id));
++    assert!(futures::poll!(eviction.as_mut()).is_pending());
++    let mut other = Box::pin(manager.start_thread(options(other_history)));
++    assert!(futures::poll!(other.as_mut()).is_pending());
++    drop(threads);
++
++    let first = tokio::time::timeout(Duration::from_secs(30), &mut first)
++        .await
++        .expect("first root startup timed out")
++        .expect("resume first root");
++    assert_eq!(first.thread_id, first_id);
++    assert!(futures::poll!(other.as_mut()).is_pending());
++    let eviction = tokio::time::timeout(Duration::from_secs(30), &mut eviction)
++        .await
++        .expect("queued eviction timed out")
++        .expect("capture membership eviction");
++    assert!(eviction.candidate_thread_ids().contains(&first_id));
++    let other = tokio::time::timeout(Duration::from_secs(30), &mut other)
++        .await
++        .expect("unrelated root startup timed out")
++        .expect("resume unrelated root");
++    assert_eq!(other.thread_id, other_id);
++
++    let rejected = tokio::time::timeout(Duration::from_secs(30), &mut same)
++        .await
++        .expect("same-ID resume timed out behind eviction");
++    assert!(matches!(
++        &rejected,
++        Err(error) if matches!(error.details(), CodexErrorDetails::UnsupportedOperation(_))
++    ));
++    drop(eviction);
++    let after_fence = manager
++        .start_thread(options(first_history))
++        .await
++        .expect("resume after eviction fence is released");
++    assert!(Arc::ptr_eq(&first.thread, &after_fence.thread));
++    first
++        .thread
++        .shutdown_and_wait()
++        .await
++        .expect("shutdown first root");
++    other
++        .thread
++        .shutdown_and_wait()
++        .await
++        .expect("shutdown other root");
++}
++
+ #[tokio::test]
+ async fn persisted_v1_history_wins_over_configured_v2_for_spawn() {
+     let temp_dir = tempdir().expect("tempdir");
+diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
+index 858b6839b77a79fa432d3a84afc189f9697c620b..8abfc5111a27d4d1a2c6fddd4fcbd91a7419aee3 100644
+--- a/codex-rs/thread-store/src/local/rollout_lineage.rs
++++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
+@@ -2731,17 +2731,26 @@ fn compressed_history_position_matches(
+         if next == end.end_byte_offset && line.last() != Some(&b'\n') {
+             return Ok(false);
+         }
+-        let parsed = codex_rollout::parse_rollout_line_bytes(&line);
++        // Before the byte boundary, a valid lower ordinal or no ordinal cannot affect the
++        // result even if the payload is malformed. Decode the complete record for boundary
++        // candidates and envelope errors, where canonical compatibility semantics matter.
++        let skip_full_decode = offset < end.end_byte_offset
++            && codex_rollout::rollout_ordinal_from_slice(&line).is_ok_and(|ordinal| {
++                ordinal.is_none_or(|ordinal| ordinal < end.end_ordinal_exclusive)
++            });
++        let parsed = (!skip_full_decode).then(|| codex_rollout::parse_rollout_line_bytes(&line));
+         if parsed
+             .as_ref()
+-            .ok()
++            .and_then(|parsed| parsed.as_ref().ok())
+             .and_then(|line| line.ordinal)
+             .is_some_and(|ordinal| ordinal >= end.end_ordinal_exclusive)
+         {
+             return Ok(end.end_byte_offset <= offset
+                 && (end.end_byte_offset == offset || suffix_is_unordinaled));
+         }
+-        if offset >= end.end_byte_offset && !parsed.is_ok_and(|line| line.ordinal.is_none()) {
++        if offset >= end.end_byte_offset
++            && !parsed.is_some_and(|parsed| parsed.is_ok_and(|line| line.ordinal.is_none()))
++        {
+             suffix_is_unordinaled = false;
+         }
+         offset = next;
+diff --git a/codex-rs/thread-store/src/local/rollout_lineage_tests.rs b/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
+index 892d2497356efb6929692e7e21b4490628c3454d..5aea2d83457686fe627135080813024cbdd9457b 100644
+--- a/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
++++ b/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
+@@ -601,6 +601,197 @@ async fn compressed_position_checks_byte_and_ordinal_boundaries() {
+     assert!(super::validate_compressed_history_position(&zst, good, || true).is_err());
+ }
+
++#[test]
++fn compressed_position_fast_scan_matches_canonical_for_damaged_records() {
++    use std::io::BufRead;
++
++    fn canonical(reader: impl std::io::Read, end: HistoryPosition) -> std::io::Result<bool> {
++        let mut reader = std::io::BufReader::new(reader);
++        let mut offset = 0u64;
++        let mut suffix_is_unordinaled = true;
++        let mut line = Vec::new();
++        loop {
++            line.clear();
++            let count = reader.read_until(b'\n', &mut line)?;
++            if count == 0 {
++                return Ok(end.end_byte_offset <= offset
++                    && (end.end_byte_offset == offset || suffix_is_unordinaled));
++            }
++            let next = offset.checked_add(count as u64).expect("test offset");
++            if offset < end.end_byte_offset && end.end_byte_offset < next {
++                return Ok(false);
++            }
++            if next == end.end_byte_offset && line.last() != Some(&b'\n') {
++                return Ok(false);
++            }
++            let parsed = codex_rollout::parse_rollout_line_bytes(&line);
++            if parsed
++                .as_ref()
++                .ok()
++                .and_then(|line| line.ordinal)
++                .is_some_and(|ordinal| ordinal >= end.end_ordinal_exclusive)
++            {
++                return Ok(end.end_byte_offset <= offset
++                    && (end.end_byte_offset == offset || suffix_is_unordinaled));
++            }
++            if offset >= end.end_byte_offset && !parsed.is_ok_and(|line| line.ordinal.is_none()) {
++                suffix_is_unordinaled = false;
++            }
++            offset = next;
++        }
++    }
++
++    let home = TempDir::new().expect("temp dir");
++    let thread_id = ThreadId::new();
++    let path = write_rollout(home.path(), thread_id, None, 4);
++    let valid = fs::read(path).expect("read rollout");
++    let cases: &[&[u8]] = &[
++        b"{\"ordinal\":1,\"ordinal\":9,\"type\":\"unknown\"}\n",
++        b"{\"timestamp\":\"x\",\"ordinal\":9,\"ordinal\":1,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
++        b"{\"timestamp\":\"x\",\"ordinal\":1,\"ordinal\":9,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
++        b"{\"ordinal\":2,\"type\":\"unknown\"}\n",
++        b"{\"ordinal\":null,\"type\":\"unknown\"}\n",
++        b"{\"timestamp\":\"x\",\"ordinal\":null,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
++        b"{\"timestamp\":\"x\",\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
++        b"{\"timestamp\":\"x\",\"ordinal\":-1,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
++        b"{\"timestamp\":\"x\",\"ordinal\":1.0,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
++        b"{\"timestamp\":\"x\",\"ordinal\":1e0,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
++        b"{\"ordinal\":2,\"payload\":\n",
++        b"{}\n",
++        b"\n",
++        b"{\"ordinal\":18446744073709551616}\n",
++        b"{\"ordinal\":2}",
++    ];
++    for (line, expected) in [(cases[1], 1), (cases[2], 9)] {
++        assert_eq!(
++            codex_rollout::parse_rollout_line_bytes(line)
++                .expect("valid duplicate-key record")
++                .ordinal,
++            Some(expected)
++        );
++    }
++    for damaged in cases {
++        for before in [true, false] {
++            let bytes = if before {
++                [*damaged, valid.as_slice()].concat()
++            } else {
++                [valid.as_slice(), *damaged].concat()
++            };
++            for offset in 0..=bytes.len() + 1 {
++                for ordinal in 0..=6 {
++                    let end = HistoryPosition {
++                        thread_id,
++                        end_ordinal_exclusive: ordinal,
++                        end_byte_offset: offset as u64,
++                    };
++                    assert_eq!(
++                        compressed_history_position_matches(bytes.as_slice(), end).unwrap(),
++                        canonical(bytes.as_slice(), end).unwrap(),
++                        "before={before}, offset={offset}, ordinal={ordinal}, damaged={damaged:?}"
++                    );
++                }
++            }
++        }
++    }
++}
++
++#[test]
++fn compressed_position_still_drains_corrupt_tail_and_observes_cancellation() {
++    let home = TempDir::new().expect("temp dir");
++    let thread_id = ThreadId::new();
++    let path = write_rollout(home.path(), thread_id, None, 4);
++    let end = history_position(&path, thread_id, 1);
++    let bytes = fs::read(&path).expect("read rollout");
++    let mut encoded = zstd::encode_all(bytes.as_slice(), 0).expect("compress rollout");
++    let compressed = path.with_extension("jsonl.zst");
++    fs::write(&compressed, &encoded).expect("write compressed rollout");
++    let cancelled = super::validate_compressed_history_position(&compressed, end, || true)
++        .expect_err("cancel before first read");
++    assert!(cancelled.to_string().contains("rollout read cancelled"));
++    encoded.pop().expect("truncate compressed frame");
++    fs::write(&compressed, encoded).expect("write truncated rollout");
++    assert!(
++        super::validate_compressed_history_position(&compressed, end, || false).is_err(),
++        "the decoder must validate the compressed tail after the cutoff"
++    );
++}
++
++#[test]
++fn compressed_position_cancellation_stops_before_next_decoder_read() {
++    use std::io;
++    use std::io::Read;
++    use std::sync::Arc;
++    use std::sync::atomic::AtomicBool;
++    use std::sync::atomic::AtomicUsize;
++    use std::sync::atomic::Ordering;
++    use std::sync::mpsc;
++    use std::time::Duration;
++
++    struct FirstReadBarrier<R> {
++        decoder: R,
++        reads: Arc<AtomicUsize>,
++        completed: mpsc::Sender<usize>,
++        release: mpsc::Receiver<()>,
++    }
++
++    impl<R: Read> Read for FirstReadBarrier<R> {
++        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
++            let count = self.reads.fetch_add(1, Ordering::SeqCst);
++            let limit = buffer.len().min(1);
++            let read = self.decoder.read(&mut buffer[..limit])?;
++            if count == 0 {
++                self.completed
++                    .send(read)
++                    .expect("report first decoder read");
++                self.release
++                    .recv_timeout(Duration::from_secs(10))
++                    .expect("release first decoder read");
++            }
++            Ok(read)
++        }
++    }
++
++    let bytes = b"{\"ordinal\":1,\"type\":\"unknown\"}\n";
++    let compressed = zstd::encode_all(bytes.as_slice(), 0).expect("compress rollout");
++    let cancelled = Arc::new(AtomicBool::new(false));
++    let reads = Arc::new(AtomicUsize::new(0));
++    let (completed_tx, completed_rx) = mpsc::channel();
++    let (release_tx, release_rx) = mpsc::channel();
++    let worker_cancelled = Arc::clone(&cancelled);
++    let worker_reads = Arc::clone(&reads);
++    let worker = std::thread::spawn(move || {
++        let decoder = zstd::stream::read::Decoder::new(compressed.as_slice())
++            .expect("open compressed rollout");
++        let reader = super::CancellableRolloutReader {
++            inner: FirstReadBarrier {
++                decoder,
++                reads: worker_reads,
++                completed: completed_tx,
++                release: release_rx,
++            },
++            is_cancelled: || worker_cancelled.load(Ordering::SeqCst),
++        };
++        compressed_history_position_matches(
++            io::BufReader::new(reader),
++            HistoryPosition {
++                thread_id: ThreadId::new(),
++                end_ordinal_exclusive: 2,
++                end_byte_offset: bytes.len() as u64,
++            },
++        )
++    });
++    assert_eq!(
++        completed_rx.recv_timeout(Duration::from_secs(10)).unwrap(),
++        1,
++        "the first decoder read must return real data"
++    );
++    cancelled.store(true, Ordering::SeqCst);
++    release_tx.send(()).expect("release first decoder read");
++    let error = worker.join().expect("join scanner").expect_err("cancelled");
++    assert_eq!(error.to_string(), "rollout read cancelled");
++    assert_eq!(reads.load(Ordering::SeqCst), 1, "no later decoder read");
++}
++
+ #[tokio::test]
+ async fn resolves_archived_ancestors() {
+     let home = TempDir::new().expect("temp dir");
+diff --git a/codex-rs/thread-store/src/local/rollout_migration/archive_gate.rs b/codex-rs/thread-store/src/local/rollout_migration/archive_gate.rs
+index 72727c44ef59e1f1a0e34b22f2cb4704a3acf9f2..787d7faa9ae854c5ffbf14eaef8e22bd89d8fad6 100644
+--- a/codex-rs/thread-store/src/local/rollout_migration/archive_gate.rs
++++ b/codex-rs/thread-store/src/local/rollout_migration/archive_gate.rs
+@@ -55,34 +55,44 @@ pub(in crate::local) fn try_acquire(home: &Path) -> ThreadStoreResult<ArchivePub
+     }
+ }
+
+-pub(super) fn pins(journal: &LineageMigrationJournal) -> HashSet<(ThreadId, PathBuf)> {
++fn pin_entries(journal: &LineageMigrationJournal) -> impl Iterator<Item = (ThreadId, &Path)> {
+     journal
+         .sources
+         .iter()
+         .chain(&journal.authentication_sources)
+-        .map(|source| (source.thread_id, source.path.clone()))
++        .map(|source| (source.thread_id, source.path.as_path()))
+         .chain(
+             journal
+                 .history_bases
+                 .iter()
+-                .map(|source| (source.thread_id, source.path.clone())),
++                .map(|source| (source.thread_id, source.path.as_path())),
+         )
+         .chain(
+             journal
+                 .reference_dependencies
+                 .iter()
+-                .map(|source| (source.thread_id, source.path.clone())),
++                .map(|source| (source.thread_id, source.path.as_path())),
+         )
+         .chain(
+             journal
+                 .targets
+                 .iter()
+                 .chain(journal.review_input_target.iter())
+-                .map(|target| (target.thread_id, target.path.clone())),
++                .map(|target| (target.thread_id, target.path.as_path())),
+         )
++}
++
++pub(super) fn pins(journal: &LineageMigrationJournal) -> HashSet<(ThreadId, PathBuf)> {
++    pin_entries(journal)
++        .map(|(thread_id, path)| (thread_id, path.to_path_buf()))
+         .collect()
+ }
+
++pub(super) fn same_pins(left: &LineageMigrationJournal, right: &LineageMigrationJournal) -> bool {
++    // Journals normally retain pin order; reordered or duplicate pins still use set equality.
++    pin_entries(left).eq(pin_entries(right)) || pins(left) == pins(right)
++}
++
+ fn physical_path(path: &Path) -> ThreadStoreResult<PathBuf> {
+     match std::fs::canonicalize(path) {
+         Ok(path) => Ok(codex_rollout::plain_rollout_path(&path)),
+diff --git a/codex-rs/thread-store/src/local/rollout_migration/lineage.rs b/codex-rs/thread-store/src/local/rollout_migration/lineage.rs
+index 4426080e0a4b464a7092a03efca7abd4ab3ca26d..8b291a01100b45a55b8582e3951287e4c594ce68 100644
+--- a/codex-rs/thread-store/src/local/rollout_migration/lineage.rs
++++ b/codex-rs/thread-store/src/local/rollout_migration/lineage.rs
+@@ -1344,6 +1344,8 @@ async fn plan_source(
+                 )
+                 .await?
+                 {
++                    validate_native_replay_end(&dependency.path, position).await?;
++                    dependency.replay_end = Some(position);
+                     source = dependency;
+                 } else {
+                     history_bases.push(LegacyHistoryBaseDependency {
+@@ -1387,12 +1389,60 @@ async fn native_prefix_is_addressable(
+             .map_err(migration_error)?)
+ }
+
++#[cfg(test)]
++struct NativeEndValidationPause {
++    entered: tokio::sync::Notify,
++    release: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
++    finished: tokio::sync::Notify,
++    read_started: std::sync::atomic::AtomicBool,
++    cancellation_result: std::sync::Mutex<Option<String>>,
++    after_first_read: bool,
++    read_count: std::sync::atomic::AtomicUsize,
++}
++
++#[cfg(test)]
++static NATIVE_END_VALIDATION_PAUSES: std::sync::LazyLock<
++    std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<NativeEndValidationPause>>>,
++> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
++
+ /// Authenticate both coordinates without materializing a compressed predecessor in memory.
+ async fn validate_native_replay_end(path: &Path, end: HistoryPosition) -> ThreadStoreResult<()> {
+     let path = path.to_path_buf();
+-    tokio::task::spawn_blocking(move || {
++    let (stop, keep_running) = tokio::sync::oneshot::channel::<()>();
++    let result = tokio::task::spawn_blocking(move || {
++        #[cfg(test)]
++        let pause = NATIVE_END_VALIDATION_PAUSES.lock().unwrap().remove(&path);
++        #[cfg(test)]
++        let _finished = pause.as_ref().map(|pause| {
++            struct NotifyOnDrop(std::sync::Arc<NativeEndValidationPause>);
++            impl Drop for NotifyOnDrop {
++                fn drop(&mut self) {
++                    self.0.finished.notify_one();
++                }
++            }
++            if !pause.after_first_read {
++                pause.entered.notify_one();
++                let release = pause.release.lock().unwrap().take().unwrap();
++                let _ = release.blocking_recv();
++            }
++            NotifyOnDrop(pause.clone())
++        });
+         use std::io::BufRead;
+         use std::io::Read;
++        if stop.is_closed() {
++            let error = migration_error("native history cutoff validation cancelled");
++            #[cfg(test)]
++            if let Some(pause) = &pause {
++                *pause.cancellation_result.lock().unwrap() = Some(error.to_string());
++            }
++            return Err(error);
++        }
++        #[cfg(test)]
++        if let Some(pause) = &pause {
++            pause
++                .read_started
++                .store(true, std::sync::atomic::Ordering::SeqCst);
++        }
+         #[derive(serde::Deserialize)]
+         struct Ordinal {
+             ordinal: u64,
+@@ -1404,8 +1454,52 @@ async fn validate_native_replay_end(path: &Path, end: HistoryPosition) -> Thread
+         } else {
+             Box::new(file)
+         };
+-        let mut reader =
+-            std::io::BufReader::with_capacity(256 * 1024, decoded.take(end.end_byte_offset));
++        struct CancellableRead<'a, R> {
++            inner: R,
++            stop: &'a tokio::sync::oneshot::Sender<()>,
++            #[cfg(test)]
++            pause: Option<std::sync::Arc<NativeEndValidationPause>>,
++        }
++        impl<R: Read> Read for CancellableRead<'_, R> {
++            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
++                if self.stop.is_closed() {
++                    #[cfg(test)]
++                    if let Some(pause) = &self.pause {
++                        *pause.cancellation_result.lock().unwrap() = Some(
++                            migration_error("native history cutoff validation cancelled")
++                                .to_string(),
++                        );
++                    }
++                    return Err(std::io::Error::other(
++                        "native history cutoff validation cancelled",
++                    ));
++                }
++                let result = self.inner.read(buffer);
++                #[cfg(test)]
++                if let Some(pause) = &self.pause
++                    && result.as_ref().is_ok_and(|count| *count > 0)
++                    && pause
++                        .read_count
++                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
++                        == 0
++                    && pause.after_first_read
++                {
++                    pause.entered.notify_one();
++                    let release = pause.release.lock().unwrap().take().unwrap();
++                    let _ = release.blocking_recv();
++                }
++                result
++            }
++        }
++        let mut reader = std::io::BufReader::with_capacity(
++            256 * 1024,
++            CancellableRead {
++                inner: decoded.take(end.end_byte_offset),
++                stop: &stop,
++                #[cfg(test)]
++                pause: pause.clone(),
++            },
++        );
+         let mut bytes = Vec::new();
+         let mut offset = 0_u64;
+         let mut expected = None;
+@@ -1443,7 +1537,185 @@ async fn validate_native_replay_end(path: &Path, end: HistoryPosition) -> Thread
+         Ok(())
+     })
+     .await
+-    .map_err(migration_error)?
++    .map_err(migration_error)?;
++    drop(keep_running);
++    result
++}
++
++#[cfg(test)]
++mod cutoff_cancellation_tests {
++    use super::*;
++
++    #[tokio::test]
++    async fn cutoff_validation_accepts_valid_prefix_without_cancellation() {
++        let home = tempfile::tempdir().unwrap();
++        let path = home.path().join("source.jsonl");
++        let bytes = b"{\"ordinal\":0}\n";
++        std::fs::write(&path, bytes).unwrap();
++        let position = HistoryPosition {
++            thread_id: ThreadId::new(),
++            end_ordinal_exclusive: 1,
++            end_byte_offset: bytes.len() as u64,
++        };
++        validate_native_replay_end(&path, position)
++            .await
++            .expect("valid prefix");
++    }
++
++    #[tokio::test]
++    async fn cancelled_cutoff_validation_worker_continues_until_released() {
++        let home = tempfile::tempdir().unwrap();
++        let path = home.path().join("source.jsonl");
++        let bytes = b"{\"ordinal\":0}\n";
++        std::fs::write(&path, bytes).unwrap();
++        let (release, receiver) = tokio::sync::oneshot::channel();
++        let pause = std::sync::Arc::new(NativeEndValidationPause {
++            entered: tokio::sync::Notify::new(),
++            release: std::sync::Mutex::new(Some(receiver)),
++            finished: tokio::sync::Notify::new(),
++            read_started: std::sync::atomic::AtomicBool::new(false),
++            cancellation_result: std::sync::Mutex::new(None),
++            after_first_read: false,
++            read_count: std::sync::atomic::AtomicUsize::new(0),
++        });
++        NATIVE_END_VALIDATION_PAUSES
++            .lock()
++            .unwrap()
++            .insert(path.clone(), pause.clone());
++        let position = HistoryPosition {
++            thread_id: ThreadId::new(),
++            end_ordinal_exclusive: 1,
++            end_byte_offset: bytes.len() as u64,
++        };
++        let task = tokio::spawn(async move { validate_native_replay_end(&path, position).await });
++        tokio::time::timeout(std::time::Duration::from_secs(5), pause.entered.notified())
++            .await
++            .unwrap();
++        task.abort();
++        assert!(task.await.unwrap_err().is_cancelled());
++        assert!(
++            tokio::time::timeout(
++                std::time::Duration::from_millis(50),
++                pause.finished.notified()
++            )
++            .await
++            .is_err()
++        );
++        release.send(()).unwrap();
++        tokio::time::timeout(std::time::Duration::from_secs(5), pause.finished.notified())
++            .await
++            .unwrap();
++    }
++
++    #[tokio::test]
++    async fn cancelled_cutoff_validation_does_not_start_read_after_release() {
++        let home = tempfile::tempdir().unwrap();
++        let path = home.path().join("source.jsonl");
++        let bytes = b"{\"ordinal\":0}\n";
++        std::fs::write(&path, bytes).unwrap();
++        let (release, receiver) = tokio::sync::oneshot::channel();
++        let pause = std::sync::Arc::new(NativeEndValidationPause {
++            entered: tokio::sync::Notify::new(),
++            release: std::sync::Mutex::new(Some(receiver)),
++            finished: tokio::sync::Notify::new(),
++            read_started: std::sync::atomic::AtomicBool::new(false),
++            cancellation_result: std::sync::Mutex::new(None),
++            after_first_read: false,
++            read_count: std::sync::atomic::AtomicUsize::new(0),
++        });
++        NATIVE_END_VALIDATION_PAUSES
++            .lock()
++            .unwrap()
++            .insert(path.clone(), pause.clone());
++        let position = HistoryPosition {
++            thread_id: ThreadId::new(),
++            end_ordinal_exclusive: 1,
++            end_byte_offset: bytes.len() as u64,
++        };
++        let task = tokio::spawn(async move { validate_native_replay_end(&path, position).await });
++        tokio::time::timeout(std::time::Duration::from_secs(5), pause.entered.notified())
++            .await
++            .unwrap();
++        task.abort();
++        assert!(task.await.unwrap_err().is_cancelled());
++        release.send(()).unwrap();
++        tokio::time::timeout(std::time::Duration::from_secs(5), pause.finished.notified())
++            .await
++            .unwrap();
++        assert!(
++            !pause.read_started.load(std::sync::atomic::Ordering::SeqCst),
++            "cancelled validation must not start another file read"
++        );
++        let worker_result = pause.cancellation_result.lock().unwrap().clone();
++        eprintln!("cancelled cutoff validation worker result: {worker_result:?}");
++        assert_eq!(
++            worker_result.as_deref(),
++            Some(
++                "thread-store internal error: rollout migration failed: native history cutoff validation cancelled"
++            )
++        );
++    }
++
++    #[tokio::test]
++    async fn cancelled_cutoff_validation_stops_between_actual_reads() {
++        use std::io::Write;
++        let home = tempfile::tempdir().unwrap();
++        let path = home.path().join("source.jsonl");
++        let mut file = std::fs::File::create(&path).unwrap();
++        let count = 30_000_u64;
++        for ordinal in 0..count {
++            writeln!(file, "{{\"ordinal\":{ordinal}}}").unwrap();
++        }
++        drop(file);
++        let size = std::fs::metadata(&path).unwrap().len();
++        assert!(size > 256 * 1024);
++        let (release, receiver) = tokio::sync::oneshot::channel();
++        let pause = std::sync::Arc::new(NativeEndValidationPause {
++            entered: tokio::sync::Notify::new(),
++            release: std::sync::Mutex::new(Some(receiver)),
++            finished: tokio::sync::Notify::new(),
++            read_started: std::sync::atomic::AtomicBool::new(false),
++            cancellation_result: std::sync::Mutex::new(None),
++            after_first_read: true,
++            read_count: std::sync::atomic::AtomicUsize::new(0),
++        });
++        NATIVE_END_VALIDATION_PAUSES
++            .lock()
++            .unwrap()
++            .insert(path.clone(), pause.clone());
++        let position = HistoryPosition {
++            thread_id: ThreadId::new(),
++            end_ordinal_exclusive: count,
++            end_byte_offset: size,
++        };
++        let task = tokio::spawn(async move { validate_native_replay_end(&path, position).await });
++        tokio::time::timeout(std::time::Duration::from_secs(5), pause.entered.notified())
++            .await
++            .unwrap();
++        assert_eq!(
++            pause.read_count.load(std::sync::atomic::Ordering::SeqCst),
++            1
++        );
++        task.abort();
++        assert!(task.await.unwrap_err().is_cancelled());
++        release.send(()).unwrap();
++        tokio::time::timeout(std::time::Duration::from_secs(5), pause.finished.notified())
++            .await
++            .unwrap();
++        assert_eq!(
++            pause.read_count.load(std::sync::atomic::Ordering::SeqCst),
++            1,
++            "no second file read after cancellation"
++        );
++        let result = pause.cancellation_result.lock().unwrap().clone();
++        eprintln!("between-read cutoff validation worker result: {result:?}");
++        assert_eq!(
++            result.as_deref(),
++            Some(
++                "thread-store internal error: rollout migration failed: native history cutoff validation cancelled"
++            )
++        );
++    }
+ }
+
+ async fn logical_rollout_byte_count(path: &Path) -> ThreadStoreResult<u64> {
+diff --git a/codex-rs/thread-store/src/local/rollout_migration/lineage_journal.rs b/codex-rs/thread-store/src/local/rollout_migration/lineage_journal.rs
+index 1f53c33faa6f1c18965b57267b4f3be935f0a63d..59a36a8bddb7896eb1b4e8fc2f338d4f53e11210 100644
+--- a/codex-rs/thread-store/src/local/rollout_migration/lineage_journal.rs
++++ b/codex-rs/thread-store/src/local/rollout_migration/lineage_journal.rs
+@@ -613,7 +613,7 @@ async fn write_lineage_migration_journal_owned(
+     };
+     let introduces_pins = previous.as_ref().is_none_or(|previous| {
+         previous.selected_thread_id != journal.selected_thread_id
+-            || super::archive_gate::pins(previous) != super::archive_gate::pins(journal)
++            || !super::archive_gate::same_pins(previous, journal)
+     });
+     let publication_guard = if introduces_pins {
+         let home = path
+@@ -722,6 +722,48 @@ pub(super) fn parse_lineage_migration_journal(
+ mod tests {
+     use super::*;
+
++    #[test]
++    fn same_pins_matches_set_semantics_for_order_duplicates_and_changes() {
++        let id = ThreadId::new();
++        let target = |path: &str| LineageMigrationJournalTarget {
++            thread_id: id,
++            rollout_id: id,
++            segment_id: None,
++            path: PathBuf::from(path),
++            selected: false,
++            predecessor_segment_id: None,
++            staged_path: None,
++            start_ordinal: None,
++            end_ordinal_exclusive: None,
++            byte_count: None,
++            record_count: None,
++            sha256: None,
++            published_sha256: None,
++        };
++        let journal = LineageMigrationJournal {
++            version: LINEAGE_MIGRATION_JOURNAL_VERSION,
++            reuse_native_prefixes: false,
++            replay_native_rollbacks: false,
++            selected_thread_id: id,
++            selected_source_rollout_id: id,
++            phase: LineageMigrationPhase::Planned,
++            sources: Vec::new(),
++            authentication_sources: Vec::new(),
++            history_bases: Vec::new(),
++            reference_dependencies: Vec::new(),
++            targets: vec![target("a"), target("b")],
++            review_input_target: None,
++        };
++        let mut changed = journal.clone();
++        assert!(super::super::archive_gate::same_pins(&journal, &changed));
++        changed.targets.reverse();
++        assert!(super::super::archive_gate::same_pins(&journal, &changed));
++        changed.targets.push(target("a"));
++        assert!(super::super::archive_gate::same_pins(&journal, &changed));
++        changed.targets[0].path = PathBuf::from("c");
++        assert!(!super::super::archive_gate::same_pins(&journal, &changed));
++    }
++
+     #[test]
+     fn review_input_metadata_requires_all_staged_fields_or_none() {
+         let rollout_id = ThreadId::new();
+diff --git a/codex-rs/thread-store/src/local/rollout_migration/lineage_publish.rs b/codex-rs/thread-store/src/local/rollout_migration/lineage_publish.rs
+index 7ed8d5ba06ffa436af3efcfbe81b92353070af5b..4d13acf9ae69f499ee380585ea21c17e7120fc14 100644
+--- a/codex-rs/thread-store/src/local/rollout_migration/lineage_publish.rs
++++ b/codex-rs/thread-store/src/local/rollout_migration/lineage_publish.rs
+@@ -68,7 +68,7 @@ pub(super) async fn verify_published_lineage_targets(
+     Ok(())
+ }
+
+-async fn publish_one_target(
++pub(super) async fn publish_one_target(
+     target: &mut LineageMigrationJournalTarget,
+     codex_home: &Path,
+     review_input: bool,
+diff --git a/codex-rs/thread-store/src/local/rollout_migration/lineage_stage.rs b/codex-rs/thread-store/src/local/rollout_migration/lineage_stage.rs
+index 66075e70e5ec319c9ee04ca951011969b56a6789..519e08d07c2fd39b8792a93a48afef07088dc743 100644
+--- a/codex-rs/thread-store/src/local/rollout_migration/lineage_stage.rs
++++ b/codex-rs/thread-store/src/local/rollout_migration/lineage_stage.rs
+@@ -753,7 +753,12 @@ where
+         if raw.trim().is_empty() {
+             continue;
+         }
+-        if source.canonical_paginated_suffix && !plan.replay_native_rollbacks {
++        // Bounded sources must apply the ordinal cutoff and native filters before rewriting.
++        if source.canonical_paginated_suffix
++            && !plan.replay_native_rollbacks
++            && source.replay_end.is_none()
++            && source.native_replay.is_none()
++        {
+             let envelope =
+                 match super::ordinal_rewrite::OrdinalRecord::from_canonical(raw.as_bytes()) {
+                     Some(envelope) => envelope,
+diff --git a/codex-rs/thread-store/src/local/rollout_migration_tests.rs b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
+index 27103bf962f3a51158ffdd61e6b72a61a25530a3..da1c27d81526b0d70f88c4c346b83c95936b0f59 100644
+--- a/codex-rs/thread-store/src/local/rollout_migration_tests.rs
++++ b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
+@@ -2272,6 +2272,32 @@ async fn old_durable_native_parent_journals_keep_their_recorded_targets() {
+                 .acquire_migration_locks_for_test(child_id)
+                 .await
+                 .expect("reserve selected writer for publication");
++            assert!(
++                journal.targets.len() >= 2,
++                "fixture must have multiple targets"
++            );
++            super::lineage_publish::publish_one_target(
++                &mut journal.targets[0],
++                home.path(),
++                /*review_input*/ false,
++                &locks,
++            )
++            .await
++            .expect("publish first target");
++            write_lineage_migration_journal(&journal_path, &journal, &locks)
++                .await
++                .expect("persist first target identity");
++            drop(journal);
++            drop(locks);
++            let mut journal = read_lineage_migration_journal(&journal_path)
++                .await
++                .expect("reload partially published journal");
++            assert!(journal.targets[0].published_sha256.is_some());
++            assert!(journal.targets[1].published_sha256.is_none());
++            let locks = store
++                .acquire_migration_locks_for_test(child_id)
++                .await
++                .expect("reserve selected writer after interrupted publication");
+             super::lineage_publish::publish_lineage_targets(&journal_path, &mut journal, &locks)
+                 .await
+                 .expect("publish before phase update");
+@@ -3537,6 +3563,130 @@ async fn automatic_migration_rewrites_reference_behind_native_history_base() {
+     );
+ }
+
++#[tokio::test]
++async fn reference_backed_parent_migration_respects_fork_cutoff() {
++    let home = Arc::new(TempDir::new().unwrap());
++    let parent = ThreadId::new();
++    let child = ThreadId::new();
++    let oldest_rollout = ThreadId::new();
++    let oldest_segment = SegmentId::new();
++    let parent_segment = SegmentId::new();
++    let directory = home.path().join("sessions/2025/01/03");
++    let oldest = directory.join(format!(
++        "rollout-2025-01-03T12-00-00-{parent}_{oldest_rollout}.jsonl"
++    ));
++    let parent_root = directory.join(format!("rollout-2025-01-03T12-00-01-{parent}.jsonl"));
++    let child_root = directory.join(format!("rollout-2025-01-03T12-00-02-{child}.jsonl"));
++    let oldest_end = write_paginated_segment(
++        &oldest,
++        home.path(),
++        parent,
++        oldest_segment,
++        0,
++        vec![user_message("older visible")],
++    );
++    let cutoff_ordinal = write_paginated_segment(
++        &parent_root,
++        home.path(),
++        parent,
++        parent_segment,
++        oldest_end,
++        vec![
++            RolloutItem::RolloutReference(RolloutReferenceItem {
++                rollout_id: Some(oldest_rollout),
++                rollout_path: oldest.clone(),
++                thread_id: Some(parent),
++                rollout_timestamp: None,
++                segment_id: Some(oldest_segment),
++                max_depth: codex_rollout::MAX_ROLLOUT_REFERENCE_DEPTH,
++                nth_user_message: None,
++                compacted_replacement_history_filter_texts: None,
++            }),
++            user_message("parent visible"),
++        ],
++    );
++    let cutoff = HistoryPosition {
++        thread_id: parent,
++        end_ordinal_exclusive: cutoff_ordinal,
++        end_byte_offset: fs::metadata(&parent_root).unwrap().len(),
++    };
++    let after = RolloutLine {
++        timestamp: TIMESTAMP.to_string(),
++        ordinal: Some(cutoff_ordinal),
++        item: RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
++            thread_id: parent,
++            turn_id: "later-parent-turn".to_string(),
++            content_token_count: None,
++            item: TurnItem::UserMessage(UserMessageItem {
++                id: "after-fork-private".to_string(),
++                client_id: None,
++                content: vec![UserInput::Text {
++                    text: "after fork private".to_string(),
++                    text_elements: Vec::new(),
++                }],
++            }),
++            started_at_ms: None,
++            completed_at_ms: 1,
++        })),
++    };
++    writeln!(
++        fs::OpenOptions::new()
++            .append(true)
++            .open(&parent_root)
++            .unwrap(),
++        "{}",
++        serde_json::to_string(&after).unwrap()
++    )
++    .unwrap();
++    write_paginated_segment(
++        &child_root,
++        home.path(),
++        child,
++        SegmentId::new(),
++        cutoff_ordinal,
++        vec![user_message("child visible")],
++    );
++    set_history_base(&child_root, cutoff);
++    for coordinate in ["ordinal", "byte"] {
++        let mut invalid = cutoff;
++        if coordinate == "ordinal" {
++            invalid.end_ordinal_exclusive += 1;
++        } else {
++            invalid.end_byte_offset += 1;
++        }
++        set_history_base(&child_root, invalid);
++        assert!(
++            plan_legacy_lineage(home.path(), &child_root).await.is_err(),
++            "invalid {coordinate} cutoff must fail closed"
++        );
++    }
++    set_history_base(&child_root, cutoff);
++    let plan = plan_legacy_lineage(home.path(), &child_root)
++        .await
++        .expect("plan reference-backed fork");
++    let staged = stage_legacy_lineage(
++        &plan,
++        &home.path().join("rollout-migrations/fork-cutoff-stage"),
++        &IoOwner::Scratch(Arc::clone(&home)),
++    )
++    .await
++    .expect("stage fork without parent-only records");
++    let parent_source = plan
++        .sources
++        .iter()
++        .find(|source| source.path == parent_root)
++        .expect("planned parent root");
++    assert_eq!(parent_source.replay_end, Some(cutoff));
++    let staged_text = staged
++        .targets
++        .iter()
++        .map(|target| fs::read_to_string(&target.staged_path).unwrap())
++        .collect::<String>();
++    assert!(!staged_text.contains("after-fork-private"));
++    assert!(staged_text.contains("parent visible"));
++    assert!(staged_text.contains("child visible"));
++}
++
+ #[tokio::test]
+ async fn metadata_only_fork_read_defers_inherited_reference_until_history_read() {
+     let home = TempDir::new().expect("create Codex home");
