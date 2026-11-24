@@ -1,0 +1,3409 @@
+diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+index 5dab01608ed9e71e7d1e2b15dc153ba7078f536d..94af96323cb0338ecf25aa23698f111f330a996d 100644
+--- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
++++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+@@ -932,6 +932,482 @@ async fn initially_unavailable_default_secondary_joins_an_ordinary_later_turn()
+     .await
+ }
+
++#[tokio::test]
++async fn requested_secondary_is_verified_before_its_first_command() -> Result<()> {
++    for fork in [false, true] {
++        check_requested_secondary_before_first_command(fork)
++            .await
++            .with_context(|| format!("forked thread: {fork}"))?;
++    }
++    Ok(())
++}
++
++async fn check_requested_secondary_before_first_command(fork: bool) -> Result<()> {
++    const REMOTE_ID: &str = "requested-worker";
++    const STALLED_ID: &str = "unrelated-stalled-worker";
++    const FIRST_CALL: &str = "request-verification";
++    const CONCURRENT_CALL: &str = "concurrent-verification";
++    const RETRY_CALL: &str = "command-after-instructions";
++
++    let server = responses::start_mock_server().await;
++    let call = |id: &str| {
++        responses::sse(vec![
++            responses::ev_response_created(id),
++            responses::ev_exec_command_call_with_args(
++                id,
++                &json!({"cmd": "hostname -s", "environment_id": REMOTE_ID, "login": false}),
++            ),
++            responses::ev_completed(id),
++        ])
++    };
++    let mock = responses::mount_sse_sequence(
++        &server,
++        vec![
++            responses::sse(vec![
++                responses::ev_response_created("two-verifications"),
++                responses::ev_exec_command_call_with_args(
++                    FIRST_CALL,
++                    &json!({"cmd": "hostname -s", "environment_id": REMOTE_ID, "login": false}),
++                ),
++                responses::ev_exec_command_call_with_args(
++                    CONCURRENT_CALL,
++                    &json!({"cmd": "hostname -s", "environment_id": REMOTE_ID, "login": false}),
++                ),
++                responses::ev_completed("two-verifications"),
++            ]),
++            call(RETRY_CALL),
++            create_final_assistant_message_sse_response("done")?,
++        ],
++    )
++    .await;
++    let codex_home = TempDir::new()?;
++    let workspace_dir = TempDir::new()?;
++    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
++    std::fs::write(workspace.join("AGENTS.md"), "local workspace instructions")?;
++    let remote_source = PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?;
++    let target = TcpListener::bind("127.0.0.1:0").await?;
++    let stalled = TcpListener::bind("127.0.0.1:0").await?;
++    std::fs::write(
++        codex_home.path().join("environments.toml"),
++        format!(
++            "[[environments]]\nid = {REMOTE_ID:?}\nurl = \"ws://{}\"\n\n[[environments]]\nid = {STALLED_ID:?}\nurl = \"ws://{}\"\n",
++            target.local_addr()?,
++            stalled.local_addr()?,
++        ),
++    )?;
++    MockResponsesConfig::new(&server.uri())
++        .with_model("gpt-5.4")
++        .with_sandbox_mode("danger-full-access")
++        .with_provider_config("supports_websockets = false")
++        .enable_feature(Feature::UnifiedExec)
++        .write(codex_home.path())?;
++    let source_id = if fork {
++        Some(seed_resume_with_saved_environments(
++            codex_home.path(),
++            &workspace,
++            &[LOCAL_ENVIRONMENT_ID, REMOTE_ID, STALLED_ID],
++            true,
++            Some(REMOTE_ID),
++        )?)
++    } else {
++        None
++    };
++    let gate = Arc::new(Semaphore::new(0));
++    let target_requests = Arc::new(InstructionDiscoveryRequests::default());
++    let stalled_requests = Arc::new(InstructionDiscoveryRequests::default());
++    let (stop_target, target_stop) = oneshot::channel();
++    let target_task = tokio::spawn(serve_instruction_discovery_executor(
++        target,
++        InstructionDiscoveryExecutor::HeldMetadata {
++            source: remote_source,
++            gate: Arc::clone(&gate),
++            process_call_id: RETRY_CALL,
++        },
++        Arc::clone(&target_requests),
++        target_stop,
++    ));
++    let (stop_stalled, stalled_stop) = oneshot::channel();
++    let stalled_task = tokio::spawn(serve_instruction_discovery_executor(
++        stalled,
++        InstructionDiscoveryExecutor::Stalled,
++        Arc::clone(&stalled_requests),
++        stalled_stop,
++    ));
++    let mut app = TestAppServer::builder()
++        .with_codex_home(codex_home.path())
++        .without_auto_env()
++        .with_json_logging(OPTIONAL_VERIFICATION_LOG_FILTER)
++        .build_initialized()
++        .await?;
++    let thread_id = if let Some(source_id) = source_id {
++        let request = app
++            .send_raw_request(
++                "thread/fork",
++                Some(json!({"threadId": source_id, "excludeTurns": true})),
++            )
++            .await?;
++        let fork: ThreadForkResponse =
++            timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
++        fork.thread.id
++    } else {
++        let request = app
++            .send_thread_start_request(ThreadStartParams {
++                cwd: Some(workspace.to_string_lossy().into_owned()),
++                ephemeral: Some(true),
++                ..Default::default()
++            })
++            .await?;
++        let thread: ThreadStartResponse =
++            timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
++        thread.thread.id
++    };
++    timeout(
++        LOCAL_CONVERSATION_TIMEOUT,
++        target_requests.stalled_metadata_seen.notified(),
++    )
++    .await?;
++    timeout(
++        LOCAL_CONVERSATION_TIMEOUT,
++        stalled_requests.stalled_metadata_seen.notified(),
++    )
++    .await?;
++
++    let (completed, ()) = timeout(LOCAL_CONVERSATION_TIMEOUT, async {
++        tokio::join!(
++            app.start_turn_and_wait_for_completion(text_turn_params(
++                thread_id,
++                "Use the selected worker.",
++            )),
++            async {
++                while mock.requests().is_empty() {
++                    tokio::time::sleep(Duration::from_millis(10)).await;
++                }
++                gate.add_permits(1);
++            }
++        )
++    })
++    .await?;
++    assert_eq!(completed?.turn.status, TurnStatus::Completed);
++    let model_requests = mock.requests();
++    assert_eq!(model_requests.len(), 3);
++    let target_label = format!("for `{REMOTE_ID}`");
++    assert!(
++        model_requests[0]
++            .message_input_texts("user")
++            .iter()
++            .all(|text| !text.contains(&target_label))
++    );
++    assert!(
++        model_requests[1]
++            .message_input_texts("user")
++            .iter()
++            .any(|text| text.contains(&target_label) && text.contains(AGENTS_INSTRUCTIONS))
++    );
++    for call_id in [FIRST_CALL, CONCURRENT_CALL] {
++        let (output, success) = model_requests[1]
++            .function_call_output_content_and_success(call_id)
++            .context("first command is deferred")?;
++        assert_ne!(success, Some(true));
++        assert!(
++            output
++                .as_deref()
++                .is_some_and(|output| output.contains("command was not run"))
++        );
++    }
++    assert_eq!(target_requests.process_starts.load(Ordering::Relaxed), 1);
++    assert_eq!(stalled_requests.process_starts.load(Ordering::Relaxed), 0);
++    let _ = stop_target.send(());
++    let _ = stop_stalled.send(());
++    timeout(DEFAULT_READ_TIMEOUT, target_task).await???;
++    timeout(DEFAULT_READ_TIMEOUT, stalled_task).await???;
++    Ok(())
++}
++
++#[tokio::test]
++async fn requested_secondary_bypasses_saturated_optional_verifiers() -> Result<()> {
++    use codex_app_server_protocol::EnvironmentAddResponse;
++    const TARGET: &str = "late-target";
++    const FIRST_CALL: &str = "priority-verification";
++    const RETRY_CALL: &str = "priority-command";
++
++    let server = responses::start_mock_server().await;
++    let call = |id: &str| {
++        responses::sse(vec![
++            responses::ev_response_created(id),
++            responses::ev_exec_command_call_with_args(
++                id,
++                &json!({"cmd": "hostname -s", "environment_id": TARGET, "login": false}),
++            ),
++            responses::ev_completed(id),
++        ])
++    };
++    let mock = responses::mount_sse_sequence(
++        &server,
++        vec![
++            call(FIRST_CALL),
++            call(RETRY_CALL),
++            create_final_assistant_message_sse_response("done")?,
++        ],
++    )
++    .await;
++    let codex_home = TempDir::new()?;
++    let workspace_dir = TempDir::new()?;
++    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
++    std::fs::write(workspace.join("AGENTS.md"), "local workspace instructions")?;
++    let remote_source = PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?;
++    let mut registrations = String::new();
++    let mut stalled_tasks = Vec::new();
++    let mut names = vec![LOCAL_ENVIRONMENT_ID.to_string()];
++    for index in 0..16 {
++        let name = format!("stalled-{index}");
++        let listener = TcpListener::bind("127.0.0.1:0").await?;
++        registrations.push_str(&format!(
++            "[[environments]]\nid = {name:?}\nurl = \"ws://{}\"\n\n",
++            listener.local_addr()?
++        ));
++        names.push(name);
++        let requests = Arc::new(InstructionDiscoveryRequests::default());
++        let (stop, stopped) = oneshot::channel();
++        let task = tokio::spawn(serve_instruction_discovery_executor(
++            listener,
++            InstructionDiscoveryExecutor::Stalled,
++            Arc::clone(&requests),
++            stopped,
++        ));
++        stalled_tasks.push((requests, stop, task));
++    }
++    names.push(TARGET.to_string());
++    std::fs::write(codex_home.path().join("environments.toml"), registrations)?;
++    MockResponsesConfig::new(&server.uri())
++        .with_model("gpt-5.4")
++        .with_sandbox_mode("danger-full-access")
++        .with_provider_config("supports_websockets = false")
++        .enable_feature(Feature::UnifiedExec)
++        .write(codex_home.path())?;
++    let ids = names.iter().map(String::as_str).collect::<Vec<_>>();
++    let source_id = seed_resume_with_saved_environments(
++        codex_home.path(),
++        &workspace,
++        &ids,
++        true,
++        Some(TARGET),
++    )?;
++    let mut app = TestAppServer::builder()
++        .with_codex_home(codex_home.path())
++        .without_auto_env()
++        .build_initialized()
++        .await?;
++    let request = app
++        .send_raw_request(
++            "thread/fork",
++            Some(json!({"threadId": source_id, "excludeTurns": true})),
++        )
++        .await?;
++    let fork: ThreadForkResponse =
++        timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
++    for (requests, _, _) in &stalled_tasks {
++        timeout(
++            LOCAL_CONVERSATION_TIMEOUT,
++            requests.stalled_metadata_seen.notified(),
++        )
++        .await?;
++    }
++
++    let listener = TcpListener::bind("127.0.0.1:0").await?;
++    let address = listener.local_addr()?;
++    let target_requests = Arc::new(InstructionDiscoveryRequests::default());
++    let (stop_target, target_stop) = oneshot::channel();
++    let target_task = tokio::spawn(serve_instruction_discovery_executor(
++        listener,
++        InstructionDiscoveryExecutor::ReadyWithProcess {
++            source: remote_source,
++            process_call_id: RETRY_CALL,
++        },
++        Arc::clone(&target_requests),
++        target_stop,
++    ));
++    let request = app
++        .send_raw_request(
++            "environment/add",
++            Some(json!({"environmentId": TARGET, "execServerUrl": format!("ws://{address}")})),
++        )
++        .await?;
++    let _: EnvironmentAddResponse =
++        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
++    let completed = timeout(
++        LOCAL_CONVERSATION_TIMEOUT,
++        app.start_turn_and_wait_for_completion(text_turn_params(
++            fork.thread.id,
++            "Use the selected worker.",
++        )),
++    )
++    .await??;
++    assert_eq!(completed.turn.status, TurnStatus::Completed);
++    let requests = mock.requests();
++    assert_eq!(requests.len(), 3);
++    assert!(
++        requests[0]
++            .message_input_texts("user")
++            .iter()
++            .all(|text| !text.contains(AGENTS_INSTRUCTIONS))
++    );
++    assert!(
++        requests[1]
++            .message_input_texts("user")
++            .iter()
++            .any(|text| text.contains(AGENTS_INSTRUCTIONS))
++    );
++    assert_eq!(target_requests.instruction_reads.load(Ordering::Relaxed), 1);
++    assert_eq!(target_requests.process_starts.load(Ordering::Relaxed), 1);
++    let _ = stop_target.send(());
++    timeout(DEFAULT_READ_TIMEOUT, target_task).await???;
++    for (_, stop, task) in stalled_tasks {
++        let _ = stop.send(());
++        timeout(DEFAULT_READ_TIMEOUT, task).await???;
++    }
++    Ok(())
++}
++
++#[tokio::test]
++async fn instruction_budget_denies_requested_worker_without_blocking_local_turns() -> Result<()> {
++    const TARGET: &str = "budget-worker";
++    const CALL: &str = "budget-worker-command";
++    const RETRY: &str = "budget-worker-retry";
++    let server = responses::start_mock_server().await;
++    let mock = responses::mount_sse_sequence(
++        &server,
++        vec![
++            responses::sse(vec![
++                responses::ev_response_created("budget-attempt"),
++                responses::ev_exec_command_call_with_args(
++                    CALL,
++                    &json!({"cmd": "hostname -s", "environment_id": TARGET, "login": false}),
++                ),
++                responses::ev_completed("budget-attempt"),
++            ]),
++            responses::sse(vec![
++                responses::ev_response_created("budget-retry"),
++                responses::ev_exec_command_call_with_args(
++                    RETRY,
++                    &json!({"cmd": "hostname -s", "environment_id": TARGET, "login": false}),
++                ),
++                responses::ev_completed("budget-retry"),
++            ]),
++            create_final_assistant_message_sse_response("continued locally")?,
++            create_final_assistant_message_sse_response("continued locally again")?,
++        ],
++    )
++    .await;
++    let codex_home = TempDir::new()?;
++    let workspace_dir = TempDir::new()?;
++    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
++    let local_instructions = "L".repeat(AGENTS_INSTRUCTIONS.len());
++    std::fs::write(workspace.join("AGENTS.md"), &local_instructions)?;
++    let remote_source = PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?;
++    let listener = TcpListener::bind("127.0.0.1:0").await?;
++    std::fs::write(
++        codex_home.path().join("environments.toml"),
++        format!(
++            "[[environments]]\nid = {TARGET:?}\nurl = \"ws://{}\"\n",
++            listener.local_addr()?
++        ),
++    )?;
++    MockResponsesConfig::new(&server.uri())
++        .with_model("gpt-5.4")
++        .with_sandbox_mode("danger-full-access")
++        .with_root_config(&format!(
++            "project_doc_max_bytes = {}",
++            AGENTS_INSTRUCTIONS.len()
++        ))
++        .with_provider_config("supports_websockets = false")
++        .enable_feature(Feature::UnifiedExec)
++        .write(codex_home.path())?;
++    let gate = Arc::new(Semaphore::new(0));
++    let requests = Arc::new(InstructionDiscoveryRequests::default());
++    let (stop, stopped) = oneshot::channel();
++    let executor = tokio::spawn(serve_instruction_discovery_executor(
++        listener,
++        InstructionDiscoveryExecutor::HeldMetadata {
++            source: remote_source,
++            gate: Arc::clone(&gate),
++            process_call_id: CALL,
++        },
++        Arc::clone(&requests),
++        stopped,
++    ));
++    let mut app = TestAppServer::builder()
++        .with_codex_home(codex_home.path())
++        .without_auto_env()
++        .with_json_logging(OPTIONAL_VERIFICATION_LOG_FILTER)
++        .build_initialized()
++        .await?;
++    let start = app
++        .send_thread_start_request(ThreadStartParams {
++            cwd: Some(workspace.to_string_lossy().into_owned()),
++            ephemeral: Some(true),
++            ..Default::default()
++        })
++        .await?;
++    let thread: ThreadStartResponse =
++        timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(start)).await??;
++    timeout(
++        LOCAL_CONVERSATION_TIMEOUT,
++        requests.stalled_metadata_seen.notified(),
++    )
++    .await?;
++    let thread_id = thread.thread.id;
++    let (completed, ()) = timeout(LOCAL_CONVERSATION_TIMEOUT, async {
++        tokio::join!(
++            app.start_turn_and_wait_for_completion(text_turn_params(
++                thread_id.clone(),
++                "Try the worker."
++            )),
++            async {
++                while mock.requests().is_empty() {
++                    tokio::time::sleep(Duration::from_millis(10)).await;
++                }
++                gate.add_permits(1);
++            }
++        )
++    })
++    .await?;
++    assert_eq!(completed?.turn.status, TurnStatus::Completed);
++    let first = mock.requests();
++    for (request, call) in [(&first[1], CALL), (&first[2], RETRY)] {
++        let (output, success) = request
++            .function_call_output_content_and_success(call)
++            .context("budget denial")?;
++        assert_ne!(success, Some(true));
++        assert!(
++            output
++                .as_deref()
++                .is_some_and(|text| text.contains("budget cannot include"))
++        );
++    }
++    assert_eq!(requests.process_starts.load(Ordering::Relaxed), 0);
++
++    let previous = app.json_log_events()?;
++    wait_for_optional_secondary_verification(&app, TARGET, &previous, true).await?;
++    let later = timeout(
++        LOCAL_CONVERSATION_TIMEOUT,
++        app.start_turn_and_wait_for_completion(text_turn_params(thread_id, "Continue locally.")),
++    )
++    .await??;
++    assert_eq!(later.turn.status, TurnStatus::Completed);
++    let model_requests = mock.requests();
++    assert_eq!(model_requests.len(), 4);
++    assert!(
++        model_requests[3]
++            .message_input_texts("user")
++            .iter()
++            .all(|text| !text.contains(AGENTS_INSTRUCTIONS))
++    );
++    assert_eq!(requests.process_starts.load(Ordering::Relaxed), 0);
++    let _ = stop.send(());
++    timeout(DEFAULT_READ_TIMEOUT, executor).await???;
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn initially_unavailable_default_secondary_rejects_replaced_registration() -> Result<()> {
+     check_initial_default_secondary_admission(
+@@ -2230,11 +2706,13 @@ async fn fork_with_unregistered_implicit_secondary_verifies_first_registration()
+     let listener = TcpListener::bind("127.0.0.1:0").await?;
+     let address = listener.local_addr()?;
+     let requests = Arc::new(InstructionDiscoveryRequests::default());
++    let gate = Arc::new(Semaphore::new(0));
+     let (stop, stop_receiver) = oneshot::channel();
+     let executor = tokio::spawn(serve_instruction_discovery_executor(
+         listener,
+-        InstructionDiscoveryExecutor::ReadyWithProcess {
++        InstructionDiscoveryExecutor::HeldMetadata {
+             source: remote_source,
++            gate: Arc::clone(&gate),
+             process_call_id: LATER_CALL,
+         },
+         Arc::clone(&requests),
+@@ -2277,6 +2755,7 @@ async fn fork_with_unregistered_implicit_secondary_verifies_first_registration()
+         .context("denial while AGENTS.md verification is pending")?;
+     assert_ne!(success, Some(true));
+     assert_eq!(output.as_deref(), Some(UNAVAILABLE));
++    gate.add_permits(1);
+     wait_for_optional_secondary_verification(&app, "late", &previous_events, true).await?;
+     let resumed = timeout(
+         BOUNDED_RESUME_TIMEOUT,
+@@ -3390,6 +3869,19 @@ async fn serve_instruction_discovery_executor(
+                 };
+                 anyhow::ensure!(request["params"]["metadata"]["toolCallId"] == *process_call_id);
+                 requests.process_starts.fetch_add(1, Ordering::Relaxed);
++                let process_id = &request["params"]["processId"];
++                for message in [
++                    json!({"method": "process/exited", "params": {
++                        "processId": process_id, "seq": 1, "exitCode": 0,
++                    }}),
++                    json!({"method": "process/closed", "params": {
++                        "processId": process_id, "seq": 2,
++                    }}),
++                ] {
++                    websocket
++                        .send(Message::Text(message.to_string().into()))
++                        .await?;
++                }
+                 json!({"processId": request["params"]["processId"], "sandboxType": "none"})
+             }
+             Some("process/read")
+@@ -3400,7 +3892,7 @@ async fn serve_instruction_discovery_executor(
+                 ) =>
+             {
+                 json!({
+-                    "chunks": [], "nextSeq": 0, "exited": true, "exitCode": 0, "closed": true, "failure": null,
++                    "chunks": [], "nextSeq": 3, "exited": true, "exitCode": 0, "closed": true, "failure": null,
+                 })
+             }
+             _ => {
+diff --git a/codex-rs/core/src/agents_md.rs b/codex-rs/core/src/agents_md.rs
+index f319b2387d0d9a6ab1026d2020f3c26ecee92d0e..70343865975276f06a94a11fc4a4abe3e94548a4 100644
+--- a/codex-rs/core/src/agents_md.rs
++++ b/codex-rs/core/src/agents_md.rs
+@@ -54,6 +54,24 @@ const AGENTS_MD_SEPARATOR: &str = "\n\n--- project-doc ---\n\n";
+
+ const PROJECT_DOC_BUDGET_GUIDANCE: &str = "Trim your project instructions to fit the budget. If you need to keep them all, increase `project_doc_max_bytes`.";
+
++/// Identifies an optional executor whose verified instructions do not fit the shared budget.
++#[derive(Debug)]
++pub(crate) struct VerifiedInstructionBudgetExceeded {
++    pub(crate) environment_id: String,
++}
++
++impl std::fmt::Display for VerifiedInstructionBudgetExceeded {
++    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(
++            formatter,
++            "The project instruction budget cannot include the complete verified AGENTS.md for environment `{}`. {PROJECT_DOC_BUDGET_GUIDANCE}",
++            self.environment_id
++        )
++    }
++}
++
++impl std::error::Error for VerifiedInstructionBudgetExceeded {}
++
+ // Metadata probes are cheap and the exec-server transport already bounds total in-flight calls.
+ // This covers typical project hierarchies in one remote round trip without monopolizing that
+ // transport when independent startup discovery runs concurrently.
+@@ -82,13 +100,35 @@ pub(crate) async fn load_project_instructions_with_startup(
+     warnings: &mut Vec<String>,
+ ) -> io::Result<LoadedAgentsMd> {
+     let mut loaded = LoadedAgentsMd::default();
+-    if config.active_project.is_untrusted() || config.project_doc_max_bytes == 0 {
++    if config.active_project.is_untrusted() {
++        return Ok(loaded);
++    }
++    if config.project_doc_max_bytes == 0
++        && !environments.turn_environments().any(|environment| {
++            environment
++                .verified_project_instructions
++                .as_ref()
++                .is_some_and(|instructions| !instructions.is_empty())
++        })
++    {
+         return Ok(loaded);
+     }
+
+     let mut remaining = config.project_doc_max_bytes;
+-    for turn_environment in environments.turn_environments() {
++    let mut turn_environments = environments.turn_environments();
++    while let Some(turn_environment) = turn_environments.next() {
+         if remaining == 0 {
++            for skipped in std::iter::once(turn_environment).chain(turn_environments) {
++                if skipped
++                    .verified_project_instructions
++                    .as_ref()
++                    .is_some_and(|verified| !verified.is_empty())
++                {
++                    return Err(io::Error::other(VerifiedInstructionBudgetExceeded {
++                        environment_id: skipped.selection.environment_id.clone(),
++                    }));
++                }
++            }
+             warnings.push(format!(
+                 "The {}-byte project instruction budget was exhausted before checking environment `{}` or any later environments. {PROJECT_DOC_BUDGET_GUIDANCE}",
+                 config.project_doc_max_bytes,
+@@ -130,16 +170,20 @@ pub(crate) async fn load_project_instructions_with_startup(
+         }
+
+         if let Some(verified) = &turn_environment.verified_project_instructions {
++            let required = verified
++                .entries
++                .iter()
++                .map(|entry| entry.contents.len())
++                .sum::<usize>();
++            if required > remaining {
++                return Err(io::Error::other(VerifiedInstructionBudgetExceeded {
++                    environment_id: turn_environment.selection.environment_id.clone(),
++                }));
++            }
+             for entry in &verified.entries {
+-                if remaining == 0 {
+-                    break;
+-                }
+-                let mut entry = entry.clone();
+-                let end = entry.contents.floor_char_boundary(remaining);
+-                entry.contents.truncate(end);
+                 remaining = remaining.saturating_sub(entry.contents.len());
+                 if !entry.contents.trim().is_empty() {
+-                    loaded.entries.push(entry);
++                    loaded.entries.push(entry.clone());
+                 }
+             }
+             continue;
+@@ -240,9 +284,14 @@ pub(crate) async fn verify_remote_project_instructions(
+     if config.active_project.is_untrusted() {
+         return Ok(LoadedAgentsMd::default());
+     }
++    if config.project_doc_max_bytes == 0 {
++        return Err(io::Error::other(format!(
++            "Cannot verify remote AGENTS.md with a zero-byte project instruction budget. {PROJECT_DOC_BUDGET_GUIDANCE}"
++        )));
++    }
+     let sandbox = instruction_discovery_sandbox(environment);
+     let mut warnings = Vec::new();
+-    read_agents_md_with_policy(
++    let loaded = read_agents_md_with_policy(
+         config,
+         environment.environment().get_filesystem().as_ref(),
+         &environment.selection.environment_id,
+@@ -252,8 +301,11 @@ pub(crate) async fn verify_remote_project_instructions(
+         FindUpErrorPolicy::Propagate,
+         &mut warnings,
+     )
+-    .await
+-    .map(Option::unwrap_or_default)
++    .await?;
++    if !warnings.is_empty() {
++        return Err(io::Error::other(warnings.join(" ")));
++    }
++    Ok(loaded.unwrap_or_default())
+ }
+
+ async fn read_environment_agents_md(
+@@ -518,6 +570,68 @@ pub struct LoadedAgentsMd {
+ }
+
+ impl LoadedAgentsMd {
++    /// Checks whether every verified project entry is present without truncation.
++    pub(crate) fn includes_project_entries(&self, verified: &LoadedAgentsMd) -> bool {
++        verified
++            .entries
++            .iter()
++            .all(|entry| self.entries.contains(entry))
++    }
++
++    /// Conservatively reserves the shared file budget for complete verified project entries.
++    pub(crate) fn can_include_project_entries(
++        &self,
++        verified: &LoadedAgentsMd,
++        budget: usize,
++    ) -> bool {
++        let current = self
++            .entries
++            .iter()
++            .filter(|entry| matches!(&entry.provenance, InstructionProvenance::Project { .. }))
++            .fold(0usize, |total, entry| {
++                total.saturating_add(entry.contents.len())
++            });
++        let additional = verified
++            .entries
++            .iter()
++            .filter(|entry| !self.entries.contains(entry))
++            .fold(0usize, |total, entry| {
++                total.saturating_add(entry.contents.len())
++            });
++        current.saturating_add(additional) <= budget
++    }
++
++    /// Adds one verified worker's entries in the current environment-selection order.
++    pub(crate) fn with_verified_project_entries(
++        &self,
++        verified: &LoadedAgentsMd,
++        environment_ids: &[&str],
++        environment_id: &str,
++    ) -> Option<LoadedAgentsMd> {
++        let target = environment_ids
++            .iter()
++            .position(|id| *id == environment_id)?;
++        let mut combined = self.clone();
++        let insertion = combined
++            .entries
++            .iter()
++            .position(|entry| match &entry.provenance {
++                InstructionProvenance::Project {
++                    environment_id: existing,
++                    ..
++                } => environment_ids
++                    .iter()
++                    .position(|id| *id == existing.as_str())
++                    .is_some_and(|position| position > target),
++                InstructionProvenance::Internal => false,
++            })
++            .unwrap_or(combined.entries.len());
++        combined
++            .entries
++            .splice(insertion..insertion, verified.entries.iter().cloned());
++        Some(combined)
++    }
++
+     /// Creates loaded instructions containing one user-level AGENTS.md entry.
+     pub fn new_user(contents: String, path: AbsolutePathBuf) -> Self {
+         if contents.trim().is_empty() {
+@@ -564,7 +678,7 @@ impl LoadedAgentsMd {
+         }
+     }
+
+-    fn is_empty(&self) -> bool {
++    pub(crate) fn is_empty(&self) -> bool {
+         self.user_instructions.is_none()
+             && self.thread_instructions.is_none()
+             && self
+diff --git a/codex-rs/core/src/agents_md_manager.rs b/codex-rs/core/src/agents_md_manager.rs
+index d4a4e9c24ca5831b3a84f394a7cdd65f9f6a104d..58e79a4ac0c8dded92a5fab0898b9750bf2050d9 100644
+--- a/codex-rs/core/src/agents_md_manager.rs
++++ b/codex-rs/core/src/agents_md_manager.rs
+@@ -41,9 +41,10 @@ pub(crate) struct SessionInstructions {
+ struct AgentsMdState {
+     instructions: SessionInstructions,
+     cache: AgentsMdCache,
++    primed: Option<PrimedAgentsMdCache>,
+ }
+
+-#[derive(Default)]
++#[derive(Clone, Default)]
+ struct AgentsMdCache {
+     selections: Option<Vec<TurnEnvironmentSelection>>,
+     project_doc_max_bytes: usize,
+@@ -52,6 +53,27 @@ struct AgentsMdCache {
+     loaded: Option<Arc<LoadedAgentsMd>>,
+ }
+
++/// Holds one prospective verified-worker context independently of the applied context.
++struct PrimedAgentsMdCache {
++    cache: AgentsMdCache,
++    user: Option<Instructions>,
++    thread: Option<Instructions>,
++}
++
++impl AgentsMdCache {
++    fn matches(
++        &self,
++        selections: &[TurnEnvironmentSelection],
++        verified: &[Option<Arc<LoadedAgentsMd>>],
++        config: &Config,
++    ) -> bool {
++        self.selections.as_deref() == Some(selections)
++            && self.verified_project_instructions == verified
++            && self.active_project_trust_level == config.active_project.trust_level
++            && self.project_doc_max_bytes == config.project_doc_max_bytes
++    }
++}
++
+ impl AgentsMdManager {
+     pub(crate) fn new(mut instructions: SessionInstructions) -> Self {
+         instructions.user = normalize_instructions(instructions.user);
+@@ -61,10 +83,118 @@ impl AgentsMdManager {
+             state: Mutex::new(AgentsMdState {
+                 instructions,
+                 cache: AgentsMdCache::default(),
++                primed: None,
+             }),
+         }
+     }
+
++    /// Extends a still-current step's cached instructions without rereading other executors.
++    pub(crate) async fn prime_verified_secondary(
++        &self,
++        config: &Config,
++        previous: &TurnEnvironmentSnapshot,
++        previous_loaded: Option<&Arc<LoadedAgentsMd>>,
++        next: &TurnEnvironmentSnapshot,
++        environment_id: &str,
++        verified: &LoadedAgentsMd,
++    ) -> bool {
++        let Ok(_refresh_guard) = self.refresh_lock.acquire().await else {
++            return false;
++        };
++        let mut state = self.state.lock().await;
++        let previous_selections = previous
++            .turn_environments()
++            .map(|environment| environment.selection.clone())
++            .collect::<Vec<_>>();
++        let previous_verified = previous
++            .turn_environments()
++            .map(|environment| environment.verified_project_instructions.clone())
++            .collect::<Vec<_>>();
++        let next_selections = next
++            .turn_environments()
++            .map(|environment| environment.selection.clone())
++            .collect::<Vec<_>>();
++        let next_verified = next
++            .turn_environments()
++            .map(|environment| environment.verified_project_instructions.clone())
++            .collect::<Vec<_>>();
++        let retained = next_selections
++            .iter()
++            .filter(|selection| selection.environment_id != environment_id)
++            .cloned()
++            .collect::<Vec<_>>();
++        let target_matches = next.turn_environments().any(|environment| {
++            environment.selection.environment_id == environment_id
++                && environment.verified_project_instructions.as_deref() == Some(verified)
++        });
++        if state.instructions.project_snapshot.is_some()
++            || !target_matches
++            || retained != previous_selections
++        {
++            return false;
++        }
++        let prior = previous_loaded
++            .map(|loaded| loaded.as_ref().clone())
++            .unwrap_or_default();
++        if !prior.can_include_project_entries(verified, config.project_doc_max_bytes) {
++            return false;
++        }
++        let ids = next_selections
++            .iter()
++            .map(|selection| selection.environment_id.as_str())
++            .collect::<Vec<_>>();
++        let Some(combined) = prior.with_verified_project_entries(verified, &ids, environment_id)
++        else {
++            return false;
++        };
++        if !combined.includes_project_entries(verified) {
++            return false;
++        }
++        let same_combined = |cache: &AgentsMdCache| {
++            cache.matches(&next_selections, &next_verified, config)
++                && match &cache.loaded {
++                    Some(current) => current.as_ref() == &combined,
++                    None => combined.is_empty(),
++                }
++        };
++        if same_combined(&state.cache)
++            || state
++                .primed
++                .as_ref()
++                .is_some_and(|primed| same_combined(&primed.cache))
++        {
++            return true;
++        }
++        let same_previous = |cache: &AgentsMdCache| {
++            cache.matches(&previous_selections, &previous_verified, config)
++                && match (&cache.loaded, previous_loaded) {
++                    (Some(current), Some(previous)) => Arc::ptr_eq(current, previous),
++                    (None, None) => true,
++                    _ => false,
++                }
++        };
++        if !same_previous(&state.cache)
++            && !state
++                .primed
++                .as_ref()
++                .is_some_and(|primed| same_previous(&primed.cache))
++        {
++            return false;
++        }
++        state.primed = Some(PrimedAgentsMdCache {
++            cache: AgentsMdCache {
++                selections: Some(next_selections),
++                project_doc_max_bytes: config.project_doc_max_bytes,
++                verified_project_instructions: next_verified,
++                active_project_trust_level: config.active_project.trust_level,
++                loaded: (!combined.is_empty()).then(|| Arc::new(combined)),
++            },
++            user: previous_loaded.and_then(|loaded| loaded.user_instructions.clone()),
++            thread: previous_loaded.and_then(|loaded| loaded.thread_instructions.clone()),
++        });
++        true
++    }
++
+     /// Resolves and validates one coherent snapshot for startup or a request boundary.
+     /// Providers own fetching and caching. Warnings survive validation failures;
+     /// only validated snapshots replace the applied host instructions.
+@@ -101,22 +231,39 @@ impl AgentsMdManager {
+             .map(|environment| environment.verified_project_instructions.clone())
+             .collect::<Vec<_>>();
+         let active_project_trust_level = config.active_project.trust_level;
+-        let (mut instructions, cached, refresh_repository) = {
++        let (mut instructions, cached, refresh_repository, cached_user, cached_thread, from_primed) = {
+             let mut state = self.state.lock().await;
+-            let refresh_repository = state.cache.selections.as_ref() != Some(&selections)
+-                || state.cache.active_project_trust_level != active_project_trust_level
+-                || state.cache.project_doc_max_bytes != config.project_doc_max_bytes
+-                || state.cache.verified_project_instructions != verified_project_instructions;
+-            if refresh_repository {
++            if state
++                .cache
++                .matches(&selections, &verified_project_instructions, config)
++            {
++                (
++                    state.instructions.clone(),
++                    state.cache.loaded.clone(),
++                    false,
++                    state.instructions.user.clone(),
++                    state.instructions.thread.clone(),
++                    false,
++                )
++            } else if let Some(primed) = state.primed.as_ref().filter(|primed| {
++                primed
++                    .cache
++                    .matches(&selections, &verified_project_instructions, config)
++            }) {
++                (
++                    state.instructions.clone(),
++                    primed.cache.loaded.clone(),
++                    false,
++                    primed.user.clone(),
++                    primed.thread.clone(),
++                    true,
++                )
++            } else {
+                 // Tightened read permissions must not leave inaccessible instructions visible,
+                 // even if discovery fails or the caller cancels the refresh.
+                 state.cache = AgentsMdCache::default();
++                (state.instructions.clone(), None, true, None, None, false)
+             }
+-            (
+-                state.instructions.clone(),
+-                state.cache.loaded.clone(),
+-                refresh_repository,
+-            )
+         };
+         let mut warnings = Vec::new();
+         if let Some(provider) = &instructions.user_provider {
+@@ -135,10 +282,12 @@ impl AgentsMdManager {
+                 validate_thread_instruction_size(input.text.len())?;
+             }
+             if !refresh_repository {
+-                let state = self.state.lock().await;
+-                if state.instructions.user == instructions.user
+-                    && state.instructions.thread == instructions.thread
+-                {
++                if cached_user == instructions.user && cached_thread == instructions.thread {
++                    if from_primed {
++                        let mut state = self.state.lock().await;
++                        state.cache = state.primed.as_ref().expect("primed refresh").cache.clone();
++                        state.instructions = instructions.clone();
++                    }
+                     return Ok(cached);
+                 }
+             }
+@@ -182,14 +331,22 @@ impl AgentsMdManager {
+                 }
+             }
+             let mut state = self.state.lock().await;
+-            state.instructions = instructions;
+-            state.cache = AgentsMdCache {
++            let cache = AgentsMdCache {
+                 selections: Some(selections),
+                 project_doc_max_bytes: budget,
+                 verified_project_instructions,
+                 active_project_trust_level,
+                 loaded: loaded.clone(),
+             };
++            if from_primed {
++                state.primed = Some(PrimedAgentsMdCache {
++                    cache: cache.clone(),
++                    user: instructions.user.clone(),
++                    thread: instructions.thread.clone(),
++                });
++            }
++            state.instructions = instructions;
++            state.cache = cache;
+             Ok(loaded)
+         }
+         .await;
+@@ -258,3 +415,147 @@ fn validate_thread_instruction_size(bytes: usize) -> CodexResult<()> {
+ fn normalize_instructions(instructions: Option<Instructions>) -> Option<Instructions> {
+     instructions.filter(|instructions| !instructions.text.trim().is_empty())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::config::ConfigBuilder;
++    use crate::config::PermissionProfileSnapshot;
++    use crate::environment_selection::EnvironmentConfigOrigin;
++    use crate::environment_selection::TurnEnvironmentState;
++    use crate::session::turn_context::TurnEnvironment;
++    use codex_exec_server::Environment;
++    use codex_protocol::config_types::WindowsSandboxLevel;
++    use codex_protocol::models::PermissionProfile;
++    use codex_protocol::protocol::EnvironmentConfig;
++    use codex_protocol::protocol::EnvironmentConfigState;
++    use codex_protocol::protocol::TurnEnvironmentSelection;
++    use codex_protocol::sandbox::SandboxType;
++    use codex_utils_absolute_path::AbsolutePathBuf;
++    use codex_utils_path_uri::PathUri;
++    use std::time::Duration;
++
++    #[tokio::test]
++    async fn concurrent_secondary_priming_waits_and_reuses_the_same_cached_context() {
++        let home = tempfile::tempdir().expect("codex home");
++        std::fs::write(home.path().join("AGENTS.md"), "old local instructions")
++            .expect("local instructions");
++        let mut config = ConfigBuilder::default()
++            .codex_home(home.path().to_path_buf())
++            .build()
++            .await
++            .expect("config");
++        config.cwd = AbsolutePathBuf::try_from(home.path()).expect("absolute cwd");
++        let selection = TurnEnvironmentSelection {
++            environment_id: "local".to_string(),
++            cwd: PathUri::from_abs_path(&config.cwd),
++            workspace_roots: Vec::new(),
++            config: EnvironmentConfigState::Ready(EnvironmentConfig {
++                environment_hooks: Default::default(),
++                allow_login_shell: true,
++                workspace_roots: Vec::new(),
++                windows_sandbox_level: WindowsSandboxLevel::Disabled,
++                windows_sandbox_type: SandboxType::None,
++                use_legacy_landlock: false,
++                permission_profile: PermissionProfileSnapshot::legacy(
++                    PermissionProfile::read_only(),
++                ),
++                shell_environment_policy: Default::default(),
++                exec_policy: None,
++                mcp_policy: None,
++                network_policy: None,
++                selected_capability_roots: Vec::new(),
++            }),
++            selected_capability_roots: Default::default(),
++        };
++        let primary = TurnEnvironment::new(
++            selection,
++            EnvironmentConfigOrigin::Thread,
++            Arc::new(Environment::default_for_tests()),
++            None,
++        );
++        let previous = TurnEnvironmentSnapshot {
++            environments: vec![TurnEnvironmentState::Ready(primary.clone())],
++            ..Default::default()
++        };
++        let verified = Arc::new(LoadedAgentsMd::from_text_for_testing(
++            "verified worker instructions",
++        ));
++        let mut target = primary.clone();
++        target.selection.environment_id = "worker".to_string();
++        target.verified_project_instructions = Some(Arc::clone(&verified));
++        let mut next = previous.clone();
++        next.environments.push(TurnEnvironmentState::Ready(target));
++        let manager = AgentsMdManager::new(SessionInstructions::default());
++        let (loaded, _) = manager.refresh(&config, &previous).await;
++        let loaded = loaded.expect("initial refresh");
++
++        let held = manager
++            .refresh_lock
++            .acquire()
++            .await
++            .expect("held refresh lock");
++        let first = manager.prime_verified_secondary(
++            &config,
++            &previous,
++            loaded.as_ref(),
++            &next,
++            "worker",
++            &verified,
++        );
++        let second = manager.prime_verified_secondary(
++            &config,
++            &previous,
++            loaded.as_ref(),
++            &next,
++            "worker",
++            &verified,
++        );
++        tokio::pin!(first, second);
++        assert!(
++            tokio::time::timeout(Duration::from_millis(20), &mut first)
++                .await
++                .is_err()
++        );
++        assert!(
++            tokio::time::timeout(Duration::from_millis(20), &mut second)
++                .await
++                .is_err()
++        );
++        drop(held);
++        let (first, second) = tokio::join!(first, second);
++        assert!(first && second);
++        let (cached, _) = manager.refresh(&config, &next).await;
++        let cached = cached
++            .expect("target refresh")
++            .expect("cached instructions");
++        assert!(cached.includes_project_entries(&verified));
++
++        // A speculative request for an older selection must not evict the primed target.
++        std::fs::write(home.path().join("AGENTS.md"), "new local instructions")
++            .expect("changed instructions");
++        let other_dir = home.path().join("other");
++        std::fs::create_dir(&other_dir).expect("other cwd");
++        let mut other = primary;
++        other.selection.environment_id = "other".to_string();
++        other.selection.cwd =
++            PathUri::from_abs_path(&AbsolutePathBuf::try_from(other_dir).expect("absolute cwd"));
++        let mut older = previous.clone();
++        older.environments.push(TurnEnvironmentState::Ready(other));
++        let (stale, _) = manager.refresh(&config, &older).await;
++        assert!(
++            stale
++                .expect("older refresh")
++                .expect("older instructions")
++                .text()
++                .contains("new local instructions")
++        );
++        let (cached, _) = manager.refresh(&config, &next).await;
++        let cached = cached
++            .expect("target refresh after older step")
++            .expect("target instructions");
++        assert!(cached.text().contains("old local instructions"));
++        assert!(!cached.text().contains("new local instructions"));
++        assert!(cached.includes_project_entries(&verified));
++    }
++}
+diff --git a/codex-rs/core/src/agents_md_tests.rs b/codex-rs/core/src/agents_md_tests.rs
+index 728cd1aeac6d63283cc59976540d8378d6a0de30..8137a58a64f79dc09a20b64736c53fc5de29aa57 100644
+--- a/codex-rs/core/src/agents_md_tests.rs
++++ b/codex-rs/core/src/agents_md_tests.rs
+@@ -413,6 +413,7 @@ fn resolved_local_environments<const N: usize>(
+                 ))
+             })
+             .collect(),
++        ..Default::default()
+     }
+ }
+
+@@ -1444,6 +1445,68 @@ async fn project_doc_byte_limit_is_shared_across_environments() {
+     );
+ }
+
++#[tokio::test]
++async fn verified_secondary_requires_complete_instructions_within_shared_budget() {
++    let primary = tempfile::tempdir().expect("primary tempdir");
++    let secondary = tempfile::tempdir().expect("secondary tempdir");
++    fs::write(primary.path().join("AGENTS.md"), "ABCDE").unwrap();
++    let mut config = make_config(&primary, /*limit*/ 10, /*instructions*/ None).await;
++    let mut environments = resolved_local_environments([
++        ("primary", config.cwd.clone()),
++        ("secondary", secondary.abs()),
++    ]);
++    let expected = LoadedAgentsMd {
++        entries: vec![InstructionEntry {
++            contents: "VWXYZ".to_string(),
++            provenance: project_provenance(secondary.abs().join("AGENTS.md"), secondary.abs()),
++        }],
++        ..Default::default()
++    };
++    let TurnEnvironmentState::Ready(worker) = &mut environments.environments[1] else {
++        panic!("ready secondary");
++    };
++    worker.verified_project_instructions = Some(Arc::new(expected.clone()));
++
++    let loaded = load_project_instructions(&config, &environments, &mut Vec::new())
++        .await
++        .expect("exact budget must fit");
++    assert!(loaded.includes_project_entries(&expected));
++    for limit in [5, 7] {
++        config.project_doc_max_bytes = limit;
++        let error = load_project_instructions(&config, &environments, &mut Vec::new())
++            .await
++            .expect_err("exhausted or partial budget must not admit the worker");
++        assert_eq!(
++            error
++                .get_ref()
++                .and_then(|error| error.downcast_ref::<VerifiedInstructionBudgetExceeded>())
++                .map(|error| error.environment_id.as_str()),
++            Some("secondary"),
++        );
++    }
++}
++
++#[tokio::test]
++async fn remote_verification_rejects_truncated_or_disabled_instruction_budget() {
++    let root = tempfile::tempdir().expect("tempdir");
++    fs::write(root.path().join("AGENTS.md"), "ABCDE").unwrap();
++    let mut config = make_config(&root, /*limit*/ 5, /*instructions*/ None).await;
++    let environments = resolved_local_environments([("secondary", config.cwd.clone())]);
++    let worker = environments.primary().expect("environment");
++    let loaded = verify_remote_project_instructions(&config, worker)
++        .await
++        .expect("exact budget must fit");
++    assert_eq!(loaded.text(), "ABCDE");
++    for limit in [0, 4] {
++        config.project_doc_max_bytes = limit;
++        assert!(
++            verify_remote_project_instructions(&config, worker)
++                .await
++                .is_err()
++        );
++    }
++}
++
+ #[tokio::test]
+ async fn full_primary_environment_budget_skips_later_files_and_environments() {
+     const LIMIT: usize = 8;
+diff --git a/codex-rs/core/src/context/world_state/environment_tests.rs b/codex-rs/core/src/context/world_state/environment_tests.rs
+index 93395c253348583eb96359cdb8d91e0e3593d24a..833687380876019ee579454507c62416378db2b2 100644
+--- a/codex-rs/core/src/context/world_state/environment_tests.rs
++++ b/codex-rs/core/src/context/world_state/environment_tests.rs
+@@ -577,6 +577,7 @@ fn failure_context_limits_total_detail_bytes_at_utf8_boundaries() {
+                 error: "界".repeat(300),
+             })
+             .collect(),
++        ..Default::default()
+     };
+     let states = environment_states(&snapshot, /*per_environment*/ false);
+     let details: Vec<_> = states
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index c56a825c6487db2f02ce5d0e99ca5e7e107e5e8e..a32b9771d971cb6a90ce050489efe2ff82fccf17 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -71,6 +71,8 @@ const MAX_TURN_ENVIRONMENT_CWD_BYTES: usize = 8 * 1024;
+
+ // Retry work across all loaded threads must not create unbounded concurrent connections.
+ static OPTIONAL_SECONDARY_VERIFICATION_LIMIT: Semaphore = Semaphore::const_new(64);
++// A requested worker may be stalled; local conversation must remain responsive.
++pub(crate) const ON_DEMAND_SECONDARY_DISCOVERY_BUDGET: Duration = Duration::from_secs(3);
+
+ /// Records whether a normalized config should follow later thread setting updates.
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+@@ -388,6 +390,7 @@ struct ThreadEnvironmentsState {
+ pub(crate) struct DefaultSecondaryAdmissions {
+     turn: Arc<()>,
+     secondaries: Vec<DefaultSecondaryAdmission>,
++    pending: Vec<InheritedDefaultSecondary>,
+ }
+
+ /// Server-owned eligibility for a secondary selected by ordinary local conversation.
+@@ -415,6 +418,51 @@ pub(crate) struct InitialDefaultSecondary {
+     registration: InitialSecondaryRegistration,
+     pub(crate) revoked: CancellationToken,
+     background: Option<BackgroundSecondaryVerification>,
++    on_demand: tokio::sync::Mutex<()>,
++    inherited_authority: Mutex<CancellationToken>,
++    inherited_config: Option<EnvironmentConfig>,
++    owns_registration_capture: bool,
++}
++
++impl fmt::Debug for InitialDefaultSecondary {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        formatter
++            .debug_struct("InitialDefaultSecondary")
++            .field("rejection", &self.rejection)
++            .finish_non_exhaustive()
++    }
++}
++
++impl InitialDefaultSecondary {
++    fn new(
++        rejection: TurnEnvironmentSelection,
++        registration: InitialSecondaryRegistration,
++        revoked: CancellationToken,
++        background: Option<BackgroundSecondaryVerification>,
++        inherited_config: Option<EnvironmentConfig>,
++    ) -> Self {
++        let inherited_authority = revoked.child_token();
++        Self {
++            rejection,
++            registration,
++            revoked,
++            background,
++            on_demand: tokio::sync::Mutex::new(()),
++            inherited_authority: Mutex::new(inherited_authority),
++            inherited_config,
++            owns_registration_capture: true,
++        }
++    }
++
++    /// Existing children must not keep a more permissive inherited configuration.
++    pub(crate) fn revoke_inherited_authority(&self) {
++        let mut authority = self
++            .inherited_authority
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner);
++        authority.cancel();
++        *authority = self.revoked.child_token();
++    }
+ }
+
+ /// The registration present at startup, or the first registration captured while it was absent.
+@@ -463,9 +511,27 @@ async fn verify_secondary_instructions(
+ #[derive(Clone)]
+ struct InitialDefaultSecondaryAttempt {
+     original: Arc<InitialDefaultSecondary>,
++    authority: CancellationToken,
+     revoked: CancellationToken,
+ }
+
++impl InitialDefaultSecondaryAttempt {
++    fn new(original: Arc<InitialDefaultSecondary>) -> Self {
++        let authority = original.revoked.child_token();
++        let revoked = authority.child_token();
++        Self {
++            original,
++            authority,
++            revoked,
++        }
++    }
++
++    fn revoke(&self) {
++        self.authority.cancel();
++        self.revoked.cancel();
++    }
++}
++
+ /// The inherited denial and the lifetime of a verified active-turn execution view.
+ pub(crate) struct InitialTurnEnvironmentRecovery {
+     rejection: TurnEnvironmentSelection,
+@@ -486,6 +552,79 @@ struct DefaultSecondaryAdmission {
+     registration: Arc<Environment>,
+     verified: Option<TurnEnvironment>,
+     initial_recovery: Option<InitialDefaultSecondaryAttempt>,
++    on_demand_turn_id: Option<String>,
++    on_demand_grant: Option<Arc<OnDemandGrant>>,
++}
++
++/// A verified worker remains quarantined unless at least one requester completes context validation.
++struct OnDemandGrant {
++    revoked: CancellationToken,
++    state: Mutex<OnDemandGrantState>,
++}
++
++#[derive(Default)]
++struct OnDemandGrantState {
++    requesters: usize,
++    committed: bool,
++}
++
++/// Rolls back an installed grant if all requesters leave before validating model instructions.
++pub(crate) struct OnDemandGrantGuard {
++    grant: Arc<OnDemandGrant>,
++}
++
++impl OnDemandGrant {
++    fn acquire(grant: &Arc<Self>) -> Option<OnDemandGrantGuard> {
++        let mut state = grant.state.lock().unwrap_or_else(PoisonError::into_inner);
++        if grant.revoked.is_cancelled() {
++            return None;
++        }
++        state.requesters += 1;
++        Some(OnDemandGrantGuard {
++            grant: Arc::clone(grant),
++        })
++    }
++
++    fn committed(&self) -> bool {
++        self.state
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .committed
++            && !self.revoked.is_cancelled()
++    }
++}
++
++impl OnDemandGrantGuard {
++    pub(crate) fn commit(self, cancelled: &CancellationToken) -> bool {
++        let committed = {
++            let mut state = self
++                .grant
++                .state
++                .lock()
++                .unwrap_or_else(PoisonError::into_inner);
++            if self.grant.revoked.is_cancelled() || cancelled.is_cancelled() {
++                false
++            } else {
++                state.committed = true;
++                true
++            }
++        };
++        committed
++    }
++}
++
++impl Drop for OnDemandGrantGuard {
++    fn drop(&mut self) {
++        let mut state = self
++            .grant
++            .state
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner);
++        state.requesters -= 1;
++        if state.requesters == 0 && !state.committed {
++            self.grant.revoked.cancel();
++        }
++    }
+ }
+
+ impl DefaultSecondaryAdmission {
+@@ -521,29 +660,38 @@ impl DefaultSecondaryAdmission {
+         let Some(attempt) = &self.initial_recovery else {
+             return false;
+         };
+-        !attempt.revoked.is_cancelled()
+-            && state.environments.first().is_some_and(|primary| {
+-                primary.selection.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+-                    && !primary.attachment.environment.is_remote()
+-                    && primary.config_origin == EnvironmentConfigOrigin::Thread
+-            })
+-            && state
+-                .startup_rejections
+-                .iter()
+-                .any(|(position, rejection)| {
+-                    *position > 0 && *rejection == attempt.original.rejection
+-                })
+-            && !state
+-                .startup_rejections
+-                .iter()
+-                .any(|(position, _)| *position == 0)
+-            && self.selection.config
+-                == EnvironmentConfigState::Ready(
+-                    state.thread_defaults.for_selection(&self.selection),
+-                )
++        !attempt.authority.is_cancelled()
++            && !attempt.revoked.is_cancelled()
++            && matches_initial_rejection(state, &self.selection, &attempt.original)
+     }
+ }
+
++fn matches_initial_rejection(
++    state: &ThreadEnvironmentsState,
++    selection: &TurnEnvironmentSelection,
++    original: &InitialDefaultSecondary,
++) -> bool {
++    !original.revoked.is_cancelled()
++        && state.environments.first().is_some_and(|primary| {
++            primary.selection.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
++                && !primary.attachment.environment.is_remote()
++                && primary.config_origin == EnvironmentConfigOrigin::Thread
++        })
++        && state
++            .startup_rejections
++            .iter()
++            .any(|(position, rejection)| *position > 0 && *rejection == original.rejection)
++        && !state
++            .startup_rejections
++            .iter()
++            .any(|(position, _)| *position == 0)
++        && selection.config
++            == EnvironmentConfigState::Ready(state.thread_defaults.for_selection(selection))
++        && original.inherited_config.as_ref().is_none_or(|expected| {
++            selection.config == EnvironmentConfigState::Ready(expected.clone())
++        })
++}
++
+ /// Forwards the active attachments' streams to their thread's event channel.
+ struct ConnectionEventStreams {
+     streams: Sender<BoxStream<'static, Event>>,
+@@ -674,16 +822,17 @@ impl ThreadEnvironments {
+                         .map(|capture| InitialSecondaryRegistration::First(Arc::new(capture))),
+                 };
+                 if let Some(recovery_registration) = recovery_registration {
+-                    let original = Arc::new(InitialDefaultSecondary {
+-                        rejection: selection.clone(),
+-                        registration: recovery_registration,
+-                        revoked: CancellationToken::new(),
+-                        background: Some(BackgroundSecondaryVerification {
++                    let original = Arc::new(InitialDefaultSecondary::new(
++                        selection.clone(),
++                        recovery_registration,
++                        CancellationToken::new(),
++                        Some(BackgroundSecondaryVerification {
+                             limit: Arc::clone(&limit),
+                             manager: Arc::downgrade(&environment_manager),
+                             pending: Mutex::new(None),
+                         }),
+-                    });
++                        None,
++                    ));
+                     let _ = original.take_verified_or_start(&config, &normalized);
+                     initially_unavailable
+                         .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
+@@ -805,12 +954,13 @@ impl ThreadEnvironments {
+                     .is_some_and(|environment| environment.supports_initial_default_recovery())
+             {
+                 initially_unavailable.push(DefaultSecondaryEnvironment::InitiallyUnavailable(
+-                    Arc::new(InitialDefaultSecondary {
+-                        rejection: selection.clone(),
+-                        registration: InitialSecondaryRegistration::Existing(registration.clone()),
+-                        revoked: CancellationToken::new(),
+-                        background: None,
+-                    }),
++                    Arc::new(InitialDefaultSecondary::new(
++                        selection.clone(),
++                        InitialSecondaryRegistration::Existing(registration.clone()),
++                        CancellationToken::new(),
++                        None,
++                        None,
++                    )),
+                 ));
+             }
+         }
+@@ -823,7 +973,10 @@ impl ThreadEnvironments {
+             environments.push(TurnEnvironmentState::Ready(environment));
+         }
+         Ok(Some(StartupEnvironmentAdmission {
+-            environments: TurnEnvironmentSnapshot { environments },
++            environments: TurnEnvironmentSnapshot {
++                environments,
++                ..Default::default()
++            },
+             instructions,
+             initially_unavailable,
+             deferred_on_resume,
+@@ -1223,9 +1376,9 @@ impl ThreadEnvironments {
+         if let Some(admissions) = &state.default_secondary_admissions {
+             for admission in &admissions.secondaries {
+                 if let Some(attempt) = &admission.initial_recovery
+-                    && !admission.matches_initial_rejection(&state)
++                    && !matches_initial_rejection(&state, &admission.selection, &attempt.original)
+                 {
+-                    attempt.revoked.cancel();
++                    attempt.revoke();
+                 }
+             }
+         }
+@@ -1346,7 +1499,7 @@ impl ThreadEnvironments {
+         if let Some(admissions) = admissions {
+             for admission in &admissions.secondaries {
+                 if let Some(attempt) = &admission.initial_recovery {
+-                    attempt.revoked.cancel();
++                    attempt.revoke();
+                 }
+             }
+         }
+@@ -1605,6 +1758,22 @@ impl ThreadEnvironments {
+             &state,
+             state.default_secondary_admissions.as_ref(),
+             /*include_initial_recovery*/ true,
++            None,
++        )
++        .refresh_readiness()
++    }
++
++    /// Previews one pending grant without making it executable in ordinary snapshots.
++    pub(crate) fn snapshot_for_on_demand(
++        &self,
++        guard: &OnDemandGrantGuard,
++    ) -> TurnEnvironmentSnapshot {
++        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
++        Self::execution_snapshot(
++            &state,
++            state.default_secondary_admissions.as_ref(),
++            /*include_initial_recovery*/ true,
++            Some(&guard.grant),
+         )
+         .refresh_readiness()
+     }
+@@ -1630,6 +1799,7 @@ impl ThreadEnvironments {
+             &configured,
+             active.default_secondary_admissions.as_ref(),
+             /*include_initial_recovery*/ false,
++            None,
+         )
+     }
+
+@@ -1664,38 +1834,53 @@ impl ThreadEnvironments {
+                 registration: Arc::clone(&environment.attachment.environment),
+                 verified: None,
+                 initial_recovery: None,
++                on_demand_turn_id: None,
++                on_demand_grant: None,
+             })
+             .collect::<Vec<_>>();
++        let mut pending = Vec::new();
+         if local_primary {
+-            secondaries.extend(defaults.iter().filter_map(|default| {
++            for default in defaults {
+                 let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default else {
+-                    return None;
++                    continue;
+                 };
+-                let registration = original.registration.get()?;
+-                if !registration.is_remote() {
+-                    return None;
+-                }
+                 let mut input = original.rejection.clone();
+                 input.config = EnvironmentConfigState::FromThread;
+                 let (selection, _) = resolve_selection_config(input, &state.thread_defaults);
++                if !matches_initial_rejection(&state, &selection, original) {
++                    continue;
++                }
++                let Some(registration) = original.registration.get() else {
++                    pending.push(InheritedDefaultSecondary::capture(
++                        Arc::clone(original),
++                        selection,
++                    ));
++                    continue;
++                };
++                if !registration.is_remote() {
++                    continue;
++                }
+                 let admission = DefaultSecondaryAdmission {
+                     selection,
+                     registration,
+                     verified: None,
+-                    initial_recovery: Some(InitialDefaultSecondaryAttempt {
+-                        original: Arc::clone(original),
+-                        revoked: original.revoked.child_token(),
+-                    }),
++                    initial_recovery: Some(InitialDefaultSecondaryAttempt::new(Arc::clone(
++                        original,
++                    ))),
++                    on_demand_turn_id: None,
++                    on_demand_grant: None,
+                 };
+-                admission
+-                    .matches_initial_rejection(&state)
+-                    .then_some(admission)
+-            }));
++                if admission.matches_initial_rejection(&state) {
++                    secondaries.push(admission);
++                }
++            }
+         }
+-        let admissions = (!secondaries.is_empty()).then(|| DefaultSecondaryAdmissions {
+-            turn: Arc::new(()),
+-            secondaries,
+-        });
++        let admissions =
++            (!secondaries.is_empty() || !pending.is_empty()).then(|| DefaultSecondaryAdmissions {
++                turn: Arc::new(()),
++                secondaries,
++                pending,
++            });
+         state.default_secondary_admissions = admissions.clone();
+         admissions
+     }
+@@ -1706,6 +1891,293 @@ impl ThreadEnvironments {
+             .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
+     }
+
++    fn retry_rolled_back_grant(
++        &self,
++        state: &mut ThreadEnvironmentsState,
++        rejection: &TurnEnvironmentSelection,
++        turn_id: &str,
++    ) {
++        let index = state
++            .default_secondary_admissions
++            .as_ref()
++            .and_then(|admissions| {
++                admissions.secondaries.iter().position(|admission| {
++                    let (Some(attempt), Some(grant)) =
++                        (&admission.initial_recovery, &admission.on_demand_grant)
++                    else {
++                        return false;
++                    };
++                    let grant_state = grant.state.lock().unwrap_or_else(PoisonError::into_inner);
++                    admission.on_demand_turn_id.as_deref() == Some(turn_id)
++                        && attempt.original.rejection == *rejection
++                        && !attempt.authority.is_cancelled()
++                        && attempt.revoked.is_cancelled()
++                        && !grant_state.committed
++                        && grant_state.requesters == 0
++                        && matches_initial_rejection(state, &admission.selection, &attempt.original)
++                        && self.is_current_registration(admission)
++                })
++            });
++        let Some(index) = index else { return };
++        let admission = &mut state
++            .default_secondary_admissions
++            .as_mut()
++            .expect("matched admissions")
++            .secondaries[index];
++        let attempt = admission
++            .initial_recovery
++            .as_mut()
++            .expect("matched recovery");
++        attempt.revoked = attempt.authority.child_token();
++        admission.verified = None;
++        admission.on_demand_grant = None;
++    }
++
++    /// Verifies a quarantined default secondary for the next model step, not the caller's step.
++    pub(crate) async fn verify_requested_default_secondary(
++        &self,
++        config: &Arc<Config>,
++        rejection: &TurnEnvironmentSelection,
++        turn_id: &str,
++        cancelled: &CancellationToken,
++    ) -> Option<OnDemandGrantGuard> {
++        let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
++        let candidate = {
++            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
++            self.retry_rolled_back_grant(&mut state, rejection, turn_id);
++            state
++                .default_secondary_admissions
++                .as_ref()
++                .and_then(|admissions| {
++                    admissions
++                        .secondaries
++                        .iter()
++                        .find_map(|admission| {
++                            let attempt = admission.initial_recovery.as_ref()?;
++                            (attempt.original.rejection == *rejection
++                                && admission.matches_initial_rejection(&state))
++                            .then(|| (Arc::clone(&admissions.turn), Arc::clone(&attempt.original)))
++                        })
++                        .or_else(|| {
++                            admissions.pending.iter().find_map(|pending| {
++                                (pending.original.rejection == *rejection
++                                    && !pending.authority.is_cancelled()
++                                    && matches_initial_rejection(
++                                        &state,
++                                        &pending.selection,
++                                        &pending.original,
++                                    ))
++                                .then(|| {
++                                    (Arc::clone(&admissions.turn), Arc::clone(&pending.original))
++                                })
++                            })
++                        })
++                })
++        };
++        let Some((turn, original)) = candidate else {
++            return None;
++        };
++        // Concurrent requests for the same selection share one verification and installation.
++        let _guard = tokio::select! {
++            _ = cancelled.cancelled() => return None,
++            _ = tokio::time::sleep_until(deadline) => return None,
++            guard = original.on_demand.lock() => guard,
++        };
++        let mut admission = {
++            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
++            self.retry_rolled_back_grant(&mut state, rejection, turn_id);
++            state
++                .default_secondary_admissions
++                .as_ref()
++                .and_then(|admissions| {
++                    Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
++                    admissions
++                        .secondaries
++                        .iter()
++                        .find(|admission| {
++                            admission.initial_recovery.as_ref().is_some_and(|attempt| {
++                                Arc::ptr_eq(&attempt.original, &original)
++                                    && admission.matches_initial_rejection(&state)
++                            })
++                        })
++                        .cloned()
++                })
++        };
++        if admission.is_none() {
++            let registration = tokio::select! {
++                _ = cancelled.cancelled() => return None,
++                _ = original.revoked.cancelled() => return None,
++                _ = tokio::time::sleep_until(deadline) => return None,
++                registration = original.registration.wait() => registration,
++            };
++            let Some(registration) = registration.filter(|registration| registration.is_remote())
++            else {
++                return None;
++            };
++            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
++            let pending = state
++                .default_secondary_admissions
++                .as_ref()
++                .and_then(|admissions| {
++                    Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
++                    admissions.pending.iter().position(|pending| {
++                        Arc::ptr_eq(&pending.original, &original)
++                            && !pending.authority.is_cancelled()
++                            && matches_initial_rejection(&state, &pending.selection, &original)
++                    })
++                });
++            let Some(index) = pending else {
++                return None;
++            };
++            let admissions = state
++                .default_secondary_admissions
++                .as_mut()
++                .expect("matched admissions");
++            let pending = admissions.pending.remove(index);
++            let new = DefaultSecondaryAdmission {
++                selection: pending.selection,
++                registration,
++                verified: None,
++                initial_recovery: Some(InitialDefaultSecondaryAttempt::new(Arc::clone(&original))),
++                on_demand_turn_id: None,
++                on_demand_grant: None,
++            };
++            admissions.secondaries.push(new.clone());
++            admission = Some(new);
++        }
++        let Some(admission) = admission else {
++            return None;
++        };
++        if !self.is_current_registration(&admission) || cancelled.is_cancelled() {
++            return None;
++        }
++        if admission
++            .verified
++            .as_ref()
++            .is_some_and(|environment| environment.environment().check_connected_view().is_ok())
++        {
++            return admission
++                .on_demand_grant
++                .as_ref()
++                .and_then(OnDemandGrant::acquire);
++        }
++        let verified = if original.background.is_some() {
++            original
++                .verify_on_demand(config, &admission.selection, cancelled, deadline)
++                .await
++        } else {
++            let attempt = admission
++                .initial_recovery
++                .as_ref()
++                .expect("initial recovery");
++            let Ok(bound) = admission
++                .registration
++                .connected_initial_default_recovery_view(attempt.revoked.clone())
++            else {
++                return None;
++            };
++            let mut environment = TurnEnvironment::new(
++                admission.selection.clone(),
++                EnvironmentConfigOrigin::Thread,
++                Arc::new(bound),
++                /*shell*/ None,
++            );
++            let verified = secondary_verifier::with_on_demand_permit(
++                cancelled,
++                &attempt.authority,
++                deadline,
++                verify_secondary_instructions(config, &mut environment),
++            )
++            .await
++            .flatten();
++            verified.map(|()| (environment, attempt.revoked.clone()))
++        };
++        let Some((mut environment, revoked)) = verified else {
++            return None;
++        };
++        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
++        let index = state
++            .default_secondary_admissions
++            .as_ref()
++            .and_then(|admissions| {
++                Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
++                admissions.secondaries.iter().position(|current| {
++                    current.initial_recovery.as_ref().is_some_and(|attempt| {
++                        Arc::ptr_eq(&attempt.original, &original)
++                            && current.matches_initial_rejection(&state)
++                            && self.is_current_registration(current)
++                    })
++                })
++            });
++        let Some(index) = index.filter(|_| {
++            !cancelled.is_cancelled()
++                && !revoked.is_cancelled()
++                && environment.environment().check_connected_view().is_ok()
++        }) else {
++            revoked.cancel();
++            return None;
++        };
++        environment.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
++            rejection: original.rejection.clone(),
++            revoked: revoked.clone(),
++        }));
++        environment.shell_snapshot = Self::start_shell_snapshot_task(
++            self.shell_snapshot.clone(),
++            Arc::clone(environment.environment()),
++            environment.selection.cwd.clone(),
++            environment.shell.clone(),
++            &environment.selection.config,
++        );
++        environment.shell_snapshot_cache = Arc::default();
++        let admission = &mut state
++            .default_secondary_admissions
++            .as_mut()
++            .expect("matched admissions")
++            .secondaries[index];
++        admission
++            .initial_recovery
++            .as_mut()
++            .expect("matched recovery")
++            .revoked = revoked;
++        admission.verified = Some(environment);
++        admission.on_demand_turn_id = Some(turn_id.to_owned());
++        let grant = Arc::new(OnDemandGrant {
++            revoked: admission
++                .initial_recovery
++                .as_ref()
++                .expect("matched recovery")
++                .revoked
++                .clone(),
++            state: Mutex::new(OnDemandGrantState::default()),
++        });
++        let guard = OnDemandGrant::acquire(&grant)?;
++        admission.on_demand_grant = Some(grant);
++        Some(guard)
++    }
++
++    /// Revoke grants installed after the turn's initial environment snapshot was captured.
++    pub(crate) fn revoke_on_demand_for_turn(
++        &self,
++        turn_id: &str,
++        environment_id: Option<&str>,
++    ) -> bool {
++        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
++        let mut changed = false;
++        if let Some(admissions) = &state.default_secondary_admissions {
++            for admission in &admissions.secondaries {
++                if admission.on_demand_turn_id.as_deref() == Some(turn_id)
++                    && environment_id.is_none_or(|id| admission.selection.environment_id == id)
++                    && let Some(attempt) = &admission.initial_recovery
++                    && (!attempt.authority.is_cancelled() || !attempt.revoked.is_cancelled())
++                {
++                    attempt.revoke();
++                    changed = true;
++                }
++            }
++        }
++        changed
++    }
++
+     pub(crate) async fn verify_default_secondaries(
+         &self,
+         config: &Config,
+@@ -1836,9 +2308,10 @@ impl ThreadEnvironments {
+             } else {
+                 for admission in &mut admissions.secondaries {
+                     let still_selected = if admission.initial_recovery.is_some() {
++                        // Pending verification must remain eligible for an on-demand request.
+                         admission.matches_initial_rejection(&state)
+                             && self.is_current_registration(admission)
+-                            && admission.verified.as_ref().is_some_and(|environment| {
++                            && admission.verified.as_ref().is_none_or(|environment| {
+                                 environment.environment().check_connected_view().is_ok()
+                             })
+                     } else {
+@@ -1852,7 +2325,7 @@ impl ThreadEnvironments {
+                     };
+                     if !still_selected {
+                         if let Some(attempt) = &admission.initial_recovery {
+-                            attempt.revoked.cancel();
++                            attempt.revoke();
+                         }
+                         admission.verified = None;
+                     }
+@@ -1873,6 +2346,7 @@ impl ThreadEnvironments {
+                     &state,
+                     state.default_secondary_admissions.as_ref(),
+                     /*include_initial_recovery*/ true,
++                    None,
+                 )
+             }
+         };
+@@ -1883,10 +2357,35 @@ impl ThreadEnvironments {
+         state: &ThreadEnvironmentsState,
+         admissions: Option<&DefaultSecondaryAdmissions>,
+         include_initial_recovery: bool,
++        pending_grant: Option<&Arc<OnDemandGrant>>,
+     ) -> TurnEnvironmentSnapshot {
+         let mut snapshot = Self::snapshot_state(state);
+         if let Some(admissions) = admissions {
++            snapshot.inherited_default_secondaries.extend(
++                admissions
++                    .pending
++                    .iter()
++                    .filter(|pending| {
++                        !pending.authority.is_cancelled()
++                            && matches_initial_rejection(
++                                state,
++                                &pending.selection,
++                                &pending.original,
++                            )
++                    })
++                    .cloned(),
++            );
+             for admission in &admissions.secondaries {
++                if let Some(attempt) = &admission.initial_recovery
++                    && admission.matches_initial_rejection(state)
++                {
++                    snapshot.inherited_default_secondaries.push(
++                        InheritedDefaultSecondary::capture(
++                            Arc::clone(&attempt.original),
++                            admission.selection.clone(),
++                        ),
++                    );
++                }
+                 if let Some(environment) = snapshot.environments.iter_mut().find(|environment| {
+                     let selection = match environment {
+                         TurnEnvironmentState::Starting(starting) => &starting.selection,
+@@ -1896,6 +2395,12 @@ impl ThreadEnvironments {
+                     selection.environment_id == admission.selection.environment_id
+                 }) {
+                     let verified = admission.verified.as_ref().filter(|verified| {
++                        if let Some(grant) = &admission.on_demand_grant
++                            && !grant.committed()
++                            && !pending_grant.is_some_and(|pending| Arc::ptr_eq(pending, grant))
++                        {
++                            return false;
++                        }
+                         if admission.initial_recovery.is_some() {
+                             return include_initial_recovery
+                                 && admission.matches_initial_rejection(state)
+@@ -1962,7 +2467,10 @@ impl ThreadEnvironments {
+                 },
+             );
+         }
+-        TurnEnvironmentSnapshot { environments }
++        TurnEnvironmentSnapshot {
++            environments,
++            ..Default::default()
++        }
+     }
+
+     /// Applies the same startup policy to an already captured selection without adopting newer ones.
+@@ -2118,9 +2626,112 @@ impl TurnEnvironmentState {
+ pub struct TurnEnvironmentSnapshot {
+     // Keep every selected environment, including failures, in its original order.
+     pub(crate) environments: Vec<TurnEnvironmentState>,
++    // Eligibility is not an execution grant; children must verify their own instructions.
++    pub(crate) inherited_default_secondaries: Vec<InheritedDefaultSecondary>,
++}
++
++#[derive(Clone, Debug)]
++/// Captures the parent's eligibility without transferring its active execution grant.
++pub(crate) struct InheritedDefaultSecondary {
++    original: Arc<InitialDefaultSecondary>,
++    selection: TurnEnvironmentSelection,
++    authority: CancellationToken,
++}
++
++impl InheritedDefaultSecondary {
++    fn capture(
++        original: Arc<InitialDefaultSecondary>,
++        selection: TurnEnvironmentSelection,
++    ) -> Self {
++        let authority = original
++            .inherited_authority
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .clone();
++        Self {
++            original,
++            selection,
++            authority,
++        }
++    }
+ }
+
+ impl TurnEnvironmentSnapshot {
++    pub(crate) fn has_verified_secondary_instructions(&self) -> bool {
++        self.turn_environments().any(|environment| {
++            environment.environment().is_remote()
++                && environment.verified_project_instructions.is_some()
++        })
++    }
++
++    /// Excludes an optional worker when its complete instructions cannot reach the model.
++    pub(crate) fn quarantine_instruction_budget(&mut self, environment_id: &str) -> bool {
++        let Some(state) = self.environments.iter_mut().find(|state| {
++            matches!(state, TurnEnvironmentState::Ready(environment)
++                if environment.selection.environment_id == environment_id
++                    && environment.environment().is_remote()
++                    && environment.verified_project_instructions.is_some())
++        }) else {
++            return false;
++        };
++        let TurnEnvironmentState::Ready(environment) = state else {
++            unreachable!()
++        };
++        let selection = if let Some(recovery) = &environment.initial_recovery {
++            recovery.revoked.cancel();
++            recovery.rejection.clone()
++        } else {
++            let mut selection = environment.selection();
++            selection.config = EnvironmentConfigState::StartupUnavailable;
++            selection
++        };
++        *state = TurnEnvironmentState::Failed {
++            error: crate::agents_md::VerifiedInstructionBudgetExceeded {
++                environment_id: environment_id.to_string(),
++            }
++            .to_string(),
++            selection,
++            required_skills: Vec::new(),
++        };
++        true
++    }
++
++    /// Derives independent child verifiers bounded by the parent's captured configuration.
++    pub(crate) fn child_default_secondaries(
++        &self,
++        manager: &Arc<EnvironmentManager>,
++    ) -> Vec<DefaultSecondaryEnvironment> {
++        let limit = Arc::new(Semaphore::new(16));
++        self.inherited_default_secondaries
++            .iter()
++            .filter_map(|inherited| {
++                let EnvironmentConfigState::Ready(config) = &inherited.selection.config else {
++                    return None;
++                };
++                let original = &inherited.original;
++                let revoked = inherited.authority.child_token();
++                if revoked.is_cancelled() {
++                    return None;
++                }
++                let mut child = InitialDefaultSecondary::new(
++                    original.rejection.clone(),
++                    original.registration.clone(),
++                    revoked,
++                    Some(BackgroundSecondaryVerification {
++                        limit: Arc::clone(&limit),
++                        manager: Arc::downgrade(manager),
++                        pending: Mutex::new(None),
++                    }),
++                    Some(config.clone()),
++                );
++                child.owns_registration_capture = false;
++                Some(DefaultSecondaryEnvironment::InitiallyUnavailable(Arc::new(
++                    child,
++                )))
++            })
++            .collect()
++    }
++
+     pub(crate) fn without_initial_recovery(mut self) -> Self {
+         for state in &mut self.environments {
+             if let Some(rejection) = state.initial_recovery_rejection().cloned() {
+@@ -2224,7 +2835,10 @@ impl TurnEnvironmentSnapshot {
+                 TurnEnvironmentState::Failed { .. } => environment.clone(),
+             })
+             .collect();
+-        Self { environments }
++        Self {
++            environments,
++            inherited_default_secondaries: self.inherited_default_secondaries.clone(),
++        }
+     }
+
+     pub(crate) fn turn_environments(&self) -> impl Iterator<Item = &TurnEnvironment> {
+@@ -2515,6 +3129,250 @@ mod connection_tests;
+
+ #[cfg(test)]
+ mod tests {
++    #[tokio::test]
++    async fn on_demand_grant_rolls_back_cancelled_request_without_revoking_a_successful_waiter() {
++        let revoked = CancellationToken::new();
++        let grant = Arc::new(OnDemandGrant {
++            revoked: revoked.clone(),
++            state: Mutex::new(OnDemandGrantState::default()),
++        });
++        let first = OnDemandGrant::acquire(&grant).expect("first requester");
++        let second = OnDemandGrant::acquire(&grant).expect("coalesced requester");
++        assert!(!grant.committed());
++        let (refreshed, refreshed_rx) = tokio::sync::oneshot::channel();
++        let first_task = tokio::spawn(async move {
++            let _guard = first;
++            let _ = refreshed.send(());
++            std::future::pending::<()>().await;
++        });
++        refreshed_rx.await.expect("post-refresh barrier");
++        first_task.abort();
++        let _ = first_task.await;
++        assert!(
++            !revoked.is_cancelled(),
++            "the second requester still owns validation"
++        );
++        assert!(second.commit(&CancellationToken::new()));
++        assert!(grant.committed());
++        assert!(!revoked.is_cancelled());
++
++        let revoked = CancellationToken::new();
++        let grant = Arc::new(OnDemandGrant {
++            revoked: revoked.clone(),
++            state: Mutex::new(OnDemandGrantState::default()),
++        });
++        let guard = OnDemandGrant::acquire(&grant).expect("requester");
++        let (ready, ready_rx) = tokio::sync::oneshot::channel();
++        let task = tokio::spawn(async move {
++            let _guard = guard;
++            let _ = ready.send(());
++            std::future::pending::<()>().await;
++        });
++        ready_rx.await.expect("post-refresh barrier");
++        task.abort();
++        let _ = task.await;
++        assert!(
++            revoked.is_cancelled(),
++            "dropping the future revokes its uncommitted grant"
++        );
++
++        let revoked = CancellationToken::new();
++        let grant = Arc::new(OnDemandGrant {
++            revoked: revoked.clone(),
++            state: Mutex::new(OnDemandGrantState::default()),
++        });
++        let guard = OnDemandGrant::acquire(&grant).expect("requester");
++        let cancelled = CancellationToken::new();
++        cancelled.cancel();
++        assert!(!guard.commit(&cancelled));
++        assert!(revoked.is_cancelled());
++    }
++
++    #[tokio::test]
++    async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
++        let manager = Arc::new(EnvironmentManager::default_for_tests());
++        manager
++            .upsert_environment(
++                "retry-worker".to_string(),
++                "ws://127.0.0.1:1".to_string(),
++                None,
++            )
++            .expect("registration");
++        let registration = manager.get_environment("retry-worker").expect("registered");
++        let local = TurnEnvironmentSelection {
++            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
++            cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
++            workspace_roots: Vec::new(),
++            config: EnvironmentConfigState::FromThread,
++            selected_capability_roots: Default::default(),
++        };
++        let rejection = TurnEnvironmentSelection {
++            environment_id: "retry-worker".to_string(),
++            config: EnvironmentConfigState::StartupUnavailable,
++            ..local.clone()
++        };
++        let environments =
++            resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
++                .await;
++        let original = Arc::new(InitialDefaultSecondary::new(
++            rejection.clone(),
++            InitialSecondaryRegistration::Existing(Arc::downgrade(&registration)),
++            CancellationToken::new(),
++            None,
++            None,
++        ));
++        environments
++            .begin_default_secondary_admissions(
++                &[local, rejection.clone()],
++                &[DefaultSecondaryEnvironment::InitiallyUnavailable(original)],
++            )
++            .expect("admission");
++        let mut state = environments.state.lock().expect("state");
++        let admission = &mut state
++            .default_secondary_admissions
++            .as_mut()
++            .expect("admissions")
++            .secondaries[0];
++        let attempt = admission.initial_recovery.as_ref().expect("attempt");
++        let grant = Arc::new(OnDemandGrant {
++            revoked: attempt.revoked.clone(),
++            state: Mutex::new(OnDemandGrantState::default()),
++        });
++        let guard = OnDemandGrant::acquire(&grant).expect("grant");
++        admission.on_demand_turn_id = Some("turn".to_string());
++        admission.on_demand_grant = Some(grant);
++        drop(guard);
++        environments.retry_rolled_back_grant(&mut state, &rejection, "turn");
++        let admission = &mut state
++            .default_secondary_admissions
++            .as_mut()
++            .expect("admissions")
++            .secondaries[0];
++        let attempt = admission.initial_recovery.as_ref().expect("attempt");
++        assert!(
++            !attempt.revoked.is_cancelled(),
++            "same-turn retry restores only the rolled-back grant"
++        );
++
++        let grant = Arc::new(OnDemandGrant {
++            revoked: attempt.revoked.clone(),
++            state: Mutex::new(OnDemandGrantState::default()),
++        });
++        let guard = OnDemandGrant::acquire(&grant).expect("grant");
++        admission.on_demand_grant = Some(grant);
++        drop(guard);
++        admission
++            .initial_recovery
++            .as_ref()
++            .expect("attempt")
++            .revoke();
++        environments.retry_rolled_back_grant(&mut state, &rejection, "turn");
++        let attempt = state
++            .default_secondary_admissions
++            .as_ref()
++            .expect("admissions")
++            .secondaries[0]
++            .initial_recovery
++            .as_ref()
++            .expect("attempt");
++        assert!(
++            attempt.revoked.is_cancelled(),
++            "owner revocation must not be restored"
++        );
++    }
++
++    #[tokio::test]
++    async fn pending_initial_verification_remains_eligible_until_registration_changes() {
++        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
++        let manager = Arc::new(EnvironmentManager::default_for_tests());
++        manager
++            .upsert_environment(
++                "pending-worker".to_string(),
++                format!("ws://{}", listener.local_addr().expect("address")),
++                None,
++            )
++            .expect("registration");
++        let registration = manager
++            .get_environment("pending-worker")
++            .expect("registered");
++        let local = TurnEnvironmentSelection {
++            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
++            cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
++            workspace_roots: Vec::new(),
++            config: EnvironmentConfigState::FromThread,
++            selected_capability_roots: Default::default(),
++        };
++        let rejection = TurnEnvironmentSelection {
++            environment_id: "pending-worker".to_string(),
++            config: EnvironmentConfigState::StartupUnavailable,
++            ..local.clone()
++        };
++        let environments =
++            resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
++                .await;
++        let original = Arc::new(InitialDefaultSecondary::new(
++            rejection.clone(),
++            InitialSecondaryRegistration::Existing(Arc::downgrade(&registration)),
++            CancellationToken::new(),
++            Some(BackgroundSecondaryVerification {
++                limit: Arc::new(Semaphore::new(1)),
++                manager: Arc::downgrade(&manager),
++                pending: Mutex::new(None),
++            }),
++            None,
++        ));
++        let admissions = environments
++            .begin_default_secondary_admissions(
++                &[local, rejection],
++                &[DefaultSecondaryEnvironment::InitiallyUnavailable(original)],
++            )
++            .expect("admission");
++        let home = tempfile::tempdir().expect("codex home");
++        let config = crate::config::ConfigBuilder::default()
++            .codex_home(home.path().to_path_buf())
++            .build()
++            .await
++            .expect("config");
++        let denied = environments.snapshot_now();
++        environments
++            .verify_default_secondaries(&config, admissions, denied)
++            .await;
++        let admissions = {
++            let state = environments.state.lock().expect("state");
++            let admissions = state
++                .default_secondary_admissions
++                .as_ref()
++                .expect("admissions");
++            let admission = &admissions.secondaries[0];
++            assert!(admission.verified.is_none());
++            let attempt = admission.initial_recovery.as_ref().expect("attempt");
++            assert!(!attempt.authority.is_cancelled());
++            assert!(!attempt.revoked.is_cancelled());
++            admissions.clone()
++        };
++
++        manager
++            .upsert_environment(
++                "pending-worker".to_string(),
++                "ws://127.0.0.1:1".to_string(),
++                None,
++            )
++            .expect("replace registration");
++        let denied = environments.snapshot_now();
++        environments
++            .verify_default_secondaries(&config, admissions, denied)
++            .await;
++        let state = environments.state.lock().expect("state");
++        let admission = &state
++            .default_secondary_admissions
++            .as_ref()
++            .expect("admissions")
++            .secondaries[0];
++        let attempt = admission.initial_recovery.as_ref().expect("attempt");
++        assert!(attempt.authority.is_cancelled());
++        assert!(attempt.revoked.is_cancelled());
++    }
++
+     #[tokio::test]
+     async fn failed_environment_cannot_be_inherited_by_spawn_agent() {
+         let mut snapshot = super::TurnEnvironmentSnapshot {
+@@ -2529,6 +3387,7 @@ mod tests {
+                 },
+                 error: "environment is unavailable".to_string(),
+             }],
++            ..Default::default()
+         };
+         let error = snapshot
+             .to_spawn_selections()
+@@ -2764,12 +3623,27 @@ mod tests {
+                 &[DefaultSecondaryEnvironment::Ready(default_secondary)],
+             )
+             .expect("default secondary admission");
++        let grant = Arc::new(OnDemandGrant {
++            revoked: CancellationToken::new(),
++            state: Mutex::new(OnDemandGrantState::default()),
++        });
++        let guard = OnDemandGrant::acquire(&grant).expect("pending grant");
++        admissions.secondaries[0].on_demand_grant = Some(grant);
+         admissions.secondaries[0].verified = Some(verified);
+         environments
+             .state
+             .lock()
+             .expect("environment state")
+             .default_secondary_admissions = Some(admissions);
++        assert_eq!(
++            environments.snapshot_now().to_selections(),
++            vec![local.clone()]
++        );
++        assert_eq!(
++            environments.snapshot_for_on_demand(&guard).to_selections(),
++            selections
++        );
++        assert!(guard.commit(&CancellationToken::new()));
+         assert_eq!(environments.snapshot_now().to_selections(), selections);
+         assert!(
+             environments
+@@ -2837,13 +3711,16 @@ mod tests {
+         };
+         let environments =
+             resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
+-        let original = Arc::new(InitialDefaultSecondary {
+-            rejection: rejection.clone(),
+-            registration: InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
+-            revoked: CancellationToken::new(),
+-            background: None,
+-        });
+-        let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
++        let original = Arc::new(InitialDefaultSecondary::new(
++            rejection.clone(),
++            InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
++            CancellationToken::new(),
++            None,
++            None,
++        ));
++        let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
++            Arc::clone(&original),
++        )];
+         let admissions = environments
+             .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
+             .expect("exact startup rejection");
+@@ -2852,6 +3729,46 @@ mod tests {
+             .initial_recovery
+             .as_ref()
+             .expect("initial attempt");
++        let inherited_snapshot = environments.snapshot_now();
++        let inherited_defaults =
++            inherited_snapshot.child_default_secondaries(&environments.environment_manager);
++        let [DefaultSecondaryEnvironment::InitiallyUnavailable(child)] =
++            inherited_defaults.as_slice()
++        else {
++            panic!("child must inherit verification eligibility");
++        };
++        assert!(!Arc::ptr_eq(child, &original));
++        assert_eq!(
++            child.inherited_config.as_ref(),
++            match &admission.selection.config {
++                EnvironmentConfigState::Ready(config) => Some(config),
++                _ => None,
++            }
++        );
++        child.revoke();
++        assert!(
++            !original.revoked.is_cancelled(),
++            "a child cannot revoke its parent"
++        );
++        let inherited_defaults =
++            inherited_snapshot.child_default_secondaries(&environments.environment_manager);
++        let [DefaultSecondaryEnvironment::InitiallyUnavailable(child)] =
++            inherited_defaults.as_slice()
++        else {
++            panic!("new child must inherit verification eligibility");
++        };
++        original.revoke_inherited_authority();
++        assert!(
++            child.revoked.is_cancelled(),
++            "a parent settings change revokes children"
++        );
++        assert!(
++            inherited_snapshot
++                .child_default_secondaries(&environments.environment_manager)
++                .is_empty(),
++            "a stale snapshot cannot derive new child authority after revocation"
++        );
++        assert!(!original.revoked.is_cancelled());
+         let mut verified = TurnEnvironment::new(
+             admission.selection.clone(),
+             EnvironmentConfigOrigin::Thread,
+@@ -2864,6 +3781,7 @@ mod tests {
+         }));
+         let inherited = TurnEnvironmentSnapshot {
+             environments: vec![TurnEnvironmentState::Ready(verified)],
++            ..Default::default()
+         };
+         assert_eq!(
+             inherited.inheritable_requests(),
+@@ -2929,12 +3847,13 @@ mod tests {
+         let environments =
+             resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
+                 .await;
+-        let original = Arc::new(InitialDefaultSecondary {
+-            rejection: rejection.clone(),
+-            registration: InitialSecondaryRegistration::First(Arc::new(capture)),
+-            revoked: CancellationToken::new(),
+-            background: None,
+-        });
++        let original = Arc::new(InitialDefaultSecondary::new(
++            rejection.clone(),
++            InitialSecondaryRegistration::First(Arc::new(capture)),
++            CancellationToken::new(),
++            None,
++            None,
++        ));
+         let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
+         let admissions = environments
+             .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
+@@ -2968,12 +3887,13 @@ mod tests {
+         let environments =
+             resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
+                 .await;
+-        let original = Arc::new(InitialDefaultSecondary {
+-            rejection: rejection.clone(),
+-            registration: InitialSecondaryRegistration::First(Arc::new(capture)),
+-            revoked: CancellationToken::new(),
+-            background: None,
+-        });
++        let original = Arc::new(InitialDefaultSecondary::new(
++            rejection.clone(),
++            InitialSecondaryRegistration::First(Arc::new(capture)),
++            CancellationToken::new(),
++            None,
++            None,
++        ));
+         let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
+         assert!(
+             environments
+@@ -3227,6 +4147,7 @@ url = "ws://127.0.0.1:8765"
+                     /*shell*/ None,
+                 )),
+             ],
++            ..Default::default()
+         };
+
+         assert!(snapshot.primary().is_none());
+@@ -3891,6 +4812,7 @@ url = "ws://127.0.0.1:8765"
+             ShellSnapshot::disabled(),
+             TurnEnvironmentSnapshot {
+                 environments: vec![TurnEnvironmentState::Ready(inherited)],
++                ..Default::default()
+             },
+             /*non_blocking_snapshots*/ false,
+         );
+@@ -4055,6 +4977,7 @@ url = "ws://127.0.0.1:8765"
+                 remote_environment.clone(),
+                 /*shell*/ None,
+             ))],
++            ..Default::default()
+         };
+         let multiple = TurnEnvironmentSnapshot {
+             environments: vec![
+@@ -4072,6 +4995,7 @@ url = "ws://127.0.0.1:8765"
+                 )),
+                 TurnEnvironmentState::Ready(local.primary().expect("local environment").clone()),
+             ],
++            ..Default::default()
+         };
+
+         assert_eq!(local.single_local_environment_cwd(), Some(cwd.clone()));
+@@ -4105,6 +5029,7 @@ url = "ws://127.0.0.1:8765"
+                 attachment,
+                 owner_config_result: None,
+             })],
++            ..Default::default()
+         };
+
+         assert_eq!(snapshot.local_environment_cwd(), Some(cwd));
+diff --git a/codex-rs/core/src/environment_selection/secondary_verifier.rs b/codex-rs/core/src/environment_selection/secondary_verifier.rs
+index 58b60059f2b43a5e71be0f9d6a2fef10ab3b7387..045bf1e48634a4abddb8e7296c4edf3269fe347f 100644
+--- a/codex-rs/core/src/environment_selection/secondary_verifier.rs
++++ b/codex-rs/core/src/environment_selection/secondary_verifier.rs
+@@ -19,6 +19,100 @@ use super::TurnEnvironment;
+ use super::TurnEnvironmentSelection;
+ use super::Weak;
+ use super::verify_secondary_instructions;
++use std::future::Future;
++use std::sync::LazyLock;
++use std::sync::atomic::AtomicBool;
++use std::sync::atomic::Ordering;
++use tokio::sync::OwnedSemaphorePermit;
++
++static ON_DEMAND_VERIFICATION_LIMIT: LazyLock<Arc<Semaphore>> =
++    LazyLock::new(|| Arc::new(Semaphore::new(16)));
++
++/// Holds a requested-verification permit until its work completes or is cancelled.
++pub(super) async fn with_on_demand_permit<T>(
++    cancelled: &CancellationToken,
++    authority: &CancellationToken,
++    deadline: Instant,
++    work: impl Future<Output = T>,
++) -> Option<T> {
++    with_limit(
++        Arc::clone(&ON_DEMAND_VERIFICATION_LIMIT),
++        cancelled,
++        authority,
++        deadline,
++        work,
++    )
++    .await
++}
++
++async fn with_limit<T>(
++    limit: Arc<Semaphore>,
++    cancelled: &CancellationToken,
++    authority: &CancellationToken,
++    deadline: Instant,
++    work: impl Future<Output = T>,
++) -> Option<T> {
++    let _permit = tokio::select! {
++        biased;
++        _ = cancelled.cancelled() => return None,
++        _ = authority.cancelled() => return None,
++        _ = tokio::time::sleep_until(deadline) => return None,
++        permit = limit.acquire_owned() => permit.ok()?,
++    };
++    tokio::select! {
++        biased;
++        _ = cancelled.cancelled() => None,
++        _ = authority.cancelled() => None,
++        _ = tokio::time::sleep_until(deadline) => None,
++        result = work => Some(result),
++    }
++}
++
++type PrioritySlot = Arc<Mutex<Option<Arc<PriorityDemand>>>>;
++
++/// A requested verification holds a separate global permit until its attempt stops.
++struct PriorityDemand {
++    cancelled: CancellationToken,
++    completed: AtomicBool,
++    _permit: OwnedSemaphorePermit,
++}
++
++/// Dropping the requester removes queued work and cancels any in-flight attempt.
++struct PriorityRequest {
++    demand: Arc<PriorityDemand>,
++    slot: PrioritySlot,
++}
++
++impl PriorityRequest {
++    fn new(slot: PrioritySlot, permit: OwnedSemaphorePermit) -> Self {
++        let demand = Arc::new(PriorityDemand {
++            cancelled: CancellationToken::new(),
++            completed: AtomicBool::new(false),
++            _permit: permit,
++        });
++        if let Some(previous) = slot
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .replace(Arc::clone(&demand))
++        {
++            previous.cancelled.cancel();
++        }
++        Self { demand, slot }
++    }
++}
++
++impl Drop for PriorityRequest {
++    fn drop(&mut self) {
++        self.demand.cancelled.cancel();
++        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
++        if slot
++            .as_ref()
++            .is_some_and(|queued| Arc::ptr_eq(queued, &self.demand))
++        {
++            slot.take();
++        }
++    }
++}
+
+ /// Optional read-only verification can prepare a later turn, but cannot change an active turn.
+ pub(super) struct BackgroundSecondaryVerification {
+@@ -41,19 +135,25 @@ pub(super) struct SecondaryVerification {
+     pub(super) revoked: CancellationToken,
+     pub(super) result: Arc<Mutex<Option<VerifiedSecondary>>>,
+     pub(super) refresh: Arc<Notify>,
++    urgent: Arc<Notify>,
++    priority: PrioritySlot,
++    updated: Arc<Notify>,
+     pub(super) _task: AbortOnDropHandle<()>,
+ }
+
+ impl Drop for SecondaryVerification {
+     fn drop(&mut self) {
+         self.revoked.cancel();
++        self.updated.notify_waiters();
+     }
+ }
+
+ impl InitialDefaultSecondary {
+     pub(crate) fn revoke(&self) {
+         self.revoked.cancel();
+-        if let InitialSecondaryRegistration::First(capture) = &self.registration {
++        if self.owns_registration_capture
++            && let InitialSecondaryRegistration::First(capture) = &self.registration
++        {
+             capture.cancel();
+         }
+     }
+@@ -116,6 +216,9 @@ impl InitialDefaultSecondary {
+         let revoked = self.revoked.child_token();
+         let result = Arc::new(Mutex::new(None));
+         let refresh = Arc::new(Notify::new());
++        let urgent = Arc::new(Notify::new());
++        let priority = Arc::new(Mutex::new(None));
++        let updated = Arc::new(Notify::new());
+         let verifier = SecondaryVerifier {
+             config: Arc::clone(config),
+             selection: selection.clone(),
+@@ -125,6 +228,9 @@ impl InitialDefaultSecondary {
+             revoked: revoked.clone(),
+             result: Arc::clone(&result),
+             refresh: Arc::clone(&refresh),
++            urgent: Arc::clone(&urgent),
++            priority: Arc::clone(&priority),
++            updated: Arc::clone(&updated),
+         };
+         let task = AbortOnDropHandle::new(tokio::spawn(verifier.run()));
+         *pending = Some(SecondaryVerification {
+@@ -133,10 +239,76 @@ impl InitialDefaultSecondary {
+             revoked,
+             result,
+             refresh,
++            urgent,
++            priority,
++            updated,
+             _task: task,
+         });
+         None
+     }
++
++    /// Waits for this executor's existing verifier, bypassing the optional-work queue.
++    pub(super) async fn verify_on_demand(
++        &self,
++        config: &Arc<Config>,
++        selection: &TurnEnvironmentSelection,
++        cancelled: &CancellationToken,
++        deadline: Instant,
++    ) -> Option<(TurnEnvironment, CancellationToken)> {
++        let background = self.background.as_ref()?;
++        if let Some(verified) = self.take_verified_or_start(config, selection) {
++            return Some(verified);
++        }
++        let (urgent, priority, updated, revoked) = {
++            let pending = background
++                .pending
++                .lock()
++                .unwrap_or_else(PoisonError::into_inner);
++            let verification = pending.as_ref()?;
++            (
++                Arc::clone(&verification.urgent),
++                Arc::clone(&verification.priority),
++                Arc::clone(&verification.updated),
++                verification.revoked.clone(),
++            )
++        };
++        let permit = tokio::select! {
++            _ = cancelled.cancelled() => return None,
++            _ = self.revoked.cancelled() => return None,
++            _ = revoked.cancelled() => return None,
++            _ = tokio::time::sleep_until(deadline) => return None,
++            permit = Arc::clone(&ON_DEMAND_VERIFICATION_LIMIT).acquire_owned() => permit.ok()?,
++        };
++        if revoked.is_cancelled() {
++            return None;
++        }
++        if let Some(verified) = self.take_verified_or_start(config, selection) {
++            return Some(verified);
++        }
++        let request = PriorityRequest::new(priority, permit);
++        urgent.notify_one();
++        loop {
++            let notified = updated.notified();
++            tokio::pin!(notified);
++            notified.as_mut().enable();
++            if cancelled.is_cancelled() || self.revoked.is_cancelled() || revoked.is_cancelled() {
++                return None;
++            }
++            if let Some(verified) = self.take_verified_or_start(config, selection) {
++                return Some(verified);
++            }
++            if request.demand.completed.load(Ordering::Acquire) {
++                return None;
++            }
++            tokio::select! {
++                _ = cancelled.cancelled() => return None,
++                _ = self.revoked.cancelled() => return None,
++                _ = revoked.cancelled() => return None,
++                _ = tokio::time::sleep_until(deadline) => return None,
++                _ = &mut notified => {}
++            }
++        }
++    }
+ }
+
+ /// Keeps one optional secondary's verified instructions fresh without delaying local turns.
+@@ -149,6 +321,9 @@ pub(super) struct SecondaryVerifier {
+     pub(super) revoked: CancellationToken,
+     pub(super) result: Arc<Mutex<Option<VerifiedSecondary>>>,
+     pub(super) refresh: Arc<Notify>,
++    pub(super) urgent: Arc<Notify>,
++    priority: PrioritySlot,
++    pub(super) updated: Arc<Notify>,
+ }
+
+ impl SecondaryVerifier {
+@@ -187,30 +362,62 @@ impl SecondaryVerifier {
+             }
+             let attempt = self.revoked.child_token();
+             let verify = async {
+-                let _permit = self.limit.acquire().await.ok()?;
+-                let _global_permit = OPTIONAL_SECONDARY_VERIFICATION_LIMIT.acquire().await.ok()?;
+-                // `info` reconnects a disconnected client before the attachment is pinned.
+-                registration.info().await.ok()?;
+-                if !self.is_current(&registration) {
+-                    return None;
++                // A requested executor must not queue behind unrelated optional checks.
++                let (demand, _permits) = loop {
++                    let demand = self
++                        .priority
++                        .lock()
++                        .unwrap_or_else(PoisonError::into_inner)
++                        .take();
++                    if let Some(demand) = demand
++                        && !demand.cancelled.is_cancelled()
++                    {
++                        break (Some(demand), None);
++                    }
++                    let permits = async {
++                        let local = self.limit.acquire().await.ok()?;
++                        let global = OPTIONAL_SECONDARY_VERIFICATION_LIMIT.acquire().await.ok()?;
++                        Some((local, global))
++                    };
++                    tokio::select! {
++                        permits = permits => break (None, Some(permits?)),
++                        _ = self.urgent.notified() => {},
++                    }
++                };
++                let discovery = tokio::time::timeout(REMOTE_AGENTS_MD_DISCOVERY_BUDGET, async {
++                    // `info` reconnects a disconnected client before the attachment is pinned.
++                    registration.info().await.ok()?;
++                    if !self.is_current(&registration) {
++                        return None;
++                    }
++                    let bound = registration.connected_registry_view(attempt.clone()).ok()?;
++                    let mut environment = TurnEnvironment::new(
++                        self.selection.clone(),
++                        EnvironmentConfigOrigin::Thread,
++                        Arc::new(bound),
++                        /*shell*/ None,
++                    );
++                    verify_secondary_instructions(&self.config, &mut environment).await?;
++                    (self.is_current(&registration)
++                        && environment.environment().check_connected_view().is_ok())
++                    .then_some(environment)
++                });
++                let result = if let Some(demand) = &demand {
++                    tokio::select! {
++                        _ = demand.cancelled.cancelled() => None,
++                        result = discovery => result.ok().flatten(),
++                    }
++                } else {
++                    discovery.await.ok().flatten()
++                };
++                if let Some(demand) = &demand {
++                    demand.completed.store(true, Ordering::Release);
+                 }
+-                let bound = registration.connected_registry_view(attempt.clone()).ok()?;
+-                let mut environment = TurnEnvironment::new(
+-                    self.selection.clone(),
+-                    EnvironmentConfigOrigin::Thread,
+-                    Arc::new(bound),
+-                    /*shell*/ None,
+-                );
+-                verify_secondary_instructions(&self.config, &mut environment).await?;
+-                (self.is_current(&registration)
+-                    && environment.environment().check_connected_view().is_ok())
+-                .then_some(environment)
++                result
+             };
+             let verified = tokio::select! {
+                 _ = self.revoked.cancelled() => break,
+-                result = tokio::time::timeout(REMOTE_AGENTS_MD_DISCOVERY_BUDGET, verify) => {
+-                    result.ok().flatten()
+-                }
++                result = verify => result,
+             };
+             drop(registration);
+             if let Some(environment) = verified {
+@@ -219,25 +426,122 @@ impl SecondaryVerifier {
+                     completed: Instant::now(),
+                     revoked: attempt,
+                 }));
++                self.updated.notify_waiters();
+                 tracing::debug!(environment_id = %self.selection.environment_id, "optional secondary executor verified");
+                 retry_delay = Duration::from_secs(1);
+                 // Refresh before the ten-second validity limit, or sooner after a turn consumes it.
+                 tokio::select! {
+                     _ = self.revoked.cancelled() => break,
+                     _ = self.refresh.notified() => {},
++                    _ = self.urgent.notified() => {},
+                     _ = tokio::time::sleep(Duration::from_secs(5)) => {},
+                 }
+             } else {
+                 attempt.cancel();
+                 self.replace_result(None);
++                self.updated.notify_waiters();
+                 tracing::debug!(environment_id = %self.selection.environment_id, "optional secondary executor verification failed");
+                 tokio::select! {
+                     _ = self.revoked.cancelled() => break,
++                    _ = self.urgent.notified() => {},
+                     _ = tokio::time::sleep(retry_delay) => {},
+                 }
+                 retry_delay = (retry_delay * 2).min(Duration::from_secs(5));
+             }
+         }
+         self.replace_result(None);
++        self.updated.notify_waiters();
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    struct WorkDrop(Arc<AtomicBool>);
++
++    impl Drop for WorkDrop {
++        fn drop(&mut self) {
++            self.0.store(true, Ordering::SeqCst);
++        }
++    }
++
++    #[tokio::test]
++    async fn fallback_verification_releases_its_permit_only_after_cancelled_work_stops() {
++        let limit = Arc::new(Semaphore::new(1));
++        let cancelled = CancellationToken::new();
++        let authority = CancellationToken::new();
++        let started = Arc::new(Notify::new());
++        let dropped = Arc::new(AtomicBool::new(false));
++        let task = {
++            let limit = Arc::clone(&limit);
++            let cancelled = cancelled.clone();
++            let authority = authority.clone();
++            let started = Arc::clone(&started);
++            let dropped = Arc::clone(&dropped);
++            tokio::spawn(async move {
++                with_limit(
++                    limit,
++                    &cancelled,
++                    &authority,
++                    Instant::now() + Duration::from_secs(5),
++                    async move {
++                        let _dropped = WorkDrop(dropped);
++                        started.notify_one();
++                        std::future::pending::<()>().await;
++                    },
++                )
++                .await
++            })
++        };
++        started.notified().await;
++        assert_eq!(limit.available_permits(), 0);
++        assert!(!dropped.load(Ordering::SeqCst));
++        cancelled.cancel();
++        assert!(task.await.expect("verification task").is_none());
++        assert!(dropped.load(Ordering::SeqCst));
++        assert_eq!(limit.available_permits(), 1);
++
++        let held = Arc::clone(&limit).acquire_owned().await.expect("permit");
++        let polled = Arc::new(AtomicBool::new(false));
++        let waiting_cancelled = CancellationToken::new();
++        let result = with_limit(
++            Arc::clone(&limit),
++            &waiting_cancelled,
++            &authority,
++            Instant::now() + Duration::from_millis(20),
++            {
++                let polled = Arc::clone(&polled);
++                async move { polled.store(true, Ordering::SeqCst) }
++            },
++        )
++        .await;
++        assert!(result.is_none());
++        assert!(!polled.load(Ordering::SeqCst));
++        assert_eq!(limit.available_permits(), 0);
++        drop(held);
++        assert_eq!(limit.available_permits(), 1);
++    }
++
++    #[tokio::test]
++    async fn cancelled_priority_request_removes_queued_work_and_keeps_inflight_capacity_bounded() {
++        let limit = Arc::new(Semaphore::new(1));
++        let slot: PrioritySlot = Arc::new(Mutex::new(None));
++        let permit = Arc::clone(&limit).acquire_owned().await.expect("permit");
++        let request = PriorityRequest::new(Arc::clone(&slot), permit);
++        assert_eq!(limit.available_permits(), 0);
++        drop(request);
++        assert!(slot.lock().expect("slot").is_none());
++        assert_eq!(limit.available_permits(), 1);
++
++        let permit = Arc::clone(&limit).acquire_owned().await.expect("permit");
++        let request = PriorityRequest::new(Arc::clone(&slot), permit);
++        let in_flight = slot.lock().expect("slot").take().expect("queued demand");
++        drop(request);
++        assert!(in_flight.cancelled.is_cancelled());
++        assert_eq!(limit.available_permits(), 0);
++        assert!(Arc::clone(&limit).try_acquire_owned().is_err());
++        drop(in_flight);
++        assert_eq!(limit.available_permits(), 1);
+     }
+ }
+diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
+index 75655ec3097508af45d842925420bca7c5dfa4df..477e30518c3755ec899627de04e8ab8806cbe7cb 100644
+--- a/codex-rs/core/src/guardian/tests.rs
++++ b/codex-rs/core/src/guardian/tests.rs
+@@ -804,6 +804,7 @@ async fn guardian_mcp_uses_thread_permissions_for_an_unavailable_captured_enviro
+             selection,
+             error: "offline".into(),
+         }],
++        ..Default::default()
+     };
+     let turn = Arc::new(turn);
+     let context = GuardianReviewContext::from_resolved_settings(
+diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
+index 99403c75a2e984e328f532bdd1ffd47013ff4c00..52b4904b2aee532d7c28e7d0e47cfc468784c4ef 100644
+--- a/codex-rs/core/src/session/environment.rs
++++ b/codex-rs/core/src/session/environment.rs
+@@ -21,6 +21,7 @@ use codex_protocol::protocol::EnvironmentConfigState;
+ use codex_protocol::protocol::TurnEnvironmentSelection;
+ use codex_protocol::protocol::TurnEnvironmentSelections;
+ use codex_protocol::sandbox::SandboxType;
++use tokio_util::sync::CancellationToken;
+
+ use crate::config::ConstraintError;
+ use crate::config::ConstraintResult;
+@@ -220,8 +221,97 @@ enum ConfigUpdateSource {
+ }
+
+ impl Session {
++    /// Install a selected executor only for the still-active turn's next model step.
++    pub(crate) async fn verify_requested_default_secondary(
++        &self,
++        turn: &Arc<TurnContext>,
++        rejection: &TurnEnvironmentSelection,
++        previous_environments: &TurnEnvironmentSnapshot,
++        prior_instructions: Option<&Arc<crate::agents_md::LoadedAgentsMd>>,
++        cancelled: &CancellationToken,
++    ) -> Result<bool, String> {
++        let current = || async {
++            self.turn_context_for_sub_id(&turn.sub_id)
++                .await
++                .is_some_and(|active| Arc::ptr_eq(&active, turn))
++        };
++        if !current().await {
++            return Ok(false);
++        }
++        let guard = self
++            .services
++            .turn_environments
++            .verify_requested_default_secondary(&turn.config, rejection, &turn.sub_id, cancelled)
++            .await;
++        let Some(guard) = guard else {
++            return Ok(false);
++        };
++        let snapshot = self
++            .services
++            .turn_environments
++            .snapshot_for_on_demand(&guard);
++        let expected = snapshot
++            .turn_environments()
++            .find(|environment| environment.selection.environment_id == rejection.environment_id)
++            .and_then(|environment| environment.verified_project_instructions.clone());
++        let Some(expected) = expected else {
++            return Ok(false);
++        };
++        let empty = crate::agents_md::LoadedAgentsMd::default();
++        if !prior_instructions
++            .map(Arc::as_ref)
++            .unwrap_or(&empty)
++            .can_include_project_entries(&expected, turn.config.project_doc_max_bytes)
++        {
++            return Err(crate::agents_md::VerifiedInstructionBudgetExceeded {
++                environment_id: rejection.environment_id.clone(),
++            }
++            .to_string());
++        }
++        if !self
++            .services
++            .agents_md_manager
++            .prime_verified_secondary(
++                &turn.config,
++                previous_environments,
++                prior_instructions,
++                &snapshot,
++                &rejection.environment_id,
++                &expected,
++            )
++            .await
++        {
++            return Ok(false);
++        }
++        if !self
++            .services
++            .turn_environments
++            .snapshot_for_on_demand(&guard)
++            .turn_environments()
++            .any(|environment| {
++                environment.selection.environment_id == rejection.environment_id
++                    && environment.environment().check_connected_view().is_ok()
++            })
++        {
++            return Ok(false);
++        }
++        if !current().await || cancelled.is_cancelled() {
++            return Ok(false);
++        }
++        if !guard.commit(cancelled) {
++            return Ok(false);
++        }
++        self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
++        Ok(true)
++    }
++
+     pub(crate) fn revoke_turn_initial_recovery(&self, turn_context: &TurnContext) {
+-        if turn_context.initial_environments.revoke_initial_recovery() {
++        let initial = turn_context.initial_environments.revoke_initial_recovery();
++        let on_demand = self
++            .services
++            .turn_environments
++            .revoke_on_demand_for_turn(&turn_context.sub_id, None);
++        if initial || on_demand {
+             self.mark_mcp_runtime_dirty(crate::McpRefreshReason::CurrentEnvironmentsChanged);
+         }
+     }
+diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
+index 6886c7b6e6bc6f06205164ca95bb4253a803e4cf..4ddb83679f57fed8cd1839bf9df1b81438ce910c 100644
+--- a/codex-rs/core/src/session/mod.rs
++++ b/codex-rs/core/src/session/mod.rs
+@@ -1474,6 +1474,12 @@ impl Session {
+             dynamic_tools: Arc::from(dynamic_tools),
+             user_shell_override,
+         };
++        if isolation == codex_extension_api::SessionIsolation::Inherit
++            && let Some(environments) = &inherited_environments
++        {
++            session_configuration.default_secondary_environments =
++                environments.child_default_secondaries(&environment_manager);
++        }
+         session_configuration
+             .validate(&environment_selections)
+             .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
+@@ -3211,6 +3217,11 @@ impl Session {
+                 self.services
+                     .turn_environments
+                     .revoke_active_initial_recovery();
++                for default in &state.session_configuration.default_secondary_environments {
++                    if let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default {
++                        original.revoke_inherited_authority();
++                    }
++                }
+             }
+             self.services
+                 .turn_environments
+@@ -5425,16 +5436,57 @@ impl Session {
+             settings.model_info.as_ref(),
+         );
+         let session_telemetry = settings.telemetry(&turn_context.session_telemetry);
+-        let environments = environments.or_cancel(cancellation_token).await?;
++        let mut environments = environments.or_cancel(cancellation_token).await?;
+         // Deferred execution exposes readiness and failures through wait_for_environment.
+         // Cold resume still admits required executors before the session is constructed.
+         if !self.features.enabled(Feature::DeferredExecutor) {
+             environments.ensure_registry_primary_ready()?;
+         }
+-        let inherited_environments = inherited_environments
++        let mut inherited_environments = inherited_environments
+             .unwrap_or_else(|| environments.clone().without_initial_recovery());
++        // A recovered optional worker must not make an otherwise local step fail when
++        // its complete AGENTS.md cannot fit in the shared project instruction budget.
++        let mut preloaded_agents_md = None;
++        if environments.has_verified_secondary_instructions() {
++            loop {
++                let (result, warnings) = self
++                    .services
++                    .agents_md_manager
++                    .refresh(&turn_context.config, &environments)
++                    .or_cancel(cancellation_token)
++                    .await?;
++                self.emit_instruction_warnings(warnings).await;
++                match result {
++                    Ok(loaded) => {
++                        preloaded_agents_md = Some(loaded);
++                        break;
++                    }
++                    Err(error) => {
++                        let environment_id = match error.details() {
++                            CodexErrorDetails::Io(error) => error.get_ref()
++                                .and_then(|inner| inner.downcast_ref::<crate::agents_md::VerifiedInstructionBudgetExceeded>())
++                                .map(|budget| budget.environment_id.clone()),
++                            _ => None,
++                        };
++                        let Some(environment_id) = environment_id else {
++                            return Err(error);
++                        };
++                        if !environments.quarantine_instruction_budget(&environment_id) {
++                            return Err(error);
++                        }
++                        inherited_environments.quarantine_instruction_budget(&environment_id);
++                        self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
++                        self.emit_instruction_warnings(vec![error.to_string()])
++                            .await;
++                    }
++                }
++            }
++        }
+         // Keep both preparation futures off caller stacks while they are live together.
+         let load_agents_md = Box::pin(async {
++            if let Some(loaded) = preloaded_agents_md {
++                return Ok::<_, CodexErr>(loaded);
++            }
+             let (loaded_agents_md, warnings) = self
+                 .services
+                 .agents_md_manager
+diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
+index 087e5e8c112b30f598ef8dcbe1ce1fccc144efe8..524b526df82cba69ef92a92c8b9c8eb0cda2cd22 100644
+--- a/codex-rs/core/src/session/tests.rs
++++ b/codex-rs/core/src/session/tests.rs
+@@ -13524,6 +13524,7 @@ async fn capability_roots_require_turn_environment_selection() {
+     );
+     let selected_environments = TurnEnvironmentSnapshot {
+         environments: vec![TurnEnvironmentState::Ready(environment)],
++        ..Default::default()
+     };
+
+     let unselected_roots = session
+@@ -13592,6 +13593,7 @@ async fn conflicting_ready_environment_root_ids_keep_first_location() {
+             .into_iter()
+             .map(TurnEnvironmentState::Ready)
+             .collect(),
++        ..Default::default()
+     };
+
+     let resolved_roots = session
+diff --git a/codex-rs/core/src/tools/handlers/unified_exec.rs b/codex-rs/core/src/tools/handlers/unified_exec.rs
+index e7dccd5fe07704d10f2a8b3227df52c75295bdd3..c0329d3fab089e76785637b1233cdaa82d848eb3 100644
+--- a/codex-rs/core/src/tools/handlers/unified_exec.rs
++++ b/codex-rs/core/src/tools/handlers/unified_exec.rs
+@@ -29,6 +29,70 @@ pub use exec_command::ExecCommandHandler;
+ pub(crate) use exec_command::ExecCommandHandlerOptions;
+ pub use write_stdin::WriteStdinHandler;
+
++/// A requested quarantined executor can be verified without granting this model step access.
++pub(crate) fn exec_environment_for_input(
++    invocation: &ToolInvocation,
++) -> BoxFuture<'_, Result<ToolEnvironments, FunctionCallError>> {
++    Box::pin(async move {
++        let selection = match &invocation.payload {
++            ToolPayload::Function { arguments } => {
++                let args: super::ToolEnvironmentArgs = parse_arguments(arguments)?;
++                args.environment_id
++            }
++            _ => None,
++        };
++        let result =
++            resolve_tool_environment(&invocation.step_context.environments, selection.as_deref())
++                .map(ToolEnvironments::single_executor);
++        if result.is_ok() {
++            return result;
++        }
++        let Some(environment_id) = selection else {
++            return result;
++        };
++        let rejection = invocation
++            .step_context
++            .environments
++            .environments
++            .iter()
++            .find_map(|environment| match environment {
++                TurnEnvironmentState::Failed { selection, .. }
++                    if selection.environment_id == environment_id
++                        && selection.config == EnvironmentConfigState::StartupUnavailable =>
++                {
++                    Some(selection)
++                }
++                _ => None,
++            });
++        let Some(rejection) = rejection else {
++            return result;
++        };
++        match tokio::time::timeout(
++            crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET,
++            invocation.session.verify_requested_default_secondary(
++                &invocation.turn,
++                rejection,
++                &invocation.step_context.environments,
++                invocation.step_context.loaded_agents_md.as_ref(),
++                &invocation.cancellation_token,
++            ),
++        )
++        .await
++        {
++            Ok(Ok(true)) => {
++                // The next model step receives the verified AGENTS.md before retrying the command.
++                Err(FunctionCallError::RespondToModel(format!(
++                    "Environment `{environment_id}` is verified. The command was not run; retry it after receiving the updated AGENTS.md instructions."
++                )))
++            }
++            Ok(Ok(false)) | Err(_) => result,
++            Ok(Err(error)) => Err(FunctionCallError::RespondToModel(format!(
++                "Environment `{environment_id}` was not admitted; the command was not run: {error}"
++            ))),
++        }
++    })
++}
++
+ /// Terminal tools expose the unified-exec process ID as `session_id`.
+ pub(crate) fn terminal_session_for_input(
+     invocation: &ToolInvocation,
+diff --git a/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs b/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs
+index 042ec8ca8d0c5596bd97d25bb94369cc0855bb79..5fe1c42963a82308d1d73187b4343cd6a8ccd0a4 100644
+--- a/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs
++++ b/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs
+@@ -16,6 +16,7 @@ use crate::tools::handlers::selected_executor;
+ use crate::tools::handlers::updated_hook_command;
+ use crate::tools::hook_names::HookToolName;
+ use crate::tools::registry::CoreToolRuntime;
++use crate::tools::registry::LiveEnvironmentResolver;
+ use crate::tools::registry::PostToolUsePayload;
+ use crate::tools::registry::PreToolUsePayload;
+ use crate::tools::registry::ToolExecutor;
+@@ -39,6 +40,7 @@ use codex_utils_string::truncate_middle_chars;
+ use super::super::shell_spec::create_exec_command_tool;
+ use super::ExecCommandArgs;
+ use super::ExecCommandWorkdirArgs;
++use super::exec_environment_for_input;
+ use super::post_unified_exec_tool_use_payload;
+ use super::preparation::ExecCommandLifetime;
+ use super::preparation::ParsedExecCommand;
+@@ -317,6 +319,10 @@ impl CoreToolRuntime for ExecCommandHandler {
+         vec![("shell_snapshot_mode", mode.to_string())]
+     }
+
++    fn live_environment_resolver(&self) -> Option<LiveEnvironmentResolver> {
++        Some(exec_environment_for_input)
++    }
++
+     fn environments_for_input(
+         &self,
+         invocation: &ToolInvocation,
+diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
+index ac33b5ba7c2df460d56fe1067db7ad1a4ee95851..bbe2aaffb3590618a7ab15fab39184b84a6f4cc3 100644
+--- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
++++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
+@@ -513,6 +513,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
+     ));
+     let environments = TurnEnvironmentSnapshot {
+         environments: vec![TurnEnvironmentState::Ready(remote)],
++        ..Default::default()
+     };
+     let remote = environments.primary().expect("remote environment");
+

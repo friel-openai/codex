@@ -1,0 +1,3 @@
+Verify requested executors without blocking other workers
+
+Keep pending verification eligible and defer commands until verified instructions are visible.
