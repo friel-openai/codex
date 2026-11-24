@@ -1,0 +1,987 @@
+diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..1343fa3266799d2a79ea18b15daa36cb09933b8c 100644
+--- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
++++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+@@ -126,8 +126,9 @@ async fn wait_for_optional_secondary_verification(
+ async fn register_inert_restart_workers(
+     app: &mut TestAppServer,
+     address: std::net::SocketAddr,
++    count: usize,
+ ) -> Result<()> {
+-    for index in 0..37 {
++    for index in 0..count {
+         let request = app
+             .send_raw_request(
+                 "environment/add",
+@@ -1092,6 +1093,9 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
+ #[test_case::test_case(true, false, true, false, true, 38, false, false, false, true, false; "priority_named_workspace_parent_legacy_child")]
+ #[test_case::test_case(true, false, true, false, true, 39, false, false, false, true, false; "priority_named_workspace_parent_then_narrows_denied")]
+ #[test_case::test_case(true, false, true, false, true, 40, false, false, false, true, false; "priority_named_workspace_parent_disjoint_worker_denied")]
++#[test_case::test_case(true, false, true, false, true, 41, true, false, false, true, false; "legacy_39_distinct_parent_child_workers")]
++#[test_case::test_case(true, false, true, false, true, 42, true, false, false, true, false; "legacy_39_three_primary_roots")]
++#[test_case::test_case(true, false, true, false, true, 43, true, false, false, true, false; "named_39_three_primary_roots")]
+ #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+     fork: bool,
+@@ -1116,11 +1120,14 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+
+     let changed_approval = selection_order == 31;
+     let pre_parent_child_turn = selection_order == 32;
+-    let explicit_start_workspace = matches!(selection_order, 34 | 36..=40);
++    let distinct_parent_worker = matches!(selection_order, 41..=43);
++    let three_primary_roots = matches!(selection_order, 42 | 43);
++    let named_start_workspace = selection_order == 43;
++    let explicit_start_workspace = matches!(selection_order, 34 | 36..=42);
+     let explicit_start_read_only = selection_order == 35;
+     let strict_current_default = selection_order == 36;
+     let explicit_resume_workspace = selection_order == 37;
+-    let named_resume_workspace = matches!(selection_order, 38..=40);
++    let named_resume_workspace = matches!(selection_order, 38..=43);
+     let named_parent_then_narrows = selection_order == 39;
+     let named_disjoint_worker = selection_order == 40;
+     let expected_default_denial = matches!(selection_order, 34 | 36);
+@@ -1129,11 +1136,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+         30 => 12,
+         31 | 32 => 29,
+         33 => 17,
+-        34 | 36..=40 => 15,
++        34 | 36..=43 => 15,
+         35 => 18,
+         order => order,
+     };
+     const REMOTE_ID: &str = "child-worker";
++    const PARENT_REMOTE_ID: &str = "parent-worker";
+     let explicit_selection =
+         named_disjoint_worker || matches!(selection_order, 1..=3 | 5 | 7..=9 | 11 | 16 | 21);
+     let initially_connected = selection_order != 0;
+@@ -1143,6 +1151,17 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+     let isolated_home = codex_home.path().to_str().context("UTF-8 test home")?;
+     let workspace_dir = TempDir::new()?;
+     let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
++    let workspace_roots = if three_primary_roots {
++        let nested_workspace = workspace.join("nested");
++        std::fs::create_dir(nested_workspace.as_path())?;
++        vec![
++            workspace.clone(),
++            nested_workspace,
++            AbsolutePathBuf::from_absolute_path("/frodex-worker-disjoint-root")?,
++        ]
++    } else {
++        vec![workspace.clone()]
++    };
+     let worker_workspace_dir = TempDir::new()?;
+     let worker_workspace = if named_disjoint_worker || matches!(selection_order, 9 | 16) {
+         worker_workspace_dir
+@@ -1314,9 +1333,33 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+         )?;
+     }
+     let requests = Arc::new(InstructionDiscoveryRequests::default());
++    let parent_worker_requests = Arc::new(InstructionDiscoveryRequests::default());
+     let instructions = Arc::new(std::sync::Mutex::new(
+         "parent worker instructions".to_string(),
+     ));
++    let mut parent_worker_stop = None;
++    let mut parent_worker_executor = None;
++    let parent_worker_address = if distinct_parent_worker {
++        let listener = TcpListener::bind("127.0.0.1:0").await?;
++        let address = listener.local_addr()?;
++        let (stop, stopped) = oneshot::channel();
++        parent_worker_stop = Some(stop);
++        parent_worker_executor = Some(AbortOnDropHandle::new(tokio::spawn(
++            serve_instruction_discovery_executor(
++                listener,
++                InstructionDiscoveryExecutor::ReadyWithAnyProcess {
++                    source: remote_source.clone(),
++                    instructions: Arc::clone(&instructions),
++                    gate: None,
++                },
++                Arc::clone(&parent_worker_requests),
++                stopped,
++            ),
++        )));
++        Some(address)
++    } else {
++        None
++    };
+     let startup_gate = Arc::new(Semaphore::new(0));
+     let mut stop = None;
+     let mut executor = None;
+@@ -1378,12 +1421,31 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+         let _: serde_json::Value =
+             timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+     }
++    if let Some(address) = parent_worker_address {
++        let request = app
++            .send_raw_request(
++                "environment/add",
++                Some(json!({"environmentId": PARENT_REMOTE_ID, "execServerUrl": format!("ws://{address}")})),
++            )
++            .await?;
++        let _: serde_json::Value =
++            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
++    }
+     if many_workers {
+-        register_inert_restart_workers(&mut app, inert_addr).await?;
++        register_inert_restart_workers(
++            &mut app,
++            inert_addr,
++            if distinct_parent_worker { 36 } else { 37 },
++        )
++        .await?;
+     }
+     let start_id = app
+         .send_thread_start_request(ThreadStartParams {
+             cwd: Some(workspace.to_string_lossy().into_owned()),
++            permissions: named_start_workspace.then(|| ":workspace".to_string()),
++            runtime_workspace_roots: distinct_parent_worker.then(|| vec![workspace.clone()]),
++            history_mode: distinct_parent_worker
++                .then_some(codex_app_server_protocol::ThreadHistoryMode::Paginated),
+             sandbox: if explicit_start_workspace {
+                 Some(codex_app_server_protocol::SandboxMode::WorkspaceWrite)
+             } else if explicit_start_read_only {
+@@ -1622,6 +1684,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+
+     let mut child_id: Option<String> = None;
+     let mut saved_child_settings = None;
++    let mut saved_child_order = None;
+     for (phase, tool, args) in [
+         (
+             "fresh",
+@@ -1801,6 +1864,8 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                 BOUNDED_RESUME_TIMEOUT,
+                 app.start_turn_and_wait_for_completion(TurnStartParams {
+                     environments: (phase == "revoked").then(|| local_only.clone()),
++                    runtime_workspace_roots: (phase == "fresh" && three_primary_roots)
++                        .then(|| workspace_roots.clone()),
+                     permissions: (phase == "resumed"
+                         && (selection_order == 17 || named_parent_then_narrows))
+                         .then(|| ":read-only".to_string()),
+@@ -1956,6 +2021,59 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                     .any(|command| command.contains(output_marker)),
+                 "the child command did not reach process/start"
+             );
++            if phase == "resumed" && three_primary_roots {
++                let process_requests = requests.process_requests.lock().unwrap();
++                let request = process_requests
++                    .iter()
++                    .find(|request| request["argv"].to_string().contains(output_marker))
++                    .context("resumed child process request")?;
++                let sandbox: codex_exec_server::FileSystemSandboxContext =
++                    serde_json::from_value(request["sandbox"].clone())?;
++                let worker_root = PathUri::from_abs_path(&workspace);
++                assert_eq!(sandbox.workspace_roots, vec![worker_root.clone()]);
++                assert_eq!(
++                    sandbox.permissions.network_sandbox_policy(),
++                    codex_protocol::permissions::NetworkSandboxPolicy::Restricted
++                );
++                let actual = sandbox.permissions.file_system_sandbox_policy();
++                let worker = PermissionProfile::workspace_write()
++                    .materialize_project_roots_with_path_uris(std::slice::from_ref(&worker_root))
++                    .file_system_sandbox_policy();
++                let retained = PermissionProfile::workspace_write()
++                    .materialize_project_roots_with_workspace_roots(&workspace_roots)
++                    .file_system_sandbox_policy();
++                for entry in &actual.entries {
++                    if entry.access.can_write() {
++                        assert!(
++                            worker.entries.contains(entry),
++                            "unexpected worker write grant: {entry:?}"
++                        );
++                    }
++                }
++                for entry in &retained.entries {
++                    if !entry.access.can_write() {
++                        assert!(
++                            actual.entries.contains(entry),
++                            "lost child restriction: {entry:?}"
++                        );
++                    }
++                }
++                let context = codex_protocol::permissions::FileSystemSandboxPolicyContext {
++                    cwd: &sandbox.cwd,
++                    workspace_roots: &sandbox.workspace_roots,
++                    user_home_dir: sandbox.user_home_dir.as_ref(),
++                    temporary_directories: sandbox.temporary_directories.as_deref(),
++                };
++                assert!(actual.can_write_path(&worker_root.join("test-file")?, &context));
++                let excluded = PathUri::from_abs_path(&workspace_roots[2]).join("test-file")?;
++                assert!(!actual.can_write_path(&excluded, &context));
++                let nested = PathUri::from_abs_path(&workspace_roots[1]);
++                for name in [".git", ".agents", ".codex", ".aws"] {
++                    assert!(
++                        !actual.can_write_path(&nested.join(name)?.join("test-file")?, &context)
++                    );
++                }
++            }
+             anyhow::ensure!(
+                 child_first
+                     .expect("child request")
+@@ -1994,6 +2112,51 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                     "first app-server did not exit cleanly: {status}"
+                 );
+                 drop(app);
++                if distinct_parent_worker {
++                    let child_history =
++                        RolloutRecorder::get_rollout_history(child_path.as_path()).await?;
++                    let child_meta = child_history
++                        .get_rollout_items()
++                        .iter()
++                        .find_map(|item| match item {
++                            RolloutItem::SessionMeta(meta) if meta.meta.id.to_string() == id => {
++                                Some(&meta.meta)
++                            }
++                            _ => None,
++                        })
++                        .context("child session metadata")?;
++                    assert_eq!(
++                        child_meta.multi_agent_version,
++                        Some(codex_protocol::protocol::MultiAgentVersion::V2)
++                    );
++                    assert_eq!(
++                        child_meta.history_mode,
++                        codex_protocol::protocol::ThreadHistoryMode::Paginated
++                    );
++                    assert!(child_meta.history_base.is_some());
++                    assert_eq!(
++                        child_meta.runtime_workspace_roots.as_ref().map(Vec::len),
++                        Some(workspace_roots.len())
++                    );
++                    let parent_history =
++                        RolloutRecorder::get_rollout_history(parent_path.as_path()).await?;
++                    let parent_meta = parent_history
++                        .get_rollout_items()
++                        .iter()
++                        .find_map(|item| match item {
++                            RolloutItem::SessionMeta(meta)
++                                if meta.meta.id.to_string() == root.id =>
++                            {
++                                Some(&meta.meta)
++                            }
++                            _ => None,
++                        })
++                        .context("parent session metadata")?;
++                    assert_eq!(
++                        parent_meta.runtime_workspace_roots.as_ref().map(Vec::len),
++                        Some(1)
++                    );
++                }
+                 if selection_order >= 4 {
+                     saved_child_settings = Some((
+                         child_path.clone(),
+@@ -2014,6 +2177,15 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                 eprintln!(
+                     "saved child worker: source={source}, startup_unavailable={unavailable}, implicit={implicit}, order={order:?}"
+                 );
++                if distinct_parent_worker {
++                    assert!(!implicit);
++                    assert_eq!(order.len(), 39);
++                    assert!(order[1..].iter().all(|selection| {
++                        selection["config_source"] == "owner"
++                            && selection["startup_unavailable"] == true
++                    }));
++                    saved_child_order = Some(order.clone());
++                }
+                 if selection_order == 21 {
+                     anyhow::ensure!(
+                         source == "thread" && !unavailable,
+@@ -2084,6 +2256,34 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                     executor.take().expect("first executor"),
+                 )
+                 .await?;
++                if let Some(address) = parent_worker_address {
++                    let _ = parent_worker_stop
++                        .take()
++                        .expect("parent worker stop")
++                        .send(());
++                    let _ = timeout(
++                        DEFAULT_READ_TIMEOUT,
++                        parent_worker_executor
++                            .take()
++                            .expect("parent worker executor"),
++                    )
++                    .await?;
++                    let listener = TcpListener::bind(address).await?;
++                    let (next_stop, stopped) = oneshot::channel();
++                    parent_worker_stop = Some(next_stop);
++                    parent_worker_executor = Some(AbortOnDropHandle::new(tokio::spawn(
++                        serve_instruction_discovery_executor(
++                            listener,
++                            InstructionDiscoveryExecutor::ReadyWithAnyProcess {
++                                source: remote_source.clone(),
++                                instructions: Arc::clone(&instructions),
++                                gate: None,
++                            },
++                            Arc::clone(&parent_worker_requests),
++                            stopped,
++                        ),
++                    )));
++                }
+                 let listener = TcpListener::bind(worker_addr).await?;
+                 let (next_stop, stopped) = oneshot::channel();
+                 stop = Some(next_stop);
+@@ -2118,8 +2318,23 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                     let _: serde_json::Value =
+                         timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+                 }
++                if let Some(address) = parent_worker_address {
++                    let request = app
++                        .send_raw_request(
++                            "environment/add",
++                            Some(json!({"environmentId": PARENT_REMOTE_ID, "execServerUrl": format!("ws://{address}")})),
++                        )
++                        .await?;
++                    let _: serde_json::Value =
++                        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
++                }
+                 if many_workers {
+-                    register_inert_restart_workers(&mut app, inert_addr).await?;
++                    register_inert_restart_workers(
++                        &mut app,
++                        inert_addr,
++                        if distinct_parent_worker { 36 } else { 37 },
++                    )
++                    .await?;
+                 }
+                 if selection_order == 4 {
+                     let starts = requests.process_starts.load(Ordering::Relaxed);
+@@ -2231,7 +2446,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                     .context("sixteen slow workers must start discovery")?;
+                 }
+                 if parent_after_restart {
+-                    let command = json!({"cmd": "printf parent_ok", "environment_id": REMOTE_ID, "workdir": worker_workspace.to_string_lossy(), "login": false});
++                    let parent_worker = if distinct_parent_worker {
++                        PARENT_REMOTE_ID
++                    } else {
++                        REMOTE_ID
++                    };
++                    let command = json!({"cmd": "printf parent_ok", "environment_id": parent_worker, "workdir": worker_workspace.to_string_lossy(), "login": false});
+                     let script = format!("text(await tools.exec_command({command}));");
+                     let parent_id = root.id.clone();
+                     responses::mount_sse_once_match(
+@@ -2293,6 +2513,14 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                         retry.to_string().contains("parent_ok"),
+                         "resumed parent did not execute: {retry}"
+                     );
++                    if distinct_parent_worker {
++                        assert!(
++                            parent_worker_requests
++                                .process_starts
++                                .load(Ordering::Relaxed)
++                                > 0
++                        );
++                    }
+                     let (source, unavailable, implicit, order) =
+                         timeout(DEFAULT_READ_TIMEOUT, async {
+                             loop {
+@@ -2313,6 +2541,23 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                     eprintln!(
+                         "saved parent after restart: source={source}, startup_unavailable={unavailable}, implicit={implicit}, order={order:?}"
+                     );
++                    if distinct_parent_worker {
++                        assert!(implicit);
++                        assert_eq!(order.len(), 39);
++                        assert!(order[1..].iter().all(|selection| {
++                            selection["config_source"] == "thread"
++                                && selection["startup_unavailable"] != true
++                        }));
++                        for (parent, child) in order.iter().zip(
++                            saved_child_order
++                                .as_ref()
++                                .context("saved child selections")?,
++                        ) {
++                            for key in ["environment_id", "cwd", "workspace_roots"] {
++                                assert_eq!(parent[key], child[key], "selected {key}");
++                            }
++                        }
++                    }
+                     if named_resume_workspace {
+                         let parent_settings = saved_restart_settings(parent_path.as_path()).await?;
+                         let child_settings = &saved_child_settings
+@@ -2343,7 +2588,13 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                                 .map(|profile| profile.id.as_str()),
+                             Some(":workspace")
+                         );
+-                        assert_eq!(child_settings.active_permission_profile, None);
++                        assert_eq!(
++                            child_settings
++                                .active_permission_profile
++                                .as_ref()
++                                .map(|profile| profile.id.as_str()),
++                            named_start_workspace.then_some(":workspace")
++                        );
+                     }
+                 }
+             } else if residency {
+@@ -2572,6 +2823,20 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+         .send(())
+         .expect("executor active");
+     timeout(DEFAULT_READ_TIMEOUT, executor.take().expect("executor")).await???;
++    if distinct_parent_worker {
++        parent_worker_stop
++            .take()
++            .expect("parent worker stop")
++            .send(())
++            .expect("parent worker active");
++        timeout(
++            DEFAULT_READ_TIMEOUT,
++            parent_worker_executor
++                .take()
++                .expect("parent worker executor"),
++        )
++        .await???;
++    }
+     if let Some((path, before)) = saved_child_settings {
+         let status = timeout(BOUNDED_RESUME_TIMEOUT, app.shutdown_gracefully()).await??;
+         anyhow::ensure!(
+@@ -5444,6 +5709,7 @@ struct InstructionDiscoveryRequests {
+     instruction_contents: std::sync::Mutex<Vec<String>>,
+     process_starts: AtomicUsize,
+     process_commands: std::sync::Mutex<Vec<String>>,
++    process_requests: std::sync::Mutex<Vec<serde_json::Value>>,
+     allow_repeated_instruction_reads: AtomicBool,
+ }
+
+@@ -5585,6 +5851,11 @@ async fn serve_instruction_discovery_executor(
+                     );
+                 }
+                 requests.process_starts.fetch_add(1, Ordering::Relaxed);
++                requests
++                    .process_requests
++                    .lock()
++                    .unwrap()
++                    .push(request["params"].clone());
+                 let command = request["params"]["argv"].to_string();
+                 requests
+                     .process_commands
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d901bd7f670 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -24,8 +24,10 @@ use codex_protocol::capabilities::EnvironmentCapabilityRoots;
+ use codex_protocol::capabilities::SelectedCapabilityRoot;
+ use codex_protocol::error::CodexErr;
+ use codex_protocol::error::Result as CodexResult;
++use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
+ use codex_protocol::models::PermissionProfile;
+ use codex_protocol::models::PermissionProfileSnapshot;
++use codex_protocol::permissions::FileSystemAccessMode;
+ use codex_protocol::protocol::AskForApproval;
+ use codex_protocol::protocol::EnvironmentConfig;
+ use codex_protocol::protocol::EnvironmentConfigState;
+@@ -480,6 +482,8 @@ pub(crate) struct InitialDefaultSecondary {
+     // A reloaded session owns the authority transferred from its evicted predecessor.
+     eviction_owner: Option<Arc<EvictionAuthorityOwner>>,
+     inherited_config: Option<EnvironmentConfig>,
++    // Applied only to this worker after its inherited configuration is rechecked.
++    worker_permission_profile: Option<PermissionProfileSnapshot>,
+     owns_registration_capture: bool,
+ }
+
+@@ -512,6 +516,7 @@ impl InitialDefaultSecondary {
+             eviction_transfers: AtomicUsize::new(0),
+             eviction_owner: None,
+             inherited_config,
++            worker_permission_profile: None,
+             owns_registration_capture: true,
+         }
+     }
+@@ -2731,6 +2736,8 @@ pub(crate) struct InheritedDefaultSecondary {
+     selection: TurnEnvironmentSelection,
+     authority: CancellationToken,
+     eviction_transfer: Option<Arc<EvictionAuthorityTransfer>>,
++    // Retain the worker restriction across descendant and eviction snapshots.
++    worker_permission_profile: Option<PermissionProfileSnapshot>,
+ }
+
+ /// Keeps a policy authority alive only while an eviction snapshot owns it.
+@@ -2783,6 +2790,7 @@ impl InheritedDefaultSecondary {
+             .unwrap_or_else(PoisonError::into_inner)
+             .clone();
+         Self {
++            worker_permission_profile: original.worker_permission_profile.clone(),
+             original,
+             selection,
+             authority,
+@@ -2811,6 +2819,7 @@ impl InheritedDefaultSecondary {
+             owner,
+         });
+         Some(Self {
++            worker_permission_profile: original.worker_permission_profile.clone(),
+             original,
+             selection,
+             authority,
+@@ -2819,6 +2828,77 @@ impl InheritedDefaultSecondary {
+     }
+ }
+
++/// Restricts a built-in workspace profile to the grants present in both snapshots.
++fn restricted_workspace_worker_profile(
++    live: &PermissionProfileSnapshot,
++    retained: &PermissionProfileSnapshot,
++    roots: &[PathUri],
++) -> Option<PermissionProfileSnapshot> {
++    let active = live.active_permission_profile()?;
++    if active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
++        || active.extends.is_some()
++        || !live.profile_workspace_roots().is_empty()
++    {
++        return None;
++    }
++    let profile = live.permission_profile();
++    let network = profile.network_sandbox_policy();
++    if ![false, true].into_iter().any(|exclude_tmpdir| {
++        [false, true].into_iter().any(|exclude_slash_tmp| {
++            *profile
++                == PermissionProfile::workspace_write_with(
++                    &[],
++                    network,
++                    exclude_tmpdir,
++                    exclude_slash_tmp,
++                )
++        })
++    }) {
++        return None;
++    }
++    let worker = profile
++        .clone()
++        .materialize_project_roots_with_path_uris(roots);
++    let retained_profile = retained
++        .permission_profile()
++        .clone()
++        .materialize_project_roots_with_path_uris(roots);
++    if worker.network_sandbox_policy() != retained_profile.network_sandbox_policy() {
++        return None;
++    }
++    let mut worker_policy = worker.file_system_sandbox_policy();
++    let retained_policy = retained_profile.file_system_sandbox_policy();
++    if worker_policy.kind != retained_policy.kind
++        || worker_policy.glob_scan_max_depth != retained_policy.glob_scan_max_depth
++        || worker_policy
++            .entries
++            .iter()
++            .any(|entry| !retained_policy.entries.contains(entry))
++        || retained_policy
++            .entries
++            .iter()
++            .any(|entry| entry.access == FileSystemAccessMode::Deny)
++    {
++        return None;
++    }
++    // The built-in workspace profile grants global reads. Retain all recorded
++    // read-only carveouts when a dropped workspace overlaps a worker root.
++    for entry in retained_policy.entries {
++        if entry.access == FileSystemAccessMode::Read && !worker_policy.entries.contains(&entry) {
++            worker_policy.entries.push(entry);
++        }
++    }
++    let profile = PermissionProfile::from_runtime_permissions(&worker_policy, network);
++    Some(match retained.active_permission_profile() {
++        Some(active) => PermissionProfileSnapshot::active_with_profile_workspace_roots(
++            profile,
++            active,
++            retained.profile_workspace_roots().to_vec(),
++        ),
++        None => PermissionProfileSnapshot::legacy(profile),
++    })
++}
++
+ impl TurnEnvironmentSnapshot {
+     /// A profile mismatch must not borrow configuration from the parent.
+     pub(crate) fn discard_inherited_environment_authority(&mut self) {
+@@ -2846,10 +2926,11 @@ impl TurnEnvironmentSnapshot {
+         retained: &PermissionProfileSnapshot,
+     ) {
+         self.inherited_default_secondaries.retain_mut(|inherited| {
+-            // The parent's symbolic roots must grant exactly the child's permissions on this worker.
++            // Otherwise derive a restriction that grants no more than either profile.
+             if let EnvironmentConfigState::Ready(config) = &mut inherited.selection.config
+                 && (config.permission_profile == *live || config.permission_profile == *retained)
+-                && live
++            {
++                let same_worker_permissions = live
+                     .permission_profile()
+                     .clone()
+                     .materialize_project_roots_with_path_uris(&inherited.selection.workspace_roots)
+@@ -2858,8 +2939,24 @@ impl TurnEnvironmentSnapshot {
+                         .clone()
+                         .materialize_project_roots_with_path_uris(
+                             &inherited.selection.workspace_roots,
+-                        )
+-            {
++                        );
++                if !same_worker_permissions {
++                    let Some(restricted) = restricted_workspace_worker_profile(
++                        live,
++                        retained,
++                        &inherited.selection.workspace_roots,
++                    ) else {
++                        return false;
++                    };
++                    if inherited
++                        .worker_permission_profile
++                        .as_ref()
++                        .is_some_and(|previous| *previous != restricted)
++                    {
++                        return false;
++                    }
++                    inherited.worker_permission_profile = Some(restricted);
++                }
+                 config.permission_profile = retained.clone();
+                 true
+             } else {
+@@ -2945,6 +3042,7 @@ impl TurnEnvironmentSnapshot {
+                     }),
+                     Some(config.clone()),
+                 );
++                child.worker_permission_profile = inherited.worker_permission_profile.clone();
+                 child.inherited_authority = if same_thread {
+                     Arc::clone(&original.inherited_authority)
+                 } else {
+@@ -4025,6 +4123,132 @@ mod tests {
+         assert_eq!(existing.len(), 1);
+     }
+
++    #[test]
++    fn recovered_workspace_worker_is_bounded_by_both_profiles() {
++        use codex_protocol::permissions::FileSystemSandboxPolicyContext;
++
++        let path = |value: &str| {
++            PathUri::from_abs_path(
++                &AbsolutePathBuf::from_absolute_path(value).expect("absolute test path"),
++            )
++        };
++        let worker = path("/frodex-workspace");
++        let nested = path("/frodex-workspace/nested");
++        let other = path("/frodex-other");
++        let roots = vec![worker.clone(), nested.clone(), other.clone()];
++        let live = PermissionProfileSnapshot::active(
++            PermissionProfile::workspace_write(),
++            codex_protocol::models::ActivePermissionProfile::new(":workspace"),
++        );
++        for named in [false, true] {
++            let concrete = live
++                .permission_profile()
++                .clone()
++                .materialize_project_roots_with_path_uris(&roots);
++            let retained = if named {
++                PermissionProfileSnapshot::active(
++                    concrete,
++                    codex_protocol::models::ActivePermissionProfile::new(":workspace"),
++                )
++            } else {
++                PermissionProfileSnapshot::legacy(concrete)
++            };
++            let narrowed = restricted_workspace_worker_profile(
++                &live,
++                &retained,
++                std::slice::from_ref(&worker),
++            )
++            .expect("matching worker root");
++            assert_eq!(
++                narrowed.active_permission_profile(),
++                retained.active_permission_profile()
++            );
++            let policy = narrowed.permission_profile().file_system_sandbox_policy();
++            let context = FileSystemSandboxPolicyContext {
++                cwd: &worker,
++                workspace_roots: std::slice::from_ref(&worker),
++                user_home_dir: None,
++                temporary_directories: None,
++            };
++            assert!(policy.can_write_path(&path("/frodex-workspace/file"), &context));
++            assert!(!policy.can_write_path(&path("/frodex-other/file"), &context));
++            for name in [".git", ".agents", ".codex", ".aws"] {
++                assert!(!policy.can_write_path(
++                    &path(&format!("/frodex-workspace/nested/{name}/config")),
++                    &context,
++                ));
++            }
++            assert!(
++                restricted_workspace_worker_profile(&live, &retained, &[path("/different")])
++                    .is_none(),
++                "a worker root absent from the retained grants must remain denied"
++            );
++            assert!(
++                restricted_workspace_worker_profile(
++                    &live,
++                    &retained,
++                    &[path("/frodex-workspace/unrecorded")],
++                )
++                .is_none(),
++                "an unrecorded nested worker root must remain denied"
++            );
++            let changed = PermissionProfileSnapshot::legacy(PermissionProfile::read_only());
++            assert!(
++                restricted_workspace_worker_profile(&live, &changed, std::slice::from_ref(&worker))
++                    .is_none(),
++                "a changed concrete policy must not recover the worker"
++            );
++            let changed_live = PermissionProfileSnapshot::active(
++                PermissionProfile::read_only(),
++                codex_protocol::models::ActivePermissionProfile::new(":workspace"),
++            );
++            assert!(
++                restricted_workspace_worker_profile(
++                    &changed_live,
++                    &retained,
++                    std::slice::from_ref(&worker),
++                )
++                .is_none(),
++                "a profile name must not substitute for the live concrete policy"
++            );
++            let mut denied = retained.permission_profile().file_system_sandbox_policy();
++            denied
++                .entries
++                .push(codex_protocol::permissions::FileSystemSandboxEntry::new(
++                    path("/frodex-workspace/secret").into(),
++                    FileSystemAccessMode::Deny,
++                ));
++            let denied =
++                PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
++                    &denied,
++                    codex_protocol::permissions::NetworkSandboxPolicy::Restricted,
++                ));
++            assert!(
++                restricted_workspace_worker_profile(&live, &denied, std::slice::from_ref(&worker))
++                    .is_none(),
++                "an explicit denial must not be dropped"
++            );
++            let different_network = PermissionProfileSnapshot::legacy(
++                PermissionProfile::workspace_write_with(
++                    &[],
++                    codex_protocol::permissions::NetworkSandboxPolicy::Enabled,
++                    false,
++                    false,
++                )
++                .materialize_project_roots_with_path_uris(&roots),
++            );
++            assert!(
++                restricted_workspace_worker_profile(
++                    &live,
++                    &different_network,
++                    std::slice::from_ref(&worker),
++                )
++                .is_none(),
++                "different network authority must not recover the worker"
++            );
++        }
++    }
++
+     #[tokio::test]
+     async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
+         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+@@ -4168,13 +4392,34 @@ mod tests {
+         let environments =
+             resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
+         environments.update_configured_selections(&[local.clone(), rejection.clone()]);
+-        let original = Arc::new(InitialDefaultSecondary::new(
++        let root = local.cwd.clone();
++        let live = PermissionProfileSnapshot::active(
++            PermissionProfile::workspace_write(),
++            codex_protocol::models::ActivePermissionProfile::new(":workspace"),
++        );
++        let retained_profile = PermissionProfileSnapshot::legacy(
++            live.permission_profile()
++                .clone()
++                .materialize_project_roots_with_path_uris(&[
++                    root.clone(),
++                    root.join("nested").expect("nested root"),
++                ]),
++        );
++        let worker_profile = restricted_workspace_worker_profile(
++            &live,
++            &retained_profile,
++            std::slice::from_ref(&root),
++        )
++        .expect("derived worker profile");
++        let mut original = InitialDefaultSecondary::new(
+             rejection.clone(),
+             InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
+             CancellationToken::new(),
+             None,
+             None,
+-        ));
++        );
++        original.worker_permission_profile = Some(worker_profile.clone());
++        let original = Arc::new(original);
+         let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
+             Arc::clone(&original),
+         )];
+@@ -4195,6 +4440,10 @@ mod tests {
+             panic!("child must inherit verification eligibility");
+         };
+         assert!(!Arc::ptr_eq(child, &original));
++        assert_eq!(
++            child.worker_permission_profile.as_ref(),
++            Some(&worker_profile)
++        );
+         assert_eq!(
+             child.inherited_config.as_ref(),
+             match &admission.selection.config {
+@@ -4237,6 +4486,10 @@ mod tests {
+         else {
+             panic!("grandchild must inherit eligibility");
+         };
++        assert_eq!(
++            grandchild.worker_permission_profile.as_ref(),
++            Some(&worker_profile)
++        );
+         child_environments.update_selections(&[local.clone()]);
+         let evicted = child_environments.snapshot_for_eviction(&child_defaults);
+         assert_eq!(evicted.all_selections(), [local.clone(), rejection.clone()]);
+@@ -4259,6 +4512,10 @@ mod tests {
+         else {
+             panic!("eviction must retain eligibility after the turn grant ends");
+         };
++        assert_eq!(
++            retained.worker_permission_profile.as_ref(),
++            Some(&worker_profile)
++        );
+         assert!(
+             !retained.revoked.is_cancelled(),
+             "the resumed verifier must have fresh authority"
+@@ -4415,6 +4672,117 @@ mod tests {
+         assert_eq!(environments.snapshot_now().all_selections(), [local]);
+     }
+
++    #[tokio::test]
++    async fn restricted_worker_profile_cannot_use_replaced_registration() {
++        let manager = Arc::new(EnvironmentManager::default_for_tests());
++        let capture = manager.capture_first_environment_registration(REMOTE_ENVIRONMENT_ID);
++        manager
++            .upsert_environment(
++                REMOTE_ENVIRONMENT_ID.to_string(),
++                "ws://127.0.0.1:1".to_string(),
++                None,
++            )
++            .expect("first registration");
++        let first = manager
++            .get_environment(REMOTE_ENVIRONMENT_ID)
++            .expect("first");
++        manager
++            .upsert_environment(
++                REMOTE_ENVIRONMENT_ID.to_string(),
++                "ws://127.0.0.1:2".to_string(),
++                None,
++            )
++            .expect("replacement registration");
++        let root = PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd"));
++        let local = TurnEnvironmentSelection {
++            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
++            cwd: root.clone(),
++            workspace_roots: vec![root.clone()],
++            config: EnvironmentConfigState::FromThread,
++            selected_capability_roots: Default::default(),
++        };
++        let rejection = TurnEnvironmentSelection {
++            environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
++            config: EnvironmentConfigState::StartupUnavailable,
++            ..local.clone()
++        };
++        let live = PermissionProfileSnapshot::active(
++            PermissionProfile::workspace_write(),
++            codex_protocol::models::ActivePermissionProfile::new(":workspace"),
++        );
++        let retained = PermissionProfileSnapshot::legacy(
++            live.permission_profile()
++                .clone()
++                .materialize_project_roots_with_path_uris(&[
++                    root.clone(),
++                    root.join("nested").expect("nested root"),
++                ]),
++        );
++        let profile = restricted_workspace_worker_profile(&live, &retained, &[root])
++            .expect("derived worker profile");
++        let mut original = InitialDefaultSecondary::new(
++            rejection.clone(),
++            InitialSecondaryRegistration::First(Arc::new(capture)),
++            CancellationToken::new(),
++            Some(BackgroundSecondaryVerification {
++                limit: Arc::new(Semaphore::new(1)),
++                manager: Arc::downgrade(&manager),
++                pending: Mutex::new(None),
++            }),
++            None,
++        );
++        original.worker_permission_profile = Some(profile);
++        let original = Arc::new(original);
++        let environments =
++            resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
++                .await;
++        let admissions = environments
++            .begin_default_secondary_admissions(
++                &[local.clone(), rejection.clone()],
++                &[DefaultSecondaryEnvironment::InitiallyUnavailable(
++                    Arc::clone(&original),
++                )],
++            )
++            .expect("captured first registration");
++        let admission = &admissions.secondaries[0];
++        assert!(Arc::ptr_eq(&admission.registration, &first));
++        assert!(!environments.is_current_registration(admission));
++        let home = tempfile::tempdir().expect("codex home");
++        let config = Arc::new(
++            crate::config::ConfigBuilder::default()
++                .codex_home(home.path().to_path_buf())
++                .build()
++                .await
++                .expect("config"),
++        );
++        assert!(
++            environments
++                .verify_requested_default_secondary(
++                    &config,
++                    &rejection,
++                    "test-turn",
++                    &CancellationToken::new(),
++                )
++                .await
++                .is_none(),
++            "a replacement registration must not receive the derived profile"
++        );
++        assert!(
++            original
++                .background
++                .as_ref()
++                .expect("background verifier")
++                .pending
++                .lock()
++                .unwrap()
++                .is_none(),
++            "the verifier must not start for the replacement"
++        );
++        let attempt = admission.initial_recovery.as_ref().expect("attempt");
++        environments.update_selections(&[local]);
++        assert!(attempt.revoked.is_cancelled());
++    }
++
+     #[tokio::test]
+     async fn captured_non_remote_registration_cannot_be_admitted_as_a_secondary() {
+         let manager = Arc::new(EnvironmentManager::default_for_tests());
+diff --git a/codex-rs/core/src/environment_selection/secondary_verifier.rs b/codex-rs/core/src/environment_selection/secondary_verifier.rs
+index a6833214a2cc9753ca4d535b13196df5cfc510e5..8127a4ff5e25f0ef8b7dddf215b6c6b75b6c0081 100644
+--- a/codex-rs/core/src/environment_selection/secondary_verifier.rs
++++ b/codex-rs/core/src/environment_selection/secondary_verifier.rs
+@@ -5,6 +5,7 @@ use super::Config;
+ use super::Duration;
+ use super::Environment;
+ use super::EnvironmentConfigOrigin;
++use super::EnvironmentConfigState;
+ use super::EnvironmentManager;
+ use super::InitialDefaultSecondary;
+ use super::InitialSecondaryRegistration;
+@@ -189,6 +190,14 @@ impl InitialDefaultSecondary {
+         selection: &TurnEnvironmentSelection,
+     ) -> Option<(TurnEnvironment, CancellationToken)> {
+         let background = self.background.as_ref()?;
++        let mut execution_selection = selection.clone();
++        if let Some(profile) = &self.worker_permission_profile {
++            let EnvironmentConfigState::Ready(config) = &mut execution_selection.config else {
++                return None;
++            };
++            config.permission_profile = profile.clone();
++        }
++        let selection = &execution_selection;
+         let mut pending = background
+             .pending
+             .lock()
