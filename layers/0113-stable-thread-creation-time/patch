@@ -1,0 +1,1223 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index 9593936f1eafe5798b14ecc5a49e73f990e1fd6e..29749de5ff18b5345f5f61814530992e9e40d989 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -2112,6 +2112,7 @@ impl ThreadRequestProcessor {
+             thread_id,
+             session_configured.session_id.to_string(),
+             thread.multi_agent_version(),
++            thread.created_at().timestamp(),
+             &config_snapshot,
+             session_configured.rollout_path.clone(),
+         );
+@@ -7801,6 +7802,7 @@ impl ThreadRequestProcessor {
+                     thread_id,
+                     session_id.clone(),
+                     thread.multi_agent_version(),
++                    thread.created_at().timestamp(),
+                     &config_snapshot,
+                     Some(rollout_path.into()),
+                 );
+@@ -8731,6 +8733,7 @@ impl ThreadRequestProcessor {
+                 thread_id,
+                 session_configured.session_id.to_string(),
+                 forked_thread.multi_agent_version(),
++                forked_thread.created_at().timestamp(),
+                 &config_snapshot,
+                 /*path*/ None,
+             );
+@@ -10128,6 +10131,7 @@ fn build_thread_from_snapshot(
+     thread_id: ThreadId,
+     session_id: String,
+     multi_agent_version: Option<codex_protocol::protocol::MultiAgentVersion>,
++    created_at: i64,
+     config_snapshot: &ThreadConfigSnapshot,
+     path: Option<PathBuf>,
+ ) -> Thread {
+@@ -10155,7 +10159,7 @@ fn build_thread_from_snapshot(
+         model_provider: config_snapshot.model_provider_id.clone(),
+         model: Some(config_snapshot.model.clone()),
+         reasoning_effort: config_snapshot.reasoning_effort.clone(),
+-        created_at: now,
++        created_at,
+         updated_at: now,
+         recency_at: Some(now),
+         status: ThreadStatus::NotLoaded,
+@@ -10217,6 +10221,7 @@ fn build_thread_from_loaded_snapshot(
+         thread_id,
+         loaded_thread.startup_metadata().session_id.to_string(),
+         loaded_thread.multi_agent_version(),
++        loaded_thread.created_at().timestamp(),
+         config_snapshot,
+         loaded_thread.rollout_path(),
+     )
+diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
+index adfa04a8883393e0a34e2c2a546062eb53d0f16e..a0b2df1b2e0ad354a4ebdf5697539e91aadc2162 100644
+--- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
++++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
+@@ -36,6 +36,8 @@ use codex_app_server_protocol::ThreadItemsReadParams;
+ use codex_app_server_protocol::ThreadItemsReadResponse;
+ use codex_app_server_protocol::ThreadListParams;
+ use codex_app_server_protocol::ThreadListResponse;
++use codex_app_server_protocol::ThreadMetadataUpdateParams;
++use codex_app_server_protocol::ThreadMetadataUpdateResponse;
+ use codex_app_server_protocol::ThreadNameUpdatedNotification;
+ use codex_app_server_protocol::ThreadReadParams;
+ use codex_app_server_protocol::ThreadReadResponse;
+@@ -4916,6 +4918,182 @@ async fn paginated_thread_name_set_is_reflected_in_read_list_and_metadata_resume
+     Ok(())
+ }
+
++#[tokio::test]
++async fn thread_created_at_is_stable_before_and_after_materialization() -> Result<()> {
++    for history_mode in [ThreadHistoryMode::Legacy, ThreadHistoryMode::Paginated] {
++        let server = create_mock_responses_server_repeating_assistant("Done").await;
++        let codex_home = TempDir::new()?;
++        MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
++        let mut app = TestAppServer::builder()
++            .with_codex_home(codex_home.path())
++            .build_initialized()
++            .await?;
++        let ThreadStartResponse { thread, .. } = app
++            .start_thread(ThreadStartParams {
++                model: Some("mock-model".to_string()),
++                history_mode: Some(history_mode),
++                ..Default::default()
++            })
++            .await?;
++        let id = Uuid::parse_str(&thread.id)?;
++        assert_eq!(id.get_version_num(), 7);
++        let (allocated_seconds, _) = id.get_timestamp().expect("UUIDv7 timestamp").to_unix();
++        assert!(thread.created_at >= allocated_seconds as i64);
++        let path = thread.path.clone().expect("local rollout path");
++        assert!(!path.exists());
++
++        // A fresh wall-clock value for each read would cross this second boundary.
++        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
++        for _ in 0..2 {
++            let request_id = app
++                .send_thread_read_request(ThreadReadParams {
++                    thread_id: thread.id.clone(),
++                    include_turns: false,
++                })
++                .await?;
++            let read: ThreadReadResponse =
++                timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
++            assert_eq!(read.thread.created_at, thread.created_at);
++            assert!(!path.exists(), "metadata reads must not create a rollout");
++        }
++        let request_id = app
++            .send_thread_metadata_update_request(ThreadMetadataUpdateParams {
++                thread_id: thread.id.clone(),
++                project_id: None,
++                git_info: None,
++                daybreak_enabled: Some(false),
++            })
++            .await?;
++        let updated: ThreadMetadataUpdateResponse =
++            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
++        assert_eq!(updated.thread.created_at, thread.created_at);
++        assert!(!path.exists(), "metadata update must not create a rollout");
++        let request_id = app
++            .send_thread_read_request(ThreadReadParams {
++                thread_id: thread.id.clone(),
++                include_turns: false,
++            })
++            .await?;
++        let read: ThreadReadResponse =
++            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
++        assert_eq!(read.thread.created_at, thread.created_at);
++
++        timeout(
++            DEFAULT_READ_TIMEOUT,
++            app.start_turn_and_wait_for_completion(TurnStartParams {
++                thread_id: thread.id.clone(),
++                input: vec![UserInput::Text {
++                    text: "Materialize this thread".to_string(),
++                    text_elements: Vec::new(),
++                }],
++                ..Default::default()
++            }),
++        )
++        .await??;
++        assert!(path.exists());
++        let request_id = app
++            .send_thread_read_request(ThreadReadParams {
++                thread_id: thread.id.clone(),
++                include_turns: false,
++            })
++            .await?;
++        let read: ThreadReadResponse =
++            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
++        assert_eq!(read.thread.created_at, thread.created_at);
++        app.shutdown_gracefully().await?;
++
++        let mut restarted = TestAppServer::builder()
++            .with_codex_home(codex_home.path())
++            .build_initialized()
++            .await?;
++        let request_id = restarted
++            .send_thread_read_request(ThreadReadParams {
++                thread_id: thread.id.clone(),
++                include_turns: false,
++            })
++            .await?;
++        let read: ThreadReadResponse =
++            timeout(DEFAULT_READ_TIMEOUT, restarted.read_response(request_id)).await??;
++        assert_eq!(read.thread.created_at, thread.created_at);
++        let request_id = restarted
++            .send_thread_list_request(ThreadListParams {
++                include_attached_threads: false,
++                current_account_only: false,
++                included_thread_ids: None,
++                excluded_thread_ids: None,
++                cursor: None,
++                limit: Some(50),
++                sort_key: None,
++                sort_direction: None,
++                model_providers: None,
++                source_kinds: None,
++                archived: None,
++                project_id: None,
++                cwd: None,
++                use_state_db_only: false,
++                search_term: None,
++                parent_thread_id: None,
++                ancestor_thread_id: None,
++                attached_to_thread_id: None,
++                section_id: None,
++                originators: None,
++            })
++            .await?;
++        let listed: ThreadListResponse =
++            timeout(DEFAULT_READ_TIMEOUT, restarted.read_response(request_id)).await??;
++        let listed_thread = listed
++            .data
++            .iter()
++            .find(|candidate| candidate.id == thread.id)
++            .expect("materialized thread is listed");
++        assert_eq!(listed_thread.created_at, thread.created_at);
++    }
++    Ok(())
++}
++
++#[tokio::test]
++async fn ephemeral_thread_created_at_is_stable_without_a_rollout() -> Result<()> {
++    let server = create_mock_responses_server_repeating_assistant("Done").await;
++    let codex_home = TempDir::new()?;
++    MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
++    let mut app = TestAppServer::builder()
++        .with_codex_home(codex_home.path())
++        .build_initialized()
++        .await?;
++
++    for thread_source in [
++        None,
++        Some(codex_app_server_protocol::ThreadSource::Feature(
++            "system".to_string(),
++        )),
++    ] {
++        let ThreadStartResponse { thread, .. } = app
++            .start_thread(ThreadStartParams {
++                model: Some("mock-model".to_string()),
++                ephemeral: Some(true),
++                thread_source,
++                ..Default::default()
++            })
++            .await?;
++        assert!(thread.ephemeral);
++        assert!(thread.path.is_none());
++        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
++        for _ in 0..2 {
++            let request_id = app
++                .send_thread_read_request(ThreadReadParams {
++                    thread_id: thread.id.clone(),
++                    include_turns: false,
++                })
++                .await?;
++            let read: ThreadReadResponse =
++                timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
++            assert_eq!(read.thread.created_at, thread.created_at);
++            assert!(read.thread.path.is_none());
++        }
++    }
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn thread_read_include_turns_rejects_unmaterialized_loaded_thread() -> Result<()> {
+     let server = create_mock_responses_server_repeating_assistant("Done").await;
+diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
+index c065287624ec3ffe22e8bf19d4104549ab16a64f..22e279e7d7aa69bf35850a3db2ed55097a77513d 100644
+--- a/codex-rs/core/src/codex_thread.rs
++++ b/codex-rs/core/src/codex_thread.rs
+@@ -218,6 +218,8 @@ pub struct CodexThread {
+     // reviewers keep their existing subagent identity inside the session.
+     pub(crate) session_source: SessionSource,
+     startup_metadata: ThreadStartupMetadata,
++    /// Stable fallback when the thread has no stored metadata.
++    created_at: DateTime<Utc>,
+     /// Resumed Paginated sessions may contain only recent segments and cannot seed exact forks.
+     model_history_complete: bool,
+     rollout_path: Option<PathBuf>,
+@@ -298,12 +300,17 @@ impl CodexThread {
+         session_source: SessionSource,
+         model_history_complete: bool,
+     ) -> Self {
++        let created_at = session
++            .live_thread()
++            .map(|thread| thread.created_at())
++            .unwrap_or_else(Utc::now);
+         Self {
+             session,
+             io,
+             residency_gate: Arc::default(),
+             session_source,
+             startup_metadata,
++            created_at,
+             model_history_complete,
+             rollout_path,
+             out_of_band_elicitations: Mutex::new(OutOfBandElicitations::default()),
+@@ -1337,6 +1344,11 @@ impl CodexThread {
+         &self.startup_metadata
+     }
+
++    /// Returns the captured creation time for a loaded thread without stored metadata.
++    pub fn created_at(&self) -> DateTime<Utc> {
++        self.created_at
++    }
++
+     pub(crate) fn is_running(&self) -> bool {
+         !self.io.tx_sub.is_closed()
+     }
+diff --git a/codex-rs/rollout/src/recorder.rs b/codex-rs/rollout/src/recorder.rs
+index 5f8936a8388aa90282d511b797bfb259a599e67d..a6ab444369ce307792e2f2ff366278000737d56e 100644
+--- a/codex-rs/rollout/src/recorder.rs
++++ b/codex-rs/rollout/src/recorder.rs
+@@ -92,6 +92,8 @@ pub struct RolloutRecorder {
+     tx: Sender<RolloutCmd>,
+     writer_task: Arc<RolloutWriterTask>,
+     pub(crate) rollout_path: PathBuf,
++    // Retain the creation timestamp after the writer consumes its deferred metadata.
++    creation_timestamp: Option<String>,
+ }
+
+ #[derive(Clone)]
+@@ -1127,6 +1129,7 @@ impl RolloutRecorder {
+             }
+         };
+         let rollout_path = state.rollout_path.clone();
++        let creation_timestamp = state.meta.as_ref().map(|meta| meta.timestamp.clone());
+
+         // A reasonably-sized bounded channel. If the buffer fills up the send
+         // future will yield, which is fine – we only need to ensure we do not
+@@ -1158,6 +1161,7 @@ impl RolloutRecorder {
+             tx,
+             writer_task,
+             rollout_path,
++            creation_timestamp,
+         })
+     }
+
+@@ -1165,6 +1169,11 @@ impl RolloutRecorder {
+         self.rollout_path.as_path()
+     }
+
++    /// Returns the timestamp captured for a newly created rollout without reading its file.
++    pub fn creation_timestamp(&self) -> Option<&str> {
++        self.creation_timestamp.as_deref()
++    }
++
+     /// Reads the creation metadata while this writer still defers its rollout file.
+     ///
+     /// The writer orders this read with persistence. Resumed or already materialized rollouts
+diff --git a/codex-rs/thread-store/src/in_memory.rs b/codex-rs/thread-store/src/in_memory.rs
+index b21693422ad0d72256e5486f8d07815a062ed0d5..21924b18c131ad083dc778297685ec1c8ecdd206 100644
+--- a/codex-rs/thread-store/src/in_memory.rs
++++ b/codex-rs/thread-store/src/in_memory.rs
+@@ -717,6 +717,8 @@ struct InMemoryThreadStoreState {
+     segment_checkpoint_outcomes: VecDeque<SegmentCheckpointPersistenceOutcome>,
+     #[cfg(test)]
+     root_recency_touch_results: std::collections::VecDeque<RootRecencyTouchScript>,
++    #[cfg(test)]
++    create_pause: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+ }
+
+ #[cfg(test)]
+@@ -847,7 +849,24 @@ impl InMemoryThreadStore {
+         (started, release)
+     }
+
+-    async fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreResult<()> {
++    #[cfg(test)]
++    pub(crate) async fn pause_next_creation(
++        &self,
++    ) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
++        let started = Arc::new(tokio::sync::Notify::new());
++        let release = Arc::new(tokio::sync::Notify::new());
++        self.state.lock().await.create_pause = Some((started.clone(), release.clone()));
++        (started, release)
++    }
++
++    async fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreResult<DateTime<Utc>> {
++        #[cfg(test)]
++        let create_pause = self.state.lock().await.create_pause.take();
++        #[cfg(test)]
++        if let Some((started, release)) = create_pause {
++            started.notify_one();
++            release.notified().await;
++        }
+         let mut state = self.state.lock().await;
+         state.calls.create_thread += 1;
+         let created_at = Utc::now();
+@@ -893,7 +912,7 @@ impl InMemoryThreadStore {
+             })));
+         state.creation_times.insert(params.thread_id, created_at);
+         state.created_threads.insert(params.thread_id, params);
+-        Ok(())
++        Ok(created_at)
+     }
+
+     async fn resume_thread(
+@@ -1276,7 +1295,22 @@ impl ThreadStore for InMemoryThreadStore {
+     }
+
+     fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
+-        Box::pin(InMemoryThreadStore::create_thread(self, params))
++        Box::pin(async move {
++            InMemoryThreadStore::create_thread(self, params)
++                .await
++                .map(drop)
++        })
++    }
++
++    fn create_thread_with_created_at(
++        &self,
++        params: CreateThreadParams,
++    ) -> ThreadStoreFuture<'_, Option<DateTime<Utc>>> {
++        Box::pin(async move {
++            InMemoryThreadStore::create_thread(self, params)
++                .await
++                .map(Some)
++        })
+     }
+
+     fn resume_thread(
+diff --git a/codex-rs/thread-store/src/live_thread.rs b/codex-rs/thread-store/src/live_thread.rs
+index aa214f031d8fcf2967da8569554386cee7128fdb..8c7c8f23be2d3327e0715d1cc75df402e3987382 100644
+--- a/codex-rs/thread-store/src/live_thread.rs
++++ b/codex-rs/thread-store/src/live_thread.rs
+@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
+ use std::time::Duration;
+ use std::time::Instant;
+
++use chrono::DateTime;
+ use chrono::Utc;
+ use codex_protocol::ThreadId;
+ use codex_protocol::protocol::ThreadHistoryMode;
+@@ -42,6 +43,7 @@ use crate::ThreadStoreResumePreparation;
+ use crate::TouchRootThreadRecencyParams;
+ use crate::UpdateThreadMetadataParams;
+ use crate::thread_metadata_sync::ThreadMetadataSync;
++use crate::thread_metadata_sync::parse_session_timestamp;
+
+ const BACKGROUND_ROOT_RECENCY_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+@@ -55,6 +57,8 @@ pub struct LiveThread {
+     thread_id: ThreadId,
+     history_mode: ThreadHistoryMode,
+     thread_store: Arc<dyn ThreadStore>,
++    /// Creation time captured by the store, or once at startup when it is unavailable.
++    created_at: DateTime<Utc>,
+     metadata_sync: Arc<Mutex<ThreadMetadataSync>>,
+     persistence_mode: Arc<Mutex<ThreadPersistenceMode>>,
+     /// Rejects later persistence after a checkpoint may have committed ambiguously.
+@@ -213,14 +217,27 @@ impl LiveThread {
+         } else {
+             None
+         };
+-        let metadata_sync =
++        let mut metadata_sync =
+             ThreadMetadataSync::for_create(&params, inherited_preview.as_deref()).await;
++        let created_at_fallback = metadata_sync.initial_created_at().unwrap_or_else(Utc::now);
+         let persistence_mode = params.persistence_mode;
+-        thread_store.create_thread(params).await?;
++        let timestamp = thread_store.create_thread_with_created_at(params).await?;
++        let created_at = match timestamp {
++            Some(created_at) => {
++                // The metadata patch must preserve the store's creation time.
++                metadata_sync.set_initial_created_at(created_at);
++                created_at
++            }
++            None => {
++                metadata_sync.clear_initial_timestamps();
++                created_at_fallback
++            }
++        };
+         Ok(Self {
+             thread_id,
+             history_mode,
+             thread_store,
++            created_at,
+             metadata_sync: Arc::new(Mutex::new(metadata_sync)),
+             persistence_mode: Arc::new(Mutex::new(persistence_mode)),
+             persistence_restart_required: Arc::new(AtomicBool::new(false)),
+@@ -276,16 +293,18 @@ impl LiveThread {
+         resume_preparation: Option<ThreadStoreResumePreparation>,
+     ) -> ThreadStoreResult<(Self, Arc<Vec<RolloutItem>>)> {
+         let thread_id = params.thread_id;
+-        let metadata = if history_mode == ThreadHistoryMode::Paginated
+-            && let Some(local_store) = thread_store.as_any().downcast_ref::<LocalThreadStore>()
++        let metadata = if let Some(local_store) =
++            thread_store.as_any().downcast_ref::<LocalThreadStore>()
+             && let Some(state_db) = local_store.state_db().await
+         {
+-            state_db
+-                .get_thread(thread_id)
+-                .await
+-                .map_err(|err| ThreadStoreError::Internal {
++            let result = state_db.get_thread(thread_id).await;
++            if history_mode == ThreadHistoryMode::Paginated {
++                result.map_err(|err| ThreadStoreError::Internal {
+                     message: format!("failed to read thread metadata for {thread_id}: {err}"),
+                 })?
++            } else {
++                result.ok().flatten()
++            }
+         } else {
+             None
+         };
+@@ -297,13 +316,34 @@ impl LiveThread {
+             }
+             None => thread_store.resume_thread(params.clone()).await?,
+         };
++        let created_at = metadata
++            .as_ref()
++            .map(|metadata| metadata.created_at)
++            .or_else(|| {
++                history.first().and_then(|item| match item {
++                    RolloutItem::SessionMeta(meta) if meta.meta.id == thread_id => {
++                        parse_session_timestamp(&meta.meta.timestamp)
++                    }
++                    _ => None,
++                })
++            })
++            .unwrap_or_else(Utc::now);
+         params.history = Some(Arc::clone(&history));
+-        let metadata_sync = ThreadMetadataSync::for_resume(&params, metadata.as_ref());
++        let metadata_for_sync = (history_mode == ThreadHistoryMode::Paginated)
++            .then_some(metadata.as_ref())
++            .flatten();
++        let mut metadata_sync = ThreadMetadataSync::for_resume(&params, metadata_for_sync);
++        if metadata.is_some() {
++            // Preserve the already published SQLite value for older rollouts whose
++            // SessionMeta timestamp differs from their stored creation time.
++            metadata_sync.clear_initial_created_at();
++        }
+         Ok((
+             Self {
+                 thread_id,
+                 history_mode,
+                 thread_store,
++                created_at,
+                 metadata_sync: Arc::new(Mutex::new(metadata_sync)),
+                 persistence_mode: Arc::new(Mutex::new(ThreadPersistenceMode::Durable)),
+                 persistence_restart_required: Arc::new(AtomicBool::new(false)),
+@@ -314,6 +354,11 @@ impl LiveThread {
+         ))
+     }
+
++    /// Returns the creation time captured when this persistence handle was opened.
++    pub fn created_at(&self) -> DateTime<Utc> {
++        self.created_at
++    }
++
+     #[tracing::instrument(
+         level = "trace",
+         skip_all,
+diff --git a/codex-rs/thread-store/src/live_thread_tests.rs b/codex-rs/thread-store/src/live_thread_tests.rs
+index 56c5481b6d64c2efced570f5320194d1194fd0da..ce02c47a580926869cc8d1f286d3195e8aee935e 100644
+--- a/codex-rs/thread-store/src/live_thread_tests.rs
++++ b/codex-rs/thread-store/src/live_thread_tests.rs
+@@ -7,6 +7,149 @@ use codex_protocol::models::ResponseItem;
+ use codex_protocol::protocol::SessionSource;
+ use pretty_assertions::assert_eq;
+
++/// A store whose first metadata read is not yet visible after creation.
++struct DelayedVisibilityStore {
++    inner: InMemoryThreadStore,
++    hide_first_read: AtomicBool,
++}
++
++macro_rules! delegate_store_methods {
++    ($(fn $name:ident($param:ident: $params:ty) -> $result:ty;)*) => {
++        $(fn $name(&self, $param: $params) -> ThreadStoreFuture<'_, $result> {
++            ThreadStore::$name(&self.inner, $param)
++        })*
++    };
++}
++
++impl ThreadStore for DelayedVisibilityStore {
++    fn as_any(&self) -> &dyn std::any::Any {
++        self
++    }
++
++    delegate_store_methods! {
++        fn create_thread(params: CreateThreadParams) -> ();
++        fn resume_thread(params: ResumeThreadParams) -> Arc<Vec<RolloutItem>>;
++        fn append_items(params: AppendThreadItemsParams) -> ();
++        fn flush_thread(thread_id: ThreadId) -> ();
++        fn shutdown_thread(thread_id: ThreadId) -> ();
++        fn discard_thread(thread_id: ThreadId) -> ();
++        fn load_history(params: LoadThreadHistoryParams) -> StoredThreadHistory;
++        fn read_thread_by_rollout_path(params: crate::ReadThreadByRolloutPathParams) -> StoredThread;
++        fn list_threads(params: crate::ListThreadsParams) -> crate::ThreadPage;
++        fn update_thread_metadata(params: UpdateThreadMetadataParams) -> Option<StoredThread>;
++        fn archive_thread(params: crate::ArchiveThreadParams) -> ();
++        fn unarchive_thread(params: crate::ArchiveThreadParams) -> StoredThread;
++        fn delete_thread(params: crate::DeleteThreadParams) -> ();
++    }
++
++    fn read_thread(&self, params: ReadThreadParams) -> ThreadStoreFuture<'_, StoredThread> {
++        if self.hide_first_read.swap(false, Ordering::Relaxed) {
++            return Box::pin(async move {
++                Err(ThreadStoreError::ThreadNotFound {
++                    thread_id: params.thread_id,
++                })
++            });
++        }
++        ThreadStore::read_thread(&self.inner, params)
++    }
++
++    fn persist_thread(
++        &self,
++        thread_id: ThreadId,
++        context: PersistContext,
++    ) -> ThreadStoreFuture<'_, ()> {
++        ThreadStore::persist_thread(&self.inner, thread_id, context)
++    }
++}
++
++#[tokio::test]
++async fn non_local_creation_time_is_captured_without_decoding_the_thread_id() {
++    let store = Arc::new(InMemoryThreadStore::default());
++    let thread_id =
++        ThreadId::from_string("00000000-0000-7000-8000-000000000001").expect("valid old UUIDv7");
++    let before = Utc::now();
++    let live = LiveThread::create(store, create_thread_params(thread_id))
++        .await
++        .expect("create thread");
++    let created_at = live.created_at();
++    assert!(created_at >= before);
++    assert!(created_at <= Utc::now());
++    assert_eq!(live.clone().created_at(), created_at);
++}
++
++#[tokio::test]
++async fn non_local_creation_time_matches_a_delayed_store_before_and_after_persist() {
++    let store = Arc::new(InMemoryThreadStore::default());
++    let thread_id = ThreadId::new();
++    let (started, release) = store.pause_next_creation().await;
++    let task_store = Arc::clone(&store);
++    let task = tokio::spawn(async move {
++        LiveThread::create(task_store, create_thread_params(thread_id)).await
++    });
++    started.notified().await;
++    tokio::time::sleep(Duration::from_millis(1100)).await;
++    release.notify_one();
++    let live = task.await.expect("join create").expect("create thread");
++
++    for materialize in [false, true] {
++        if materialize {
++            live.persist(PersistContext::Standard)
++                .await
++                .expect("persist thread");
++        }
++        let stored = ThreadStore::read_thread(
++            store.as_ref(),
++            ReadThreadParams {
++                thread_id,
++                include_archived: true,
++                include_history: false,
++            },
++        )
++        .await
++        .expect("read thread");
++        assert_eq!(live.created_at(), stored.created_at);
++    }
++}
++
++#[tokio::test]
++async fn unavailable_store_metadata_uses_fallback_without_overwriting_later_metadata() {
++    let store = Arc::new(DelayedVisibilityStore {
++        inner: InMemoryThreadStore::default(),
++        hide_first_read: AtomicBool::new(true),
++    });
++    let thread_id = ThreadId::new();
++    let (started, release) = store.inner.pause_next_creation().await;
++    let task_store = Arc::clone(&store);
++    let task = tokio::spawn(async move {
++        LiveThread::create(task_store, create_thread_params(thread_id)).await
++    });
++    started.notified().await;
++    tokio::time::sleep(Duration::from_millis(1100)).await;
++    release.notify_one();
++    let live = task.await.expect("join create").expect("create thread");
++    let stored = store
++        .read_thread(ReadThreadParams {
++            thread_id,
++            include_archived: true,
++            include_history: false,
++        })
++        .await
++        .expect("metadata becomes visible");
++    assert!(live.created_at() < stored.created_at);
++    live.persist(PersistContext::Standard)
++        .await
++        .expect("persist thread");
++    let after = store
++        .read_thread(ReadThreadParams {
++            thread_id,
++            include_archived: true,
++            include_history: false,
++        })
++        .await
++        .expect("read authoritative metadata");
++    assert_eq!(after.created_at, stored.created_at);
++}
++
+ #[tokio::test]
+ async fn preparation_keeps_deferred_metadata_unpublished_until_standard_persist() {
+     let store = Arc::new(InMemoryThreadStore::default());
+diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
+index 6cff0cfabc5586657856c1e8faa220c80274c488..b4ff22b6efcad0c2cb6796a360e567e69610b5ef 100644
+--- a/codex-rs/thread-store/src/local/mod.rs
++++ b/codex-rs/thread-store/src/local/mod.rs
+@@ -894,6 +894,17 @@ impl LocalThreadStore {
+         live_writer::rollout_path(self, thread_id).await
+     }
+
++    /// Returns a new live writer's creation timestamp without materializing its rollout.
++    pub(crate) async fn live_creation_timestamp(&self, thread_id: ThreadId) -> Option<String> {
++        self.live_recorders
++            .lock()
++            .await
++            .get(&thread_id)?
++            .recorder
++            .creation_timestamp()
++            .map(str::to_owned)
++    }
++
+     /// Select only materialized rollout inputs without creating a file for untouched threads.
+     pub(crate) async fn feedback_rollout_path(
+         &self,
+@@ -1675,6 +1686,21 @@ impl ThreadStore for LocalThreadStore {
+         Box::pin(async move { live_writer::create_thread(self, params).await })
+     }
+
++    fn create_thread_with_created_at(
++        &self,
++        params: CreateThreadParams,
++    ) -> ThreadStoreFuture<'_, Option<chrono::DateTime<chrono::Utc>>> {
++        Box::pin(async move {
++            let thread_id = params.thread_id;
++            live_writer::create_thread(self, params).await?;
++            Ok(self
++                .live_creation_timestamp(thread_id)
++                .await
++                .as_deref()
++                .and_then(crate::thread_metadata_sync::parse_session_timestamp))
++        })
++    }
++
+     fn stage_pending_thread_metadata(
+         &self,
+         thread_id: ThreadId,
+diff --git a/codex-rs/thread-store/src/local/read_thread.rs b/codex-rs/thread-store/src/local/read_thread.rs
+index 7fa7ffd6da466469d5f1e33abe994e69a32f1219..96cb3104fbd11dced439228d5c95cb26e8cf963b 100644
+--- a/codex-rs/thread-store/src/local/read_thread.rs
++++ b/codex-rs/thread-store/src/local/read_thread.rs
+@@ -88,6 +88,8 @@ pub(super) async fn read_thread(
+             && (params.include_archived || rollout_thread.archived_at.is_none())
+             && !rollout_thread.preview.is_empty()
+         {
++            // Keep the indexed creation time when legacy previews are read from the rollout.
++            rollout_thread.created_at = thread.created_at;
+             rollout_thread.recency_at = thread.recency_at;
+             rollout_thread.section = thread.section;
+             rollout_thread.section_position = thread.section_position;
+@@ -230,6 +232,13 @@ pub(super) async fn read_thread_by_rollout_path(
+             metadata.archived_at = thread.archived_at;
+             thread = stored_thread_from_sqlite_metadata(store, metadata).await?;
+         } else {
++            let current_rollout =
++                resolve_requested_rollout_path(store, metadata.rollout_path.clone())
++                    .await
++                    .is_ok_and(|metadata_path| metadata_path == path);
++            if current_rollout {
++                thread.created_at = metadata.created_at;
++            }
+             thread.recency_at = metadata.recency_at;
+             thread.section = metadata.section;
+             thread.section_position = metadata.section_position;
+@@ -238,11 +247,7 @@ pub(super) async fn read_thread_by_rollout_path(
+             thread.daybreak_enabled = metadata.daybreak_enabled;
+             thread.model = metadata.model;
+             thread.reasoning_effort = metadata.reasoning_effort;
+-            if !metadata.cwd.as_os_str().is_empty()
+-                && resolve_requested_rollout_path(store, metadata.rollout_path.clone())
+-                    .await
+-                    .is_ok_and(|metadata_rollout_path| metadata_rollout_path == path)
+-            {
++            if !metadata.cwd.as_os_str().is_empty() && current_rollout {
+                 thread.cwd = metadata.cwd;
+                 thread.permission_profile = permission_profile_from_metadata_value(
+                     &metadata.sandbox_policy,
+diff --git a/codex-rs/thread-store/src/local/timestamp_metadata_tests.rs b/codex-rs/thread-store/src/local/timestamp_metadata_tests.rs
+index b809b3aa3a386bed6dddd640cf4f4cf8f9c2ce36..c10538aa95e21f449aac312c32faeed356fb11c0 100644
+--- a/codex-rs/thread-store/src/local/timestamp_metadata_tests.rs
++++ b/codex-rs/thread-store/src/local/timestamp_metadata_tests.rs
+@@ -3,9 +3,272 @@
+ use super::test_support::test_config;
+ use super::test_support::write_session_file_with_history_mode;
+ use super::*;
++use crate::LiveThread;
++use crate::ThreadPersistenceMetadata;
+ use chrono::Utc;
++use codex_protocol::models::BaseInstructions;
++use codex_protocol::models::ContentItem;
++use codex_protocol::models::ResponseItem;
++use codex_protocol::protocol::EventMsg;
++use codex_protocol::protocol::SessionSource;
++use codex_protocol::protocol::ThreadMemoryMode;
+ use codex_protocol::protocol::TokenUsage;
++use codex_protocol::protocol::UserMessageEvent;
+ use pretty_assertions::assert_eq;
++use std::sync::Arc;
++
++#[tokio::test]
++async fn deferred_creation_uses_writer_timestamp_for_any_thread_id() {
++    let old_v7 =
++        ThreadId::from_string("00000000-0000-7000-8000-000000000001").expect("valid old UUIDv7");
++    let v4 = ThreadId::from_string("550e8400-e29b-41d4-a716-446655440000").expect("valid UUIDv4");
++    for thread_id in [ThreadId::new(), old_v7, v4] {
++        for history_mode in [ThreadHistoryMode::Legacy, ThreadHistoryMode::Paginated] {
++            let home = tempfile::TempDir::new().expect("temp dir");
++            let config = test_config(home.path());
++            let runtime = codex_state::StateRuntime::init(
++                config.sqlite.clone(),
++                config.default_model_provider_id.clone(),
++            )
++            .await
++            .expect("initialize state db");
++            let store = Arc::new(LocalThreadStore::new(config, Some(runtime)));
++            let before = Utc::now();
++            let live = LiveThread::create(
++                store.clone(),
++                creation_params(thread_id, history_mode, home.path()),
++            )
++            .await
++            .expect("create deferred rollout");
++            let created_at = live.created_at();
++            assert!(created_at >= before - chrono::Duration::seconds(1));
++            assert!(created_at <= Utc::now());
++            let path = store
++                .live_rollout_path(thread_id)
++                .await
++                .expect("rollout path");
++            assert!(!path.exists());
++
++            live.persist(PersistContext::Standard)
++                .await
++                .expect("materialize rollout");
++            let meta = codex_rollout::read_session_meta_line(&path)
++                .await
++                .expect("read session metadata");
++            let from_rollout = chrono::DateTime::parse_from_rfc3339(&meta.meta.timestamp)
++                .expect("recorded creation time")
++                .with_timezone(&Utc);
++            let stored = store
++                .read_thread(ReadThreadParams {
++                    thread_id,
++                    include_archived: true,
++                    include_history: false,
++                })
++                .await
++                .expect("read materialized thread");
++            assert_eq!(created_at, from_rollout);
++            assert_eq!(stored.created_at, from_rollout);
++            live.shutdown().await.expect("close writer");
++        }
++    }
++}
++
++fn creation_params(
++    thread_id: ThreadId,
++    history_mode: ThreadHistoryMode,
++    cwd: &std::path::Path,
++) -> CreateThreadParams {
++    CreateThreadParams {
++        attached_thread: false,
++        creator_user_id: None,
++        creator_account_id: None,
++        session_id: thread_id.into(),
++        thread_id,
++        extra_config: None,
++        forked_from_id: None,
++        parent_thread_id: None,
++        source: SessionSource::Exec,
++        thread_source: None,
++        originator: "test_originator".to_string(),
++        base_instructions: BaseInstructions::default(),
++        dynamic_tools: Vec::new(),
++        selected_capability_roots: Vec::new(),
++        multi_agent_version: None,
++        history_mode,
++        history_base: None,
++        subagent_history_start_ordinal: None,
++        persistence_mode: ThreadPersistenceMode::Durable,
++        initial_rollout_ordinal: 0,
++        initial_window_id: codex_protocol::ContextWindowId::new_uuid_v7(),
++        runtime_workspace_roots: None,
++        metadata: ThreadPersistenceMetadata {
++            cwd: Some(cwd.to_path_buf()),
++            model_provider: "test-provider".to_string(),
++            memory_mode: ThreadMemoryMode::Enabled,
++        },
++    }
++}
++
++#[tokio::test]
++async fn existing_indexed_creation_time_survives_resume_and_legacy_preview() {
++    for history_mode in [ThreadHistoryMode::Legacy, ThreadHistoryMode::Paginated] {
++        let home = tempfile::TempDir::new().expect("temp dir");
++        let config = test_config(home.path());
++        let runtime = codex_state::StateRuntime::init(
++            config.sqlite.clone(),
++            config.default_model_provider_id.clone(),
++        )
++        .await
++        .expect("initialize state db");
++        let store = Arc::new(LocalThreadStore::new(config, Some(runtime)));
++        let thread_id = ThreadId::new();
++        let params = creation_params(thread_id, history_mode, home.path());
++        let live = LiveThread::create(store.clone(), params.clone())
++            .await
++            .expect("create thread");
++        let path = store
++            .live_rollout_path(thread_id)
++            .await
++            .expect("rollout path");
++        live.persist(PersistContext::Standard)
++            .await
++            .expect("materialize thread");
++        let old_indexed_time =
++            chrono::DateTime::from_timestamp(1_600_000_000, 0).expect("valid historical timestamp");
++        assert_ne!(live.created_at(), old_indexed_time);
++        store
++            .update_thread_metadata(UpdateThreadMetadataParams {
++                thread_id,
++                patch: ThreadMetadataPatch {
++                    created_at: Some(old_indexed_time),
++                    ..Default::default()
++                },
++                include_archived: true,
++            })
++            .await
++            .expect("simulate an older writer's indexed timestamp");
++        live.shutdown().await.expect("close old writer");
++
++        let (resumed, _) = LiveThread::resume(
++            store.clone(),
++            history_mode,
++            ResumeThreadParams {
++                history_revision: None,
++                thread_id,
++                rollout_path: Some(path.clone()),
++                history: None,
++                include_archived: true,
++                metadata: params.metadata.clone(),
++            },
++            None,
++        )
++        .await
++        .expect("resume old thread");
++        assert_eq!(resumed.created_at(), old_indexed_time);
++        for with_preview in [false, true] {
++            if with_preview {
++                let activity = if history_mode == ThreadHistoryMode::Legacy {
++                    RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
++                        message: "first user message".to_string(),
++                        ..Default::default()
++                    }))
++                } else {
++                    RolloutItem::ResponseItem(
++                        ResponseItem::Message {
++                            id: None,
++                            role: "user".to_string(),
++                            content: vec![ContentItem::InputText {
++                                text: "first user message".to_string(),
++                            }],
++                            phase: None,
++                            status: None,
++                            encrypted_content: None,
++                            internal_chat_message_metadata_passthrough: None,
++                        }
++                        .into(),
++                    )
++                };
++                resumed
++                    .append_items(&[activity])
++                    .await
++                    .expect("append first user message");
++            }
++            let stored = store
++                .read_thread(ReadThreadParams {
++                    thread_id,
++                    include_archived: true,
++                    include_history: false,
++                })
++                .await
++                .expect("read current thread");
++            assert_eq!(stored.created_at, old_indexed_time);
++            if with_preview && history_mode == ThreadHistoryMode::Legacy {
++                assert_eq!(stored.preview, "first user message");
++            }
++            let by_path = store
++                .read_thread_by_rollout_path(path.clone(), true, false)
++                .await
++                .expect("read current rollout by path");
++            assert_eq!(by_path.created_at, old_indexed_time);
++        }
++        resumed.shutdown().await.expect("close resumed writer");
++
++        // The old writer's resume code did not preserve the indexed timestamp.
++        // Simulate its metadata patch to document what a rollback can still change.
++        let session_meta = codex_rollout::read_session_meta_line(&path)
++            .await
++            .expect("read session metadata");
++        let rollout_time =
++            crate::thread_metadata_sync::parse_session_timestamp(&session_meta.meta.timestamp)
++                .expect("rollout creation timestamp");
++        let old_resume = ResumeThreadParams {
++            history_revision: None,
++            thread_id,
++            rollout_path: Some(path.clone()),
++            history: Some(Arc::new(vec![RolloutItem::SessionMeta(Box::new(
++                session_meta,
++            ))])),
++            include_archived: true,
++            metadata: params.metadata,
++        };
++        let mut old_sync =
++            crate::thread_metadata_sync::ThreadMetadataSync::for_resume(&old_resume, None);
++        let old_update = old_sync
++            .observe_appended_items(&[RolloutItem::ResponseItem(
++                ResponseItem::Message {
++                    id: None,
++                    role: "user".to_string(),
++                    content: vec![ContentItem::InputText {
++                        text: "rollback append".to_string(),
++                    }],
++                    phase: None,
++                    status: None,
++                    encrypted_content: None,
++                    internal_chat_message_metadata_passthrough: None,
++                }
++                .into(),
++            )])
++            .expect("old writer metadata patch");
++        assert_eq!(old_update.patch.created_at, Some(rollout_time));
++        store
++            .update_thread_metadata(UpdateThreadMetadataParams {
++                thread_id,
++                patch: old_update.patch,
++                include_archived: true,
++            })
++            .await
++            .expect("apply simulated old-writer patch");
++        let after_rollback = store
++            .read_thread(ReadThreadParams {
++                thread_id,
++                include_archived: true,
++                include_history: false,
++            })
++            .await
++            .expect("read after simulated rollback");
++        assert_eq!(after_rollback.created_at, rollout_time);
++    }
++}
+
+ #[tokio::test]
+ async fn activity_updates_repair_missing_rows_then_touch_only_activity_columns() {
+diff --git a/codex-rs/thread-store/src/local/update_thread_metadata.rs b/codex-rs/thread-store/src/local/update_thread_metadata.rs
+index 7cd976c493e5a2e0fe59b1b359f40a5b6f920d43..15d26c8eb72b9eecc76e202e99e60dbc827457d3 100644
+--- a/codex-rs/thread-store/src/local/update_thread_metadata.rs
++++ b/codex-rs/thread-store/src/local/update_thread_metadata.rs
+@@ -1,6 +1,7 @@
+ use std::path::Path;
+ use std::path::PathBuf;
+
++use chrono::DateTime;
+ use chrono::Utc;
+ use codex_protocol::SanitizedGitUrl;
+ use codex_protocol::ThreadId;
+@@ -676,8 +677,11 @@ async fn metadata_for_missing_sqlite_row(
+     rollout_path_archived: bool,
+     patch: &ThreadMetadataPatch,
+ ) -> ThreadStoreResult<codex_state::ThreadMetadata> {
++    let (history_mode, attached_thread_parent_id, session_created_at) =
++        canonical_history_mode_and_attachment(store, thread_id, rollout_path).await?;
+     let created_at = patch
+         .created_at
++        .or(session_created_at)
+         .or(patch.updated_at)
+         .unwrap_or_else(Utc::now);
+     let builder = ThreadMetadataBuilder::new(
+@@ -687,8 +691,6 @@ async fn metadata_for_missing_sqlite_row(
+         patch.source.clone().unwrap_or(SessionSource::Unknown),
+     )
+     .with_model_provider(patch.model_provider.clone());
+-    let (history_mode, attached_thread_parent_id) =
+-        canonical_history_mode_and_attachment(store, thread_id, rollout_path).await?;
+     let builder = builder
+         .with_history_mode(history_mode)
+         .with_thread_source(patch.thread_source.clone().flatten())
+@@ -709,13 +711,14 @@ async fn canonical_history_mode_and_attachment(
+     store: &LocalThreadStore,
+     thread_id: ThreadId,
+     rollout_path: &Path,
+-) -> ThreadStoreResult<(ThreadHistoryMode, Option<ThreadId>)> {
++) -> ThreadStoreResult<(ThreadHistoryMode, Option<ThreadId>, Option<DateTime<Utc>>)> {
+     if let Some((path, meta)) = live_writer::unpersisted_session_meta(store, thread_id).await
+         && path == rollout_path
+     {
+         return Ok((
+             meta.history_mode,
+             meta.forked_from_id.filter(|_| meta.attached_thread),
++            crate::thread_metadata_sync::parse_session_timestamp(&meta.timestamp),
+         ));
+     }
+     let session_meta = match read_session_meta_line(rollout_path).await {
+@@ -724,16 +727,25 @@ async fn canonical_history_mode_and_attachment(
+             if codex_rollout::existing_rollout_path(rollout_path)
+                 .await
+                 .is_none()
+-                && let Some(history_mode) = store
++                && let Some((history_mode, created_at)) = store
+                     .live_recorders
+                     .lock()
+                     .await
+                     .get(&thread_id)
+-                    .map(|entry| entry.history_mode)
++                    .filter(|entry| entry.recorder.rollout_path() == rollout_path)
++                    .map(|entry| {
++                        (
++                            entry.history_mode,
++                            entry
++                                .recorder
++                                .creation_timestamp()
++                                .and_then(crate::thread_metadata_sync::parse_session_timestamp),
++                        )
++                    })
+             {
+                 // The live writer retains the canonical mode selected before its deferred
+                 // SessionMeta reaches JSONL.
+-                return Ok((history_mode, None));
++                return Ok((history_mode, None, created_at));
+             }
+             return Err(ThreadStoreError::Internal {
+                 message: format!(
+@@ -756,6 +768,7 @@ async fn canonical_history_mode_and_attachment(
+             .meta
+             .forked_from_id
+             .filter(|_| session_meta.meta.attached_thread),
++        crate::thread_metadata_sync::parse_session_timestamp(&session_meta.meta.timestamp),
+     ))
+ }
+
+diff --git a/codex-rs/thread-store/src/store.rs b/codex-rs/thread-store/src/store.rs
+index ebdb6c1ce2b2332f350829d041974cc6d94e67b9..a3f355ca467bca344312ef9ad95261818d42f323 100644
+--- a/codex-rs/thread-store/src/store.rs
++++ b/codex-rs/thread-store/src/store.rs
+@@ -1,3 +1,5 @@
++use chrono::DateTime;
++use chrono::Utc;
+ use codex_protocol::ThreadId;
+ use codex_protocol::protocol::ThreadHistoryMode;
+ use codex_rollout::RolloutItem;
+@@ -179,6 +181,30 @@ pub trait ThreadStore: Any + Send + Sync {
+     /// Creates a new live thread.
+     fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()>;
+
++    /// Creates a live thread and returns its stored creation time when available.
++    ///
++    /// Stores can override this to return the timestamp from creation without another read.
++    /// A failed metadata read leaves the writer open and returns `None`, so startup can use
++    /// a stable fallback until the store exposes authoritative metadata.
++    fn create_thread_with_created_at(
++        &self,
++        params: CreateThreadParams,
++    ) -> ThreadStoreFuture<'_, Option<DateTime<Utc>>> {
++        Box::pin(async move {
++            let thread_id = params.thread_id;
++            self.create_thread(params).await?;
++            Ok(self
++                .read_thread(ReadThreadParams {
++                    thread_id,
++                    include_archived: true,
++                    include_history: false,
++                })
++                .await
++                .ok()
++                .map(|thread| thread.created_at))
++        })
++    }
++
+     /// Stages host-owned metadata for a thread ID reserved before Core starts the thread.
+     ///
+     /// The entry remains in memory until the first successful metadata update for that thread.
+diff --git a/codex-rs/thread-store/src/thread_metadata_sync.rs b/codex-rs/thread-store/src/thread_metadata_sync.rs
+index 083acee2c7e57a225fc54a9cff898822a0064017..32c3cfbdc56aed7f46ff85e1149c26d571d92b49 100644
+--- a/codex-rs/thread-store/src/thread_metadata_sync.rs
++++ b/codex-rs/thread-store/src/thread_metadata_sync.rs
+@@ -108,6 +108,30 @@ impl ThreadMetadataSync {
+         }
+     }
+
++    pub(crate) fn initial_created_at(&self) -> Option<DateTime<Utc>> {
++        self.pending_update.as_ref()?.created_at
++    }
++
++    pub(crate) fn set_initial_created_at(&mut self, created_at: DateTime<Utc>) {
++        if let Some(update) = self.pending_update.as_mut() {
++            update.created_at = Some(created_at);
++            update.updated_at = Some(created_at);
++        }
++    }
++
++    pub(crate) fn clear_initial_created_at(&mut self) {
++        if let Some(update) = self.pending_update.as_mut() {
++            update.created_at = None;
++        }
++    }
++
++    pub(crate) fn clear_initial_timestamps(&mut self) {
++        if let Some(update) = self.pending_update.as_mut() {
++            update.created_at = None;
++            update.updated_at = None;
++        }
++    }
++
+     pub(crate) fn for_resume(
+         params: &ResumeThreadParams,
+         metadata: Option<&ThreadMetadata>,
+@@ -402,7 +426,7 @@ fn parse_memory_mode(value: &str) -> Option<ThreadMemoryMode> {
+     }
+ }
+
+-fn parse_session_timestamp(value: &str) -> Option<DateTime<Utc>> {
++pub(crate) fn parse_session_timestamp(value: &str) -> Option<DateTime<Utc>> {
+     DateTime::parse_from_rfc3339(value)
+         .map(|timestamp| timestamp.with_timezone(&Utc))
+         .or_else(|_| {
