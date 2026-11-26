@@ -1,0 +1,781 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index 9ad6c6a345edf3abd39d40543ecc75fee3f629ed..d8a09f675eb3323639f090b793e9e71fc804949d 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -4559,9 +4559,14 @@ impl ThreadRequestProcessor {
+                 )))
+             })?
+             .meta;
+-        if physical_session_meta.attached_thread {
+-            // Raw reconstruction expands model context. Attached presentation must stay
+-            // on the store's page-lineage path, including its original parent boundary.
++        if physical_session_meta.attached_thread
++            || (physical_session_meta.history_mode == ThreadHistoryMode::Paginated
++                && physical_session_meta
++                    .subagent_history_start_ordinal
++                    .is_some())
++        {
++            // Raw reconstruction includes inherited model context. The store enforces the
++            // attached or subagent history boundary before returning a page.
+             return Ok(None);
+         }
+         let physical_history_mode = physical_session_meta.history_mode;
+diff --git a/codex-rs/thread-store/src/local/rollout_lineage/history_page_walk.rs b/codex-rs/thread-store/src/local/rollout_lineage/history_page_walk.rs
+index a24109640385aa1401e741428d14137d1cd4af04..ee7e262193e9cccb6e48a83a161bbe0b61648f10 100644
+--- a/codex-rs/thread-store/src/local/rollout_lineage/history_page_walk.rs
++++ b/codex-rs/thread-store/src/local/rollout_lineage/history_page_walk.rs
+@@ -34,6 +34,12 @@ pub(in crate::local) enum WalkStep {
+     FullResolution,
+ }
+
++/// A child's visible history starts at this ordinal in every included physical rollout.
++struct SubagentBoundary {
++    start: u64,
++    parent: Option<ThreadId>,
++}
++
+ /// The selected root and the native history-base segments already opened, newest first.
+ pub(in crate::local) struct HistoryPageWalk<'a> {
+     store: &'a LocalThreadStore,
+@@ -47,6 +53,7 @@ pub(in crate::local) struct HistoryPageWalk<'a> {
+     fork_depth: usize,
+     segments: Vec<RolloutLineageSegment>,
+     deferred_identities: Vec<ProjectionLeafIdentity>,
++    subagent_boundary: Option<SubagentBoundary>,
+ }
+
+ impl<'a> HistoryPageWalk<'a> {
+@@ -70,9 +77,21 @@ impl<'a> HistoryPageWalk<'a> {
+             fork_depth: 0,
+             segments: Vec::new(),
+             deferred_identities: Vec::new(),
++            subagent_boundary: None,
+         })
+     }
+
++    pub(in crate::local) async fn new_subagent(
++        store: &'a LocalThreadStore,
++        requested_thread_id: ThreadId,
++        start: u64,
++        parent: Option<ThreadId>,
++    ) -> ThreadStoreResult<Self> {
++        let mut walk = Self::new(store, requested_thread_id).await?;
++        walk.subagent_boundary = Some(SubagentBoundary { start, parent });
++        Ok(walk)
++    }
++
+     pub(in crate::local) fn root_rollout_id(&self) -> RolloutId {
+         self.root_rollout_id
+     }
+@@ -217,9 +236,17 @@ impl<'a> HistoryPageWalk<'a> {
+             },
+         };
+         let meta = &head.session_meta.meta;
++        let subagent_valid = match &self.subagent_boundary {
++            Some(boundary) => {
++                meta.id == self.requested_thread_id
++                    && meta.subagent_history_start_ordinal == Some(boundary.start)
++                    && meta.forked_from_id == boundary.parent
++            }
++            None => meta.subagent_history_start_ordinal.is_none(),
++        };
+         if meta.history_mode != ThreadHistoryMode::Paginated
+             || meta.attached_thread
+-            || meta.subagent_history_start_ordinal.is_some()
++            || !subagent_valid
+             || head.leading_reference.is_some()
+             || (self.segments.is_empty() && meta.id != self.requested_thread_id)
+         {
+@@ -279,6 +306,16 @@ impl<'a> HistoryPageWalk<'a> {
+         self.next = meta
+             .history_base
+             .map(|base| (base.thread_id, None, Some(base)));
++        if let Some(boundary) = &self.subagent_boundary
++            && (segment.start_ordinal <= boundary.start
++                || meta
++                    .history_base
++                    .is_none_or(|base| base.end_ordinal_exclusive <= boundary.start))
++        {
++            segment.start_ordinal = segment.start_ordinal.max(boundary.start);
++            segment.history_page_start = Some(boundary.start);
++            self.next = None;
++        }
+         self.segments.push(segment);
+         if let Some(identity) = identity {
+             self.deferred_identities.push(identity);
+diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
+index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8fb397b995 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read.rs
+@@ -467,7 +467,7 @@ async fn source_backed_turns(
+         return Ok(None);
+     }
+     let (initial, _) = reduce_aggregate_sources(events.clone())?;
+-    if initial.is_empty() && !scan.attached {
++    if initial.is_empty() && !scan.attached && !scan.subagent {
+         if graph.lineage.segments().len() > 900 {
+             return Ok(None);
+         }
+@@ -781,7 +781,7 @@ async fn source_resume_cursors(
+             .or_insert(anchor.ordinal);
+     }
+     let newest_item = creations.values().copied().max();
+-    if newest_turn.is_none() && newest_item.is_none() && !scan.attached {
++    if newest_turn.is_none() && newest_item.is_none() && !scan.attached && !scan.subagent {
+         return Ok(None);
+     }
+     let turn_cursor = newest_turn
+@@ -1065,11 +1065,44 @@ async fn source_backed_items_for_turns(
+         return Ok(None);
+     }
+     let turn_id = params.turn_id.as_deref();
+-    if params.sort_key != crate::ItemSortKey::CreatedAtOrdinal
++    let update_query = params.sort_key != crate::ItemSortKey::CreatedAtOrdinal
+         || params.after_updated_at_ordinal.is_some()
+-        || params.before_updated_at_ordinal.is_some()
+-    {
+-        return Ok(None);
++        || params.before_updated_at_ordinal.is_some();
++    if update_query {
++        if !uncertified_items::selected_has_subagent_boundary(store, params.thread_id).await? {
++            return Ok(None);
++        }
++        if params.after_updated_at_ordinal.is_some() && params.before_updated_at_ordinal.is_some() {
++            return Err(ThreadStoreError::InvalidRequest {
++                message: "after and before update ordinals are mutually exclusive".to_string(),
++            });
++        }
++        if params.sort_key == crate::ItemSortKey::UpdatedAtOrdinal
++            && params.after_updated_at_ordinal.is_none()
++            && params.before_updated_at_ordinal.is_none()
++        {
++            return Err(ThreadStoreError::InvalidRequest {
++                message: "update-ordinal item sorting requires an update boundary".to_string(),
++            });
++        }
++        if matches!(
++            params.position.as_ref(),
++            Some(ListItemsPosition::ItemAnchor { .. })
++        ) {
++            return Err(ThreadStoreError::InvalidRequest {
++                message: "item anchors require creation-order paging without an update boundary"
++                    .to_string(),
++            });
++        }
++        for ordinal in [
++            params.after_updated_at_ordinal,
++            params.before_updated_at_ordinal,
++        ]
++        .into_iter()
++        .flatten()
++        {
++            sqlite_integer(ordinal, "update ordinal")?;
++        }
+     }
+     if let Some(ListItemsPosition::ItemAnchor { item_id }) = params.position.as_ref()
+         && (turn_id.is_none_or(str::is_empty) || item_id.is_empty())
+@@ -1082,6 +1115,16 @@ async fn source_backed_items_for_turns(
+     else {
+         return Ok(None);
+     };
++    if update_query && !graph.subagent {
++        return Err(ThreadStoreError::Conflict {
++            message: "selected subagent rollout changed".to_string(),
++        });
++    }
++    let scope = if params.sort_key == crate::ItemSortKey::UpdatedAtOrdinal {
++        CursorScope::ItemsByUpdatedAtOrdinal
++    } else {
++        CursorScope::ItemsByCreatedAtOrdinal
++    };
+     let cursor_text = match params.position.as_ref() {
+         Some(ListItemsPosition::Cursor(cursor)) => Some(cursor.as_str()),
+         _ => None,
+@@ -1090,7 +1133,7 @@ async fn source_backed_items_for_turns(
+         cursor_text,
+         params.thread_id,
+         graph.lineage.root_rollout_id(),
+-        CursorScope::ItemsByCreatedAtOrdinal,
++        scope.clone(),
+     )?;
+     if cursor.as_ref().is_some_and(|cursor| {
+         graph
+@@ -1109,6 +1152,12 @@ async fn source_backed_items_for_turns(
+         turns.clone()
+     } else if let Some(turn) = turn_id {
+         [turn.to_string()].into_iter().collect()
++    } else if update_query {
++        scan.anchors
++            .iter()
++            .chain(root.anchors.iter())
++            .map(|anchor| anchor.turn_id.clone())
++            .collect()
+     } else {
+         let mut first: HashMap<(ThreadId, &str, &str), u64> = HashMap::new();
+         for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
+@@ -1141,7 +1190,7 @@ async fn source_backed_items_for_turns(
+             .collect()
+     };
+     if selected_turns.is_empty() {
+-        if scan.anchors.is_empty() && root.anchors.is_empty() && !scan.attached {
++        if scan.anchors.is_empty() && root.anchors.is_empty() && !scan.attached && !scan.subagent {
+             return Ok(None);
+         }
+         if !uncertified_items::sources_still_current(
+@@ -1200,7 +1249,7 @@ async fn source_backed_items_for_turns(
+             return Ok(None);
+         }
+     }
+-    if all.is_empty() && !scan.attached {
++    if all.is_empty() && !scan.attached && !scan.subagent {
+         // Only an active root-only turn with no SQLite items can be answered
+         // from an empty source scan; other empty scans may hide legacy rows.
+         if let Some(turn_id) = turn_id
+@@ -1308,6 +1357,11 @@ async fn source_backed_items_for_turns(
+         .saturating_add(selected_turns.len())
+         > 900
+     {
++        if graph.subagent {
++            return Err(ThreadStoreError::Internal {
++                message: "subagent history exceeds the SQLite comparison limit".to_string(),
++            });
++        }
+         if requested_turns.is_some() || params.item_ids.is_some() || anchor_ordinal.is_some() {
+             return Ok(None);
+         }
+@@ -1376,6 +1430,15 @@ async fn source_backed_items_for_turns(
+     let mut selected = all
+         .into_iter()
+         .filter(|item| {
++            if params
++                .after_updated_at_ordinal
++                .is_some_and(|ordinal| item.item.updated_at_ordinal <= ordinal)
++                || params
++                    .before_updated_at_ordinal
++                    .is_some_and(|ordinal| item.item.updated_at_ordinal >= ordinal)
++            {
++                return false;
++            }
+             if params
+                 .item_ids
+                 .as_ref()
+@@ -1389,17 +1452,37 @@ async fn source_backed_items_for_turns(
+                     crate::SortDirection::Desc => item.ordinal < anchor,
+                 };
+             }
++            let ordinal = if params.sort_key == crate::ItemSortKey::UpdatedAtOrdinal {
++                item.item.updated_at_ordinal
++            } else {
++                item.ordinal
++            };
+             cursor.as_ref().is_none_or(|cursor| {
+                 match (params.sort_direction, cursor.include_anchor) {
+-                    (crate::SortDirection::Asc, true) => item.ordinal >= cursor.rollout_ordinal,
+-                    (crate::SortDirection::Asc, false) => item.ordinal > cursor.rollout_ordinal,
+-                    (crate::SortDirection::Desc, true) => item.ordinal <= cursor.rollout_ordinal,
+-                    (crate::SortDirection::Desc, false) => item.ordinal < cursor.rollout_ordinal,
++                    (crate::SortDirection::Asc, true) => ordinal >= cursor.rollout_ordinal,
++                    (crate::SortDirection::Asc, false) => ordinal > cursor.rollout_ordinal,
++                    (crate::SortDirection::Desc, true) => ordinal <= cursor.rollout_ordinal,
++                    (crate::SortDirection::Desc, false) => ordinal < cursor.rollout_ordinal,
+                 }
+             })
+         })
+         .collect::<Vec<_>>();
+-    selected.sort_by_key(|item| item.ordinal);
++    let page_ordinal = |item: &AggregateItem| {
++        if params.sort_key == crate::ItemSortKey::UpdatedAtOrdinal {
++            item.item.updated_at_ordinal
++        } else {
++            item.ordinal
++        }
++    };
++    selected.sort_by_key(|item| page_ordinal(item));
++    if selected
++        .windows(2)
++        .any(|pair| page_ordinal(&pair[0]) == page_ordinal(&pair[1]))
++    {
++        return Err(ThreadStoreError::Conflict {
++            message: "ambiguous source item positions".to_string(),
++        });
++    }
+     if params.sort_direction == crate::SortDirection::Desc {
+         selected.reverse();
+     }
+@@ -1411,8 +1494,8 @@ async fn source_backed_items_for_turns(
+             serialize_cursor(
+                 params.thread_id,
+                 graph.lineage.root_rollout_id(),
+-                CursorScope::ItemsByCreatedAtOrdinal,
+-                sqlite_integer(item.ordinal, "rollout ordinal")?,
++                scope.clone(),
++                sqlite_integer(page_ordinal(item), "rollout ordinal")?,
+                 true,
+             )
+         })
+@@ -1424,8 +1507,8 @@ async fn source_backed_items_for_turns(
+                 serialize_cursor(
+                     params.thread_id,
+                     graph.lineage.root_rollout_id(),
+-                    CursorScope::ItemsByCreatedAtOrdinal,
+-                    sqlite_integer(item.ordinal, "rollout ordinal")?,
++                    scope.clone(),
++                    sqlite_integer(page_ordinal(item), "rollout ordinal")?,
+                     false,
+                 )
+             })
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index 8f356dce631e26a80d46342288e984ba85d05b7f..cefd633419a5dfe31cb77f38dcf48feafd801e9f 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -580,6 +580,9 @@ fn assert_request_future_is_send(store: &LocalThreadStore, params: &ListItemsPar
+ pub(in crate::local) struct UncertifiedItemScan {
+     #[serde(default)]
+     pub(super) attached: bool,
++    /// The scan is restricted to a non-attached child's own ordinal range.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub(super) subagent: bool,
+     #[serde(default)]
+     reference_backed: bool,
+     root: RolloutLineageSegment,
+@@ -598,6 +601,7 @@ pub(in crate::local) struct UncertifiedItemScan {
+
+ pub(super) struct DiscoveredLineage {
+     attached: bool,
++    pub(super) subagent: bool,
+     reference_backed: bool,
+     pub(super) lineage: RolloutLineage,
+     pub(super) identities: Vec<FileIdentity>,
+@@ -681,13 +685,14 @@ async fn current_cached_native_lineage(
+     let Some(scan) = cached.as_ref() else {
+         return None;
+     };
+-    if scan.attached {
++    if scan.attached || scan.subagent {
+         return None;
+     }
+     let Ok(Some(graph)) = discover_cached(store, id, scan).await else {
+         return None;
+     };
+     if graph.attached
++        || graph.subagent
+         || graph.reference_backed
+         || graph.lineage.root_rollout_id() != root_rollout_id
+         || graph.lineage.leaf_path() != root_path
+@@ -883,6 +888,7 @@ pub(in crate::local) async fn prepared_native_lineage_is_current(
+         return false;
+     };
+     !graph.attached
++        && !graph.subagent
+         && graph.lineage.root_rollout_id() == root_rollout_id
+         && graph.lineage.leaf_path() == root_path
+         && supported_owner_order(&graph)
+@@ -911,6 +917,7 @@ pub(in crate::local) async fn prepare_native_lineage_scan(
+         (current, scan)
+     };
+     if graph.attached
++        || graph.subagent
+         || graph.lineage.root_rollout_id() != root_rollout_id
+         || graph.lineage.leaf_path() != root_path
+         || !supported_owner_order(&graph)
+@@ -1029,6 +1036,21 @@ pub(super) async fn indexed_sources(
+ ) -> ThreadStoreResult<Option<(DiscoveredLineage, Arc<UncertifiedItemScan>)>> {
+     let mut walk = HistoryPageWalk::new(store, id).await?;
+     if !matches!(walk.next_older_deferred().await?, WalkStep::Segment) {
++        if let Some(graph) = discover_subagent(store, id).await? {
++            let Some(scan) = scan_ancestors(&graph).await? else {
++                return Err(ThreadStoreError::Conflict {
++                    message: "could not verify subagent history sources".to_string(),
++                });
++            };
++            let scan = Arc::new(scan);
++            let Some(current) = discover_cached_after_scan(store, id, &scan, &graph).await? else {
++                return Err(ThreadStoreError::Conflict {
++                    message: "subagent history sources changed while indexing".to_string(),
++                });
++            };
++            ensure_sources_have_no_pending_migration(store, id, &current).await?;
++            return Ok(Some((current, scan)));
++        }
+         return indexed_attached_sources(store, id).await;
+     }
+     if walk.complete() {
+@@ -1113,7 +1135,11 @@ async fn extend_rotated_scan(
+     walk: &mut HistoryPageWalk<'_>,
+     cached: &UncertifiedItemScan,
+ ) -> ThreadStoreResult<Option<(DiscoveredLineage, Arc<UncertifiedItemScan>)>> {
+-    if cached.attached || cached.reference_backed || cached.root.thread_id() != id {
++    if cached.attached
++        || cached.subagent
++        || cached.reference_backed
++        || cached.root.thread_id() != id
++    {
+         return Ok(None);
+     }
+     let same_rollout_id = walk.root_rollout_id() == cached.root.rollout_id();
+@@ -1192,6 +1218,7 @@ async fn extend_rotated_scan(
+         identities.extend(walk.deferred_identities().iter().rev().cloned());
+         let graph = DiscoveredLineage {
+             attached: false,
++            subagent: false,
+             reference_backed: false,
+             lineage: RolloutLineage::from_segments(
+                 id,
+@@ -1524,6 +1551,7 @@ pub(super) async fn scan_root_index(
+         .clone();
+     let cancelled = ScanCancellation::default();
+     let stop = cancelled.0.clone();
++    let require_canonical = graph.subagent;
+     let identity = graph.identities.last().expect("root has an identity");
+     let guard = (root.rollout_path().extension().and_then(|s| s.to_str()) != Some("zst")
+         && root.end_ordinal().is_none()
+@@ -1543,6 +1571,7 @@ pub(super) async fn scan_root_index(
+             &stop,
+             guard.as_ref(),
+             None,
++            require_canonical,
+         )
+     })
+     .await
+@@ -1576,6 +1605,7 @@ pub(super) async fn scan_selected_items(
+     let stop = cancelled.0.clone();
+     let turns = Arc::new(turns);
+     let root_index = graph.lineage.segments().len() - 1;
++    let require_canonical = graph.subagent;
+     let root_guard = root_snapshot.map(|snapshot| RootReadGuard {
+         identity: snapshot.identity.clone(),
+         require_exact_identity: false,
+@@ -1607,6 +1637,7 @@ pub(super) async fn scan_selected_items(
+                             &stop,
+                             guard.as_ref(),
+                             source_guard.as_ref(),
++                            require_canonical,
+                         )
+                     })
+                     .await,
+@@ -1846,7 +1877,17 @@ async fn scan_root(
+ ) -> ThreadStoreResult<Option<SourceScan>> {
+     let stop = cancelled.0.clone();
+     Ok(tokio::task::spawn_blocking(move || {
+-        scan_source(&root, Some(&turn), false, None, false, &stop, None, None)
++        scan_source(
++            &root,
++            Some(&turn),
++            false,
++            None,
++            false,
++            &stop,
++            None,
++            None,
++            false,
++        )
+     })
+     .await
+     .map_err(thread_history_error)?
+@@ -1874,6 +1915,7 @@ pub(super) async fn discover(
+     }
+     Ok(Some(DiscoveredLineage {
+         attached: false,
++        subagent: false,
+         reference_backed: false,
+         lineage,
+         identities,
+@@ -1934,6 +1976,7 @@ async fn discover_reference_backed(
+     }
+     Ok(Some(DiscoveredLineage {
+         attached: false,
++        subagent: false,
+         reference_backed: true,
+         lineage,
+         identities,
+@@ -1953,6 +1996,86 @@ fn is_missing_reference_lineage_error(error: &ThreadStoreError) -> bool {
+         .is_some()
+ }
+
++pub(super) async fn selected_has_subagent_boundary(
++    store: &LocalThreadStore,
++    id: ThreadId,
++) -> ThreadStoreResult<bool> {
++    let Some(selected) =
++        super::super::thread_rollout_resolver::resolve_current_including_archived(store, id)
++            .await?
++    else {
++        return Ok(false);
++    };
++    let meta = codex_rollout::read_session_meta_line_exact(&selected.path)
++        .await
++        .map_err(thread_history_error)?;
++    Ok(!meta.meta.attached_thread && meta.meta.subagent_history_start_ordinal.is_some())
++}
++
++/// Verifies the child boundary and walks only native sources that can contain child records.
++async fn discover_subagent(
++    store: &LocalThreadStore,
++    id: ThreadId,
++) -> ThreadStoreResult<Option<DiscoveredLineage>> {
++    let Some(selected) =
++        super::super::thread_rollout_resolver::resolve_current_including_archived(store, id)
++            .await?
++    else {
++        return Ok(None);
++    };
++    let meta = codex_rollout::read_session_meta_line_exact(&selected.path)
++        .await
++        .map_err(thread_history_error)?;
++    if meta.meta.attached_thread || meta.meta.subagent_history_start_ordinal.is_none() {
++        return Ok(None);
++    }
++    let start = meta
++        .meta
++        .subagent_history_start_ordinal
++        .expect("checked above");
++    let mut walk =
++        HistoryPageWalk::new_subagent(store, id, start, meta.meta.forked_from_id).await?;
++    if walk.root_rollout_id() != selected.rollout_id || walk.root_path() != selected.path.as_path()
++    {
++        return Err(ThreadStoreError::Conflict {
++            message: "selected subagent rollout changed".to_string(),
++        });
++    }
++    loop {
++        match walk.next_older().await? {
++            WalkStep::Segment => {}
++            WalkStep::End => break,
++            WalkStep::FullResolution => {
++                return Err(ThreadStoreError::Conflict {
++                    message: "could not verify subagent history lineage".to_string(),
++                });
++            }
++        }
++    }
++    if !walk.selected_is_current().await? {
++        return Err(ThreadStoreError::Conflict {
++            message: "selected subagent rollout changed".to_string(),
++        });
++    }
++    let lineage = walk.into_lineage();
++    let mut identities = Vec::with_capacity(lineage.segments().len());
++    for segment in lineage.segments() {
++        let Some(identity) = leaf_identity(segment.rollout_path()).await else {
++            return Err(ThreadStoreError::Conflict {
++                message: "subagent history source is unavailable".to_string(),
++            });
++        };
++        identities.push(identity);
++    }
++    Ok(Some(DiscoveredLineage {
++        attached: false,
++        subagent: true,
++        reference_backed: false,
++        lineage,
++        identities,
++    }))
++}
++
+ async fn discover_attached(
+     store: &LocalThreadStore,
+     id: ThreadId,
+@@ -1993,6 +2116,7 @@ async fn discover_attached(
+     }
+     Ok(Some(DiscoveredLineage {
+         attached: true,
++        subagent: false,
+         reference_backed: false,
+         lineage,
+         identities,
+@@ -2022,8 +2146,13 @@ pub(super) async fn discover_cached(
+         }
+         return Ok(Some(current));
+     }
+-    if cached.attached {
+-        let Some(current) = discover_attached(store, id).await? else {
++    if cached.attached || cached.subagent {
++        let current = if cached.subagent {
++            discover_subagent(store, id).await?
++        } else {
++            discover_attached(store, id).await?
++        };
++        let Some(current) = current else {
+             return Ok(None);
+         };
+         let Some((root, ancestors)) = current.lineage.segments().split_last() else {
+@@ -2149,6 +2278,7 @@ pub(super) async fn discover_cached(
+         identities.push(identity);
+         return Ok(Some(DiscoveredLineage {
+             attached: false,
++            subagent: false,
+             reference_backed: false,
+             lineage: RolloutLineage::from_segments(
+                 id,
+@@ -2213,6 +2343,7 @@ async fn scan_ancestors_with_prefix(
+     let prefix_len = prefix.map_or(0, |scan| scan.ancestors.len());
+     let ancestors = segments[prefix_len..segments.len() - 1].to_vec();
+     let reference_backed = graph.reference_backed;
++    let require_canonical = graph.subagent;
+     let identities = graph.identities[prefix_len..segments.len() - 1].to_vec();
+     let preceding_segments = segments.to_vec();
+     let mut scans = futures::stream::iter(ancestors)
+@@ -2238,6 +2369,7 @@ async fn scan_ancestors_with_prefix(
+                             &stop,
+                             None,
+                             source_guard.as_ref(),
++                            require_canonical,
+                         )
+                     })
+                     .await,
+@@ -2302,6 +2434,7 @@ async fn scan_ancestors_with_prefix(
+     }
+     Ok(Some(UncertifiedItemScan {
+         attached: graph.attached,
++        subagent: graph.subagent,
+         reference_backed: graph.reference_backed,
+         root,
+         ancestors: segments[..segments.len() - 1].to_vec(),
+@@ -2427,6 +2560,7 @@ fn scan_source(
+     stop: &Arc<AtomicBool>,
+     root_guard: Option<&RootReadGuard>,
+     source_guard: Option<&ReferenceSourceGuard>,
++    require_canonical: bool,
+ ) -> io::Result<Option<SourceScan>> {
+     let path = segment.rollout_path();
+     let file = std::fs::File::open(path)?;
+@@ -2620,6 +2754,18 @@ fn scan_source(
+             let Ok(header) = serde_json::from_str::<EventHeader<'_>>(record.payload.get()) else {
+                 return Ok(None);
+             };
++            if require_canonical {
++                let Ok(event) = serde_json::from_str::<EventMsg>(record.payload.get()) else {
++                    return Ok(None);
++                };
++                let item = codex_rollout::RolloutItem::EventMsg(event);
++                if codex_rollout::persisted_rollout_item(&item, ThreadHistoryMode::Legacy).is_some()
++                    && codex_rollout::persisted_rollout_item(&item, ThreadHistoryMode::Paginated)
++                        .is_none()
++                {
++                    return Ok(None);
++                }
++            }
+             if header.kind == "thread_rolled_back" {
+                 return Ok(None);
+             }
+@@ -2936,27 +3082,67 @@ mod tests {
+             predecessor: Some(predecessor),
+         };
+         let stop = Arc::new(AtomicBool::new(false));
+-        let scan = super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
+-            .unwrap()
+-            .unwrap();
++        let scan = super::scan_source(
++            &segment,
++            None,
++            true,
++            None,
++            true,
++            &stop,
++            None,
++            Some(&guard),
++            false,
++        )
++        .unwrap()
++        .unwrap();
+         assert!(scan.turns.iter().any(|event| matches!(event, super::SourceTurnEvent::Turn(2, owner, turn) if *owner == id && turn.turn_id == "turn")));
+         let mut wrong = guard.clone();
+         wrong.predecessor.as_mut().unwrap().segment_id = Some(SegmentId::new());
+         assert!(
+-            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&wrong))
+-                .unwrap()
+-                .is_none()
++            super::scan_source(
++                &segment,
++                None,
++                true,
++                None,
++                true,
++                &stop,
++                None,
++                Some(&wrong),
++                false
++            )
++            .unwrap()
++            .is_none()
+         );
+         segment.jsonl_end_byte_offset = Some(after_reference);
+         assert!(
+-            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
+-                .unwrap()
+-                .is_none()
++            super::scan_source(
++                &segment,
++                None,
++                true,
++                None,
++                true,
++                &stop,
++                None,
++                Some(&guard),
++                false
++            )
++            .unwrap()
++            .is_none()
+         );
+         segment.end_ordinal_exclusive = Some(2);
+-        let scan = super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
+-            .unwrap()
+-            .unwrap();
++        let scan = super::scan_source(
++            &segment,
++            None,
++            true,
++            None,
++            true,
++            &stop,
++            None,
++            Some(&guard),
++            false,
++        )
++        .unwrap()
++        .unwrap();
+         assert!(scan.turns.is_empty());
+         segment.jsonl_end_byte_offset = None;
+         let mut corrupted = std::fs::read(&path).unwrap();
+@@ -2975,7 +3161,8 @@ mod tests {
+                     true,
+                     &stop,
+                     None,
+-                    Some(&corrupted_guard)
++                    Some(&corrupted_guard),
++                    false
+                 ),
+                 Ok(Some(_))
+             ),
+@@ -2984,9 +3171,19 @@ mod tests {
+         std::fs::rename(&path, home.path().join("old.zst")).unwrap();
+         std::fs::write(&path, zstd::encode_all(bytes.as_slice(), 0).unwrap()).unwrap();
+         assert!(
+-            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
+-                .unwrap()
+-                .is_none()
++            super::scan_source(
++                &segment,
++                None,
++                true,
++                None,
++                true,
++                &stop,
++                None,
++                Some(&guard),
++                false
++            )
++            .unwrap()
++            .is_none()
+         );
+     }
+
+@@ -3096,6 +3293,7 @@ mod tests {
+                 &Arc::new(AtomicBool::new(false)),
+                 Some(&guard),
+                 None,
++                false,
+             )
+             .expect("scan root");
+             assert_eq!(
