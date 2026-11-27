@@ -1,0 +1,13 @@
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index a65d52ee7b97e147a684928a62ca38744749886b..b5f5723d37291fb5bfe9d63fcb6dc88825a6b9f3 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -988,7 +988,7 @@ async fn rotated_source_verification_distinguishes_valid_rollback_from_missing_a
+                     codex_protocol::protocol::ThreadRolledBackEvent { num_turns: 1 },
+                 )),
+             );
+-            let (lines, _) = codex_rollout::RolloutRecorder::load_rollout_lines(&predecessor)
++            let (lines, _, _) = codex_rollout::RolloutRecorder::load_rollout_lines(&predecessor)
+                 .await
+                 .expect("valid predecessor parses");
+             assert!(lines.iter().any(|line| matches!(

@@ -1,0 +1,17 @@
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index a6e7592ebd13b89fbbf206682f7a9dd859f60cc8..3f4a2f3b67c932799f13231ded6ed969489edc8f 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -14474,7 +14474,11 @@ async fn child_source_snapshot_revalidates_cutoff_and_selected_root() {
+     let cutoff = history_position(&fixture.middle, fixture.middle_id, 7);
+     let original = fs::read_to_string(&fixture.root).unwrap();
+     let (_, continuation) = original.split_once('\n').unwrap();
+-    let mut header: RolloutLine = serde_json::from_str(original.lines().next().unwrap()).unwrap();
++    let mut header = codex_rollout::RolloutRecorder::load_rollout_lines(&fixture.root)
++        .await
++        .unwrap()
++        .0
++        .remove(0);
+     header.ordinal = Some(7);
+     let RolloutItem::SessionMeta(meta) = &mut header.item else {
+         panic!("expected session metadata");

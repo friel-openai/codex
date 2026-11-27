@@ -1,0 +1,730 @@
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index d1291d12863da69edbc37b2e0abf7f28d6032766..a6e7592ebd13b89fbbf206682f7a9dd859f60cc8 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -14259,6 +14259,427 @@ async fn source_history_preserves_attached_visibility() {
+     }
+ }
+
++/// Three same-owner physical rollouts with two turns spanning both rotation boundaries.
++struct ChildLookupFixture {
++    home: TempDir,
++    store: LocalThreadStore,
++    child: ThreadId,
++    parent: ThreadId,
++    oldest: std::path::PathBuf,
++    middle: std::path::PathBuf,
++    middle_id: ThreadId,
++    root: std::path::PathBuf,
++    unrelated_dir: std::path::PathBuf,
++}
++
++async fn child_lookup_fixture() -> ChildLookupFixture {
++    let (home, store, child) = store_with_mode(ThreadHistoryMode::Paginated).await;
++    let parent = ThreadId::new();
++    let oldest_id = ThreadId::new();
++    let middle_id = ThreadId::new();
++    let oldest = selected_rollout_path(home.path(), child, oldest_id);
++    write_rollout(&oldest, child, None);
++    update_test_rollout_meta(&oldest, |meta| {
++        meta.forked_from_id = Some(parent);
++        meta.subagent_history_start_ordinal = Some(3);
++    })
++    .await;
++    let start = |id: &str| {
++        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
++            turn_id: id.to_string(),
++            root_turn_id: None,
++            turn_attribution: None,
++            trace_id: None,
++            started_at: Some(10),
++            model_context_window: None,
++            collaboration_mode_kind: Default::default(),
++        }))
++    };
++    let complete = |id: &str| {
++        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
++            turn_id: id.to_string(),
++            root_turn_id: None,
++            last_agent_message: None,
++            error: None,
++            started_at: Some(10),
++            completed_at: Some(20),
++            duration_ms: Some(10_000),
++            time_to_first_token_ms: None,
++        }))
++    };
++    append_timeline_record(&oldest, 1, start("inherited"));
++    append_timeline_record(
++        &oldest,
++        2,
++        timeline_user_item(child, "inherited", "inherited-item", "inherited"),
++    );
++    append_timeline_record(&oldest, 3, start("split"));
++    append_timeline_record(
++        &oldest,
++        4,
++        timeline_user_item(child, "split", "first-item", "first"),
++    );
++    let middle = selected_rollout_path(home.path(), child, middle_id);
++    write_rollout(
++        &middle,
++        child,
++        Some(history_position(&oldest, oldest_id, 5)),
++    );
++    update_test_rollout_meta(&middle, |meta| {
++        meta.forked_from_id = Some(parent);
++        meta.subagent_history_start_ordinal = Some(3);
++    })
++    .await;
++    append_timeline_record(
++        &middle,
++        6,
++        timeline_user_item(child, "split", "middle-item", "middle"),
++    );
++    append_timeline_record(&middle, 7, complete("split"));
++    append_timeline_record(&middle, 8, start("latest"));
++    append_timeline_record(
++        &middle,
++        9,
++        timeline_user_item(child, "latest", "latest-item", "latest"),
++    );
++    let root = rollout_path(home.path(), child);
++    write_rollout(&root, child, Some(history_position(&middle, middle_id, 10)));
++    update_test_rollout_meta(&root, |meta| {
++        meta.forked_from_id = Some(parent);
++        meta.subagent_history_start_ordinal = Some(3);
++    })
++    .await;
++    append_timeline_record(&root, 11, complete("latest"));
++    let unrelated_dir = home.path().join("sessions/2024/01/01");
++    fs::create_dir_all(&unrelated_dir).unwrap();
++    ChildLookupFixture {
++        home,
++        store,
++        child,
++        parent,
++        oldest,
++        middle,
++        middle_id,
++        root,
++        unrelated_dir,
++    }
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn child_source_snapshot_reuses_directory_selection_until_rename_or_replacement() {
++    use std::io::Read;
++
++    let fixture = child_lookup_fixture().await;
++    let mut watch = watch_history_file_opens(&fixture.unrelated_dir);
++    let turns = turn_params(
++        fixture.child,
++        None,
++        5,
++        SortDirection::Desc,
++        StoredTurnItemsView::NotLoaded,
++    );
++    let first = fixture.store.list_turns(turns.clone()).await.unwrap();
++    assert_eq!(turn_ids(&first), ["latest", "split"]);
++    let persisted: i64 =
++        sqlx::query_scalar("SELECT count(*) FROM frodex_source_scan_cache WHERE root_id = ?")
++            .bind(fixture.child.to_string())
++            .fetch_one(history_db(&fixture.store).await)
++            .await
++            .unwrap();
++    assert_eq!(persisted, 0);
++    let mut events = [0_u8; 4096];
++    assert!(watch.read(&mut events).unwrap() > 0);
++    let warm = fixture.store.list_turns(turns.clone()).await.unwrap();
++    assert_eq!(
++        serde_json::to_value(&warm).unwrap(),
++        serde_json::to_value(&first).unwrap()
++    );
++    let items = fixture
++        .store
++        .list_items(item_params(
++            fixture.child,
++            None,
++            None,
++            10,
++            SortDirection::Desc,
++        ))
++        .await
++        .unwrap();
++    assert_eq!(
++        item_ids(&items),
++        ["latest-item", "middle-item", "first-item"]
++    );
++    assert_eq!(
++        watch.read(&mut events).unwrap_err().kind(),
++        std::io::ErrorKind::WouldBlock
++    );
++
++    let held = fixture.home.path().join("held-middle.jsonl");
++    fs::rename(&fixture.middle, &held).unwrap();
++    assert!(fixture.store.list_turns(turns.clone()).await.is_err());
++    let renamed_dir = fixture.home.path().join("sessions/2027/01/01");
++    fs::create_dir_all(&renamed_dir).unwrap();
++    let renamed = renamed_dir.join(fixture.middle.file_name().unwrap());
++    fs::rename(&held, &renamed).unwrap();
++    let recovered = fixture.store.list_turns(turns.clone()).await.unwrap();
++    assert_eq!(turn_ids(&recovered), ["latest", "split"]);
++    assert!(watch.read(&mut events).unwrap() > 0);
++    let warm = fixture.store.list_turns(turns).await.unwrap();
++    assert_eq!(turn_ids(&warm), ["latest", "split"]);
++    assert_eq!(
++        watch.read(&mut events).unwrap_err().kind(),
++        std::io::ErrorKind::WouldBlock
++    );
++
++    let bytes = fs::read_to_string(&renamed).unwrap();
++    let replacement = renamed.with_extension("replacement");
++    let changed = bytes.replace("middle-item", "reword-item");
++    assert_eq!(changed.len(), bytes.len());
++    fs::write(&replacement, changed).unwrap();
++    fs::rename(&replacement, &renamed).unwrap();
++    let items = fixture
++        .store
++        .list_items(item_params(
++            fixture.child,
++            None,
++            None,
++            10,
++            SortDirection::Desc,
++        ))
++        .await
++        .unwrap();
++    assert_eq!(
++        item_ids(&items),
++        ["latest-item", "reword-item", "first-item"]
++    );
++    assert_eq!(
++        fs::read_to_string(&fixture.oldest).unwrap().lines().count(),
++        5
++    );
++}
++
++#[tokio::test]
++async fn child_source_snapshot_revalidates_cutoff_and_selected_root() {
++    let fixture = child_lookup_fixture().await;
++    let turns = turn_params(
++        fixture.child,
++        None,
++        1,
++        SortDirection::Desc,
++        StoredTurnItemsView::NotLoaded,
++    );
++    let first = fixture.store.list_turns(turns).await.unwrap();
++    let old_cursor = first.next_cursor.unwrap();
++    let cutoff = history_position(&fixture.middle, fixture.middle_id, 7);
++    let original = fs::read_to_string(&fixture.root).unwrap();
++    let (_, continuation) = original.split_once('\n').unwrap();
++    let mut header: RolloutLine = serde_json::from_str(original.lines().next().unwrap()).unwrap();
++    header.ordinal = Some(7);
++    let RolloutItem::SessionMeta(meta) = &mut header.item else {
++        panic!("expected session metadata");
++    };
++    meta.meta.history_base = Some(cutoff);
++    let mut rewritten = Vec::new();
++    serde_json::to_writer(&mut rewritten, &header).unwrap();
++    rewritten.push(b'\n');
++    for ordinal in 8..11 {
++        serde_json::to_writer(
++            &mut rewritten,
++            &RolloutLine {
++                timestamp: "2026-07-16T00:00:00.000Z".to_string(),
++                ordinal: Some(ordinal),
++                item: RolloutItem::EventMsg(EventMsg::ShutdownComplete),
++            },
++        )
++        .unwrap();
++        rewritten.push(b'\n');
++    }
++    rewritten.extend_from_slice(continuation.as_bytes());
++    fs::write(&fixture.root, rewritten).unwrap();
++    let items = fixture
++        .store
++        .list_items(item_params(
++            fixture.child,
++            None,
++            None,
++            10,
++            SortDirection::Desc,
++        ))
++        .await
++        .unwrap();
++    assert_eq!(item_ids(&items), ["middle-item", "first-item"]);
++    let replacement_id = ThreadId::new();
++    let replacement = selected_rollout_path(fixture.home.path(), fixture.child, replacement_id);
++    write_rollout_with_end(&replacement, fixture.child, None, 3);
++    update_test_rollout_meta(&replacement, |meta| {
++        meta.forked_from_id = Some(fixture.parent);
++        meta.subagent_history_start_ordinal = Some(3);
++    })
++    .await;
++    append_timeline_record(
++        &replacement,
++        3,
++        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
++            turn_id: "replacement".to_string(),
++            root_turn_id: None,
++            turn_attribution: None,
++            trace_id: None,
++            started_at: Some(10),
++            model_context_window: None,
++            collaboration_mode_kind: Default::default(),
++        })),
++    );
++    select_rollout_path(&fixture.store, fixture.child, replacement).await;
++    let page = fixture
++        .store
++        .list_turns(turn_params(
++            fixture.child,
++            None,
++            5,
++            SortDirection::Desc,
++            StoredTurnItemsView::NotLoaded,
++        ))
++        .await
++        .unwrap();
++    assert_eq!(turn_ids(&page), ["replacement"]);
++    let stale = fixture
++        .store
++        .list_turns(turn_params(
++            fixture.child,
++            Some(old_cursor),
++            1,
++            SortDirection::Desc,
++            StoredTurnItemsView::NotLoaded,
++        ))
++        .await;
++    assert!(matches!(
++        stale,
++        Err(ThreadStoreError::InvalidRequest { .. })
++    ));
++}
++
++#[tokio::test]
++async fn canceling_child_source_page_releases_cached_scan() {
++    let fixture = child_lookup_fixture().await;
++    let params = turn_params(
++        fixture.child,
++        None,
++        5,
++        SortDirection::Desc,
++        StoredTurnItemsView::NotLoaded,
++    );
++    fixture.store.list_turns(params.clone()).await.unwrap();
++    let pause = uncertified_items::inject_root_scan_pause(fixture.child);
++    let worker = fixture.store.clone();
++    let task_params = params.clone();
++    let task = tokio::spawn(async move { worker.list_turns(task_params).await });
++    tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
++        .await
++        .unwrap();
++    task.abort();
++    assert!(task.await.unwrap_err().is_cancelled());
++    let page = tokio::time::timeout(Duration::from_secs(10), fixture.store.list_turns(params))
++        .await
++        .unwrap()
++        .unwrap();
++    assert_eq!(turn_ids(&page), ["latest", "split"]);
++}
++
++#[tokio::test]
++async fn child_source_snapshot_rechecks_external_replacement_during_validation() {
++    for in_place in [false, true] {
++        let fixture = child_lookup_fixture().await;
++        let params = item_params(fixture.child, None, None, 10, SortDirection::Desc);
++        let before = fixture.store.list_items(params.clone()).await.unwrap();
++        assert_eq!(
++            item_ids(&before),
++            ["latest-item", "middle-item", "first-item"]
++        );
++        let pause = uncertified_items::inject_index_pause(fixture.child);
++        let worker = fixture.store.clone();
++        let task = tokio::spawn(async move { worker.list_items(params).await });
++        tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
++            .await
++            .unwrap();
++        let old = fs::read_to_string(&fixture.middle).unwrap();
++        let changed = old.replace("middle-item", "reword-item");
++        assert_eq!(old.len(), changed.len());
++        if in_place {
++            fs::write(&fixture.middle, changed).unwrap();
++        } else {
++            let replacement = fixture.middle.with_extension("replacement");
++            fs::write(&replacement, changed).unwrap();
++            fs::rename(&replacement, &fixture.middle).unwrap();
++        }
++        pause.release.notify_one();
++        let result = task.await.unwrap();
++        match result {
++            Ok(page) => assert_eq!(
++                item_ids(&page),
++                ["latest-item", "reword-item", "first-item"]
++            ),
++            Err(ThreadStoreError::Conflict { .. }) => {}
++            Err(error) => panic!("unexpected error after replacement: {error}"),
++        }
++    }
++}
++
++#[tokio::test]
++async fn child_source_snapshot_preserves_pages_with_automatic_migration() {
++    let fixture = child_lookup_fixture().await;
++    let turns = turn_params(
++        fixture.child,
++        None,
++        5,
++        SortDirection::Desc,
++        StoredTurnItemsView::NotLoaded,
++    );
++    let before = fixture.store.list_turns(turns.clone()).await.unwrap();
++    let items = item_params(fixture.child, None, None, 10, SortDirection::Desc);
++    let before_items = fixture.store.list_items(items.clone()).await.unwrap();
++    fixture.store.start_automatic_rollout_migration();
++    let after = fixture.store.list_turns(turns).await.unwrap();
++    let after_items = fixture.store.list_items(items).await.unwrap();
++    assert_eq!(
++        serde_json::to_value(after).unwrap(),
++        serde_json::to_value(before).unwrap()
++    );
++    assert_eq!(
++        serde_json::to_value(after_items).unwrap(),
++        serde_json::to_value(before_items).unwrap()
++    );
++}
++
++#[cfg(unix)]
++#[tokio::test]
++async fn child_source_snapshot_falls_back_for_symlinked_storage() {
++    use std::os::unix::fs::symlink;
++
++    let fixture = child_lookup_fixture().await;
++    let sessions = fixture.home.path().join("sessions");
++    let target = fixture.home.path().join("sessions-real");
++    fs::rename(&sessions, &target).unwrap();
++    symlink(&target, &sessions).unwrap();
++    let params = item_params(fixture.child, None, None, 10, SortDirection::Desc);
++    let first = fixture.store.list_items(params.clone()).await.unwrap();
++    assert_eq!(
++        item_ids(&first),
++        ["latest-item", "middle-item", "first-item"]
++    );
++    let old = fs::read_to_string(&fixture.middle).unwrap();
++    let changed = old.replace("middle-item", "reword-item");
++    assert_eq!(old.len(), changed.len());
++    let replacement = fixture.middle.with_extension("replacement");
++    fs::write(&replacement, changed).unwrap();
++    fs::rename(&replacement, &fixture.middle).unwrap();
++    let next = fixture.store.list_items(params).await.unwrap();
++    assert_eq!(
++        item_ids(&next),
++        ["latest-item", "reword-item", "first-item"]
++    );
++}
++
+ async fn update_test_rollout_meta(path: &std::path::Path, update: impl FnOnce(&mut SessionMeta)) {
+     let mut lines = codex_rollout::RolloutRecorder::load_rollout_lines(path)
+         .await
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index cefd633419a5dfe31cb77f38dcf48feafd801e9f..8762c26751f58ae3ebbec4aff27d95ecbf82bf82 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -583,6 +583,8 @@ pub(in crate::local) struct UncertifiedItemScan {
+     /// The scan is restricted to a non-attached child's own ordinal range.
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub(super) subagent: bool,
++    #[serde(skip)]
++    subagent_root: Option<SubagentRootMetadata>,
+     #[serde(default)]
+     reference_backed: bool,
+     root: RolloutLineageSegment,
+@@ -602,11 +604,20 @@ pub(in crate::local) struct UncertifiedItemScan {
+ pub(super) struct DiscoveredLineage {
+     attached: bool,
+     pub(super) subagent: bool,
++    subagent_root: Option<SubagentRootMetadata>,
+     reference_backed: bool,
+     pub(super) lineage: RolloutLineage,
+     pub(super) identities: Vec<FileIdentity>,
+ }
+
++/// The selected child's boundary and fork metadata used to validate a cached scan.
++#[derive(Clone)]
++struct SubagentRootMetadata {
++    start_ordinal: u64,
++    parent: Option<ThreadId>,
++    history_base: Option<HistoryPosition>,
++}
++
+ /// The exact plain root prefix consumed by a source-backed page.
+ #[derive(Clone)]
+ pub(super) struct RootSnapshot {
+@@ -724,7 +735,11 @@ pub(super) async fn scan_for_projection_swap(
+             let Some(scan) = cached.as_ref() else {
+                 continue;
+             };
+-            if scan.attached || scan.reference_backed || scan.root.rollout_id() != root_rollout_id {
++            if scan.attached
++                || scan.subagent
++                || scan.reference_backed
++                || scan.root.rollout_id() != root_rollout_id
++            {
+                 continue;
+             }
+             scan.clone()
+@@ -821,6 +836,7 @@ async fn projection_swap_graph(
+ ) -> Option<DiscoveredLineage> {
+     let graph = discover_cached(store, id, scan).await.ok()??;
+     if graph.attached
++        || graph.subagent
+         || graph.reference_backed
+         || graph.lineage.root_rollout_id() != root_rollout_id
+         || graph.lineage.leaf_path() != scan.root.rollout_path()
+@@ -1036,20 +1052,8 @@ pub(super) async fn indexed_sources(
+ ) -> ThreadStoreResult<Option<(DiscoveredLineage, Arc<UncertifiedItemScan>)>> {
+     let mut walk = HistoryPageWalk::new(store, id).await?;
+     if !matches!(walk.next_older_deferred().await?, WalkStep::Segment) {
+-        if let Some(graph) = discover_subagent(store, id).await? {
+-            let Some(scan) = scan_ancestors(&graph).await? else {
+-                return Err(ThreadStoreError::Conflict {
+-                    message: "could not verify subagent history sources".to_string(),
+-                });
+-            };
+-            let scan = Arc::new(scan);
+-            let Some(current) = discover_cached_after_scan(store, id, &scan, &graph).await? else {
+-                return Err(ThreadStoreError::Conflict {
+-                    message: "subagent history sources changed while indexing".to_string(),
+-                });
+-            };
+-            ensure_sources_have_no_pending_migration(store, id, &current).await?;
+-            return Ok(Some((current, scan)));
++        if selected_has_subagent_boundary(store, id).await? {
++            return indexed_subagent_sources(store, id).await.map(Some);
+         }
+         return indexed_attached_sources(store, id).await;
+     }
+@@ -1128,6 +1132,65 @@ pub(super) async fn indexed_sources(
+     Ok(Some((current, scan)))
+ }
+
++async fn indexed_subagent_sources(
++    store: &LocalThreadStore,
++    id: ThreadId,
++) -> ThreadStoreResult<(DiscoveredLineage, Arc<UncertifiedItemScan>)> {
++    let slot = {
++        let mut scans = store.uncertified_item_scans.lock().await;
++        if !scans.contains_key(&id) && scans.len() >= MAX_CACHED_THREADS {
++            let idle = scans
++                .iter()
++                .find_map(|(id, scan)| (Arc::strong_count(scan) == 1).then_some(*id));
++            if let Some(id) = idle {
++                scans.remove(&id);
++            } else {
++                drop(scans);
++                return index_subagent_uncached(store, id).await;
++            }
++        }
++        scans
++            .entry(id)
++            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(None)))
++            .clone()
++    };
++    let mut cached = slot.lock().await;
++    if let Some(scan) = cached.as_ref()
++        && scan.subagent
++        && let Some(graph) = discover_cached(store, id, scan).await?
++    {
++        ensure_sources_have_no_pending_migration(store, id, &graph).await?;
++        return Ok((graph, scan.clone()));
++    }
++    let (graph, scan) = index_subagent_uncached(store, id).await?;
++    *cached = Some(scan.clone());
++    Ok((graph, scan))
++}
++
++async fn index_subagent_uncached(
++    store: &LocalThreadStore,
++    id: ThreadId,
++) -> ThreadStoreResult<(DiscoveredLineage, Arc<UncertifiedItemScan>)> {
++    let Some(graph) = discover_subagent(store, id).await? else {
++        return Err(ThreadStoreError::Conflict {
++            message: "selected subagent rollout changed".to_string(),
++        });
++    };
++    let Some(scan) = scan_ancestors(&graph).await? else {
++        return Err(ThreadStoreError::Conflict {
++            message: "could not verify subagent history sources".to_string(),
++        });
++    };
++    let scan = Arc::new(scan);
++    let Some(current) = discover_cached_after_scan(store, id, &scan, &graph).await? else {
++        return Err(ThreadStoreError::Conflict {
++            message: "subagent history sources changed while indexing".to_string(),
++        });
++    };
++    ensure_sources_have_no_pending_migration(store, id, &current).await?;
++    Ok((current, scan))
++}
++
+ /// Extends an in-memory predecessor scan when the selected root rotated within the same thread.
+ async fn extend_rotated_scan(
+     store: &LocalThreadStore,
+@@ -1219,6 +1282,7 @@ async fn extend_rotated_scan(
+         let graph = DiscoveredLineage {
+             attached: false,
+             subagent: false,
++            subagent_root: None,
+             reference_backed: false,
+             lineage: RolloutLineage::from_segments(
+                 id,
+@@ -1916,6 +1980,7 @@ pub(super) async fn discover(
+     Ok(Some(DiscoveredLineage {
+         attached: false,
+         subagent: false,
++        subagent_root: None,
+         reference_backed: false,
+         lineage,
+         identities,
+@@ -1977,6 +2042,7 @@ async fn discover_reference_backed(
+     Ok(Some(DiscoveredLineage {
+         attached: false,
+         subagent: false,
++        subagent_root: None,
+         reference_backed: true,
+         lineage,
+         identities,
+@@ -2070,6 +2136,11 @@ async fn discover_subagent(
+     Ok(Some(DiscoveredLineage {
+         attached: false,
+         subagent: true,
++        subagent_root: Some(SubagentRootMetadata {
++            start_ordinal: start,
++            parent: meta.meta.forked_from_id,
++            history_base: meta.meta.history_base,
++        }),
+         reference_backed: false,
+         lineage,
+         identities,
+@@ -2117,6 +2188,7 @@ async fn discover_attached(
+     Ok(Some(DiscoveredLineage {
+         attached: true,
+         subagent: false,
++        subagent_root: None,
+         reference_backed: false,
+         lineage,
+         identities,
+@@ -2146,13 +2218,8 @@ pub(super) async fn discover_cached(
+         }
+         return Ok(Some(current));
+     }
+-    if cached.attached || cached.subagent {
+-        let current = if cached.subagent {
+-            discover_subagent(store, id).await?
+-        } else {
+-            discover_attached(store, id).await?
+-        };
+-        let Some(current) = current else {
++    if cached.attached {
++        let Some(current) = discover_attached(store, id).await? else {
+             return Ok(None);
+         };
+         let Some((root, ancestors)) = current.lineage.segments().split_last() else {
+@@ -2176,10 +2243,20 @@ pub(super) async fn discover_cached(
+     {
+         return Ok(None);
+     }
+-    let Some(expected_base) = cached_predecessor_position(cached) else {
+-        return Ok(None);
++    let expected_base = if cached.subagent {
++        let Some(metadata) = cached.subagent_root.as_ref() else {
++            return Ok(None);
++        };
++        metadata.history_base
++    } else {
++        let Some(base) = cached_predecessor_position(cached) else {
++            return Ok(None);
++        };
++        base
+     };
+-    let path_snapshot = {
++    let path_snapshot = if cached.subagent && cached.ancestors.is_empty() {
++        None
++    } else {
+         let mut snapshot = cached.path_snapshot.lock().await;
+         if let Some(current) = snapshot.as_ref()
+             && current.is_current().await
+@@ -2209,7 +2286,7 @@ pub(super) async fn discover_cached(
+         }) {
+             return Ok(None);
+         }
+-    } else {
++    } else if !cached.subagent || !cached.ancestors.is_empty() {
+         // Fall back when directory identities cannot establish a stable snapshot.
+         let Ok(paths) =
+             codex_rollout::index_rollout_paths_by_rollout_id(&store.config.codex_home).await
+@@ -2252,14 +2329,27 @@ pub(super) async fn discover_cached(
+             continue;
+         }
+         let meta = &head.session_meta.meta;
++        let valid_child = if cached.subagent {
++            cached.subagent_root.as_ref().is_some_and(|expected| {
++                meta.subagent_history_start_ordinal == Some(expected.start_ordinal)
++                    && meta.forked_from_id == expected.parent
++            })
++        } else {
++            meta.subagent_history_start_ordinal.is_none()
++        };
+         if meta.id != id
+             || meta.history_mode != ThreadHistoryMode::Paginated
+             || meta.segment_id != cached.root.segment_id
+             || meta.attached_thread
+-            || meta.subagent_history_start_ordinal.is_some()
++            || !valid_child
+             || meta.history_base != expected_base
+             || head.leading_reference.is_some()
+-            || head.first_local_ordinal != cached.root.start_ordinal()
++            || head.first_local_ordinal
++                != if cached.subagent {
++                    cached.root.physical_start_ordinal
++                } else {
++                    cached.root.start_ordinal()
++                }
+         {
+             return Ok(None);
+         }
+@@ -2268,6 +2358,12 @@ pub(super) async fn discover_cached(
+         {
+             return Ok(None);
+         }
++        if cached.subagent
++            && (!source_identities_unchanged(&cached.ancestors, &cached.identities).await
++                || !walk.selected_is_current().await?)
++        {
++            return Ok(None);
++        }
+         let mut root = cached.root.clone();
+         root.physical_size = Some(identity.size());
+         root.end_byte_offset = Some(identity.size());
+@@ -2278,7 +2374,8 @@ pub(super) async fn discover_cached(
+         identities.push(identity);
+         return Ok(Some(DiscoveredLineage {
+             attached: false,
+-            subagent: false,
++            subagent: cached.subagent,
++            subagent_root: cached.subagent_root.clone(),
+             reference_backed: false,
+             lineage: RolloutLineage::from_segments(
+                 id,
+@@ -2435,6 +2532,7 @@ async fn scan_ancestors_with_prefix(
+     Ok(Some(UncertifiedItemScan {
+         attached: graph.attached,
+         subagent: graph.subagent,
++        subagent_root: graph.subagent_root.clone(),
+         reference_backed: graph.reference_backed,
+         root,
+         ancestors: segments[..segments.len() - 1].to_vec(),
