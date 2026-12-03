@@ -1,0 +1,73 @@
+diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
+index 9c554cb157a7771e3d57b2a752b21cf3113bbc5c..5e2111026595508be336d61ca25fd74948e1a985 100644
+--- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
++++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
+@@ -4061,18 +4061,19 @@ async fn resume_reports_active_permissions_and_next_turn_applies_requested_profi
+             ..Default::default()
+         })
+         .await?;
+-    let warning = timeout(
++    timeout(
+         DEFAULT_READ_TIMEOUT,
+-        mcp.read_stream_until_notification_message("warning"),
++        mcp.read_stream_until_matching_notification("resume settings warning", |notification| {
++            notification.method == "warning"
++                && notification.params.as_ref().is_some_and(|params| {
++                    params["threadId"].as_str() == Some(thread_id.as_str())
++                        && params["message"].as_str().is_some_and(|message| {
++                            message.contains("requested settings could not be applied or verified")
++                        })
++                })
++        }),
+     )
+     .await??;
+-    assert!(
+-        warning
+-            .params
+-            .expect("warning parameters")
+-            .to_string()
+-            .contains("requested settings could not be applied or verified")
+-    );
+     let rejoined: ThreadResumeResponse =
+         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume)).await??;
+     assert_eq!(rejoined.thread.session_id, active.thread.session_id);
+diff --git a/codex-rs/core/src/agent/control/resume.rs b/codex-rs/core/src/agent/control/resume.rs
+index 124609183bdac8bf7c993f30325f417e4bdb7832..8fc7eed129ef7931a89c514956764d814b5eb18b 100644
+--- a/codex-rs/core/src/agent/control/resume.rs
++++ b/codex-rs/core/src/agent/control/resume.rs
+@@ -550,6 +550,7 @@ impl LocalAgentControl {
+         let mut config = config;
+         let runtime_approval_policy = config.permissions.approval_policy.value();
+         let runtime_approvals_reviewer = config.approvals_reviewer;
++        config.model_reasoning_effort = stored_thread.reasoning_effort.clone();
+         if let Some(role) = stored_thread
+             .agent_role
+             .as_deref()
+@@ -558,13 +559,17 @@ impl LocalAgentControl {
+             crate::agent::role::apply_role_to_config(&mut config, Some(role))
+                 .await
+                 .map_err(CodexErr::InvalidRequest)?;
++            // Only an owner reopening a cold child reapplies the current role's effort.
++            // Message delivery and eviction restore the child's saved choice.
++            if validated_owner.is_none() || evicted_environments.is_some() {
++                config.model_reasoning_effort = stored_thread.reasoning_effort.clone();
++            }
+         }
+         config.approvals_reviewer = runtime_approvals_reviewer;
+         // Agent delivery inherits the sender's config, not the target's persistence policy.
+         // Retain the target's own setting across eviction, including debug-materialized helpers.
+         config.ephemeral = self.resumed_agent_is_ephemeral(&stored_thread);
+-        // Role configuration supplies the agent-specific defaults. Persisted execution settings
+-        // remain authoritative when a cold agent is loaded into a later root session.
++        // Keep the saved model and provider even if the role has changed.
+         if config.model_provider_id != stored_thread.model_provider {
+             config.model_provider = config
+                 .model_providers
+@@ -581,7 +586,6 @@ impl LocalAgentControl {
+         if let Some(model) = &stored_thread.model {
+             config.model = Some(model.clone());
+         }
+-        config.model_reasoning_effort = stored_thread.reasoning_effort.clone();
+         let mut inherited_profile_rebinding = None;
+         let mut captured_parent_environments = None;
+         let mut deny_inherited_authority = false;

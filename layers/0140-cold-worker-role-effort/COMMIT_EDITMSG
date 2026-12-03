@@ -1,0 +1,4 @@
+Reapply the current role effort when an owner resumes a cold worker
+
+Keep saved effort on delivery and eviction. Match the active resume warning by thread and message so unrelated model warnings do not mask the settings check.
+
