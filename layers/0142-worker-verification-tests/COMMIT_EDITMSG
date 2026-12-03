@@ -1,0 +1,4 @@
+Exercise worker verification before command retries and distinguish MCP reload from status
+
+Require the fresh instructions before retrying a deferred command. Keep disjoint roots in the child fixture, verify deleted-profile refusal, and count only authorized worker starts during cancellation and reload.
+
