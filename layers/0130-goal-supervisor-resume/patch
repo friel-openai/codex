@@ -1,0 +1,2221 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
+index 9e7f19a97fbb10fd31636c8773365de11daa7cea..f56d33ad4bdab90c9046ae9cc6c24fc772733cd1 100644
+--- a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
++++ b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
+@@ -27,17 +27,33 @@ use codex_arg0::Arg0DispatchPaths;
+ use codex_core::context::ContextualUserFragment;
+ use codex_core::context::InternalContextSource;
+ use codex_core::context::InternalModelContextFragment;
++use codex_extension_api::ExtensionFuture;
++use codex_extension_api::ExtensionRegistryBuilder;
++use codex_extension_api::IsolatedSessionExtensions;
++use codex_extension_api::SessionIsolation;
++use codex_extension_api::ThreadIdleInput;
++use codex_extension_api::ThreadLifecycleContributor;
++use codex_extension_api::ThreadStopInput;
++use codex_goal_extension::GoalExtensionConfig;
++use codex_goal_extension::GoalObjectiveUpdate;
+ use codex_goal_extension::GoalService;
++use codex_goal_extension::GoalSetRequest;
++use codex_goal_extension::GoalTokenBudgetUpdate;
+ use codex_login::AuthManager;
+ use codex_protocol::user_input::UserInput;
+ use codex_thread_store::PersistContext;
+ use core_test_support::responses;
++use core_test_support::streaming_sse::StreamingSseChunk;
++use core_test_support::streaming_sse::start_streaming_sse_server;
+ use core_test_support::test_codex::TestCodex;
+ use core_test_support::test_codex::test_codex;
+ use core_test_support::wait_for_event;
+ use pretty_assertions::assert_eq;
+ use std::collections::HashSet;
++use std::sync::atomic::AtomicUsize;
++use std::sync::atomic::Ordering;
+ use test_case::test_case;
++use tokio::sync::Notify;
+ use tokio::sync::mpsc;
+
+ async fn test_processor(
+@@ -175,6 +191,367 @@ where
+         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+ }
+
++#[derive(Default)]
++struct BlockingThreadStop {
++    entered: Notify,
++    release: Notify,
++    idle_count: AtomicUsize,
++}
++
++impl ThreadLifecycleContributor<codex_core::config::Config> for BlockingThreadStop {
++    fn on_thread_idle<'a>(&'a self, _input: ThreadIdleInput<'a>) -> ExtensionFuture<'a, ()> {
++        Box::pin(async move {
++            self.idle_count.fetch_add(1, Ordering::SeqCst);
++        })
++    }
++
++    fn on_thread_stop<'a>(&'a self, _input: ThreadStopInput<'a>) -> ExtensionFuture<'a, ()> {
++        Box::pin(async move {
++            self.entered.notify_one();
++            self.release.notified().await;
++        })
++    }
++}
++
++#[tokio::test]
++async fn dropped_idle_shutdown_fence_reemits_one_idle_lifecycle() -> Result<()> {
++    let observer = Arc::new(BlockingThreadStop::default());
++    let mut extensions = ExtensionRegistryBuilder::new();
++    extensions.thread_lifecycle_contributor(observer.clone());
++    let server = wiremock::MockServer::start().await;
++    let test = test_codex()
++        .with_config(|config| {
++            let _ = config
++                .features
++                .enable(codex_features::Feature::GoalSupervisor);
++        })
++        .with_extensions(Arc::new(extensions.build()))
++        .build_with_auto_env(&server)
++        .await?;
++    let thread_id = test.session_configured.thread_id;
++    let goal = codex_protocol::protocol::ThreadGoal {
++        thread_id,
++        objective: "retry after failed shutdown".to_string(),
++        status: codex_protocol::protocol::ThreadGoalStatus::Active,
++        token_budget: None,
++        tokens_used: 0,
++        time_used_seconds: 0,
++        created_at: 1,
++        updated_at: 1,
++    };
++    let before = observer.idle_count.load(Ordering::SeqCst);
++    let fence = test
++        .codex
++        .try_fence_goal_supervisor_for_idle_shutdown()
++        .await
++        .expect("idle session should permit replacement");
++    for _ in 0..2 {
++        assert!(
++            test.codex
++                .maybe_start_goal_supervisor_checkin("goal", &goal)
++                .await?
++        );
++    }
++    drop(fence);
++    tokio::time::timeout(Duration::from_secs(5), async {
++        while observer.idle_count.load(Ordering::SeqCst) == before {
++            tokio::time::sleep(Duration::from_millis(10)).await;
++        }
++    })
++    .await?;
++    tokio::time::sleep(Duration::from_millis(100)).await;
++    assert_eq!(observer.idle_count.load(Ordering::SeqCst), before + 1);
++    Ok(())
++}
++
++#[derive(Default)]
++struct IdleCounter(AtomicUsize);
++
++impl ThreadLifecycleContributor<codex_core::config::Config> for IdleCounter {
++    fn on_thread_idle<'a>(&'a self, _input: ThreadIdleInput<'a>) -> ExtensionFuture<'a, ()> {
++        Box::pin(async move {
++            self.0.fetch_add(1, Ordering::SeqCst);
++        })
++    }
++}
++
++#[tokio::test]
++async fn deferred_idle_checkin_respects_goal_service_mutations() -> Result<()> {
++    for terminal in ["paused", "complete", "clear", "replacement"] {
++        let server = wiremock::MockServer::start().await;
++        let _response =
++            responses::mount_sse_once(&server, responses::sse_completed("replacement")).await;
++        let test = test_codex()
++            .with_config(|config| {
++                let _ = config.features.enable(codex_features::Feature::Goals);
++                let _ = config
++                    .features
++                    .enable(codex_features::Feature::GoalSupervisor);
++                let _ = config.features.enable(codex_features::Feature::Sqlite);
++                let _ = config
++                    .features
++                    .enable(codex_features::Feature::MultiAgentV2);
++            })
++            .build_with_auto_env(&server)
++            .await?;
++        let db = codex_state::StateRuntime::init(
++            codex_state::SqliteConfig::new_for_testing(test.config.codex_home.clone()),
++            test.config.model_provider_id.clone(),
++        )
++        .await?;
++        let service = Arc::new(GoalService::new());
++        let observer = Arc::new(IdleCounter::default());
++        let mut extensions = ExtensionRegistryBuilder::new();
++        codex_goal_extension::install_with_backend(
++            &mut extensions,
++            Arc::clone(&db),
++            AnalyticsEventsClient::disabled(),
++            None,
++            Arc::downgrade(&test.thread_manager),
++            Arc::clone(&service),
++            |config: &codex_core::config::Config| GoalExtensionConfig {
++                enabled: config.features.enabled(codex_features::Feature::Goals),
++                max_goal_token_budget: config.max_goal_token_budget,
++            },
++        );
++        extensions.thread_lifecycle_contributor(observer.clone());
++        let mut options = test.start_thread_options().await;
++        options
++            .thread_extension_init
++            .insert(SessionIsolation::Isolated);
++        options
++            .thread_extension_init
++            .insert(IsolatedSessionExtensions(Arc::new(extensions.build())));
++        let started = test.thread_manager.start_thread(options).await?;
++        let thread_id = started.thread_id;
++        started.thread.ensure_rollout_materialized().await;
++        started.thread.flush_rollout().await?;
++        let fence = started
++            .thread
++            .try_fence_goal_supervisor_for_idle_shutdown()
++            .await
++            .expect("idle parent can be fenced");
++        let set = |objective, status| GoalSetRequest {
++            thread_id,
++            objective,
++            status,
++            token_budget: GoalTokenBudgetUpdate::Keep,
++            max_goal_token_budget: None,
++        };
++        let created = service
++            .set_thread_goal(
++                &db,
++                set(
++                    GoalObjectiveUpdate::Set("original objective"),
++                    Some(codex_protocol::protocol::ThreadGoalStatus::Active),
++                ),
++                async { Ok(()) },
++            )
++            .await?;
++        created.apply_runtime_effects(&service).await;
++        if terminal == "clear" || terminal == "replacement" {
++            assert!(
++                service
++                    .clear_thread_goal(&db, thread_id, async { Ok(()) })
++                    .await?
++            );
++            if terminal == "replacement" {
++                let replacement = service
++                    .set_thread_goal(
++                        &db,
++                        set(
++                            GoalObjectiveUpdate::Set("replacement objective"),
++                            Some(codex_protocol::protocol::ThreadGoalStatus::Active),
++                        ),
++                        async { Ok(()) },
++                    )
++                    .await?;
++                replacement.apply_runtime_effects(&service).await;
++            }
++        } else {
++            let status = if terminal == "paused" {
++                codex_protocol::protocol::ThreadGoalStatus::Paused
++            } else {
++                codex_protocol::protocol::ThreadGoalStatus::Complete
++            };
++            let updated = service
++                .set_thread_goal(&db, set(GoalObjectiveUpdate::Keep, Some(status)), async {
++                    Ok(())
++                })
++                .await?;
++            updated.apply_runtime_effects(&service).await;
++        }
++        let before = observer.0.load(Ordering::SeqCst);
++        drop(fence);
++        tokio::time::timeout(Duration::from_secs(10), async {
++            while observer.0.load(Ordering::SeqCst) == before {
++                tokio::time::sleep(Duration::from_millis(10)).await;
++            }
++        })
++        .await?;
++        if terminal == "replacement" {
++            tokio::time::timeout(Duration::from_secs(10), async {
++                loop {
++                    let requests = server.received_requests().await.unwrap_or_default();
++                    if let Some(request) = requests
++                        .iter()
++                        .find(|request| request.url.path().ends_with("/responses"))
++                    {
++                        let body: serde_json::Value = serde_json::from_slice(&request.body)?;
++                        assert!(body["input"].to_string().contains("replacement objective"));
++                        return Ok::<(), anyhow::Error>(());
++                    }
++                    tokio::time::sleep(Duration::from_millis(10)).await;
++                }
++            })
++            .await??;
++        } else {
++            tokio::time::sleep(Duration::from_millis(200)).await;
++            let requests = server.received_requests().await.unwrap_or_default();
++            assert!(
++                requests
++                    .iter()
++                    .all(|request| !request.url.path().ends_with("/responses")),
++                "{terminal} must not launch a supervisor"
++            );
++        }
++        started.thread.shutdown_and_wait().await?;
++    }
++    Ok(())
++}
++
++#[test]
++fn cancelled_idle_resume_finishes_shutdown_without_removing_replacement() -> Result<()> {
++    run_cold_daemon_test(|| abandoned_idle_resume_inner(false))
++}
++
++#[test]
++fn timed_out_idle_resume_finishes_shutdown_without_removing_replacement() -> Result<()> {
++    run_cold_daemon_test(|| abandoned_idle_resume_inner(true))
++}
++
++#[tokio::test]
++async fn abandoned_idle_shutdown_finishes_listener_cleanup_after_removal() -> Result<()> {
++    let server = wiremock::MockServer::start().await;
++    let test = test_codex().build_with_auto_env(&server).await?;
++    let thread_id = test.session_configured.thread_id;
++    let (processor, _messages) = test_processor(&test).await?;
++    processor
++        .thread_watch_manager
++        .upsert_thread_silently(&thread_id.to_string())
++        .await;
++    test.codex.shutdown_and_wait().await?;
++    test.thread_manager
++        .remove_thread_if_matches(&thread_id, &test.codex)
++        .await
++        .expect("old session should be removed");
++    processor
++        .finish_abandoned_idle_shutdown(thread_id, &test.codex)
++        .await;
++    assert_eq!(
++        processor
++            .thread_watch_manager
++            .loaded_status_for_thread(&thread_id.to_string())
++            .await,
++        codex_app_server_protocol::ThreadStatus::NotLoaded
++    );
++    Ok(())
++}
++
++async fn abandoned_idle_resume_inner(timeout_request: bool) -> Result<()> {
++    let stop = Arc::new(BlockingThreadStop::default());
++    let mut extensions = ExtensionRegistryBuilder::new();
++    extensions.thread_lifecycle_contributor(stop.clone());
++    let server = wiremock::MockServer::start().await;
++    let test = test_codex()
++        .with_extensions(Arc::new(extensions.build()))
++        .build_with_auto_env(&server)
++        .await?;
++    let thread_id = test.session_configured.thread_id;
++    test.thread_store
++        .persist_thread(thread_id, PersistContext::Standard)
++        .await?;
++    let (processor, _messages) = test_processor(&test).await?;
++    processor
++        .thread_watch_manager
++        .upsert_thread_silently(&thread_id.to_string())
++        .await;
++    let connection_id = ConnectionId(1);
++    processor
++        .connection_initialized(connection_id, ConnectionCapabilities::default())
++        .await;
++    let request_processor = processor.clone();
++    let request = tokio::spawn(async move {
++        request_processor
++            .thread_resume(
++                ThreadResumeTarget::Client(ConnectionRequestId {
++                    connection_id,
++                    request_id: RequestId::Integer(1),
++                }),
++                ThreadResumeParams {
++                    thread_id: thread_id.to_string(),
++                    developer_instructions: Some("changed instructions".to_string()),
++                    exclude_turns: true,
++                    ..Default::default()
++                },
++                None,
++                None,
++                Default::default(),
++            )
++            .await
++    });
++    tokio::time::timeout(Duration::from_secs(10), stop.entered.notified())
++        .await
++        .context("idle replacement did not reach thread shutdown")?;
++    if timeout_request {
++        tokio::time::pause();
++        tokio::time::advance(Duration::from_secs(11)).await;
++        let error = request.await?.expect_err("shutdown should time out");
++        assert!(error.message.contains("is closing"));
++        tokio::time::resume();
++    } else {
++        request.abort();
++        assert!(
++            request
++                .await
++                .expect_err("resume should be cancelled")
++                .is_cancelled()
++        );
++    }
++    stop.release.notify_one();
++    tokio::time::timeout(Duration::from_secs(10), async {
++        while test.thread_manager.get_thread(thread_id).await.is_ok() {
++            tokio::time::sleep(Duration::from_millis(10)).await;
++        }
++    })
++    .await
++    .context("abandoned shutdown did not remove the old session")?;
++    processor
++        .thread_resume(
++            ThreadResumeTarget::DaemonRecovery(None),
++            ThreadResumeParams {
++                thread_id: thread_id.to_string(),
++                exclude_turns: true,
++                ..Default::default()
++            },
++            None,
++            None,
++            Default::default(),
++        )
++        .await
++        .map_err(|error| anyhow::anyhow!("replacement resume failed: {}", error.message))?;
++    let replacement = test.thread_manager.get_thread(thread_id).await?;
++    assert!(!Arc::ptr_eq(&replacement, &test.codex));
++    processor
++        .finish_abandoned_idle_shutdown(thread_id, &test.codex)
++        .await;
++    assert!(Arc::ptr_eq(
++        &replacement,
++        &test.thread_manager.get_thread(thread_id).await?
++    ));
++    Ok(())
++}
++
+ #[test]
+ fn cold_daemon_resume_shares_list_permit_with_an_unrelated_resume() -> Result<()> {
+     run_cold_daemon_test(cold_daemon_resume_shares_list_permit_with_an_unrelated_resume_inner)
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index d8a09f675eb3323639f090b793e9e71fc804949d..a4383faa24f0e6d6bbf9b2c37a09af30e5693de0 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -400,10 +400,46 @@ struct ResumeConfigState {
+ #[derive(Default)]
+ struct ResumeRetryState<'a> {
+     prepared_config: Option<PreparedResumeConfig>,
++    rejoin_permissions: Option<PreparedRejoinPermissions>,
+     force_exclusive: bool,
+     held_permit: Option<ResumePermit<'a>>,
+ }
+
++/// A permission request resolved outside the resume permit for one loaded session.
++struct PreparedRejoinPermissions {
++    thread: Arc<CodexThread>,
++    cwd: PathBuf,
++    workspace_roots: Vec<AbsolutePathBuf>,
++    active_profile: codex_protocol::models::PermissionProfile,
++    requested_profile: codex_protocol::models::PermissionProfile,
++    requested_approval_policy: codex_protocol::protocol::AskForApproval,
++    requested_approvals_reviewer: codex_protocol::config_types::ApprovalsReviewer,
++    active_config: Config,
++    network_unchanged: bool,
++    features_unchanged: bool,
++}
++
++impl PreparedRejoinPermissions {
++    fn matches(
++        &self,
++        thread: &Arc<CodexThread>,
++        snapshot: &ThreadConfigSnapshot,
++        config: &Config,
++    ) -> bool {
++        Arc::ptr_eq(&self.thread, thread)
++            && self.cwd == snapshot.cwd().as_path()
++            && self.workspace_roots == snapshot.workspace_roots
++            && self.active_profile == snapshot.permission_profile
++            && self.requested_profile == snapshot.permission_profile
++            && self.requested_approval_policy == snapshot.approval_policy
++            && self.requested_approvals_reviewer == snapshot.approvals_reviewer
++            && self.active_config.permissions.network == config.permissions.network
++            && self.active_config.features == config.features
++            && self.network_unchanged
++            && self.features_unchanged
++    }
++}
++
+ impl<'a> ResumeRetryState<'a> {
+     async fn upgrade(&mut self, permit: ResumePermit<'a>) -> Result<(), JSONRPCErrorError> {
+         self.force_exclusive = true;
+@@ -428,6 +464,7 @@ fn collect_resume_override_mismatches(
+     request: &ThreadResumeParams,
+     config_snapshot: &ThreadConfigSnapshot,
+     selected_service_tier: Option<&str>,
++    equivalent_permissions: bool,
+ ) -> Vec<String> {
+     let mut mismatch_details = Vec::new();
+
+@@ -491,27 +528,15 @@ fn collect_resume_override_mismatches(
+             ));
+         }
+     }
+-    if let Some(requested_sandbox) = request.sandbox.as_ref() {
+-        let active_sandbox_label = config_snapshot
+-            .permission_profile
+-            .legacy_sandbox_policy_label(config_snapshot.cwd().as_path());
+-        let sandbox_matches = match requested_sandbox {
+-            SandboxMode::ReadOnly => active_sandbox_label == "read-only",
+-            SandboxMode::WorkspaceWrite => active_sandbox_label == "workspace-write",
+-            SandboxMode::DangerFullAccess => {
+-                matches!(
+-                    active_sandbox_label,
+-                    "danger-full-access" | "external-sandbox"
+-                )
+-            }
+-        };
+-        if !sandbox_matches {
+-            mismatch_details.push(format!(
+-                "sandbox requested={requested_sandbox:?} active={active_sandbox_label}"
+-            ));
+-        }
++    if let Some(requested_sandbox) = request.sandbox.as_ref()
++        && !equivalent_permissions
++    {
++        mismatch_details.push(format!(
++            "sandbox requested={requested_sandbox:?} active={:?}",
++            config_snapshot.permission_profile
++        ));
+     }
+-    if request.permissions.is_some() {
++    if request.permissions.is_some() && !equivalent_permissions {
+         mismatch_details.push(format!(
+             "permissions override was provided and ignored while running; active={:?}",
+             config_snapshot.active_permission_profile
+@@ -542,6 +567,53 @@ fn collect_resume_override_mismatches(
+     mismatch_details
+ }
+
++fn rejoin_has_unapplied_security_override(
++    request: &ThreadResumeParams,
++    snapshot: &ThreadConfigSnapshot,
++    equivalent_permissions: bool,
++) -> bool {
++    let approval_mismatch = request.approval_policy.as_ref().is_some_and(|requested| {
++        let active: AskForApproval = snapshot.approval_policy.into();
++        requested != &active
++    });
++    let reviewer_mismatch = request
++        .approvals_reviewer
++        .as_ref()
++        .is_some_and(|requested| {
++            let active: codex_app_server_protocol::ApprovalsReviewer =
++                snapshot.approvals_reviewer.into();
++            requested != &active
++        });
++    (request.permissions.is_some() && !equivalent_permissions)
++        || (request.sandbox.is_some() && !equivalent_permissions)
++        || approval_mismatch
++        || reviewer_mismatch
++        || request
++            .cwd
++            .as_ref()
++            .is_some_and(|cwd| PathBuf::from(cwd) != snapshot.cwd().as_path())
++        || request
++            .runtime_workspace_roots
++            .as_ref()
++            .is_some_and(|roots| roots.as_slice() != snapshot.workspace_roots.as_slice())
++        || request.config.as_ref().is_some_and(|config| {
++            !equivalent_permissions || config_has_masked_workspace_override(config)
++        })
++}
++
++fn config_has_masked_workspace_override(config: &HashMap<String, serde_json::Value>) -> bool {
++    config.iter().any(|(key, value)| {
++        matches!(
++            key.as_str(),
++            "cwd" | "workspace_roots" | "sandbox_workspace_write.writable_roots"
++        ) || key.starts_with("workspace_roots.")
++            || (key == "sandbox_workspace_write"
++                && value
++                    .as_object()
++                    .is_some_and(|table| table.contains_key("writable_roots")))
++    })
++}
++
+ fn merge_persisted_resume_metadata(
+     request_overrides: &mut Option<HashMap<String, serde_json::Value>>,
+     typesafe_overrides: &mut ConfigOverrides,
+@@ -942,6 +1014,87 @@ impl ThreadRequestProcessor {
+         client_mcp_extensions: ClientMcpExtensions,
+     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+         let mut retry = ResumeRetryState::default();
++        // Resolving a profile can call back into the client. Do it before taking
++        // the resume permit, then verify that the loaded session has not changed.
++        if (params.permissions.is_some() || params.sandbox.is_some() || params.config.is_some())
++            && params.history.is_none()
++            && !(params.permissions.is_some() && params.sandbox.is_some())
++            && let Ok(thread_id) = ThreadId::from_string(&params.thread_id)
++            && let Ok(thread) = self.thread_manager.get_thread(thread_id).await
++        {
++            let snapshot = thread.resume_config_snapshot().await.0;
++            let current_config = thread.effective_config().await;
++            let cwd = snapshot.cwd().as_path().to_path_buf();
++            let roots = snapshot.workspace_roots.clone();
++            let config_has = |key: &str| {
++                params
++                    .config
++                    .as_ref()
++                    .is_some_and(|config| config.contains_key(key))
++            };
++            let requested_features = params.config.as_ref().is_some_and(|config| {
++                config
++                    .keys()
++                    .any(|key| key == "features" || key.starts_with("features."))
++            });
++            let overrides = ConfigOverrides {
++                cwd: Some(cwd.clone()),
++                workspace_roots: Some(roots.clone()),
++                default_permissions: params.permissions.clone().or_else(|| {
++                    (params.sandbox.is_none()
++                        && !config_has("sandbox_mode")
++                        && !config_has("default_permissions"))
++                    .then(|| {
++                        snapshot
++                            .active_permission_profile
++                            .as_ref()
++                            .map(|profile| profile.id.clone())
++                    })
++                    .flatten()
++                }),
++                sandbox_mode: params.sandbox.clone().map(SandboxMode::to_core),
++                approval_policy: params
++                    .approval_policy
++                    .clone()
++                    .map(AskForApproval::to_core)
++                    .or_else(|| {
++                        (!config_has("approval_policy")).then_some(snapshot.approval_policy)
++                    }),
++                approvals_reviewer: params
++                    .approvals_reviewer
++                    .clone()
++                    .map(codex_app_server_protocol::ApprovalsReviewer::to_core)
++                    .or_else(|| {
++                        (!config_has("approvals_reviewer")).then_some(snapshot.approvals_reviewer)
++                    }),
++                ..Default::default()
++            };
++            if let Ok(config) = self
++                .config_manager
++                .load_for_resume(
++                    Some(&snapshot.model_provider_id),
++                    params.config.clone(),
++                    overrides,
++                    Some(cwd.clone()),
++                )
++                .await
++            {
++                retry.rejoin_permissions = Some(PreparedRejoinPermissions {
++                    thread,
++                    cwd,
++                    workspace_roots: roots,
++                    active_profile: snapshot.permission_profile,
++                    requested_profile: config.permissions.effective_permission_profile(),
++                    requested_approval_policy: config.permissions.approval_policy.value(),
++                    requested_approvals_reviewer: config.approvals_reviewer,
++                    network_unchanged: config.permissions.network
++                        == current_config.permissions.network,
++                    features_unchanged: !requested_features
++                        || config.features == current_config.features,
++                    active_config: current_config,
++                });
++            }
++        }
+         let mut timings = crate::thread_state::ThreadResumeTimings::new(
+             !params.exclude_turns,
+             params.initial_turns_page.is_some(),
+@@ -1562,6 +1715,48 @@ impl ThreadRequestProcessor {
+             .await;
+     }
+
++    pub(super) async fn finish_abandoned_idle_shutdown(
++        &self,
++        thread_id: ThreadId,
++        old_thread: &Arc<CodexThread>,
++    ) {
++        let params = ThreadResumeParams {
++            thread_id: thread_id.to_string(),
++            ..Default::default()
++        };
++        let _permit = match resume_permit::ResumePermit::acquire(self, &params, true).await {
++            Ok(permit) => permit,
++            Err(err) => {
++                warn!("failed to acquire resume permit for abandoned thread {thread_id}: {err:?}");
++                return;
++            }
++        };
++        match self.thread_manager.get_thread(thread_id).await {
++            Ok(current) if Arc::ptr_eq(&current, old_thread) => {
++                if self
++                    .thread_manager
++                    .remove_thread_if_matches(&thread_id, old_thread)
++                    .await
++                    .is_some()
++                {
++                    self.finalize_thread_teardown(thread_id).await;
++                }
++            }
++            Ok(_) => {}
++            Err(err)
++                if matches!(
++                    err.details(),
++                    codex_protocol::error::CodexErrorDetails::ThreadNotFound(_)
++                ) =>
++            {
++                // The cancelled request may have removed the old thread before
++                // it could finish clearing the listener.
++                self.finalize_thread_teardown(thread_id).await;
++            }
++            Err(err) => warn!("failed to inspect abandoned thread {thread_id}: {err}"),
++        }
++    }
++
+     async fn thread_unsubscribe_response_inner(
+         &self,
+         params: ThreadUnsubscribeParams,
+@@ -5926,6 +6121,7 @@ impl ThreadRequestProcessor {
+                     app_server_client_name.clone(),
+                     app_server_client_version.clone(),
+                     /*cold_resume_history*/ None,
++                    retry.rejoin_permissions.as_ref(),
+                     timings,
+                 )
+                 .await?
+@@ -6285,6 +6481,7 @@ impl ThreadRequestProcessor {
+                     app_server_client_name,
+                     app_server_client_version,
+                     cold_resume_history,
++                    /*rejoin_permissions*/ None,
+                     timings,
+                 )
+                 .await?
+@@ -6886,6 +7083,7 @@ impl ThreadRequestProcessor {
+         app_server_client_name: Option<String>,
+         app_server_client_version: Option<String>,
+         cold_resume_history: Option<&[RolloutItem]>,
++        rejoin_permissions: Option<&PreparedRejoinPermissions>,
+         timings: &mut crate::thread_state::ThreadResumeTimings,
+     ) -> Result<RunningThreadResumeResult, JSONRPCErrorError> {
+         let running_thread = if params.history.is_some() {
+@@ -7000,10 +7198,17 @@ impl ThreadRequestProcessor {
+             {
+                 return Ok(RunningThreadResumeResult::NeedsExclusive);
+             }
++            let equivalent_permissions = if let Some(prepared) = rejoin_permissions {
++                let current_config = existing_thread.effective_config().await;
++                prepared.matches(&existing_thread, &config_snapshot, &current_config)
++            } else {
++                false
++            };
+             let mismatch_details = collect_resume_override_mismatches(
+                 params,
+                 &config_snapshot,
+                 selected_service_tier.as_deref(),
++                equivalent_permissions,
+             );
+             if !mismatch_details.is_empty() {
+                 let has_subscribers = !self
+@@ -7027,27 +7232,72 @@ impl ThreadRequestProcessor {
+                     && matches!(loaded_status, ThreadStatus::Idle)
+                     && !is_running
+                     && !existing_thread.has_active_turn().await
++                    && let Some(supervisor_fence) = existing_thread
++                        .try_fence_goal_supervisor_for_idle_shutdown()
++                        .await
+                 {
+                     // A loaded idle thread is only a cache entry. Shut it down
+                     // before removing it so cold resume cannot duplicate a
+                     // thread that timed out during shutdown.
+-                    match wait_for_thread_shutdown(&existing_thread).await {
+-                        ThreadShutdownResult::Complete => {
+-                            self.thread_manager.remove_thread(&existing_thread_id).await;
++                    // Keep the supervisor fence with the shutdown task if the
++                    // request is cancelled or times out after submitting Shutdown.
++                    let shutdown_thread = Arc::clone(&existing_thread);
++                    let processor = self.clone();
++                    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
++                    let (cleanup_tx, cleanup_rx) = tokio::sync::oneshot::channel();
++                    tokio::spawn(async move {
++                        let _supervisor_fence = supervisor_fence;
++                        let result = shutdown_thread.shutdown_and_wait().await;
++                        if result.is_err() {
++                            let _ = shutdown_tx.send(false);
++                            return;
++                        }
++                        if shutdown_tx.send(true).is_err() || cleanup_rx.await.is_err() {
++                            processor
++                                .finish_abandoned_idle_shutdown(
++                                    existing_thread_id,
++                                    &shutdown_thread,
++                                )
++                                .await;
++                        }
++                    });
++                    match tokio::time::timeout(Duration::from_secs(10), shutdown_rx).await {
++                        Ok(Ok(true)) => {
++                            if self
++                                .thread_manager
++                                .remove_thread_if_matches(&existing_thread_id, &existing_thread)
++                                .await
++                                .is_none()
++                            {
++                                let _ = cleanup_tx.send(());
++                                return Err(thread_closing_for_resume(existing_thread_id));
++                            }
+                             self.finalize_thread_teardown(existing_thread_id).await;
++                            let _ = cleanup_tx.send(());
+                             // Shutdown can flush newer rollout items, so reload the
+                             // stored thread before starting the replacement session.
+                             return Ok(RunningThreadResumeResult::NotRunning(None));
+                         }
+-                        ThreadShutdownResult::SubmitFailed => {
++                        Ok(Ok(false)) | Ok(Err(_)) => {
+                             warn!("failed to submit Shutdown to thread {existing_thread_id}");
+                         }
+-                        ThreadShutdownResult::TimedOut => {
++                        Err(_) => {
+                             warn!("thread {existing_thread_id} shutdown timed out");
++                            return Err(thread_closing_for_resume(existing_thread_id));
+                         }
+                     }
+                 }
+
++                if rejoin_has_unapplied_security_override(
++                    params,
++                    &config_snapshot,
++                    equivalent_permissions,
++                ) {
++                    return Err(invalid_request(format!(
++                        "cannot apply or verify the requested permission or security overrides while thread {existing_thread_id} is in use; retry after it is idle and unsubscribed"
++                    )));
++                }
++
+                 // Preserve rejoin semantics when another client can still observe
+                 // the loaded thread or shutdown did not complete.
+                 tracing::warn!(
+diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+index b85ef4d2d190ce6a94d71520744e356f89301622..6b14b105a89b47397cc9cbb8b1a52477941756bb 100644
+--- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
++++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+@@ -4040,6 +4040,310 @@ async fn check_requested_secondary_before_first_command(fork: bool) -> Result<()
+     Ok(())
+ }
+
++#[test_case::test_case(false, true, true, false, false; "registered_before_wake")]
++#[test_case::test_case(true, true, true, false, false; "registered_during_wake")]
++#[test_case::test_case(false, false, true, false, false; "explicit_selected_worker")]
++#[test_case::test_case(false, false, false, false, false; "explicit_unselected_worker")]
++#[test_case::test_case(false, false, true, true, false; "owner_rejection")]
++#[test_case::test_case(false, true, true, false, true; "replaced_registration")]
++#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
++async fn goal_supervisor_wake_reverifies_saved_root_worker(
++    register_during_wake: bool,
++    implicit_selection: bool,
++    select_worker: bool,
++    owner_rejection: bool,
++    replace_registration: bool,
++) -> Result<()> {
++    use codex_app_server_protocol::EnvironmentAddResponse;
++    use codex_app_server_protocol::TurnCompletedNotification;
++    use core_test_support::streaming_sse::StreamingSseChunk;
++    use core_test_support::streaming_sse::start_streaming_sse_server;
++    use tokio_util::task::AbortOnDropHandle;
++
++    const REMOTE_ID: &str = "goal-worker";
++    const FIRST_CALL: &str = "goal-worker-verification";
++    const RETRY_CALL: &str = "goal-worker-command";
++    const FOLLOWUP: &str = "continue the goal on the saved worker";
++    let denied = !select_worker || owner_rejection || replace_registration;
++    let (release_first, first_gate) = oneshot::channel();
++    let (release_next, next_gate) = oneshot::channel();
++    let command = |id: &str| {
++        responses::sse(vec![
++            responses::ev_response_created(id),
++            responses::ev_exec_command_call_with_args(
++                id,
++                &json!({"cmd": "printf parent_ok", "environment_id": REMOTE_ID, "login": false}),
++            ),
++            responses::ev_completed(id),
++        ])
++    };
++    let mut response_streams = vec![
++        vec![StreamingSseChunk {
++            gate: None,
++            body: responses::sse(vec![
++                responses::ev_response_created("goal-supervisor"),
++                responses::ev_function_call_with_namespace(
++                    "goal-supervisor-followup",
++                    "supervisor",
++                    "followup_parent",
++                    &json!({"message": FOLLOWUP}).to_string(),
++                ),
++                responses::ev_completed("goal-supervisor"),
++            ]),
++        }],
++        vec![StreamingSseChunk {
++            gate: Some(first_gate),
++            body: command(FIRST_CALL),
++        }],
++        vec![StreamingSseChunk {
++            gate: Some(next_gate),
++            body: if denied {
++                create_final_assistant_message_sse_response("worker denied")?
++            } else {
++                command(RETRY_CALL)
++            },
++        }],
++    ];
++    if !denied {
++        response_streams.push(vec![StreamingSseChunk {
++            gate: None,
++            body: create_final_assistant_message_sse_response("worker complete")?,
++        }]);
++    }
++    let (server, _completions) = start_streaming_sse_server(response_streams).await;
++    let codex_home = TempDir::new()?;
++    let workspace_dir = TempDir::new()?;
++    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
++    std::fs::write(workspace.join("AGENTS.md"), "local workspace instructions")?;
++    MockResponsesConfig::new(server.uri())
++        .with_model("gpt-5.4")
++        .with_sandbox_mode("workspace-write")
++        .with_provider_config("supports_websockets = false")
++        .enable_feature(Feature::Goals)
++        .enable_feature(Feature::GoalSupervisor)
++        .enable_feature(Feature::MultiAgentV2)
++        .enable_feature(Feature::UnifiedExec)
++        .write(codex_home.path())?;
++    let environment_ids = if select_worker {
++        vec![LOCAL_ENVIRONMENT_ID, REMOTE_ID]
++    } else {
++        vec![LOCAL_ENVIRONMENT_ID]
++    };
++    let thread_id = seed_resume_with_saved_environments(
++        codex_home.path(),
++        &workspace,
++        &environment_ids,
++        implicit_selection,
++        owner_rejection.then_some(REMOTE_ID),
++    )?;
++    let path = rollout_path(codex_home.path(), "2025-01-05T12-00-00", &thread_id);
++    let mut settings = saved_restart_settings(&path).await?;
++    settings.permission_profile = PermissionProfile::workspace_write();
++    settings.active_permission_profile = Some(
++        codex_protocol::models::ActivePermissionProfile::new(":workspace"),
++    );
++    let settings_event = json!({
++        "timestamp": "2025-01-05T12:00:00Z",
++        "type": "event_msg",
++        "payload": {
++            "type": "thread_settings_applied",
++            "thread_id": thread_id,
++            "thread_settings": settings,
++        },
++    });
++    writeln!(
++        OpenOptions::new().append(true).open(path)?,
++        "{settings_event}"
++    )?;
++    let listener = TcpListener::bind("127.0.0.1:0").await?;
++    let worker_address = listener.local_addr()?;
++    let worker_requests = Arc::new(InstructionDiscoveryRequests::default());
++    let (_stop_worker, worker_stop) = oneshot::channel();
++    let _worker = AbortOnDropHandle::new(tokio::spawn(serve_instruction_discovery_executor(
++        listener,
++        InstructionDiscoveryExecutor::ReadyWithAnyProcess {
++            source: PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?,
++            instructions: Arc::new(std::sync::Mutex::new(AGENTS_INSTRUCTIONS.to_string())),
++            gate: None,
++        },
++        Arc::clone(&worker_requests),
++        worker_stop,
++    )));
++    let mut app = TestAppServer::builder()
++        .with_codex_home(codex_home.path())
++        .without_auto_env()
++        .build_initialized()
++        .await?;
++    let request = app
++        .send_thread_resume_request(ThreadResumeParams {
++            thread_id: thread_id.clone(),
++            exclude_turns: true,
++            ..Default::default()
++        })
++        .await?;
++    let resumed: ThreadResumeResponse =
++        timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(request)).await??;
++    assert_eq!(resumed.thread.id, thread_id);
++    assert_eq!(
++        resumed
++            .active_permission_profile
++            .as_ref()
++            .map(|profile| profile.id.as_str()),
++        Some(":workspace")
++    );
++
++    if !register_during_wake {
++        let request = app
++            .send_raw_request(
++                "environment/add",
++                Some(json!({"environmentId": REMOTE_ID, "execServerUrl": format!("ws://{worker_address}")})),
++            )
++            .await?;
++        let _: EnvironmentAddResponse =
++            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
++        let request = app
++            .send_raw_request(
++                "environment/info",
++                Some(json!({"environmentId": REMOTE_ID})),
++            )
++            .await?;
++        let _: serde_json::Value =
++            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
++        assert_eq!(worker_requests.connections.load(Ordering::Relaxed), 1);
++    }
++    let mut replacement_requests = None;
++    let mut _stop_replacement = None;
++    let mut _replacement = None;
++    if replace_registration {
++        let listener = TcpListener::bind("127.0.0.1:0").await?;
++        let address = listener.local_addr()?;
++        let requests = Arc::new(InstructionDiscoveryRequests::default());
++        let (stop, stopped) = oneshot::channel();
++        _stop_replacement = Some(stop);
++        _replacement = Some(AbortOnDropHandle::new(tokio::spawn(
++            serve_instruction_discovery_executor(
++                listener,
++                InstructionDiscoveryExecutor::ReadyWithAnyProcess {
++                    source: PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?,
++                    instructions: Arc::new(std::sync::Mutex::new(AGENTS_INSTRUCTIONS.to_string())),
++                    gate: None,
++                },
++                Arc::clone(&requests),
++                stopped,
++            ),
++        )));
++        let request = app
++            .send_raw_request(
++                "environment/add",
++                Some(
++                    json!({"environmentId": REMOTE_ID, "execServerUrl": format!("ws://{address}")}),
++                ),
++            )
++            .await?;
++        let _: EnvironmentAddResponse =
++            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
++        let request = app
++            .send_raw_request(
++                "environment/info",
++                Some(json!({"environmentId": REMOTE_ID})),
++            )
++            .await?;
++        let _: serde_json::Value =
++            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
++        assert_eq!(requests.connections.load(Ordering::Relaxed), 1);
++        replacement_requests = Some(requests);
++    }
++
++    let request = app
++        .send_raw_request(
++            "thread/goal/set",
++            Some(json!({"threadId": thread_id, "objective": "use the saved worker"})),
++        )
++        .await?;
++    let _: serde_json::Value = timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
++    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(2)).await?;
++    let first_requests = server.requests().await;
++    let first_root: serde_json::Value = serde_json::from_slice(&first_requests[1])?;
++    assert!(first_root["input"].to_string().contains(FOLLOWUP));
++    if select_worker {
++        assert!(
++            first_root["input"]
++                .to_string()
++                .contains("Executor did not complete startup discovery")
++        );
++    }
++    if register_during_wake {
++        let request = app
++            .send_raw_request(
++                "environment/add",
++                Some(json!({"environmentId": REMOTE_ID, "execServerUrl": format!("ws://{worker_address}")})),
++            )
++            .await?;
++        let _: EnvironmentAddResponse =
++            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
++    }
++    assert_eq!(worker_requests.process_starts.load(Ordering::Relaxed), 0);
++    release_first.send(()).expect("first root response is held");
++    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(3)).await?;
++    let requests = server.requests().await;
++    let next_root: serde_json::Value = serde_json::from_slice(&requests[2])?;
++    let first_output = next_root["input"]
++        .as_array()
++        .and_then(|input| {
++            input.iter().find(|item| {
++                item["type"] == "function_call_output" && item["call_id"] == FIRST_CALL
++            })
++        })
++        .context("first worker command output")?["output"]
++        .to_string();
++    assert_eq!(worker_requests.process_starts.load(Ordering::Relaxed), 0);
++    if denied {
++        if select_worker {
++            assert!(first_output.contains("No usable execution environment"));
++        } else {
++            assert!(first_output.contains("unknown turn environment id"));
++        }
++    } else {
++        assert!(first_output.contains("command was not run"));
++        assert!(next_root["input"].to_string().contains(AGENTS_INSTRUCTIONS));
++        assert!(worker_requests.instruction_reads.load(Ordering::Relaxed) > 0);
++    }
++    release_next.send(()).expect("next root response is held");
++    if !denied {
++        timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(4)).await?;
++        let requests = server.requests().await;
++        let final_root: serde_json::Value = serde_json::from_slice(&requests[3])?;
++        let output = final_root["input"]
++            .as_array()
++            .and_then(|input| {
++                input.iter().find(|item| {
++                    item["type"] == "function_call_output" && item["call_id"] == RETRY_CALL
++                })
++            })
++            .context("retried worker command output")?["output"]
++            .to_string();
++        assert!(output.contains("parent_ok"));
++        assert_eq!(worker_requests.process_starts.load(Ordering::Relaxed), 1);
++    }
++    if let Some(requests) = replacement_requests {
++        assert_eq!(requests.process_starts.load(Ordering::Relaxed), 0);
++        assert_eq!(requests.instruction_reads.load(Ordering::Relaxed), 0);
++    }
++    let completed = timeout(BOUNDED_RESUME_TIMEOUT, async {
++        loop {
++            let completed: TurnCompletedNotification =
++                app.read_notification("turn/completed").await?;
++            if completed.thread_id == thread_id {
++                return Ok::<_, anyhow::Error>(completed);
++            }
++        }
++    })
++    .await??;
++    assert_eq!(completed.turn.status, TurnStatus::Completed);
++    server.shutdown().await;
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn requested_secondary_bypasses_saturated_optional_verifiers() -> Result<()> {
+     use codex_app_server_protocol::EnvironmentAddResponse;
+diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
+index 0711104b16b6811ba4d6397d6ddb9645efd64c3a..ac256957aa3f349b88013b2e3a62f4880db7f28f 100644
+--- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
++++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
+@@ -3653,6 +3653,575 @@ async fn app_server_restart_recovers_overdue_goal_with_default_supervisor() -> R
+     Ok(())
+ }
+
++#[tokio::test]
++async fn resume_with_matching_overrides_preserves_running_goal_supervisor() -> Result<()> {
++    assert_resume_preserves_running_goal_supervisor(false, false, None, false, false, None).await
++}
++
++#[tokio::test]
++async fn resume_with_mismatched_overrides_preserves_running_goal_supervisor_snooze() -> Result<()> {
++    assert_resume_preserves_running_goal_supervisor(true, false, None, false, false, None).await
++}
++
++#[tokio::test]
++async fn resume_with_mismatched_overrides_delivers_one_supervisor_followup() -> Result<()> {
++    assert_resume_preserves_running_goal_supervisor(true, true, None, false, false, None).await
++}
++
++#[tokio::test]
++async fn resume_with_equivalent_workspace_permissions_preserves_running_goal_supervisor()
++-> Result<()> {
++    assert_resume_preserves_running_goal_supervisor(
++        false,
++        false,
++        Some(":workspace"),
++        false,
++        false,
++        None,
++    )
++    .await
++}
++
++#[tokio::test]
++async fn resume_rejects_stricter_permissions_while_supervisor_is_running() -> Result<()> {
++    assert_resume_preserves_running_goal_supervisor(
++        false,
++        false,
++        Some(":read-only"),
++        true,
++        false,
++        None,
++    )
++    .await
++}
++
++#[tokio::test]
++async fn resume_rejects_changed_workspace_definition_while_supervisor_is_running() -> Result<()> {
++    assert_resume_preserves_running_goal_supervisor(
++        false,
++        false,
++        Some(":workspace"),
++        true,
++        true,
++        None,
++    )
++    .await
++}
++
++#[tokio::test]
++async fn resume_rejects_changed_workspace_sandbox_while_supervisor_is_running() -> Result<()> {
++    assert_resume_preserves_running_goal_supervisor(false, false, None, true, true, Some("sandbox"))
++        .await
++}
++
++#[tokio::test]
++async fn resume_with_saved_path_and_unchanged_features_preserves_running_supervisor() -> Result<()>
++{
++    assert_resume_preserves_running_goal_supervisor(
++        false,
++        false,
++        Some(":workspace"),
++        false,
++        false,
++        Some("features"),
++    )
++    .await
++}
++
++#[tokio::test]
++async fn resume_with_stale_path_does_not_replace_running_supervisor() -> Result<()> {
++    assert_resume_preserves_running_goal_supervisor(
++        false,
++        false,
++        Some(":workspace"),
++        true,
++        false,
++        Some("features_stale"),
++    )
++    .await
++}
++
++#[tokio::test]
++async fn resume_with_nonsecurity_config_preserves_running_supervisor() -> Result<()> {
++    assert_resume_preserves_running_goal_supervisor(
++        false,
++        false,
++        Some(":workspace"),
++        false,
++        false,
++        Some("nonsecurity"),
++    )
++    .await
++}
++
++#[tokio::test]
++async fn resume_rejects_changed_features_while_supervisor_is_running() -> Result<()> {
++    assert_resume_preserves_running_goal_supervisor(
++        false,
++        false,
++        Some(":workspace"),
++        true,
++        false,
++        Some("feature_change"),
++    )
++    .await
++}
++
++#[tokio::test]
++async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -> Result<()> {
++    let (release_supervisor, supervisor_gate) = oneshot::channel();
++    let (server, _) = start_streaming_sse_server(vec![
++        ungated_goal_response(responses::sse_completed("user-turn")),
++        vec![StreamingSseChunk {
++            gate: Some(supervisor_gate),
++            body: responses::sse(vec![
++                responses::ev_response_created("supervisor"),
++                responses::ev_function_call_with_namespace(
++                    "snooze",
++                    "supervisor",
++                    "snooze",
++                    r#"{"delay_seconds":3600}"#,
++                ),
++                responses::ev_completed("supervisor"),
++            ]),
++        }],
++    ])
++    .await;
++    let codex_home = TempDir::new()?;
++    mock_responses_config(server.uri())
++        .with_sandbox_mode("workspace-write")
++        .enable_feature(Feature::Goals)
++        .enable_feature(Feature::GoalSupervisor)
++        .write(codex_home.path())?;
++    let mut roots = Vec::new();
++    for index in 0..3 {
++        let path = codex_home.path().join(format!("fixed-root-{index}"));
++        std::fs::create_dir(&path)?;
++        roots.push(AbsolutePathBuf::from_absolute_path(path)?);
++    }
++    let mut mcp = TestAppServer::builder()
++        .with_codex_home(codex_home.path())
++        .without_managed_config()
++        .build_initialized()
++        .await?;
++    let started = mcp.start_thread(ThreadStartParams::default()).await?;
++    let thread_id = started.thread.id;
++    let turn_id = mcp
++        .send_turn_start_request(TurnStartParams {
++            thread_id: thread_id.clone(),
++            input: vec![UserInput::Text {
++                text: "finish this ordinary turn".to_string(),
++                text_elements: Vec::new(),
++            }],
++            sandbox_policy: Some(AppSandboxPolicy::WorkspaceWrite {
++                writable_roots: roots.clone(),
++                network_access: true,
++                exclude_tmpdir_env_var: false,
++                exclude_slash_tmp: false,
++            }),
++            approval_policy: Some(AskForApproval::OnRequest),
++            approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
++            ..Default::default()
++        })
++        .await?;
++    let _: TurnStartResponse = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(turn_id)).await??;
++    timeout(
++        DEFAULT_READ_TIMEOUT,
++        mcp.read_stream_until_notification_message("turn/completed"),
++    )
++    .await??;
++    let set_goal = mcp
++        .send_raw_request(
++            "thread/goal/set",
++            Some(
++                json!({"threadId": thread_id, "objective": "continue safely", "status": "active"}),
++            ),
++        )
++        .await?;
++    let _: ThreadGoalSetResponse =
++        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(set_goal)).await??;
++    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(2)).await?;
++    let probe = mcp
++        .send_thread_resume_request(ThreadResumeParams {
++            thread_id: thread_id.clone(),
++            exclude_turns: true,
++            ..Default::default()
++        })
++        .await?;
++    let active: ThreadResumeResponse =
++        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(probe)).await??;
++    assert!(active.active_permission_profile.is_none());
++    let AppSandboxPolicy::WorkspaceWrite {
++        writable_roots,
++        network_access,
++        ..
++    } = &active.sandbox
++    else {
++        anyhow::bail!("expected the legacy workspace-write policy");
++    };
++    assert!(*network_access);
++    for root in &roots {
++        assert!(writable_roots.contains(root));
++    }
++    let unsubscribe = mcp
++        .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
++            thread_id: thread_id.clone(),
++        })
++        .await?;
++    timeout(
++        DEFAULT_READ_TIMEOUT,
++        mcp.read_stream_until_response_message(RequestId::Integer(unsubscribe)),
++    )
++    .await??;
++    let resume = mcp
++        .send_thread_resume_request(ThreadResumeParams {
++            thread_id: thread_id.clone(),
++            path: active.thread.path.clone(),
++            runtime_workspace_roots: Some(active.runtime_workspace_roots.clone()),
++            permissions: Some(":workspace".to_string()),
++            config: Some(
++                [("features.goal_supervisor".to_string(), json!(true))]
++                    .into_iter()
++                    .collect(),
++            ),
++            exclude_turns: true,
++            ..Default::default()
++        })
++        .await?;
++    let error: JSONRPCError = timeout(
++        DEFAULT_READ_TIMEOUT,
++        mcp.read_stream_until_error_message(RequestId::Integer(resume)),
++    )
++    .await??;
++    assert!(
++        error
++            .error
++            .message
++            .contains("requested permission or security overrides")
++    );
++    assert_eq!(server.requests().await.len(), 2);
++    let state_db = StateRuntime::init(
++        codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
++        "mock_provider".into(),
++    )
++    .await?;
++    let id = ThreadId::from_string(&thread_id)?;
++    let goal = state_db
++        .thread_goals()
++        .get_thread_goal(id)
++        .await?
++        .expect("active goal");
++    release_supervisor
++        .send(())
++        .expect("the original supervisor is running");
++    timeout(DEFAULT_READ_TIMEOUT, async {
++        loop {
++            if state_db
++                .thread_goals()
++                .get_thread_goal_supervisor_snoozed_until_ms(id, &goal.goal_id)
++                .await?
++                .is_some_and(|deadline| deadline > Utc::now().timestamp_millis())
++            {
++                return Ok::<(), anyhow::Error>(());
++            }
++            tokio::time::sleep(Duration::from_millis(10)).await;
++        }
++    })
++    .await??;
++    assert_eq!(server.requests().await.len(), 2);
++    server.shutdown().await;
++    Ok(())
++}
++
++#[tokio::test]
++async fn resume_rejects_security_configuration_while_supervisor_is_running() -> Result<()> {
++    for security_override in [
++        "config",
++        "cwd",
++        "roots",
++        "default_permissions",
++        "sandbox_mode",
++    ] {
++        assert_resume_preserves_running_goal_supervisor(
++            false,
++            false,
++            None,
++            true,
++            false,
++            Some(security_override),
++        )
++        .await?;
++    }
++    Ok(())
++}
++
++async fn assert_resume_preserves_running_goal_supervisor(
++    mismatch: bool,
++    followup: bool,
++    permissions: Option<&str>,
++    expect_conflict: bool,
++    change_workspace_definition: bool,
++    security_override: Option<&str>,
++) -> Result<()> {
++    const FOLLOWUP: &str = "Continue this goal exactly once.";
++    let (release_supervisor, supervisor_gate) = oneshot::channel();
++    let (release_parent, parent_gate) = oneshot::channel();
++    let (tool, arguments) = if followup {
++        ("followup_parent", json!({"message": FOLLOWUP}))
++    } else {
++        ("snooze", json!({"delay_seconds": 3600}))
++    };
++    let (server, _) = start_streaming_sse_server(vec![
++        vec![StreamingSseChunk {
++            gate: Some(supervisor_gate),
++            body: responses::sse(vec![
++                responses::ev_response_created("active-supervisor"),
++                responses::ev_function_call_with_namespace(
++                    "supervisor-action",
++                    "supervisor",
++                    tool,
++                    &arguments.to_string(),
++                ),
++                responses::ev_completed("active-supervisor"),
++            ]),
++        }],
++        vec![StreamingSseChunk {
++            gate: Some(parent_gate),
++            body: responses::sse_completed("parent-followup"),
++        }],
++    ])
++    .await;
++    let codex_home = TempDir::new()?;
++    let config = mock_responses_config(server.uri())
++        .with_sandbox_mode("workspace-write")
++        .enable_feature(Feature::Goals)
++        .enable_feature(Feature::GoalSupervisor);
++    let config = if change_workspace_definition || security_override == Some("config") {
++        config.with_extra_config("[sandbox_workspace_write]\nnetwork_access = true")
++    } else {
++        config
++    };
++    config.write(codex_home.path())?;
++    let thread_id = create_fake_rollout(
++        codex_home.path(),
++        "2025-01-05T12-00-00",
++        "2025-01-05T12:00:00Z",
++        "continue while Desktop reconnects",
++        Some("mock_provider"),
++        /*git_info*/ None,
++    )?;
++    let thread_id = ThreadId::from_string(&thread_id)?;
++    let state_db = StateRuntime::init(
++        codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
++        "mock_provider".into(),
++    )
++    .await?;
++    let goal = state_db
++        .thread_goals()
++        .replace_thread_goal(
++            thread_id,
++            "continue while Desktop reconnects",
++            codex_state::ThreadGoalStatus::Active,
++            /*token_budget*/ None,
++        )
++        .await?;
++    // The scheduler starts the check-in before a client subscribes to the parent.
++    let mut mcp = TestAppServer::builder()
++        .with_codex_home(codex_home.path())
++        .without_managed_config()
++        .build()
++        .await?;
++    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(1)).await?;
++    timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
++    if change_workspace_definition {
++        let path = codex_home.path().join("config.toml");
++        let config = std::fs::read_to_string(&path)?;
++        assert!(config.contains("network_access = true"));
++        std::fs::write(
++            path,
++            config.replace("network_access = true", "network_access = false"),
++        )?;
++    }
++    let initial_resume = if matches!(
++        security_override,
++        Some("features" | "features_stale" | "nonsecurity" | "feature_change")
++    ) {
++        let request = mcp
++            .send_thread_resume_request(ThreadResumeParams {
++                thread_id: thread_id.to_string(),
++                exclude_turns: true,
++                ..Default::default()
++            })
++            .await?;
++        let response: ThreadResumeResponse =
++            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request)).await??;
++        let unsubscribe = mcp
++            .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
++                thread_id: thread_id.to_string(),
++            })
++            .await?;
++        timeout(
++            DEFAULT_READ_TIMEOUT,
++            mcp.read_stream_until_response_message(RequestId::Integer(unsubscribe)),
++        )
++        .await??;
++        Some(response)
++    } else {
++        None
++    };
++    let resume_id = mcp
++        .send_thread_resume_request(ThreadResumeParams {
++            thread_id: thread_id.to_string(),
++            path: initial_resume.as_ref().map(|response| {
++                if security_override == Some("features_stale") {
++                    codex_home.path().join("stale.jsonl")
++                } else {
++                    response.thread.path.clone().expect("saved rollout path")
++                }
++            }),
++            developer_instructions: mismatch.then(|| "different instructions".to_string()),
++            permissions: permissions.map(str::to_string),
++            sandbox: (security_override == Some("sandbox")).then_some(SandboxMode::WorkspaceWrite),
++            cwd: (security_override == Some("cwd"))
++                .then(|| codex_home.path().display().to_string()),
++            runtime_workspace_roots: if security_override == Some("roots") {
++                Some(Vec::new())
++            } else {
++                initial_resume
++                    .as_ref()
++                    .map(|response| response.runtime_workspace_roots.clone())
++            },
++            config: match security_override {
++                Some("config") => Some(
++                    [(
++                        "sandbox_workspace_write.network_access".to_string(),
++                        json!(false),
++                    )]
++                    .into_iter()
++                    .collect(),
++                ),
++                Some("features" | "features_stale") => Some(
++                    [("features.goal_supervisor".to_string(), json!(true))]
++                        .into_iter()
++                        .collect(),
++                ),
++                Some("feature_change") => Some(
++                    [("features.goal_supervisor".to_string(), json!(false))]
++                        .into_iter()
++                        .collect(),
++                ),
++                Some("nonsecurity") => Some(
++                    [("model_reasoning_effort".to_string(), json!("high"))]
++                        .into_iter()
++                        .collect(),
++                ),
++                Some("default_permissions") => Some(
++                    [("default_permissions".to_string(), json!(":read-only"))]
++                        .into_iter()
++                        .collect(),
++                ),
++                Some("sandbox_mode") => Some(
++                    [("sandbox_mode".to_string(), json!("read-only"))]
++                        .into_iter()
++                        .collect(),
++                ),
++                _ => None,
++            },
++            exclude_turns: true,
++            ..Default::default()
++        })
++        .await?;
++    let first_session_id = if expect_conflict {
++        let error: JSONRPCError = timeout(
++            DEFAULT_READ_TIMEOUT,
++            mcp.read_stream_until_error_message(RequestId::Integer(resume_id)),
++        )
++        .await??;
++        if security_override == Some("features_stale") {
++            assert!(error.error.message.contains("stale path"));
++        } else {
++            assert!(
++                error
++                    .error
++                    .message
++                    .contains("requested permission or security overrides")
++            );
++        }
++        None
++    } else {
++        let resumed: ThreadResumeResponse =
++            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
++        Some(resumed.thread.session_id)
++    };
++    let rejoin_id = mcp
++        .send_thread_resume_request(ThreadResumeParams {
++            thread_id: thread_id.to_string(),
++            exclude_turns: true,
++            ..Default::default()
++        })
++        .await?;
++    let rejoined: ThreadResumeResponse =
++        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(rejoin_id)).await??;
++    if let Some(first_session_id) = first_session_id {
++        assert_eq!(first_session_id, rejoined.thread.session_id);
++    }
++    assert!(
++        timeout(Duration::from_millis(300), server.wait_for_request_count(2))
++            .await
++            .is_err(),
++        "resume must not start a second supervisor while the first is running"
++    );
++    release_supervisor
++        .send(())
++        .expect("the original supervisor should still be running");
++    if followup {
++        timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(2)).await?;
++        let requests = server.requests().await;
++        assert_eq!(requests.len(), 2);
++        let parent: serde_json::Value = serde_json::from_slice(&requests[1])?;
++        assert_eq!(parent["input"].to_string().matches(FOLLOWUP).count(), 1);
++        assert!(
++            timeout(Duration::from_millis(300), server.wait_for_request_count(3))
++                .await
++                .is_err(),
++            "one supervisor action must start exactly one parent follow-up"
++        );
++        state_db
++            .thread_goals()
++            .update_thread_goal(
++                thread_id,
++                codex_state::GoalUpdate {
++                    objective: None,
++                    status: Some(codex_state::ThreadGoalStatus::Paused),
++                    token_budget: None,
++                    expected_goal_id: Some(goal.goal_id.clone()),
++                },
++            )
++            .await?;
++        release_parent
++            .send(())
++            .expect("parent follow-up is running");
++    } else {
++        timeout(DEFAULT_READ_TIMEOUT, async {
++            loop {
++                if state_db
++                    .thread_goals()
++                    .get_thread_goal_supervisor_snoozed_until_ms(thread_id, &goal.goal_id)
++                    .await?
++                    .is_some_and(|deadline| deadline > Utc::now().timestamp_millis())
++                {
++                    return Ok::<(), anyhow::Error>(());
++                }
++                tokio::time::sleep(Duration::from_millis(10)).await;
++            }
++        })
++        .await??;
++        assert_eq!(server.requests().await.len(), 1);
++    }
++    server.shutdown().await;
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn scheduler_materialized_thread_unloads_after_supervisor_snoozes() -> Result<()> {
+     let server = MockServer::start().await;
+diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
+index 0017d42ef6d0a906fd237f3777e00b36c1e4fa1d..3738cb32d135c163e38917b52e1a1ed0cc6334a6 100644
+--- a/codex-rs/core/src/agent/control_tests.rs
++++ b/codex-rs/core/src/agent/control_tests.rs
+@@ -10336,6 +10336,234 @@ async fn goal_supervisor_waits_for_parent_turn_to_finish_inner() {
+     assert!(harness.manager.get_thread(helper_thread_id).await.is_ok());
+ }
+
++#[test]
++fn goal_supervisor_idle_shutdown_fence_defers_and_retries_checkin() -> anyhow::Result<()> {
++    run_goal_supervisor_test(
++        "goal_supervisor_idle_shutdown_fence_defers_and_retries_checkin",
++        goal_supervisor_idle_shutdown_fence_defers_and_retries_checkin_inner(),
++    )
++}
++
++async fn goal_supervisor_idle_shutdown_fence_defers_and_retries_checkin_inner() -> anyhow::Result<()>
++{
++    let server = start_mock_server().await;
++    let request_log = mount_response_sequence(
++        &server,
++        vec![
++            sse_response(sse(vec![
++                ev_response_created("fenced-supervisor"),
++                ev_completed("fenced-supervisor"),
++            ]))
++            .set_delay(Duration::from_secs(30)),
++        ],
++    )
++    .await;
++    let (home, mut config) = test_config().await;
++    let _ = config.features.enable(Feature::Goals);
++    let _ = config.features.enable(Feature::GoalSupervisor);
++    let _ = config.features.enable(Feature::MultiAgentV2);
++    let _ = config.features.enable(Feature::Sqlite);
++    config.model_provider.base_url = Some(format!("{}/v1", server.uri()));
++    config.model_provider.supports_websockets = false;
++    let harness = AgentControlHarness::new_with_config(home, config).await;
++    let (thread_id, thread) = harness.start_thread().await;
++    thread.ensure_rollout_materialized().await;
++    thread.flush_rollout().await?;
++    let db = harness.state_db.as_ref().expect("state db");
++    let (goal_id, goal) =
++        create_active_thread_goal_for_test(db, thread_id, &thread.session, "Retry check-in")
++            .await?;
++    let before = harness.manager.list_thread_ids().await;
++    let fence = thread
++        .try_fence_goal_supervisor_for_idle_shutdown()
++        .await
++        .expect("idle session should allow a shutdown fence");
++    assert!(
++        thread
++            .try_fence_goal_supervisor_for_idle_shutdown()
++            .await
++            .is_none(),
++        "two idle replacements must not own the same session"
++    );
++    crate::goal_supervisor::maybe_start_supervisor_checkin(&thread.session, &goal_id, &goal)
++        .await?;
++    assert_eq!(harness.manager.list_thread_ids().await, before);
++    // Dropping the fence models cancellation or a failed shutdown submission.
++    drop(fence);
++    // This harness has no GoalExtension, so invoke its idle admission explicitly.
++    crate::goal_supervisor::maybe_start_supervisor_checkin(&thread.session, &goal_id, &goal)
++        .await?;
++    timeout(Duration::from_secs(5), async {
++        while request_log.requests().is_empty() {
++            sleep(Duration::from_millis(10)).await;
++        }
++    })
++    .await?;
++    let helper_id = spawned_thread_id_after(&harness.manager, &before).await;
++    assert!(
++        thread
++            .try_fence_goal_supervisor_for_idle_shutdown()
++            .await
++            .is_none(),
++        "an owned supervisor must prevent replacement of its parent"
++    );
++    assert_eq!(
++        crate::goal_supervisor::snooze_supervisor_helper(
++            &thread.session,
++            ThreadId::new(),
++            60,
++            None,
++        )
++        .await?,
++        None,
++        "a different helper must not snooze the current goal"
++    );
++    assert_eq!(
++        crate::goal_supervisor::snooze_supervisor_helper(&thread.session, helper_id, 60, None)
++            .await?,
++        Some(60)
++    );
++    assert!(
++        db.thread_goals()
++            .get_thread_goal_supervisor_snoozed_until_ms(thread_id, &goal_id)
++            .await?
++            .is_some_and(|deadline| deadline > chrono::Utc::now().timestamp_millis())
++    );
++    let _ = harness
++        .manager
++        .shutdown_all_threads_bounded(Duration::from_secs(5))
++        .await;
++    Ok(())
++}
++
++#[test]
++fn goal_supervisor_deferred_checkin_observes_stop_pause_and_clear() -> anyhow::Result<()> {
++    run_goal_supervisor_test(
++        "goal_supervisor_deferred_checkin_observes_stop_pause_and_clear",
++        goal_supervisor_deferred_checkin_observes_stop_pause_and_clear_inner(),
++    )
++}
++
++async fn goal_supervisor_deferred_checkin_observes_stop_pause_and_clear_inner() -> anyhow::Result<()>
++{
++    for status in [
++        Some(codex_state::ThreadGoalStatus::Paused),
++        Some(codex_state::ThreadGoalStatus::Complete),
++        None,
++    ] {
++        let (home, mut config) = test_config().await;
++        let _ = config.features.enable(Feature::Goals);
++        let _ = config.features.enable(Feature::GoalSupervisor);
++        let _ = config.features.enable(Feature::MultiAgentV2);
++        let _ = config.features.enable(Feature::Sqlite);
++        let harness = AgentControlHarness::new_with_config(home, config).await;
++        let (thread_id, thread) = harness.start_thread().await;
++        thread.ensure_rollout_materialized().await;
++        thread.flush_rollout().await?;
++        let db = harness.state_db.as_ref().expect("state db");
++        let (goal_id, goal) =
++            create_active_thread_goal_for_test(db, thread_id, &thread.session, "Stop check-in")
++                .await?;
++        let before = harness.manager.list_thread_ids().await;
++        let fence = thread
++            .try_fence_goal_supervisor_for_idle_shutdown()
++            .await
++            .expect("idle session should allow a shutdown fence");
++        crate::goal_supervisor::maybe_start_supervisor_checkin(&thread.session, &goal_id, &goal)
++            .await?;
++        if let Some(status) = status {
++            db.thread_goals()
++                .update_thread_goal(
++                    thread_id,
++                    codex_state::GoalUpdate {
++                        objective: None,
++                        status: Some(status),
++                        token_budget: None,
++                        expected_goal_id: Some(goal_id),
++                    },
++                )
++                .await?;
++        } else {
++            db.thread_goals().delete_thread_goal(thread_id).await?;
++        }
++        drop(fence);
++        assert!(
++            timeout(Duration::from_millis(500), async {
++                loop {
++                    if harness
++                        .manager
++                        .list_thread_ids()
++                        .await
++                        .iter()
++                        .any(|id| !before.contains(id))
++                    {
++                        break;
++                    }
++                    sleep(Duration::from_millis(10)).await;
++                }
++            })
++            .await
++            .is_err(),
++            "a deferred check-in must not revive a stopped, paused, or cleared goal"
++        );
++        let _ = thread.submit(Op::Shutdown {}).await;
++    }
++    Ok(())
++}
++
++#[test]
++fn goal_supervisor_deferred_checkin_does_not_revive_shutdown_session() -> anyhow::Result<()> {
++    run_goal_supervisor_test(
++        "goal_supervisor_deferred_checkin_does_not_revive_shutdown_session",
++        goal_supervisor_deferred_checkin_does_not_revive_shutdown_session_inner(),
++    )
++}
++
++async fn goal_supervisor_deferred_checkin_does_not_revive_shutdown_session_inner()
++-> anyhow::Result<()> {
++    let (home, mut config) = test_config().await;
++    let _ = config.features.enable(Feature::Goals);
++    let _ = config.features.enable(Feature::GoalSupervisor);
++    let _ = config.features.enable(Feature::MultiAgentV2);
++    let _ = config.features.enable(Feature::Sqlite);
++    let harness = AgentControlHarness::new_with_config(home, config).await;
++    let (thread_id, thread) = harness.start_thread().await;
++    thread.ensure_rollout_materialized().await;
++    thread.flush_rollout().await?;
++    let db = harness.state_db.as_ref().expect("state db");
++    let (goal_id, goal) =
++        create_active_thread_goal_for_test(db, thread_id, &thread.session, "Do not revive").await?;
++    let before = harness.manager.list_thread_ids().await;
++    let fence = thread
++        .try_fence_goal_supervisor_for_idle_shutdown()
++        .await
++        .expect("idle session should allow a shutdown fence");
++    crate::goal_supervisor::maybe_start_supervisor_checkin(&thread.session, &goal_id, &goal)
++        .await?;
++    thread.shutdown_and_wait().await?;
++    drop(fence);
++    assert!(
++        timeout(Duration::from_millis(500), async {
++            loop {
++                if harness
++                    .manager
++                    .list_thread_ids()
++                    .await
++                    .iter()
++                    .any(|id| !before.contains(id))
++                {
++                    break;
++                }
++                sleep(Duration::from_millis(10)).await;
++            }
++        })
++        .await
++        .is_err(),
++        "a deferred check-in must not start on a shut down session"
++    );
++    Ok(())
++}
++
+ #[test]
+ fn goal_supervisor_finish_serializes_with_the_next_start() -> anyhow::Result<()> {
+     run_goal_supervisor_test(
+diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
+index 22e279e7d7aa69bf35850a3db2ed55097a77513d..38dbc5eb3dc9ae4c032acd930fa575b56513b980 100644
+--- a/codex-rs/core/src/codex_thread.rs
++++ b/codex-rs/core/src/codex_thread.rs
+@@ -987,6 +987,13 @@ impl CodexThread {
+         crate::goal_supervisor::has_running_supervisor_helper(&self.session).await
+     }
+
++    /// Fences supervisor admission if this session has no owned helper.
++    pub async fn try_fence_goal_supervisor_for_idle_shutdown(
++        &self,
++    ) -> Option<crate::GoalSupervisorIdleShutdownGuard> {
++        crate::goal_supervisor::try_fence_idle_shutdown(&self.session).await
++    }
++
+     pub async fn set_app_server_client_info(
+         &self,
+         app_server_client_name: Option<String>,
+@@ -1503,6 +1510,11 @@ impl CodexThread {
+         self.session.get_config().await
+     }
+
++    /// Returns the current session settings rather than the startup config.
++    pub async fn effective_config(&self) -> crate::config::Config {
++        self.session.effective_session_config().await
++    }
++
+     /// List the thread's current hook declarations, including its selected, ready environments.
+     pub fn list_hooks(&self) -> codex_hooks::HookListOutcome {
+         let environments = self.session.services.turn_environments.snapshot_now();
+diff --git a/codex-rs/core/src/goal_supervisor.rs b/codex-rs/core/src/goal_supervisor.rs
+index 24d0e6a43bbdb03c0309659924bb14beff94be09..3d7068c2627a887d6e2bc37018ed11ff4f838194 100644
+--- a/codex-rs/core/src/goal_supervisor.rs
++++ b/codex-rs/core/src/goal_supervisor.rs
+@@ -26,6 +26,7 @@ use serde::Serialize;
+ use std::future::Future;
+ use std::pin::Pin;
+ use std::sync::Arc;
++use std::sync::Mutex as StdMutex;
+ use std::sync::atomic::AtomicU64;
+ use std::sync::atomic::Ordering;
+ use std::time::Duration;
+@@ -42,6 +43,7 @@ const SUPERVISOR_FAILURE_JITTER_DIVISOR: u64 = 5;
+
+ pub(crate) struct GoalSupervisorRuntimeState {
+     transition_lock: Arc<Mutex<()>>,
++    idle_shutdown: StdMutex<IdleShutdownState>,
+     active_helper_id: Mutex<Option<ThreadId>>,
+     active_goal_id: Mutex<Option<String>>,
+     snoozed_until: Mutex<Option<SupervisorWakeDeadline>>,
+@@ -57,6 +59,7 @@ impl GoalSupervisorRuntimeState {
+     pub(crate) fn new() -> Self {
+         Self {
+             transition_lock: Arc::new(Mutex::new(())),
++            idle_shutdown: StdMutex::new(IdleShutdownState::default()),
+             active_helper_id: Mutex::new(None),
+             active_goal_id: Mutex::new(None),
+             snoozed_until: Mutex::new(None),
+@@ -70,6 +73,87 @@ impl GoalSupervisorRuntimeState {
+     }
+ }
+
++/// Admission state for replacing an idle parent session.
++#[derive(Default)]
++struct IdleShutdownState {
++    fenced: bool,
++    checkin_deferred: bool,
++}
++
++/// Prevents a goal supervisor from starting while an idle parent is being replaced.
++pub struct GoalSupervisorIdleShutdownGuard {
++    session: Arc<Session>,
++}
++
++impl Drop for GoalSupervisorIdleShutdownGuard {
++    fn drop(&mut self) {
++        let deferred = {
++            let mut state = self
++                .session
++                .goal_supervisor_runtime
++                .idle_shutdown
++                .lock()
++                .unwrap_or_else(|poisoned| poisoned.into_inner());
++            state.fenced = false;
++            std::mem::take(&mut state.checkin_deferred)
++        };
++        if deferred && let Ok(runtime) = tokio::runtime::Handle::try_current() {
++            let session = Arc::clone(&self.session);
++            runtime.spawn(async move {
++                let shutting_down = session.is_shutting_down().await;
++                if !shutting_down {
++                    session
++                        .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
++                        .await;
++                }
++            });
++        }
++    }
++}
++
++pub(crate) async fn try_fence_idle_shutdown(
++    session: &Arc<Session>,
++) -> Option<GoalSupervisorIdleShutdownGuard> {
++    let _transition = Arc::clone(&session.goal_supervisor_runtime.transition_lock)
++        .lock_owned()
++        .await;
++    if session.is_shutting_down().await
++        || session
++            .goal_supervisor_runtime
++            .active_helper_id
++            .lock()
++            .await
++            .is_some()
++    {
++        return None;
++    }
++    let mut state = session
++        .goal_supervisor_runtime
++        .idle_shutdown
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
++    if state.fenced {
++        return None;
++    }
++    state.fenced = true;
++    Some(GoalSupervisorIdleShutdownGuard {
++        session: Arc::clone(session),
++    })
++}
++
++fn defer_checkin_during_idle_shutdown(session: &Session) -> bool {
++    let mut state = session
++        .goal_supervisor_runtime
++        .idle_shutdown
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
++    if state.fenced {
++        state.checkin_deferred = true;
++        return true;
++    }
++    false
++}
++
+ /// The goal whose snooze must be removed after a user turn starts.
+ #[derive(Clone, Debug)]
+ enum SnoozeInvalidation {
+@@ -274,6 +358,9 @@ async fn maybe_start_supervisor_checkin_locked(
+     goal_id: &str,
+     goal: &ThreadGoal,
+ ) -> anyhow::Result<()> {
++    if session.is_shutting_down().await || defer_checkin_during_idle_shutdown(session) {
++        return Ok(());
++    }
+     if session.active_turn.lock().await.is_some() || session.has_pending_turn_start_work().await {
+         return Ok(());
+     }
+@@ -379,6 +466,9 @@ pub(crate) async fn maybe_start_supervisor_checkin_after_goal_resume(
+     let _transition = Arc::clone(&session.goal_supervisor_runtime.transition_lock)
+         .lock_owned()
+         .await;
++    if session.is_shutting_down().await {
++        return Ok(());
++    }
+     let active_helper_id = *session
+         .goal_supervisor_runtime
+         .active_helper_id
+diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
+index d3fe7c930636e9401181c76e0d90dfa60a3cab1f..1ff6a6cb7923d2c9f97fbfd8aac7d19348854067 100644
+--- a/codex-rs/core/src/lib.rs
++++ b/codex-rs/core/src/lib.rs
+@@ -65,6 +65,7 @@ pub use codex_thread::GuardianAuthorizationVersion;
+ pub use codex_thread::GuardianRootMessage;
+ pub use codex_thread::GuardianRootSnapshot;
+ pub use codex_thread::ThreadConfigSnapshot;
++pub use goal_supervisor::GoalSupervisorIdleShutdownGuard;
+ pub use guardian::ScoreAuthorization as GuardianScoreAuthorization;
+ pub use guardian::guardian_policy_model;
+ pub use session::turn_context::TurnContext;
+diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
+index 6b981c286136e87c08e4d21a9126a25c9e362d29..7518979757b85822d89fff331d75c71b64eda960 100644
+--- a/codex-rs/core/src/session/session.rs
++++ b/codex-rs/core/src/session/session.rs
+@@ -788,6 +788,10 @@ impl Session {
+         self.thread_id
+     }
+
++    pub(crate) async fn is_shutting_down(&self) -> bool {
++        self.state.lock().await.shutting_down
++    }
++
+     /// Returns the identity shared by the root thread and all descendant threads.
+     pub(crate) fn session_id(&self) -> SessionId {
+         self.services.agent_control.identity()
+diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
+index b478e593151559e65c9002be81e4f98a670af3bd..b6f7a56a801adcc133361da381695292db68f310 100644
+--- a/codex-rs/core/src/tasks/mod.rs
++++ b/codex-rs/core/src/tasks/mod.rs
+@@ -91,12 +91,13 @@ pub(crate) const GRACEFULL_INTERRUPTION_TIMEOUT_MS: u64 = 100;
+ const TASK_COMPACT_METRIC: &str = "codex.task.compact";
+ static ACTIVE_TURNS: Gauge = Gauge::new("core.turns.active");
+
+-fn allow_triggered_child_default_recovery(triggered: bool, source: &SessionSource) -> bool {
++fn allow_triggered_default_recovery(triggered: bool, source: &SessionSource) -> bool {
+     triggered
+-        && matches!(
+-            source,
+-            SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
+-        )
++        && (!source.is_non_root_agent()
++            || matches!(
++                source,
++                SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
++            ))
+ }
+
+ pub(crate) type SessionTaskResult = CodexResult<Option<regular::RegularTaskOutput>>;
+@@ -705,11 +706,10 @@ impl Session {
+         let wake_options = self.input_queue.pending_wake_options().await;
+         let triggered = wake_options.is_some();
+         let start_options = wake_options.unwrap_or(previous_options);
+-        // Triggered native child turns must independently verify inherited default
+-        // secondaries, just like explicit user turns. Other automatic wakes cannot
+-        // grant a previously unavailable executor.
++        // Triggered root and native child turns independently verify saved default
++        // secondaries. Other automatic wakes cannot grant an unavailable executor.
+         let allow_initial_default_recovery =
+-            allow_triggered_child_default_recovery(triggered, &self.session_source().await);
++            allow_triggered_default_recovery(triggered, &self.session_source().await);
+         let options = NewTurnContextOptions {
+             direct_only_tool_namespaces: start_options.direct_only_tool_namespaces,
+             final_output_json_schema: start_options.final_output_json_schema,
+diff --git a/codex-rs/core/src/tasks/mod_tests.rs b/codex-rs/core/src/tasks/mod_tests.rs
+index 8c2ff83d94e06e857c970fa68555abadf1c96e83..518e51f8095080fb11e7ab6f8e956ee59ec4305b 100644
+--- a/codex-rs/core/src/tasks/mod_tests.rs
++++ b/codex-rs/core/src/tasks/mod_tests.rs
+@@ -1,7 +1,7 @@
+ use super::SessionTask;
+ use super::SessionTaskResult;
+ use super::TASK_COMPACT_METRIC;
+-use super::allow_triggered_child_default_recovery;
++use super::allow_triggered_default_recovery;
+ use super::emit_compact_metric;
+ use super::emit_turn_memory_metric;
+ use super::emit_turn_network_proxy_metric;
+@@ -44,7 +44,7 @@ use std::sync::Arc;
+ use tokio_util::sync::CancellationToken;
+
+ #[test]
+-fn only_triggered_native_child_wakes_can_reverify_default_secondaries() {
++fn only_triggered_root_and_native_child_wakes_can_reverify_default_secondaries() {
+     let child = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+         parent_thread_id: ThreadId::new(),
+         depth: 1,
+@@ -52,13 +52,17 @@ fn only_triggered_native_child_wakes_can_reverify_default_secondaries() {
+         agent_nickname: None,
+         agent_role: None,
+     });
+-    assert!(allow_triggered_child_default_recovery(true, &child));
+-    assert!(!allow_triggered_child_default_recovery(false, &child));
+-    assert!(!allow_triggered_child_default_recovery(
++    assert!(allow_triggered_default_recovery(true, &child));
++    assert!(!allow_triggered_default_recovery(false, &child));
++    assert!(allow_triggered_default_recovery(
+         true,
+         &SessionSource::VSCode
+     ));
+-    assert!(!allow_triggered_child_default_recovery(
++    assert!(!allow_triggered_default_recovery(
++        false,
++        &SessionSource::VSCode
++    ));
++    assert!(!allow_triggered_default_recovery(
+         true,
+         &SessionSource::SubAgent(SubAgentSource::Review),
+     ));

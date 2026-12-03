@@ -1,0 +1,3 @@
+Preserve active goal supervisors during thread resume
+
+Retain the exact source tree captured for supervisor resume and executor recovery.
