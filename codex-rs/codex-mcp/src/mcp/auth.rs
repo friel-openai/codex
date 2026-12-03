@@ -28,6 +28,7 @@ use tracing::warn;
 use crate::McpServerKey;
 use crate::runtime::McpRuntimeContext;
 use crate::server::EffectiveMcpServer;
+use crate::server::McpCredentialPolicy;
 use crate::server::has_explicit_http_authorization;
 
 #[derive(Debug, Clone)]
@@ -221,26 +222,32 @@ where
             StreamableHttpRedirectMode::Legacy
         };
         let config = server.config().clone();
+        let executor_owned = server.credential_policy() == McpCredentialPolicy::ExecutorOnly;
         let runtime_context = runtime_context.clone();
         async move {
-            let auth_state = match compute_auth_status(
-                name.name(),
-                &config,
-                store_mode,
-                keyring_backend_kind,
-                auth,
-                auth_manager,
-                account_grant,
-                ema_state,
-                &runtime_context,
-                redirect_mode,
-            )
-            .await
-            {
-                Ok(status) => status,
-                Err(error) => {
-                    warn!("failed to determine auth status for MCP server `{name}`: {error:?}");
-                    McpAuthState::Unknown
+            // Executor-owned authentication must not inspect the host credential store.
+            let auth_state = if executor_owned {
+                McpAuthState::Unsupported
+            } else {
+                match compute_auth_status(
+                    name.name(),
+                    &config,
+                    store_mode,
+                    keyring_backend_kind,
+                    auth,
+                    auth_manager,
+                    account_grant,
+                    ema_state,
+                    &runtime_context,
+                    redirect_mode,
+                )
+                .await
+                {
+                    Ok(status) => status,
+                    Err(error) => {
+                        warn!("failed to determine auth status for MCP server `{name}`: {error:?}");
+                        McpAuthState::Unknown
+                    }
                 }
             };
             let entry = McpAuthStatusEntry {

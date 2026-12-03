@@ -670,18 +670,29 @@ struct RootStartupPause {
     release: tokio::sync::Notify,
 }
 
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct SecondaryCapturePause {
+    pub(crate) reached: tokio::sync::Notify,
+    pub(crate) release: tokio::sync::Notify,
+}
+
 /// Startup admission policy for an app-server start or cold resume.
 pub(crate) struct StartupEnvironmentDiscovery {
     pub(crate) implicit_selection: bool,
     pub(crate) cold_resume: bool,
     /// Ordinary local conversation does not await registry secondaries.
     pub(crate) defer_registry_secondaries: bool,
-    /// Forks can verify the first registration for a saved, currently absent secondary.
+    /// Retain the first registration for saved, currently absent secondaries.
     pub(crate) capture_missing_secondaries: bool,
+    /// A missing saved root registration must pass selected-worker admission before execution.
+    pub(crate) require_late_worker_admission: bool,
     /// Explicit exceptions for one cold resume, never part of saved settings.
     pub(crate) optional_on_resume: Arc<HashSet<String>>,
     /// Present only for the actual local-primary registry selection at a new app-server start.
     pub(crate) default_registrations: HashMap<String, Arc<Environment>>,
+    #[cfg(test)]
+    pub(crate) secondary_capture_pause: Option<Arc<SecondaryCapturePause>>,
 }
 
 /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
@@ -749,8 +760,11 @@ impl StartThreadOptions {
                 cold_resume: false,
                 defer_registry_secondaries: implicit_selection,
                 capture_missing_secondaries: false,
+                require_late_worker_admission: false,
                 optional_on_resume: Arc::default(),
                 default_registrations,
+                #[cfg(test)]
+                secondary_capture_pause: None,
             });
     }
 
@@ -859,9 +873,12 @@ impl StartThreadOptions {
                 implicit_selection,
                 cold_resume: true,
                 defer_registry_secondaries,
-                capture_missing_secondaries: false,
+                capture_missing_secondaries: defer_registry_secondaries && selection.is_some(),
+                require_late_worker_admission: defer_registry_secondaries && selection.is_some(),
                 optional_on_resume: Arc::new(optional_on_resume),
                 default_registrations: HashMap::new(),
+                #[cfg(test)]
+                secondary_capture_pause: None,
             });
         Ok(())
     }
@@ -2993,8 +3010,11 @@ impl ThreadManager {
                     cold_resume: true,
                     defer_registry_secondaries: defer_implicit_secondaries,
                     capture_missing_secondaries: defer_implicit_secondaries,
+                    require_late_worker_admission: false,
                     optional_on_resume: Arc::default(),
                     default_registrations: HashMap::new(),
+                    #[cfg(test)]
+                    secondary_capture_pause: None,
                 });
         }
         let mut request =
