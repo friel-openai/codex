@@ -3161,6 +3161,14 @@ impl Session {
             credential_masking_warning,
         ) = {
             let mut state = self.state.lock().await;
+            if state.shutting_down {
+                return Err(crate::config::ConstraintError::InvalidValue {
+                    field_name: "thread settings",
+                    candidate: "session is shutting down".to_string(),
+                    allowed: "a running session".to_string(),
+                    requirement_source: codex_config::RequirementSource::Unknown,
+                });
+            }
             if self.persistence_restart_required() {
                 return Err(crate::config::ConstraintError::empty_field(
                     "thread_settings_restart_required",
@@ -3371,6 +3379,32 @@ impl Session {
             self.services.turn_environments.snapshot()
         };
         snapshot.await.without_initial_recovery()
+    }
+
+    /// Captures settings and verifier eligibility together before an eviction shuts down the session.
+    pub(crate) async fn eviction_environment_snapshot(
+        &self,
+    ) -> (
+        Config,
+        ThreadHistoryMode,
+        Vec<TurnEnvironmentSelection>,
+        TurnEnvironmentSnapshot,
+    ) {
+        let mut state = self.state.lock().await;
+        let configuration = &state.session_configuration;
+        let bindings = self
+            .services
+            .turn_environments
+            .snapshot_for_eviction(&configuration.default_secondary_environments);
+        let captured = (
+            self.build_effective_session_config(configuration),
+            configuration.history_mode,
+            configuration.environments.clone(),
+            bindings,
+        );
+        // Configuration updates must not be accepted after this snapshot is saved.
+        state.shutting_down = true;
+        captured
     }
 
     pub(crate) async fn configured_environment_selections(&self) -> Vec<TurnEnvironmentSelection> {
