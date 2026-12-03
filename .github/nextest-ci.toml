@@ -1,9 +1,8 @@
 [profile.local]
 slow-timeout = { period = "60s", terminate-after = 2 }
 
-# These tests build 1,000 segments or page through 128 segments after a restart.
-# The two-minute process timeout can kill setup or readback outside the measured
-# fork. Keep the same per-fork file-open assertions as the smaller cases.
+# Building and reopening 128 to 1,000 segments can take longer than two
+# minutes. The tests still enforce file-open counts on the measured requests.
 [[profile.local.overrides]]
 filter = """
     test(=suite::v2::thread_fork::native_history_base_latest_fork_without_turns_opens_are_bounded)
@@ -11,5 +10,6 @@ filter = """
   | test(=suite::v2::thread_fork::segmented_paginated_explicit_fork_near_tip_opens_are_bounded::ephemeral_1000)
   | test(=suite::v2::thread_fork::native_active_turn_fork_rollout_file_opens_are_bounded::durable_128)
   | test(=suite::v2::thread_fork::native_active_turn_fork_rollout_file_opens_are_bounded::durable_without_turns_after_warmup_128)
+  | test(=suite::v2::thread_subagent_history_projection::uncertified_long_history_with_active_checkpoint_cold_resume_and_item_pages)
 """
 slow-timeout = { period = "60s", terminate-after = 10 }
