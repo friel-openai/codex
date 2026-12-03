@@ -1,0 +1,4 @@
+Preserve public fork visibility and follow native rotations for subagent history
+
+Use the prepared native cutoff for public forks labelled as subagents. When filtering membership items, follow only same-thread predecessors through their recorded prefixes. Skip the scan when there are no membership items to filter.
+
