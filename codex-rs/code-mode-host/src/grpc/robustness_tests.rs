@@ -148,6 +148,28 @@ async fn dropping_execution_before_admission_releases_its_reservation() {
 }
 
 #[tokio::test]
+async fn completion_and_closure_before_grpc_admission_release_the_permit() {
+    let host = GrpcCodeModeHost::new();
+    let (session_id, mut events) = open_session(&host).await;
+    let session = host.state.session(&session_id).unwrap();
+    session.reserve_execution("early-completion").unwrap();
+    let permit = host.state.cell_permit().unwrap();
+    let available = host.state.limits.active_cell_permits.available_permits();
+    session.stop_cell("cell");
+    session.close_cell("cell");
+    session
+        .admit_execution("early-completion".into(), "cell".into(), permit, None)
+        .unwrap();
+    assert_eq!(
+        host.state.limits.active_cell_permits.available_permits(),
+        available + 1
+    );
+    assert!(matches!(events.next().await.unwrap().unwrap().event,
+        Some(proto::session_event::Event::CellClosed(proto::CellClosed { execution_id, cell_id, .. }))
+            if execution_id == "early-completion" && cell_id == "cell"));
+}
+
+#[tokio::test]
 async fn dropping_an_unread_buffered_execution_outcome_retires_its_cell() {
     let host = GrpcCodeModeHost::new();
     let (session_id, mut events) = open_session(&host).await;
@@ -223,6 +245,93 @@ async fn closing_a_session_releases_buffered_cell_permits() {
         host.state.cell_permit().is_ok(),
         "closing a session must release its queued active-cell permits"
     );
+}
+
+#[tokio::test]
+async fn completed_result_releases_permit_when_session_event_output_is_full() {
+    let host = GrpcCodeModeHost::new();
+    let (session_id, _events) = open_session(&host).await;
+    let session = host.state.session(&session_id).unwrap();
+    session.fill_event_output();
+    let held = Arc::clone(&host.state.limits.active_cell_permits)
+        .acquire_many_owned((MAX_ACTIVE_CELLS - 1) as u32)
+        .await
+        .unwrap();
+    let mut request = execute_request(&session_id, "direct-result", "text('done');");
+    request.yield_time_ms = Some(60_000);
+    let (cell_id, mut execution) = execute_events(&host, request).await;
+    assert!(matches!(
+        execution.next().await.unwrap().unwrap().event,
+        Some(proto::execute_event::Event::Outcome(
+            proto::ExecutionOutcome {
+                outcome: Some(proto::execution_outcome::Outcome::Completed(_)),
+                ..
+            }
+        ))
+    ));
+    session.wait_for_cell_close(&cell_id).await;
+    assert!(
+        host.state.cell_permit().is_ok(),
+        "completed execution must not wait for the event subscriber"
+    );
+    drop(held);
+}
+
+#[tokio::test]
+async fn oversized_uncollected_result_releases_permit_when_session_event_output_is_full() {
+    let host = GrpcCodeModeHost::new();
+    let (session_id, _events) = open_session(&host).await;
+    let session = host.state.session(&session_id).unwrap();
+    session.fill_event_output();
+    let held = Arc::clone(&host.state.limits.active_cell_permits)
+        .acquire_many_owned((MAX_ACTIVE_CELLS - 1) as u32)
+        .await
+        .unwrap();
+    let mut request = execute_request(
+        &session_id,
+        "oversized-result",
+        "yield_control(); text('x'.repeat(85000000));",
+    );
+    request.yield_time_ms = Some(60_000);
+    let (cell_id, mut execution) = execute_events(&host, request).await;
+    assert!(matches!(
+        execution.next().await.unwrap().unwrap().event,
+        Some(proto::execute_event::Event::Outcome(
+            proto::ExecutionOutcome {
+                outcome: Some(proto::execution_outcome::Outcome::Yielded(_)),
+                ..
+            }
+        ))
+    ));
+    session.wait_for_cell_close(&cell_id).await;
+    let response = host
+        .wait(Request::new(proto::WaitRequest {
+            session_id,
+            cell_id,
+            wait_id: "expired".into(),
+            yield_time_ms: 60_000,
+            max_output_tokens: None,
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(proto::wait_response::State::MissingCell(outcome)) = response.state else {
+        panic!("expected expired result")
+    };
+    let Some(proto::execution_outcome::Outcome::Completed(completed)) = outcome.outcome else {
+        panic!("expected error")
+    };
+    assert!(
+        completed
+            .error_text
+            .unwrap()
+            .contains("completed result expired due to retention limits")
+    );
+    assert!(
+        host.state.cell_permit().is_ok(),
+        "expired execution must not wait for the event subscriber"
+    );
+    drop(held);
 }
 
 #[tokio::test]

@@ -24,8 +24,166 @@ use codex_protocol::ToolName;
 use pretty_assertions::assert_eq;
 use serde_json::Value as JsonValue;
 use tokio::sync::Notify;
+use tokio::sync::Semaphore;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+
+struct HeldCompletionNotification {
+    started: Semaphore,
+    release: Semaphore,
+    completed: Semaphore,
+}
+
+impl CodeModeSessionDelegate for HeldCompletionNotification {
+    fn invoke_tool<'a>(
+        &'a self,
+        _invocation: CodeModeNestedToolCall,
+        _cancellation: CancellationToken,
+    ) -> ToolInvocationFuture<'a> {
+        Box::pin(async { Err("unexpected tool".into()) })
+    }
+
+    fn notify<'a>(
+        &'a self,
+        _call_id: String,
+        _cell_id: CellId,
+        _text: String,
+        _cancellation: CancellationToken,
+    ) -> NotificationFuture<'a> {
+        Box::pin(async move {
+            self.started.add_permits(1);
+            self.release.acquire().await.unwrap().forget();
+            Ok(())
+        })
+    }
+
+    fn cell_closed(&self, _cell_id: &CellId) {}
+
+    fn cell_stopped(&self, _cell_id: &CellId) {
+        self.completed.add_permits(1);
+    }
+}
+
+#[tokio::test]
+async fn completion_notification_waits_for_callback_cleanup() {
+    let service = InProcessCodeModeSession::new();
+    let delegate = Arc::new(HeldCompletionNotification {
+        started: Semaphore::new(0),
+        release: Semaphore::new(0),
+        completed: Semaphore::new(0),
+    });
+    let started = service
+        .execute(
+            ExecuteRequest {
+                yield_time_ms: Some(60_000),
+                ..execute_request("yield_control(); notify('held'); text('done');")
+            },
+            delegate.clone(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        started.initial_response().await.unwrap(),
+        RuntimeResponse::Yielded { .. }
+    ));
+    delegate.started.acquire().await.unwrap().forget();
+    assert!(delegate.completed.try_acquire().is_err());
+    delegate.release.add_permits(1);
+    delegate.completed.acquire().await.unwrap().forget();
+    let result = service
+        .wait(
+            WaitRequest {
+                cell_id: cell_id("1"),
+                yield_time_ms: 60_000,
+                max_output_tokens: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(result, WaitOutcome::LiveCell(RuntimeResponse::Result { content_items, error_text: None, .. })
+        if content_items == vec![FunctionCallOutputContentItem::InputText { text: "done".into() }])
+    );
+    service.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_waits_during_callback_drain_do_not_displace_a_live_wait() {
+    let service = InProcessCodeModeSession::new();
+    let delegate = Arc::new(HeldCompletionNotification {
+        started: Semaphore::new(0),
+        release: Semaphore::new(0),
+        completed: Semaphore::new(0),
+    });
+    let started = service
+        .execute(
+            ExecuteRequest {
+                yield_time_ms: Some(60_000),
+                ..execute_request("yield_control(); notify('held'); text('done');")
+            },
+            delegate.clone(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        started.initial_response().await.unwrap(),
+        RuntimeResponse::Yielded { .. }
+    ));
+    delegate.started.acquire().await.unwrap().forget();
+    let request = WaitRequest {
+        cell_id: cell_id("1"),
+        yield_time_ms: 60_000,
+        max_output_tokens: None,
+    };
+    for _ in 0..1024 {
+        drop(service.begin_wait(request.clone(), None).await);
+    }
+    let live = service.begin_wait(request, None).await;
+    delegate.release.add_permits(1);
+    let outcome = live.await.unwrap();
+    assert!(
+        matches!(outcome, WaitOutcome::LiveCell(RuntimeResponse::Result { content_items, error_text: None, .. })
+        if content_items == vec![FunctionCallOutputContentItem::InputText { text: "done".into() }])
+    );
+    service.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_drops_uncollected_completion_reservation() {
+    let retention = Arc::new(crate::CompletedCellRetention::default());
+    let service = InProcessCodeModeSession::with_options_and_retention(
+        Default::default(),
+        None,
+        Arc::clone(&retention),
+    );
+    let delegate = Arc::new(HeldCompletionNotification {
+        started: Semaphore::new(0),
+        release: Semaphore::new(0),
+        completed: Semaphore::new(0),
+    });
+    let started = service
+        .execute(
+            ExecuteRequest {
+                yield_time_ms: Some(60_000),
+                ..execute_request("yield_control(); text('done');")
+            },
+            delegate.clone(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        started.initial_response().await.unwrap(),
+        RuntimeResponse::Yielded { .. }
+    ));
+    delegate.completed.acquire().await.unwrap().forget();
+    assert_eq!(retention.live_reservations(), 1);
+    service.shutdown().await.unwrap();
+    assert_eq!(retention.live_reservations(), 0);
+}
 
 #[test]
 fn resolve_yield_timeout_applies_grace_before_session_limits() {
