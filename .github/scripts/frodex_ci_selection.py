@@ -117,12 +117,17 @@ def run_selected(source, config, groups):
             env=environment,
         )
         checked_selection(load_json(result.stdout), group)
-    for arguments in commands:
-        subprocess.run(
-            ["just", "--set", "rust_min_stack", "33554432", "test",
-             *arguments, "--no-tests", "fail"],
-            cwd=source, check=True, env=environment,
-        )
+    failed = []
+    for group, arguments in zip(groups, commands, strict=True):
+        try:
+            subprocess.run(
+                ["just", "--set", "rust_min_stack", "33554432", "test",
+                 *arguments, "--no-tests", "fail"],
+                cwd=source, check=True, env=environment,
+            )
+        except subprocess.CalledProcessError as error:
+            failed.append(f"{group['binary']} (exit {error.returncode})")
+    require(not failed, "Failed test groups: " + ", ".join(failed))
 
 
 def main():

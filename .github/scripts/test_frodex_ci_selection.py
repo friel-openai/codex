@@ -245,6 +245,15 @@ class ExecutionTests(unittest.TestCase):
             self.assertIsNot(call.kwargs["env"], selection.os.environ)
 
     @mock.patch.object(selection.subprocess, "run")
+    def test_failed_group_does_not_hide_later_failures(self, run):
+        run.side_effect = [
+            subprocess.CompletedProcess([], 0, stdout=json.dumps(value))
+            for value in self.listings
+        ] + [subprocess.CalledProcessError(code, ["just"]) for code in (1, 101)]
+        with self.assertRaisesRegex(ValueError, r"codex-core \(exit 1\), codex-core::all \(exit 101\)"):
+            selection.run_selected(self.source, self.config, self.groups)
+
+    @mock.patch.object(selection.subprocess, "run")
     def test_second_listing_failure_prevents_every_test_run(self, run):
         values = copy.deepcopy(self.listings)
         values[1]["rust-suites"]["codex-core::all"]["testcases"].clear()
