@@ -1,8 +1,31 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs b/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs
-index 93f5c189be93bfa5c71138d3b2a096726e5a0cf7..edfb584e3305088287e608572c691f19e5c3865c 100644
+index 93f5c189be93bfa5c71138d3b2a096726e5a0cf7..b057428d8fa05bf21d31a6a94396715d8426ca5e 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs
-@@ -432,6 +432,67 @@ async fn desktop_rotates_a_still_connected_endpoint_and_credentials() -> Result<
+@@ -54,6 +54,11 @@ fn registration(server: &MockServer) -> Value {
+
+ async fn desktop_server(authorization: &'static str) -> MockServer {
+     let server = MockServer::start().await;
++    mount_desktop(&server, authorization).await;
++    server
++}
++
++async fn mount_desktop(server: &MockServer, authorization: &'static str) {
+     Mock::given(method("POST"))
+         .and(path("/mcp"))
+         .and(header("authorization", authorization))
+@@ -87,9 +92,8 @@ async fn desktop_server(authorization: &'static str) -> MockServer {
+                 "jsonrpc": "2.0", "id": request["id"], "result": result,
+             }))
+         })
+-        .mount(&server)
++        .mount(server)
+         .await;
+-    server
+ }
+
+ async fn request_count(server: &MockServer, method: &str) -> usize {
+@@ -432,12 +436,76 @@ async fn desktop_rotates_a_still_connected_endpoint_and_credentials() -> Result<
      Ok(())
  }
 
@@ -69,4 +92,36 @@ index 93f5c189be93bfa5c71138d3b2a096726e5a0cf7..edfb584e3305088287e608572c691f19
 +
  #[tokio::test]
  async fn desktop_retries_identical_failed_registration() -> Result<()> {
-     let server = desktop_server(AUTHORIZATION).await;
+-    let server = desktop_server(AUTHORIZATION).await;
++    let server = MockServer::start().await;
+     let failure = Mock::given(method("POST"))
++        .and(path("/mcp"))
++        .and(header("authorization", AUTHORIZATION))
++        .and(body_partial_json(json!({"method": "initialize"})))
+         .respond_with(ResponseTemplate::new(400))
+-        .with_priority(1)
++        .expect(1..)
+         .mount_as_scoped(&server)
+         .await;
+     let mut chat = Rejoin::after_restart(None, &["create_thread"]).await?;
+@@ -450,12 +518,19 @@ async fn desktop_retries_identical_failed_registration() -> Result<()> {
+     )
+     .await?;
+     let error = read_error_for_id(&mut chat.desktop, /*id*/ 2).await?;
++    assert!(error.error.message.contains("could not be attached"));
+     assert!(!serde_json::to_string(&error)?.contains("synthetic-current-session"));
+-    assert!(request_count(&server, "initialize").await > 0);
++    let failed_attempts = request_count(&server, "initialize").await;
++    assert!(failed_attempts > 0);
++    assert_eq!(request_count(&server, "tools/call").await, 0);
++    // wiremock sorts overlapping responders by priority but drops a scoped mock by index.
+     drop(failure);
++    mount_desktop(&server, AUTHORIZATION).await;
+     chat.resume(Some(registration(&server))).await?;
++    assert!(request_count(&server, "initialize").await > failed_attempts);
+     chat.assert_connected("codex_app", &server).await?;
+     chat.run_turn(/*allowed*/ true).await?;
++    assert_eq!(request_count(&server, "tools/call").await, 1);
+     Ok(())
+ }
+

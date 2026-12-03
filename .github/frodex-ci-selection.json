@@ -1320,6 +1320,7 @@
         "local::thread_history::read::tests::empty_active_turn_old_cursor_excludes_late_item_and_fresh_cursor_includes_it",
         "local::thread_history::read::tests::five_cold_item_pages_survive_two_appends_during_index_validation",
         "local::thread_history::read::tests::fork_marked_projection_requires_ancestry_without_history_base",
+        "local::thread_history::read::tests::full_fork_pages_match_independent_reads_and_reject_replaced_ancestor",
         "local::thread_history::read::tests::indexed_legacy_cursor_pages_never_open_projected_predecessors",
         "local::thread_history::read::tests::indexed_native_history_admission_preserves_attached_visibility",
         "local::thread_history::read::tests::item_anchors_reject_developer_messages_hidden_by_fork_filters",

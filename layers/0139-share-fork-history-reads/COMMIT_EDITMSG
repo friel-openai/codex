@@ -1,0 +1,4 @@
+Verify rotated sources once per full read and reuse them for fork history
+
+Read certified single-owner turns in one SQLite snapshot. For an uncertified fork, derive the turn and item pages from the same selected history, and revalidate after assembling both. Keep per-item checks for cross-owner projections.
+
