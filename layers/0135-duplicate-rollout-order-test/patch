@@ -1,0 +1,29 @@
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index b7e1cfd10c1fb9c145c3ffe2402214f67e7a7475..09c92c70f18fdfbed5e44d06307ddc54a260ddc6 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -6283,6 +6283,8 @@ async fn source_index_survives_append_during_revalidation() {
+ async fn source_index_rechecks_paths_after_unrelated_directory_changes() {
+     let (home, store, thread_id, _root, _cursor) = source_item_race_fixture().await;
+     let sessions = home.path().join("sessions");
++    let archive = home.path().join("archived_sessions");
++    fs::create_dir_all(&archive).unwrap();
+     let (graph, scan) = uncertified_items::indexed_sources(&store, thread_id)
+         .await
+         .unwrap()
+@@ -6290,6 +6292,15 @@ async fn source_index_rechecks_paths_after_unrelated_directory_changes() {
+
+     for (new_entry, expect_current) in [
+         (sessions.join("unrelated-file"), true),
++        (
++            archive.join(
++                graph.lineage.segments()[0]
++                    .rollout_path()
++                    .file_name()
++                    .unwrap(),
++            ),
++            true,
++        ),
+         (
+             sessions.join(
+                 graph.lineage.segments()[0]
