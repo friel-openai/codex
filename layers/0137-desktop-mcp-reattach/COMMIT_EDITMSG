@@ -1,0 +1,3 @@
+Reattach Desktop MCP when resuming a loaded thread
+
+A second client could receive a successful resume while tools still used the first endpoint, token or tool list. Replace only the session's loopback Desktop registration, recheck policy, and reject stale calls at admission. Keep the thread, running work, and existing subscribers.

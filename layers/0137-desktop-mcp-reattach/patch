@@ -1,0 +1,1465 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index c7c20e3f383b890350014a866a9485842c901c0e..9f988b3a1adf5c157086149e71325b8eb17a89e2 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -7,6 +7,7 @@ mod daemon_snapshot;
+ #[path = "realtime_history.rs"]
+ mod realtime_history;
+
++mod desktop_mcp;
+ mod resume_permit;
+ mod workspace_switching;
+ use resume_permit::ResumePermit;
+@@ -402,6 +403,7 @@ struct ResumeConfigState {
+ struct ResumeRetryState<'a> {
+     prepared_config: Option<PreparedResumeConfig>,
+     rejoin_permissions: Option<PreparedRejoinPermissions>,
++    desktop_mcp: Option<Box<desktop_mcp::Prepared>>,
+     force_exclusive: bool,
+     held_permit: Option<ResumePermit<'a>>,
+ }
+@@ -421,7 +423,7 @@ struct PreparedRejoinPermissions {
+ }
+
+ impl PreparedRejoinPermissions {
+-    fn matches(
++    fn matches_policy(
+         &self,
+         thread: &Arc<CodexThread>,
+         snapshot: &ThreadConfigSnapshot,
+@@ -437,7 +439,6 @@ impl PreparedRejoinPermissions {
+             && self.active_config.permissions.network == config.permissions.network
+             && self.active_config.features == config.features
+             && self.network_unchanged
+-            && self.features_unchanged
+     }
+ }
+
+@@ -1050,6 +1051,14 @@ impl ThreadRequestProcessor {
+             let current_config = thread.effective_config().await;
+             let cwd = snapshot.cwd().as_path().to_path_buf();
+             let roots = snapshot.workspace_roots.clone();
++            if !desktop_mcp::parent_owned(&thread, &snapshot) {
++                retry.desktop_mcp =
++                    Box::pin(self.prepare_desktop_mcp(&params, &thread, &cwd)).await?;
++            }
++            let params = retry
++                .desktop_mcp
++                .as_ref()
++                .map_or(&params, |desktop| &desktop.remaining);
+             let config_has = |key: &str| {
+                 params
+                     .config
+@@ -6137,6 +6146,7 @@ impl ThreadRequestProcessor {
+                     app_server_client_version.clone(),
+                     /*cold_resume_history*/ None,
+                     retry.rejoin_permissions.as_ref(),
++                    retry.desktop_mcp.as_deref(),
+                     timings,
+                 )
+                 .await?
+@@ -6481,6 +6491,10 @@ impl ThreadRequestProcessor {
+                 })?;
+
+             let cold_resume_history = paginated_resume.then(|| thread_history.get_rollout_items());
++            if desktop_mcp::requested(params) {
++                self.warn_parent_owned_desktop_mcp(request_id, child_thread_id)
++                    .await;
++            }
+             // Attach to the resolved child with only the caller's history-paging preferences.
+             let attach_params = ThreadResumeParams {
+                 thread_id: child_thread_id.to_string(),
+@@ -6497,6 +6511,7 @@ impl ThreadRequestProcessor {
+                     app_server_client_version,
+                     cold_resume_history,
+                     /*rejoin_permissions*/ None,
++                    /*desktop_mcp*/ None,
+                     timings,
+                 )
+                 .await?
+@@ -7102,6 +7117,7 @@ impl ThreadRequestProcessor {
+         app_server_client_version: Option<String>,
+         cold_resume_history: Option<&[RolloutItem]>,
+         rejoin_permissions: Option<&PreparedRejoinPermissions>,
++        desktop_mcp: Option<&desktop_mcp::Prepared>,
+         timings: &mut crate::thread_state::ThreadResumeTimings,
+     ) -> Result<RunningThreadResumeResult, JSONRPCErrorError> {
+         let running_thread = if params.history.is_some() {
+@@ -7217,14 +7233,36 @@ impl ThreadRequestProcessor {
+             {
+                 return Ok(RunningThreadResumeResult::NeedsExclusive);
+             }
+-            let equivalent_permissions = if let Some(prepared) = rejoin_permissions {
++            let equivalent_policy = if let Some(prepared) = rejoin_permissions {
+                 let current_config = existing_thread.effective_config().await;
+-                prepared.matches(&existing_thread, &config_snapshot, &current_config)
++                prepared.matches_policy(&existing_thread, &config_snapshot, &current_config)
+             } else {
+                 false
+             };
++            let equivalent_permissions = equivalent_policy
++                && rejoin_permissions.is_some_and(|prepared| prepared.features_unchanged);
++            let desktop_requested = desktop_mcp::requested(params);
++            let desktop = if desktop_requested
++                && desktop_mcp::parent_owned(&existing_thread, &config_snapshot)
++            {
++                self.warn_parent_owned_desktop_mcp(request_id, existing_thread_id)
++                    .await;
++                None
++            } else if desktop_requested {
++                let prepared = desktop_mcp
++                    .filter(|prepared| Arc::ptr_eq(&prepared.thread, &existing_thread))
++                    .ok_or_else(|| {
++                        invalid_request(
++                            "could not verify the loaded thread for Desktop MCP; retry resume",
++                        )
++                    })?;
++                Some(prepared)
++            } else {
++                None
++            };
++            let overrides = desktop.map_or(params, |prepared| &prepared.remaining);
+             let mismatch_details = collect_resume_override_mismatches(
+-                params,
++                overrides,
+                 &config_snapshot,
+                 selected_service_tier.as_deref(),
+                 equivalent_permissions,
+@@ -7244,10 +7282,21 @@ impl ThreadRequestProcessor {
+
+                 // Parent-owned V2 children must not be rebuilt from public resume overrides.
+                 // A recovery turn can already own the core slot before either status changes.
+-                if can_accept_direct_input(
+-                    existing_thread.multi_agent_version(),
+-                    &config_snapshot.session_source,
+-                ) && !has_subscribers
++                let allow_cold_resume = !desktop_requested
++                    || desktop.is_some_and(|desktop| {
++                        !desktop.partial
++                            && rejoin_has_unapplied_security_override(
++                                overrides,
++                                &config_snapshot,
++                                equivalent_policy,
++                            )
++                    });
++                if allow_cold_resume
++                    && can_accept_direct_input(
++                        existing_thread.multi_agent_version(),
++                        &config_snapshot.session_source,
++                    )
++                    && !has_subscribers
+                     && matches!(loaded_status, ThreadStatus::Idle)
+                     && !is_running
+                     && !existing_thread.has_active_turn().await
+@@ -7308,7 +7357,7 @@ impl ThreadRequestProcessor {
+                 }
+
+                 if rejoin_has_unapplied_security_override(
+-                    params,
++                    overrides,
+                     &config_snapshot,
+                     equivalent_permissions,
+                 ) {
+@@ -7347,6 +7396,11 @@ impl ThreadRequestProcessor {
+             )
+             .await
+             .map_err(|err| config_load_error(&err))?;
++            if let Some(desktop) = desktop {
++                Box::pin(existing_thread.reattach_desktop_mcp(&desktop.update, &desktop.resolved))
++                    .await
++                    .map_err(invalid_request)?;
++            }
+             let redact_resume_payloads =
+                 should_redact_thread_resume_payloads(app_server_client_name.as_deref());
+             let include_turns = !params.exclude_turns;
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor/desktop_mcp.rs b/codex-rs/app-server/src/request_processors/thread_processor/desktop_mcp.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8bdbf4ef2c6a60e29c2d8bd9a7d0f91ef7c42214
+--- /dev/null
++++ b/codex-rs/app-server/src/request_processors/thread_processor/desktop_mcp.rs
+@@ -0,0 +1,130 @@
++//! Separate Desktop's complete session registration from ordinary warm-resume overrides.
++
++use super::*;
++use codex_core::config::DesktopMcpUpdate;
++
++/// A validated replacement and the ordinary overrides that still need rejoin checks.
++pub(super) struct Prepared {
++    pub(super) thread: Arc<CodexThread>,
++    pub(super) update: DesktopMcpUpdate,
++    pub(super) resolved: Config,
++    pub(super) remaining: ThreadResumeParams,
++    /// A partial restriction needs the loaded registration and cannot survive a cold restart.
++    pub(super) partial: bool,
++}
++
++pub(super) fn parent_owned(thread: &CodexThread, snapshot: &ThreadConfigSnapshot) -> bool {
++    snapshot.parent_thread_id.is_some()
++        || !can_accept_direct_input(thread.multi_agent_version(), &snapshot.session_source)
++}
++
++pub(super) fn requested(params: &ThreadResumeParams) -> bool {
++    params.config.as_ref().is_some_and(|config| {
++        config.contains_key("mcp_servers.codex_app")
++            || config
++                .keys()
++                .any(|key| key.starts_with("mcp_servers.codex_app."))
++            || config
++                .get("mcp_servers")
++                .and_then(|servers| servers.get("codex_app"))
++                .is_some()
++    })
++}
++
++fn extract(params: &mut ThreadResumeParams) -> Result<serde_json::Value, JSONRPCErrorError> {
++    let invalid = || invalid_request("supply one complete mcp_servers.codex_app registration");
++    let config = params.config.as_mut().ok_or_else(invalid)?;
++    let mut value = config.remove("mcp_servers.codex_app");
++    if let Some(servers) = config
++        .get_mut("mcp_servers")
++        .and_then(serde_json::Value::as_object_mut)
++    {
++        if let Some(nested) = servers.remove("codex_app")
++            && value.replace(nested).is_some()
++        {
++            return Err(invalid());
++        }
++        if servers.is_empty() {
++            config.remove("mcp_servers");
++        }
++    }
++    for key in ["enabled", "enabled_tools"] {
++        if let Some(field) = config.remove(&format!("mcp_servers.codex_app.{key}")) {
++            if value.is_some() {
++                return Err(invalid());
++            }
++            value = Some(serde_json::json!({(key): field}));
++        }
++    }
++    if config
++        .keys()
++        .any(|key| key.starts_with("mcp_servers.codex_app."))
++    {
++        return Err(invalid());
++    }
++    if config.is_empty() {
++        params.config = None;
++    }
++    value.ok_or_else(invalid)
++}
++
++impl ThreadRequestProcessor {
++    pub(super) async fn warn_parent_owned_desktop_mcp(
++        &self,
++        request_id: &ConnectionRequestId,
++        thread_id: ThreadId,
++    ) {
++        self.outgoing.send_server_notification_to_connections(
++            &[request_id.connection_id],
++            ServerNotification::Warning(codex_app_server_protocol::WarningNotification {
++                thread_id: Some(thread_id.to_string()),
++                message: "Desktop MCP was not changed on this child. Its parent owns the MCP configuration.".to_owned(),
++            }),
++        ).await;
++    }
++
++    pub(super) async fn prepare_desktop_mcp(
++        &self,
++        params: &ThreadResumeParams,
++        thread: &Arc<CodexThread>,
++        cwd: &std::path::Path,
++    ) -> Result<Option<Box<Prepared>>, JSONRPCErrorError> {
++        if !requested(params) {
++            return Ok(None);
++        }
++        let process =
++            codex_config::build_cli_overrides_layer(&self.config_manager.current_cli_overrides());
++        if process
++            .get("mcp_servers")
++            .and_then(|servers| servers.get(DesktopMcpUpdate::SERVER))
++            .is_some()
++        {
++            return Err(invalid_request(
++                "Desktop MCP is configured by the server process",
++            ));
++        }
++        let mut remaining = params.clone();
++        let registration = extract(&mut remaining)?;
++        let partial = registration.get("url").is_none();
++        let update = DesktopMcpUpdate::prepare(
++            thread.config().await,
++            thread.thread_settings_snapshot().await,
++            codex_utils_json_to_toml::json_to_toml(registration),
++        )
++        .map_err(invalid_request)?;
++        // Use the same resolver as mcpServerStatus/list, outside the resume permit.
++        // Config diagnostics can include a session authorization header.
++        let resolved = self
++            .config_manager
++            .load_latest_config_with_session_layers(update.session_layers(), cwd)
++            .await
++            .map_err(|_| invalid_request("could not validate Desktop MCP session configuration"))?;
++        Ok(Some(Box::new(Prepared {
++            thread: Arc::clone(thread),
++            update,
++            resolved,
++            remaining,
++            partial,
++        })))
++    }
++}
+diff --git a/codex-rs/app-server/tests/suite/v2/mod.rs b/codex-rs/app-server/tests/suite/v2/mod.rs
+index b6abf644b1cd38c9e2e7ef7fb1184fd33c8f2652..e7a6f87f34f593f0b92a6fbea3e9dcb9eabbce13 100644
+--- a/codex-rs/app-server/tests/suite/v2/mod.rs
++++ b/codex-rs/app-server/tests/suite/v2/mod.rs
+@@ -178,6 +178,7 @@ mod thread_queue;
+ mod thread_read;
+ mod thread_read_state;
+ mod thread_resume;
++mod thread_resume_desktop_mcp;
+ mod thread_revert;
+ mod thread_sample;
+ #[cfg(target_os = "linux")]
+diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs b/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..93f5c189be93bfa5c71138d3b2a096726e5a0cf7
+--- /dev/null
++++ b/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs
+@@ -0,0 +1,505 @@
++use super::connection_handling_websocket::DEFAULT_READ_TIMEOUT;
++use super::connection_handling_websocket::WsClient;
++use super::connection_handling_websocket::connect_websocket;
++use super::connection_handling_websocket::read_error_for_id;
++use super::connection_handling_websocket::read_jsonrpc_message;
++use super::connection_handling_websocket::read_notification_for_method;
++use super::connection_handling_websocket::read_response_and_notification_for_method;
++use super::connection_handling_websocket::send_jsonrpc;
++use super::connection_handling_websocket::send_request;
++use super::connection_handling_websocket::spawn_websocket_server_with_env;
++use anyhow::Context;
++use anyhow::Result;
++use anyhow::bail;
++use app_test_support::MockResponsesConfig;
++use app_test_support::create_mock_responses_server_sequence_unchecked;
++use codex_app_server_protocol::JSONRPCMessage;
++use codex_app_server_protocol::JSONRPCResponse;
++use codex_app_server_protocol::RequestId;
++use codex_core::config::set_project_trust_level;
++use codex_protocol::config_types::TrustLevel;
++use core_test_support::responses;
++use pretty_assertions::assert_eq;
++use serde_json::Value;
++use serde_json::json;
++use std::ffi::OsStr;
++use std::net::SocketAddr;
++use std::path::Path;
++use tempfile::TempDir;
++use tokio::process::Child;
++use tokio::time::timeout;
++use wiremock::Match;
++use wiremock::Mock;
++use wiremock::MockServer;
++use wiremock::ResponseTemplate;
++use wiremock::matchers::body_partial_json;
++use wiremock::matchers::header;
++use wiremock::matchers::method;
++use wiremock::matchers::path;
++
++const AUTHORIZATION: &str = "Bearer synthetic-current-session";
++
++fn registration(server: &MockServer) -> Value {
++    json!({
++        "url": format!("{}/mcp", server.uri()),
++        "http_headers": {"Authorization": AUTHORIZATION},
++        "enabled": true,
++        "enabled_tools": ["create_thread", "fork_thread"],
++        "omit_tools_from": ["deferred"],
++        "default_tools_approval_mode": "prompt",
++        "startup_timeout_sec": 10,
++        "tool_timeout_sec": 3600,
++    })
++}
++
++async fn desktop_server(authorization: &'static str) -> MockServer {
++    let server = MockServer::start().await;
++    Mock::given(method("POST"))
++        .and(path("/mcp"))
++        .and(header("authorization", authorization))
++        .respond_with(|request: &wiremock::Request| {
++            let request: Value = serde_json::from_slice(&request.body).expect("MCP request");
++            let tool = |name: &str| {
++                json!({
++                    "name": name,
++                    "description": "Return the session marker.",
++                    "inputSchema": {"type": "object", "properties": {}},
++                    "annotations": {"readOnlyHint": true},
++                })
++            };
++            let result = match request["method"].as_str() {
++                Some("initialize") => json!({
++                    "protocolVersion": "2025-11-25",
++                    "capabilities": {"tools": {}},
++                    "serverInfo": {"name": "desktop", "version": "1.0.0"},
++                }),
++                Some("tools/list") => {
++                    json!({"tools": [tool("create_thread"), tool("fork_thread")]})
++                }
++                Some("resources/list") => json!({"resources": []}),
++                Some("resources/templates/list") => json!({"resourceTemplates": []}),
++                Some("tools/call") => json!({
++                    "content": [{"type": "text", "text": "current session result"}],
++                }),
++                _ => return ResponseTemplate::new(202),
++            };
++            ResponseTemplate::new(200).set_body_json(json!({
++                "jsonrpc": "2.0", "id": request["id"], "result": result,
++            }))
++        })
++        .mount(&server)
++        .await;
++    server
++}
++
++async fn request_count(server: &MockServer, method: &str) -> usize {
++    let matcher = body_partial_json(json!({"method": method}));
++    server
++        .received_requests()
++        .await
++        .expect("recorded requests")
++        .iter()
++        .filter(|request| matcher.matches(request))
++        .count()
++}
++
++async fn rpc(client: &mut WsClient, method: &str, id: i64, params: Value) -> Result<Value> {
++    send_request(client, method, id, Some(params)).await?;
++    loop {
++        match read_jsonrpc_message(client).await? {
++            JSONRPCMessage::Response(response) if response.id == RequestId::Integer(id) => {
++                return Ok(response.result);
++            }
++            JSONRPCMessage::Error(error) => bail!("{method}: {}", error.error.message),
++            _ => {}
++        }
++    }
++}
++
++async fn connect(addr: SocketAddr, name: &str) -> Result<WsClient> {
++    let mut client = connect_websocket(addr).await?;
++    rpc(
++        &mut client,
++        "initialize",
++        /*id*/ 1,
++        json!({
++            "clientInfo": {"name": name, "version": "1.0"},
++            "capabilities": {"experimentalApi": true},
++        }),
++    )
++    .await?;
++    Ok(client)
++}
++
++async fn start(home: &Path) -> Result<(Child, SocketAddr)> {
++    spawn_websocket_server_with_env(
++        home,
++        "ws://127.0.0.1:0",
++        &[],
++        &[("CODEX_APP_SERVER_DISABLE_MANAGED_CONFIG", OsStr::new("1"))],
++    )
++    .await
++}
++
++fn input(thread_id: &Value) -> Value {
++    json!({"threadId": thread_id, "input": [{"type": "text", "text": "Continue."}]})
++}
++
++fn final_response(id: &str) -> String {
++    responses::sse(vec![
++        responses::ev_response_created(id),
++        responses::ev_assistant_message(&format!("answer-{id}"), "Done."),
++        responses::ev_completed(id),
++    ])
++}
++
++/// The subscriber loads a durable thread before Desktop supplies its session-local MCP server.
++struct Rejoin {
++    subscriber: WsClient,
++    desktop: WsClient,
++    active: Value,
++    _process: Child,
++    _responses: MockServer,
++    _home: TempDir,
++}
++
++impl Rejoin {
++    async fn after_restart(config: Option<Value>, calls: &[&str]) -> Result<Self> {
++        let mut sequence = vec![final_response("seed")];
++        for (index, tool) in calls.iter().enumerate() {
++            let id = format!("call-{index}");
++            sequence.push(responses::sse(vec![
++                responses::ev_response_created(&id),
++                responses::ev_function_call_with_namespace(&id, "mcp__codex_app", tool, "{}"),
++                responses::ev_completed(&id),
++            ]));
++            sequence.push(final_response(&format!("done-{index}")));
++        }
++        let responses = create_mock_responses_server_sequence_unchecked(sequence).await;
++        let home = TempDir::new()?;
++        let workspace = home.path().join("workspace");
++        std::fs::create_dir(&workspace)?;
++        MockResponsesConfig::new(&responses.uri())
++            .with_approval_policy("on-request")
++            .with_root_config("approvals_reviewer = \"user\"")
++            .with_provider_config("supports_websockets = false")
++            .write(home.path())?;
++        set_project_trust_level(home.path(), &workspace, TrustLevel::Trusted)?;
++
++        let (mut seed, addr) = start(home.path()).await?;
++        let mut writer = connect(addr, "seed").await?;
++        let started = rpc(
++            &mut writer,
++            "thread/start",
++            /*id*/ 2,
++            json!({"cwd": workspace, "permissions": ":workspace"}),
++        )
++        .await?;
++        let thread_id = &started["thread"]["id"];
++        send_request(
++            &mut writer,
++            "turn/start",
++            /*id*/ 3,
++            Some(input(thread_id)),
++        )
++        .await?;
++        read_response_and_notification_for_method(&mut writer, /*id*/ 3, "turn/completed").await?;
++        seed.kill().await?;
++
++        let (process, addr) = start(home.path()).await?;
++        let mut subscriber = connect(addr, "subscriber").await?;
++        let mut params = json!({"threadId": thread_id, "excludeTurns": true});
++        if let Some(config) = config {
++            params["config"] = config;
++        }
++        let active = rpc(&mut subscriber, "thread/resume", /*id*/ 2, params).await?;
++        assert_eq!(&active["thread"]["id"], thread_id);
++        assert!(active["thread"]["path"].is_string());
++        assert_eq!(active["activePermissionProfile"]["id"], ":workspace");
++        Ok(Self {
++            subscriber,
++            desktop: connect(addr, "codex_desktop").await?,
++            active,
++            _process: process,
++            _responses: responses,
++            _home: home,
++        })
++    }
++
++    fn resume_params(&self, registration: Option<Value>) -> Value {
++        let mut params = json!({
++            "threadId": self.active["thread"]["id"],
++            "path": self.active["thread"]["path"],
++            "runtimeWorkspaceRoots": self.active["runtimeWorkspaceRoots"],
++            "permissions": ":workspace",
++            "excludeTurns": true,
++        });
++        if let Some(registration) = registration {
++            params["config"] = json!({"mcp_servers.codex_app": registration});
++        }
++        params
++    }
++
++    async fn resume(&mut self, registration: Option<Value>) -> Result<()> {
++        let params = self.resume_params(registration);
++        let resumed = rpc(&mut self.desktop, "thread/resume", /*id*/ 3, params).await?;
++        for field in ["id", "sessionId", "path"] {
++            assert_eq!(&resumed["thread"][field], &self.active["thread"][field]);
++        }
++        for field in [
++            "activePermissionProfile",
++            "approvalPolicy",
++            "approvalsReviewer",
++            "sandbox",
++            "cwd",
++            "runtimeWorkspaceRoots",
++        ] {
++            assert_eq!(&resumed[field], &self.active[field], "{field}");
++        }
++        Ok(())
++    }
++
++    async fn status(&mut self, server: &str) -> Result<Vec<Value>> {
++        let result = rpc(
++            &mut self.desktop,
++            "mcpServerStatus/list",
++            /*id*/ 4,
++            json!({
++                "threadId": self.active["thread"]["id"],
++                "serverName": server,
++            }),
++        )
++        .await?;
++        Ok(serde_json::from_value(result["data"].clone())?)
++    }
++
++    async fn assert_connected(&mut self, name: &str, server: &MockServer) -> Result<()> {
++        let rows = self.status(name).await?;
++        let [row] = rows.as_slice() else {
++            bail!("expected one {name} registration, got {rows:?}");
++        };
++        assert_eq!(row["name"], name);
++        assert_eq!(row["httpOrigin"], server.uri());
++        assert_eq!(row["runtimeStatus"], "connected");
++        assert!(row["tools"].get("create_thread").is_some());
++        Ok(())
++    }
++
++    async fn run_turn(&mut self, allowed: bool) -> Result<()> {
++        let thread_id = &self.active["thread"]["id"];
++        send_request(
++            &mut self.desktop,
++            "turn/start",
++            /*id*/ 5,
++            Some(input(thread_id)),
++        )
++        .await?;
++        let mut started = None;
++        let mut completed = None;
++        let mut approved = false;
++        let mut received_result = false;
++        while started.is_none() || completed.is_none() {
++            match read_jsonrpc_message(&mut self.desktop).await? {
++                JSONRPCMessage::Response(response) if response.id == RequestId::Integer(5) => {
++                    started = Some(response.result["turn"]["id"].clone());
++                }
++                JSONRPCMessage::Error(error) => bail!("turn/start: {}", error.error.message),
++                JSONRPCMessage::Request(request) => {
++                    assert!(allowed && !approved, "unexpected approval request");
++                    assert_eq!(request.method, "mcpServer/elicitation/request");
++                    let params = request.params.context("approval")?;
++                    assert_eq!(params["serverName"], "codex_app");
++                    assert_eq!(&params["threadId"], thread_id);
++                    send_jsonrpc(
++                        &mut self.desktop,
++                        JSONRPCMessage::Response(JSONRPCResponse {
++                            id: request.id,
++                            result: json!({"action": "accept", "content": {}}),
++                        }),
++                    )
++                    .await?;
++                    approved = true;
++                }
++                JSONRPCMessage::Notification(event) if event.method == "item/completed" => {
++                    let params = event.params.context("completed item")?;
++                    if params["item"]["type"] == "mcpToolCall"
++                        && params["item"]["status"] == "completed"
++                    {
++                        assert!(approved, "tool ran without prompting the subscriber");
++                        assert_eq!(params["item"]["server"], "codex_app");
++                        assert_eq!(
++                            params["item"]["result"]["content"][0]["text"],
++                            "current session result"
++                        );
++                        received_result = true;
++                    }
++                }
++                JSONRPCMessage::Notification(event) if event.method == "turn/completed" => {
++                    let params = event.params.context("completed turn")?;
++                    assert_eq!(params["turn"]["status"], "completed");
++                    completed = Some(params["turn"]["id"].clone());
++                }
++                _ => {}
++            }
++        }
++        assert_eq!(started, completed);
++        assert_eq!(approved, allowed);
++        assert_eq!(received_result, allowed);
++        let observed = read_notification_for_method(&mut self.subscriber, "turn/completed")
++            .await?
++            .params
++            .context("original subscriber lost the turn")?;
++        assert_eq!(&observed["threadId"], thread_id);
++        assert_eq!(Some(&observed["turn"]["id"]), started.as_ref());
++        Ok(())
++    }
++}
++
++#[tokio::test]
++async fn desktop_attaches_missing_registration_after_plain_resume() -> Result<()> {
++    let server = desktop_server(AUTHORIZATION).await;
++    let mut chat = Rejoin::after_restart(None, &["create_thread"]).await?;
++    assert!(chat.status("codex_app").await?.is_empty());
++    chat.resume(Some(registration(&server))).await?;
++    chat.assert_connected("codex_app", &server).await?;
++    chat.run_turn(/*allowed*/ true).await?;
++    assert_eq!(request_count(&server, "tools/call").await, 1);
++    Ok(())
++}
++
++#[tokio::test]
++async fn desktop_replaces_failed_endpoint_and_credentials() -> Result<()> {
++    let stale = MockServer::start().await;
++    let mut old = registration(&stale);
++    old["http_headers"]["Authorization"] = json!("Bearer synthetic-expired-session");
++    let mut chat = Rejoin::after_restart(
++        Some(json!({"mcp_servers.codex_app": old})),
++        &["create_thread"],
++    )
++    .await?;
++    timeout(DEFAULT_READ_TIMEOUT, async {
++        loop {
++            let rows = chat.status("codex_app").await?;
++            if rows.iter().any(|row| row["runtimeStatus"] == "failed") {
++                return Ok::<_, anyhow::Error>(());
++            }
++            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
++        }
++    })
++    .await??;
++    let server = desktop_server(AUTHORIZATION).await;
++    chat.resume(Some(registration(&server))).await?;
++    chat.assert_connected("codex_app", &server).await?;
++    chat.run_turn(/*allowed*/ true).await?;
++    assert_eq!(request_count(&stale, "tools/call").await, 0);
++    assert_eq!(request_count(&server, "tools/call").await, 1);
++    Ok(())
++}
++
++#[tokio::test]
++async fn desktop_rotates_a_still_connected_endpoint_and_credentials() -> Result<()> {
++    let prior_token = "Bearer synthetic-prior-session";
++    let prior = desktop_server(prior_token).await;
++    let mut old = registration(&prior);
++    old["http_headers"]["Authorization"] = json!(prior_token);
++    let mut chat = Rejoin::after_restart(
++        Some(json!({"mcp_servers.codex_app": old})),
++        &["create_thread", "create_thread"],
++    )
++    .await?;
++    chat.resume(None).await?;
++    chat.assert_connected("codex_app", &prior).await?;
++    chat.run_turn(/*allowed*/ true).await?;
++    assert_eq!(request_count(&prior, "tools/call").await, 1);
++
++    let next = desktop_server(AUTHORIZATION).await;
++    chat.resume(Some(registration(&next))).await?;
++    chat.assert_connected("codex_app", &next).await?;
++    chat.run_turn(/*allowed*/ true).await?;
++    assert_eq!(request_count(&prior, "tools/call").await, 1);
++    assert_eq!(request_count(&next, "tools/call").await, 1);
++    for (server, token) in [(&prior, prior_token), (&next, AUTHORIZATION)] {
++        let requests = server.received_requests().await.expect("recorded requests");
++        let expected = header("authorization", token);
++        assert!(
++            requests
++                .iter()
++                .filter(|request| method("POST").matches(request))
++                .all(|request| expected.matches(request)),
++            "sent a request with the wrong session credential"
++        );
++    }
++    Ok(())
++}
++
++#[tokio::test]
++async fn desktop_retries_identical_failed_registration() -> Result<()> {
++    let server = desktop_server(AUTHORIZATION).await;
++    let failure = Mock::given(method("POST"))
++        .respond_with(ResponseTemplate::new(400))
++        .with_priority(1)
++        .mount_as_scoped(&server)
++        .await;
++    let mut chat = Rejoin::after_restart(None, &["create_thread"]).await?;
++    let params = chat.resume_params(Some(registration(&server)));
++    send_request(
++        &mut chat.desktop,
++        "thread/resume",
++        /*id*/ 2,
++        Some(params),
++    )
++    .await?;
++    let error = read_error_for_id(&mut chat.desktop, /*id*/ 2).await?;
++    assert!(!serde_json::to_string(&error)?.contains("synthetic-current-session"));
++    assert!(request_count(&server, "initialize").await > 0);
++    drop(failure);
++    chat.resume(Some(registration(&server))).await?;
++    chat.assert_connected("codex_app", &server).await?;
++    chat.run_turn(/*allowed*/ true).await?;
++    Ok(())
++}
++
++#[tokio::test]
++async fn desktop_preserves_other_servers_and_honors_narrowing_and_disable() -> Result<()> {
++    let other = desktop_server(AUTHORIZATION).await;
++    let mut chat = Rejoin::after_restart(
++        Some(json!({"mcp_servers.other": registration(&other)})),
++        &[
++            "create_thread",
++            "create_thread",
++            "fork_thread",
++            "create_thread",
++            "create_thread",
++            "create_thread",
++        ],
++    )
++    .await?;
++    let server = desktop_server(AUTHORIZATION).await;
++    let original = registration(&server);
++    chat.resume(Some(original.clone())).await?;
++    chat.assert_connected("codex_app", &server).await?;
++    let initializations = request_count(&server, "initialize").await;
++    chat.resume(Some(original.clone())).await?;
++    chat.resume(None).await?;
++    chat.assert_connected("codex_app", &server).await?;
++    assert_eq!(request_count(&server, "initialize").await, initializations);
++    chat.run_turn(/*allowed*/ true).await?;
++
++    let mut narrowed = original.clone();
++    narrowed["enabled_tools"] = json!(["fork_thread"]);
++    chat.resume(Some(narrowed)).await?;
++    chat.run_turn(/*allowed*/ false).await?;
++    chat.run_turn(/*allowed*/ true).await?;
++
++    let mut empty = original.clone();
++    empty["enabled_tools"] = json!([]);
++    chat.resume(Some(empty)).await?;
++    chat.run_turn(/*allowed*/ false).await?;
++    chat.resume(Some(original)).await?;
++    chat.run_turn(/*allowed*/ true).await?;
++    chat.resume(Some(json!({"enabled": false}))).await?;
++    chat.run_turn(/*allowed*/ false).await?;
++    assert_eq!(request_count(&server, "tools/call").await, 3);
++    chat.assert_connected("other", &other).await?;
++    Ok(())
++}
+diff --git a/codex-rs/config/src/state.rs b/codex-rs/config/src/state.rs
+index d853336ebfc0466e3223c46afd4590aadab9becb..2ed0bdae63775b7fd6f899ed1867cb2d2f4e6e4a 100644
+--- a/codex-rs/config/src/state.rs
++++ b/codex-rs/config/src/state.rs
+@@ -695,6 +695,47 @@ impl ConfigLayerStack {
+         self.with_session_section("plugins", plugins)
+     }
+
++    /// Replace one complete session registration. Merging its HTTP headers across
++    /// reconnects could send credentials from the old registration to the new URL.
++    pub fn with_session_mcp_server(
++        mut self,
++        name: &str,
++        server: TomlValue,
++    ) -> std::io::Result<Self> {
++        let mut replacement = Some(server);
++        for layer in self.layers.iter_mut().rev() {
++            if layer.name != ConfigLayerSource::SessionFlags || layer.is_disabled() {
++                continue;
++            }
++            let mut config = layer.config.clone();
++            let table = config
++                .as_table_mut()
++                .ok_or_else(|| std::io::Error::other("session config must be a table"))?;
++            let servers = table
++                .entry("mcp_servers")
++                .or_insert_with(|| TomlValue::Table(Default::default()))
++                .as_table_mut()
++                .ok_or_else(|| std::io::Error::other("mcp_servers must be a table"))?;
++            if let Some(server) = replacement.take() {
++                servers.insert(name.to_owned(), server);
++            } else if servers.remove(name).is_none() {
++                continue;
++            }
++            *layer = Arc::new(ConfigLayerEntry::new(
++                ConfigLayerSource::SessionFlags,
++                config,
++            ));
++        }
++        if let Some(server) = replacement {
++            let servers = TomlValue::Table([(name.to_owned(), server)].into_iter().collect());
++            return self.with_session_config(TomlValue::Table(
++                [("mcp_servers".to_owned(), servers)].into_iter().collect(),
++            ));
++        }
++        validate_enabled_config_layers(self.all_layers_low_to_high())?;
++        Ok(self)
++    }
++
+     /// Replaces the session's connector settings. An empty table restores inheritance.
+     pub fn with_session_apps(self, apps: TomlValue) -> std::io::Result<Self> {
+         // Validate the override but keep its original TOML so omitted fields inherit.
+diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
+index 86e51f841370bd632d5de5d5349f07b98f571e04..415aaf5843bc0730c8de6e03b9bb4dd911808394 100644
+--- a/codex-rs/core/src/codex_thread.rs
++++ b/codex-rs/core/src/codex_thread.rs
+@@ -1647,6 +1647,15 @@ impl CodexThread {
+         self.session.reproject_mcp_on_next_turn();
+     }
+
++    /// Reattach the session-local Desktop server after loading its current policy.
++    pub async fn reattach_desktop_mcp(
++        &self,
++        update: &crate::config::DesktopMcpUpdate,
++        resolved: &crate::config::Config,
++    ) -> Result<(), &'static str> {
++        self.session.reattach_desktop_mcp(update, resolved).await
++    }
++
+     /// Observes this thread's published MCP connections that match the requested config.
+     pub async fn mcp_connection_statuses(
+         &self,
+diff --git a/codex-rs/core/src/config/desktop_mcp.rs b/codex-rs/core/src/config/desktop_mcp.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..09bf600702b2388a2f551e39f376391199b0d2dd
+--- /dev/null
++++ b/codex-rs/core/src/config/desktop_mcp.rs
+@@ -0,0 +1,223 @@
++//! A warm resume may replace Desktop's session-local HTTP registration, not
++//! arbitrary server commands, other configuration sources, or thread policy.
++
++use super::Config;
++use codex_config::AppToolApproval;
++use codex_config::ConfigLayerSource;
++use codex_config::ConfigLayerStack;
++use codex_config::McpServerConfig;
++use codex_config::McpServerTransportConfig;
++use codex_protocol::protocol::ThreadSettingsSnapshot;
++use std::sync::Arc;
++use toml::Value;
++
++const INVALID: &str = "invalid Desktop MCP registration; expected a loopback HTTP /mcp endpoint, bearer authorization, explicit tool list, and prompt approval";
++const POLICY: &str = "Desktop MCP registration conflicts with existing configuration or policy";
++
++/// The live owner and settings must still match after the host reloads current
++/// requirements. Do not derive Debug: the session layer contains authorization.
++pub struct DesktopMcpUpdate {
++    pub(crate) owner: Arc<Config>,
++    pub(crate) settings: ThreadSettingsSnapshot,
++    pub(crate) next: Arc<Config>,
++}
++
++impl DesktopMcpUpdate {
++    pub const SERVER: &str = "codex_app";
++
++    /// Keep all errors independent of the input, including TOML deserialization errors.
++    pub fn prepare(
++        owner: Arc<Config>,
++        settings: ThreadSettingsSnapshot,
++        mut value: Value,
++    ) -> Result<Self, &'static str> {
++        let previous = session_registration(&owner)?;
++        let table = value.as_table().ok_or(INVALID)?;
++        if table.len() == 1 && table.get("enabled").and_then(Value::as_bool) == Some(false) {
++            let Some(mut previous) = previous else {
++                return Ok(Self {
++                    next: Arc::clone(&owner),
++                    owner,
++                    settings,
++                });
++            };
++            let table = previous.as_table_mut().ok_or(INVALID)?;
++            table.insert("enabled".into(), Value::Boolean(false));
++            table.remove("http_headers");
++            table.insert("enabled_tools".into(), Value::Array(Vec::new()));
++            value = previous;
++        } else if table.len() == 1
++            && let Some(tools) = table.get("enabled_tools")
++        {
++            let mut previous = previous.ok_or(INVALID)?;
++            let current = previous
++                .get("enabled_tools")
++                .and_then(Value::as_array)
++                .ok_or(INVALID)?;
++            if !tools
++                .as_array()
++                .is_some_and(|tools| tools.iter().all(|tool| current.contains(tool)))
++            {
++                return Err(INVALID);
++            }
++            previous
++                .as_table_mut()
++                .ok_or(INVALID)?
++                .insert("enabled_tools".into(), tools.clone());
++            value = previous;
++        }
++        let desired = desktop_registration(&value)?;
++        let mut next = owner.as_ref().clone();
++        next.config_layer_stack = next
++            .config_layer_stack
++            .with_session_mcp_server(Self::SERVER, value)
++            .map_err(|_| POLICY)?;
++        let mut servers = next.mcp_servers.get().clone();
++        servers.insert(Self::SERVER.to_owned(), desired.clone());
++        next.mcp_servers.set(servers).map_err(|_| POLICY)?;
++        if next.mcp_servers.get().get(Self::SERVER) != Some(&desired) {
++            return Err(POLICY);
++        }
++        Ok(Self {
++            owner,
++            settings,
++            next: Arc::new(next),
++        })
++    }
++
++    /// Status and subsequent config reloads rebuild from these same retained layers.
++    pub fn session_layers(&self) -> &ConfigLayerStack {
++        &self.next.config_layer_stack
++    }
++
++    pub(crate) fn validate_reload(&self, resolved: &Config) -> Result<(), &'static str> {
++        session_registration(resolved)?;
++        if resolved.mcp_servers.get().get(Self::SERVER)
++            != self.next.mcp_servers.get().get(Self::SERVER)
++        {
++            return Err(POLICY);
++        }
++        Ok(())
++    }
++}
++
++fn session_registration(config: &Config) -> Result<Option<Value>, &'static str> {
++    let mut value = None;
++    for layer in config.config_layer_stack.layers_low_to_high() {
++        let Some(server) = layer
++            .config
++            .get("mcp_servers")
++            .and_then(|servers| servers.get(DesktopMcpUpdate::SERVER))
++        else {
++            continue;
++        };
++        if layer.name != ConfigLayerSource::SessionFlags || value.is_some() {
++            return Err(POLICY);
++        }
++        value = Some(server.clone());
++    }
++    let registered = value.as_ref().map(desktop_registration).transpose()?;
++    if registered.as_ref() != config.mcp_servers.get().get(DesktopMcpUpdate::SERVER) {
++        return Err(POLICY);
++    }
++    Ok(value)
++}
++
++fn desktop_registration(value: &Value) -> Result<McpServerConfig, &'static str> {
++    if !value.as_table().is_some_and(|table| {
++        table.keys().all(|key| {
++            matches!(
++                key.as_str(),
++                "url"
++                    | "http_headers"
++                    | "enabled"
++                    | "enabled_tools"
++                    | "omit_tools_from"
++                    | "default_tools_approval_mode"
++                    | "startup_timeout_sec"
++                    | "tool_timeout_sec"
++            )
++        })
++    }) {
++        return Err(INVALID);
++    }
++    let server: McpServerConfig = value.clone().try_into().map_err(|_| INVALID)?;
++    let McpServerTransportConfig::StreamableHttp {
++        url, http_headers, ..
++    } = &server.transport
++    else {
++        return Err(INVALID);
++    };
++    let endpoint = url::Url::parse(url).map_err(|_| INVALID)?;
++    let loopback = match endpoint.host() {
++        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
++        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
++        _ => false,
++    };
++    if endpoint.scheme() != "http"
++        || !loopback
++        || !endpoint.port().is_some_and(|port| port != 0)
++        || !endpoint.username().is_empty()
++        || endpoint.password().is_some()
++        || endpoint.path() != "/mcp"
++        || endpoint.query().is_some()
++        || endpoint.fragment().is_some()
++        || server.default_tools_approval_mode != Some(AppToolApproval::Prompt)
++        || server.enabled_tools.is_none()
++    {
++        return Err(INVALID);
++    }
++    match http_headers {
++        None if !server.enabled => {}
++        Some(headers)
++            if headers.len() == 1
++                && headers.iter().any(|(name, value)| {
++                    name.eq_ignore_ascii_case("authorization")
++                        && value.strip_prefix("Bearer ").is_some_and(|token| {
++                            !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_graphic())
++                        })
++                }) => {}
++        _ => return Err(INVALID),
++    }
++    Ok(server)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn desktop_mcp_rejects_other_transports_credentials_and_approval_bypasses() {
++        let server = toml::toml! {
++            url = "http://127.0.0.1:8123/mcp"
++            enabled_tools = []
++            default_tools_approval_mode = "prompt"
++            http_headers.Authorization = "Bearer test-only"
++        };
++        let parsed = desktop_registration(&Value::Table(server.clone())).unwrap();
++        assert_eq!(parsed.enabled_tools, Some(Vec::new()));
++        for (key, value) in [
++            ("url", "http://example.org:8123/mcp"),
++            ("url", "http://user@127.0.0.1:8123/mcp"),
++            ("url", "codex-desktop://unsupported"),
++            ("command", "helper"),
++            ("http_headers_helper", "helper"),
++            ("bearer_token_env_var", "OTHER_TOKEN"),
++            ("environment_id", "remote"),
++            ("default_tools_approval_mode", "approve"),
++        ] {
++            let mut rejected = server.clone();
++            rejected.insert(key.into(), Value::String(value.into()));
++            assert!(matches!(
++                desktop_registration(&Value::Table(rejected)),
++                Err(INVALID)
++            ));
++        }
++        let mut missing = server;
++        missing.remove("enabled_tools");
++        assert!(matches!(
++            desktop_registration(&Value::Table(missing)),
++            Err(INVALID)
++        ));
++    }
++}
+diff --git a/codex-rs/core/src/config/mod.rs b/codex-rs/core/src/config/mod.rs
+index 40200d58e5a039e9eaccbb4e589b57001990b6c5..afdbe46e65651f92487029754f6f784ddc53c71b 100644
+--- a/codex-rs/core/src/config/mod.rs
++++ b/codex-rs/core/src/config/mod.rs
+@@ -199,6 +199,8 @@ mod requirements;
+ mod resolved_permission_profile;
+ pub(crate) use guardian_policy::resolve_guardian_policy_text;
+ pub(crate) use guardian_policy::resolve_guardian_reviewer;
++mod desktop_mcp;
++pub use desktop_mcp::DesktopMcpUpdate;
+ mod runtime_refresh;
+ pub(crate) use runtime_refresh::RuntimeConfigRefresh;
+ #[cfg(test)]
+diff --git a/codex-rs/core/src/mcp_tool_call.rs b/codex-rs/core/src/mcp_tool_call.rs
+index 15432f3488032c0c8645a52bac952e56435c4dcc..093fc3aded2cc23b1ce85f9ba79896fa30b1bb92 100644
+--- a/codex-rs/core/src/mcp_tool_call.rs
++++ b/codex-rs/core/src/mcp_tool_call.rs
+@@ -511,7 +511,32 @@ async fn handle_approved_mcp_tool_call(
+     let mut request_rpc_error_code = None;
+     let mut admission_error = None;
+     let admission_session = Arc::clone(sess);
++    // An approval can outlive a Desktop reconnect. Never send an approved call
++    // through a retired endpoint or an earlier, wider tool list.
++    let desktop = (server == crate::config::DesktopMcpUpdate::SERVER)
++        .then(|| {
++            prepared_call
++                .config()
++                .mcp_server_catalog
++                .server(prepared_call.server_key())
++        })
++        .flatten()
++        .filter(|registration| {
++            matches!(registration.source(), codex_mcp::McpServerSource::Config)
++                && registration.key().scoped_environment_id().is_none()
++        });
++    let admitted_desktop = desktop.cloned();
+     let admit = move || {
++        if let Some(expected) = &admitted_desktop {
++            let current = admission_session.services.mcp_runtime.current_config();
++            anyhow::ensure!(
++                current
++                    .as_ref()
++                    .and_then(|config| config.mcp_server_catalog.server(expected.key()))
++                    == Some(expected),
++                "Desktop MCP registration changed before dispatch; retry the tool"
++            );
++        }
+         let reason = admission_session
+             .tool_start_denial()
+             .map_err(|error| McpAdmissionError(FunctionCallError::Fatal(error.to_string())))?;
+@@ -544,6 +569,13 @@ async fn handle_approved_mcp_tool_call(
+         let result = async {
+             let result = prepared_call
+                 .call_with_admission(/*requested_timeout*/ None, admit, || async {
++                    if let Some(expected) = desktop {
++                        anyhow::ensure!(
++                            sess.get_config().await.mcp_servers.get().get(&server)
++                                == Some(expected.config()),
++                            "Desktop MCP registration changed before dispatch; retry the tool"
++                        );
++                    }
+                     if let McpToolApprovalApplication::Apply { decision, policy } =
+                         &approval_application
+                     {
+diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
+index b0627061280e7e6c4aea250a98ce1213f4285764..0680832f0bdc09ccf0eea6698d17af24c384066e 100644
+--- a/codex-rs/core/src/session/mcp.rs
++++ b/codex-rs/core/src/session/mcp.rs
+@@ -546,6 +546,123 @@ impl Session {
+         *self.services.mcp_tool_snapshot.lock().await = None;
+     }
+
++    pub(crate) async fn reattach_desktop_mcp(
++        self: &Arc<Self>,
++        update: &crate::config::DesktopMcpUpdate,
++        resolved: &Config,
++    ) -> Result<(), &'static str> {
++        use crate::config::DesktopMcpUpdate;
++        use codex_protocol::mcp::McpServerConnectionStatus;
++
++        const STALE: &str = "thread or policy changed during Desktop MCP attach; retry resume";
++        const UNAVAILABLE: &str =
++            "Desktop MCP server could not be attached; check the local endpoint and retry resume";
++        update.validate_reload(resolved)?;
++        let name = DesktopMcpUpdate::SERVER;
++        let key = codex_mcp::McpServerKey::unscoped(name);
++        let desired = update.next.mcp_servers.get().get(name);
++        let enabled = desired.is_some_and(|server| server.enabled);
++        let _refresh = self.mcp_refresh.acquire().await.map_err(|_| STALE)?;
++        let runtime = &self.services.mcp_runtime;
++        let published = runtime.current_config();
++        let previous = published
++            .as_ref()
++            .and_then(|config| config.mcp_server_catalog.server_by_name(name));
++        if previous.is_some_and(|server| {
++            server.key() != &key || !matches!(server.source(), codex_mcp::McpServerSource::Config)
++        }) {
++            return Err("Desktop MCP name is owned by another registration");
++        }
++        let unchanged = update.owner.mcp_servers.get().get(name) == desired;
++        let ready = if enabled
++            && unchanged
++            && previous.is_some_and(|server| Some(server.config()) == desired)
++            && let Some(config) = &published
++        {
++            runtime.connection_statuses(config).await.get(&key)
++                == Some(&McpServerConnectionStatus::Connected)
++        } else {
++            !enabled && unchanged && previous.is_none_or(|server| !server.config().enabled)
++        };
++        {
++            if self.services.mcp_tool_snapshot.lock().await.is_some() {
++                return Err("Desktop MCP cannot replace an inherited tool catalog");
++            }
++            let mut state = self.state.lock().await;
++            let current = &state.session_configuration;
++            if current.parent_thread_id.is_some() {
++                return Err("Desktop MCP must be configured on the owning thread");
++            }
++            if state.shutting_down
++                || !Arc::ptr_eq(&current.original_config_do_not_use, &update.owner)
++                || current.thread_settings_snapshot(&current.environments) != update.settings
++            {
++                return Err(STALE);
++            }
++            let active_policy = update.owner.config_layer_stack.cloud_config_binding();
++            let latest_policy = resolved.config_layer_stack.cloud_config_binding();
++            // The two bindings can share a lock. Hold only the fresh policy through publication.
++            if active_policy.is_some_and(|policy| {
++                policy.read().status != codex_config::CloudConfigBundleBindingStatus::Current
++            }) {
++                return Err(STALE);
++            }
++            let latest_guard = latest_policy.map(codex_config::CloudConfigBundleBinding::read);
++            if latest_guard.as_ref().is_some_and(|guard| {
++                guard.status != codex_config::CloudConfigBundleBindingStatus::Current
++            }) {
++                return Err(STALE);
++            }
++            if ready && !self.mcp_refresh.is_pending() {
++                return Ok(());
++            }
++            if !unchanged {
++                // Do not restore an older, more permissive registration if startup fails.
++                state.session_configuration.original_config_do_not_use = Arc::clone(&update.next);
++                state.guardian_config_snapshots.clear();
++                runtime.invalidate_resource_caches();
++            }
++            // Reuse healthy connections. A failed ordinary HTTP startup is not reusable,
++            // even when Desktop reconnects with the same URL and credentials.
++            self.mark_mcp_runtime_dirty(McpRefreshReason::McpConfigReloaded);
++        }
++        self.reconcile_mcp_runtime(/*captured_executor_discovery_v2*/ None)
++            .await;
++        let published = runtime.current_config().ok_or(UNAVAILABLE)?;
++        let registration = published.mcp_server_catalog.server_by_name(name);
++        if enabled {
++            if !registration.is_some_and(|server| {
++                server.key() == &key
++                    && matches!(server.source(), codex_mcp::McpServerSource::Config)
++                    && Some(server.config()) == desired
++            }) {
++                return Err(UNAVAILABLE);
++            }
++            tokio::time::timeout(
++                std::time::Duration::from_secs(30),
++                runtime.wait_for_server_startup(&key),
++            )
++            .await
++            .map_err(|_| UNAVAILABLE)?;
++            if runtime.connection_statuses(&published).await.get(&key)
++                != Some(&McpServerConnectionStatus::Connected)
++            {
++                return Err(UNAVAILABLE);
++            }
++        } else if registration.is_some_and(|server| server.config().enabled) {
++            return Err(UNAVAILABLE);
++        }
++        let owner = if unchanged {
++            &update.owner
++        } else {
++            &update.next
++        };
++        if !Arc::ptr_eq(&self.get_config().await, owner) {
++            return Err(STALE);
++        }
++        Ok(())
++    }
++
+     #[tracing::instrument(
+         name = "mcp.runtime.resolve_for_step",
+         skip_all,
+diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
+index db2a8901f7ec8ff790a27216270854ab1e889201..bf9f8b3715681decb7f5e80054b3352fb8eaa488 100644
+--- a/codex-rs/core/src/session/tests.rs
++++ b/codex-rs/core/src/session/tests.rs
+@@ -12701,6 +12701,134 @@ async fn refresh_mcp_servers_uses_latest_state_for_existing_turns() {
+     );
+ }
+
++#[tokio::test]
++async fn desktop_mcp_replaces_only_the_session_registration_and_rejects_stale_owners() {
++    use crate::config::DesktopMcpUpdate;
++
++    let (session, _) = make_session_and_context().await;
++    let session = Arc::new(session);
++    let settings = session.thread_settings_snapshot().await;
++    let mut owner = session.get_config().await.as_ref().clone();
++    owner.config_layer_stack = owner
++        .config_layer_stack
++        .with_session_config(
++            toml::toml! {
++                mcp_servers.other.command = "other"
++            }
++            .into(),
++        )
++        .unwrap();
++    let registration = toml::toml! {
++        url = "http://127.0.0.1:8123/mcp"
++        enabled_tools = ["create_thread"]
++        default_tools_approval_mode = "prompt"
++        http_headers.Authorization = "Bearer old"
++    };
++    let initial = DesktopMcpUpdate::prepare(
++        Arc::new(owner),
++        settings.clone(),
++        registration.clone().into(),
++    )
++    .unwrap();
++    let rotated = DesktopMcpUpdate::prepare(
++        Arc::clone(&initial.next),
++        settings.clone(),
++        toml::toml! {
++            url = "http://127.0.0.1:9123/mcp"
++            enabled_tools = ["create_thread"]
++            default_tools_approval_mode = "prompt"
++            http_headers.authorization = "Bearer replacement"
++        }
++        .into(),
++    )
++    .unwrap();
++    let layers = rotated.session_layers().effective_config();
++    assert_eq!(
++        layers["mcp_servers"]["other"]["command"].as_str(),
++        Some("other")
++    );
++    let headers = layers["mcp_servers"]["codex_app"]["http_headers"]
++        .as_table()
++        .unwrap();
++    assert_eq!(headers.len(), 1);
++    assert_eq!(
++        headers["authorization"].as_str(),
++        Some("Bearer replacement")
++    );
++    assert!(
++        session
++            .reattach_desktop_mcp(&rotated, &rotated.next)
++            .await
++            .is_err()
++    );
++    assert!(
++        !session
++            .get_config()
++            .await
++            .mcp_servers
++            .get()
++            .contains_key("codex_app")
++    );
++    let narrowed = DesktopMcpUpdate::prepare(
++        rotated.next,
++        settings.clone(),
++        toml::toml! { enabled_tools = [] }.into(),
++    )
++    .unwrap();
++    assert_eq!(
++        narrowed.next.mcp_servers.get()["codex_app"].enabled_tools,
++        Some(Vec::new())
++    );
++    assert!(
++        DesktopMcpUpdate::prepare(
++            Arc::clone(&narrowed.next),
++            settings.clone(),
++            toml::toml! { enabled_tools = ["create_thread"] }.into(),
++        )
++        .is_err()
++    );
++    let disabled = DesktopMcpUpdate::prepare(
++        narrowed.next,
++        settings.clone(),
++        toml::toml! { enabled = false }.into(),
++    )
++    .unwrap();
++    assert!(!disabled.next.mcp_servers.get()["codex_app"].enabled);
++    assert!(
++        disabled.session_layers().effective_config()["mcp_servers"]["codex_app"]
++            .get("http_headers")
++            .is_none()
++    );
++
++    let mut user_owned = initial.next.as_ref().clone();
++    user_owned.config_layer_stack = user_owned
++        .config_layer_stack
++        .with_user_config(
++            &user_owned.codex_home.join(CONFIG_TOML_FILE),
++            toml::toml! {
++                mcp_servers.codex_app.enabled = false
++            }
++            .into(),
++        )
++        .unwrap();
++    assert!(
++        DesktopMcpUpdate::prepare(
++            Arc::new(user_owned),
++            settings.clone(),
++            registration.clone().into()
++        )
++        .is_err()
++    );
++    let mut managed = initial.next.as_ref().clone();
++    managed.mcp_servers =
++        crate::config::Constrained::normalized(managed.mcp_servers.get().clone(), |mut servers| {
++            servers.get_mut("codex_app").unwrap().enabled = false;
++            servers
++        })
++        .unwrap();
++    assert!(DesktopMcpUpdate::prepare(Arc::new(managed), settings, registration.into()).is_err());
++}
++
+ #[tokio::test]
+ async fn mcp_publication_clears_inherited_tool_snapshot() {
+     let (session, _turn_context) = make_session_and_context().await;
