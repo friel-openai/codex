@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 50514c5874c60d5639bbe5fe4bfdd970f883c16e..cadff975d0cd05e6b497ce3802d5416aebbbdb74 100644
+index 86fe1f8fcb7beae85928b0c2cafcdc563bedb6b5..ac6df31fffa1be4eb1886c298973ccd302ed3659 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4315,6 +4315,21 @@ impl ThreadRequestProcessor {
+@@ -4325,6 +4325,21 @@ impl ThreadRequestProcessor {
              SortDirection::Asc => StoreSortDirection::Asc,
              SortDirection::Desc => StoreSortDirection::Desc,
          };
@@ -24,7 +24,7 @@ index 50514c5874c60d5639bbe5fe4bfdd970f883c16e..cadff975d0cd05e6b497ce3802d5416a
          let use_unprojected_history = match cursor.as_deref() {
              Some(cursor) => parse_thread_turns_cursor(cursor).is_ok(),
              None => {
-@@ -4327,8 +4342,26 @@ impl ThreadRequestProcessor {
+@@ -4337,8 +4352,26 @@ impl ThreadRequestProcessor {
                          || self.has_paginated_history_projection(thread_id).await?)
              }
          };
@@ -53,7 +53,7 @@ index 50514c5874c60d5639bbe5fe4bfdd970f883c16e..cadff975d0cd05e6b497ce3802d5416a
                  .unprojected_paginated_thread_turns_list_response(
                      thread_id,
                      cursor.as_deref(),
-@@ -4337,37 +4370,27 @@ impl ThreadRequestProcessor {
+@@ -4347,37 +4380,27 @@ impl ThreadRequestProcessor {
                      items_view,
                  )
                  .await?
@@ -110,7 +110,7 @@ index 50514c5874c60d5639bbe5fe4bfdd970f883c16e..cadff975d0cd05e6b497ce3802d5416a
          let mut turns = Vec::with_capacity(page.turns.len());
          for turn in page.turns {
              let mut turn = stored_turn_to_api_turn(turn, items_view)?;
-@@ -5049,7 +5072,18 @@ impl ThreadRequestProcessor {
+@@ -5059,7 +5082,18 @@ impl ThreadRequestProcessor {
          &self,
          thread_id: ThreadId,
      ) -> Result<(Option<String>, Option<String>), JSONRPCErrorError> {
@@ -130,7 +130,7 @@ index 50514c5874c60d5639bbe5fe4bfdd970f883c16e..cadff975d0cd05e6b497ce3802d5416a
              .unprojected_paginated_thread_turns_list_response(
                  thread_id,
                  /*cursor*/ None,
-@@ -5058,11 +5092,10 @@ impl ThreadRequestProcessor {
+@@ -5068,11 +5102,10 @@ impl ThreadRequestProcessor {
                  TurnItemsView::NotLoaded,
              )
              .await?
@@ -146,7 +146,7 @@ index 50514c5874c60d5639bbe5fe4bfdd970f883c16e..cadff975d0cd05e6b497ce3802d5416a
          let items_page = self
              .unprojected_paginated_thread_items_list_response(
                  thread_id,
-@@ -5170,25 +5203,30 @@ impl ThreadRequestProcessor {
+@@ -5180,25 +5213,30 @@ impl ThreadRequestProcessor {
              after_updated_at_ordinal: None,
              before_updated_at_ordinal: None,
          };
@@ -484,10 +484,10 @@ index dba370070291fba09aefd7eb30728c09852f9280..7749df32812789473225f4d1c7e19c75
  #[test_case(Recovery::Missing; "paginated missing database")]
  #[test_case(Recovery::Corrupt; "paginated corrupt database")]
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index cbd487ab175d740f01a9e216e02db11c5939d1a1..f8bcd24732fdbe2427c547c7c72991cd3644243e 100644
+index 3cfb0fafd9a217fc72e66ccd3a64f3ac8e8fc558..9c3733b74ef6fa6419cd32401da448e2d2ed0d5c 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-@@ -677,6 +677,379 @@ async fn direct_items_page_reads_compressed_leaf_at_recorded_plain_path() -> Res
+@@ -678,6 +678,379 @@ async fn direct_items_page_reads_compressed_leaf_at_recorded_plain_path() -> Res
      Ok(())
  }
 
@@ -868,7 +868,7 @@ index cbd487ab175d740f01a9e216e02db11c5939d1a1..f8bcd24732fdbe2427c547c7c72991cd
  async fn paginated_segmented_history_without_index_returns_latest_five_turns() -> Result<()> {
      let server = create_mock_responses_server_repeating_assistant("Done").await;
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index 032d6b422d6abb045c711b0184756feb299cfab7..f3ae8b19180c9a53ba8d66e782762dbcef8ba7ab 100644
+index b44cfcff975b914150dbf78c48588f9ff2667606..a49858a4b22170f933cac1cfc7e065e18d17104f 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
 @@ -157,6 +157,7 @@ pub use config::RolloutConfigView;
@@ -888,18 +888,18 @@ index 032d6b422d6abb045c711b0184756feb299cfab7..f3ae8b19180c9a53ba8d66e782762dbc
  pub use maintenance::RolloutMaintenanceGuard;
  pub use maintenance::RolloutMaintenanceIntentGuard;
 diff --git a/codex-rs/rollout/src/list.rs b/codex-rs/rollout/src/list.rs
-index 965bdd3358e3f07f3875e1e29fdb1e104d9e39d4..8207c18cf4d7a96ee8ec62ea5a3de7de7c31e4ef 100644
+index 94bb954dc01a679e4924c2860764d5604b3f6018..a81833c5c55f50bbce8b69ba1987c789270625e7 100644
 --- a/codex-rs/rollout/src/list.rs
 +++ b/codex-rs/rollout/src/list.rs
-@@ -3,6 +3,7 @@
- use codex_utils_path as path_utils;
+@@ -4,6 +4,7 @@ use codex_utils_path as path_utils;
+ use memchr::memmem::Finder;
  use std::cmp::Reverse;
  use std::collections::HashMap;
 +use std::collections::HashSet;
  use std::ffi::OsStr;
  use std::fmt;
  use std::io;
-@@ -2023,13 +2024,26 @@ async fn find_thread_path_by_id_from_filenames(
+@@ -2039,13 +2040,26 @@ async fn find_thread_path_by_id_from_filenames(
  }
 
  async fn visit_rollout_filenames<T>(
@@ -926,7 +926,7 @@ index 965bdd3358e3f07f3875e1e29fdb1e104d9e39d4..8207c18cf4d7a96ee8ec62ea5a3de7de
          let mut read_dir = match tokio::fs::read_dir(dir.as_path()).await {
              Ok(read_dir) => read_dir,
              Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-@@ -2089,6 +2103,99 @@ async fn visit_rollout_filenames<T>(
+@@ -2105,6 +2119,99 @@ async fn visit_rollout_filenames<T>(
      Ok(None)
  }
 
@@ -1026,7 +1026,7 @@ index 965bdd3358e3f07f3875e1e29fdb1e104d9e39d4..8207c18cf4d7a96ee8ec62ea5a3de7de
  /// Returns every canonical active or archived rollout file owned by `thread_id`.
  ///
  /// A reverted thread can retain several physical rollout IDs. This returns every physical file
-@@ -2165,6 +2272,45 @@ pub async fn index_rollout_paths_by_rollout_id(
+@@ -2181,6 +2288,45 @@ pub async fn index_rollout_paths_by_rollout_id(
      Ok(paths)
  }
 
@@ -1088,10 +1088,10 @@ index 63edd0f1b4e3d0d3044801860cade6f7fdacfb2c..83f25055e8bb19a1a5e75b313b07191a
      #[default]
      Untrusted,
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 7dab51eed7d9b82da4b425afea6755bd71e233d7..7c0bea2ee7d15a904648d102fb959976652ef20b 100644
+index b37a96b469de4b4f0f98f62c1ddd250de96a30d6..1f0fcd559ceca91e07c72d4e0b36e41afa031dc9 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -584,14 +584,73 @@ impl LocalThreadStore {
+@@ -594,14 +594,73 @@ impl LocalThreadStore {
          &self,
          thread_id: ThreadId,
      ) -> ThreadStoreResult<bool> {
@@ -1167,7 +1167,7 @@ index 7dab51eed7d9b82da4b425afea6755bd71e233d7..7c0bea2ee7d15a904648d102fb959976
          };
          if !projection.lineage_complete
              || resolved
-@@ -600,7 +659,7 @@ impl LocalThreadStore {
+@@ -610,7 +669,7 @@ impl LocalThreadStore {
                  .and_then(|extension| extension.to_str())
                  != Some("jsonl")
          {
@@ -1176,7 +1176,7 @@ index 7dab51eed7d9b82da4b425afea6755bd71e233d7..7c0bea2ee7d15a904648d102fb959976
          }
          let session_meta = match resolved.authenticated_session_meta {
              Some(meta) => meta,
-@@ -617,11 +676,12 @@ impl LocalThreadStore {
+@@ -627,11 +686,12 @@ impl LocalThreadStore {
              || session_meta.history_mode != ThreadHistoryMode::Paginated
              || session_meta.attached_thread
          {
@@ -1239,7 +1239,7 @@ index 91c06910411ed45975e233cb1d7cdda7a18cc057..c9a5818a25aaddcd30cc588a0c388065
          let meta = &head.session_meta.meta;
          if meta.history_mode != ThreadHistoryMode::Paginated
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 1066ad741c5bfa664f0e2ada3ecb23982ead26b2..f0b7853e8dbcfe3c03ff18912423f3c733074707 100644
+index f473390ca6906ce7d8b9e53d17f4f2f3d4fb9d42..4626af96f684df6c3e14cd4fcfa247f479549257 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
 @@ -19,6 +19,7 @@ mod search;
@@ -1258,8 +1258,8 @@ index 1066ad741c5bfa664f0e2ada3ecb23982ead26b2..f0b7853e8dbcfe3c03ff18912423f3c7
 +pub(super) use read::try_source_resume_backwards_cursors;
  pub(super) use read::validate_thread_for_paginated_reads;
  pub(super) use realtime::list_timeline;
- pub(super) use realtime_stream::list_realtime;
-@@ -44,6 +47,7 @@ pub(super) use turn_lookup::find_visible_turn;
+ pub(super) use realtime_stream::has_canonical_realtime_session;
+@@ -47,6 +50,7 @@ pub(super) use turn_lookup::find_visible_turn;
  pub(super) use turn_lookup::first_user_preview;
  pub(super) use uncertified_items::UncertifiedItemScan;
  pub(super) use uncertified_items::try_list_uncertified_turn_items;
@@ -1513,7 +1513,7 @@ index 676e1a026f256c3682d2a985cf94091a9c8e2570..925a5405dc69ff7894cca22878182d3a
              message: "rotated thread sources changed while listing items".to_string(),
          });
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 1c1071b87cd49afd6e459a9b8df3b5f912650b42..80338855022b9bd392b457ac22e7702818a39a94 100644
+index 05ed14ce00d5cd6e6368ae274e1c4c21ad2d2771..64d6ba2808460acaf876b90d747539eb04a556ff 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -44,6 +44,1562 @@ use crate::local::test_support::test_config;

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index e4342439441902224dfd29036c2f186c535c1fd0..7e512fb80f8fec4b741f9ee81655cca2b5476c7b 100644
+index 2e886ef24ad914926a29d2c2ce8a4ebfee99099e..9a59b9591a40e6cff4edb97f2917197a95a962eb 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -1497,12 +1497,7 @@ impl ThreadManager {
+@@ -1516,12 +1516,7 @@ impl ThreadManager {
          else {
              return;
          };
@@ -17,7 +17,7 @@ index e4342439441902224dfd29036c2f186c535c1fd0..7e512fb80f8fec4b741f9ee81655cca2
 
      /// Refreshes every loaded thread and marks threads that are still being created.
 diff --git a/codex-rs/core/src/thread_store_builder.rs b/codex-rs/core/src/thread_store_builder.rs
-index fb10b8bb1b5eaed655c956852a773db2811396f6..333b60cc38c0c44eefea04d475c2a94705397380 100644
+index 47c2f1cce0f8f39e1b95c3b0c7bb9e0975dc96b1..98e18262c663d65f9fc923b522ef2d2d573f237e 100644
 --- a/codex-rs/core/src/thread_store_builder.rs
 +++ b/codex-rs/core/src/thread_store_builder.rs
 @@ -12,7 +12,6 @@ use codex_thread_store::LocalThreadStoreConfig;
@@ -28,8 +28,8 @@ index fb10b8bb1b5eaed655c956852a773db2811396f6..333b60cc38c0c44eefea04d475c2a947
 
  type AdditionalCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()> + Send + Sync;
 
-@@ -79,12 +78,9 @@ impl<'config> ThreadStoreBuilder<'config> {
-                         }),
+@@ -82,12 +81,9 @@ impl<'config> ThreadStoreBuilder<'config> {
+                     config.features.enabled(Feature::RealtimeFramesLocal),
                  );
                  if has_state_db && background_migration_enabled {
 -                    let startup_store = Arc::clone(&store);

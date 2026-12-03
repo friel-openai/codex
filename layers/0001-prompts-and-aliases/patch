@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/tests/common/models_cache.rs b/codex-rs/app-server/tests/common/models_cache.rs
-index 66802510b59c9e579e0768322485f5c485dc01b9..08c17f4a7d1e68fe791bff9a417f03eb84c450ac 100644
+index cbd461f2fc24ac3928a554a923a266417741e186..1cf58143bb9178a43f76f331ad9246e62973988c 100644
 --- a/codex-rs/app-server/tests/common/models_cache.rs
 +++ b/codex-rs/app-server/tests/common/models_cache.rs
 @@ -13,6 +13,7 @@ use std::path::Path;
@@ -11,7 +11,7 @@ index 66802510b59c9e579e0768322485f5c485dc01b9..08c17f4a7d1e68fe791bff9a417f03eb
          description: Some(preset.description.clone()),
          default_reasoning_level: Some(preset.default_reasoning_effort.clone()),
 diff --git a/codex-rs/codex-api/tests/models_integration.rs b/codex-rs/codex-api/tests/models_integration.rs
-index ea3863782a6ef982bf12e28e15fb60be7920e834..4921bc5d1d9ab2344395df490c6c93dbcc45fea5 100644
+index 4da1ca944b3a76f6580972023b8040071bcba9d8..0677278834ba344ea54ff7756455220b5a9512ad 100644
 --- a/codex-rs/codex-api/tests/models_integration.rs
 +++ b/codex-rs/codex-api/tests/models_integration.rs
 @@ -111,6 +111,7 @@ async fn models_client_hits_models_endpoint() {
@@ -23,7 +23,7 @@ index ea3863782a6ef982bf12e28e15fb60be7920e834..4921bc5d1d9ab2344395df490c6c93db
              description: Some("desc".to_string()),
              default_reasoning_level: Some(ReasoningEffort::Medium),
 diff --git a/codex-rs/config/src/config_toml.rs b/codex-rs/config/src/config_toml.rs
-index c485a2e61413539987610a378836b22142cb92b4..08cf875040810fc6f618d6564da87624e1a41744 100644
+index edff672e72291e2811d36b53dd1ca56e8d5b1bad..90e3eea06c730569a3aa8f44a49aa80ce2c96831 100644
 --- a/codex-rs/config/src/config_toml.rs
 +++ b/codex-rs/config/src/config_toml.rs
 @@ -342,6 +342,10 @@ pub struct ConfigToml {
@@ -37,7 +37,7 @@ index c485a2e61413539987610a378836b22142cb92b4..08cf875040810fc6f618d6564da87624
      /// Maximum total bytes of project instruction content across all selected environments.
      #[serde(default = "default_project_doc_max_bytes")]
      pub project_doc_max_bytes: Option<usize>,
-@@ -1033,6 +1037,19 @@ pub fn validate_model_providers(
+@@ -1031,6 +1035,19 @@ pub fn validate_model_providers(
      Ok(())
  }
 
@@ -58,10 +58,10 @@ index c485a2e61413539987610a378836b22142cb92b4..08cf875040810fc6f618d6564da87624
      deserializer: D,
  ) -> Result<HashMap<String, ModelProviderInfo>, D::Error>
 diff --git a/codex-rs/core/config.schema.json b/codex-rs/core/config.schema.json
-index b99d4360b0c2b598eb0bd095741ef747e802c321..ab85c630976d99091eec8b555be51463e518bf53 100644
+index 4635d21a837677e9d45e3cf0ceaf4483c296084a..bc954290bbe8ab4d7071c5fcf85d534d4706f88e 100644
 --- a/codex-rs/core/config.schema.json
 +++ b/codex-rs/core/config.schema.json
-@@ -823,6 +823,9 @@
+@@ -831,6 +831,9 @@
              "agent_message_board_mcp": {
                "type": "boolean"
              },
@@ -71,7 +71,7 @@ index b99d4360b0c2b598eb0bd095741ef747e802c321..ab85c630976d99091eec8b555be51463
              "analytics_plan_history": {
                "type": "boolean"
              },
-@@ -1800,6 +1803,34 @@
+@@ -1819,6 +1822,34 @@
        ],
        "type": "string"
      },
@@ -106,7 +106,7 @@ index b99d4360b0c2b598eb0bd095741ef747e802c321..ab85c630976d99091eec8b555be51463
      "ExperimentalRequestUserInput": {
        "additionalProperties": false,
        "properties": {
-@@ -8043,6 +8074,14 @@
+@@ -8134,6 +8165,14 @@
      "computer_use": {
        "$ref": "#/definitions/ComputerUseConfigToml"
      },
@@ -121,7 +121,7 @@ index b99d4360b0c2b598eb0bd095741ef747e802c321..ab85c630976d99091eec8b555be51463
      "daybreak": {
        "description": "Default Daybreak preference for new threads and non-interactive turns.",
        "type": "boolean"
-@@ -8115,6 +8154,9 @@
+@@ -8206,6 +8245,9 @@
          "agent_message_board_mcp": {
            "type": "boolean"
          },
@@ -131,7 +131,7 @@ index b99d4360b0c2b598eb0bd095741ef747e802c321..ab85c630976d99091eec8b555be51463
          "analytics_plan_history": {
            "type": "boolean"
          },
-@@ -9326,4 +9368,4 @@
+@@ -9423,4 +9465,4 @@
    },
    "title": "ConfigToml",
    "type": "object"
@@ -189,10 +189,10 @@ index 0000000000000000000000000000000000000000..9eb78d33e02863b07a748782017ea931
 +- Prefer clear, explicit instructions over implicit expectations, especially when not using forked agents which require significantly more direction.
 +- When you receive messages from other agents, verify their claims before relying on them.
 diff --git a/codex-rs/core/src/agent/control/residency_tests.rs b/codex-rs/core/src/agent/control/residency_tests.rs
-index 37ddc041d5fc74ecbff67718b68b6c9333db70a2..49d8ac277cd6b2d3fbbc0ed5321ae186c78b8265 100644
+index 519f1af0e7bf7a92a8ab3f92f83073f9384d58ff..ba026311e9e185d3ab41781f9242faaa89eaeda8 100644
 --- a/codex-rs/core/src/agent/control/residency_tests.rs
 +++ b/codex-rs/core/src/agent/control/residency_tests.rs
-@@ -216,6 +216,7 @@ async fn spawn_v2_subagent(
+@@ -258,6 +258,7 @@ async fn spawn_v2_subagent(
              Some(parent_thread_id),
              /*inherited_exec_policy*/ None,
              Default::default(),
@@ -201,10 +201,10 @@ index 37ddc041d5fc74ecbff67718b68b6c9333db70a2..49d8ac277cd6b2d3fbbc0ed5321ae186
          .await
          .expect("spawn v2 subagent")
 diff --git a/codex-rs/core/src/client.rs b/codex-rs/core/src/client.rs
-index 219181a393a32a2818cc38f247ac5c4cfd374c26..f22a7add891acca9271178e5bcfc7792d6aa0633 100644
+index 4ad70ba1d856d1535c6c501bd4944e3fffb974f8..14c63a14b7aff69c33d59095d1df42784461ed0e 100644
 --- a/codex-rs/core/src/client.rs
 +++ b/codex-rs/core/src/client.rs
-@@ -1166,7 +1166,7 @@ impl ModelClient {
+@@ -1216,7 +1216,7 @@ impl ModelClient {
                  .with_telemetry(Some(request_telemetry));
 
          let payload = ApiMemorySummarizeInput {
@@ -213,7 +213,7 @@ index 219181a393a32a2818cc38f247ac5c4cfd374c26..f22a7add891acca9271178e5bcfc7792
              raw_memories,
              reasoning: effort
                  .map(|effort| model_info.resolve_reasoning_effort(effort))
-@@ -1425,7 +1425,7 @@ impl ModelClient {
+@@ -1470,7 +1470,7 @@ impl ModelClient {
          }
          let client_metadata = responses_metadata.client_metadata(include_internal);
          let request = ResponsesApiRequest {
@@ -223,10 +223,10 @@ index 219181a393a32a2818cc38f247ac5c4cfd374c26..f22a7add891acca9271178e5bcfc7792
              tools,
              tool_choice: "auto".to_string(),
 diff --git a/codex-rs/core/src/client_tests.rs b/codex-rs/core/src/client_tests.rs
-index 13eb32719c3d988b44e2b0d0d4260e8fe6a3acaa..8562707f6b99994227b11b4930eaa9691d9efeca 100644
+index fb12e2d5f1dbce93fd9d826f1c1464c123cb7e76..3e3d574b33b9f41d810c61a30c349753a2876a76 100644
 --- a/codex-rs/core/src/client_tests.rs
 +++ b/codex-rs/core/src/client_tests.rs
-@@ -47,6 +47,7 @@ use codex_model_provider_info::CHATGPT_CODEX_BASE_URL;
+@@ -46,6 +46,7 @@ use codex_model_provider_info::CHATGPT_CODEX_BASE_URL;
  use codex_model_provider_info::ModelProviderInfo;
  use codex_model_provider_info::WireApi;
  use codex_model_provider_info::create_oss_provider_with_base_url;
@@ -234,7 +234,7 @@ index 13eb32719c3d988b44e2b0d0d4260e8fe6a3acaa..8562707f6b99994227b11b4930eaa969
  use codex_models_manager::manager::SharedModelsManager;
  use codex_otel::SessionTelemetry;
  use codex_protocol::ThreadId;
-@@ -97,6 +98,7 @@ use futures::StreamExt;
+@@ -94,6 +95,7 @@ use futures::StreamExt;
  use pretty_assertions::assert_eq;
  use serde_json::json;
  use std::collections::BTreeMap;
@@ -242,7 +242,7 @@ index 13eb32719c3d988b44e2b0d0d4260e8fe6a3acaa..8562707f6b99994227b11b4930eaa969
  use std::collections::VecDeque;
  use std::path::PathBuf;
  use std::pin::Pin;
-@@ -382,8 +384,10 @@ impl ModelProvider for SetupRefreshProvider {
+@@ -380,8 +382,10 @@ impl ModelProvider for SetupRefreshProvider {
          &self,
          codex_home: PathBuf,
          config_model_catalog: Option<ModelsResponse>,
@@ -254,7 +254,7 @@ index 13eb32719c3d988b44e2b0d0d4260e8fe6a3acaa..8562707f6b99994227b11b4930eaa969
      }
  }
 
-@@ -2673,8 +2677,10 @@ impl ModelProvider for TestRecoveryProvider {
+@@ -2678,8 +2682,10 @@ impl ModelProvider for TestRecoveryProvider {
          &self,
          codex_home: PathBuf,
          config_model_catalog: Option<ModelsResponse>,
@@ -267,7 +267,7 @@ index 13eb32719c3d988b44e2b0d0d4260e8fe6a3acaa..8562707f6b99994227b11b4930eaa969
  }
 
 diff --git a/codex-rs/core/src/config/config_tests.rs b/codex-rs/core/src/config/config_tests.rs
-index 96b86fce611e3b1519dfb746d3edd7bb8be1ccf6..c6c15996a195878e81ddb676c37d6433cc81a10c 100644
+index 5c8016b4707e2f3e5ccc38a9a86d75d21fd71cfe..ebc3efa58ec62ce639bcbe2d1c0b02425b161f63 100644
 --- a/codex-rs/core/src/config/config_tests.rs
 +++ b/codex-rs/core/src/config/config_tests.rs
 @@ -21,6 +21,7 @@ use codex_config::config_toml::AgentRoleToml;
@@ -278,7 +278,7 @@ index 96b86fce611e3b1519dfb746d3edd7bb8be1ccf6..c6c15996a195878e81ddb676c37d6433
  use codex_config::config_toml::ExperimentalRequestUserInput;
  use codex_config::config_toml::ProjectConfig;
  use codex_config::config_toml::RealtimeConfig;
-@@ -10523,6 +10524,70 @@ async fn model_catalog_json_rejects_empty_catalog() -> std::io::Result<()> {
+@@ -10579,6 +10580,70 @@ async fn model_catalog_json_rejects_empty_catalog() -> std::io::Result<()> {
      Ok(())
  }
 
@@ -350,10 +350,10 @@ index 96b86fce611e3b1519dfb746d3edd7bb8be1ccf6..c6c15996a195878e81ddb676c37d6433
      let toml = r#"
  model = "o3"
 diff --git a/codex-rs/core/src/config/mod.rs b/codex-rs/core/src/config/mod.rs
-index 1006e07ec09f746cb9537eee17047b434981b02d..b36a56f243ffd733219622a4f94225a64b8b71a0 100644
+index 79683927fcaf491bedfbd8df0a08406c2f1d0a7d..75732e112d5f51def3569ec24822c5b7c375b4da 100644
 --- a/codex-rs/core/src/config/mod.rs
 +++ b/codex-rs/core/src/config/mod.rs
-@@ -108,6 +108,7 @@ use codex_model_provider_info::OLLAMA_CHAT_PROVIDER_REMOVED_ERROR;
+@@ -109,6 +109,7 @@ use codex_model_provider_info::OLLAMA_CHAT_PROVIDER_REMOVED_ERROR;
  use codex_model_provider_info::OPENAI_PROVIDER_ID;
  use codex_model_provider_info::built_in_model_providers;
  use codex_model_provider_info::merge_configured_model_providers;
@@ -361,7 +361,7 @@ index 1006e07ec09f746cb9537eee17047b434981b02d..b36a56f243ffd733219622a4f94225a6
  use codex_models_manager::ModelsManagerConfig;
  use codex_prompts::ResolvedModelMessages;
  use codex_protocol::MemoryVersion;
-@@ -1103,6 +1104,9 @@ pub struct Config {
+@@ -1118,6 +1119,9 @@ pub struct Config {
      /// When set, this replaces the bundled catalog for the current process.
      pub model_catalog: Option<ModelsResponse>,
 
@@ -371,7 +371,7 @@ index 1006e07ec09f746cb9537eee17047b434981b02d..b36a56f243ffd733219622a4f94225a6
      /// Optional verbosity control for GPT-5 models (Responses API `text.verbosity`).
      pub model_verbosity: Option<Verbosity>,
 
-@@ -1854,6 +1858,7 @@ impl Config {
+@@ -1900,6 +1904,7 @@ impl Config {
              }),
              personality: self.personality,
              model_catalog: self.model_catalog.clone(),
@@ -379,7 +379,7 @@ index 1006e07ec09f746cb9537eee17047b434981b02d..b36a56f243ffd733219622a4f94225a6
          }
      }
 
-@@ -4143,6 +4148,25 @@ impl Config {
+@@ -4271,6 +4276,25 @@ impl Config {
              apply_default_gcp_auth(provider, &resolved_cwd);
          }
 
@@ -405,7 +405,7 @@ index 1006e07ec09f746cb9537eee17047b434981b02d..b36a56f243ffd733219622a4f94225a6
          let model_provider_id = config_layer_stack.required_model_provider().map(str::to_string)
              .or(model_provider)
              .or(cfg.model_provider)
-@@ -4735,6 +4759,7 @@ impl Config {
+@@ -4864,6 +4888,7 @@ impl Config {
                  .map(Duration::from_millis)
                  .unwrap_or(DEFAULT_OPTIONAL_MCP_STARTUP_GRACE),
              model_providers,
@@ -414,10 +414,10 @@ index 1006e07ec09f746cb9537eee17047b434981b02d..b36a56f243ffd733219622a4f94225a6
              project_doc_fallback_filenames: cfg
                  .project_doc_fallback_filenames
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 012a2881c019665378278374c18884be53bc13b7..8f74a935c74d8d3ce188e919e97d358b8506eae5 100644
+index 34d69a7e05ad392ba40dd51b3ab34a4e3a405a99..8c9ac5017a2df6852365290aa5c20ee13ed44f73 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -330,6 +330,75 @@ use self::turn_context::TurnContext;
+@@ -336,6 +336,75 @@ use self::turn_context::TurnContext;
  #[cfg(test)]
  mod rollout_reconstruction_tests;
 
@@ -493,7 +493,7 @@ index 012a2881c019665378278374c18884be53bc13b7..8f74a935c74d8d3ce188e919e97d358b
  use crate::exec_policy::ExecPolicyUpdateError;
  use crate::guardian::GuardianReviewSessionManager;
  use crate::mcp::McpEnvironmentScope;
-@@ -5173,13 +5242,20 @@ impl Session {
+@@ -5237,13 +5306,20 @@ impl Session {
          let mut contextual_user_sections = Vec::<RenderedFragment>::with_capacity(2);
          let mut standalone_items = Vec::<ResponseItem>::new();
          let mut context_window_hints = Vec::new();
@@ -539,7 +539,7 @@ index 3aba936d32235bcc375dfea7dc2515626b10d125..4b0a1a019a219b8dee2abdb3621b9928
          self.inner.list_collaboration_modes()
      }
 diff --git a/codex-rs/core/src/session/step_settings.rs b/codex-rs/core/src/session/step_settings.rs
-index 203d6efc608c121ff915bedf39625bd602525cc2..b9f48fc645bfa78e26e2bd3051d792e7fde82a0d 100644
+index f5e34d74b07d47e2b1e30fd85c74338f94bdb37c..64b9d8633536d1d75ff126fcac9f6401115723a4 100644
 --- a/codex-rs/core/src/session/step_settings.rs
 +++ b/codex-rs/core/src/session/step_settings.rs
 @@ -5,6 +5,7 @@ use crate::config::ConstraintError;
@@ -550,15 +550,15 @@ index 203d6efc608c121ff915bedf39625bd602525cc2..b9f48fc645bfa78e26e2bd3051d792e7
  use codex_models_manager::ModelsManagerConfig;
  use codex_models_manager::manager::ModelsManager;
  use codex_otel::SessionTelemetry;
-@@ -18,6 +19,7 @@ use codex_protocol::config_types::ServiceTier;
- use codex_protocol::openai_models::CatalogModel;
+@@ -20,6 +21,7 @@ use codex_protocol::openai_models::CatalogModel;
  use codex_protocol::openai_models::ReasoningEffort;
  use codex_protocol::protocol::AskForApproval;
+ use codex_protocol::protocol::TurnContextItem;
 +use std::collections::HashMap;
  use std::sync::Arc;
 
  /// Model and execution settings selected for an individual model step within
-@@ -177,7 +179,7 @@ impl ResolvedStepSettings {
+@@ -188,7 +190,7 @@ impl ResolvedStepSettings {
      }
  }
 
@@ -567,7 +567,7 @@ index 203d6efc608c121ff915bedf39625bd602525cc2..b9f48fc645bfa78e26e2bd3051d792e7
  /// Construct from `Config::to_models_manager_config()` so model-derived base
  /// instructions are not mistaken for explicit overrides.
  #[derive(Clone, Debug, Default, PartialEq, Eq)]
-@@ -186,6 +188,8 @@ pub(crate) struct ModelInfoOverrides {
+@@ -197,6 +199,8 @@ pub(crate) struct ModelInfoOverrides {
      pub(crate) auto_compact_token_limit: Option<i64>,
      pub(crate) tool_output_token_limit: Option<usize>,
      pub(crate) base_instructions: Option<String>,
@@ -576,7 +576,7 @@ index 203d6efc608c121ff915bedf39625bd602525cc2..b9f48fc645bfa78e26e2bd3051d792e7
  }
 
  impl From<ModelsManagerConfig> for ModelInfoOverrides {
-@@ -195,6 +199,7 @@ impl From<ModelsManagerConfig> for ModelInfoOverrides {
+@@ -206,6 +210,7 @@ impl From<ModelsManagerConfig> for ModelInfoOverrides {
              auto_compact_token_limit: config.model_auto_compact_token_limit,
              tool_output_token_limit: config.tool_output_token_limit,
              base_instructions: config.base_instructions,
@@ -584,7 +584,7 @@ index 203d6efc608c121ff915bedf39625bd602525cc2..b9f48fc645bfa78e26e2bd3051d792e7
          }
      }
  }
-@@ -212,6 +217,7 @@ impl ModelInfoOverrides {
+@@ -223,6 +228,7 @@ impl ModelInfoOverrides {
              personality,
              // The models manager already owns its catalog.
              model_catalog: None,
@@ -639,10 +639,10 @@ index 8d24c01a5d3f1a2f524a419cbad0878177e09a50..7afa87a0f16cd9d3cf31feae3e8aeb1f
      }
  }
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index b9f6d0da78aeaca03e459ac4dfaa46e423524d69..3c870fa74298b5eb8ae5e59557db579d98c00335 100644
+index cd45de1a8b522c5f17deff979669d522ed6d3a82..19422534447b17b8d3b9a073b1d3709b986595de 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -3124,12 +3124,14 @@ async fn resumed_history_injects_initial_context_on_first_context_update_only()
+@@ -3112,12 +3112,14 @@ async fn resumed_history_injects_initial_context_on_first_context_update_only()
      let history_before_seed = session.state.lock().await.clone_history();
      assert_eq!(expected, raw_history_items(&history_before_seed));
 
@@ -658,7 +658,7 @@ index b9f6d0da78aeaca03e459ac4dfaa46e423524d69..3c870fa74298b5eb8ae5e59557db579d
      expected.extend(initial_context);
      let history_after_seed = session.clone_history().await;
      assert_eq!(
-@@ -4182,6 +4184,12 @@ async fn fork_startup_context_then_first_turn_diff_snapshot() -> anyhow::Result<
+@@ -4170,6 +4172,12 @@ async fn fork_startup_context_then_first_turn_diff_snapshot() -> anyhow::Result<
 
      let mut builder = test_codex().with_config(|config| {
          config.update_plan_enabled = true;
@@ -671,7 +671,7 @@ index b9f6d0da78aeaca03e459ac4dfaa46e423524d69..3c870fa74298b5eb8ae5e59557db579d
          config.permissions.approval_policy =
              codex_config::Constrained::allow_any(AskForApproval::OnRequest);
      });
-@@ -11367,12 +11375,12 @@ async fn record_context_updates_and_set_reference_context_item_injects_full_cont
+@@ -11083,12 +11091,12 @@ async fn record_context_updates_and_set_reference_context_item_injects_full_cont
      let (session, turn_context) = make_session_and_context().await;
      let turn_context = Arc::new(turn_context);
      let step_context = StepContext::for_test(Arc::clone(&turn_context));
@@ -685,7 +685,7 @@ index b9f6d0da78aeaca03e459ac4dfaa46e423524d69..3c870fa74298b5eb8ae5e59557db579d
      assert_eq!(
          strip_response_item_ids(&strip_metadata_from_items(&raw_history_items(&history))),
          strip_response_item_ids(&strip_metadata_from_items(&initial_context))
-@@ -11425,6 +11433,7 @@ async fn record_context_updates_and_set_reference_context_item_reinjects_full_co
+@@ -11141,6 +11149,7 @@ async fn record_context_updates_and_set_reference_context_item_reinjects_full_co
          )
          .await;
 
@@ -693,7 +693,7 @@ index b9f6d0da78aeaca03e459ac4dfaa46e423524d69..3c870fa74298b5eb8ae5e59557db579d
      session
          .record_context_updates_and_set_reference_context_item(&step_context)
          .await
-@@ -11432,7 +11441,6 @@ async fn record_context_updates_and_set_reference_context_item_reinjects_full_co
+@@ -11148,7 +11157,6 @@ async fn record_context_updates_and_set_reference_context_item_reinjects_full_co
 
      let history = session.clone_history().await;
      let mut expected_history = vec![compacted_summary];
@@ -701,9 +701,9 @@ index b9f6d0da78aeaca03e459ac4dfaa46e423524d69..3c870fa74298b5eb8ae5e59557db579d
      expected_history.extend(initial_context);
      assert_eq!(
          strip_response_item_ids(&strip_metadata_from_items(&raw_history_items(&history))),
-@@ -13765,3 +13773,119 @@ async fn rejected_mcp_refresh_then_corrected_user_config_blocks_ordinary_replace
-         "rejection must not permit same-name ordinary-auth replacement in this session"
-     );
+@@ -13494,3 +13502,119 @@ impl TurnContext {
+         )
+     }
  }
 +
 +#[tokio::test]
@@ -822,7 +822,7 @@ index b9f6d0da78aeaca03e459ac4dfaa46e423524d69..3c870fa74298b5eb8ae5e59557db579d
 +    assert!(prompt.contains("## Subagent Responsibilities"));
 +}
 diff --git a/codex-rs/core/src/test_support.rs b/codex-rs/core/src/test_support.rs
-index b122aba784dfc683f3827784d9300abb05e87bca..4fbff092fedcd4a4448a40a5d6c96cdca499c726 100644
+index fed5d3c005671bc4e61a5d641371468645821b61..10098e937517950bb6e8d2097775d3edfec4e2fd 100644
 --- a/codex-rs/core/src/test_support.rs
 +++ b/codex-rs/core/src/test_support.rs
 @@ -53,6 +53,10 @@ pub fn fixed_model_catalog(
@@ -836,7 +836,7 @@ index b122aba784dfc683f3827784d9300abb05e87bca..4fbff092fedcd4a4448a40a5d6c96cdc
          ) -> SharedModelsManager {
              Arc::clone(&self.0)
          }
-@@ -254,7 +258,11 @@ pub fn models_manager_with_provider(
+@@ -242,7 +246,11 @@ pub fn models_manager_with_provider(
      provider: ModelProviderInfo,
  ) -> SharedModelsManager {
      let provider = create_model_provider(provider, Some(auth_manager));
@@ -850,10 +850,10 @@ index b122aba784dfc683f3827784d9300abb05e87bca..4fbff092fedcd4a4448a40a5d6c96cdc
 
  pub fn default_http_client_factory() -> HttpClientFactory {
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 56b917c54ee00d762311c0f449613c798706b5b1..4b383a9390928983c66add93078d75fcde3f6adf 100644
+index d04d975acc33384170072a7a0ba439fb2878b64d..12a1e1cfcf61a97ed5ad598e0a4b7b402d43ac65 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -930,6 +930,7 @@ impl ThreadManager {
+@@ -940,6 +940,7 @@ impl ThreadManager {
                          codex_home,
                      )),
                      /*api_key_model_discovery_default*/ false,
@@ -861,7 +861,7 @@ index 56b917c54ee00d762311c0f449613c798706b5b1..4b383a9390928983c66add93078d75fc
                      codex_model_provider::ProviderAuthContext {
                          credentials: Arc::clone(&auth_manager),
                          runtime_auth: None,
-@@ -1157,6 +1158,7 @@ impl ThreadManager {
+@@ -1185,6 +1186,7 @@ impl ThreadManager {
                  .model_provider(config.model_provider.clone()),
              config.model_catalog.clone(),
              config.features.enabled(Feature::ApiKeyModelDiscovery),
@@ -870,10 +870,10 @@ index 56b917c54ee00d762311c0f449613c798706b5b1..4b383a9390928983c66add93078d75fc
      }
 
 diff --git a/codex-rs/core/src/thread_manager/model_catalog.rs b/codex-rs/core/src/thread_manager/model_catalog.rs
-index 3e4a4357fac44143fad3bd4ede4e73d38f4d94fc..c6b293479ff7c7585e066ad2160c09ac88f83e82 100644
+index 22ab881802eb60fb77865539ce908cd6d09e93b0..666cb497195a0c82d3f11ff5debcc59d6380cf96 100644
 --- a/codex-rs/core/src/thread_manager/model_catalog.rs
 +++ b/codex-rs/core/src/thread_manager/model_catalog.rs
-@@ -9,11 +9,13 @@ use codex_login::AuthManager;
+@@ -9,10 +9,12 @@ use codex_login::AuthManager;
  use codex_model_provider::ModelCatalogFactory;
  use codex_model_provider::ProviderAuthContext;
  use codex_model_provider_info::ModelProviderInfo;
@@ -881,13 +881,12 @@ index 3e4a4357fac44143fad3bd4ede4e73d38f4d94fc..c6b293479ff7c7585e066ad2160c09ac
  use codex_models_manager::manager::ModelCatalogSettings;
  use codex_models_manager::manager::SharedModelsManager;
  use codex_protocol::openai_models::ModelsResponse;
- use codex_protocol::protocol::SessionSource;
  use codex_runtime_agent_instance::RuntimeAuthManager;
 +use std::collections::HashMap;
  use std::sync::Arc;
 
  /// The startup catalog and the credential/runtime owner used to construct it.
-@@ -52,6 +54,7 @@ pub fn build_startup_models(
+@@ -51,6 +53,7 @@ pub fn build_startup_models(
          config.model_catalog.clone(),
          factory,
          config.features.enabled(Feature::ApiKeyModelDiscovery),
@@ -895,7 +894,7 @@ index 3e4a4357fac44143fad3bd4ede4e73d38f4d94fc..c6b293479ff7c7585e066ad2160c09ac
          ProviderAuthContext {
              credentials: Arc::clone(&credentials),
              runtime_auth: runtime.map(|runtime| (runtime, config.runtime_auth_mode)),
-@@ -71,6 +74,7 @@ pub(super) struct ThreadModelCatalog {
+@@ -70,6 +73,7 @@ pub(super) struct ThreadModelCatalog {
      catalog: Option<ModelsResponse>,
      factory: Arc<dyn ModelCatalogFactory>,
      api_key_model_discovery_default: bool,
@@ -903,7 +902,7 @@ index 3e4a4357fac44143fad3bd4ede4e73d38f4d94fc..c6b293479ff7c7585e066ad2160c09ac
      runtime_mode: Option<RuntimeAuthMode>,
  }
 
-@@ -89,6 +93,7 @@ pub fn build_models_manager(
+@@ -88,6 +92,7 @@ pub fn build_models_manager(
          auth.model_provider(config.model_provider.clone()),
          config.model_catalog.clone(),
          config.features.enabled(Feature::ApiKeyModelDiscovery),
@@ -911,7 +910,7 @@ index 3e4a4357fac44143fad3bd4ede4e73d38f4d94fc..c6b293479ff7c7585e066ad2160c09ac
      )
  }
 
-@@ -98,6 +103,7 @@ impl ThreadModelCatalog {
+@@ -97,6 +102,7 @@ impl ThreadModelCatalog {
          catalog: Option<ModelsResponse>,
          factory: Arc<dyn ModelCatalogFactory>,
          api_key_model_discovery_default: bool,
@@ -919,7 +918,7 @@ index 3e4a4357fac44143fad3bd4ede4e73d38f4d94fc..c6b293479ff7c7585e066ad2160c09ac
          auth: ProviderAuthContext,
      ) -> Self {
          let runtime_mode = auth.runtime_auth.as_ref().map(|(_, mode)| *mode);
-@@ -105,6 +111,7 @@ impl ThreadModelCatalog {
+@@ -104,6 +110,7 @@ impl ThreadModelCatalog {
              auth.model_provider(provider.clone()),
              catalog.clone(),
              api_key_model_discovery_default,
@@ -927,7 +926,7 @@ index 3e4a4357fac44143fad3bd4ede4e73d38f4d94fc..c6b293479ff7c7585e066ad2160c09ac
          );
          Self {
              manager,
-@@ -112,6 +119,7 @@ impl ThreadModelCatalog {
+@@ -111,6 +118,7 @@ impl ThreadModelCatalog {
              catalog,
              factory,
              api_key_model_discovery_default,
@@ -935,23 +934,23 @@ index 3e4a4357fac44143fad3bd4ede4e73d38f4d94fc..c6b293479ff7c7585e066ad2160c09ac
              runtime_mode,
          }
      }
-@@ -161,6 +169,7 @@ impl ThreadModelCatalog {
-             && self.matches_catalog_provider(&config.model_provider)
+@@ -152,6 +160,7 @@ impl ThreadModelCatalog {
+             && self.matches_catalog_provider(provider)
              && self.catalog.as_ref() == models
              && self.api_key_model_discovery_default == api_key_model_discovery_default
 +            && self.custom_models == config.custom_models
          {
              return Arc::clone(&self.manager);
          }
-@@ -168,6 +177,7 @@ impl ThreadModelCatalog {
-             auth.model_provider(config.model_provider.clone()),
+@@ -159,6 +168,7 @@ impl ThreadModelCatalog {
+             auth.model_provider(provider.clone()),
              models.cloned(),
              api_key_model_discovery_default,
 +            config.custom_models.clone(),
          )
      }
 
-@@ -187,3 +197,46 @@ impl ThreadModelCatalog {
+@@ -178,3 +188,46 @@ impl ThreadModelCatalog {
          self.factory.set_api_key_model_discovery_enabled(enabled);
      }
  }
@@ -1016,10 +1015,10 @@ index 0000000000000000000000000000000000000000..bd45150ed0f68eb60e871d2e9bbca497
 +
 +When you've completed your task, report back with outcomes, file(s) changed, commands run, how you verified your work, and context needed for the parent agent to evaluate your work and determine what to do next.
 diff --git a/codex-rs/core/tests/suite/agents_md.rs b/codex-rs/core/tests/suite/agents_md.rs
-index fb0fdde3407e5d234d39acb5e8e0d24fb6d70356..08f8bcded24b24dc51fce23fefecd6c785036e9d 100644
+index 64cb51e6938e26c36b35c0d455bb2a05ec0fa8b9..699f937827d150dd681684d25d5e1afe3f61f67a 100644
 --- a/codex-rs/core/tests/suite/agents_md.rs
 +++ b/codex-rs/core/tests/suite/agents_md.rs
-@@ -2488,6 +2488,7 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()>
+@@ -2492,6 +2492,7 @@ async fn run_subagent_global_instruction_case(fork_context: bool) -> Result<()>
          .with_home(Arc::clone(&home))
          .with_config(|config| {
              let _ = config.features.enable(Feature::Collab);
@@ -1028,7 +1027,7 @@ index fb0fdde3407e5d234d39acb5e8e0d24fb6d70356..08f8bcded24b24dc51fce23fefecd6c7
          });
      let test = builder.build(&server).await?;
 diff --git a/codex-rs/core/tests/suite/auto_review.rs b/codex-rs/core/tests/suite/auto_review.rs
-index 4b7833dbcd434953d7e6eda005b4802b840d50f0..9c7a6713b94007a98367a1b27dbc2dedeb16716a 100644
+index 0d541991f3271b6de15d0d89e25b6704efb4550c..79d440cedc9a23590d9a7d3285758b8865cac8fa 100644
 --- a/codex-rs/core/tests/suite/auto_review.rs
 +++ b/codex-rs/core/tests/suite/auto_review.rs
 @@ -634,6 +634,7 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
@@ -1141,7 +1140,7 @@ index 213ba87a4049851a8f9b68dcf43710c0ab12dcb7..b5b052a1ee0f7d1215caa902304ed073
          test.codex.instruction_sources().await,
          vec![PathUri::from_abs_path(&new_source)],
 diff --git a/codex-rs/core/tests/suite/model_switching.rs b/codex-rs/core/tests/suite/model_switching.rs
-index 42e79041060f9f570ad46754d4bb01db9dee86f5..32c3d58fd590156b94d4e804af35daa55252a703 100644
+index 198cb8002dcef4a0c27fc0eb154c0b5e0f05b9b1..ee69dc408656558faacabebefa18eb6683a06afe 100644
 --- a/codex-rs/core/tests/suite/model_switching.rs
 +++ b/codex-rs/core/tests/suite/model_switching.rs
 @@ -7,6 +7,7 @@ use codex_core::config::Constrained;
@@ -1160,7 +1159,7 @@ index 42e79041060f9f570ad46754d4bb01db9dee86f5..32c3d58fd590156b94d4e804af35daa5
          display_name: display_name.to_string(),
          description: Some(description.to_string()),
          default_reasoning_level: Some(ReasoningEffort::Medium),
-@@ -828,6 +830,47 @@ async fn null_service_tier_override_is_omitted_from_http_turn_with_catalog_defau
+@@ -827,6 +829,47 @@ async fn null_service_tier_override_is_omitted_from_http_turn_with_catalog_defau
      Ok(())
  }
 
@@ -1208,7 +1207,7 @@ index 42e79041060f9f570ad46754d4bb01db9dee86f5..32c3d58fd590156b94d4e804af35daa5
  #[derive(Clone, Copy)]
  enum MediaHistorySource {
      Live,
-@@ -1260,6 +1303,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
+@@ -1259,6 +1302,7 @@ async fn model_switch_to_smaller_model_updates_token_context_window() -> Result<
 
      let base_model = ModelInfo {
          slug: large_model_slug.to_string(),
@@ -1217,7 +1216,7 @@ index 42e79041060f9f570ad46754d4bb01db9dee86f5..32c3d58fd590156b94d4e804af35daa5
          description: Some("larger context window model".to_string()),
          default_reasoning_level: Some(ReasoningEffort::Medium),
 diff --git a/codex-rs/core/tests/suite/models_cache_ttl.rs b/codex-rs/core/tests/suite/models_cache_ttl.rs
-index 5111ce133591553f6d6ad874e96661b1443077bd..c6e13b7a882a612962968874452a715eeb2f37ac 100644
+index a3dcbbd6aa8ad5bcfb93b28002d47fea34aca252..f670420cbb44d9b975496eb65bba49d28c24d9a5 100644
 --- a/codex-rs/core/tests/suite/models_cache_ttl.rs
 +++ b/codex-rs/core/tests/suite/models_cache_ttl.rs
 @@ -678,6 +678,7 @@ struct ModelsCache {
@@ -1229,7 +1228,7 @@ index 5111ce133591553f6d6ad874e96661b1443077bd..c6e13b7a882a612962968874452a715e
          description: Some("remote model".to_string()),
          default_reasoning_level: Some(ReasoningEffort::Medium),
 diff --git a/codex-rs/core/tests/suite/remote_models.rs b/codex-rs/core/tests/suite/remote_models.rs
-index c53f67557c55bb447c78c2a48b6dab6e7d3a96d3..9f7723485d5cd7ee0ba2e6298be927b13eb0582e 100644
+index 94b6610fe59ab4738feb3226fea0e9ae9d80177b..f4d31831c8999fe66c62446d065df4851b43da16 100644
 --- a/codex-rs/core/tests/suite/remote_models.rs
 +++ b/codex-rs/core/tests/suite/remote_models.rs
 @@ -814,6 +814,7 @@ async fn remote_models_remote_model_uses_unified_exec() -> Result<()> {
@@ -1240,7 +1239,7 @@ index c53f67557c55bb447c78c2a48b6dab6e7d3a96d3..9f7723485d5cd7ee0ba2e6298be927b1
          display_name: "Remote Test".to_string(),
          description: Some("A remote model that requires the test shell".to_string()),
          default_reasoning_level: Some(ReasoningEffort::Medium),
-@@ -1090,6 +1091,7 @@ async fn remote_models_apply_legacy_instructions(auth: CodexAuth) -> Result<()>
+@@ -1089,6 +1090,7 @@ async fn remote_models_apply_legacy_instructions(auth: CodexAuth) -> Result<()>
      let remote_instructions = "Use the remote instructions template only.";
      let remote_model = ModelInfo {
          slug: model.to_string(),
@@ -1248,7 +1247,7 @@ index c53f67557c55bb447c78c2a48b6dab6e7d3a96d3..9f7723485d5cd7ee0ba2e6298be927b1
          display_name: "Parallel Remote".to_string(),
          description: Some("A remote model with custom instructions".to_string()),
          default_reasoning_level: Some(ReasoningEffort::Medium),
-@@ -1680,6 +1682,7 @@ fn test_remote_model_with_policy(
+@@ -1678,6 +1680,7 @@ fn test_remote_model_with_policy(
  ) -> ModelInfo {
      ModelInfo {
          slug: slug.to_string(),
@@ -1257,10 +1256,10 @@ index c53f67557c55bb447c78c2a48b6dab6e7d3a96d3..9f7723485d5cd7ee0ba2e6298be927b1
          description: Some(format!("{slug} description")),
          default_reasoning_level: Some(ReasoningEffort::Medium),
 diff --git a/codex-rs/core/tests/suite/rmcp_client.rs b/codex-rs/core/tests/suite/rmcp_client.rs
-index 36e8265ad9782a3e0eab2e10917fb2ece39e39af..45871af51cef93e8099058b7344db46a28b84acd 100644
+index 69cd9e4ffdb4f7cba4534c204e263e24ee2d8636..1dd6f638eaebfe316b5471d8d67c745399979027 100644
 --- a/codex-rs/core/tests/suite/rmcp_client.rs
 +++ b/codex-rs/core/tests/suite/rmcp_client.rs
-@@ -3655,6 +3655,7 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
+@@ -3629,6 +3629,7 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
          ModelsResponse {
              models: vec![ModelInfo {
                  slug: text_only_model_slug.to_string(),
@@ -1269,10 +1268,10 @@ index 36e8265ad9782a3e0eab2e10917fb2ece39e39af..45871af51cef93e8099058b7344db46a
                  description: Some("Test model without image input support".to_string()),
                  default_reasoning_level: None,
 diff --git a/codex-rs/core/tests/suite/runtime_auth.rs b/codex-rs/core/tests/suite/runtime_auth.rs
-index 1c49cc36761a6a15062d55cd33ebc2c475ab2347..b2acc41b304fb76c24788ea0e74b686650a7c05d 100644
+index afb166660cc720f87b043daa307aee6671fad87d..51d7cacd973a94dddf99a9a7ecb61a7dced92bbb 100644
 --- a/codex-rs/core/tests/suite/runtime_auth.rs
 +++ b/codex-rs/core/tests/suite/runtime_auth.rs
-@@ -607,7 +607,8 @@ async fn exercise_provider_destinations(
+@@ -608,7 +608,8 @@ async fn exercise_provider_destinations(
                  /*turn_state*/ None,
              )
              .await?;
@@ -1283,7 +1282,7 @@ index 1c49cc36761a6a15062d55cd33ebc2c475ab2347..b2acc41b304fb76c24788ea0e74b6866
          models
              .raw_model_catalog(RefreshStrategy::Online, config.http_client_factory())
 diff --git a/codex-rs/core/tests/suite/spawn_agent_description.rs b/codex-rs/core/tests/suite/spawn_agent_description.rs
-index fecf60585f2e2daeb336291efe11e1fc075582f4..15f3a271bc4d3fda5858f88cb2039a538bed9c23 100644
+index b2eeb5d50dc0ebce0030fefbf80acf088c87ca74..85f32c046df217de67dae9263d20f0e66eeb96c8 100644
 --- a/codex-rs/core/tests/suite/spawn_agent_description.rs
 +++ b/codex-rs/core/tests/suite/spawn_agent_description.rs
 @@ -83,6 +83,7 @@ fn test_model_info(
@@ -1295,7 +1294,7 @@ index fecf60585f2e2daeb336291efe11e1fc075582f4..15f3a271bc4d3fda5858f88cb2039a53
          description: Some(description.to_string()),
          default_reasoning_level: Some(default_reasoning_level),
 diff --git a/codex-rs/core/tests/suite/view_image.rs b/codex-rs/core/tests/suite/view_image.rs
-index 1d55651566ccec1525d5ccafc731d4ca9a453422..a3d2fb9fce014de541d6c0a1c9206f3f8cf7f837 100644
+index 9c7f1c7f8c074ee8b273516630d0d31c4e565cc5..7a40aa8fb9f9360bc6ce7afd404f20ec3839f66b 100644
 --- a/codex-rs/core/tests/suite/view_image.rs
 +++ b/codex-rs/core/tests/suite/view_image.rs
 @@ -1615,6 +1615,7 @@ async fn view_image_tool_returns_unsupported_message_for_text_only_model() -> an
@@ -1307,7 +1306,7 @@ index 1d55651566ccec1525d5ccafc731d4ca9a453422..a3d2fb9fce014de541d6c0a1c9206f3f
          description: Some("Remote model for view_image unsupported-path coverage".to_string()),
          default_reasoning_level: Some(ReasoningEffort::Medium),
 diff --git a/codex-rs/core/tests/suite/wake_reservation.rs b/codex-rs/core/tests/suite/wake_reservation.rs
-index f24b30c550552216ac094c4fe45293361508f579..334ed19595446f8cdbd9b710f2f12c21990d9f97 100644
+index 4fe477245c45daec6d3142f8396735534c2e0832..e61981acd00a96b81b9673417145db79946cfdf2 100644
 --- a/codex-rs/core/tests/suite/wake_reservation.rs
 +++ b/codex-rs/core/tests/suite/wake_reservation.rs
 @@ -1,5 +1,6 @@
@@ -1317,7 +1316,7 @@ index f24b30c550552216ac094c4fe45293361508f579..334ed19595446f8cdbd9b710f2f12c21
  use std::sync::Arc;
  use std::sync::atomic::AtomicBool;
  use std::sync::atomic::AtomicUsize;
-@@ -15,6 +16,7 @@ use codex_extension_api::TurnStopInput;
+@@ -21,6 +22,7 @@ use codex_extension_api::TurnStopInput;
  use codex_extension_items::sleep::SleepItem;
  use codex_http_client::HttpClientFactory;
  use codex_login::AuthManager;
@@ -1325,7 +1324,7 @@ index f24b30c550552216ac094c4fe45293361508f579..334ed19595446f8cdbd9b710f2f12c21
  use codex_models_manager::ModelsManagerConfig;
  use codex_models_manager::bundled_models_response;
  use codex_models_manager::manager::ModelsManager;
-@@ -73,6 +75,10 @@ impl ModelsManager for GatedModelsManager {
+@@ -106,6 +108,10 @@ impl ModelsManager for GatedModelsManager {
          self.inner.auth_manager()
      }
 
@@ -1337,10 +1336,10 @@ index f24b30c550552216ac094c4fe45293361508f579..334ed19595446f8cdbd9b710f2f12c21
          self.inner.list_collaboration_modes()
      }
 diff --git a/codex-rs/features/src/lib.rs b/codex-rs/features/src/lib.rs
-index 9cd34596a7798e78d9aa202206502dfbb5d23965..7e0d8e65f87692358bfc0c6ba1446f6ba0a0f941 100644
+index 014759f35b4cd84f4802baf61fed536494be8edc..6fb005111421dbf550bf50e437347f09231f0161 100644
 --- a/codex-rs/features/src/lib.rs
 +++ b/codex-rs/features/src/lib.rs
-@@ -278,6 +278,8 @@ pub enum Feature {
+@@ -281,6 +281,8 @@ pub enum Feature {
      AgentMessageBoardMcp,
      /// Removed compatibility flag retained as a no-op.
      MultiAgentMode,
@@ -1349,7 +1348,7 @@ index 9cd34596a7798e78d9aa202206502dfbb5d23965..7e0d8e65f87692358bfc0c6ba1446f6b
      /// Removed compatibility flag for the deleted agent-job tools.
      SpawnCsv,
      /// Enable apps.
-@@ -1746,6 +1748,12 @@ pub const FEATURES: &[FeatureSpec] = &[
+@@ -1771,6 +1773,12 @@ pub const FEATURES: &[FeatureSpec] = &[
          stage: Stage::Removed,
          default_enabled: false,
      },
@@ -1363,10 +1362,10 @@ index 9cd34596a7798e78d9aa202206502dfbb5d23965..7e0d8e65f87692358bfc0c6ba1446f6b
          id: Feature::SpawnCsv,
          key: "enable_fanout",
 diff --git a/codex-rs/features/src/tests.rs b/codex-rs/features/src/tests.rs
-index 7b2975aff5dc70b15afcf7e06e3530fdf69f3d33..c689a0f3bf687964680e1ef8d4b67ce093470ecb 100644
+index 37133a91950ba06279a33dca8ea10640969b87a5..a849a6c04aecbb17ffbd348932233aa35b1ae7e3 100644
 --- a/codex-rs/features/src/tests.rs
 +++ b/codex-rs/features/src/tests.rs
-@@ -574,6 +574,20 @@ fn codex_hooks_is_legacy_alias_for_hooks() {
+@@ -614,6 +614,20 @@ fn codex_hooks_is_legacy_alias_for_hooks() {
      assert_eq!(feature_for_key("codex_hooks"), Some(Feature::CodexHooks));
  }
 
@@ -2307,7 +2306,7 @@ index a35deb042f67a19b64363fdee3f3bc94c61c845b..b40bb8547e117d6352cbefc9d49afead
  pub use originator::ModelCatalogOriginator;
 
 diff --git a/codex-rs/models-manager/src/manager.rs b/codex-rs/models-manager/src/manager.rs
-index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c388cccc3 100644
+index ab41426085fce9f716ca25a6f05fb4c5caf1fedb..febf49df382e00c4ec7dbbbb6bd2464ca3779701 100644
 --- a/codex-rs/models-manager/src/manager.rs
 +++ b/codex-rs/models-manager/src/manager.rs
 @@ -7,6 +7,7 @@ use crate::catalog::CatalogState;
@@ -2326,7 +2325,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
  use std::fmt;
  use std::future::Future;
  use std::path::PathBuf;
-@@ -260,11 +262,27 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
+@@ -277,11 +279,27 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
      /// Return the auth manager used for picker filtering.
      fn auth_manager(&self) -> Option<&AuthManager>;
 
@@ -2355,7 +2354,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
          let uses_codex_backend = self
              .auth_manager()
              .is_some_and(AuthManager::current_auth_uses_codex_backend);
-@@ -413,6 +431,7 @@ pub struct OpenAiModelsManager {
+@@ -431,6 +449,7 @@ pub struct OpenAiModelsManager {
      remote_models: RwLock<CatalogState>,
      catalog_updates: watch::Sender<Option<Arc<RefreshedModelCatalog>>>,
      settings: ModelCatalogSettings,
@@ -2363,7 +2362,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
      endpoint_client: SharedModelsEndpointClient,
      catalog_source: CatalogSource,
      auth_manager: Option<Arc<AuthManager>>,
-@@ -422,6 +441,7 @@ pub struct OpenAiModelsManager {
+@@ -440,6 +459,7 @@ pub struct OpenAiModelsManager {
  #[derive(Debug)]
  pub struct StaticModelsManager {
      remote_models: Vec<ModelInfo>,
@@ -2371,7 +2370,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
      auth_manager: Option<Arc<AuthManager>>,
      origin: ModelOrigin,
  }
-@@ -433,10 +453,20 @@ impl OpenAiModelsManager {
+@@ -451,10 +471,20 @@ impl OpenAiModelsManager {
          endpoint_client: Arc<dyn ModelsEndpointClient>,
          auth_manager: Option<Arc<AuthManager>>,
      ) -> Self {
@@ -2393,7 +2392,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
          )
      }
 
-@@ -445,10 +475,19 @@ impl OpenAiModelsManager {
+@@ -463,10 +493,19 @@ impl OpenAiModelsManager {
          endpoint_client: Arc<dyn ModelsEndpointClient>,
          auth_manager: Option<Arc<AuthManager>>,
      ) -> Self {
@@ -2414,7 +2413,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
          )
      }
 
-@@ -461,10 +500,20 @@ impl OpenAiModelsManager {
+@@ -479,10 +518,20 @@ impl OpenAiModelsManager {
          endpoint_client: Arc<dyn ModelsEndpointClient>,
          auth_manager: Option<Arc<AuthManager>>,
      ) -> Self {
@@ -2436,7 +2435,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
          )
      }
 
-@@ -472,6 +521,20 @@ impl OpenAiModelsManager {
+@@ -490,6 +539,20 @@ impl OpenAiModelsManager {
          settings: ModelCatalogSettings,
          endpoint_client: Arc<dyn ModelsEndpointClient>,
          auth_manager: Option<Arc<AuthManager>>,
@@ -2457,15 +2456,15 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
      ) -> Self {
          Self {
              originator_managers: std::sync::Mutex::new(HashMap::new()),
-@@ -484,6 +547,7 @@ impl OpenAiModelsManager {
-                 models: load_remote_models_from_file().unwrap_or_default(),
+@@ -506,6 +569,7 @@ impl OpenAiModelsManager {
+                 },
              })),
              settings,
 +            custom_models,
              endpoint_client,
              catalog_source: CatalogSource::Default,
              auth_manager,
-@@ -505,9 +569,19 @@ impl StaticModelsManager {
+@@ -527,9 +591,19 @@ impl StaticModelsManager {
          auth_manager: Option<Arc<AuthManager>>,
          model_catalog: ModelsResponse,
          origin: ModelOrigin,
@@ -2485,7 +2484,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
              auth_manager,
              origin,
          }
-@@ -603,7 +677,12 @@ impl ModelsManager for OpenAiModelsManager {
+@@ -638,7 +712,12 @@ impl ModelsManager for OpenAiModelsManager {
              .cache
              .as_ref()
              .and_then(|cache| cache.for_originator(originator));
@@ -2499,7 +2498,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
          if matches!(self.catalog_source, CatalogSource::ExplicitProvider(_)) {
              manager = manager.with_provider_catalog();
          }
-@@ -682,6 +761,15 @@ impl ModelsManager for OpenAiModelsManager {
+@@ -717,6 +796,15 @@ impl ModelsManager for OpenAiModelsManager {
                      SelectedCatalog::CurrentSnapshot(models)
                      | SelectedCatalog::Fallback(models) => models,
                  };
@@ -2515,7 +2514,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
                  let model = match &self.catalog_source {
                      CatalogSource::Default => find_model_from_candidates(model, models),
                      CatalogSource::ExplicitProvider(_) => models
-@@ -698,6 +786,10 @@ impl ModelsManager for OpenAiModelsManager {
+@@ -733,6 +821,10 @@ impl ModelsManager for OpenAiModelsManager {
          })
      }
 
@@ -2526,7 +2525,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
      fn list_collaboration_modes(&self) -> Vec<CollaborationModeMask> {
          builtin_collaboration_mode_presets()
      }
-@@ -1089,6 +1181,19 @@ impl ModelsManager for StaticModelsManager {
+@@ -1129,6 +1221,19 @@ impl ModelsManager for StaticModelsManager {
          config: &'a ModelsManagerConfig,
      ) -> ModelsManagerFuture<'a, CatalogModel> {
          Box::pin(async move {
@@ -2546,7 +2545,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
              construct_model_info_from_candidates(model, &self.remote_models, self.origin, config)
          })
      }
-@@ -1141,6 +1246,10 @@ impl ModelsManager for StaticModelsManager {
+@@ -1181,6 +1286,10 @@ impl ModelsManager for StaticModelsManager {
          self.auth_manager.as_deref()
      }
 
@@ -2557,7 +2556,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
      fn list_collaboration_modes(&self) -> Vec<CollaborationModeMask> {
          builtin_collaboration_mode_presets()
      }
-@@ -1229,6 +1338,9 @@ pub(crate) fn construct_model_info_from_candidates(
+@@ -1269,6 +1378,9 @@ pub(crate) fn construct_model_info_from_candidates(
      origin: ModelOrigin,
      config: &ModelsManagerConfig,
  ) -> CatalogModel {
@@ -2567,7 +2566,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
      let remote = find_model_from_candidates(model, candidates).map(|model| CatalogModel {
          model: model.into(),
          origin,
-@@ -1236,6 +1348,32 @@ pub(crate) fn construct_model_info_from_candidates(
+@@ -1276,6 +1388,32 @@ pub(crate) fn construct_model_info_from_candidates(
      construct_model_info(model, remote, config)
  }
 
@@ -2600,7 +2599,7 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
  fn construct_model_info(
      model: &str,
      remote: Option<CatalogModel>,
-@@ -1251,6 +1389,27 @@ fn construct_model_info(
+@@ -1291,6 +1429,27 @@ fn construct_model_info(
      resolved
  }
 
@@ -2629,10 +2628,10 @@ index cdc890e54065d616f0bd723ea8abd93c2d15b768..45cffefd8f8e0a8f99c9decad249437c
  #[path = "manager_tests.rs"]
  mod tests;
 diff --git a/codex-rs/models-manager/src/manager_tests.rs b/codex-rs/models-manager/src/manager_tests.rs
-index fd24d1b2d9d0e6a6f6d950df1d9e705821fb163a..426e8253890f97e44395af4f692bd0ea795620f2 100644
+index 6b0b8953341d470d883094537d0ac6385ead4013..06952c53dc226221c01adc2303aaf90e02638f25 100644
 --- a/codex-rs/models-manager/src/manager_tests.rs
 +++ b/codex-rs/models-manager/src/manager_tests.rs
-@@ -886,6 +886,141 @@ async fn get_model_info_uses_custom_catalog() {
+@@ -892,6 +892,141 @@ async fn get_model_info_uses_custom_catalog() {
      );
  }
 
@@ -2775,7 +2774,7 @@ index fd24d1b2d9d0e6a6f6d950df1d9e705821fb163a..426e8253890f97e44395af4f692bd0ea
  async fn get_model_info_matches_namespaced_suffix() {
      let config = ModelsManagerConfig::default();
 diff --git a/codex-rs/models-manager/src/model_info.rs b/codex-rs/models-manager/src/model_info.rs
-index 7f923d487dd4f50a6ff840c664dd3797b428480f..0ab7d653677bc512cd9dfd8eaf6857247fb3a0d1 100644
+index ee98f0e47e05f918760fc442861e4fd63f002a9d..67099a5ddc1113b9d14e8e877ae06d46fc25ee87 100644
 --- a/codex-rs/models-manager/src/model_info.rs
 +++ b/codex-rs/models-manager/src/model_info.rs
 @@ -99,6 +99,7 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
@@ -2787,7 +2786,7 @@ index 7f923d487dd4f50a6ff840c664dd3797b428480f..0ab7d653677bc512cd9dfd8eaf685724
          description: None,
          default_reasoning_level: None,
 diff --git a/codex-rs/prompts/src/model_instructions_tests.rs b/codex-rs/prompts/src/model_instructions_tests.rs
-index e1392c6da05f882407574922bc899755ebf37508..643e18a6b8536262f0121c2780949e12395b2937 100644
+index 645162af53a94a3f55782b4f77178c6cc548749f..3dd2711bdb8d0bc62b1687f004bbc1134a1b2264 100644
 --- a/codex-rs/prompts/src/model_instructions_tests.rs
 +++ b/codex-rs/prompts/src/model_instructions_tests.rs
 @@ -10,6 +10,7 @@ use pretty_assertions::assert_eq;
@@ -2799,10 +2798,10 @@ index e1392c6da05f882407574922bc899755ebf37508..643e18a6b8536262f0121c2780949e12
          description: None,
          default_reasoning_level: None,
 diff --git a/codex-rs/protocol/src/openai_models.rs b/codex-rs/protocol/src/openai_models.rs
-index 8653a1cbc9f304cec809263f1ebd3a353b4bb31b..0ffa03bf08e950e902eeb428b1b53f2b4b040e69 100644
+index 18b0cc794c5c8ef4be6afe2c6784a333a9361d2f..4c53e2dd2f489e10866efc42966ac02f4156c818 100644
 --- a/codex-rs/protocol/src/openai_models.rs
 +++ b/codex-rs/protocol/src/openai_models.rs
-@@ -432,6 +432,11 @@ pub struct ModelInfo {
+@@ -425,6 +425,11 @@ pub struct ModelInfo {
      #[serde(default, skip_serializing_if = "Option::is_none")]
      pub guardian: Option<GuardianModelPolicy>,
      pub slug: String,
@@ -2814,7 +2813,7 @@ index 8653a1cbc9f304cec809263f1ebd3a353b4bb31b..0ffa03bf08e950e902eeb428b1b53f2b
      pub display_name: String,
      pub description: Option<String>,
      #[serde(default, skip_serializing_if = "Option::is_none")]
-@@ -569,6 +574,10 @@ impl std::ops::DerefMut for CatalogModel {
+@@ -560,6 +565,10 @@ impl std::ops::DerefMut for CatalogModel {
  }
 
  impl ModelInfo {
@@ -2834,10 +2833,10 @@ index 8653a1cbc9f304cec809263f1ebd3a353b4bb31b..0ffa03bf08e950e902eeb428b1b53f2b
              description: None,
              default_reasoning_level: None,
 diff --git a/codex-rs/thread-manager-sample/src/main.rs b/codex-rs/thread-manager-sample/src/main.rs
-index afe4fb0236fd15573dfdfe2a99be3d527bfec36e..2ad0ca09a978b1833668e4cf13d99ef331647f32 100644
+index 050a187e7f97924a7fd84bc88d22f38e87e5c880..e8eca99399c381bec5d9709b5eea56533322e704 100644
 --- a/codex-rs/thread-manager-sample/src/main.rs
 +++ b/codex-rs/thread-manager-sample/src/main.rs
-@@ -266,6 +266,7 @@ async fn new_config(
+@@ -267,6 +267,7 @@ async fn new_config(
          custom_permission_profiles: Vec::new(),
          approvals_reviewer: ApprovalsReviewer::User,
          requested_approvals_reviewer: None,
@@ -2845,7 +2844,7 @@ index afe4fb0236fd15573dfdfe2a99be3d527bfec36e..2ad0ca09a978b1833668e4cf13d99ef3
          enforce_residency: Constrained::allow_any(/*initial_value*/ None),
          hide_agent_reasoning: false,
          show_raw_agent_reasoning: false,
-@@ -338,6 +339,7 @@ async fn new_config(
+@@ -340,6 +341,7 @@ async fn new_config(
          mcp_oauth_callback_url: None,
          mcp_optional_startup_grace: std::time::Duration::from_secs(1),
          model_providers,
@@ -2854,7 +2853,7 @@ index afe4fb0236fd15573dfdfe2a99be3d527bfec36e..2ad0ca09a978b1833668e4cf13d99ef3
          project_doc_fallback_filenames: Vec::new(),
          tool_output_token_limit: None,
 diff --git a/codex-rs/tui/src/app/tests/model_catalog.rs b/codex-rs/tui/src/app/tests/model_catalog.rs
-index bb5d1d2b04c74ed90dc85d64a599f69dbf52ca35..7e1e9c668b6ac3b69fc5a14f9d1c196fddb38acc 100644
+index 8c02d14ed0f17ee07559a7451277c23b1d6ec128..0b20add2cef4f901152b706bbf8f96daea1ac03f 100644
 --- a/codex-rs/tui/src/app/tests/model_catalog.rs
 +++ b/codex-rs/tui/src/app/tests/model_catalog.rs
 @@ -18,7 +18,7 @@ fn bedrock_model_presets() -> Vec<ModelPreset> {

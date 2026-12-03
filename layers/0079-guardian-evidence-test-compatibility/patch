@@ -1,5 +1,5 @@
 diff --git a/codex-rs/ext/guardian-v3/tests/evidence.rs b/codex-rs/ext/guardian-v3/tests/evidence.rs
-index feb3400216daad787482dd0772c6455301007c84..0beb0fb6ff4bd88f02c81687781d6331e2260c96 100644
+index 2561c310820edf5583fd816aa1e62828bc854ab6..93ab1ea3101f7c00125997c5e59efe9be9da9852 100644
 --- a/codex-rs/ext/guardian-v3/tests/evidence.rs
 +++ b/codex-rs/ext/guardian-v3/tests/evidence.rs
 @@ -31,6 +31,7 @@ use codex_thread_store::LocalThreadStore;
@@ -19,9 +19,9 @@ index feb3400216daad787482dd0772c6455301007c84..0beb0fb6ff4bd88f02c81687781d6331
              initial_window_id: codex_protocol::ContextWindowId::new_uuid_v7(),
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
-@@ -141,6 +144,8 @@ async fn captures_originals_without_generated_context_or_later_appends() -> anyh
-             history_mode: ThreadHistoryMode::Paginated,
+@@ -142,6 +145,8 @@ async fn captures_originals_without_generated_context_or_later_appends() -> anyh
              history_base: None,
+             inherited_history_visibility: Default::default(),
              subagent_history_start_ordinal: None,
 +            persistence_mode: ThreadPersistenceMode::Durable,
 +            initial_rollout_ordinal: 0,

@@ -102,7 +102,7 @@ index e1fe8b326e20c6622af6ebbb687377820faa9937..9f7266bce85869ef78ad6fb96008c164
              LazyPage::Page(page, _) => Ok(ItemPage {
                  items: page.rows.into_iter().map(|row| row.item).collect(),
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 8e484c0bce06a416b9e1d2a057d5b11052c39476..8e98832c61b682d4eb841864f217e0fec2d4d540 100644
+index 01da6df8de56df7782bbf9e69e55bdb0a39ccf48..b501892e91c1922de0024556632bb26bee2c6c60 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -4096,6 +4096,25 @@ async fn certified_split_fixture(

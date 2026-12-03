@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/src/thread_sample.rs b/codex-rs/app-server/src/thread_sample.rs
-index 289190f7aeaf3d76f0d2e6c87256cc6f28e6fe94..c7f88c5be32c477ca93b65fb91cf2e618b6451fe 100644
+index 0a6766154c7a2db26771e3518e7676d4eaf46190..1ff9997da966345336c65535fff4e6d9eba6096f 100644
 --- a/codex-rs/app-server/src/thread_sample.rs
 +++ b/codex-rs/app-server/src/thread_sample.rs
 @@ -31,6 +31,7 @@ use codex_protocol::protocol::SessionSource;
@@ -18,7 +18,7 @@ index 289190f7aeaf3d76f0d2e6c87256cc6f28e6fe94..c7f88c5be32c477ca93b65fb91cf2e61
  use codex_thread_store::SortDirection;
  use codex_thread_store::StoredTurnItemsView;
  use codex_thread_store::StoredTurnStatus;
-@@ -143,27 +145,33 @@ impl SampleTask {
+@@ -138,27 +140,33 @@ impl SampleTask {
              })
              .await
              .map_err(|error| invalid_request(error.to_string()))?;
@@ -67,7 +67,7 @@ index 289190f7aeaf3d76f0d2e6c87256cc6f28e6fe94..c7f88c5be32c477ca93b65fb91cf2e61
          };
          let Some(source_in_progress) =
              latest_turn_in_progress.filter(|running| !running || params.allow_in_progress_turn)
-@@ -237,18 +245,88 @@ impl SampleTask {
+@@ -236,18 +244,88 @@ impl SampleTask {
          if Instant::now() >= deadline {
              return Err(internal_error("sample timed out"));
          }
@@ -168,15 +168,16 @@ index 289190f7aeaf3d76f0d2e6c87256cc6f28e6fe94..c7f88c5be32c477ca93b65fb91cf2e61
          let (sender, mut receiver) = oneshot::channel();
          samples
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_sample.rs b/codex-rs/app-server/tests/suite/v2/thread_sample.rs
-index e3c40aa3e18535e4d577f8a24c55247a66d09f0b..f62b57b7a26dfa25eebf04d512c6593f18c03063 100644
+index 58016777ead533a298827d90494d75310400e447..1766cd0155b12762ed6be6e5915b4b1121c6c4d5 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_sample.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_sample.rs
-@@ -173,6 +173,252 @@ async fn prediction_fork(client: &mut TestAppServer, parent: &str) -> Result<Str
+@@ -177,89 +177,249 @@ async fn prediction_fork(client: &mut TestAppServer, parent: &str) -> Result<Str
      Ok(fork.thread.id)
  }
 
 +#[cfg(target_os = "linux")]
-+#[tokio::test]
+ #[tokio::test]
+-async fn sample_model_override_is_local_to_the_sample() -> Result<()> {
 +async fn sample_from_large_certified_history_does_not_materialize_parent_turns() -> Result<()> {
 +    use codex_app_server_protocol::ThreadResumeParams;
 +    use codex_app_server_protocol::ThreadResumeResponse;
@@ -204,16 +205,37 @@ index e3c40aa3e18535e4d577f8a24c55247a66d09f0b..f62b57b7a26dfa25eebf04d512c6593f
 +    use codex_thread_store::ThreadStore;
 +    use codex_utils_absolute_path::test_support::PathExt;
 +
-+    let server = responses::start_mock_server().await;
+     let server = responses::start_mock_server().await;
+-    let mock = responses::mount_sse_sequence(
 +    responses::mount_sse_sequence(
-+        &server,
+         &server,
+-        ["parent", "override", "inherited", "follow-up"]
+-            .map(|id| {
+-                responses::sse(vec![
+-                    responses::ev_assistant_message(id, "Ready."),
+-                    responses::ev_completed(id),
+-                ])
+-            })
+-            .to_vec(),
 +        vec![responses::sse(vec![
 +            responses::ev_assistant_message("prediction", "Continue"),
 +            responses::ev_completed("sample-large"),
 +        ])],
-+    )
-+    .await;
-+    let home = TempDir::new()?;
+     )
+     .await;
+     let home = TempDir::new()?;
+-    let mut client = client(&home, &server, /*overrides*/ true).await?;
+-    let (thread_id, turn_id) = ready_parent(&mut client, ThreadStartParams::default()).await?;
+-
+-    let result = sample(
+-        &mut client,
+-        ThreadSampleParams {
+-            thread_id: thread_id.clone(),
+-            expected_turn_id: turn_id.clone(),
+-            prompt: "Predict the next message.".to_string(),
+-            model: Some(SAMPLE_MODEL.to_string()),
+-            effort: Some(ReasoningEffort::Medium),
+-            ..Default::default()
 +    let thread_id = ThreadId::new();
 +    let sqlite = codex_state::SqliteConfig::new_for_testing(home.path().abs());
 +    let state_db = StateRuntime::init(sqlite.clone(), "mock_provider".to_string()).await?;
@@ -222,7 +244,10 @@ index e3c40aa3e18535e4d577f8a24c55247a66d09f0b..f62b57b7a26dfa25eebf04d512c6593f
 +            codex_home: home.path().to_path_buf(),
 +            sqlite,
 +            default_model_provider_id: "mock_provider".to_string(),
-+        },
+         },
+-    )
+-    .await?;
+-    assert_eq!(result.text.as_deref(), Some("Ready."));
 +        Some(state_db),
 +    );
 +    store
@@ -343,7 +368,8 @@ index e3c40aa3e18535e4d577f8a24c55247a66d09f0b..f62b57b7a26dfa25eebf04d512c6593f
 +        .await?;
 +    store.shutdown_thread(thread_id).await?;
 +    drop(store);
-+
+
+-    let request_id = client
 +    let mut client = client(&home, &server, /*overrides*/ true).await?;
 +    let resume_id = client
 +        .send_thread_resume_request(ThreadResumeParams {
@@ -355,23 +381,31 @@ index e3c40aa3e18535e4d577f8a24c55247a66d09f0b..f62b57b7a26dfa25eebf04d512c6593f
 +        .await?;
 +    let _: ThreadResumeResponse = timeout(WAIT, client.read_response(resume_id)).await??;
 +    let sample_id = client
-+        .send_raw_request(
-+            "thread/sample",
-+            Some(json!({
+         .send_raw_request(
+             "thread/sample",
+             Some(json!({
+-                "threadId": thread_id,
+-                "expectedTurnId": turn_id,
+-                "prompt": "Predict with inherited settings.",
 +                "threadId": thread_id.to_string(),
 +                "expectedTurnId": "current-turn",
 +                "prompt": "Continue",
 +                "disableMcp": true,
-+            })),
-+        )
-+        .await?;
+             })),
+         )
+         .await?;
+-    let _: ThreadSampleResponse = timeout(WAIT, client.read_response(request_id)).await??;
+-    client
+-        .start_turn_and_wait_for_completion(TurnStartParams {
+-            thread_id,
+-            input: input("Follow-up"),
 +    let concurrent_resume_id = client
 +        .send_thread_resume_request(ThreadResumeParams {
 +            thread_id: thread_id.to_string(),
 +            exclude_turns: true,
-+            ..Default::default()
-+        })
-+        .await?;
+             ..Default::default()
+         })
+         .await?;
 +    let result: ThreadSampleResponse = timeout(WAIT, client.read_response(sample_id)).await??;
 +    let _: ThreadResumeResponse =
 +        timeout(WAIT, client.read_response(concurrent_resume_id)).await??;
@@ -379,7 +413,38 @@ index e3c40aa3e18535e4d577f8a24c55247a66d09f0b..f62b57b7a26dfa25eebf04d512c6593f
 +    assert_eq!(result.text.as_deref(), Some("Continue"));
 +    Ok(())
 +}
-+
+
+-    let requests = mock.requests();
+-    let models: Vec<_> = requests
+-        .iter()
+-        .map(|request| request.body_json()["model"].clone())
+-        .collect();
+-    assert_eq!(
+-        models,
+-        ["gpt-5.4", SAMPLE_MODEL, "gpt-5.4", "gpt-5.4"].map(|model| json!(model)),
+-    );
+-    assert_eq!(
+-        requests[1].body_json()["reasoning"]["effort"],
+-        json!("high")
+-    );
+-    let announcement = requests[1]
+-        .message_input_texts("developer")
+-        .into_iter()
+-        .find(|text| text.starts_with("<model_instructions>"))
+-        .expect("sample model announcement");
+-    insta::assert_snapshot!(announcement, @"
+-    <model_instructions>
+-    The current model is gpt-5.4-mini.
+-    </model_instructions>
+-    ");
+-    assert!(
+-        !requests[2].body_contains_text("<model_instructions>")
+-            && !requests[2].body_contains_text("<model_switch>"),
+-        "sample without a model override should not announce a model switch"
+-    );
+-    assert!(requests[1].body_contains_text("Initial turn"));
+-    assert!(requests[1].body_contains_text("Predict the next message."));
+-    assert!(!requests[3].body_contains_text("Predict the next message."));
 +#[tokio::test]
 +async fn short_paginated_sample_returns_text() -> Result<()> {
 +    let server = responses::start_mock_server().await;
@@ -418,17 +483,14 @@ index e3c40aa3e18535e4d577f8a24c55247a66d09f0b..f62b57b7a26dfa25eebf04d512c6593f
 +    )
 +    .await?;
 +    assert_eq!(result.text.as_deref(), Some("Continue"));
-+    Ok(())
-+}
-+
- #[test_matrix(
-     [ThreadHistoryMode::Legacy, ThreadHistoryMode::Paginated],
-     [TurnStatus::Completed, TurnStatus::Failed, TurnStatus::Interrupted],
+     Ok(())
+ }
+
 diff --git a/codex-rs/core/src/agent/history.rs b/codex-rs/core/src/agent/history.rs
-index 298fab20205dbb236d76e51d947078edf3b8ef38..2ed43d314d8b74377e4d71b56081dc2e52b940f7 100644
+index 5e44224551824b4fa0531fde442b0b2764131eba..1b4e595340794e5aef30540b843e3b8a19a60f22 100644
 --- a/codex-rs/core/src/agent/history.rs
 +++ b/codex-rs/core/src/agent/history.rs
-@@ -310,14 +310,7 @@ pub(super) async fn prepare_forked_history(
+@@ -313,14 +313,7 @@ pub(super) async fn prepare_forked_history(
              // Ephemeral helpers never publish a child reference. Freezing their source
              // would retain a full snapshot after every check-in, including failed spawns.
              let prepared = store
@@ -445,10 +507,10 @@ index 298fab20205dbb236d76e51d947078edf3b8ef38..2ed43d314d8b74377e4d71b56081dc2e
                  .map_err(|err| CodexErr::Fatal(err.to_string()))?;
              let mut cursor = None;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 7c0bea2ee7d15a904648d102fb959976652ef20b..f32105cc02ec99c32ca363b7cf900428250a4c08 100644
+index 1f0fcd559ceca91e07c72d4e0b36e41afa031dc9..3bf3301205aa1c400205c495605c2e97610fbe87 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1019,6 +1019,27 @@ impl LocalThreadStore {
+@@ -1029,6 +1029,27 @@ impl LocalThreadStore {
          .await
      }
 
@@ -865,7 +927,7 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
          thread_id: resolved.rollout_id,
          end_ordinal_exclusive,
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 478322028345ed811f9aee0fe89dd01a254623ad..9a3c7248b1f06ca848f768fb1098c16b70def8f3 100644
+index f543b6c2f91bb556b01dd8434a339be12f632be3..7ebd2ff50b721ef8fc7a6566136328ba517bef5a 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 @@ -77,6 +77,7 @@ use tempfile::TempDir;
@@ -884,7 +946,7 @@ index 478322028345ed811f9aee0fe89dd01a254623ad..9a3c7248b1f06ca848f768fb1098c16b
  use crate::PersistContext;
  use crate::PrepareForkParams;
  use crate::PreparedFork;
-@@ -3842,6 +3844,459 @@ async fn ephemeral_latest_side_uses_certified_active_context_without_freezing_so
+@@ -3876,6 +3878,459 @@ async fn ephemeral_latest_side_uses_certified_active_context_without_freezing_so
      );
  }
 

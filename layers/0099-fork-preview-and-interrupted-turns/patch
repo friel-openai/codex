@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 64f10e59f995bc0068228825421df0310698e9a0..8686d461969cf363ad4809c53afba0eb64308e4e 100644
+index 98cbf9d52e57e5e16ccca34afe29a761930aeafe..7c239b621052939293ceaf372eab7f31b39682dd 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -8545,10 +8545,8 @@ impl ThreadRequestProcessor {
+@@ -8553,10 +8553,8 @@ impl ThreadRequestProcessor {
          )
          .await?;
          if session_configured.rollout_path.is_some() {
@@ -14,7 +14,7 @@ index 64f10e59f995bc0068228825421df0310698e9a0..8686d461969cf363ad4809c53afba0eb
              } else {
                  preview_from_rollout_items(&response_history_items)
              };
-@@ -8659,10 +8657,8 @@ impl ThreadRequestProcessor {
+@@ -8667,10 +8665,8 @@ impl ThreadRequestProcessor {
                  &config_snapshot,
                  /*path*/ None,
              );
@@ -91,10 +91,10 @@ index 9f7266bce85869ef78ad6fb96008c1647d5936c2..51e877a21a936c6b36b4bb8bf508e9fc
      if initial.is_empty() && !scan.attached {
          if graph.lineage.segments().len() > 900 {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 7685444621368151d5d31e1cb96345e1642dc40e..24ea19ef0731c1fbec50c9e6e7160e31face82ef 100644
+index 585111cd83cee3ebd42050c51f4102e655018fcd..f4c682f3fc7c1ba49b66bb888634be6c4adbf4e9 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -10412,6 +10412,48 @@ async fn complete_root_search_preserves_latest_visible_duplicate_turn() {
+@@ -10414,6 +10414,48 @@ async fn complete_root_search_preserves_latest_visible_duplicate_turn() {
      assert_eq!(cursor.rollout_ordinal, 4);
  }
 
@@ -188,10 +188,10 @@ index 2da91082513d00f5d5f175892ee3ae90e57e529d..ebe3319f012739671ce72a1baba26227
          && lineage.segments().len() == 1
          && !lineage.segments()[0].filters_items()
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 9a3c7248b1f06ca848f768fb1098c16b70def8f3..e86b4aed83b3b1ac36b499ab9652eaca8b3ccfe6 100644
+index 7ebd2ff50b721ef8fc7a6566136328ba517bef5a..ecac076e76c98c7851046fe8bdfca2fc60cbfd2c 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -3281,6 +3281,76 @@ async fn paginated_fork_without_response_history_reuses_bounded_model_context()
+@@ -3315,6 +3315,76 @@ async fn paginated_fork_without_response_history_reuses_bounded_model_context()
      ));
  }
 
@@ -268,7 +268,7 @@ index 9a3c7248b1f06ca848f768fb1098c16b70def8f3..e86b4aed83b3b1ac36b499ab9652eaca
  #[tokio::test]
  async fn segmented_paginated_explicit_fork_fails_closed_without_a_recent_checkpoint() {
      let home = TempDir::new().expect("temp dir");
-@@ -4620,6 +4690,58 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
+@@ -4654,6 +4724,58 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
      }
  }
 

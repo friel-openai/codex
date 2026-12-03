@@ -41,7 +41,7 @@ index cab2e25f019d86629932301044874075e9f909bd..858b6839b77a79fa432d3a84afc189f9
                      thread_id: expected_thread_id,
                      rollout_id: expected_rollout_id,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 803f1ac6b0b77b9692823d7446d603dbd68a26de..5e6af6320a730032960013216b87b7327ceb29a9 100644
+index 1cb12c0c251657724e3ae2b6b6390956dce84392..794f500812e5b3aba4ddffc4ec9d4440f7462e41 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -727,6 +727,234 @@ async fn missing_predecessor_cannot_determine_descending_parent_page() {
@@ -279,7 +279,7 @@ index 803f1ac6b0b77b9692823d7446d603dbd68a26de..5e6af6320a730032960013216b87b732
  async fn persistent_source_scan_fixture(
      count: usize,
  ) -> (
-@@ -13148,6 +13376,425 @@ async fn source_history_preserves_attached_visibility() {
+@@ -13150,6 +13378,425 @@ async fn source_history_preserves_attached_visibility() {
      }
  }
 

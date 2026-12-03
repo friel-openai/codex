@@ -1,5 +1,5 @@
 diff --git a/MODULE.bazel b/MODULE.bazel
-index e7eb55b07b59364a8ebecb46461142d7467cc6f7..03fa65a479fc4452cdcaf265b1d1872f38c72a8a 100644
+index b8c0d101bb197a9271fba5cb6b8e20e17c5b340a..f37095a6970a573ce754059b24eef0c9de7daaf1 100644
 --- a/MODULE.bazel
 +++ b/MODULE.bazel
 @@ -401,6 +401,12 @@ crate.annotation(
@@ -151,7 +151,7 @@ index 925a5405dc69ff7894cca22878182d3a97cb9475..b4dd702ab5b99377f7032178ab4cb6c6
          return Ok(None);
      }
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 370c77d85b363d463636626c9757cbbf8efdbaf2..b10967d8cdc6c325c511c6334947a638d7b6168f 100644
+index 6afafb53cf3c1943df629709ec86fb30814039aa..2ae267346fe7a56bdf0575cfcbc6a2ce352890b9 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -1,4 +1,6 @@

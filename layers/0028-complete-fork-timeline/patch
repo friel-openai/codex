@@ -11,7 +11,7 @@ index d0cfe53ecfecde28e104793ac6d89651a2ab82a0..18299a48c8b0cda692bbf68aafcc1e49
              let id = mcp
                  .send_raw_request(
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-index 5ead4031f96dfe2a6c607edf874b355015dcccfd..d81d454ee218bbd4b3f4bfc73519e32da1b7e7b5 100644
+index dce192c2eaf0708a05071a65e7b486caf4db5d3d..34af16bfe8aafbefd98dbebbf951ccfc55da5fe6 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 @@ -4,17 +4,24 @@ use app_test_support::TestAppServer;
@@ -39,7 +39,7 @@ index 5ead4031f96dfe2a6c607edf874b355015dcccfd..d81d454ee218bbd4b3f4bfc73519e32d
  use codex_protocol::protocol::EventMsg;
  use codex_protocol::protocol::ItemCompletedEvent;
  use codex_protocol::protocol::SessionSource;
-@@ -389,3 +396,206 @@ async fn realtime_list_reads_only_frames_sealed_on_the_paginated_fork() -> Resul
+@@ -390,3 +397,206 @@ async fn realtime_list_reads_only_frames_sealed_on_the_paginated_fork() -> Resul
      }
      Ok(())
  }
@@ -247,25 +247,34 @@ index 5ead4031f96dfe2a6c607edf874b355015dcccfd..d81d454ee218bbd4b3f4bfc73519e32d
 +    Ok(())
 +}
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap b/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
-index 93d6715ad1157d7e5e15c723291930c97198334a..881a7e25cf1710fad2860fb0ebcf7eedd4fb0e0f 100644
+index 7c63f21e1555232896fcf8a29b678615e46f34be..e8fe231a4af33f2d6d01b0333178f7f8fad588c5 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
-@@ -20,13 +20,13 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
-
-     You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
-     Child agents can also spawn their own sub-agents.
--    <OMITTED 16 LINES; ~234 TOKENS; hash=b2e94283a8c22327>
+@@ -12,7 +12,23 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
+     [01] <PERMISSIONS_INSTRUCTIONS>
+     [02] <COLLABORATION_MODE>
+ 02:message/developer:
+-    <MULTI_AGENT_ROLE>
++    You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
++
++    At the start of your turn, you are the active agent.
++    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
++    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
++
++    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
++    Child agents can also spawn their own sub-agents.
 +    <OMITTED 16 LINES; ~255 TOKENS; hash=11494f97b79ee64e>
-     - All agents use the same current working directory.
-     - As a result, edits made by one agent are immediately visible to all other agents.
-
-     When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
--    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
++    - All agents use the same current working directory.
++    - As a result, edits made by one agent are immediately visible to all other agents.
++
++    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
++
 +    There are 257 available concurrency slots, meaning that up to 257 agents can be active at once, including you.
-
-     Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d...uctions; when doing so, set `fork_turns` to `"none"`. [hash=18ccf7e93ecabab9]
++
++    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d...uctions; when doing so, set `fork_turns` to `"none"`. [hash=18ccf7e93ecabab9]
  03:message/developer:
+     <MULTI_AGENT_MODE>
+ 04:message/user:
 diff --git a/codex-rs/thread-store/src/local/paginated_fork.rs b/codex-rs/thread-store/src/local/paginated_fork.rs
 index b569e21744e44a66b21a7ade56f4804091c6ad4e..8eeeea24609381fe76721a557fc0ce98d423b331 100644
 --- a/codex-rs/thread-store/src/local/paginated_fork.rs
@@ -779,10 +788,10 @@ index e524ac584236b0473589cb8441ce31af857402e5..03e7b6fca6e7bb3ba3525297598499a8
  }
 
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 0a29fd2b4548c369f23362d9ecaddeb1fffc7411..20c07bf969e68bd046d8013d963a7341aff9555b 100644
+index 1fc969fa46088ed984b583161d5f44a667e4b978..2d8648e6d6d8fe81aeed1173bdfd32d808316d02 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -124,6 +124,51 @@ WHERE next_rollout_byte_offset >= 0
+@@ -127,6 +127,51 @@ WHERE next_rollout_byte_offset >= 0
          .await
          .map_err(thread_history_error)?;
      }
@@ -834,7 +843,7 @@ index 0a29fd2b4548c369f23362d9ecaddeb1fffc7411..20c07bf969e68bd046d8013d963a7341
      for statement in [
          r#"
  CREATE TRIGGER IF NOT EXISTS frodex_thread_turns_projection_insert
-@@ -209,6 +254,61 @@ BEGIN
+@@ -212,6 +257,61 @@ BEGIN
          ELSE next_rollout_byte_offset
      END
      WHERE thread_id = OLD.thread_id;
@@ -896,7 +905,7 @@ index 0a29fd2b4548c369f23362d9ecaddeb1fffc7411..20c07bf969e68bd046d8013d963a7341
  END
          "#,
      ] {
-@@ -391,9 +491,11 @@ pub(super) async fn publish_staged_projection(
+@@ -394,9 +494,11 @@ pub(super) async fn publish_staged_projection(
              ),
          });
      }
@@ -972,7 +981,7 @@ index 82050a69f55b48ac15806b44ad3ddd732587cd10..26a2a78d70f16adb607a0858cc3d5874
                          class,
                      },
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 3afe0f93f9f54de0117961c2085a987b56f9585a..c7ae96b4f3f9a4e76ca7c43478e7eb3a5446c794 100644
+index 9a1b83b8f573d19ba764f930d08a8d037531dc08..1f0ccaf2a8e4704f76aac7d65cc2397ce8192934 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -41,6 +41,8 @@ use crate::SortDirection;
@@ -993,7 +1002,7 @@ index 3afe0f93f9f54de0117961c2085a987b56f9585a..c7ae96b4f3f9a4e76ca7c43478e7eb3a
      let db = history_db(&store).await;
      for (item_id, ordinal) in [
          ("before", 10),
-@@ -1403,6 +1405,7 @@ INSERT INTO thread_realtime_items (
+@@ -1404,6 +1406,7 @@ INSERT INTO thread_realtime_items (
          .expect("insert realtime item");
      }
 
@@ -1001,7 +1010,7 @@ index 3afe0f93f9f54de0117961c2085a987b56f9585a..c7ae96b4f3f9a4e76ca7c43478e7eb3a
      let latest = store
          .list_timeline(ListTimelineParams {
              thread_id,
-@@ -1488,7 +1491,7 @@ INSERT INTO thread_realtime_items (
+@@ -1489,7 +1492,7 @@ INSERT INTO thread_realtime_items (
 
  #[tokio::test]
  async fn timeline_turn_boundaries_page_through_shared_ordinals() {
@@ -1010,7 +1019,7 @@ index 3afe0f93f9f54de0117961c2085a987b56f9585a..c7ae96b4f3f9a4e76ca7c43478e7eb3a
      let db = history_db(&store).await;
      let error = r#"{"message":"failed","codexErrorInfo":null,"additionalDetails":null}"#;
      for (turn_id, start, end, status, error_json) in [
-@@ -1518,6 +1521,7 @@ async fn timeline_turn_boundaries_page_through_shared_ordinals() {
+@@ -1519,6 +1522,7 @@ async fn timeline_turn_boundaries_page_through_shared_ordinals() {
      )
      .await;
 
@@ -1018,7 +1027,7 @@ index 3afe0f93f9f54de0117961c2085a987b56f9585a..c7ae96b4f3f9a4e76ca7c43478e7eb3a
      let all = store
          .list_timeline(ListTimelineParams {
              thread_id,
-@@ -1679,6 +1683,66 @@ INSERT INTO thread_realtime_items (
+@@ -1681,6 +1685,66 @@ INSERT INTO thread_realtime_items (
          .expect("insert realtime boundary");
      }
 
@@ -1085,7 +1094,7 @@ index 3afe0f93f9f54de0117961c2085a987b56f9585a..c7ae96b4f3f9a4e76ca7c43478e7eb3a
      let page = store
          .list_timeline(ListTimelineParams {
              thread_id: child_id,
-@@ -1706,7 +1770,850 @@ INSERT INTO thread_realtime_items (
+@@ -1708,7 +1772,850 @@ INSERT INTO thread_realtime_items (
              .iter()
              .map(crate::local::thread_history::realtime::entry_key)
              .collect::<Vec<_>>(),
@@ -1937,7 +1946,7 @@ index 3afe0f93f9f54de0117961c2085a987b56f9585a..c7ae96b4f3f9a4e76ca7c43478e7eb3a
      );
  }
 
-@@ -4337,6 +5244,59 @@ fn rollout_path(home: &std::path::Path, thread_id: ThreadId) -> std::path::PathB
+@@ -4339,6 +5246,59 @@ fn rollout_path(home: &std::path::Path, thread_id: ThreadId) -> std::path::PathB
      ))
  }
 
@@ -1998,7 +2007,7 @@ index 3afe0f93f9f54de0117961c2085a987b56f9585a..c7ae96b4f3f9a4e76ca7c43478e7eb3a
      path: &std::path::Path,
      thread_id: ThreadId,
 diff --git a/codex-rs/thread-store/src/local/thread_history/realtime.rs b/codex-rs/thread-store/src/local/thread_history/realtime.rs
-index f7e09076891e131dde0217daf62d6d0226e4d268..7b22d9147342b83e158f0978dacf96d44d2f333f 100644
+index 13f78f715a206c1d323b2cc5b804c3aad6f6f1fe..c74e0f107f1598b71c0598c533ee9660d17b4ffe 100644
 --- a/codex-rs/thread-store/src/local/thread_history/realtime.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/realtime.rs
 @@ -1,4 +1,8 @@

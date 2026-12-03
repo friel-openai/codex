@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc6a2a4666 100644
+index 202020cd34ff080260a1983c93f3083974298a95..c57354f5afc1babc3ecd95858c65b266a43c0105 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
 @@ -75,7 +75,9 @@ use std::time::SystemTime;
@@ -12,7 +12,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
 
  pub(super) const THREAD_LIST_DEFAULT_LIMIT: usize = 25;
  pub(super) const THREAD_LIST_MAX_LIMIT: usize = 100;
-@@ -1152,7 +1154,8 @@ impl ThreadRequestProcessor {
+@@ -1172,7 +1174,8 @@ impl ThreadRequestProcessor {
          params: ThreadReadParams,
      ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
          let include_turns = params.include_turns;
@@ -22,7 +22,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
          if include_turns
              && matches!(
                  response.thread.history_mode,
-@@ -1165,6 +1168,12 @@ impl ThreadRequestProcessor {
+@@ -1185,6 +1188,12 @@ impl ThreadRequestProcessor {
              )
              .await;
          }
@@ -35,7 +35,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
          Ok(Some(response.into()))
      }
 
-@@ -1172,9 +1181,16 @@ impl ThreadRequestProcessor {
+@@ -1192,9 +1201,16 @@ impl ThreadRequestProcessor {
          &self,
          params: ThreadTurnsListParams,
      ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
@@ -55,7 +55,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
      }
 
      pub(crate) async fn thread_items_list(
-@@ -1242,6 +1258,71 @@ impl ThreadRequestProcessor {
+@@ -1262,6 +1278,71 @@ impl ThreadRequestProcessor {
          ))
      }
 
@@ -127,7 +127,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
      pub(crate) async fn thread_shell_command(
          &self,
          request_id: &ConnectionRequestId,
-@@ -5004,7 +5085,7 @@ impl ThreadRequestProcessor {
+@@ -5017,7 +5098,7 @@ impl ThreadRequestProcessor {
      ) -> std::io::Result<LegacyHistoryWindow> {
          if matches!(sort_direction, SortDirection::Asc) && cursor.is_none() {
              return Ok(LegacyHistoryWindow {
@@ -136,7 +136,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
                      self.config.codex_home.as_path(),
                      rollout_path,
                  )
-@@ -5022,6 +5103,7 @@ impl ThreadRequestProcessor {
+@@ -5035,6 +5116,7 @@ impl ThreadRequestProcessor {
          } else {
              None
          };
@@ -144,7 +144,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
          let mut ordinary_reference_limit = match (&generation, cursor) {
              (Some(generation), Some(cursor)) if !cursor.include_anchor => self
                  .legacy_page_depth_hints
-@@ -5036,7 +5118,8 @@ impl ThreadRequestProcessor {
+@@ -5049,7 +5131,8 @@ impl ThreadRequestProcessor {
                  .lookup(generation, None, page_size)
                  .unwrap_or(DEFAULT_ROLLOUT_REFERENCE_DEPTH),
              _ => DEFAULT_ROLLOUT_REFERENCE_DEPTH,
@@ -154,7 +154,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
          let mut materializer = codex_rollout::BoundedRolloutMaterializer::new(
              self.config.codex_home.as_path(),
              rollout_path,
-@@ -5056,7 +5139,9 @@ impl ThreadRequestProcessor {
+@@ -5069,7 +5152,9 @@ impl ThreadRequestProcessor {
                  sort_direction,
                  materialized.has_older_reference,
              ) {
@@ -165,7 +165,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
                      && !items.iter().any(|item| {
                          matches!(item, RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_)))
                      })
-@@ -5089,11 +5174,12 @@ impl ThreadRequestProcessor {
+@@ -5102,11 +5187,12 @@ impl ThreadRequestProcessor {
                  }
                  return Ok(LegacyHistoryWindow {
                      items,
@@ -180,7 +180,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
                  return Ok(LegacyHistoryWindow {
                      items,
                      has_older_reference: false,
-@@ -5103,7 +5189,7 @@ impl ThreadRequestProcessor {
+@@ -5116,7 +5202,7 @@ impl ThreadRequestProcessor {
              let next_limit = ordinary_reference_limit.checked_mul(2).ok_or_else(|| {
                  std::io::Error::other("rollout reference depth exceeds addressable memory")
              })?;
@@ -189,7 +189,7 @@ index b7c3a3116d9458f026e58df3b5d4d8aee07b873a..f87cc7030245c75981e07f706b5a2ecc
          }
      }
 
-@@ -5954,6 +6040,15 @@ impl ThreadRequestProcessor {
+@@ -5968,6 +6054,15 @@ impl ThreadRequestProcessor {
                      })
                      .filter(|turn_id| !turn_id.is_empty())
                      .filter(|_| !paginated_resume || thread.forked_from_id.is_none());
@@ -910,10 +910,10 @@ index 20cd6bc1d568f6ed33d86341be66cd3455bf152c..94b3e10b8ed5a57cec9fc61deada3230
  mod thread_unarchive;
  mod thread_unload;
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index c7f0ae029242c107e347c3a02096650c24d3aa81..488719c974deb60106509c951eb2d81dc4f339b6 100644
+index ddc0acb433be43548d1b5a940e52f1107346ac3a..5c8763afb380a810fdbb1014d2d04d0c28ee13c6 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-@@ -1331,7 +1331,7 @@ async fn rotated_legacy_fork_turns_list_preserves_inherited_parent_turns() -> Re
+@@ -1332,7 +1332,7 @@ async fn rotated_legacy_fork_turns_list_preserves_inherited_parent_turns() -> Re
  }
 
  #[tokio::test]
@@ -922,7 +922,7 @@ index c7f0ae029242c107e347c3a02096650c24d3aa81..488719c974deb60106509c951eb2d81d
      let server = create_mock_responses_server_repeating_assistant("Done").await;
      let codex_home = TempDir::new()?;
      MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
-@@ -1465,7 +1465,9 @@ async fn running_legacy_resume_initial_page_reads_enough_referenced_segments() -
+@@ -1466,7 +1466,9 @@ async fn running_legacy_resume_initial_page_reads_enough_referenced_segments() -
              .collect::<Vec<_>>(),
          vec!["turn-7", "turn-6", "turn-5", "turn-4", "turn-3"]
      );
@@ -933,7 +933,7 @@ index c7f0ae029242c107e347c3a02096650c24d3aa81..488719c974deb60106509c951eb2d81d
 
      let resume_id = mcp
          .send_thread_resume_request(ThreadResumeParams {
-@@ -1494,7 +1496,7 @@ async fn running_legacy_resume_initial_page_reads_enough_referenced_segments() -
+@@ -1495,7 +1497,7 @@ async fn running_legacy_resume_initial_page_reads_enough_referenced_segments() -
  }
 
  #[tokio::test]
@@ -942,7 +942,7 @@ index c7f0ae029242c107e347c3a02096650c24d3aa81..488719c974deb60106509c951eb2d81d
      assert_thread_turns_list_same_thread_segment_limit(
          codex_rollout::MAX_ROLLOUT_REFERENCE_DEPTH + 2,
          None,
-@@ -1503,28 +1505,28 @@ async fn thread_turns_list_loads_258_same_thread_rollout_segments() -> Result<()
+@@ -1504,28 +1506,28 @@ async fn thread_turns_list_loads_258_same_thread_rollout_segments() -> Result<()
  }
 
  #[tokio::test]
@@ -976,7 +976,7 @@ index c7f0ae029242c107e347c3a02096650c24d3aa81..488719c974deb60106509c951eb2d81d
      assert_thread_turns_list_same_thread_segment_limit(10001, None).await
  }
 
-@@ -1594,23 +1596,23 @@ async fn assert_thread_turns_list_same_thread_segment_limit(
+@@ -1595,23 +1597,23 @@ async fn assert_thread_turns_list_same_thread_segment_limit(
                  nth_user_message: None,
                  compacted_replacement_history_filter_texts: None,
              }));
@@ -1016,7 +1016,7 @@ index c7f0ae029242c107e347c3a02096650c24d3aa81..488719c974deb60106509c951eb2d81d
 
          let base_ordinal = u64::try_from(index)? * 8;
          let records = items
-@@ -1660,12 +1662,187 @@ async fn assert_thread_turns_list_same_thread_segment_limit(
+@@ -1661,12 +1663,187 @@ async fn assert_thread_turns_list_same_thread_segment_limit(
 
      let ThreadTurnsListResponse { data, .. } =
          timeout(read_timeout, mcp.read_response(request_id)).await??;
@@ -1694,10 +1694,10 @@ index 0000000000000000000000000000000000000000..119a93c9a42141cce10d1930ab3a5b1f
 +    }))
 +}
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index 90648d260664e246b587a6f381483a93b7d8d923..6db5d64d9c74afea7e1f01f92fa4273e71d10630 100644
+index ebdf47e39cd6ab7fab69de647af71f14b8add1c0..b7d87bc5aee6d324fd57ff5a5f612652ee1e317c 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -168,6 +168,7 @@ pub use recorder::append_rollout_item_to_path;
+@@ -169,6 +169,7 @@ pub use recorder::append_rollout_item_to_path;
  pub use recorder::thread_item_from_state_metadata;
  pub use reference::BoundedRolloutLines;
  pub use reference::BoundedRolloutMaterializer;
@@ -1902,10 +1902,10 @@ index f861dcb0f61025b87822ca0dbb34c2fa9c836983..aa2b96d464696750ec176bff1221085d
          ],
      )?;
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 17a00bd18d7de9e6ba26a321c7fb0f6af2603019..2951d3e9e221bd3cc33526e5e30cac108e8965cd 100644
+index ddb6beb59aeab8a5ea31cee3d01ce4f3dfd6b40c..9333c479efad0043f7915c76d66040d18d9bc280 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -2119,10 +2119,10 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
+@@ -2154,10 +2154,10 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
              selected_capability_roots: Vec::new(),
              multi_agent_version: None,
              history_mode: ThreadHistoryMode::Legacy,
@@ -1919,10 +1919,10 @@ index 17a00bd18d7de9e6ba26a321c7fb0f6af2603019..2951d3e9e221bd3cc33526e5e30cac10
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
 diff --git a/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs b/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs
-index 92c3474ae4e7195706fb60c42472c45412dbb451..f5bed5cf0e6d2b792aac7b1cf3ebad820bb358e5 100644
+index 1eab3799d722ed2de5be58af6f80b4b88085679e..ed0a7afdde82e6f671cefb318afc3676ffcf6afc 100644
 --- a/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs
 +++ b/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs
-@@ -1940,6 +1940,51 @@ fn create_history_rollout(
+@@ -2091,6 +2091,51 @@ fn create_history_rollout(
          /*git_info*/ None,
      )
      .map_err(|err| color_eyre::eyre::eyre!("failed to create history rollout: {err}"))?;
@@ -1974,7 +1974,7 @@ index 92c3474ae4e7195706fb60c42472c45412dbb451..f5bed5cf0e6d2b792aac7b1cf3ebad82
      Ok(ThreadId::from_string(&thread_id)?)
  }
 
-@@ -4753,7 +4798,7 @@ async fn paginated_workflows_never_request_full_thread_history() -> Result<()> {
+@@ -4909,7 +4954,7 @@ async fn paginated_workflows_never_request_full_thread_history() -> Result<()> {
          .iter()
          .map(|params| params["includeTurns"].as_bool().unwrap_or(false))
          .collect::<Vec<_>>();
@@ -1983,7 +1983,7 @@ index 92c3474ae4e7195706fb60c42472c45412dbb451..f5bed5cf0e6d2b792aac7b1cf3ebad82
 
      app_server.shutdown().await?;
      proxy.await??;
-@@ -4776,8 +4821,8 @@ async fn agents_overview_stop_uses_history_mode_for_turn_lookup() -> Result<()>
+@@ -4932,8 +4977,8 @@ async fn agents_overview_stop_uses_history_mode_for_turn_lookup() -> Result<()>
                  ThreadHistoryMode::Legacy,
                  "legacy background task",
              )?,

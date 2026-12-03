@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
-index f770186f7a393843de1fc268c10894bbd635ba93..e25d4352bcc45350545b19281b12f4ee32466893 100644
+index c53febfbcec5252ce58a29a9f431f88f6e84dda1..004f7eacf91aab4a9adbc254bf46317211c9c9ea 100644
 --- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
 +++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
-@@ -21,6 +21,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+@@ -20,6 +20,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
  use codex_app_server_protocol::RequestId;
  use codex_app_server_protocol::Thread;
  use codex_app_server_protocol::ThreadClosedNotification;
@@ -10,7 +10,7 @@ index f770186f7a393843de1fc268c10894bbd635ba93..e25d4352bcc45350545b19281b12f4ee
  use codex_app_server_protocol::ThreadItem;
  use codex_app_server_protocol::ThreadItemPayload;
  use codex_app_server_protocol::ThreadLoadedListParams;
-@@ -61,6 +62,7 @@ use serde_json::json;
+@@ -60,6 +61,7 @@ use serde_json::json;
  use tempfile::TempDir;
  use tokio::net::TcpListener;
  use tokio::sync::Notify;
@@ -18,7 +18,7 @@ index f770186f7a393843de1fc268c10894bbd635ba93..e25d4352bcc45350545b19281b12f4ee
  use tokio::sync::mpsc;
  use tokio::sync::oneshot;
  use tokio::time::timeout;
-@@ -1766,6 +1768,560 @@ async fn cold_resume_and_sends_do_not_wait_for_saved_secondaries(by_path: bool)
+@@ -1765,6 +1767,560 @@ async fn cold_resume_and_sends_do_not_wait_for_saved_secondaries(by_path: bool)
      Ok(())
  }
 
@@ -579,7 +579,7 @@ index f770186f7a393843de1fc268c10894bbd635ba93..e25d4352bcc45350545b19281b12f4ee
  #[tokio::test]
  async fn thread_resume_bounds_saved_implicit_environment_discovery_and_keeps_required_environments()
  -> Result<()> {
-@@ -2359,6 +2915,15 @@ enum InstructionDiscoveryExecutor {
+@@ -2358,6 +2914,15 @@ enum InstructionDiscoveryExecutor {
          source: PathUri,
          read_once: bool,
      },
@@ -595,7 +595,7 @@ index f770186f7a393843de1fc268c10894bbd635ba93..e25d4352bcc45350545b19281b12f4ee
      Stalled,
      Recoverable {
          source: PathUri,
-@@ -2371,7 +2936,9 @@ enum InstructionDiscoveryExecutor {
+@@ -2370,7 +2935,9 @@ enum InstructionDiscoveryExecutor {
  struct InstructionDiscoveryRequests {
      total: AtomicUsize,
      stalled_metadata_seen: Notify,
@@ -605,7 +605,7 @@ index f770186f7a393843de1fc268c10894bbd635ba93..e25d4352bcc45350545b19281b12f4ee
      allow_repeated_instruction_reads: AtomicBool,
  }
 
-@@ -2388,9 +2955,12 @@ async fn serve_instruction_discovery_executor(
+@@ -2387,9 +2954,12 @@ async fn serve_instruction_discovery_executor(
      let mut websocket = accept_exec_server_environment(listener, environment_info.clone()).await?;
      let instruction_path = match &executor {
          InstructionDiscoveryExecutor::Ready { source, .. }
@@ -618,7 +618,7 @@ index f770186f7a393843de1fc268c10894bbd635ba93..e25d4352bcc45350545b19281b12f4ee
      loop {
          let request = tokio::select! {
              biased;
-@@ -2402,6 +2972,8 @@ async fn serve_instruction_discovery_executor(
+@@ -2401,6 +2971,8 @@ async fn serve_instruction_discovery_executor(
          let is_instruction_path = request["params"]["path"] == instruction_path;
          let stalled = match &executor {
              InstructionDiscoveryExecutor::Ready { .. } => false,
@@ -627,7 +627,7 @@ index f770186f7a393843de1fc268c10894bbd635ba93..e25d4352bcc45350545b19281b12f4ee
              InstructionDiscoveryExecutor::Stalled => true,
              InstructionDiscoveryExecutor::Recoverable { recovered, .. } => {
                  !recovered.load(Ordering::Relaxed)
-@@ -2413,14 +2985,25 @@ async fn serve_instruction_discovery_executor(
+@@ -2412,14 +2984,25 @@ async fn serve_instruction_discovery_executor(
                  requests.stalled_metadata_seen.notify_one();
                  continue;
              }
@@ -655,7 +655,7 @@ index f770186f7a393843de1fc268c10894bbd635ba93..e25d4352bcc45350545b19281b12f4ee
              Some("fs/readFile") if is_instruction_path => {
                  let previous_reads = requests.instruction_reads.fetch_add(1, Ordering::Relaxed);
                  anyhow::ensure!(
-@@ -2447,7 +3030,31 @@ async fn serve_instruction_discovery_executor(
+@@ -2446,7 +3029,31 @@ async fn serve_instruction_discovery_executor(
                  "config": {"layers": [], "cloudInsertionIndex": 0},
                  "requirements": {"layers": [], "cloudInsertionIndex": 0},
              }),
@@ -689,7 +689,7 @@ index f770186f7a393843de1fc268c10894bbd635ba93..e25d4352bcc45350545b19281b12f4ee
                  let error = json!({"code": -32601, "message": "not supported by test executor"});
                  let response = json!({"id": id, "error": error});
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 622e882f546ec1f0a016fffcc85247db3e883984..44b64bd700eb34de3fb9610d0aa024622ec5b7bc 100644
+index 9fc80ae7002d00c453082c62cee27ef2aebce94b..1a00f78fd14048c70270085deb4f79bff18d7b8b 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -14,6 +14,7 @@ use codex_exec_server::EnvironmentInfo;
@@ -700,7 +700,7 @@ index 622e882f546ec1f0a016fffcc85247db3e883984..44b64bd700eb34de3fb9610d0aa02462
  use codex_exec_server::SelectedCapabilityRootsStatus;
  use codex_protocol::capabilities::CapabilityRootLocation;
  use codex_protocol::capabilities::EnvironmentCapabilityRoots;
-@@ -402,14 +403,29 @@ impl DefaultSecondaryEnvironment {
+@@ -431,14 +432,29 @@ impl DefaultSecondaryEnvironment {
      }
  }
 
@@ -732,7 +732,7 @@ index 622e882f546ec1f0a016fffcc85247db3e883984..44b64bd700eb34de3fb9610d0aa02462
  /// Optional read-only verification can prepare a later turn, but cannot change an active turn.
  struct BackgroundSecondaryVerification {
      limit: Arc<Semaphore>,
-@@ -716,7 +732,14 @@ impl ThreadEnvironments {
+@@ -745,7 +761,14 @@ impl ThreadEnvironments {
                  if selection.config != EnvironmentConfigState::FromThread {
                      continue;
                  }
@@ -748,7 +748,7 @@ index 622e882f546ec1f0a016fffcc85247db3e883984..44b64bd700eb34de3fb9610d0aa02462
                  if current
                      .as_ref()
                      .is_some_and(|environment| !environment.is_remote())
-@@ -735,17 +758,26 @@ impl ThreadEnvironments {
+@@ -764,17 +787,26 @@ impl ThreadEnvironments {
                  if startup.cold_resume {
                      deferred_on_resume.insert(selection.environment_id.clone());
                  }
@@ -778,7 +778,7 @@ index 622e882f546ec1f0a016fffcc85247db3e883984..44b64bd700eb34de3fb9610d0aa02462
                      initially_unavailable
                          .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
                  }
-@@ -868,7 +900,7 @@ impl ThreadEnvironments {
+@@ -897,7 +929,7 @@ impl ThreadEnvironments {
                  initially_unavailable.push(DefaultSecondaryEnvironment::InitiallyUnavailable(
                      Arc::new(InitialDefaultSecondary {
                          rejection: selection.clone(),
@@ -787,7 +787,7 @@ index 622e882f546ec1f0a016fffcc85247db3e883984..44b64bd700eb34de3fb9610d0aa02462
                          revoked: CancellationToken::new(),
                          background: None,
                      }),
-@@ -1732,7 +1764,10 @@ impl ThreadEnvironments {
+@@ -1794,7 +1826,10 @@ impl ThreadEnvironments {
                  let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default else {
                      return None;
                  };
@@ -799,7 +799,7 @@ index 622e882f546ec1f0a016fffcc85247db3e883984..44b64bd700eb34de3fb9610d0aa02462
                  let mut input = original.rejection.clone();
                  input.config = EnvironmentConfigState::FromThread;
                  let (selection, _) = resolve_selection_config(input, &state.thread_defaults);
-@@ -2901,7 +2936,7 @@ mod tests {
+@@ -2949,7 +2984,7 @@ mod tests {
              resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
          let original = Arc::new(InitialDefaultSecondary {
              rejection: rejection.clone(),
@@ -808,7 +808,7 @@ index 622e882f546ec1f0a016fffcc85247db3e883984..44b64bd700eb34de3fb9610d0aa02462
              revoked: CancellationToken::new(),
              background: None,
          });
-@@ -2955,6 +2990,99 @@ mod tests {
+@@ -3003,6 +3038,99 @@ mod tests {
          );
      }
 
@@ -909,10 +909,10 @@ index 622e882f546ec1f0a016fffcc85247db3e883984..44b64bd700eb34de3fb9610d0aa02462
      async fn default_thread_environment_requests_use_manager_default_id() {
          let cwd = AbsolutePathBuf::current_dir().expect("cwd");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index c0bc4df5d0ff60eebe3ddc9f2e24e0c5bb8b68a1..d319308eb25137b27ce22f7d1d5a8cdd3b5aee5b 100644
+index 1d3a60b1b76c90c0fc2cd70ede2d857bf9606462..9eb9972f6d5545c27d32aa83cb94481b9aad44fe 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -611,6 +611,8 @@ pub(crate) struct StartupEnvironmentDiscovery {
+@@ -617,6 +617,8 @@ pub(crate) struct StartupEnvironmentDiscovery {
      pub(crate) cold_resume: bool,
      /// Ordinary local conversation does not await registry secondaries.
      pub(crate) defer_registry_secondaries: bool,
@@ -921,7 +921,7 @@ index c0bc4df5d0ff60eebe3ddc9f2e24e0c5bb8b68a1..d319308eb25137b27ce22f7d1d5a8cdd
      /// Explicit exceptions for one cold resume, never part of saved settings.
      pub(crate) optional_on_resume: Arc<HashSet<String>>,
      /// Present only for the actual local-primary registry selection at a new app-server start.
-@@ -681,6 +683,7 @@ impl StartThreadOptions {
+@@ -687,6 +689,7 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: false,
                  defer_registry_secondaries: implicit_selection,
@@ -929,7 +929,7 @@ index c0bc4df5d0ff60eebe3ddc9f2e24e0c5bb8b68a1..d319308eb25137b27ce22f7d1d5a8cdd
                  optional_on_resume: Arc::default(),
                  default_registrations,
              });
-@@ -791,6 +794,7 @@ impl StartThreadOptions {
+@@ -797,6 +800,7 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: true,
                  defer_registry_secondaries,
@@ -937,7 +937,7 @@ index c0bc4df5d0ff60eebe3ddc9f2e24e0c5bb8b68a1..d319308eb25137b27ce22f7d1d5a8cdd
                  optional_on_resume: Arc::new(optional_on_resume),
                  default_registrations: HashMap::new(),
              });
-@@ -2813,13 +2817,25 @@ impl ThreadManager {
+@@ -2845,13 +2849,25 @@ impl ThreadManager {
          {
              meta.meta.multi_agent_version = Some(multi_agent_version);
          }
@@ -969,7 +969,7 @@ index c0bc4df5d0ff60eebe3ddc9f2e24e0c5bb8b68a1..d319308eb25137b27ce22f7d1d5a8cdd
          if options.config.workspace_roots_explicit
              && let Some(environments) = environments.as_mut()
          {
-@@ -2846,7 +2862,42 @@ impl ThreadManager {
+@@ -2878,7 +2894,42 @@ impl ThreadManager {
          }
          let agent_control = self.agent_control_for_config(&options.config);
          options.initial_history = history;
@@ -1013,7 +1013,7 @@ index c0bc4df5d0ff60eebe3ddc9f2e24e0c5bb8b68a1..d319308eb25137b27ce22f7d1d5a8cdd
              ThreadSpawnRequest::new(options, Arc::clone(&self.state.auth_manager), agent_control);
          if let Some(native_persistence) = native_persistence {
 diff --git a/codex-rs/exec-server/src/environment.rs b/codex-rs/exec-server/src/environment.rs
-index a99e7a3956bda3d5d16b7bc28a905106118da2a9..cf71fadb77740fa84bee30e2fcfd610fd8e17a42 100644
+index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c5056c96a2f 100644
 --- a/codex-rs/exec-server/src/environment.rs
 +++ b/codex-rs/exec-server/src/environment.rs
 @@ -1,6 +1,7 @@

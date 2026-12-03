@@ -93,10 +93,10 @@ index b4dd702ab5b99377f7032178ab4cb6c6cd21c0b3..3a4d201cd015d892a2aa2651f5ff69a1
                  match (params.sort_direction, cursor.include_anchor) {
                      (crate::SortDirection::Asc, true) => item.ordinal >= cursor.rollout_ordinal,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index b10967d8cdc6c325c511c6334947a638d7b6168f..33ff69d56bd83f8fb590d29a68c902637cdd11b8 100644
+index 2ae267346fe7a56bdf0575cfcbc6a2ce352890b9..9f2052d10ea9ec785015ad8fe5a94a701c09deb1 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -9046,18 +9046,85 @@ async fn source_history_preserves_attached_visibility() {
+@@ -9048,18 +9048,85 @@ async fn source_history_preserves_attached_visibility() {
 
  #[tokio::test]
  async fn indexed_native_history_admission_preserves_attached_visibility() {
@@ -188,7 +188,7 @@ index b10967d8cdc6c325c511c6334947a638d7b6168f..33ff69d56bd83f8fb590d29a68c90263
              timestamp: "2026-07-16T00:00:00.000Z".to_string(),
              ordinal: Some(6),
              item: RolloutItem::SessionMeta(Box::new(SessionMetaLine {
-@@ -9077,59 +9144,54 @@ async fn indexed_native_history_admission_preserves_attached_visibility() {
+@@ -9079,59 +9146,54 @@ async fn indexed_native_history_admission_preserves_attached_visibility() {
                  },
                  git: None,
              })),
@@ -282,7 +282,7 @@ index b10967d8cdc6c325c511c6334947a638d7b6168f..33ff69d56bd83f8fb590d29a68c90263
          let expected_turns = if attached {
              vec!["child-turn"]
          } else {
-@@ -9189,6 +9251,25 @@ async fn indexed_native_history_admission_preserves_attached_visibility() {
+@@ -9191,6 +9253,25 @@ async fn indexed_native_history_admission_preserves_attached_visibility() {
                  vec!["parent-item"]
              }
          );
@@ -308,7 +308,7 @@ index b10967d8cdc6c325c511c6334947a638d7b6168f..33ff69d56bd83f8fb590d29a68c90263
          let mut anchor = item_params(thread_id, Some("parent-turn"), None, 10, SortDirection::Asc);
          anchor.position = Some(ListItemsPosition::ItemAnchor {
              item_id: "parent-item".to_string(),
-@@ -9232,10 +9313,173 @@ async fn indexed_native_history_admission_preserves_attached_visibility() {
+@@ -9234,10 +9315,173 @@ async fn indexed_native_history_admission_preserves_attached_visibility() {
                  turn_ids(&from_cursor.expect("ordinary parent cursor remains eligible")),
                  vec!["parent-turn"]
              );

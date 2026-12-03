@@ -1,10 +1,10 @@
 diff --git a/codex-rs/core/tests/suite/agent_control_tests.rs b/codex-rs/core/tests/suite/agent_control_tests.rs
-index ba08705c8af94f5cc8b347cca604a70ef7b60e9c..ec605b4e84b519a1a3ac015f62fcae097f7543ba 100644
+index 305c1fefee9c4f1ef507952599138c8f41cf37d5..32c6ff2b8598d49ce21b17bbb119dbebc75990b8 100644
 --- a/codex-rs/core/tests/suite/agent_control_tests.rs
 +++ b/codex-rs/core/tests/suite/agent_control_tests.rs
-@@ -688,6 +688,7 @@ async fn hosted_child_persists_inherited_session_id(
-             manager
-                 .fork_prepared_thread(child_options, prepared)
+@@ -764,6 +764,7 @@ async fn hosted_child_persists_inherited_session_id(
+                     codex_thread_store::InheritedHistoryVisibility::Full,
+                 )
                  .await?
 +                .0
          }
@@ -165,10 +165,10 @@ index 965ba89630ed6c9e8259527d0c76fbc190d44b8c..cd8f0527ddf293208985af3287c46f45
                      Some(json!({
                          "label": "child",
 diff --git a/codex-rs/core/tests/suite/mcp_turn_metadata.rs b/codex-rs/core/tests/suite/mcp_turn_metadata.rs
-index ae274dbaf3c61f11bb60e028d50b1bbfb7ad0a4f..b3f7b3238ed520089a741f829dc0f2e6eba2c89a 100644
+index 598b2523a2af85276211abcffce8c0014f952dd8..d71672772e644365937c4445d9411a95b7d9e45d 100644
 --- a/codex-rs/core/tests/suite/mcp_turn_metadata.rs
 +++ b/codex-rs/core/tests/suite/mcp_turn_metadata.rs
-@@ -50,7 +50,6 @@ use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
+@@ -53,7 +53,6 @@ use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
  use core_test_support::apps_test_server::recorded_apps_tool_call_by_call_id;
  use core_test_support::apps_test_server::recorded_apps_tool_calls;
  use core_test_support::apps_test_server::search_capable_apps_builder;
@@ -236,7 +236,7 @@ index 4e074544db71d96340f2ec8ee6c2b0b67a5e7238..09c317d8f70c4ac776a0146513316865
      drop(initial);
      assert_eq!(
 diff --git a/codex-rs/core/tests/suite/runtime_auth.rs b/codex-rs/core/tests/suite/runtime_auth.rs
-index b2acc41b304fb76c24788ea0e74b686650a7c05d..fc6b5a5951dcbccbdaafeb85425edd3f6c0dc418 100644
+index 51d7cacd973a94dddf99a9a7ecb61a7dced92bbb..9ce6e55b19da93f42453d16597f2fed2b2086431 100644
 --- a/codex-rs/core/tests/suite/runtime_auth.rs
 +++ b/codex-rs/core/tests/suite/runtime_auth.rs
 @@ -420,7 +420,7 @@ async fn exercise_harness(server_uri: String) -> Result<()> {
@@ -249,15 +249,15 @@ index b2acc41b304fb76c24788ea0e74b686650a7c05d..fc6b5a5951dcbccbdaafeb85425edd3f
          .fork_prepared_thread(
              StartThreadOptions {
 diff --git a/codex-rs/core/tests/suite/scenarios.rs b/codex-rs/core/tests/suite/scenarios.rs
-index ff87eb5accc9e83745731923fd84b8874999ce56..fbcb240f063d22dab8f9e540c5ae498e3cba7966 100644
+index 0939a500d8eb4b1d7e6085302707103db180c576..8726cdb0116342049412c7517462d2d2a2dc6494 100644
 --- a/codex-rs/core/tests/suite/scenarios.rs
 +++ b/codex-rs/core/tests/suite/scenarios.rs
-@@ -3550,7 +3550,7 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
+@@ -3655,7 +3655,7 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
      );
      let mut resume_options = StartThreadOptions::new(options.config.clone());
      resume_options.environments = options.environments.clone();
 -    let child = test
 +    let (child, _) = test
          .thread_manager
-         .fork_prepared_thread(options, prepared)
-         .await?;
+         .fork_prepared_thread(
+             options,

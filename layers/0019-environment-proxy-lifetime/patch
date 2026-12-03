@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index ff75d5f5abd6a8f337205ec56650f5f83d857d93..383334795832bd69a882e0a88f93f690f4106098 100644
+index b0bf9b99f8a72a7b7b8c620756f5ffc807156fa9..e9b17adc6526442183500e295165ea7cabb68bbd 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -2432,6 +2432,7 @@ dependencies = [
+@@ -2454,6 +2454,7 @@ dependencies = [
   "codex-windows-sandbox",
   "dotenvy",
   "pathdiff",
@@ -25,7 +25,7 @@ index fad5169ffa9e150e70fbe725b853f68594ee38bc..7fe78523622a0358bd568b8744620a3c
  codex-windows-sandbox = { workspace = true }
  pathdiff = { workspace = true }
 diff --git a/codex-rs/arg0/src/lib.rs b/codex-rs/arg0/src/lib.rs
-index 1abf467835e7367f5d2c6424093f13175ecda509..17a3ea4eb746defff0f5e96f25bc7e3942e71f7d 100644
+index 74d41d1c1277fe69c5eb0e94b6d287aad3a9aec5..ddada2148c4792acb68fca577e068094984d51c5 100644
 --- a/codex-rs/arg0/src/lib.rs
 +++ b/codex-rs/arg0/src/lib.rs
 @@ -129,6 +129,9 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
@@ -78,63 +78,122 @@ index 1abf467835e7367f5d2c6424093f13175ecda509..17a3ea4eb746defff0f5e96f25bc7e39
      install_context: &InstallContext,
      existing_path: Option<OsString>,
 diff --git a/codex-rs/core/src/exec.rs b/codex-rs/core/src/exec.rs
-index 65d7a6bdbb00bc350b65a1ea91f10e96c547913a..6f109fa68bfc589580b9e2e0bd65df2492e5a25d 100644
+index 252d3de41a1829fbf607ecafef86555296c5a69b..cfe47e3fc47faf3bbf64f097bab2c29176adc1d0 100644
 --- a/codex-rs/core/src/exec.rs
 +++ b/codex-rs/core/src/exec.rs
-@@ -356,15 +356,19 @@ pub async fn build_exec_request(
+@@ -349,6 +349,20 @@ pub async fn build_exec_request(
 
      let manager = SandboxManager::new();
      let enforce_managed_network = network.is_some();
--    let (env, managed_network) = if let Some(network) = network.as_ref() {
 +    let (env, managed_network, environment_proxy_lease) = if let Some(network) = network.as_ref() {
-         let prepared = network
-             .prepare_for_optional_environment(env, network_environment_id.as_deref())
-             .map_err(|err| {
-                 network_proxy_environment_error(network_environment_id.as_deref(), err)
-             })?;
--        (prepared.env, Some(prepared.sandbox_context))
++        let prepared = network
++            .prepare_for_optional_environment(env, network_environment_id.as_deref())
++            .map_err(|err| {
++                network_proxy_environment_error(network_environment_id.as_deref(), err)
++            })?;
 +        (
 +            prepared.env,
 +            Some(prepared.sandbox_context),
 +            prepared.environment_proxy_lease,
 +        )
-     } else {
--        (env, None)
++    } else {
 +        (env, None, None)
-     };
++    };
      let sandbox_policy_cwd_uri = PathUri::from_abs_path(sandbox_cwd);
      let workspace_roots = if windows_sandbox_workspace_roots.is_empty() {
-@@ -423,7 +427,9 @@ pub async fn build_exec_request(
-             windows_sandbox_level,
-         })?
-         .into_command_request()?;
--    let request = ExecRequest::from_sandbox_exec_request(request, options, workspace_roots).await?;
+         std::slice::from_ref(&sandbox_policy_cwd_uri)
+@@ -377,45 +391,35 @@ pub async fn build_exec_request(
+     } else {
+         &[]
+     };
+-    let request = SandboxTransformRequest {
+-        command,
+-        permissions: permission_profile,
+-        workspace_roots: Some(policy_roots),
+-        selection: SandboxSelection::Platform {
+-            preference: SandboxablePreference::Auto,
+-            windows_sandbox: windows_sandbox_type,
+-        },
+-        network: SandboxNetwork::new(
+-            enforce_managed_network,
+-            network.as_ref(),
+-            network_environment_id.as_deref(),
+-        ),
+-        sandbox_policy_cwd: &sandbox_policy_cwd_uri,
+-        executables: SandboxExecutables::Launcher(if cfg!(windows) {
+-            codex_self_exe.as_deref()
+-        } else {
+-            codex_linux_sandbox_exe.as_deref()
+-        }),
+-        use_legacy_landlock,
+-        windows_sandbox_level,
+-    };
+-    let wrapped = manager.transform(request).map_err(|err| match err {
+-        SandboxTransformError::EnvironmentNetworkProxy(message) => {
+-            let environment_id = network_environment_id.as_deref().unwrap_or("default");
+-            CodexErr::Io(io::Error::other(format!(
+-                "failed to prepare network proxy for environment `{environment_id}`: {message}"
+-            )))
+-        }
+-        other => other.into(),
+-    })?;
+-    let request = PreparedLocalExecRequest::from_wrapped(
+-        wrapped,
+-        expiration,
+-        capture_policy,
+-        workspace_roots,
+-    )
+-    .await?;
+-    tracing::debug!("Sandbox type: {:?}", request.as_ref().sandbox());
++    let request = manager
++        .transform(SandboxTransformRequest {
++            command,
++            permissions: permission_profile,
++            workspace_roots: Some(policy_roots),
++            runtime_readable_paths: None,
++            selection: SandboxSelection::Platform {
++                preference: SandboxablePreference::Auto,
++                windows_sandbox: windows_sandbox_type,
++            },
++            network: SandboxNetwork::new(
++                enforce_managed_network,
++                network.as_ref(),
++                network_environment_id.as_deref(),
++            ),
++            sandbox_policy_cwd: &sandbox_policy_cwd_uri,
++            sandbox_exe: if cfg!(windows) {
++                codex_self_exe.as_deref()
++            } else {
++                codex_linux_sandbox_exe.as_deref()
++            },
++            use_legacy_landlock,
++            windows_sandbox_level,
++        })?
++        .into_command_request()?;
 +    let mut request =
 +        ExecRequest::from_sandbox_exec_request(request, options, workspace_roots).await?;
 +    request.environment_proxy_lease = environment_proxy_lease;
-     tracing::debug!("Sandbox type: {:?}", request.sandbox);
++    tracing::debug!("Sandbox type: {:?}", request.sandbox);
      Ok(request)
  }
-@@ -450,6 +456,7 @@ pub(crate) async fn execute_exec_request(
+
+@@ -438,6 +442,7 @@ pub(crate) async fn capture_sandbox_request(
+         windows_sandbox_level,
          permission_profile,
-         windows_sandbox_filesystem_overrides,
          network_environment_id,
 +        environment_proxy_lease: _environment_proxy_lease,
          arg0,
-         exec_server_sandbox: _,
-         exec_server_enforce_managed_network: _,
-@@ -626,13 +633,15 @@ async fn exec_windows_sandbox(
+         ..
+     } = request;
+@@ -615,6 +620,15 @@ async fn exec_windows_sandbox(
          windows_sandbox_level,
          ..
      } = params;
--    if let Some(network) = network.as_ref() {
 +    let _environment_proxy_lease = if let Some(network) = network.as_ref() {
-         network
-             .apply_to_env_for_optional_environment(&mut env, network_environment_id.as_deref())
-             .map_err(|err| {
-                 network_proxy_environment_error(network_environment_id.as_deref(), err)
--            })?;
--    }
++        network
++            .apply_to_env_for_optional_environment(&mut env, network_environment_id.as_deref())
++            .map_err(|err| {
++                network_proxy_environment_error(network_environment_id.as_deref(), err)
 +            })?
 +    } else {
 +        None
@@ -142,18 +201,15 @@ index 65d7a6bdbb00bc350b65a1ea91f10e96c547913a..6f109fa68bfc589580b9e2e0bd65df24
      let network_proxy_restricting_sid = network
          .as_ref()
          .map(|network| {
-@@ -938,13 +947,15 @@ async fn exec(
+@@ -921,6 +935,15 @@ async fn exec(
          sandbox_permissions: _,
          justification: _,
      } = params;
--    if let Some(network) = network.as_ref() {
 +    let _environment_proxy_lease = if let Some(network) = network.as_ref() {
-         network
-             .apply_to_env_for_optional_environment(&mut env, network_environment_id.as_deref())
-             .map_err(|err| {
-                 network_proxy_environment_error(network_environment_id.as_deref(), err)
--            })?;
--    }
++        network
++            .apply_to_env_for_optional_environment(&mut env, network_environment_id.as_deref())
++            .map_err(|err| {
++                network_proxy_environment_error(network_environment_id.as_deref(), err)
 +            })?
 +    } else {
 +        None
@@ -162,47 +218,80 @@ index 65d7a6bdbb00bc350b65a1ea91f10e96c547913a..6f109fa68bfc589580b9e2e0bd65df24
      let (program, args) = command.split_first().ok_or_else(|| {
          CodexErr::Io(io::Error::new(
 diff --git a/codex-rs/core/src/sandboxing/mod.rs b/codex-rs/core/src/sandboxing/mod.rs
-index c856318b0236101ffc98aafe8b472ffd1b041b4f..77a117352e0950185d6d8d05b3963561e1683f1d 100644
+index fa05e254c565d005c1693ff992e3113bb21394b1..510af0af637fbeebb0dd7651def2a05ef3bf1f71 100644
 --- a/codex-rs/core/src/sandboxing/mod.rs
 +++ b/codex-rs/core/src/sandboxing/mod.rs
-@@ -15,6 +15,7 @@ use crate::exec::execute_exec_request;
+@@ -14,6 +14,7 @@ use crate::exec::capture_sandbox_request;
  use crate::spawn::CODEX_SANDBOX_ENV_VAR;
  use crate::spawn::CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR;
  use codex_file_system::FileSystemSandboxContext;
 +use codex_network_proxy::EnvironmentProxyLease;
  use codex_network_proxy::ManagedNetworkSandboxContext;
- use codex_network_proxy::NetworkProxy;
  use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
-@@ -58,6 +59,8 @@ pub struct ExecRequest {
+ use codex_protocol::config_types::WindowsSandboxLevel;
+@@ -52,6 +53,10 @@ pub struct ExecRequest {
+     launch: SandboxExecRequest,
+     pub(crate) exec_server_env_config: Option<ExecServerEnvConfig>,
      pub(crate) exec_server_shell_snapshot: Option<codex_exec_server::ShellSnapshotRequest>,
-     pub network: Option<NetworkProxy>,
-     pub network_environment_id: Option<String>,
++    pub network: Option<NetworkProxy>,
++    pub network_environment_id: Option<String>,
 +    /// Keeps environment-specific proxy listeners alive for this execution.
 +    pub(crate) environment_proxy_lease: Option<EnvironmentProxyLease>,
      pub expiration: ExecExpiration,
      pub capture_policy: ExecCapturePolicy,
-     pub sandbox: SandboxType,
-@@ -113,6 +116,7 @@ impl ExecRequest {
-             exec_server_shell_snapshot: None,
-             network,
-             network_environment_id,
+     pub windows_sandbox_workspace_roots: Vec<AbsolutePathBuf>,
+@@ -145,20 +150,15 @@ impl ExecRequest {
+         let cwd = PathUri::from_abs_path(&cwd);
+         let windows_sandbox_policy_cwd = cwd.clone();
+         Self {
+-            launch: SandboxExecRequest {
+-                native_program: None,
+-                command,
+-                cwd,
+-                env,
+-                network: None,
+-                network_environment_id: None,
+-                sandbox,
+-                sandbox_policy_cwd: windows_sandbox_policy_cwd,
+-                windows_sandbox_level,
+-                permission_profile,
+-                arg0,
+-                sandbox_override: SandboxOverride::NoOverride,
+-            },
++            command,
++            native_program: None,
++            cwd,
++            env,
++            exec_server_env_config: None,
++            exec_server_shell_snapshot: None,
++            network,
++            network_environment_id,
 +            environment_proxy_lease: None,
              expiration,
              capture_policy,
-             sandbox,
-@@ -220,6 +224,7 @@ impl ExecRequest {
-             exec_server_shell_snapshot: None,
-             network,
-             network_environment_id,
+             windows_sandbox_workspace_roots,
+@@ -279,7 +279,15 @@ impl ExecRequest {
+             env.insert(CODEX_SANDBOX_ENV_VAR.to_string(), "seatbelt".to_string());
+         }
+         Ok(Self {
+-            launch: request,
++            command,
++            native_program,
++            cwd,
++            env,
++            exec_server_env_config: None,
++            exec_server_shell_snapshot: None,
++            network,
++            network_environment_id,
 +            environment_proxy_lease: None,
              expiration,
              capture_policy,
-             sandbox,
+             windows_sandbox_workspace_roots,
 diff --git a/codex-rs/core/src/shell_snapshot_sandbox.rs b/codex-rs/core/src/shell_snapshot_sandbox.rs
-index 68332367e3e52e0b43c1d9328845a78f43d9ff6a..321bd61a4accbb7d8d641ea969c33dc962033bb6 100644
+index add51a1ba2c679c0d0b0e325eac2429d65ab4de2..86e171d4da8404b2c1423f606b03c523f6081653 100644
 --- a/codex-rs/core/src/shell_snapshot_sandbox.rs
 +++ b/codex-rs/core/src/shell_snapshot_sandbox.rs
-@@ -148,15 +148,19 @@ impl ShellSnapshotSandbox {
+@@ -149,15 +149,19 @@ impl ShellSnapshotSandbox {
              bail!("shell snapshot sandbox cannot be enforced on this host");
          }
 
@@ -231,7 +320,7 @@ index 68332367e3e52e0b43c1d9328845a78f43d9ff6a..321bd61a4accbb7d8d641ea969c33dc9
          let (program, args) = args
              .split_first()
              .ok_or_else(|| anyhow!("shell snapshot command is empty"))?;
-@@ -183,7 +187,7 @@ impl ShellSnapshotSandbox {
+@@ -184,7 +188,7 @@ impl ShellSnapshotSandbox {
              self.additional_permissions.as_ref(),
              snapshot_permissions.as_ref(),
          );
@@ -249,17 +338,44 @@ index 68332367e3e52e0b43c1d9328845a78f43d9ff6a..321bd61a4accbb7d8d641ea969c33dc9
          let output = tokio::spawn(execute_env(request, /*stdout_stream*/ None))
              .await
 diff --git a/codex-rs/core/src/tasks/user_shell.rs b/codex-rs/core/src/tasks/user_shell.rs
-index 856932004899314470ede192d277721b1966b5bd..5ea1ccd34e2b31d57fb0350bfd7cd33d4fa48f17 100644
+index 1bbc864fdbd5b56272ae0b088040fc67b0e4c199..bdcedf582f3a26ca46e344927ca6944c4e2d1284 100644
 --- a/codex-rs/core/src/tasks/user_shell.rs
 +++ b/codex-rs/core/src/tasks/user_shell.rs
-@@ -220,6 +220,7 @@ pub(crate) async fn execute_user_shell_command(
-         // inherit a managed proxy from the surrounding session or turn.
-         network: None,
-         network_environment_id: None,
+@@ -209,16 +209,24 @@ pub(crate) async fn execute_user_shell_command(
+         .await;
+
+     let permission_profile = PermissionProfile::Disabled;
+-    // `/shell` is the explicit full-access escape hatch, so it must not inherit a managed proxy.
+-    let exec_env = ExecRequest::new(
+-        exec_command,
+-        cwd.clone(),
+-        exec_env_map,
+-        timeout_ms.unwrap_or(USER_SHELL_TIMEOUT_MS).into(),
+-        ExecCapturePolicy::ShellTool,
+-        SandboxType::None,
+-        Vec::new(),
+-        turn_context.windows_sandbox_level,
++    let exec_env = ExecRequest {
++        native_program: None,
++        command: exec_command.clone(),
++        cwd: cwd.clone().into(),
++        env: exec_env_map,
++        exec_server_env_config: None,
++        exec_server_shell_snapshot: None,
++        // `/shell` is the explicit full-access escape hatch, so it must not
++        // inherit a managed proxy from the surrounding session or turn.
++        network: None,
++        network_environment_id: None,
 +        environment_proxy_lease: None,
-         expiration: timeout_ms.unwrap_or(USER_SHELL_TIMEOUT_MS).into(),
-         capture_policy: ExecCapturePolicy::ShellTool,
-         sandbox: SandboxType::None,
++        expiration: timeout_ms.unwrap_or(USER_SHELL_TIMEOUT_MS).into(),
++        capture_policy: ExecCapturePolicy::ShellTool,
++        sandbox: SandboxType::None,
++        windows_sandbox_policy_cwd: cwd.clone().into(),
++        windows_sandbox_workspace_roots: Vec::new(),
++        windows_sandbox_level: turn_context.windows_sandbox_level,
+         permission_profile,
+         /*arg0*/ None,
+     );
 diff --git a/codex-rs/core/src/tools/runtimes/unified_exec.rs b/codex-rs/core/src/tools/runtimes/unified_exec.rs
 index 2f789f813a5e5f3d6921656d30ccb03a98ec3a6e..8a7fb23dcdd4a3cc376b0c7e1cfae5d4cb3de6a9 100644
 --- a/codex-rs/core/src/tools/runtimes/unified_exec.rs
@@ -466,7 +582,7 @@ index f346892224e0382059bee4b7cf560323b8d9f698..e049309a968debc82a2e11d82286b131
 
      let exited_at = Instant::now();
 diff --git a/codex-rs/core/src/unified_exec/process_manager.rs b/codex-rs/core/src/unified_exec/process_manager.rs
-index 1b8e339ab4fb27f28a588425c2b1e93261dc39ec..7afc4c55675522990f2c285e8a5110653bea8149 100644
+index e5b893379338a17f9c5e6c0de25327b870399602..64d6b81a260113e4ce00a9e0813722d7104ebfdb 100644
 --- a/codex-rs/core/src/unified_exec/process_manager.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager.rs
 @@ -72,6 +72,7 @@ use codex_core_plugins::PLUGIN_METRICS_OUTPUT_ENV_VAR;
@@ -519,17 +635,26 @@ index 1b8e339ab4fb27f28a588425c2b1e93261dc39ec..7afc4c55675522990f2c285e8a511065
          // Install the watcher before cancellable cleanup, and outside the process-store lock.
          if let Some(pruned_entry) = pruned_entry {
 diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
-index a7911ed49b045d048a1a118b3690da5535e5ab21..ac33b5ba7c2df460d56fe1067db7ad1a4ee95851 100644
+index 2cf90d850e9f9df6c26492e639c00431ae267efb..d32f4ef591d76885e1b39d21f37b1204002a9903 100644
 --- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
-@@ -231,6 +231,7 @@ fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
-         exec_server_shell_snapshot: None,
+@@ -212,9 +212,13 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
+         ]),
          network: None,
          network_environment_id: None,
+-        sandbox: SandboxType::None,
+-        sandbox_override: SandboxOverride::NoOverride,
+-        windows_sandbox_level: WindowsSandboxLevel::Disabled,
 +        environment_proxy_lease: None,
-         expiration: crate::exec::ExecExpiration::DefaultTimeout,
-         capture_policy: crate::exec::ExecCapturePolicy::ShellTool,
-         sandbox: codex_sandboxing::SandboxType::None,
++        expiration: crate::exec::ExecExpiration::DefaultTimeout,
++        capture_policy: crate::exec::ExecCapturePolicy::ShellTool,
++        sandbox: codex_sandboxing::SandboxType::None,
++        windows_sandbox_policy_cwd: cwd.clone().into(),
++        windows_sandbox_workspace_roots: vec![cwd],
++        windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel::Disabled,
+         permission_profile: permission_profile.clone(),
+         arg0: None,
+     };
 diff --git a/codex-rs/network-proxy/src/connection_lifecycle/lifecycle_tests.rs b/codex-rs/network-proxy/src/connection_lifecycle/lifecycle_tests.rs
 index 09c4606b629f0cab7c3952c01b73468700d99d54..7ba1faacbd3e977c4c454e8ab986e0101e91f8b3 100644
 --- a/codex-rs/network-proxy/src/connection_lifecycle/lifecycle_tests.rs
@@ -651,10 +776,10 @@ index 09c4606b629f0cab7c3952c01b73468700d99d54..7ba1faacbd3e977c4c454e8ab986e010
  }
 
 diff --git a/codex-rs/network-proxy/src/lib.rs b/codex-rs/network-proxy/src/lib.rs
-index c4471e964ab0068a47203e5c2d6fd8ddccabbae0..2682714ee7514db0ae2af81a48257a70d86ce4d1 100644
+index bf8961462a446390504d83a1548dc5dcba82f427..2d68efb0b58d1e7a1d0d0aaa3e8c4606afb2c3bf 100644
 --- a/codex-rs/network-proxy/src/lib.rs
 +++ b/codex-rs/network-proxy/src/lib.rs
-@@ -102,6 +102,7 @@ pub use proxy::Args;
+@@ -103,6 +103,7 @@ pub use proxy::Args;
  #[cfg(target_os = "macos")]
  pub use proxy::CODEX_PROXY_GIT_SSH_COMMAND_MARKER;
  pub use proxy::DEFAULT_NO_PROXY_VALUE;

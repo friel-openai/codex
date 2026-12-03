@@ -70,10 +70,10 @@ index 4d4e927fb65aaa38380f63fffe24286c7c4a5df8..c34331d75f50b70067a44d1066815f99
 -<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>
 +<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Complete your assigned work directly. Spawn sub-agents only when the user, your parent, or applicable AGENTS.md/skill instructions explicitly assign scoped work requiring further delegation. General encouragement to parallelize is not permission to subdivide your assignment.</multi_agent_mode>
 diff --git a/codex-rs/core/src/session/multi_agents.rs b/codex-rs/core/src/session/multi_agents.rs
-index c86a15f566474ce349f4d0c51e755008a67ae206..d218229113f4de0f4ac7728b57668de5857704b9 100644
+index 167b9ce44f2ddedea20af58f2c759f9f25e46141..e7dd547256dcdab3d72014616c755787a97128b7 100644
 --- a/codex-rs/core/src/session/multi_agents.rs
 +++ b/codex-rs/core/src/session/multi_agents.rs
-@@ -89,6 +89,14 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
+@@ -88,6 +88,14 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
          return None;
      }
 
@@ -88,7 +88,7 @@ index c86a15f566474ce349f4d0c51e755008a67ae206..d218229113f4de0f4ac7728b57668de5
      let config = &turn_context.config.multi_agent_v2;
      let model_messages = if config.disable_native_tools {
          ResolvedModelMessages::bundled()
-@@ -124,8 +132,7 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
+@@ -123,8 +131,7 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
      };
 
      match &turn_context.session_source {
@@ -336,7 +336,7 @@ index 0000000000000000000000000000000000000000..32aa1bafcb90060bb24a6453da18563f
 +    Ok(())
 +}
 diff --git a/codex-rs/core/tests/suite/mod.rs b/codex-rs/core/tests/suite/mod.rs
-index 3bf986d8fda7fa5bfce67d927d56a5349779f3a2..3420405ab7e3212e6581b954c53201ebfa9898a3 100644
+index aee2c60ae5414f347e017bfbb8af8f977d1ed4bd..7f580dbc3572de31ada49d62db026ac37bcf3c66 100644
 --- a/codex-rs/core/tests/suite/mod.rs
 +++ b/codex-rs/core/tests/suite/mod.rs
 @@ -106,6 +106,7 @@ mod reasoning_replay_metrics;
@@ -362,7 +362,7 @@ index 18b1ffd3f1caeb512ccfddb9fb511687bca5ca29..a10faa130200515c842012bb3aee98ad
  const CUSTOM_MODE_HINT_TEXT: &str = "Use the configured delegation policy.";
  const CATALOG_MODE_HINT_TEXT: &str = "Use the model catalog delegation policy.";
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap b/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
-index 881a7e25cf1710fad2860fb0ebcf7eedd4fb0e0f..66bd74ce84d2ff910b5ce7351b2c69b49273a1ed 100644
+index e8fe231a4af33f2d6d01b0333178f7f8fad588c5..66bd74ce84d2ff910b5ce7351b2c69b49273a1ed 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
 @@ -8,18 +8,35 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
@@ -406,7 +406,7 @@ index 881a7e25cf1710fad2860fb0ebcf7eedd4fb0e0f..66bd74ce84d2ff910b5ce7351b2c69b4
      <OMITTED 16 LINES; ~255 TOKENS; hash=11494f97b79ee64e>
      - All agents use the same current working directory.
      - As a result, edits made by one agent are immediately visible to all other agents.
-@@ -38,25 +55,42 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
+@@ -38,11 +55,44 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
  -- request 2 (compaction) --
  00:message/developer:
      <MODEL_INSTRUCTIONS>
@@ -434,29 +434,28 @@ index 881a7e25cf1710fad2860fb0ebcf7eedd4fb0e0f..66bd74ce84d2ff910b5ce7351b2c69b4
 +    [02] <PERMISSIONS_INSTRUCTIONS>
 +    [03] <COLLABORATION_MODE>
  02:message/developer:
-     You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-     At the start of your turn, you are the active agent.
--    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
+-    <MULTI_AGENT_ROLE>
++    You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
++
++    At the start of your turn, you are the active agent.
 +    You can spawn sub-agents for scoped work when the benefit exceeds the cost of briefing, coordination, and integration.
-     All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
-
-     You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
--    Child agents can also spawn their own sub-agents.
--    <OMITTED 16 LINES; ~234 TOKENS; hash=b2e94283a8c22327>
++    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
++
++    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
 +    Keep the team small and give each agent a distinct outcome. Available concurrency is a ceiling, not a ta... for related work rather than spawning a replacement. [hash=91e840fce0bdc02c]
 +    <OMITTED 16 LINES; ~255 TOKENS; hash=11494f97b79ee64e>
-     - All agents use the same current working directory.
-     - As a result, edits made by one agent are immediately visible to all other agents.
-
-     When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
--    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
++    - All agents use the same current working directory.
++    - As a result, edits made by one agent are immediately visible to all other agents.
++
++    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
++
 +    There are 257 available concurrency slots, meaning that up to 257 agents can be active at once, including you.
-
-     Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d...uctions; when doing so, set `fork_turns` to `"none"`. [hash=18ccf7e93ecabab9]
++
++    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d...uctions; when doing so, set `fork_turns` to `"none"`. [hash=18ccf7e93ecabab9]
  03:message/developer:
-@@ -72,25 +106,42 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
+     <MULTI_AGENT_MODE>
+ 04:message/user:
+@@ -56,11 +106,44 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
  -- request 3 (turn) --
  00:message/developer:
      <MODEL_INSTRUCTIONS>
@@ -484,28 +483,27 @@ index 881a7e25cf1710fad2860fb0ebcf7eedd4fb0e0f..66bd74ce84d2ff910b5ce7351b2c69b4
 +    [02] <PERMISSIONS_INSTRUCTIONS>
 +    [03] <COLLABORATION_MODE>
  02:message/developer:
-     You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
-
-     At the start of your turn, you are the active agent.
--    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
+-    <MULTI_AGENT_ROLE>
++    You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
++
++    At the start of your turn, you are the active agent.
 +    You can spawn sub-agents for scoped work when the benefit exceeds the cost of briefing, coordination, and integration.
-     All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
-
-     You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
--    Child agents can also spawn their own sub-agents.
--    <OMITTED 16 LINES; ~234 TOKENS; hash=b2e94283a8c22327>
++    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
++
++    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
 +    Keep the team small and give each agent a distinct outcome. Available concurrency is a ceiling, not a ta... for related work rather than spawning a replacement. [hash=91e840fce0bdc02c]
 +    <OMITTED 16 LINES; ~255 TOKENS; hash=11494f97b79ee64e>
-     - All agents use the same current working directory.
-     - As a result, edits made by one agent are immediately visible to all other agents.
-
-     When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
-
--    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
++    - All agents use the same current working directory.
++    - As a result, edits made by one agent are immediately visible to all other agents.
++
++    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
++
 +    There are 257 available concurrency slots, meaning that up to 257 agents can be active at once, including you.
-
-     Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d...uctions; when doing so, set `fork_turns` to `"none"`. [hash=18ccf7e93ecabab9]
++
++    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d...uctions; when doing so, set `fork_turns` to `"none"`. [hash=18ccf7e93ecabab9]
  03:message/developer:
+     <MULTI_AGENT_MODE>
+ 04:message/user:
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__model_visible_layout__model_visible_layout_resume_override_matches_rollout_model.snap b/codex-rs/core/tests/suite/snapshots/all__suite__model_visible_layout__model_visible_layout_resume_override_matches_rollout_model.snap
 index 698c1d5bca7d9cf017073692cfbcb03319edaa2b..1d0467ab796b7c5da56931e29f0ba1ef2323102a 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__model_visible_layout__model_visible_layout_resume_override_matches_rollout_model.snap

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/ext/goal/src/extension.rs b/codex-rs/ext/goal/src/extension.rs
-index a39f9196c1f4d241c68be4b5fb3301e63007cc74..cf1b7c3b05c96ade050fdc54e9f742ed3798768d 100644
+index a4d242da4c903711fd49b5d9a19b344220d0d8bd..1110d944883fdbd5c61e190343743528f0ce9c23 100644
 --- a/codex-rs/ext/goal/src/extension.rs
 +++ b/codex-rs/ext/goal/src/extension.rs
-@@ -41,6 +41,7 @@ use crate::analytics::GoalAnalytics;
+@@ -40,6 +40,7 @@ use crate::analytics::GoalAnalytics;
  use crate::api::GoalService;
  use crate::events::GoalEventEmitter;
  use crate::metrics::GoalMetrics;
@@ -10,7 +10,7 @@ index a39f9196c1f4d241c68be4b5fb3301e63007cc74..cf1b7c3b05c96ade050fdc54e9f742ed
  use crate::runtime::ActiveGoalStopReason;
  use crate::runtime::GoalRuntimeConfig;
  use crate::runtime::GoalRuntimeHandle;
-@@ -150,6 +151,7 @@ where
+@@ -149,6 +150,7 @@ where
                          enabled,
                          tools_available_for_thread,
                          tools_visible_for_thread,

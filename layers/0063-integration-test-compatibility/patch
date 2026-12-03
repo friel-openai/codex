@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/model_list.rs b/codex-rs/app-server/tests/suite/v2/model_list.rs
-index d010f297ecc22e992ea09178934b478b62da9570..169ae3912a4db8eff9a626f11c86ef5128516db0 100644
+index 3e3f85e1f1fb6094717f2b5145175597138d34f7..4134c7d3a40585965fd70e3f4bb41f602a0c1a1c 100644
 --- a/codex-rs/app-server/tests/suite/v2/model_list.rs
 +++ b/codex-rs/app-server/tests/suite/v2/model_list.rs
-@@ -669,6 +669,7 @@ async fn listed_aliases(app: &mut TestAppServer) -> Result<Vec<String>> {
+@@ -699,6 +699,7 @@ async fn listed_aliases(app: &mut TestAppServer) -> Result<Vec<String>> {
                  limit: Some(100),
                  cursor: None,
                  include_hidden: Some(true),
@@ -170,7 +170,7 @@ index 18299a48c8b0cda692bbf68aafcc1e499e2e3b06..b40a943f0a8287868e06511bf54d6b50
                  cursor: None,
                  limit: Some(50),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_list.rs b/codex-rs/app-server/tests/suite/v2/thread_list.rs
-index a7fa702faa43b8776b420a37f539f567e2b839ca..0f2e346d01f57e30800df46c92a32de777810873 100644
+index 79d01a8e357c36d639ef3d7636cf9522c3a252d0..c78482de4c1088984b35b6de3d2b01b65a6257ee 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_list.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_list.rs
 @@ -2123,6 +2123,8 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
@@ -322,10 +322,10 @@ index 34cc8108b98b41d0944c1682b46d601493e5b46e..8e703715a8c41b6704128b6cbca6a18f
                      cursor: None,
                      limit: Some(200),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c5939d1a1 100644
+index 4b2cb5fadbcaa8c91a78ee3afb5459308f77aa70..3cfb0fafd9a217fc72e66ccd3a64f3ac8e8fc558 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-@@ -65,8 +65,8 @@ use codex_core::config::ConfigBuilder;
+@@ -66,8 +66,8 @@ use codex_core::config::ConfigBuilder;
  use codex_exec_server::EnvironmentManager;
  use codex_features::Feature;
  use codex_feedback::CodexFeedback;
@@ -335,7 +335,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
  use codex_protocol::SegmentId;
  use codex_protocol::config_types::ApprovalsReviewer as ProtocolApprovalsReviewer;
  use codex_protocol::config_types::CollaborationMode;
-@@ -95,7 +95,6 @@ use codex_protocol::protocol::ExecCommandSource;
+@@ -96,7 +96,6 @@ use codex_protocol::protocol::ExecCommandSource;
  use codex_protocol::protocol::InterAgentCommunication;
  use codex_protocol::protocol::ItemCompletedEvent;
  use codex_protocol::protocol::RolloutReferenceItem;
@@ -343,7 +343,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
  use codex_protocol::protocol::SegmentPreviousTurnSettings;
  use codex_protocol::protocol::SessionMeta;
  use codex_protocol::protocol::SessionMetaLine;
-@@ -155,7 +154,7 @@ const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
+@@ -156,7 +155,7 @@ const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
  mod warm;
 
  fn certified_recent_history_checkpoint(codex_home: &Path) -> CertifiedSegmentStateCheckpoint {
@@ -352,7 +352,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
      let cwd = codex_home.abs();
      CertifiedSegmentStateCheckpoint::new(
          CompactedItem {
-@@ -181,9 +180,9 @@ fn certified_recent_history_checkpoint(codex_home: &Path) -> CertifiedSegmentSta
+@@ -182,9 +181,9 @@ fn certified_recent_history_checkpoint(codex_home: &Path) -> CertifiedSegmentSta
              retained_context_replay: None,
              mcp_resource_origins: None,
              window_number: Some(1),
@@ -364,7 +364,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
              resume_metadata: None,
              segment_state_checkpoint: None,
          },
-@@ -203,6 +202,7 @@ fn certified_recent_history_checkpoint(codex_home: &Path) -> CertifiedSegmentSta
+@@ -204,6 +203,7 @@ fn certified_recent_history_checkpoint(codex_home: &Path) -> CertifiedSegmentSta
                  service_tier: None,
                  approval_policy: AskForApproval::Never,
                  approvals_reviewer: ProtocolApprovalsReviewer::User,
@@ -372,7 +372,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                  permission_profile: PermissionProfile::workspace_write(),
                  active_permission_profile: None,
                  cwd: cwd.clone(),
-@@ -719,7 +719,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
+@@ -720,7 +720,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
              subagent_history_start_ordinal: None,
              persistence_mode: Default::default(),
              initial_rollout_ordinal: 0,
@@ -381,7 +381,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(codex_home.path().to_path_buf()),
-@@ -752,9 +752,11 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
+@@ -753,9 +753,11 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
                          }),
                      ),
                      RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
@@ -393,7 +393,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                              questions: None,
                              id: format!("agent-{index}"),
                              content: vec![AgentMessageContent::Text {
-@@ -800,9 +802,11 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
+@@ -801,9 +803,11 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
                  thread_id,
                  items: vec![RolloutItem::EventMsg(EventMsg::ItemCompleted(
                      ItemCompletedEvent {
@@ -405,7 +405,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                              questions: None,
                              id: format!("agent-{index}"),
                              content: vec![AgentMessageContent::Text {
-@@ -958,6 +962,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
+@@ -959,6 +963,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
                      ThreadItemEntry {
                          turn_id: turn.id.clone(),
                          item,
@@ -413,7 +413,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                          started_at_ms,
                          completed_at_ms,
                      }
-@@ -988,6 +993,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
+@@ -989,6 +994,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
 
      let anchor_params = ThreadItemsListParams {
          thread_id: thread_id.to_string(),
@@ -421,7 +421,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
          turn_id: Some("turn-4".to_string()),
          cursor: None,
          limit: Some(1),
-@@ -1173,6 +1179,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
+@@ -1174,6 +1180,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
              sort_direction: StoreSortDirection::Asc,
              sort_key: ItemSortKey::CreatedAtOrdinal,
              after_updated_at_ordinal: None,
@@ -429,7 +429,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
          })
          .await?;
      let continued_with_indexed_cursor = read_items_page(
-@@ -1196,6 +1203,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
+@@ -1197,6 +1204,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
              sort_direction: StoreSortDirection::Desc,
              sort_key: ItemSortKey::CreatedAtOrdinal,
              after_updated_at_ordinal: None,
@@ -437,7 +437,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
          })
          .await?;
      let continued_with_indexed_head = read_items_page(
-@@ -1318,7 +1326,7 @@ async fn paginated_resume_without_index_does_not_open_obsolete_predecessor() ->
+@@ -1319,7 +1327,7 @@ async fn paginated_resume_without_index_does_not_open_obsolete_predecessor() ->
              subagent_history_start_ordinal: None,
              persistence_mode: Default::default(),
              initial_rollout_ordinal: 0,
@@ -446,7 +446,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(codex_home.path().to_path_buf()),
-@@ -1338,6 +1346,7 @@ async fn paginated_resume_without_index_does_not_open_obsolete_predecessor() ->
+@@ -1339,6 +1347,7 @@ async fn paginated_resume_without_index_does_not_open_obsolete_predecessor() ->
                  thread_id,
                  items: vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
                      AgentMessageEvent {
@@ -454,7 +454,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                          questions: None,
                          message: format!("obsolete {index}"),
                          phase: None,
-@@ -1371,6 +1380,7 @@ async fn paginated_resume_without_index_does_not_open_obsolete_predecessor() ->
+@@ -1372,6 +1381,7 @@ async fn paginated_resume_without_index_does_not_open_obsolete_predecessor() ->
              thread_id,
              "latest-turn",
              CoreTurnItem::AgentMessage(AgentMessageItem {
@@ -462,7 +462,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                  questions: None,
                  id: "latest-agent".to_string(),
                  content: vec![AgentMessageContent::Text {
-@@ -1563,7 +1573,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
+@@ -1564,7 +1574,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
              subagent_history_start_ordinal: None,
              persistence_mode: Default::default(),
              initial_rollout_ordinal: 0,
@@ -471,7 +471,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(codex_home.path().to_path_buf()),
-@@ -1580,6 +1590,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
+@@ -1581,6 +1591,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
              thread_id,
              items: vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
                  AgentMessageEvent {
@@ -479,7 +479,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                      questions: None,
                      message: "must not be read".to_string(),
                      phase: None,
-@@ -1607,6 +1618,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
+@@ -1608,6 +1619,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
              ..Default::default()
          })),
          RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
@@ -487,7 +487,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
              questions: None,
              message: "previous answer".to_string(),
              phase: None,
-@@ -1638,6 +1650,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
+@@ -1639,6 +1651,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
              thread_id,
              items: vec![
                  RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
@@ -495,7 +495,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                      questions: None,
                      message: "latest answer".to_string(),
                      phase: None,
-@@ -1808,7 +1821,7 @@ async fn rotated_legacy_fork_turns_list_preserves_inherited_parent_turns() -> Re
+@@ -1809,7 +1822,7 @@ async fn rotated_legacy_fork_turns_list_preserves_inherited_parent_turns() -> Re
              subagent_history_start_ordinal: None,
              persistence_mode: Default::default(),
              initial_rollout_ordinal: 0,
@@ -504,7 +504,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(codex_home.path().to_path_buf()),
-@@ -1833,6 +1846,7 @@ async fn rotated_legacy_fork_turns_list_preserves_inherited_parent_turns() -> Re
+@@ -1834,6 +1847,7 @@ async fn rotated_legacy_fork_turns_list_preserves_inherited_parent_turns() -> Re
                      ..Default::default()
                  })),
                  RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
@@ -512,7 +512,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                      questions: None,
                      message: "inherited parent answer".to_string(),
                      phase: None,
-@@ -1938,7 +1952,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
+@@ -1939,7 +1953,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
              subagent_history_start_ordinal: None,
              persistence_mode: Default::default(),
              initial_rollout_ordinal: 0,
@@ -521,7 +521,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(codex_home.path().to_path_buf()),
-@@ -1955,6 +1969,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
+@@ -1956,6 +1970,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
              thread_id,
              items: vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
                  AgentMessageEvent {
@@ -529,7 +529,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                      questions: None,
                      message: "must not be read".to_string(),
                      phase: None,
-@@ -1982,6 +1997,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
+@@ -1983,6 +1998,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
                          ..Default::default()
                      })),
                      RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
@@ -537,7 +537,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                          questions: None,
                          message: format!("answer {index}"),
                          phase: None,
-@@ -2055,6 +2071,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
+@@ -2056,6 +2072,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
              .map(|item| ThreadItemEntry {
                  turn_id: newest_turn.id.clone(),
                  item,
@@ -545,7 +545,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                  started_at_ms: None,
                  completed_at_ms: None,
              })
-@@ -2268,6 +2285,7 @@ async fn assert_thread_turns_list_same_thread_segment_limit(
+@@ -2269,6 +2286,7 @@ async fn assert_thread_turns_list_same_thread_segment_limit(
                  ..Default::default()
              })),
              RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
@@ -553,7 +553,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                  questions: None,
                  message: format!("answer {index}"),
                  phase: None,
-@@ -2411,6 +2429,7 @@ async fn frodex_history_apis_ignore_deleted_sixth_segment() -> Result<()> {
+@@ -2412,6 +2430,7 @@ async fn frodex_history_apis_ignore_deleted_sixth_segment() -> Result<()> {
                  ..Default::default()
              })),
              RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
@@ -561,7 +561,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                  questions: None,
                  message: format!("answer {index}"),
                  phase: None,
-@@ -2562,7 +2581,7 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
+@@ -2563,7 +2582,7 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
              subagent_history_start_ordinal: None,
              persistence_mode: Default::default(),
              initial_rollout_ordinal: 0,
@@ -570,7 +570,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(codex_home.path().to_path_buf()),
-@@ -2603,15 +2622,14 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
+@@ -2604,15 +2623,14 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
              items.push(RolloutItem::TurnContext(TurnContextItem {
                  turn_id: Some(turn_id.clone()),
                  root_turn_id: None,
@@ -588,7 +588,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                  model: "mock-model".to_string(),
                  comp_hash: None,
                  collaboration_mode: None,
-@@ -2629,6 +2647,7 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
+@@ -2630,6 +2648,7 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
                  ..Default::default()
              })),
              RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
@@ -596,7 +596,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                  questions: None,
                  message: format!("{text} answer"),
                  phase: None,
-@@ -3005,7 +3024,7 @@ async fn thread_turns_list_reuses_legacy_reference_depths_without_changing_histo
+@@ -3006,7 +3025,7 @@ async fn thread_turns_list_reuses_legacy_reference_depths_without_changing_histo
              subagent_history_start_ordinal: None,
              persistence_mode: Default::default(),
              initial_rollout_ordinal: 0,
@@ -605,7 +605,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(codex_home.path().to_path_buf()),
-@@ -3032,6 +3051,7 @@ async fn thread_turns_list_reuses_legacy_reference_depths_without_changing_histo
+@@ -3033,6 +3052,7 @@ async fn thread_turns_list_reuses_legacy_reference_depths_without_changing_histo
                          ..Default::default()
                      })),
                      RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
@@ -613,7 +613,7 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                          questions: None,
                          message: "x".repeat(1024),
                          phase: None,
-@@ -4164,6 +4184,7 @@ async fn thread_resume_initial_turns_page_matches_requested_turns_list_page() ->
+@@ -4166,6 +4186,7 @@ async fn thread_resume_initial_turns_page_matches_requested_turns_list_page() ->
              .map(|item| ThreadItemEntry {
                  turn_id: turn.id.clone(),
                  item,
@@ -621,9 +621,9 @@ index 8ff5cf460d91eef2707b067a63bcb5271dd1adc9..cbd487ab175d740f01a9e216e02db11c
                  started_at_ms: None,
                  completed_at_ms: None,
              })
-@@ -5843,6 +5864,8 @@ async fn create_paginated_thread(
-             history_mode: codex_protocol::protocol::ThreadHistoryMode::Paginated,
+@@ -5876,6 +5897,8 @@ async fn create_paginated_thread(
              history_base: None,
+             inherited_history_visibility: Default::default(),
              subagent_history_start_ordinal: None,
 +            persistence_mode: Default::default(),
 +            initial_rollout_ordinal: 0,
@@ -644,7 +644,7 @@ index 6f798da0f28ca60f3562f1f3579a513671859f37..e80814d09d8d7642d6d69e520e6a6b5e
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(codex_home.path().to_path_buf()),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 87f4a73fa6612958c728609dd073925f50c7e269..0711104b16b6811ba4d6397d6ddb9645efd64c3a 100644
+index 6ac6ac80680338ac697e9aa7567966eb43ca9068..2aaa7558b2e45def1eafdf0d5bf72541614e51ed 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 @@ -258,6 +258,7 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() ->
@@ -656,10 +656,10 @@ index 87f4a73fa6612958c728609dd073925f50c7e269..0711104b16b6811ba4d6397d6ddb9645
              turn_id: "saved-turn".to_string(),
              item: CoreTurnItem::UserMessage(UserMessageItem {
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_start.rs b/codex-rs/app-server/tests/suite/v2/thread_start.rs
-index 630a6357a89d4047024cc182a6a0dd09419b5ac8..66b0096ccba2e89ae81d164f8d082c27b7387e13 100644
+index 731f823080f659ce2eab5cc7661eda9e5d30401d..714cc4113d8d1836f3e87bf95a057d34115f5a2b 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_start.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_start.rs
-@@ -1216,6 +1216,8 @@ async fn thread_start_system_ephemeral_stays_unpersisted_with_debug_materializat
+@@ -1378,6 +1378,8 @@ async fn thread_start_system_ephemeral_stays_unpersisted_with_debug_materializat
      for archived in [false, true] {
          let request_id = mcp
              .send_thread_list_request(ThreadListParams {
@@ -698,10 +698,10 @@ index 119a93c9a42141cce10d1930ab3a5b1f19041568..2fc7ee5082b15c5f4daf16dc975ca37c
                      turn_id: turn_id.clone(),
                      item,
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-index d81d454ee218bbd4b3f4bfc73519e32da1b7e7b5..6fa2d533f0a9f9f07b3efb9dfb71849c7d3814a3 100644
+index 34af16bfe8aafbefd98dbebbf951ccfc55da5fe6..ae51e0c4e0d89688556a0d9231cbdb7cc0d953b8 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-@@ -444,6 +444,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -445,6 +445,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
                  }],
              }),
              TurnItem::AgentMessage(AgentMessageItem {
@@ -709,7 +709,7 @@ index d81d454ee218bbd4b3f4bfc73519e32da1b7e7b5..6fa2d533f0a9f9f07b3efb9dfb71849c
                  id: format!("agent-{index}"),
                  moderation: None,
                  questions: None,
-@@ -457,6 +458,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -458,6 +459,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
          ] {
              items.push(RolloutItem::EventMsg(EventMsg::ItemCompleted(
                  ItemCompletedEvent {
@@ -717,7 +717,7 @@ index d81d454ee218bbd4b3f4bfc73519e32da1b7e7b5..6fa2d533f0a9f9f07b3efb9dfb71849c
                      thread_id: source_id,
                      turn_id: turn_id.clone(),
                      item,
-@@ -559,6 +561,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -560,6 +562,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
                  request_id,
                  params: ThreadItemsListParams {
                      thread_id: child_id.clone(),
@@ -726,10 +726,10 @@ index d81d454ee218bbd4b3f4bfc73519e32da1b7e7b5..6fa2d533f0a9f9f07b3efb9dfb71849c
                      cursor: None,
                      limit: Some(10),
 diff --git a/codex-rs/models-manager/src/manager_tests.rs b/codex-rs/models-manager/src/manager_tests.rs
-index 8d1d19ccd033f8210a137968bafb515ba749632c..9157d68550536379bd19842b03eff8b0dcd17634 100644
+index 9b6fc42a8c93a7aa5f9f6db8bcbd86ae1fae94a1..9b5d458a1ac38cc12f037ef534ef7e8e4d27f244 100644
 --- a/codex-rs/models-manager/src/manager_tests.rs
 +++ b/codex-rs/models-manager/src/manager_tests.rs
-@@ -1018,6 +1018,7 @@ async fn thread_view_preserves_manager_default_selection_policy() {
+@@ -1024,6 +1024,7 @@ async fn thread_view_preserves_manager_default_selection_policy() {
          CustomModelConfig {
              model: "gpt-real".to_string(),
              routing_profile: None,

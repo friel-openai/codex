@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index 18416ac8f9fcfdd0368bc0b0804769c3538c21d1..9ec082c8d36c404df603e48917dfbfd6bcc40860 100644
+index 375714160c208334c3361c8f496ff0fc73c23b0f..1e18c744505e754079684e6b7157ec1c6bd4acb2 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
-@@ -22,7 +22,6 @@ use codex_config::NetworkDomainPermissionToml;
+@@ -23,7 +23,6 @@ use codex_config::NetworkDomainPermissionToml;
  use codex_config::NetworkDomainPermissionsToml;
  use codex_config::RequirementSource;
  use codex_config::Sourced;
@@ -11,10 +11,10 @@ index 18416ac8f9fcfdd0368bc0b0804769c3538c21d1..9ec082c8d36c404df603e48917dfbfd6
  use codex_config::types::McpServerConfig;
  use codex_exec_server::LOCAL_FS;
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 96ee9ff2a648d4fb2a0dc151f0faa186f3ef7e12..6e7a700eb99856d554455c3c1b5eb907e65279a9 100644
+index 02cd82e7e0dc974a02159544cf5fb0b91e855706..bd1e197262a683bbe86846eb65064399b8e1f311 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -5361,7 +5361,7 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
+@@ -5352,7 +5352,7 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
          "checkpoint publication must not mutate the shared parent envelopes"
      );
      {
@@ -23,7 +23,7 @@ index 96ee9ff2a648d4fb2a0dc151f0faa186f3ef7e12..6e7a700eb99856d554455c3c1b5eb907
          assert!(Arc::ptr_eq(
              &child_state.history.shared_annotated_items(),
              &source_response_items
-@@ -5808,7 +5808,7 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren
+@@ -5799,7 +5799,7 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren
          )
      }));
      {
@@ -33,10 +33,10 @@ index 96ee9ff2a648d4fb2a0dc151f0faa186f3ef7e12..6e7a700eb99856d554455c3c1b5eb907
              child_state.reference_context_item(),
              Some(reference_context_item)
 diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
-index d486107ed5cc34ac452d1cea118d081c1625f618..92448a4aad9a5717c2660ffba038816463418fb8 100644
+index aff73564d55a1923f7cbf145208440ccbef9b8b2..a3b88e28d15493260831802baede5dcaabfaa0d7 100644
 --- a/codex-rs/core/src/tools/spec_plan_tests.rs
 +++ b/codex-rs/core/src/tools/spec_plan_tests.rs
-@@ -697,10 +697,14 @@ async fn catalog_safety_failed_first_party_catalog_cannot_expose_fallback_tools(
+@@ -698,10 +698,14 @@ async fn catalog_safety_failed_first_party_catalog_cannot_expose_fallback_tools(
              /*tool_suggest_candidates*/ None,
              session.dynamic_tools().await.as_ref(),
          );

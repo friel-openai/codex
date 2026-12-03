@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 24e4e32fe9a042a6ef17a64e05a8bfded29265a5..b270fd081b4e9e698c3c91e8b6b91f0a430024af 100644
+index cf5bb9dcb729a5e7e40e0e4b046ade07ef45b5b7..6b7733f9798a78afbcb0cc5bb4c6e83bb9fd12bd 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4857,6 +4857,7 @@ impl ThreadRequestProcessor {
+@@ -4867,6 +4867,7 @@ impl ThreadRequestProcessor {
                      sort_direction: StoreSortDirection::Asc,
                      sort_key: StoreItemSortKey::CreatedAtOrdinal,
                      after_updated_at_ordinal: None,
@@ -10,7 +10,7 @@ index 24e4e32fe9a042a6ef17a64e05a8bfded29265a5..b270fd081b4e9e698c3c91e8b6b91f0a
                  })
                  .await
                  .map_err(paginated_history_list_error)?
-@@ -4912,6 +4913,7 @@ impl ThreadRequestProcessor {
+@@ -4922,6 +4923,7 @@ impl ThreadRequestProcessor {
                      sort_direction: StoreSortDirection::Asc,
                      sort_key: StoreItemSortKey::CreatedAtOrdinal,
                      after_updated_at_ordinal: None,
@@ -59,7 +59,7 @@ index a93d587aaeb98128b6faca3b0bb845e328f3e568..f5ea184e9b6de6429f3bc0e193a55dbe
 +    }
 +}
 diff --git a/codex-rs/ext/guardian-v3/tests/evidence.rs b/codex-rs/ext/guardian-v3/tests/evidence.rs
-index 7e38340bb2fabc0f1852ca5192258a6ce03e5ea5..feb3400216daad787482dd0772c6455301007c84 100644
+index 67bc6f59ac6a12678c1af8d1c35a03f30eb30e67..2561c310820edf5583fd816aa1e62828bc854ab6 100644
 --- a/codex-rs/ext/guardian-v3/tests/evidence.rs
 +++ b/codex-rs/ext/guardian-v3/tests/evidence.rs
 @@ -20,6 +20,7 @@ use codex_protocol::ThreadId;
@@ -151,7 +151,7 @@ index 7e38340bb2fabc0f1852ca5192258a6ce03e5ea5..feb3400216daad787482dd0772c64553
  async fn captures_originals_without_generated_context_or_later_appends() -> anyhow::Result<()> {
      let dir = tempfile::tempdir()?;
 diff --git a/codex-rs/thread-store/Cargo.toml b/codex-rs/thread-store/Cargo.toml
-index a614f82874f15729d7de1ca1b94f99e25a5b6507..014e2fc78033486a18d9c4ccce619b414e411b19 100644
+index 5b3503aa0c67c3b131bb97aa81c82a3bf21dafed..38683398d9a3fca3b8d05e33a1d2f45e804c9de8 100644
 --- a/codex-rs/thread-store/Cargo.toml
 +++ b/codex-rs/thread-store/Cargo.toml
 @@ -43,6 +43,7 @@ tempfile = { workspace = true }
@@ -162,7 +162,7 @@ index a614f82874f15729d7de1ca1b94f99e25a5b6507..014e2fc78033486a18d9c4ccce619b41
  zstd = { workspace = true }
 
  [dev-dependencies]
-@@ -50,4 +51,3 @@ codex-protocol-test-support = { workspace = true }
+@@ -50,4 +51,3 @@ codex-thread-context-ids-test-support = { workspace = true }
  codex-utils-absolute-path = { workspace = true }
  pretty_assertions = { workspace = true }
  tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
@@ -439,10 +439,10 @@ index 0d222ad6763fa08ddbd1d20a18ce537604a17727..5bf93422fa528ae7f0ca22d52dd2dd97
      )
      .await?;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 081f54504f824878f2ab5ede621706d5dc553d8a..43380e1c4ebf06eab8af40ae1edfb5ce402d8a58 100644
+index 6e3d1807fc7cd9c2beeb74437f66632ea265b324..f44ca2fab2757328fa1e0d79b3cf3254ad152bc6 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -3487,6 +3487,28 @@ async fn segmented_legacy_projection_pages_full_turn_items() {
+@@ -3489,6 +3489,28 @@ async fn segmented_legacy_projection_pages_full_turn_items() {
      assert_eq!(item_ids(&second_page), vec!["item-3"]);
      assert_eq!(second_page.items[0].started_at_ms, Some(13_100));
      assert_eq!(second_page.items[0].completed_at_ms, Some(13_200));

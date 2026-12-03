@@ -87,10 +87,10 @@ index dc5d7837a579bf23bf69ba9365652615b88b5156..8a5d2a55b5369583bf599f42eba4ef63
              active_permission_profile: None,
              cwd: cwd.clone(),
 diff --git a/codex-rs/rollout/src/tests.rs b/codex-rs/rollout/src/tests.rs
-index 6e1426e39adc9c80cd25ebf3891bfa7046e0d792..1336215f3e0d4659c296be9bd522fe530a12264a 100644
+index c343ec28bdf7d66f2effbc2fb27a98785f9053b6..aa4be0a246a446b14f48903b3ba6e652bbd55c82 100644
 --- a/codex-rs/rollout/src/tests.rs
 +++ b/codex-rs/rollout/src/tests.rs
-@@ -518,6 +518,7 @@ async fn filesystem_listing_omits_stale_singleton_from_unselected_collection() {
+@@ -519,6 +519,7 @@ async fn filesystem_listing_omits_stale_singleton_from_unselected_collection() {
              cwd_filters: None,
              default_provider: TEST_PROVIDER,
              layout: ThreadListLayout::Flat,
@@ -98,7 +98,7 @@ index 6e1426e39adc9c80cd25ebf3891bfa7046e0d792..1336215f3e0d4659c296be9bd522fe53
          },
          Some(runtime.as_ref()),
          Some(true),
-@@ -2667,6 +2668,7 @@ async fn assert_filesystem_listing_pages(
+@@ -2688,6 +2689,7 @@ async fn assert_filesystem_listing_pages(
              cwd_filters,
              default_provider,
              layout,

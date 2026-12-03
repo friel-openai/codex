@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/agent/control.rs b/codex-rs/core/src/agent/control.rs
-index 823e977f9a0d9b7d1ddc3e346acb95f12becb2f2..209283ec27fbb61b10e47505b9d994d9e6a0823b 100644
+index 75d7d6909d065710c3d5a684f189363c2d77590d..2cc4576ea8196ca3bad4e4a5d9ca6b0e6915871f 100644
 --- a/codex-rs/core/src/agent/control.rs
 +++ b/codex-rs/core/src/agent/control.rs
 @@ -291,6 +291,7 @@ impl LocalAgentControl {
@@ -107,10 +107,10 @@ index 216814445f882a2797ee0a525a5482bfb3c0d122..d6a5debb2efd20292edf6fce2c63fc15
                      lifecycle.clear_cold_terminal_status();
                      residency_slot.commit(reloaded_thread.thread_id);
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index c86f3bb62b9d935c7a64f0ed4fcb1dc042ab6de1..3abd12581c05de08a1f007331e47dd2448c10e4f 100644
+index dfc1fd0d1c4f83cba330eb4972255b5714375f18..eeacfc8367c7c0c540a190ec72ee4bcd65cde7cc 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -2249,6 +2249,7 @@ async fn cancelled_v2_send_finishes_reload_registration() {
+@@ -2248,6 +2248,7 @@ async fn cancelled_v2_send_finishes_reload_registration() {
      let (home, mut config) = test_config().await;
      config.features.enable(Feature::MultiAgentV2).unwrap();
      config.features.enable(Feature::Sqlite).unwrap();
@@ -118,7 +118,7 @@ index c86f3bb62b9d935c7a64f0ed4fcb1dc042ab6de1..3abd12581c05de08a1f007331e47dd24
      // The root leaves exactly one resident child slot available.
      config.multi_agent_v2.max_concurrent_threads_per_session = 2;
      let harness = AgentControlHarness::new_with_config(home, config).await;
-@@ -2287,6 +2288,7 @@ async fn cancelled_v2_send_finishes_reload_registration() {
+@@ -2286,6 +2287,7 @@ async fn cancelled_v2_send_finishes_reload_registration() {
      let mut sender_config = harness.config.clone();
      sender_config.approvals_reviewer = ApprovalsReviewer::AutoReview;
      sender_config.requested_approvals_reviewer = Some(ApprovalsReviewer::AutoReview);
@@ -139,10 +139,10 @@ index c86f3bb62b9d935c7a64f0ed4fcb1dc042ab6de1..3abd12581c05de08a1f007331e47dd24
      // pin or pending residency reservation left behind by the cancelled sender.
      assert_eq!(
 diff --git a/codex-rs/core/src/context_manager/history.rs b/codex-rs/core/src/context_manager/history.rs
-index 191b48db6404a5c794be11c072e27ad21eb6839f..b656a210c63ab3d545597a32f081108437d466ff 100644
+index f5956887ee028423e293ce25f835ea232eae93ee..7dbac08e254da7971cbc84c3f3d421491e19a0fe 100644
 --- a/codex-rs/core/src/context_manager/history.rs
 +++ b/codex-rs/core/src/context_manager/history.rs
-@@ -674,7 +674,7 @@ impl ContextManager {
+@@ -704,7 +704,7 @@ impl ContextManager {
                  .and_then(|metadata| metadata.history_truncation_token_limit)
                  .map(TruncationPolicy::Tokens)
                  .unwrap_or_else(|| with_serialization_allowance(policy));
@@ -151,7 +151,7 @@ index 191b48db6404a5c794be11c072e27ad21eb6839f..b656a210c63ab3d545597a32f0811084
          }
          processed
      }
-@@ -1023,15 +1023,26 @@ impl ContextManager {
+@@ -1053,15 +1053,26 @@ impl ContextManager {
          self.reset_version = history_version;
      }
 
@@ -178,7 +178,7 @@ index 191b48db6404a5c794be11c072e27ad21eb6839f..b656a210c63ab3d545597a32f0811084
              retain_inherited_user_messages,
              history_version,
              reset_version,
-@@ -1043,8 +1054,14 @@ impl ContextManager {
+@@ -1073,8 +1084,14 @@ impl ContextManager {
              reference_context_item,
              world_state_baseline,
          } = self;
@@ -194,7 +194,7 @@ index 191b48db6404a5c794be11c072e27ad21eb6839f..b656a210c63ab3d545597a32f0811084
              && match (review_history, &other.review_history) {
                  (None, None) => true,
                  (Some(left), Some(right)) => {
-@@ -1057,6 +1074,7 @@ impl ContextManager {
+@@ -1087,6 +1104,7 @@ impl ContextManager {
                  _ => false,
              }
              && guardian_review_mode == &other.guardian_review_mode
@@ -203,7 +203,7 @@ index 191b48db6404a5c794be11c072e27ad21eb6839f..b656a210c63ab3d545597a32f0811084
              && history_version == &other.history_version
              && reset_version == &other.reset_version
 diff --git a/codex-rs/core/src/context_manager/history_user_authorization.rs b/codex-rs/core/src/context_manager/history_user_authorization.rs
-index 48341a172c3e172725cf28d04f9f903b51da57cf..ecee65f000a536b9d95ff6a7e11519964e4595f3 100644
+index 54278fd77b90d171a2b2fc1f3de533b30f99bae1..e3b01ab20a2832c49358dd51fb8c4622faa74996 100644
 --- a/codex-rs/core/src/context_manager/history_user_authorization.rs
 +++ b/codex-rs/core/src/context_manager/history_user_authorization.rs
 @@ -7,6 +7,7 @@ use std::sync::Arc;
@@ -237,10 +237,10 @@ index 76608e40be204b60ea3af0fde7ad9bd8e248461f..53efcdd986eb224ef478919e39d7b0f7
      }
 
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index fbf062dde219871b5111370c00ef342e3ff48ed4..c56a825c6487db2f02ce5d0e99ca5e7e107e5e8e 100644
+index cc7a48d83529b0ba753bd39a68dfbcf9e7774a05..0f7ae0db1337a488f04ba196775bdcdf765311e7 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -524,7 +524,7 @@ impl DefaultSecondaryAdmission {
+@@ -553,7 +553,7 @@ impl DefaultSecondaryAdmission {
          !attempt.revoked.is_cancelled()
              && state.environments.first().is_some_and(|primary| {
                  primary.selection.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
@@ -357,10 +357,10 @@ index 2285e2fed2e08dd3062d710d98449c81117458db..99403c75a2e984e328f532bdd1ffd470
                  .turn_environments
                  .set_active_thread_defaults(configuration.inferred_environment_config());
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index 95d83b48b00f5096d49f8775a8305c99abc36caa..ebb14fcf63905bd1c2da5a3f9f654936407b2653 100644
+index 7907a026a5bf2f56d65adf8383d755e25d4c6ab4..60e233b7f6d6fc5e377d52ee9e1910f1cc0184d9 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
-@@ -779,6 +779,7 @@ pub(super) async fn submission_loop(
+@@ -813,6 +813,7 @@ pub(super) async fn submission_loop(
                                          misalignment: None,
                                          message,
                                          codex_error_info: Some(CodexErrorInfo::Other),
@@ -369,10 +369,10 @@ index 95d83b48b00f5096d49f8775a8305c99abc36caa..ebb14fcf63905bd1c2da5a3f9f654936
                                  })
                                  .await;
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 5f3f0dfb54338574e210e946318d1097e0b977c5..733061d1e6e7a4fe90eda08b5691e0097a3aa827 100644
+index 6dc71cc96eb7918725216248eec610bd9fc15502..af8c8827f020b4909de0c0748efd38d9d31ade64 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -1519,7 +1519,7 @@ impl Session {
+@@ -1537,7 +1537,7 @@ impl Session {
                          .filter(|selection| {
                              selection.config == EnvironmentConfigState::FromThread
                                  && environments.turn_environments().any(|admitted| {
@@ -381,7 +381,7 @@ index 5f3f0dfb54338574e210e946318d1097e0b977c5..733061d1e6e7a4fe90eda08b5691e009
                                          && admitted.selection.has_same_workspace(selection)
                                  })
                          })
-@@ -2941,7 +2941,7 @@ impl Session {
+@@ -2956,7 +2956,7 @@ impl Session {
                  state.history.set_world_state_baseline(world_state);
              }
              let fallback_ids = state.auto_compact_window_ids();
@@ -390,7 +390,7 @@ index 5f3f0dfb54338574e210e946318d1097e0b977c5..733061d1e6e7a4fe90eda08b5691e009
              state.restore_auto_compact_window(
                  window_number,
                  AutoCompactWindowIds {
-@@ -3029,9 +3029,9 @@ impl Session {
+@@ -3044,9 +3044,9 @@ impl Session {
                  compaction_response_id: None,
                  latest_token_usage_record: state.latest_token_usage_record.clone(),
                  window_number: Some(state.auto_compact_window_number()),
@@ -403,7 +403,7 @@ index 5f3f0dfb54338574e210e946318d1097e0b977c5..733061d1e6e7a4fe90eda08b5691e009
                  segment_state_checkpoint: None,
                  resume_metadata: Some(CompactionResumeMetadata {
                      observation_clock_floor_ms,
-@@ -6386,7 +6386,7 @@ impl Session {
+@@ -6428,7 +6428,7 @@ impl Session {
          let (session_source, auto_compact_window_ids, history) = {
              let state = self.state.lock().await;
              let auto_compact_window_ids = match auto_compact_window {
@@ -412,7 +412,7 @@ index 5f3f0dfb54338574e210e946318d1097e0b977c5..733061d1e6e7a4fe90eda08b5691e009
                  InitialContextAutoCompactWindow::Prepared(ids) => ids,
              };
              (
-@@ -6760,7 +6760,7 @@ impl Session {
+@@ -6809,7 +6809,7 @@ impl Session {
                  latest_token_usage_record: state.latest_token_usage_record.clone(),
                  latest_rate_limits: state.token_info_and_rate_limits().1,
                  window_number: state.auto_compact_window_number(),
@@ -421,7 +421,7 @@ index 5f3f0dfb54338574e210e946318d1097e0b977c5..733061d1e6e7a4fe90eda08b5691e009
              }
          };
          if self.active_turn.lock().await.is_some() {
-@@ -6777,7 +6777,7 @@ impl Session {
+@@ -6826,7 +6826,7 @@ impl Session {
              || state.latest_token_usage_record != source_model_state.latest_token_usage_record
              || state.token_info_and_rate_limits().1 != source_model_state.latest_rate_limits
              || state.auto_compact_window_number() != source_model_state.window_number
@@ -443,7 +443,7 @@ index aab594b50727cbd15f683b6a697786baa9f61e8a..e8aa537ad8c4269fa04ca8b2fba62061
                          completed_at_ms: recovered_at_ms,
                      },
 diff --git a/codex-rs/core/src/session/rollout_reconstruction.rs b/codex-rs/core/src/session/rollout_reconstruction.rs
-index 175f48cfc0bec3e3551b9c0d942e9a1a4aa9ea05..73e82aecb400a1a11d3cf58a87a79cebe0c863d4 100644
+index 1660e33e51b1f22e07ec21485117861f5e0573cd..2d77d910074b3a7266e16fb1ce8bf920b3fa38aa 100644
 --- a/codex-rs/core/src/session/rollout_reconstruction.rs
 +++ b/codex-rs/core/src/session/rollout_reconstruction.rs
 @@ -669,9 +669,10 @@ pub(super) fn replay_review_input(
@@ -467,7 +467,7 @@ index 175f48cfc0bec3e3551b9c0d942e9a1a4aa9ea05..73e82aecb400a1a11d3cf58a87a79ceb
                  baseline_history.reset(baseline.0.iter());
                  let applies = independent
                      || match applicability {
-@@ -834,6 +835,7 @@ impl ContextManager {
+@@ -844,6 +845,7 @@ impl ContextManager {
                          GuardianContextMode::from_history(
                              history.conversation_history_snapshot().as_ref(),
                          ),
@@ -476,10 +476,10 @@ index 175f48cfc0bec3e3551b9c0d942e9a1a4aa9ea05..73e82aecb400a1a11d3cf58a87a79ceb
                      history.restore_replayed_guardian_history(review_history);
                  }
 diff --git a/codex-rs/core/src/session/rollout_reconstruction_tests.rs b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
-index 994a7cb0ebc586f9e1861405d3447a8b994e4dc6..2f7e5c69c584de9d586c83e8d73398009bc4366d 100644
+index b4b69b2e941f022d40bec7ddf0696af4685e6df3..813ffb133b499bc5d5b5cce8bd56bc85bee8400a 100644
 --- a/codex-rs/core/src/session/rollout_reconstruction_tests.rs
 +++ b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
-@@ -6391,6 +6391,7 @@ fn independent_review_input_preserves_original_envelopes(
+@@ -6394,6 +6394,7 @@ fn independent_review_input_preserves_original_envelopes(
          TruncationPolicy::Tokens(1_000),
          source_is_non_root_agent,
          GuardianContextMode::Independent,
@@ -488,10 +488,10 @@ index 994a7cb0ebc586f9e1861405d3447a8b994e4dc6..2f7e5c69c584de9d586c83e8d7339800
      .expect("independent replay always has its own transcript");
      assert_eq!(
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index c1023cec7c4dbabc893b18aeea9ad160c7619ef9..c466927ca8b06d4e886a2fca7185d0cf7968e369 100644
+index 0321beb89248cc237fbe54116fef21f2197d4c35..f7dd39745fa850d2519de0cc3b7f26d6daa72699 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
-@@ -3508,6 +3508,7 @@ async fn finalize_interrupted_assistant_item(
+@@ -3657,6 +3657,7 @@ async fn finalize_interrupted_assistant_item(
              sess,
              turn_context,
              finalized_turn_item.turn_item,
@@ -499,7 +499,7 @@ index c1023cec7c4dbabc893b18aeea9ad160c7619ef9..c466927ca8b06d4e886a2fca7185d0cf
              previously_streamed_item,
              plan_mode_state,
          )
-@@ -3660,21 +3661,6 @@ async fn drain_in_flight(
+@@ -3809,21 +3810,6 @@ async fn drain_in_flight(
      }
  }
 
@@ -522,24 +522,46 @@ index c1023cec7c4dbabc893b18aeea9ad160c7619ef9..c466927ca8b06d4e886a2fca7185d0cf
  ///
  /// If the provider fails before `OutputItemDone`, this accumulated item is finalized into local
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index 125043a511c374528284dcf1c8adcbb8f3d56b5e..d91636707ee62258fdce0c2524820142571cb0ec 100644
+index 83ae9a6403389bcba111fb55f558395f8aaccaf9..33f593364da76a42821378a1b89bf1dc4f90d75b 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
-@@ -1150,7 +1150,7 @@ impl TurnContext {
-                 #[allow(deprecated)]
-                 &self.cwd,
-             );
--        let file_system_sandbox_policy = self.file_system_sandbox_policy();
+@@ -1139,10 +1139,26 @@ impl TurnContext {
+         Some(routed)
+     }
+
+-    pub(super) fn context_item_with_mode(
+-        &self,
+-        collaboration_mode: Option<CollaborationMode>,
+-    ) -> TurnContextItem {
++    fn non_legacy_file_system_sandbox_policy(&self) -> Option<RawFileSystemSandboxPolicy> {
++        // Omit the derived split filesystem policy when it is equivalent to
++        // the legacy sandbox policy. This keeps turn-context payloads stable
++        // while both fields exist; once callers consume only the split policy,
++        // this comparison and the legacy projection should go away.
++        let legacy_file_system_sandbox_policy =
++            FileSystemSandboxPolicy::from_legacy_sandbox_policy_for_cwd(
++                &self.sandbox_policy(),
++                #[allow(deprecated)]
++                &self.cwd,
++            );
 +        let file_system_sandbox_policy = self.permission_profile().file_system_sandbox_policy();
-         // `permission_profile` below is authoritative and serializes the same
-         // runtime entries, so this compatibility field may omit an unrenderable policy.
-         (file_system_sandbox_policy != legacy_file_system_sandbox_policy)
++        // `permission_profile` below is authoritative and serializes the same
++        // runtime entries, so this compatibility field may omit an unrenderable policy.
++        (file_system_sandbox_policy != legacy_file_system_sandbox_policy)
++            .then(|| file_system_sandbox_policy.try_into().ok())
++            .flatten()
++    }
++
++    pub(crate) fn to_turn_context_item(&self) -> TurnContextItem {
+         #[allow(deprecated)]
+         let cwd = self.cwd.clone();
+         TurnContextItem {
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index d319308eb25137b27ce22f7d1d5a8cdd3b5aee5b..e4342439441902224dfd29036c2f186c535c1fd0 100644
+index 9eb9972f6d5545c27d32aa83cb94481b9aad44fe..2e886ef24ad914926a29d2c2ce8a4ebfee99099e 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -24,6 +24,8 @@ use crate::agents_md_manager::SessionInstructions;
- use crate::attestation::AttestationProvider;
+@@ -29,6 +29,8 @@ use crate::code_mode_host::LocalServerOutputProvider;
+ use crate::code_mode_host::ProcessOwnedGrpcCodeModeSessionProvider;
  use crate::codex_thread::CodexThread;
  use crate::config::Config;
 +#[cfg(test)]
@@ -547,7 +569,7 @@ index d319308eb25137b27ce22f7d1d5a8cdd3b5aee5b..e4342439441902224dfd29036c2f186c
  use crate::current_time::TimeProvider;
  use crate::environment_selection::TurnEnvironmentSnapshot;
  use crate::environment_selection::default_thread_environment_requests;
-@@ -1017,6 +1019,7 @@ pub use model_catalog::StartupModels;
+@@ -1024,6 +1026,7 @@ pub use model_catalog::StartupModels;
  pub use model_catalog::build_models_manager;
  pub use model_catalog::build_startup_models;
 
@@ -555,7 +577,7 @@ index d319308eb25137b27ce22f7d1d5a8cdd3b5aee5b..e4342439441902224dfd29036c2f186c
  pub fn thread_store_from_config(
      config: &Config,
      state_db: Option<StateDbHandle>,
-@@ -1036,20 +1039,11 @@ pub fn thread_store_from_config(
+@@ -1043,20 +1046,11 @@ pub fn thread_store_from_config(
                      .with_thread_data_cleanup(move |thread_ids| {
                          let sqlite = sqlite.clone();
                          Box::pin(async move {
@@ -578,7 +600,7 @@ index d319308eb25137b27ce22f7d1d5a8cdd3b5aee5b..e4342439441902224dfd29036c2f186c
                          })
                      }),
              );
-@@ -2819,8 +2813,9 @@ impl ThreadManager {
+@@ -2851,8 +2845,9 @@ impl ThreadManager {
          }
          let settings_history = settings_history_override
              .as_deref()
@@ -589,7 +611,7 @@ index d319308eb25137b27ce22f7d1d5a8cdd3b5aee5b..e4342439441902224dfd29036c2f186c
          let implicit_saved_selection = settings_history
              .iter()
              .rev()
-@@ -4403,11 +4398,6 @@ impl ThreadManagerState {
+@@ -4479,11 +4474,6 @@ impl ThreadManagerState {
                  /*current_parent_thread_id*/ None,
              );
          }
@@ -601,7 +623,7 @@ index d319308eb25137b27ce22f7d1d5a8cdd3b5aee5b..e4342439441902224dfd29036c2f186c
          let mut instructions = match inherited_instructions {
              Some(instructions) => instructions,
              None if isolation == SessionIsolation::Isolated => SessionInstructions::default(),
-@@ -4769,12 +4759,6 @@ impl ThreadManagerState {
+@@ -4916,12 +4906,6 @@ impl ThreadManagerState {
              };
              let mut threads = self.threads.write().await;
              if let std::collections::hash_map::Entry::Vacant(e) = threads.entry(thread_id) {

@@ -152,7 +152,7 @@ index 5627bcd7a18bbfab750a52ba35a7c4192a649447..e8efcc472bb379a64cbc13847b25a80c
          mcp.start_turn_and_wait_for_completion(TurnStartParams {
              thread_id: forked_thread.id,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 24ea19ef0731c1fbec50c9e6e7160e31face82ef..b47a6d8eaa5a6fafac6407961a6620021cda28b6 100644
+index f4c682f3fc7c1ba49b66bb888634be6c4adbf4e9..fad7cc55993232b857a0e5c1b78bd02c2a559b2a 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -46,6 +46,112 @@ use crate::local::test_support::test_config;

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index d7691c6be64c4d7fab9da010dbb04dcb13828933..dea16542ff9b51288ddae1372286073942991e78 100644
+index dcd8ad67587c30823ff609a0569a848913e7840f..0866c487eca8069d5a67c32d52b7ba77cac142c1 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5369,13 +5369,21 @@ impl ThreadRequestProcessor {
+@@ -5382,13 +5382,21 @@ impl ThreadRequestProcessor {
          limit: Option<u32>,
          sort_direction: SortDirection,
      ) -> std::io::Result<LegacyHistoryWindow> {
@@ -27,7 +27,7 @@ index d7691c6be64c4d7fab9da010dbb04dcb13828933..dea16542ff9b51288ddae13722860739
                  has_older_reference: false,
              });
          }
-@@ -5422,7 +5430,10 @@ impl ThreadRequestProcessor {
+@@ -5435,7 +5443,10 @@ impl ThreadRequestProcessor {
          let mut partial_before_error = None;
          let mut last_successful_reference_limit: Option<usize> = None;
          loop {
@@ -39,7 +39,7 @@ index d7691c6be64c4d7fab9da010dbb04dcb13828933..dea16542ff9b51288ddae13722860739
                  Ok(materialized) => materialized,
                  Err(error) => {
                      if cursor.is_some()
-@@ -5434,7 +5445,10 @@ impl ThreadRequestProcessor {
+@@ -5447,7 +5458,10 @@ impl ThreadRequestProcessor {
                          let mut recovered = None;
                          while lower <= upper {
                              let reference_limit = lower + (upper - lower) / 2;
@@ -395,10 +395,10 @@ index 0000000000000000000000000000000000000000..1140693b9a925c58ca4f303a59ddf4f3
 +    Ok(())
 +}
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 103183764e45bb104dad50502fb531c3f6cb8003..33b4b64e3616c61b2f55bc7d42a10e9c480944d4 100644
+index bfc7ae00631768b15105a7e0b7d09e5d10829c9f..d2fd56c2a2f63d39bf9045d2e6f968a6ea734bf8 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -102,6 +102,7 @@ use codex_protocol::protocol::EventMsg;
+@@ -97,6 +97,7 @@ use codex_protocol::protocol::EventMsg;
  use codex_protocol::protocol::HistoryPosition;
  use codex_protocol::protocol::InterAgentCommunication;
  use codex_protocol::protocol::ItemCompletedEvent;
@@ -406,7 +406,7 @@ index 103183764e45bb104dad50502fb531c3f6cb8003..33b4b64e3616c61b2f55bc7d42a10e9c
  use codex_protocol::protocol::SessionSource;
  use codex_protocol::protocol::SubAgentSource;
  use codex_protocol::protocol::ThreadGoal;
-@@ -111,6 +112,7 @@ use codex_protocol::protocol::ThreadMemoryMode;
+@@ -106,6 +107,7 @@ use codex_protocol::protocol::ThreadMemoryMode;
  use codex_protocol::protocol::ThreadSettingsAppliedEvent;
  use codex_protocol::protocol::ThreadSettingsOverrides;
  use codex_protocol::protocol::ThreadSettingsSnapshot;
@@ -414,7 +414,7 @@ index 103183764e45bb104dad50502fb531c3f6cb8003..33b4b64e3616c61b2f55bc7d42a10e9c
  use codex_protocol::protocol::TokenUsage;
  use codex_protocol::protocol::TokenUsageRecord;
  use codex_protocol::protocol::TurnAbortReason;
-@@ -122,6 +124,7 @@ use codex_protocol::protocol::TurnEnvironmentSelections;
+@@ -117,6 +119,7 @@ use codex_protocol::protocol::TurnEnvironmentSelections;
  use codex_protocol::protocol::TurnStartedEvent;
  use codex_protocol::protocol::WorldStateItem;
  use codex_protocol_test_support::ContentItemTestExt;
@@ -422,7 +422,7 @@ index 103183764e45bb104dad50502fb531c3f6cb8003..33b4b64e3616c61b2f55bc7d42a10e9c
  use codex_rollout::RolloutRecorder;
  use codex_state::DirectionalThreadSpawnEdgeStatus;
  use codex_thread_store::AppendThreadItemsParams;
-@@ -140,6 +143,7 @@ use codex_utils_path_uri::PathUri;
+@@ -135,6 +138,7 @@ use codex_utils_path_uri::PathUri;
  use core_test_support::responses::assert_parent_turn;
  use core_test_support::responses::assert_root_turn;
  use core_test_support::responses::ev_completed;
@@ -430,7 +430,7 @@ index 103183764e45bb104dad50502fb531c3f6cb8003..33b4b64e3616c61b2f55bc7d42a10e9c
  use core_test_support::responses::ev_response_created;
  use core_test_support::responses::mount_response_sequence;
  use core_test_support::responses::mount_sse_once;
-@@ -149,6 +153,10 @@ use core_test_support::responses::sse_failed;
+@@ -144,6 +148,10 @@ use core_test_support::responses::sse_failed;
  use core_test_support::responses::sse_response;
  use core_test_support::responses::start_mock_server;
  use core_test_support::responses::strip_response_item_ids;
@@ -441,7 +441,7 @@ index 103183764e45bb104dad50502fb531c3f6cb8003..33b4b64e3616c61b2f55bc7d42a10e9c
  use pretty_assertions::assert_eq;
  use serial_test::serial;
  use std::ffi::OsStr;
-@@ -11204,6 +11212,411 @@ fn paginated_goal_supervisor_helper_preserves_parent_request_prefix() -> anyhow:
+@@ -11084,6 +11092,411 @@ fn paginated_goal_supervisor_helper_preserves_parent_request_prefix() -> anyhow:
      )
  }
 
@@ -1040,7 +1040,7 @@ index 0000000000000000000000000000000000000000..153d83230741db3961d236c14a3af7ed
 +    }
 +}
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index d48e7f887ad71a374d66b8de16e96eef3dd64bdb..f05d7655ef4cee8eb5202db3b787607684129273 100644
+index 767a1e99224f3fc1d2964d4c79d93d5aead1c8fb..9226a6161f30a280670c5ee2a1364588670cd007 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
 @@ -8,6 +8,7 @@ use serde_json::Value;
@@ -1196,7 +1196,7 @@ index 0000000000000000000000000000000000000000..6e21dc33d97b6ef55362a85ef7d9bb2a
 +    }
 +}
 diff --git a/codex-rs/rollout/src/recorder.rs b/codex-rs/rollout/src/recorder.rs
-index f6b9f8d2872a9734aee7affc4bdd584c4968e7df..8e32a5bf9b46fc071aeda090c7e89bb578ee370e 100644
+index b6a84caf24ff104d0cebc396728770140ab60449..b577256a74d9e3e3f9da7a043cacec5f955a9d95 100644
 --- a/codex-rs/rollout/src/recorder.rs
 +++ b/codex-rs/rollout/src/recorder.rs
 @@ -55,6 +55,7 @@ use super::list::parse_timestamp_uuid_from_filename;
@@ -2689,10 +2689,10 @@ index d48c2c379d52e0cec300d61bcc46d994775fa55b..e2a36d63c6962b1242bb5b8a61ee4f6f
      Ok(planner.finish())
  }
 diff --git a/codex-rs/thread-store/src/local/rollout_migration_tests.rs b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-index ba5fe6e72ea468c27f8163306b59ed06910ed277..f428c2b8790caa5dc6523dd563a37fa90a033679 100644
+index 8814cab4444b0e74d034103359eb6f750f66ed6c..63a1dc84ee5a24b3eeb53e90774a71375489a8c2 100644
 --- a/codex-rs/thread-store/src/local/rollout_migration_tests.rs
 +++ b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-@@ -5020,6 +5020,153 @@ async fn segmented_migration_preserves_initial_legacy_item_ids_in_paginated_hist
+@@ -5019,6 +5019,153 @@ async fn segmented_migration_preserves_initial_legacy_item_ids_in_paginated_hist
      assert_context_dependent_migration_projection(&store, &fixture).await;
  }
 
@@ -2846,7 +2846,7 @@ index ba5fe6e72ea468c27f8163306b59ed06910ed277..f428c2b8790caa5dc6523dd563a37fa9
  #[tokio::test]
  async fn segmented_migration_preserves_low_suffix_legacy_item_ids() {
      let fixture = context_dependent_legacy_fixture_with_counts(
-@@ -11421,7 +11568,7 @@ async fn migration_reports_invalid_session_metadata() {
+@@ -11490,7 +11637,7 @@ async fn migration_reports_invalid_session_metadata() {
  }
 
  #[tokio::test]
@@ -2855,7 +2855,7 @@ index ba5fe6e72ea468c27f8163306b59ed06910ed277..f428c2b8790caa5dc6523dd563a37fa9
      let home = TempDir::new().expect("create Codex home");
      let thread_id = ThreadId::new();
      let path = write_rollout(
-@@ -11440,6 +11587,7 @@ async fn migration_skips_malformed_lines_and_trailing_partial_tail() {
+@@ -11509,6 +11656,7 @@ async fn migration_skips_malformed_lines_and_trailing_partial_tail() {
          ordinal: None,
          item: agent_message("kept answer"),
      };

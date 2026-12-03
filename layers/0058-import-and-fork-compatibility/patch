@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index c2bcf7b1057e6f60224623c0868c40665dcb1235..356ea8e2475b8fac3ab4f42598c9da69bfb6ecf3 100644
+index 055d4240ac12b8be309d7f34977e937657f6e281..4f7bbc72969012aab97f40b1838e12f0aca78d58 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -1589,6 +1589,7 @@ fn raw_response_item_completed_notification(
+@@ -1595,6 +1595,7 @@ fn raw_response_item_completed_notification(
              thread_id: conversation_id.to_string(),
              turn_id: turn_id.to_string(),
              item: thread_item,
@@ -10,7 +10,7 @@ index c2bcf7b1057e6f60224623c0868c40665dcb1235..356ea8e2475b8fac3ab4f42598c9da69
              completed_at_ms: now_unix_timestamp_ms(),
          };
          return ServerNotification::ItemCompleted(notification);
-@@ -1615,6 +1616,7 @@ fn inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> Opti
+@@ -1621,6 +1622,7 @@ fn inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> Opti
              .unwrap_or_else(|| format!("item-{}", ThreadId::new())),
          text,
          phase: Some(MessagePhase::Commentary),
@@ -19,7 +19,7 @@ index c2bcf7b1057e6f60224623c0868c40665dcb1235..356ea8e2475b8fac3ab4f42598c9da69
          questions: None,
          memory_citation: None,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index b270fd081b4e9e698c3c91e8b6b91f0a430024af..3da75958cc9cc8d336fd8de3255515be0cff628e 100644
+index 6b7733f9798a78afbcb0cc5bb4c6e83bb9fd12bd..73031c2e2d16c902ae8219aa28f5dadb6aa58ced 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
 @@ -58,7 +58,6 @@ use codex_protocol::error::CodexErrorDetails;
@@ -30,7 +30,7 @@ index b270fd081b4e9e698c3c91e8b6b91f0a430024af..3da75958cc9cc8d336fd8de3255515be
  use codex_protocol::protocol::SubAgentSource;
  use codex_protocol::protocol::ThreadHistoryMode;
  use codex_rollout::ReverseJsonlScanner;
-@@ -4620,6 +4619,7 @@ impl ThreadRequestProcessor {
+@@ -4630,6 +4629,7 @@ impl ThreadRequestProcessor {
                      ThreadItemEntry {
                          turn_id: turn.id.clone(),
                          item,
@@ -38,7 +38,7 @@ index b270fd081b4e9e698c3c91e8b6b91f0a430024af..3da75958cc9cc8d336fd8de3255515be
                          started_at_ms: timestamps.started_at_ms,
                          completed_at_ms: timestamps.completed_at_ms,
                      }
-@@ -8300,8 +8300,10 @@ impl ThreadRequestProcessor {
+@@ -8308,8 +8308,10 @@ impl ThreadRequestProcessor {
              .and_then(|fork| fork.preview_before_compaction.take())
          {
              preview

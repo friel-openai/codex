@@ -1,17 +1,30 @@
 diff --git a/codex-rs/code-mode-host/src/delegate.rs b/codex-rs/code-mode-host/src/delegate.rs
-index 50d45e7de7c4082cd57f11c2d5ffead6258b1cde..6beb9fb8c57530ef43e48d6c54c5778f0b3e809e 100644
---- a/codex-rs/code-mode-host/src/delegate.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..6beb9fb8c57530ef43e48d6c54c5778f0b3e809e
+--- /dev/null
 +++ b/codex-rs/code-mode-host/src/delegate.rs
-@@ -15,11 +15,20 @@ use crate::peer::HostPeer;
- pub(super) struct RemoteDelegate {
-     session_id: SessionId,
-     peer: Arc<HostPeer>,
+@@ -0,0 +1,103 @@
++use std::sync::Arc;
++
++use codex_code_mode_protocol::CellId;
++use codex_code_mode_protocol::CodeModeNestedToolCall;
++use codex_code_mode_protocol::CodeModeSessionDelegate;
++use codex_code_mode_protocol::NotificationFuture;
++use codex_code_mode_protocol::ToolInvocationFuture;
++use codex_code_mode_protocol::host::DelegateRequest;
++use codex_code_mode_protocol::host::DelegateResponse;
++use codex_code_mode_protocol::host::SessionId;
++use tokio_util::sync::CancellationToken;
++
++use crate::peer::HostPeer;
++
++pub(super) struct RemoteDelegate {
++    session_id: SessionId,
++    peer: Arc<HostPeer>,
 +    retained_metadata_bytes: usize,
- }
-
- impl RemoteDelegate {
--    pub(super) fn new(session_id: SessionId, peer: Arc<HostPeer>) -> Self {
--        Self { session_id, peer }
++}
++
++impl RemoteDelegate {
 +    pub(super) fn new(
 +        session_id: SessionId,
 +        peer: Arc<HostPeer>,
@@ -22,13 +35,68 @@ index 50d45e7de7c4082cd57f11c2d5ffead6258b1cde..6beb9fb8c57530ef43e48d6c54c5778f
 +            peer,
 +            retained_metadata_bytes,
 +        }
-     }
- }
-
-@@ -82,4 +91,13 @@ impl CodeModeSessionDelegate for RemoteDelegate {
-         self.peer
-             .close_cell(self.session_id.clone(), cell_id.clone());
-     }
++    }
++}
++
++impl CodeModeSessionDelegate for RemoteDelegate {
++    fn invoke_tool<'a>(
++        &'a self,
++        invocation: CodeModeNestedToolCall,
++        cancellation_token: CancellationToken,
++    ) -> ToolInvocationFuture<'a> {
++        Box::pin(async move {
++            match self
++                .peer
++                .call(
++                    self.session_id.clone(),
++                    DelegateRequest::InvokeTool {
++                        invocation: invocation.into(),
++                    },
++                    cancellation_token,
++                )
++                .await?
++            {
++                DelegateResponse::ToolResult { result } => Ok(result),
++                DelegateResponse::NotificationDelivered => {
++                    Err("code-mode client returned an invalid tool result".to_string())
++                }
++            }
++        })
++    }
++
++    fn notify<'a>(
++        &'a self,
++        call_id: String,
++        cell_id: CellId,
++        text: String,
++        cancellation_token: CancellationToken,
++    ) -> NotificationFuture<'a> {
++        Box::pin(async move {
++            match self
++                .peer
++                .call(
++                    self.session_id.clone(),
++                    DelegateRequest::Notify {
++                        call_id,
++                        cell_id: cell_id.into(),
++                        text,
++                    },
++                    cancellation_token,
++                )
++                .await?
++            {
++                DelegateResponse::NotificationDelivered => Ok(()),
++                DelegateResponse::ToolResult { .. } => {
++                    Err("code-mode client returned an invalid notification result".to_string())
++                }
++            }
++        })
++    }
++
++    fn cell_closed(&self, cell_id: &CellId) {
++        self.peer
++            .close_cell(self.session_id.clone(), cell_id.clone());
++    }
 +
 +    fn cell_stopped(&self, cell_id: &CellId) {
 +        self.peer
@@ -38,7 +106,7 @@ index 50d45e7de7c4082cd57f11c2d5ffead6258b1cde..6beb9fb8c57530ef43e48d6c54c5778f
 +    fn retained_result_metadata_bytes(&self, _cell_id: &CellId) -> usize {
 +        self.retained_metadata_bytes
 +    }
- }
++}
 diff --git a/codex-rs/code-mode-host/src/grpc/delegate.rs b/codex-rs/code-mode-host/src/grpc/delegate.rs
 index 2a42d78c5755b0936d75647e3a2063c25b0436e1..f9f75724b2cf8da701d2c4821627e2f70b6e38a9 100644
 --- a/codex-rs/code-mode-host/src/grpc/delegate.rs
@@ -127,10 +195,10 @@ index affcd0ceee75d1479a84b5fb40db024395eb0e20..8dd9433057c35266d5b0db5c6154d33d
          self.closed.cancel();
          self.writer.wait().await;
 diff --git a/codex-rs/code-mode-host/src/grpc/mod.rs b/codex-rs/code-mode-host/src/grpc/mod.rs
-index 6996fa8282dfff05d729af33990c8de6c5cd1583..f5f31814fc74ba0963bd7a95596931e944b1ad57 100644
+index e83458d6c3298dea75111a99e54aa1dcd26d3c24..890184e4c30b3e37b3dfc6d8b1025bfbb616f1a7 100644
 --- a/codex-rs/code-mode-host/src/grpc/mod.rs
 +++ b/codex-rs/code-mode-host/src/grpc/mod.rs
-@@ -219,6 +219,9 @@ impl GrpcCodeModeHost {
+@@ -229,6 +229,9 @@ impl GrpcCodeModeHost {
          validation::identifier(&request.execution_id, "execution ID")?;
          let request_permit = self.state.request_permit()?;
          let execution_id = request.execution_id.clone();
@@ -140,7 +208,7 @@ index 6996fa8282dfff05d729af33990c8de6c5cd1583..f5f31814fc74ba0963bd7a95596931e9
          let catalog_revision = request.catalog_revision;
          let request = conversions::execute_request(request)?;
          let cell_permit = self.state.cell_permit()?;
-@@ -231,7 +234,7 @@ impl GrpcCodeModeHost {
+@@ -241,7 +244,7 @@ impl GrpcCodeModeHost {
              _ = session.closed.cancelled() => {
                  return Err(Status::cancelled("code-mode session is closed"));
              }
@@ -277,10 +345,10 @@ index b8ad5f19f9f6b63f640cd20ec05ece585b5811d7..4d767cdbc609d42fb42d6a2b82cb7968
  async fn dropping_a_lease_after_its_host_shuts_down_closes_the_session() {
      let host = GrpcCodeModeHost::new();
 diff --git a/codex-rs/code-mode-host/src/grpc/service_tests.rs b/codex-rs/code-mode-host/src/grpc/service_tests.rs
-index b1a782d26a2882011815eb3dfda8295f26395b96..5016685adba68fd8e7d71af6152e209564e217f2 100644
+index 2b248915ba0afcc67144dd4b238250d3ae2c475b..b3e26f45e300dca8be2297223e6abe663f47af9b 100644
 --- a/codex-rs/code-mode-host/src/grpc/service_tests.rs
 +++ b/codex-rs/code-mode-host/src/grpc/service_tests.rs
-@@ -5,6 +5,7 @@ use codex_code_mode_protocol::grpc::code_mode_host_server::CodeModeHost;
+@@ -6,6 +6,7 @@ use codex_code_mode_runtime::ToolPreload;
  use futures::FutureExt;
  use futures::StreamExt;
  use pretty_assertions::assert_eq;
@@ -288,7 +356,7 @@ index b1a782d26a2882011815eb3dfda8295f26395b96..5016685adba68fd8e7d71af6152e2095
  use std::time::Duration;
  use tokio::time::sleep;
  use tokio_stream::wrappers::UnboundedReceiverStream;
-@@ -252,6 +253,178 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
+@@ -305,6 +306,178 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
      ));
  }
 
@@ -468,7 +536,7 @@ index b1a782d26a2882011815eb3dfda8295f26395b96..5016685adba68fd8e7d71af6152e2095
  #[tokio::test]
  async fn filtered_subscriptions_match_default_namespace_aliases() {
 diff --git a/codex-rs/code-mode-host/src/grpc/session.rs b/codex-rs/code-mode-host/src/grpc/session.rs
-index a66c366a0bbbe4d838dd7ab2b9dc1aa06df5a02a..7aff7d2f8638a5f980faeba39b132e3e9a65101b 100644
+index d1d1ed3d128644ddadadaa3af3c702e592a0b8bd..cef0b5c014f84c71247cf78738df668ad201915b 100644
 --- a/codex-rs/code-mode-host/src/grpc/session.rs
 +++ b/codex-rs/code-mode-host/src/grpc/session.rs
 @@ -17,6 +17,7 @@ use codex_code_mode_protocol::TerminateRequest;
@@ -477,9 +545,9 @@ index a66c366a0bbbe4d838dd7ab2b9dc1aa06df5a02a..7aff7d2f8638a5f980faeba39b132e3e
  use codex_code_mode_protocol::host::MAX_PENDING_DELEGATE_CALLS;
 +use codex_code_mode_runtime::CompletedCellRetention;
  use codex_code_mode_runtime::InProcessCodeModeSession;
+ use codex_code_mode_runtime::ToolPreload;
  use serde_json::Value as JsonValue;
- use tokio::sync::Notify;
-@@ -41,7 +42,7 @@ use crate::OUTGOING_CHANNEL_CAPACITY;
+@@ -42,7 +43,7 @@ use crate::OUTGOING_CHANNEL_CAPACITY;
 
  pub(super) struct GrpcHostState {
      sessions: Mutex<HashMap<Uuid, Arc<GrpcSession>>>,
@@ -488,7 +556,7 @@ index a66c366a0bbbe4d838dd7ab2b9dc1aa06df5a02a..7aff7d2f8638a5f980faeba39b132e3e
      delegate_permits: Arc<Semaphore>,
      control_permits: Arc<Semaphore>,
  }
-@@ -62,6 +63,7 @@ pub(super) struct SessionState {
+@@ -63,6 +64,7 @@ pub(super) struct SessionState {
      pub(super) cells: HashMap<String, ExecutionState>,
      pending_executions: HashSet<String>,
      pending_closures: HashSet<String>,
@@ -496,7 +564,7 @@ index a66c366a0bbbe4d838dd7ab2b9dc1aa06df5a02a..7aff7d2f8638a5f980faeba39b132e3e
      pub(super) seen_executions: BoundedIds,
      pub(super) execution_yields: HashMap<String, CancellationToken>,
      pub(super) yielded_executions: BoundedIds,
-@@ -79,7 +81,7 @@ pub(super) struct ExecutionState {
+@@ -80,7 +82,7 @@ pub(super) struct ExecutionState {
      pub(super) execution_id: String,
      pub(super) traceparent: Option<String>,
      pub(super) tool_call_sequence: u64,
@@ -505,35 +573,38 @@ index a66c366a0bbbe4d838dd7ab2b9dc1aa06df5a02a..7aff7d2f8638a5f980faeba39b132e3e
  }
 
  pub(super) struct ToolSubscription {
-@@ -125,6 +127,7 @@ impl GrpcHostState {
+@@ -127,7 +129,7 @@ impl GrpcHostState {
              Arc::clone(&self.delegate_permits),
              options,
              max_pending_delegate_calls,
+-            tool_preloads,
 +            Arc::clone(&self.limits.retained_results),
          );
          events
              .try_send(Ok(proto::SessionEvent {
-@@ -227,6 +230,7 @@ impl GrpcSession {
+@@ -230,7 +232,7 @@ impl GrpcSession {
          delegate_permits: Arc<Semaphore>,
          options: CodeModeSessionOptions,
          max_pending_delegate_calls: usize,
+-        tool_preloads: &'static [ToolPreload],
 +        retained_results: Arc<CompletedCellRetention>,
      ) -> Arc<Self> {
          Arc::new_cyclic(|weak: &Weak<Self>| {
              let failure_session = weak.clone();
-@@ -238,9 +242,10 @@ impl GrpcSession {
+@@ -242,10 +244,10 @@ impl GrpcSession {
              });
              Self {
                  id,
--                runtime: Arc::new(InProcessCodeModeSession::with_options(
+-                runtime: Arc::new(InProcessCodeModeSession::with_options_and_tool_preloads(
 +                runtime: Arc::new(InProcessCodeModeSession::with_options_and_retention(
                      options,
                      Some(failure_handler),
+-                    tool_preloads,
 +                    retained_results,
                  )),
                  closed,
                  state: Mutex::new(SessionState::default()),
-@@ -326,6 +331,7 @@ impl GrpcSession {
+@@ -331,6 +333,7 @@ impl GrpcSession {
          if !state.pending_executions.remove(&execution_id) {
              return Err(Status::cancelled("code-mode execution was abandoned"));
          }
@@ -541,7 +612,7 @@ index a66c366a0bbbe4d838dd7ab2b9dc1aa06df5a02a..7aff7d2f8638a5f980faeba39b132e3e
          let Entry::Vacant(entry) = state.cells.entry(cell_id.clone()) else {
              return Err(Status::internal(
                  "code-mode runtime reused an active cell ID",
-@@ -335,7 +341,7 @@ impl GrpcSession {
+@@ -340,7 +343,7 @@ impl GrpcSession {
              execution_id,
              traceparent,
              tool_call_sequence: 0,
@@ -550,7 +621,7 @@ index a66c366a0bbbe4d838dd7ab2b9dc1aa06df5a02a..7aff7d2f8638a5f980faeba39b132e3e
          });
          let closed = state.pending_closures.remove(&cell_id);
          let closed_execution = closed.then(|| state.cells.remove(&cell_id)).flatten();
-@@ -413,6 +419,40 @@ impl GrpcSession {
+@@ -418,6 +421,40 @@ impl GrpcSession {
          if let Some(execution) = execution {
              self.send_cell_closed(cell_id, execution);
          }
@@ -591,7 +662,7 @@ index a66c366a0bbbe4d838dd7ab2b9dc1aa06df5a02a..7aff7d2f8638a5f980faeba39b132e3e
      }
 
      fn send_cell_closed(&self, cell_id: &str, execution: ExecutionState) {
-@@ -422,7 +462,7 @@ impl GrpcSession {
+@@ -427,7 +464,7 @@ impl GrpcSession {
                  cell_id: cell_id.to_string(),
                  final_tool_call_sequence: execution.tool_call_sequence,
              }),
@@ -601,13 +672,93 @@ index a66c366a0bbbe4d838dd7ab2b9dc1aa06df5a02a..7aff7d2f8638a5f980faeba39b132e3e
      }
 
 diff --git a/codex-rs/code-mode-host/src/host_tests.rs b/codex-rs/code-mode-host/src/host_tests.rs
-index 67b23b987da349e59cf957acc343451839c6d8d1..e3e7ffae9c031a9ef8607b8b903a5946e83eae3f 100644
---- a/codex-rs/code-mode-host/src/host_tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e3e7ffae9c031a9ef8607b8b903a5946e83eae3f
+--- /dev/null
 +++ b/codex-rs/code-mode-host/src/host_tests.rs
-@@ -80,6 +80,17 @@ fn request_id(value: i64) -> RequestId {
-     RequestId::new(value)
- }
-
+@@ -0,0 +1,1052 @@
++use std::collections::HashMap;
++use std::pin::Pin;
++use std::sync::Arc;
++use std::sync::Mutex;
++use std::sync::PoisonError;
++use std::sync::atomic::AtomicBool;
++use std::task::Context;
++use std::task::Poll;
++use std::time::Duration;
++use std::time::Instant;
++
++use codex_code_mode_protocol::CodeModeSessionOptions;
++use codex_code_mode_protocol::TerminateRequest;
++use codex_code_mode_protocol::host::BOUNDED_OUTPUT_CAPABILITY;
++use codex_code_mode_protocol::host::Capability;
++use codex_code_mode_protocol::host::CapabilitySet;
++use codex_code_mode_protocol::host::ClientHello;
++use codex_code_mode_protocol::host::ClientToHost;
++use codex_code_mode_protocol::host::EncodedFrame;
++use codex_code_mode_protocol::host::FramedReader;
++use codex_code_mode_protocol::host::FramedWriter;
++use codex_code_mode_protocol::host::HandshakeRejectReason;
++use codex_code_mode_protocol::host::HostHello;
++use codex_code_mode_protocol::host::HostRequest;
++use codex_code_mode_protocol::host::HostResponse;
++use codex_code_mode_protocol::host::HostToClient;
++use codex_code_mode_protocol::host::LARGE_DELEGATE_CAPACITY_CAPABILITY;
++use codex_code_mode_protocol::host::MAX_PENDING_DELEGATE_CALLS;
++use codex_code_mode_protocol::host::ProtocolVersion;
++use codex_code_mode_protocol::host::RequestId;
++use codex_code_mode_protocol::host::SESSION_RESOURCE_LIMITS_CAPABILITY;
++use codex_code_mode_protocol::host::SessionId;
++use codex_code_mode_protocol::host::SupportedProtocolVersions;
++use codex_code_mode_protocol::host::TOOL_CATALOG_CAPABILITY;
++use codex_code_mode_protocol::host::WireContentItem;
++use codex_code_mode_protocol::host::WireExecuteRequest;
++use codex_code_mode_protocol::host::WireOutputTruncation;
++use codex_code_mode_protocol::host::WireResult;
++use codex_code_mode_protocol::host::WireRuntimeResponse;
++use codex_code_mode_protocol::host::WireWaitOutcome;
++use codex_code_mode_protocol::host::WireWaitRequest;
++use pretty_assertions::assert_eq;
++use tokio::io::AsyncRead;
++use tokio::io::AsyncWrite;
++use tokio::sync::Semaphore;
++use tokio::sync::mpsc;
++use tokio::sync::oneshot;
++use tokio_util::sync::CancellationToken;
++use tokio_util::task::TaskTracker;
++
++use super::HostLimits;
++use super::HostState;
++use super::MAX_IN_FLIGHT_REQUESTS;
++use super::MAX_RECENT_REQUEST_IDS;
++use super::RequestKind;
++use super::RequestRegistry;
++use super::SeenSessionIds;
++use super::peer::HostPeer;
++use super::run;
++
++fn client_hello(
++    versions: impl IntoIterator<Item = ProtocolVersion>,
++    required_capabilities: CapabilitySet,
++) -> ClientToHost {
++    ClientToHost::ClientHello(
++        ClientHello::new(
++            SupportedProtocolVersions::try_new(versions).expect("supported versions"),
++            required_capabilities,
++            CapabilitySet::empty(),
++        )
++        .expect("client hello"),
++    )
++}
++
++fn session_id(value: &str) -> SessionId {
++    SessionId::new(value).expect("session ID")
++}
++
++fn request_id(value: i64) -> RequestId {
++    RequestId::new(value)
++}
++
 +#[test]
 +fn stdio_retained_metadata_charges_original_capacity_and_route_clones() {
 +    let mut id = String::with_capacity(4096);
@@ -619,21 +770,727 @@ index 67b23b987da349e59cf957acc343451839c6d8d1..e3e7ffae9c031a9ef8607b8b903a5946
 +    );
 +}
 +
- async fn decode_frame(frame: EncodedFrame) -> HostToClient {
-     let (reader, writer) = tokio::io::duplex(/*max_buf_size*/ 4096);
-     let writer = tokio::spawn(async move {
-@@ -761,6 +772,7 @@ async fn active_cell_limit_rejects_execute_without_disconnecting() {
-         limits: Arc::new(HostLimits {
-             request_permits: Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS)),
-             active_cell_permits: Arc::new(Semaphore::new(/*permits*/ 0)),
++async fn decode_frame(frame: EncodedFrame) -> HostToClient {
++    let (reader, writer) = tokio::io::duplex(/*max_buf_size*/ 4096);
++    let writer = tokio::spawn(async move {
++        FramedWriter::new(writer)
++            .write_frame(&frame)
++            .await
++            .expect("write encoded frame");
++    });
++    let message = FramedReader::new(reader)
++        .read()
++        .await
++        .expect("read encoded frame")
++        .expect("encoded frame message");
++    writer.await.expect("frame writer task");
++    message
++}
++
++fn execute_request(source: &str) -> WireExecuteRequest {
++    WireExecuteRequest {
++        catalog_revision: None,
++        tool_call_id: "call-1".to_string(),
++        enabled_tools: Vec::new(),
++        source: source.to_string(),
++        yield_time_ms: Some(60_000),
++        max_output_tokens: Some(1_000),
++    }
++}
++
++async fn next_response(reader: &mut FramedReader<impl AsyncRead + Unpin>) -> HostToClient {
++    loop {
++        match reader
++            .read()
++            .await
++            .expect("host response")
++            .expect("host connected")
++        {
++            HostToClient::CellClosed { .. } => {}
++            message => return message,
++        }
++    }
++}
++
++#[tokio::test]
++async fn handshake_and_multiple_session_lifecycles_are_ordered() {
++    let (host_stream, client_stream) = tokio::io::duplex(/*max_buf_size*/ 4096);
++    let (host_reader, host_writer) = tokio::io::split(host_stream);
++    let (client_reader, client_writer) = tokio::io::split(client_stream);
++    let host = tokio::spawn(run(host_reader, host_writer));
++    let mut reader = FramedReader::new(client_reader);
++    let mut writer = FramedWriter::new(client_writer);
++
++    writer
++        .write(&client_hello([ProtocolVersion::V1], CapabilitySet::empty()))
++        .await
++        .expect("write hello");
++    assert_eq!(
++        reader.read::<HostToClient>().await.expect("read hello"),
++        Some(HostToClient::HostHello(HostHello::new(
++            ProtocolVersion::V1,
++            CapabilitySet::empty(),
++        )))
++    );
++
++    for (request_id, id) in [
++        (request_id(/*value*/ 1), "session-1"),
++        (request_id(/*value*/ 2), "session-2"),
++    ] {
++        writer
++            .write(&ClientToHost::Request {
++                id: request_id,
++                request: HostRequest::OpenSession {
++                    session_id: session_id(id),
++                    cell_execution_limits: None,
++                    output_truncation: None,
++                },
++            })
++            .await
++            .expect("open session");
++        assert_eq!(
++            reader.read::<HostToClient>().await.expect("session ready"),
++            Some(HostToClient::Response {
++                id: request_id,
++                result: WireResult::Ok {
++                    value: HostResponse::SessionReady {
++                        session_id: session_id(id),
++                    },
++                },
++            })
++        );
++    }
++
++    for (request_id, id) in [
++        (request_id(/*value*/ 3), "session-1"),
++        (request_id(/*value*/ 4), "session-2"),
++    ] {
++        writer
++            .write(&ClientToHost::Request {
++                id: request_id,
++                request: HostRequest::ShutdownSession {
++                    session_id: session_id(id),
++                },
++            })
++            .await
++            .expect("shutdown session");
++        assert_eq!(
++            reader.read::<HostToClient>().await.expect("session closed"),
++            Some(HostToClient::Response {
++                id: request_id,
++                result: WireResult::Ok {
++                    value: HostResponse::SessionClosed {
++                        session_id: session_id(id),
++                    },
++                },
++            })
++        );
++    }
++
++    drop(writer);
++    drop(reader);
++    host.await.expect("host task").expect("host connection");
++}
++
++#[tokio::test]
++async fn disconnect_cancels_a_backpressured_host_writer() {
++    let (host_reader, client_writer) = tokio::io::duplex(/*max_buf_size*/ 4096);
++    let (blocked_tx, blocked_rx) = oneshot::channel();
++    let host = tokio::spawn(run(
++        host_reader,
++        BlockingWriter {
++            blocked_tx: Some(blocked_tx),
++            handshake_flushed: false,
++        },
++    ));
++    let mut writer = FramedWriter::new(client_writer);
++
++    writer
++        .write(&client_hello([ProtocolVersion::V1], CapabilitySet::empty()))
++        .await
++        .expect("write client hello");
++    writer
++        .write(&ClientToHost::Request {
++            id: request_id(/*value*/ 1),
++            request: HostRequest::OpenSession {
++                session_id: session_id("backpressured-session"),
++                cell_execution_limits: None,
++                output_truncation: None,
++            },
++        })
++        .await
++        .expect("write session-open request");
++
++    tokio::time::timeout(Duration::from_secs(1), blocked_rx)
++        .await
++        .expect("host writer should reach backpressure")
++        .expect("host writer should report backpressure");
++
++    writer
++        .write(&client_hello([ProtocolVersion::V1], CapabilitySet::empty()))
++        .await
++        .expect("write invalid second client hello");
++
++    let error = tokio::time::timeout(Duration::from_secs(1), host)
++        .await
++        .expect("disconnect should cancel the backpressured writer")
++        .expect("host task should finish")
++        .expect_err("a second client hello should fail the connection");
++    assert_eq!(
++        error.to_string(),
++        "received a second code-mode client hello"
++    );
++}
++
++struct BlockingWriter {
++    blocked_tx: Option<oneshot::Sender<()>>,
++    handshake_flushed: bool,
++}
++
++impl AsyncWrite for BlockingWriter {
++    fn poll_write(
++        mut self: Pin<&mut Self>,
++        _cx: &mut Context<'_>,
++        bytes: &[u8],
++    ) -> Poll<std::io::Result<usize>> {
++        if self.handshake_flushed {
++            if let Some(blocked_tx) = self.blocked_tx.take() {
++                let _ = blocked_tx.send(());
++            }
++            Poll::Pending
++        } else {
++            Poll::Ready(Ok(bytes.len()))
++        }
++    }
++
++    fn poll_flush(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
++        self.handshake_flushed = true;
++        Poll::Ready(Ok(()))
++    }
++
++    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
++        Poll::Ready(Ok(()))
++    }
++}
++
++#[tokio::test]
++async fn supported_capabilities_are_negotiated_when_optional_or_required() {
++    for capability in [
++        TOOL_CATALOG_CAPABILITY,
++        SESSION_RESOURCE_LIMITS_CAPABILITY,
++        BOUNDED_OUTPUT_CAPABILITY,
++        LARGE_DELEGATE_CAPACITY_CAPABILITY,
++    ] {
++        let capability = Capability::new(capability).expect("supported capability");
++        let host_capabilities =
++            CapabilitySet::try_new([capability.clone()]).expect("host capabilities");
++
++        for (required, optional) in [
++            (
++                CapabilitySet::empty(),
++                CapabilitySet::try_new([capability]).expect("optional capabilities"),
++            ),
++            (host_capabilities.clone(), CapabilitySet::empty()),
++        ] {
++            let (host_stream, client_stream) = tokio::io::duplex(/*max_buf_size*/ 1024);
++            let (host_reader, host_writer) = tokio::io::split(host_stream);
++            let (client_reader, client_writer) = tokio::io::split(client_stream);
++            let host = tokio::spawn(run(host_reader, host_writer));
++            let mut reader = FramedReader::new(client_reader);
++            let mut writer = FramedWriter::new(client_writer);
++
++            writer
++                .write(&ClientToHost::ClientHello(
++                    ClientHello::new(
++                        SupportedProtocolVersions::try_new([ProtocolVersion::V1])
++                            .expect("supported versions"),
++                        required,
++                        optional,
++                    )
++                    .expect("client hello"),
++                ))
++                .await
++                .expect("write hello");
++            assert_eq!(
++                reader.read::<HostToClient>().await.expect("host hello"),
++                Some(HostToClient::HostHello(HostHello::new(
++                    ProtocolVersion::V1,
++                    host_capabilities.clone(),
++                )))
++            );
++
++            drop(writer);
++            drop(reader);
++            host.await.expect("host task").expect("host connection");
++        }
++    }
++}
++
++#[tokio::test]
++async fn output_selection_is_per_session() {
++    let (host_stream, client_stream) = tokio::io::duplex(/*max_buf_size*/ 4096);
++    let (host_reader, host_writer) = tokio::io::split(host_stream);
++    let (client_reader, client_writer) = tokio::io::split(client_stream);
++    let host = tokio::spawn(run(host_reader, host_writer));
++    let mut reader = FramedReader::new(client_reader);
++    let mut writer = FramedWriter::new(client_writer);
++    writer
++        .write(&client_hello([ProtocolVersion::V1], CapabilitySet::empty()))
++        .await
++        .expect("write hello");
++    assert_eq!(
++        reader.read::<HostToClient>().await.expect("host hello"),
++        Some(HostToClient::HostHello(HostHello::new(
++            ProtocolVersion::V1,
++            CapabilitySet::empty(),
++        )))
++    );
++    for (id, name, output_truncation) in [
++        (1, "client", None),
++        (2, "server", Some(WireOutputTruncation::Server)),
++    ] {
++        writer
++            .write(&ClientToHost::Request {
++                id: request_id(id),
++                request: HostRequest::OpenSession {
++                    session_id: session_id(name),
++                    cell_execution_limits: None,
++                    output_truncation,
++                },
++            })
++            .await
++            .expect("open session");
++        assert_eq!(
++            reader.read::<HostToClient>().await.expect("session ready"),
++            Some(HostToClient::Response {
++                id: request_id(id),
++                result: WireResult::Ok {
++                    value: HostResponse::SessionReady {
++                        session_id: session_id(name),
++                    },
++                },
++            })
++        );
++    }
++
++    for (id, name, expected_text, expected_wait) in [
++        (
++            3,
++            "client",
++            "0123456789012345678901234567890123456789",
++            "01234567890123456789012345678901234567890123456789012345678901234567890123456789",
++        ),
++        (
++            4,
++            "server",
++            "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789",
++            "Warning: truncated output (original token count: 20)\nTotal output lines: 1\n\n01234567890123…13 tokens truncated…67890123456789",
++        ),
++    ] {
++        let mut request = execute_request(
++            "text('0123456789'.repeat(4)); yield_control(); text('0123456789'.repeat(8));",
++        );
++        request.max_output_tokens = Some(5);
++        writer
++            .write(&ClientToHost::Request {
++                id: request_id(id),
++                request: HostRequest::Execute {
++                    session_id: session_id(name),
++                    request,
++                },
++            })
++            .await
++            .expect("execute");
++        // Admission is sent before start_cell can send its initial result.
++        assert!(matches!(
++            next_response(&mut reader).await,
++            HostToClient::Response {
++                id: actual_id,
++                result: WireResult::Ok { value: HostResponse::ExecutionStarted { .. } },
++            } if actual_id == request_id(id)
++        ));
++        let HostToClient::InitialResponse {
++            id: actual_id,
++            result:
++                WireResult::Ok {
++                    value:
++                        WireRuntimeResponse::Yielded {
++                            cell_id,
++                            content_items,
++                            ..
++                        },
++                },
++        } = next_response(&mut reader).await
++        else {
++            panic!("expected initial yield");
++        };
++        assert_eq!(actual_id, request_id(id));
++        assert_eq!(
++            content_items,
++            vec![WireContentItem::InputText {
++                text: expected_text.to_string()
++            }]
++        );
++        writer
++            .write(&ClientToHost::Request {
++                id: request_id(id + 2),
++                request: HostRequest::Wait {
++                    session_id: session_id(name),
++                    request: WireWaitRequest {
++                        cell_id,
++                        yield_time_ms: 60_000,
++                    },
++                    // A supplied budget only affects Server mode and belongs
++                    // to this observation, not the preceding exec.
++                    max_output_tokens: Some(7),
++                },
++            })
++            .await
++            .expect("wait");
++        let HostToClient::Response {
++            id: actual_id,
++            result:
++                WireResult::Ok {
++                    value:
++                        HostResponse::WaitCompleted {
++                            outcome:
++                                WireWaitOutcome::LiveCell(WireRuntimeResponse::Result {
++                                    content_items,
++                                    error_text,
++                                    ..
++                                }),
++                        },
++                },
++        } = next_response(&mut reader).await
++        else {
++            panic!("expected final wait");
++        };
++        assert_eq!(actual_id, request_id(id + 2));
++        assert_eq!(error_text, None);
++        assert_eq!(
++            content_items,
++            vec![WireContentItem::InputText {
++                text: expected_wait.to_string()
++            }]
++        );
++    }
++    drop(writer);
++    drop(reader);
++    host.await.expect("host task").expect("host connection");
++}
++
++#[tokio::test]
++async fn incompatible_or_invalid_handshake_is_rejected() {
++    let (host_stream, client_stream) = tokio::io::duplex(/*max_buf_size*/ 1024);
++    let (host_reader, host_writer) = tokio::io::split(host_stream);
++    let (client_reader, client_writer) = tokio::io::split(client_stream);
++    let host = tokio::spawn(run(host_reader, host_writer));
++    let mut reader = FramedReader::new(client_reader);
++    let mut writer = FramedWriter::new(client_writer);
++    let version_two = ProtocolVersion::new(/*value*/ 2).expect("protocol version");
++
++    writer
++        .write(&client_hello([version_two], CapabilitySet::empty()))
++        .await
++        .expect("write hello");
++    assert_eq!(
++        reader.read::<HostToClient>().await.expect("rejection"),
++        Some(HostToClient::HandshakeRejected {
++            reason: HandshakeRejectReason::NoCompatibleVersion {
++                supported_versions: SupportedProtocolVersions::try_new([ProtocolVersion::V1])
++                    .expect("host versions"),
++            },
++        })
++    );
++    host.await.expect("host task").expect("host connection");
++
++    let (host_stream, client_stream) = tokio::io::duplex(/*max_buf_size*/ 1024);
++    let (host_reader, host_writer) = tokio::io::split(host_stream);
++    let (client_reader, client_writer) = tokio::io::split(client_stream);
++    let host = tokio::spawn(run(host_reader, host_writer));
++    let mut reader = FramedReader::new(client_reader);
++    let mut writer = FramedWriter::new(client_writer);
++    writer
++        .write(&ClientToHost::Request {
++            id: request_id(/*value*/ 1),
++            request: HostRequest::OpenSession {
++                session_id: session_id("session-1"),
++                cell_execution_limits: None,
++                output_truncation: None,
++            },
++        })
++        .await
++        .expect("write invalid first message");
++    assert_eq!(
++        reader.read::<HostToClient>().await.expect("rejection"),
++        Some(HostToClient::HandshakeRejected {
++            reason: HandshakeRejectReason::InvalidHello {
++                message: "first message must be connection/hello".to_string(),
++            },
++        })
++    );
++    host.await.expect("host task").expect("host connection");
++}
++
++#[tokio::test]
++async fn unsupported_required_capability_is_rejected() {
++    let (host_stream, client_stream) = tokio::io::duplex(/*max_buf_size*/ 1024);
++    let (host_reader, host_writer) = tokio::io::split(host_stream);
++    let (client_reader, client_writer) = tokio::io::split(client_stream);
++    let host = tokio::spawn(run(host_reader, host_writer));
++    let mut reader = FramedReader::new(client_reader);
++    let mut writer = FramedWriter::new(client_writer);
++    let capability = Capability::new("required").expect("capability");
++
++    writer
++        .write(&client_hello(
++            [ProtocolVersion::V1],
++            CapabilitySet::try_new([capability.clone()]).expect("capabilities"),
++        ))
++        .await
++        .expect("write hello");
++    assert_eq!(
++        reader.read::<HostToClient>().await.expect("rejection"),
++        Some(HostToClient::HandshakeRejected {
++            reason: HandshakeRejectReason::MissingRequiredCapability { capability },
++        })
++    );
++    host.await.expect("host task").expect("host connection");
++}
++
++#[tokio::test]
++async fn session_id_cannot_be_reused_after_shutdown() {
++    let (host_stream, client_stream) = tokio::io::duplex(/*max_buf_size*/ 2048);
++    let (host_reader, host_writer) = tokio::io::split(host_stream);
++    let (client_reader, client_writer) = tokio::io::split(client_stream);
++    let host = tokio::spawn(run(host_reader, host_writer));
++    let mut reader = FramedReader::new(client_reader);
++    let mut writer = FramedWriter::new(client_writer);
++    writer
++        .write(&client_hello([ProtocolVersion::V1], CapabilitySet::empty()))
++        .await
++        .expect("write hello");
++    reader
++        .read::<HostToClient>()
++        .await
++        .expect("read hello")
++        .expect("host hello");
++
++    let id = session_id("session-1");
++    for (request_id, request) in [
++        (
++            request_id(/*value*/ 1),
++            HostRequest::OpenSession {
++                session_id: id.clone(),
++                cell_execution_limits: None,
++                output_truncation: None,
++            },
++        ),
++        (
++            request_id(/*value*/ 2),
++            HostRequest::ShutdownSession {
++                session_id: id.clone(),
++            },
++        ),
++    ] {
++        writer
++            .write(&ClientToHost::Request {
++                id: request_id,
++                request,
++            })
++            .await
++            .expect("session request");
++        reader
++            .read::<HostToClient>()
++            .await
++            .expect("session response")
++            .expect("session response message");
++    }
++    writer
++        .write(&ClientToHost::Request {
++            id: request_id(/*value*/ 3),
++            request: HostRequest::OpenSession {
++                session_id: id,
++                cell_execution_limits: None,
++                output_truncation: None,
++            },
++        })
++        .await
++        .expect("reuse session ID");
++    assert_eq!(
++        reader.read::<HostToClient>().await.expect("reuse response"),
++        Some(HostToClient::Response {
++            id: request_id(/*value*/ 3),
++            result: WireResult::Err {
++                message: "code-mode session ID `session-1` was reused".to_string(),
++            },
++        })
++    );
++    drop(writer);
++    drop(reader);
++    host.await.expect("host task").expect("host connection");
++}
++
++#[test]
++fn request_history_is_bounded() {
++    let mut requests = RequestRegistry::default();
++    let duplicate = request_id(/*value*/ -1);
++    requests
++        .start(duplicate, RequestKind::OpenSession)
++        .expect("start duplicate probe");
++    assert!(requests.start(duplicate, RequestKind::OpenSession).is_err());
++    requests.finish(duplicate);
++    for value in 1..=MAX_RECENT_REQUEST_IDS as i64 + 100 {
++        let id = request_id(value);
++        requests
++            .start(id, RequestKind::Wait)
++            .expect("start request");
++        requests.cancel(id);
++        requests.finish(id);
++    }
++    assert!(requests.active.is_empty());
++    assert_eq!(requests.recent.len(), MAX_RECENT_REQUEST_IDS);
++    assert_eq!(requests.recent_order.len(), MAX_RECENT_REQUEST_IDS);
++}
++
++#[tokio::test]
++async fn request_task_panic_disconnects_host() {
++    let (outgoing_tx, _outgoing_rx) = mpsc::channel(/*max_capacity*/ 1);
++    let peer = Arc::new(HostPeer::new(outgoing_tx, MAX_PENDING_DELEGATE_CALLS));
++    let state = HostState {
++        sessions: Mutex::new(HashMap::new()),
++        limits: Arc::new(HostLimits::new()),
++        seen_session_ids: Mutex::new(SeenSessionIds::default()),
++        requests: Mutex::new(RequestRegistry::default()),
++        request_tasks: TaskTracker::new(),
++        closing: AtomicBool::new(false),
++        peer: Arc::clone(&peer),
++    };
++    let task = state.request_tasks.spawn(async {
++        panic!("request panic probe");
++    });
++    state.supervise_request_task(task);
++
++    tokio::time::timeout(Duration::from_secs(1), peer.disconnected())
++        .await
++        .expect("request panic should disconnect host");
++    assert!(
++        peer.failure()
++            .expect("request failure")
++            .contains("request task failed")
++    );
++}
++
++#[tokio::test]
++async fn execute_request_id_remains_active_until_initial_response() {
++    let (outgoing_tx, mut outgoing_rx) = mpsc::channel(/*max_capacity*/ 4);
++    let peer = Arc::new(HostPeer::new(outgoing_tx, MAX_PENDING_DELEGATE_CALLS));
++    let state = Arc::new(HostState {
++        sessions: Mutex::new(HashMap::new()),
++        limits: Arc::new(HostLimits::new()),
++        seen_session_ids: Mutex::new(SeenSessionIds::default()),
++        requests: Mutex::new(RequestRegistry::default()),
++        request_tasks: TaskTracker::new(),
++        closing: AtomicBool::new(false),
++        peer,
++    });
++    let session_id = session_id("session-1");
++    state
++        .open_session(session_id.clone(), CodeModeSessionOptions::default())
++        .expect("open session");
++    let request_id = request_id(/*value*/ 1);
++
++    state
++        .spawn_request(
++            request_id,
++            HostRequest::Execute {
++                session_id: session_id.clone(),
++                request: execute_request("await new Promise(() => {});"),
++            },
++        )
++        .expect("spawn execute request");
++    let started = decode_frame(outgoing_rx.recv().await.expect("execution started frame")).await;
++    let HostToClient::Response {
++        id,
++        result:
++            WireResult::Ok {
++                value: HostResponse::ExecutionStarted { cell_id },
++            },
++    } = started
++    else {
++        panic!("expected execution started response");
++    };
++    assert_eq!(id, request_id);
++    assert!(
++        state
++            .requests
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .active
++            .contains_key(&request_id)
++    );
++
++    state
++        .session(&session_id)
++        .expect("session")
++        .terminate(TerminateRequest {
++            cell_id: cell_id.into(),
++            max_output_tokens: None,
++        })
++        .await
++        .expect("terminate cell");
++    state.disconnect().await;
++}
++
++#[tokio::test]
++async fn active_cell_limit_rejects_execute_without_disconnecting() {
++    let (outgoing_tx, mut outgoing_rx) = mpsc::channel(/*max_capacity*/ 1);
++    let peer = Arc::new(HostPeer::new(outgoing_tx, MAX_PENDING_DELEGATE_CALLS));
++    let state = HostState {
++        sessions: Mutex::new(HashMap::new()),
++        limits: Arc::new(HostLimits {
++            request_permits: Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS)),
++            active_cell_permits: Arc::new(Semaphore::new(/*permits*/ 0)),
 +            retained_results: Arc::new(codex_code_mode_runtime::CompletedCellRetention::default()),
-         }),
-         seen_session_ids: Mutex::new(SeenSessionIds::default()),
-         requests: Mutex::new(RequestRegistry::default()),
-@@ -800,6 +812,227 @@ async fn active_cell_limit_rejects_execute_without_disconnecting() {
-     state.disconnect().await;
- }
-
++        }),
++        seen_session_ids: Mutex::new(SeenSessionIds::default()),
++        requests: Mutex::new(RequestRegistry::default()),
++        request_tasks: TaskTracker::new(),
++        closing: AtomicBool::new(false),
++        peer: Arc::clone(&peer),
++    };
++    let session_id = session_id("session-1");
++    state
++        .open_session(session_id.clone(), CodeModeSessionOptions::default())
++        .expect("open session");
++    let request_id = request_id(/*value*/ 1);
++
++    state
++        .handle_request(
++            request_id,
++            HostRequest::Execute {
++                session_id,
++                request: execute_request("text(\"hello\");"),
++            },
++            CancellationToken::new(),
++            CancellationToken::new(),
++            Instant::now(),
++        )
++        .await;
++
++    assert_eq!(
++        decode_frame(outgoing_rx.recv().await.expect("execute response frame")).await,
++        HostToClient::Response {
++            id: request_id,
++            result: WireResult::Err {
++                message: "code-mode host has too many active cells".to_string(),
++            },
++        }
++    );
++    assert!(!peer.is_disconnected());
++    state.disconnect().await;
++}
++
 +#[tokio::test]
 +async fn stdio_completed_result_releases_shared_capacity_and_remains_collectable() {
 +    let (outgoing_tx, mut outgoing_rx) = mpsc::channel(16);
@@ -855,14 +1712,28 @@ index 67b23b987da349e59cf957acc343451839c6d8d1..e3e7ffae9c031a9ef8607b8b903a5946
 +    state.disconnect().await;
 +}
 +
- #[tokio::test]
- async fn cell_forwarding_panic_disconnects_host() {
-     let (outgoing_tx, _outgoing_rx) = mpsc::channel(/*max_capacity*/ 1);
++#[tokio::test]
++async fn cell_forwarding_panic_disconnects_host() {
++    let (outgoing_tx, _outgoing_rx) = mpsc::channel(/*max_capacity*/ 1);
++    let peer = Arc::new(HostPeer::new(outgoing_tx, MAX_PENDING_DELEGATE_CALLS));
++    peer.spawn_critical("cell forwarding", async {
++        panic!("cell forwarding panic probe");
++    });
++
++    tokio::time::timeout(Duration::from_secs(1), peer.disconnected())
++        .await
++        .expect("cell panic should disconnect host");
++    assert!(
++        peer.failure()
++            .expect("cell failure")
++            .contains("cell forwarding task failed")
++    );
++}
 diff --git a/codex-rs/code-mode-host/src/lib.rs b/codex-rs/code-mode-host/src/lib.rs
-index 77eb56d46fe5163087543dc3df8d40a0b08113d0..19269696a25511d2cc223c3413a369a7bd07f359 100644
+index 9731a5cb71baf7999aa2a65fa7b315395e6b4e4c..ee56cfea2ac22955cde3a76948f0612eb4beff38 100644
 --- a/codex-rs/code-mode-host/src/lib.rs
 +++ b/codex-rs/code-mode-host/src/lib.rs
-@@ -84,6 +84,15 @@ enum NegotiatedConnection {
+@@ -32,6 +32,15 @@ const OUTGOING_CHANNEL_CAPACITY: usize = MAX_PENDING_DELEGATE_CALLS * 2;
  struct HostLimits {
      request_permits: Arc<Semaphore>,
      active_cell_permits: Arc<Semaphore>,
@@ -878,7 +1749,7 @@ index 77eb56d46fe5163087543dc3df8d40a0b08113d0..19269696a25511d2cc223c3413a369a7
  }
 
  impl HostLimits {
-@@ -91,6 +100,7 @@ impl HostLimits {
+@@ -39,6 +48,7 @@ impl HostLimits {
          Self {
              request_permits: Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS)),
              active_cell_permits: Arc::new(Semaphore::new(MAX_ACTIVE_CELLS)),
@@ -886,84 +1757,1345 @@ index 77eb56d46fe5163087543dc3df8d40a0b08113d0..19269696a25511d2cc223c3413a369a7
          }
      }
 
-@@ -481,6 +491,7 @@ impl HostState {
-                 let delegate = Arc::new(RemoteDelegate::new(
-                     session_id.clone(),
-                     Arc::clone(&self.peer),
-+                    stdio_retained_metadata_bytes(&session_id),
-                 ));
-                 let result = session
-                     .execute_with_catalog(request, catalog_revision, delegate, Some(yield_signal))
-@@ -609,9 +620,10 @@ impl HostState {
-         });
-         sessions.insert(
-             session_id,
--            Arc::new(InProcessCodeModeSession::with_options(
-+            Arc::new(InProcessCodeModeSession::with_options_and_retention(
-                 options,
-                 Some(task_failure_handler),
-+                Arc::clone(&self.limits.retained_results),
-             )),
-         );
-         Ok(())
-diff --git a/codex-rs/code-mode-host/src/peer.rs b/codex-rs/code-mode-host/src/peer.rs
-index 2980dbebf6e7ce569409b09dce49118340648c22..f2b3c9d2544270fb09babf3dfa86ae40cc1c8ecb 100644
---- a/codex-rs/code-mode-host/src/peer.rs
-+++ b/codex-rs/code-mode-host/src/peer.rs
-@@ -57,6 +57,7 @@ enum CellMessage {
-         dispatched_tx: oneshot::Sender<Result<(), String>>,
-     },
-     Closed,
-+    Stopped,
+@@ -85,3 +95,681 @@ pub async fn run_main_with_process_metrics(
+     )
+     .await
  }
-
- struct InitialRequest {
-@@ -266,6 +267,10 @@ impl HostPeer {
-         let _ = self.route_cell_message((session_id, cell_id), CellMessage::Closed);
-     }
-
++
++/// Runs one code-mode host connection over the process standard streams.
++pub async fn run_stdio() -> Result<()> {
++    run(tokio::io::stdin(), tokio::io::stdout()).await
++}
++
++/// Runs one code-mode host connection over an ordered input/output pair.
++async fn run<R, W>(reader: R, writer: W) -> Result<()>
++where
++    R: AsyncRead + Send + Unpin + 'static,
++    W: AsyncWrite + Send + Unpin + 'static,
++{
++    let mut reader = FramedReader::new(reader);
++    let mut writer = FramedWriter::new(writer);
++    let max_pending_delegate_calls = match negotiate(&mut reader, &mut writer).await? {
++        NegotiatedConnection::Rejected => return Ok(()),
++        NegotiatedConnection::Accepted {
++            max_pending_delegate_calls,
++        } => max_pending_delegate_calls,
++    };
++    let (outgoing_tx, outgoing_rx) = mpsc::channel::<EncodedFrame>(OUTGOING_CHANNEL_CAPACITY);
++    let peer = Arc::new(HostPeer::new(outgoing_tx, max_pending_delegate_calls));
++    let state = Arc::new(HostState {
++        sessions: Mutex::new(HashMap::new()),
++        limits: Arc::new(HostLimits::new()),
++        seen_session_ids: Mutex::new(SeenSessionIds::default()),
++        requests: Mutex::new(RequestRegistry::default()),
++        request_tasks: TaskTracker::new(),
++        closing: AtomicBool::new(false),
++        peer: Arc::clone(&peer),
++    });
++    let writer_disconnected = peer.disconnection_token();
++    let writer_task =
++        tokio::spawn(async move { drive_writer(writer, outgoing_rx, writer_disconnected).await });
++    let writer_peer = Arc::clone(&peer);
++    let writer_supervisor = tokio::spawn(async move {
++        match writer_task.await {
++            Ok(Ok(())) if !writer_peer.is_disconnected() => {
++                writer_peer.fail("code-mode writer task exited unexpectedly".to_string());
++            }
++            Ok(Ok(())) => {}
++            Ok(Err(err)) => {
++                writer_peer.fail(format!("code-mode writer task failed: {err:#}"));
++            }
++            Err(err) => {
++                writer_peer.fail(format!("code-mode writer task failed: {err}"));
++            }
++        }
++    });
++
++    let input_result = async {
++        loop {
++            let message = tokio::select! {
++                biased;
++                _ = peer.disconnected() => break,
++                message = reader.read() => message.context("failed to read code-mode client message")?,
++            };
++            let Some(message) = message else {
++                break;
++            };
++            match message {
++                ClientToHost::ClientHello(_) => {
++                    anyhow::bail!("received a second code-mode client hello");
++                }
++                ClientToHost::Request { id, request } => {
++                    state.spawn_request(id, request)?;
++                }
++                ClientToHost::CancelRequest { id } => {
++                    state.cancel_request(id);
++                }
++                ClientToHost::YieldRequest { id } => {
++                    state.yield_request(id);
++                }
++                ClientToHost::DelegateResponse { id, result } => {
++                    peer.complete(id, result.into_result()).await;
++                }
++            }
++        }
++        Ok::<(), anyhow::Error>(())
++    }
++    .await;
++
++    peer.disconnect();
++    if tokio::time::timeout(SHUTDOWN_TIMEOUT, state.disconnect())
++        .await
++        .is_err()
++    {
++        peer.fail("timed out shutting down code-mode host state".to_string());
++    }
++    drop(state);
++    tokio::time::timeout(SHUTDOWN_TIMEOUT, writer_supervisor)
++        .await
++        .context("timed out supervising code-mode writer task")?
++        .context("code-mode writer supervisor task failed")?;
++    let failure = peer.failure();
++    drop(peer);
++    input_result?;
++    if let Some(failure) = failure {
++        anyhow::bail!(failure);
++    }
++    Ok(())
++}
++
++async fn drive_writer<W: AsyncWrite + Unpin>(
++    mut writer: FramedWriter<W>,
++    mut outgoing: mpsc::Receiver<EncodedFrame>,
++    disconnected: CancellationToken,
++) -> Result<()> {
++    loop {
++        tokio::select! {
++            _ = disconnected.cancelled() => return Ok(()),
++            frame = outgoing.recv() => {
++                let Some(frame) = frame else {
++                    return Ok(());
++                };
++                tokio::select! {
++                    _ = disconnected.cancelled() => return Ok(()),
++                    result = writer.write_frame(&frame) => {
++                        result.context("failed to write code-mode host message")?;
++                    }
++                }
++            }
++        }
++    }
++}
++
++async fn negotiate<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
++    reader: &mut FramedReader<R>,
++    writer: &mut FramedWriter<W>,
++) -> Result<NegotiatedConnection> {
++    let Some(first_message) = reader
++        .read()
++        .await
++        .context("failed to read code-mode client hello")?
++    else {
++        return Ok(NegotiatedConnection::Rejected);
++    };
++    let ClientToHost::ClientHello(client_hello) = first_message else {
++        writer
++            .write(&HostToClient::HandshakeRejected {
++                reason: HandshakeRejectReason::InvalidHello {
++                    message: "first message must be connection/hello".to_string(),
++                },
++            })
++            .await
++            .context("failed to reject invalid code-mode client hello")?;
++        return Ok(NegotiatedConnection::Rejected);
++    };
++
++    let supported_versions = SupportedProtocolVersions::try_new([ProtocolVersion::V1])?;
++    if !client_hello
++        .supported_versions()
++        .contains(ProtocolVersion::V1)
++    {
++        writer
++            .write(&HostToClient::HandshakeRejected {
++                reason: HandshakeRejectReason::NoCompatibleVersion { supported_versions },
++            })
++            .await
++            .context("failed to reject incompatible code-mode client")?;
++        return Ok(NegotiatedConnection::Rejected);
++    }
++
++    let host_capabilities = CapabilitySet::try_new(
++        [
++            SESSION_RESOURCE_LIMITS_CAPABILITY,
++            YIELD_OBSERVATION_CAPABILITY,
++            BOUNDED_OUTPUT_CAPABILITY,
++            LARGE_DELEGATE_CAPACITY_CAPABILITY,
++            TOOL_CATALOG_CAPABILITY,
++        ]
++        .into_iter()
++        .map(Capability::new)
++        .collect::<Result<Vec<_>, _>>()?
++        .into_iter()
++        .filter(|capability| {
++            client_hello.required_capabilities().contains(capability)
++                || client_hello.optional_capabilities().contains(capability)
++        }),
++    )?;
++    if let Some(capability) = client_hello
++        .required_capabilities()
++        .iter()
++        .find(|capability| !host_capabilities.contains(capability))
++    {
++        writer
++            .write(&HostToClient::HandshakeRejected {
++                reason: HandshakeRejectReason::MissingRequiredCapability {
++                    capability: capability.clone(),
++                },
++            })
++            .await
++            .context("failed to reject unsupported code-mode capability")?;
++        return Ok(NegotiatedConnection::Rejected);
++    }
++
++    let max_pending_delegate_calls =
++        if host_capabilities.contains(&Capability::new(LARGE_DELEGATE_CAPACITY_CAPABILITY)?) {
++            MAX_PENDING_DELEGATE_CALLS
++        } else {
++            LEGACY_MAX_PENDING_DELEGATE_CALLS
++        };
++    let hello = HostHello::new(ProtocolVersion::V1, host_capabilities);
++    writer
++        .write(&HostToClient::HostHello(hello))
++        .await
++        .context("failed to write code-mode host hello")?;
++    Ok(NegotiatedConnection::Accepted {
++        max_pending_delegate_calls,
++    })
++}
++
++struct HostState {
++    sessions: Mutex<HashMap<SessionId, Arc<InProcessCodeModeSession>>>,
++    limits: Arc<HostLimits>,
++    seen_session_ids: Mutex<SeenSessionIds>,
++    requests: Mutex<RequestRegistry>,
++    request_tasks: TaskTracker,
++    closing: AtomicBool,
++    peer: Arc<HostPeer>,
++}
++
++impl HostState {
++    fn spawn_request(
++        self: &Arc<Self>,
++        request_id: RequestId,
++        request: HostRequest,
++    ) -> Result<(), anyhow::Error> {
++        // Include host admission and scheduling before the runtime observes the request.
++        let received_at = Instant::now();
++        let request_kind = RequestKind::from(&request);
++        let (cancellation, yield_signal) = self
++            .requests
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .start(request_id, request_kind)?;
++        let Ok(permit) = self.limits.request_permit() else {
++            self.respond(
++                request_id,
++                Err("code-mode host has too many in-flight requests".to_string()),
++            );
++            self.finish_request(request_id);
++            return Ok(());
++        };
++        let state = Arc::clone(self);
++        let request_task = self.request_tasks.spawn(async move {
++            let _permit = permit;
++            state
++                .handle_request(request_id, request, cancellation, yield_signal, received_at)
++                .await;
++            state.finish_request(request_id);
++        });
++        self.supervise_request_task(request_task);
++        Ok(())
++    }
++
++    fn supervise_request_task(&self, task: tokio::task::JoinHandle<()>) {
++        let peer = Arc::clone(&self.peer);
++        tokio::spawn(async move {
++            if let Err(err) = task.await {
++                peer.fail(format!("code-mode request task failed: {err}"));
++            }
++        });
++    }
++
++    #[tracing::instrument(
++        name = "code_mode_host.request",
++        level = "info",
++        skip_all,
++        fields(
++            otel.name = "code_mode_host.request",
++            request.kind = RequestKind::from(&request).as_str(),
++            request.id = ?request_id,
++            call_id = tracing::field::Empty,
++        )
++    )]
++    async fn handle_request(
++        &self,
++        request_id: RequestId,
++        request: HostRequest,
++        cancellation: CancellationToken,
++        yield_signal: CancellationToken,
++        received_at: Instant,
++    ) {
++        if let HostRequest::Execute { request, .. } = &request {
++            tracing::Span::current().record("call_id", request.tool_call_id.as_str());
++        }
++        if self.closing.load(Ordering::Acquire) {
++            self.respond(
++                request_id,
++                Err("code-mode host is shutting down".to_string()),
++            );
++            return;
++        }
++        match request {
++            HostRequest::OpenSession {
++                session_id,
++                cell_execution_limits,
++                output_truncation,
++            } => {
++                let result = CodeModeSessionCellExecutionLimits::try_from(
++                    cell_execution_limits.unwrap_or_default(),
++                )
++                .map_err(|error| format!("invalid code-mode session execution limits: {error}"))
++                .and_then(|limits| {
++                    self.open_session(
++                        session_id.clone(),
++                        CodeModeSessionOptions {
++                            cell_execution_limits: limits,
++                            output_truncation: output_truncation
++                                .map(CodeModeOutputTruncation::from)
++                                .unwrap_or_default(),
++                            ..Default::default()
++                        },
++                    )
++                })
++                .map(|()| HostResponse::SessionReady { session_id });
++                self.respond(request_id, result);
++            }
++            HostRequest::Execute {
++                session_id,
++                request,
++            } => {
++                if cancellation.is_cancelled() {
++                    self.respond(request_id, Err("code-mode request cancelled".to_string()));
++                    return;
++                }
++                let catalog_revision = request.catalog_revision;
++                let request = match request.try_into() {
++                    Ok(request) => request,
++                    Err(err) => {
++                        self.respond(
++                            request_id,
++                            Err(format!("invalid code-mode execute request: {err}")),
++                        );
++                        return;
++                    }
++                };
++                let session = match self.session(&session_id) {
++                    Ok(session) => session,
++                    Err(err) => {
++                        self.respond(request_id, Err(err));
++                        return;
++                    }
++                };
++                let Ok(active_cell_permit) = self.limits.cell_permit() else {
++                    self.respond(
++                        request_id,
++                        Err("code-mode host has too many active cells".to_string()),
++                    );
++                    return;
++                };
++                let delegate = Arc::new(RemoteDelegate::new(
++                    session_id.clone(),
++                    Arc::clone(&self.peer),
++                    stdio_retained_metadata_bytes(&session_id),
++                ));
++                let result = session
++                    .execute_with_catalog(request, catalog_revision, delegate, Some(yield_signal))
++                    .await;
++                match result {
++                    Ok(started) => {
++                        let cell_id = started.cell_id.clone();
++                        self.respond(
++                            request_id,
++                            Ok(HostResponse::ExecutionStarted {
++                                cell_id: cell_id.into(),
++                            }),
++                        );
++                        let initial_response_sent = self.peer.start_cell(
++                            session_id,
++                            request_id,
++                            started,
++                            active_cell_permit,
++                            received_at,
++                        );
++                        let _ = initial_response_sent.await;
++                    }
++                    Err(err) => self.respond(request_id, Err(err)),
++                }
++            }
++            HostRequest::Wait {
++                session_id,
++                request,
++                max_output_tokens,
++            } => {
++                let result = match self.session(&session_id) {
++                    Ok(session) => {
++                        tokio::select! {
++                            biased;
++                            _ = cancellation.cancelled() => {
++                                Err("code-mode request cancelled".to_string())
++                            }
++                            result = session.wait(WaitRequest {
++                                max_output_tokens,
++                                ..request.into()
++                            }, Some(yield_signal)) => result.and_then(|outcome| {
++                                let outcome = outcome.with_code_mode_host_duration(received_at.elapsed());
++                                Ok(HostResponse::WaitCompleted {
++                                    outcome: WireWaitOutcome::try_from(outcome)
++                                        .map_err(|error| error.to_string())?,
++                                })
++                            }),
++                        }
++                    }
++                    Err(err) => Err(err),
++                };
++                self.respond(request_id, result);
++            }
++            HostRequest::Terminate {
++                session_id,
++                cell_id,
++                max_output_tokens,
++            } => {
++                let result = match self.session(&session_id) {
++                    Ok(session) => session
++                        .terminate(TerminateRequest {
++                            cell_id: cell_id.into(),
++                            max_output_tokens,
++                        })
++                        .await
++                        .and_then(|outcome| {
++                            let outcome =
++                                outcome.with_code_mode_host_duration(received_at.elapsed());
++                            Ok(HostResponse::WaitCompleted {
++                                outcome: WireWaitOutcome::try_from(outcome)
++                                    .map_err(|error| error.to_string())?,
++                            })
++                        }),
++                    Err(err) => Err(err),
++                };
++                self.respond(request_id, result);
++            }
++            HostRequest::ShutdownSession { session_id } => {
++                let session = self
++                    .sessions
++                    .lock()
++                    .unwrap_or_else(PoisonError::into_inner)
++                    .remove(&session_id);
++                let result = match session {
++                    Some(session) => match session.shutdown().await {
++                        Ok(()) => {
++                            self.peer.wait_for_session_cells(&session_id).await;
++                            Ok(HostResponse::SessionClosed { session_id })
++                        }
++                        Err(err) => Err(err),
++                    },
++                    None => Err(format!("unknown code-mode session {session_id}")),
++                };
++                self.respond(request_id, result);
++            }
++        }
++    }
++
++    fn open_session(
++        &self,
++        session_id: SessionId,
++        options: CodeModeSessionOptions,
++    ) -> Result<(), String> {
++        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
++        if sessions.contains_key(&session_id) {
++            return Err(format!(
++                "code-mode session ID `{session_id}` is already open"
++            ));
++        }
++        if self.closing.load(Ordering::Acquire) {
++            return Err("code-mode host is shutting down".to_string());
++        }
++        if !self
++            .seen_session_ids
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .remember(session_id.clone())
++        {
++            return Err(format!("code-mode session ID `{session_id}` was reused"));
++        }
++        let peer = Arc::downgrade(&self.peer);
++        let task_failure_handler = Arc::new(move |reason| {
++            if let Some(peer) = peer.upgrade() {
++                peer.fail(reason);
++            }
++        });
++        sessions.insert(
++            session_id,
++            Arc::new(InProcessCodeModeSession::with_options_and_retention(
++                options,
++                Some(task_failure_handler),
++                Arc::clone(&self.limits.retained_results),
++            )),
++        );
++        Ok(())
++    }
++
++    fn session(&self, session_id: &SessionId) -> Result<Arc<InProcessCodeModeSession>, String> {
++        self.sessions
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .get(session_id)
++            .cloned()
++            .ok_or_else(|| format!("unknown code-mode session {session_id}"))
++    }
++
++    fn respond(&self, id: RequestId, result: Result<HostResponse, String>) {
++        self.peer.respond(id, result);
++    }
++
++    fn cancel_request(&self, request_id: RequestId) {
++        self.requests
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .cancel(request_id);
++    }
++
++    fn yield_request(&self, request_id: RequestId) {
++        self.requests
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .yield_observation(request_id);
++    }
++
++    fn finish_request(&self, request_id: RequestId) {
++        self.requests
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .finish(request_id);
++    }
++
++    async fn disconnect(&self) {
++        self.closing.store(true, Ordering::Release);
++        self.requests
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .cancel_all();
++        self.request_tasks.close();
++        self.request_tasks.wait().await;
++        let sessions = self
++            .sessions
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .drain()
++            .map(|(_, session)| session)
++            .collect::<Vec<_>>();
++        for session in sessions {
++            let _ = session.shutdown().await;
++        }
++    }
++}
++
++#[derive(Clone, Copy)]
++enum RequestKind {
++    OpenSession,
++    Execute,
++    Wait,
++    Terminate,
++    ShutdownSession,
++}
++
++impl RequestKind {
++    fn from(request: &HostRequest) -> Self {
++        match request {
++            HostRequest::OpenSession { .. } => Self::OpenSession,
++            HostRequest::Execute { .. } => Self::Execute,
++            HostRequest::Wait { .. } => Self::Wait,
++            HostRequest::Terminate { .. } => Self::Terminate,
++            HostRequest::ShutdownSession { .. } => Self::ShutdownSession,
++        }
++    }
++
++    fn is_cancellable(self) -> bool {
++        matches!(self, Self::Execute | Self::Wait)
++    }
++
++    fn as_str(self) -> &'static str {
++        match self {
++            Self::OpenSession => "open_session",
++            Self::Execute => "execute",
++            Self::Wait => "wait",
++            Self::Terminate => "terminate",
++            Self::ShutdownSession => "shutdown_session",
++        }
++    }
++}
++
++struct ActiveRequest {
++    kind: RequestKind,
++    cancellation: CancellationToken,
++    yield_signal: CancellationToken,
++}
++
++#[derive(Default)]
++struct RequestRegistry {
++    active: HashMap<RequestId, ActiveRequest>,
++    recent: HashSet<RequestId>,
++    recent_order: VecDeque<RequestId>,
++}
++
++impl RequestRegistry {
++    fn start(
++        &mut self,
++        request_id: RequestId,
++        kind: RequestKind,
++    ) -> Result<(CancellationToken, CancellationToken), anyhow::Error> {
++        if self.active.contains_key(&request_id) || self.recent.contains(&request_id) {
++            anyhow::bail!("duplicate code-mode request ID {request_id:?}");
++        }
++        let cancellation = CancellationToken::new();
++        let yield_signal = CancellationToken::new();
++        self.active.insert(
++            request_id,
++            ActiveRequest {
++                kind,
++                cancellation: cancellation.clone(),
++                yield_signal: yield_signal.clone(),
++            },
++        );
++        Ok((cancellation, yield_signal))
++    }
++
++    fn cancel(&mut self, request_id: RequestId) {
++        if let Some(request) = self.active.get(&request_id)
++            && request.kind.is_cancellable()
++        {
++            request.cancellation.cancel();
++        }
++    }
++
++    fn yield_observation(&self, request_id: RequestId) {
++        if let Some(request) = self.active.get(&request_id)
++            && matches!(request.kind, RequestKind::Execute | RequestKind::Wait)
++        {
++            request.yield_signal.cancel();
++        }
++    }
++
++    fn finish(&mut self, request_id: RequestId) {
++        if self.active.remove(&request_id).is_none() {
++            return;
++        }
++        self.recent.insert(request_id);
++        self.recent_order.push_back(request_id);
++        while self.recent_order.len() > MAX_RECENT_REQUEST_IDS {
++            if let Some(expired) = self.recent_order.pop_front() {
++                self.recent.remove(&expired);
++            }
++        }
++    }
++
++    fn cancel_all(&self) {
++        for request in self.active.values() {
++            request.cancellation.cancel();
++        }
++    }
++}
++
++#[derive(Default)]
++struct SeenSessionIds {
++    ids: HashSet<SessionId>,
++    order: VecDeque<SessionId>,
++}
++
++impl SeenSessionIds {
++    fn remember(&mut self, session_id: SessionId) -> bool {
++        if !self.ids.insert(session_id.clone()) {
++            return false;
++        }
++        self.order.push_back(session_id);
++        while self.order.len() > MAX_RECENT_SESSION_IDS {
++            if let Some(expired) = self.order.pop_front() {
++                self.ids.remove(&expired);
++            }
++        }
++        true
++    }
++}
++
++#[cfg(test)]
++#[path = "host_tests.rs"]
++mod tests;
+diff --git a/codex-rs/code-mode-host/src/peer.rs b/codex-rs/code-mode-host/src/peer.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f2b3c9d2544270fb09babf3dfa86ae40cc1c8ecb
+--- /dev/null
++++ b/codex-rs/code-mode-host/src/peer.rs
+@@ -0,0 +1,574 @@
++use std::collections::HashMap;
++use std::collections::VecDeque;
++use std::sync::Arc;
++use std::sync::Mutex as StdMutex;
++use std::sync::PoisonError;
++use std::sync::atomic::AtomicI64;
++use std::sync::atomic::Ordering;
++use std::time::Instant;
++
++use codex_code_mode_protocol::CellId;
++use codex_code_mode_protocol::StartedCell;
++use codex_code_mode_protocol::host::DelegateRequest;
++use codex_code_mode_protocol::host::DelegateRequestId;
++use codex_code_mode_protocol::host::DelegateResponse;
++use codex_code_mode_protocol::host::EncodedFrame;
++use codex_code_mode_protocol::host::HostToClient;
++use codex_code_mode_protocol::host::RequestId;
++use codex_code_mode_protocol::host::SessionId;
++use codex_code_mode_protocol::host::WireResult;
++use codex_code_mode_protocol::host::WireRuntimeResponse;
++use tokio::sync::Mutex;
++use tokio::sync::Notify;
++use tokio::sync::OwnedSemaphorePermit;
++use tokio::sync::Semaphore;
++use tokio::sync::mpsc;
++use tokio::sync::oneshot;
++use tokio_util::sync::CancellationToken;
++
++const CELL_MESSAGE_CAPACITY: usize = 128;
++
++pub(super) struct HostPeer {
++    outgoing_tx: mpsc::Sender<EncodedFrame>,
++    pending: Mutex<HashMap<DelegateRequestId, PendingDelegate>>,
++    delegate_permits: Arc<Semaphore>,
++    cell_routes: StdMutex<HashMap<(SessionId, CellId), CellRoute>>,
++    cell_routes_changed: Notify,
++    next_request_id: AtomicI64,
++    disconnected: CancellationToken,
++    failure: StdMutex<Option<String>>,
++}
++
++struct PendingDelegate {
++    response_tx: oneshot::Sender<Result<DelegateResponse, String>>,
++    dispatched: bool,
++    _permit: OwnedSemaphorePermit,
++}
++
++enum CellRoute {
++    Pending(VecDeque<CellMessage>),
++    Active(mpsc::Sender<CellMessage>),
++}
++
++enum CellMessage {
++    Delegate {
++        id: DelegateRequestId,
++        request: DelegateRequest,
++        dispatched_tx: oneshot::Sender<Result<(), String>>,
++    },
++    Closed,
++    Stopped,
++}
++
++struct InitialRequest {
++    id: RequestId,
++    received_at: Instant,
++}
++
++impl HostPeer {
++    pub(super) fn new(
++        outgoing_tx: mpsc::Sender<EncodedFrame>,
++        max_pending_delegate_calls: usize,
++    ) -> Self {
++        Self {
++            outgoing_tx,
++            pending: Mutex::new(HashMap::new()),
++            delegate_permits: Arc::new(Semaphore::new(max_pending_delegate_calls)),
++            cell_routes: StdMutex::new(HashMap::new()),
++            cell_routes_changed: Notify::new(),
++            next_request_id: AtomicI64::new(1),
++            disconnected: CancellationToken::new(),
++            failure: StdMutex::new(None),
++        }
++    }
++
++    pub(super) fn send(&self, message: HostToClient) -> Result<(), PeerSendError> {
++        let frame = EncodedFrame::encode(&message)
++            .map_err(|err| PeerSendError::Payload(err.to_string()))?;
++        self.send_frame(frame)
++    }
++
++    pub(super) fn respond(
++        &self,
++        id: RequestId,
++        result: Result<codex_code_mode_protocol::host::HostResponse, String>,
++    ) {
++        let message = HostToClient::Response {
++            id,
++            result: WireResult::from_result(result),
++        };
++        if let Err(PeerSendError::Payload(err)) = self.send(message) {
++            let _ = self.send(HostToClient::Response {
++                id,
++                result: WireResult::Err {
++                    message: format!("code-mode host response exceeds the IPC frame limit: {err}"),
++                },
++            });
++        }
++    }
++
++    fn initial_response(&self, id: RequestId, result: Result<WireRuntimeResponse, String>) {
++        let message = HostToClient::InitialResponse {
++            id,
++            result: WireResult::from_result(result),
++        };
++        if let Err(PeerSendError::Payload(err)) = self.send(message) {
++            let _ = self.send(HostToClient::InitialResponse {
++                id,
++                result: WireResult::Err {
++                    message: format!(
++                        "code-mode initial response exceeds the IPC frame limit: {err}"
++                    ),
++                },
++            });
++        }
++    }
++
++    pub(super) async fn call(
++        self: &Arc<Self>,
++        session_id: SessionId,
++        request: DelegateRequest,
++        cancellation_token: CancellationToken,
++    ) -> Result<DelegateResponse, String> {
++        if self.disconnected.is_cancelled() {
++            return Err("code-mode client connection closed".to_string());
++        }
++        let Ok(permit) = Arc::clone(&self.delegate_permits).try_acquire_owned() else {
++            return Err("code-mode host has too many pending delegate calls".to_string());
++        };
++        let id = DelegateRequestId::new(self.next_request_id.fetch_add(1, Ordering::Relaxed));
++        let (response_tx, response_rx) = oneshot::channel();
++        self.pending.lock().await.insert(
++            id,
++            PendingDelegate {
++                response_tx,
++                dispatched: false,
++                _permit: permit,
++            },
++        );
++        let mut pending = PendingDelegateRequest::new(Arc::clone(self), id);
++        let cell_id = match &request {
++            DelegateRequest::InvokeTool { invocation } => invocation.cell_id.clone().into(),
++            DelegateRequest::Notify { cell_id, .. } => cell_id.clone().into(),
++        };
++        let (dispatched_tx, dispatched_rx) = oneshot::channel();
++        if let Err(err) = self.route_cell_message(
++            (session_id, cell_id),
++            CellMessage::Delegate {
++                id,
++                request,
++                dispatched_tx,
++            },
++        ) {
++            self.pending.lock().await.remove(&id);
++            pending.disarm();
++            return Err(err);
++        }
++
++        let dispatched = tokio::select! {
++            dispatched = dispatched_rx => dispatched.map_err(|_| {
++                "code-mode cell route closed before dispatching delegate request".to_string()
++            })?,
++            _ = self.disconnected.cancelled() => {
++                self.pending.lock().await.remove(&id);
++                pending.disarm();
++                return Err("code-mode client connection closed".to_string());
++            }
++        };
++        if let Err(err) = dispatched {
++            self.pending.lock().await.remove(&id);
++            pending.disarm();
++            return Err(err);
++        }
++
++        tokio::select! {
++            response = response_rx => {
++                pending.disarm();
++                response.map_err(|_| {
++                    "code-mode client closed before returning delegate output".to_string()
++                })?
++            }
++            _ = cancellation_token.cancelled() => {
++                if self.remove_pending(id).await.is_some() {
++                    let _ = self.send(HostToClient::CancelDelegateRequest { id });
++                }
++                pending.disarm();
++                Err("code mode delegate request cancelled".to_string())
++            }
++            _ = self.disconnected.cancelled() => {
++                self.pending.lock().await.remove(&id);
++                pending.disarm();
++                Err("code-mode client connection closed".to_string())
++            }
++        }
++    }
++
++    pub(super) async fn complete(
++        &self,
++        id: DelegateRequestId,
++        response: Result<DelegateResponse, String>,
++    ) {
++        if let Some(pending) = self.remove_pending(id).await {
++            let _ = pending.response_tx.send(response);
++        }
++    }
++
++    pub(super) fn start_cell(
++        self: &Arc<Self>,
++        session_id: SessionId,
++        request_id: RequestId,
++        started: StartedCell,
++        active_cell_permit: OwnedSemaphorePermit,
++        received_at: Instant,
++    ) -> oneshot::Receiver<()> {
++        let (initial_response_sent_tx, initial_response_sent_rx) = oneshot::channel();
++        let key = (session_id, started.cell_id.clone());
++        let (messages_tx, messages_rx) = mpsc::channel(CELL_MESSAGE_CAPACITY);
++        let previous = self
++            .cell_routes
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .insert(key.clone(), CellRoute::Active(messages_tx.clone()));
++        match previous {
++            Some(CellRoute::Pending(messages)) => {
++                for message in messages {
++                    if messages_tx.try_send(message).is_err() {
++                        self.disconnect();
++                        return initial_response_sent_rx;
++                    }
++                }
++            }
++            Some(CellRoute::Active(_)) => {
++                self.disconnect();
++                return initial_response_sent_rx;
++            }
++            None => {}
++        }
++        let peer = Arc::clone(self);
++        self.spawn_critical("cell forwarding", async move {
++            drive_cell(
++                peer,
++                key,
++                InitialRequest {
++                    id: request_id,
++                    received_at,
++                },
++                started,
++                messages_rx,
++                initial_response_sent_tx,
++                active_cell_permit,
++            )
++            .await;
++        });
++        initial_response_sent_rx
++    }
++
++    pub(super) fn close_cell(&self, session_id: SessionId, cell_id: CellId) {
++        let _ = self.route_cell_message((session_id, cell_id), CellMessage::Closed);
++    }
++
 +    pub(super) fn stop_cell(&self, session_id: SessionId, cell_id: CellId) {
 +        let _ = self.route_cell_message((session_id, cell_id), CellMessage::Stopped);
 +    }
 +
-     pub(super) fn disconnect(&self) {
-         self.disconnected.cancel();
-     }
-@@ -424,8 +429,9 @@ async fn drive_cell(
-     started: StartedCell,
-     mut messages_rx: mpsc::Receiver<CellMessage>,
-     initial_response_sent_tx: oneshot::Sender<()>,
--    _active_cell_permit: OwnedSemaphorePermit,
++    pub(super) fn disconnect(&self) {
++        self.disconnected.cancel();
++    }
++
++    pub(super) fn fail(&self, reason: String) {
++        let mut failure = self.failure.lock().unwrap_or_else(PoisonError::into_inner);
++        if failure.is_none() {
++            *failure = Some(reason);
++        }
++        drop(failure);
++        self.disconnect();
++    }
++
++    pub(super) fn failure(&self) -> Option<String> {
++        self.failure
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .clone()
++    }
++
++    pub(super) fn is_disconnected(&self) -> bool {
++        self.disconnected.is_cancelled()
++    }
++
++    pub(super) async fn disconnected(&self) {
++        self.disconnected.cancelled().await;
++    }
++
++    pub(super) fn disconnection_token(&self) -> CancellationToken {
++        self.disconnected.clone()
++    }
++
++    pub(super) async fn wait_for_session_cells(&self, session_id: &SessionId) {
++        loop {
++            let changed = self.cell_routes_changed.notified();
++            if !self
++                .cell_routes
++                .lock()
++                .unwrap_or_else(PoisonError::into_inner)
++                .keys()
++                .any(|(route_session_id, _)| route_session_id == session_id)
++            {
++                return;
++            }
++            tokio::select! {
++                _ = changed => {}
++                _ = self.disconnected.cancelled() => return,
++            }
++        }
++    }
++
++    async fn send_delegate_if_pending(
++        &self,
++        id: DelegateRequestId,
++        session_id: SessionId,
++        request: DelegateRequest,
++        dispatched_tx: oneshot::Sender<Result<(), String>>,
++    ) {
++        let result = {
++            let mut pending = self.pending.lock().await;
++            let Some(pending) = pending.get_mut(&id) else {
++                let _ = dispatched_tx.send(Err(
++                    "code-mode delegate request was cancelled before dispatch".to_string(),
++                ));
++                return;
++            };
++            match self.send(HostToClient::DelegateRequest {
++                id,
++                session_id,
++                request,
++            }) {
++                Ok(()) => {
++                    pending.dispatched = true;
++                    Ok(())
++                }
++                Err(err) => Err(err.to_string()),
++            }
++        };
++        let _ = dispatched_tx.send(result);
++    }
++
++    fn route_cell_message(
++        &self,
++        key: (SessionId, CellId),
++        message: CellMessage,
++    ) -> Result<(), String> {
++        use std::collections::hash_map::Entry;
++
++        let result = match self
++            .cell_routes
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .entry(key)
++        {
++            Entry::Occupied(mut entry) => match entry.get_mut() {
++                CellRoute::Pending(messages) if messages.len() < CELL_MESSAGE_CAPACITY => {
++                    messages.push_back(message);
++                    Ok(())
++                }
++                CellRoute::Pending(_) => Err("code-mode cell message queue is full".to_string()),
++                CellRoute::Active(sender) => sender
++                    .try_send(message)
++                    .map_err(|_| "code-mode cell message queue is unavailable".to_string()),
++            },
++            Entry::Vacant(entry) => {
++                entry.insert(CellRoute::Pending(VecDeque::from([message])));
++                Ok(())
++            }
++        };
++        if result.is_err() {
++            self.disconnect();
++        }
++        result
++    }
++
++    async fn remove_pending(&self, id: DelegateRequestId) -> Option<PendingDelegate> {
++        self.pending.lock().await.remove(&id)
++    }
++
++    pub(super) fn spawn_critical<F>(self: &Arc<Self>, task_name: &'static str, future: F)
++    where
++        F: std::future::Future<Output = ()> + Send + 'static,
++    {
++        let task = tokio::spawn(future);
++        let peer = Arc::clone(self);
++        tokio::spawn(async move {
++            if let Err(err) = task.await {
++                peer.fail(format!("code-mode {task_name} task failed: {err}"));
++            }
++        });
++    }
++
++    fn send_frame(&self, frame: EncodedFrame) -> Result<(), PeerSendError> {
++        match self.outgoing_tx.try_send(frame) {
++            Ok(()) => Ok(()),
++            Err(mpsc::error::TrySendError::Full(_)) => {
++                self.disconnect();
++                Err(PeerSendError::Unavailable(
++                    "code-mode host outgoing queue is full".to_string(),
++                ))
++            }
++            Err(mpsc::error::TrySendError::Closed(_)) => {
++                self.disconnect();
++                Err(PeerSendError::Unavailable(
++                    "code-mode client connection closed".to_string(),
++                ))
++            }
++        }
++    }
++}
++
++async fn drive_cell(
++    peer: Arc<HostPeer>,
++    key: (SessionId, CellId),
++    request: InitialRequest,
++    started: StartedCell,
++    mut messages_rx: mpsc::Receiver<CellMessage>,
++    initial_response_sent_tx: oneshot::Sender<()>,
 +    active_cell_permit: OwnedSemaphorePermit,
- ) {
++) {
 +    let mut active_cell_permit = Some(active_cell_permit);
-     let mut initial_response_sent_tx = Some(initial_response_sent_tx);
-     let initial_response = started.initial_response();
-     tokio::pin!(initial_response);
-@@ -456,6 +462,7 @@ async fn drive_cell(
-                     peer.send_delegate_if_pending(id, key.0.clone(), request, dispatched_tx).await;
-                 }
-                 Some(CellMessage::Closed) | None => break true,
++    let mut initial_response_sent_tx = Some(initial_response_sent_tx);
++    let initial_response = started.initial_response();
++    tokio::pin!(initial_response);
++    let closed = loop {
++        tokio::select! {
++            biased;
++            result = &mut initial_response => {
++                // Freeze the request duration before response conversion or delivery.
++                let code_mode_host_duration = request.received_at.elapsed();
++                peer.initial_response(
++                    request.id,
++                    result.and_then(|response| {
++                        let response = response.with_code_mode_host_duration(code_mode_host_duration);
++                        WireRuntimeResponse::try_from(response).map_err(|error| error.to_string())
++                    }),
++                );
++                if let Some(initial_response_sent_tx) = initial_response_sent_tx.take() {
++                    let _ = initial_response_sent_tx.send(());
++                }
++                break false;
++            }
++            message = messages_rx.recv() => match message {
++                Some(CellMessage::Delegate {
++                    id,
++                    request,
++                    dispatched_tx,
++                }) => {
++                    peer.send_delegate_if_pending(id, key.0.clone(), request, dispatched_tx).await;
++                }
++                Some(CellMessage::Closed) | None => break true,
 +                Some(CellMessage::Stopped) => { active_cell_permit.take(); }
-             },
-             _ = peer.disconnected.cancelled() => {
-                 peer.remove_cell_route(&key);
-@@ -489,6 +496,7 @@ async fn drive_cell(
-                         peer.send_delegate_if_pending(id, key.0.clone(), request, dispatched_tx).await;
-                     }
-                     Some(CellMessage::Closed) | None => break,
++            },
++            _ = peer.disconnected.cancelled() => {
++                peer.remove_cell_route(&key);
++                return;
++            }
++        }
++    };
++
++    if closed {
++        let result = initial_response.await;
++        let code_mode_host_duration = request.received_at.elapsed();
++        peer.initial_response(
++            request.id,
++            result.and_then(|response| {
++                let response = response.with_code_mode_host_duration(code_mode_host_duration);
++                WireRuntimeResponse::try_from(response).map_err(|error| error.to_string())
++            }),
++        );
++        if let Some(initial_response_sent_tx) = initial_response_sent_tx.take() {
++            let _ = initial_response_sent_tx.send(());
++        }
++    } else {
++        loop {
++            tokio::select! {
++                message = messages_rx.recv() => match message {
++                    Some(CellMessage::Delegate {
++                        id,
++                        request,
++                        dispatched_tx,
++                    }) => {
++                        peer.send_delegate_if_pending(id, key.0.clone(), request, dispatched_tx).await;
++                    }
++                    Some(CellMessage::Closed) | None => break,
 +                    Some(CellMessage::Stopped) => { active_cell_permit.take(); }
-                 },
-                 _ = peer.disconnected.cancelled() => {
-                     peer.remove_cell_route(&key);
++                },
++                _ = peer.disconnected.cancelled() => {
++                    peer.remove_cell_route(&key);
++                    return;
++                }
++            }
++        }
++    }
++    let _ = peer.send(HostToClient::CellClosed {
++        session_id: key.0.clone(),
++        cell_id: (&key.1).into(),
++    });
++    peer.remove_cell_route(&key);
++}
++
++impl HostPeer {
++    fn remove_cell_route(&self, key: &(SessionId, CellId)) {
++        let removed = self
++            .cell_routes
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner)
++            .remove(key);
++        if removed.is_some() {
++            self.cell_routes_changed.notify_waiters();
++        }
++    }
++}
++
++pub(super) enum PeerSendError {
++    Payload(String),
++    Unavailable(String),
++}
++
++impl std::fmt::Display for PeerSendError {
++    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        match self {
++            Self::Payload(message) | Self::Unavailable(message) => formatter.write_str(message),
++        }
++    }
++}
++
++struct PendingDelegateRequest {
++    peer: Arc<HostPeer>,
++    id: Option<DelegateRequestId>,
++}
++
++impl PendingDelegateRequest {
++    fn new(peer: Arc<HostPeer>, id: DelegateRequestId) -> Self {
++        Self { peer, id: Some(id) }
++    }
++
++    fn disarm(&mut self) {
++        self.id = None;
++    }
++}
++
++impl Drop for PendingDelegateRequest {
++    fn drop(&mut self) {
++        let Some(id) = self.id.take() else {
++            return;
++        };
++        let peer = Arc::clone(&self.peer);
++        tokio::spawn(async move {
++            if let Some(pending) = peer.remove_pending(id).await
++                && pending.dispatched
++            {
++                let _ = peer.send(HostToClient::CancelDelegateRequest { id });
++            }
++        });
++    }
++}
++
++#[cfg(test)]
++#[path = "peer_tests.rs"]
++mod tests;
 diff --git a/codex-rs/code-mode-host/src/peer_tests.rs b/codex-rs/code-mode-host/src/peer_tests.rs
-index a05d1df4d27b8d2f73d025d140cb994884ef5dd9..4e40e6784f36d337d2098b322a3b3f5c0bdb7f0a 100644
---- a/codex-rs/code-mode-host/src/peer_tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4e40e6784f36d337d2098b322a3b3f5c0bdb7f0a
+--- /dev/null
 +++ b/codex-rs/code-mode-host/src/peer_tests.rs
-@@ -69,6 +69,36 @@ async fn start_cell_reports_when_initial_response_is_enqueued() {
-     drop(permit);
- }
-
+@@ -0,0 +1,129 @@
++use std::sync::Arc;
++use std::time::Duration;
++use std::time::Instant;
++
++use codex_code_mode_protocol::CellId;
++use codex_code_mode_protocol::RuntimeResponse;
++use codex_code_mode_protocol::StartedCell;
++use codex_code_mode_protocol::host::DelegateRequest;
++use codex_code_mode_protocol::host::MAX_PENDING_DELEGATE_CALLS;
++use codex_code_mode_protocol::host::RequestId;
++use codex_code_mode_protocol::host::SessionId;
++use pretty_assertions::assert_eq;
++use tokio::sync::Semaphore;
++use tokio::sync::mpsc;
++use tokio::sync::oneshot;
++use tokio::sync::oneshot::error::TryRecvError;
++use tokio_util::sync::CancellationToken;
++
++use super::HostPeer;
++
++fn session_id(value: &str) -> SessionId {
++    SessionId::new(value).expect("session ID")
++}
++
++#[tokio::test]
++async fn start_cell_reports_when_initial_response_is_enqueued() {
++    let (outgoing_tx, mut outgoing_rx) = mpsc::channel(/*max_capacity*/ 4);
++    let peer = Arc::new(HostPeer::new(outgoing_tx, MAX_PENDING_DELEGATE_CALLS));
++    let cell_id = CellId::new("cell-1".to_string());
++    let (response_tx, response_rx) = oneshot::channel();
++    let started = StartedCell::new(cell_id.clone(), response_rx);
++    let active_cell_permits = Arc::new(Semaphore::new(/*permits*/ 1));
++    let active_cell_permit = Arc::clone(&active_cell_permits)
++        .try_acquire_owned()
++        .expect("active cell permit");
++
++    let mut initial_response_sent = peer.start_cell(
++        session_id("session-1"),
++        RequestId::new(/*value*/ 1),
++        started,
++        active_cell_permit,
++        Instant::now(),
++    );
++    assert_eq!(initial_response_sent.try_recv(), Err(TryRecvError::Empty));
++
++    response_tx
++        .send(RuntimeResponse::Result {
++            code_mode_host_duration: None,
++            cell_id: cell_id.clone(),
++            content_items: Vec::new(),
++            result_buffered_for: Duration::ZERO,
++            error_text: None,
++        })
++        .expect("initial response receiver");
++    initial_response_sent
++        .await
++        .expect("initial response completion");
++    outgoing_rx.recv().await.expect("initial response frame");
++    assert_eq!(active_cell_permits.available_permits(), 0);
++
++    peer.close_cell(session_id("session-1"), cell_id);
++    let permit = tokio::time::timeout(
++        Duration::from_secs(1),
++        Arc::clone(&active_cell_permits).acquire_owned(),
++    )
++    .await
++    .expect("cell permit should be released")
++    .expect("cell permit semaphore should remain open");
++    drop(permit);
++}
++
 +#[tokio::test]
 +async fn completion_before_stdio_route_admission_releases_the_permit() {
 +    let (outgoing_tx, _outgoing_rx) = mpsc::channel(4);
@@ -994,25 +3126,293 @@ index a05d1df4d27b8d2f73d025d140cb994884ef5dd9..4e40e6784f36d337d2098b322a3b3f5c
 +    peer.disconnect();
 +}
 +
- #[tokio::test]
- async fn pending_delegate_limit_rejects_call_without_disconnecting() {
-     let (outgoing_tx, _outgoing_rx) = mpsc::channel(/*max_capacity*/ 1);
++#[tokio::test]
++async fn pending_delegate_limit_rejects_call_without_disconnecting() {
++    let (outgoing_tx, _outgoing_rx) = mpsc::channel(/*max_capacity*/ 1);
++    let peer = Arc::new(HostPeer::new(outgoing_tx, MAX_PENDING_DELEGATE_CALLS));
++    let permits = Arc::clone(&peer.delegate_permits)
++        .acquire_many_owned(MAX_PENDING_DELEGATE_CALLS as u32)
++        .await
++        .expect("delegate permits");
++
++    let result = peer
++        .call(
++            session_id("session-1"),
++            DelegateRequest::Notify {
++                call_id: "call-1".to_string(),
++                cell_id: CellId::new("cell-1".to_string()).into(),
++                text: "hello".to_string(),
++            },
++            CancellationToken::new(),
++        )
++        .await;
++
++    assert_eq!(
++        result,
++        Err("code-mode host has too many pending delegate calls".to_string())
++    );
++    assert!(!peer.is_disconnected());
++    drop(permits);
++}
 diff --git a/codex-rs/code-mode-protocol/src/host/types.rs b/codex-rs/code-mode-protocol/src/host/types.rs
-index 40c69df90b90a622b166f38bdc4806695f7992f8..6923e07276bda5dae0611aa5a8900cc4a4781fe9 100644
---- a/codex-rs/code-mode-protocol/src/host/types.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..6923e07276bda5dae0611aa5a8900cc4a4781fe9
+--- /dev/null
 +++ b/codex-rs/code-mode-protocol/src/host/types.rs
-@@ -130,6 +130,11 @@ impl SessionId {
-     pub fn as_str(&self) -> &str {
-         self.0.as_str()
-     }
+@@ -0,0 +1,253 @@
++use std::collections::BTreeSet;
++use std::fmt;
++use std::num::NonZeroU32;
++
++use serde::Deserialize;
++use serde::Deserializer;
++use serde::Serialize;
++use serde::Serializer;
++use serde::de::Error as _;
++
++/// Correlates one client operation request with the host's response.
++#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
++#[serde(transparent)]
++pub struct RequestId(i64);
++
++impl RequestId {
++    pub const fn new(value: i64) -> Self {
++        Self(value)
++    }
++}
++
++/// Correlates one host delegate request with the client's response.
++#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
++#[serde(transparent)]
++pub struct DelegateRequestId(i64);
++
++impl DelegateRequestId {
++    pub const fn new(value: i64) -> Self {
++        Self(value)
++    }
++}
++
++#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
++#[serde(transparent)]
++pub struct ProtocolVersion(NonZeroU32);
++
++impl ProtocolVersion {
++    pub const V1: Self = Self(NonZeroU32::MIN);
++
++    pub const fn new(value: u32) -> Option<Self> {
++        match NonZeroU32::new(value) {
++            Some(value) => Some(Self(value)),
++            None => None,
++        }
++    }
++
++    pub const fn get(self) -> u32 {
++        self.0.get()
++    }
++}
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub struct InvalidIdentifier;
++
++impl fmt::Display for InvalidIdentifier {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        formatter.write_str("identifier must not be empty")
++    }
++}
++
++impl std::error::Error for InvalidIdentifier {}
++
++#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
++struct NonEmptyString(String);
++
++impl NonEmptyString {
++    fn new(value: impl Into<String>) -> Result<Self, InvalidIdentifier> {
++        let value = value.into();
++        if value.trim().is_empty() {
++            Err(InvalidIdentifier)
++        } else {
++            Ok(Self(value))
++        }
++    }
++
++    fn as_str(&self) -> &str {
++        &self.0
++    }
++}
++
++impl Serialize for NonEmptyString {
++    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
++    where
++        S: Serializer,
++    {
++        self.0.serialize(serializer)
++    }
++}
++
++impl<'de> Deserialize<'de> for NonEmptyString {
++    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
++    where
++        D: Deserializer<'de>,
++    {
++        Self::new(String::deserialize(deserializer)?).map_err(D::Error::custom)
++    }
++}
++
++/// A named protocol feature advertised during connection negotiation.
++#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
++#[serde(transparent)]
++pub struct Capability(NonEmptyString);
++
++impl Capability {
++    pub fn new(value: impl Into<String>) -> Result<Self, InvalidIdentifier> {
++        NonEmptyString::new(value).map(Self)
++    }
++
++    pub fn as_str(&self) -> &str {
++        self.0.as_str()
++    }
++}
++
++impl fmt::Display for Capability {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        formatter.write_str(self.as_str())
++    }
++}
++
++/// Identifies one logical code-mode session on a connection.
++#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
++#[serde(transparent)]
++pub struct SessionId(NonEmptyString);
++
++impl SessionId {
++    pub fn new(value: impl Into<String>) -> Result<Self, InvalidIdentifier> {
++        NonEmptyString::new(value).map(Self)
++    }
++
++    pub fn as_str(&self) -> &str {
++        self.0.as_str()
++    }
 +
 +    /// Capacity of the owned identifier buffer.
 +    pub fn allocated_bytes(&self) -> usize {
 +        self.0.0.capacity()
 +    }
- }
-
- impl fmt::Display for SessionId {
++}
++
++impl fmt::Display for SessionId {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        formatter.write_str(self.as_str())
++    }
++}
++
++#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
++#[serde(transparent)]
++pub struct CapabilitySet(BTreeSet<Capability>);
++
++impl CapabilitySet {
++    pub fn empty() -> Self {
++        Self::default()
++    }
++
++    pub fn try_new(
++        capabilities: impl IntoIterator<Item = Capability>,
++    ) -> Result<Self, DuplicateCapability> {
++        let mut unique = BTreeSet::new();
++        for capability in capabilities {
++            if !unique.insert(capability.clone()) {
++                return Err(DuplicateCapability { capability });
++            }
++        }
++        Ok(Self(unique))
++    }
++
++    pub fn contains(&self, capability: &Capability) -> bool {
++        self.0.contains(capability)
++    }
++
++    pub fn iter(&self) -> impl Iterator<Item = &Capability> {
++        self.0.iter()
++    }
++}
++
++impl<'de> Deserialize<'de> for CapabilitySet {
++    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
++    where
++        D: Deserializer<'de>,
++    {
++        Self::try_new(Vec::<Capability>::deserialize(deserializer)?).map_err(D::Error::custom)
++    }
++}
++
++#[derive(Clone, Debug, Eq, PartialEq)]
++pub struct DuplicateCapability {
++    capability: Capability,
++}
++
++impl fmt::Display for DuplicateCapability {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(formatter, "duplicate capability `{}`", self.capability)
++    }
++}
++
++impl std::error::Error for DuplicateCapability {}
++
++#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
++#[serde(transparent)]
++pub struct SupportedProtocolVersions(BTreeSet<ProtocolVersion>);
++
++impl SupportedProtocolVersions {
++    pub fn try_new(
++        versions: impl IntoIterator<Item = ProtocolVersion>,
++    ) -> Result<Self, InvalidSupportedProtocolVersions> {
++        let mut unique = BTreeSet::new();
++        for version in versions {
++            if !unique.insert(version) {
++                return Err(InvalidSupportedProtocolVersions::Duplicate(version));
++            }
++        }
++        if unique.is_empty() {
++            return Err(InvalidSupportedProtocolVersions::Empty);
++        }
++        Ok(Self(unique))
++    }
++
++    pub fn contains(&self, version: ProtocolVersion) -> bool {
++        self.0.contains(&version)
++    }
++
++    pub fn iter(&self) -> impl Iterator<Item = ProtocolVersion> + '_ {
++        self.0.iter().copied()
++    }
++}
++
++impl<'de> Deserialize<'de> for SupportedProtocolVersions {
++    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
++    where
++        D: Deserializer<'de>,
++    {
++        Self::try_new(Vec::<ProtocolVersion>::deserialize(deserializer)?).map_err(D::Error::custom)
++    }
++}
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum InvalidSupportedProtocolVersions {
++    Empty,
++    Duplicate(ProtocolVersion),
++}
++
++impl fmt::Display for InvalidSupportedProtocolVersions {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self {
++            Self::Empty => formatter.write_str("at least one protocol version is required"),
++            Self::Duplicate(version) => {
++                write!(formatter, "duplicate protocol version {}", version.get())
++            }
++        }
++    }
++}
++
++impl std::error::Error for InvalidSupportedProtocolVersions {}
 diff --git a/codex-rs/code-mode-protocol/src/session.rs b/codex-rs/code-mode-protocol/src/session.rs
 index 8250117ddca3605c37e4ed9ce062b73154d3efe9..5dc6744f1df0921217a58fb1627fea9a014083de 100644
 --- a/codex-rs/code-mode-protocol/src/session.rs
@@ -1272,7 +3672,7 @@ index 85b9ce24ae081dceebeb2dd7fd30112ff4608682..541bc05d6448e255d7abba92b24cad41
  }
 
 diff --git a/codex-rs/code-mode-runtime/src/cell_actor/tests.rs b/codex-rs/code-mode-runtime/src/cell_actor/tests.rs
-index 14c69011451b8c54f708d0aecfebb54d0ad2dda8..d743efbc3baad87897e53cbeb89def3bfbc3fa79 100644
+index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3bfbc3fa79 100644
 --- a/codex-rs/code-mode-runtime/src/cell_actor/tests.rs
 +++ b/codex-rs/code-mode-runtime/src/cell_actor/tests.rs
 @@ -1,6 +1,7 @@
@@ -1508,7 +3908,7 @@ index 14c69011451b8c54f708d0aecfebb54d0ad2dda8..d743efbc3baad87897e53cbeb89def3b
  }
 
  fn spawn_cell_actor_harness(initial_observe_mode: ObserveMode) -> CellActorHarness {
-@@ -128,36 +322,48 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
+@@ -128,37 +322,48 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
      let (event_tx, event_rx) = runtime_event_channel(output_truncation);
      let output = OutputCollector::new(output_truncation);
      let (command_tx, command_rx) = mpsc::unbounded_channel();
@@ -1521,6 +3921,7 @@ index 14c69011451b8c54f708d0aecfebb54d0ad2dda8..d743efbc3baad87897e53cbeb89def3b
 -        CellRequest {
 -            tool_call_id: "call-1".to_string(),
 -            enabled_tools: Default::default(),
+-            tool_preloads: &[],
 -            source: "await new Promise(() => {});".to_string(),
 -            output_truncation: CodeModeOutputTruncation::Client,
 -        },
@@ -1573,7 +3974,7 @@ index 14c69011451b8c54f708d0aecfebb54d0ad2dda8..d743efbc3baad87897e53cbeb89def3b
          Observer {
              observation: initial_observe_mode.with_yield_signal(yield_signal.clone()),
              response_tx: initial_event_tx,
-@@ -173,6 +379,7 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
+@@ -174,6 +379,7 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
          task,
          runtime_control_rx,
          _runtime_event_rx: runtime_event_rx,
@@ -1581,7 +3982,7 @@ index 14c69011451b8c54f708d0aecfebb54d0ad2dda8..d743efbc3baad87897e53cbeb89def3b
      }
  }
 
-@@ -266,6 +473,99 @@ async fn unexpected_runtime_thread_exit_is_reported_to_the_session_owner() {
+@@ -267,6 +473,99 @@ async fn unexpected_runtime_thread_exit_is_reported_to_the_session_owner() {
      harness.task.await.expect("cell task");
  }
 
@@ -1681,7 +4082,7 @@ index 14c69011451b8c54f708d0aecfebb54d0ad2dda8..d743efbc3baad87897e53cbeb89def3b
  #[tokio::test]
  async fn termination_during_completion_commit_preserves_output_and_discards_losing_error() {
      for mode in [
-@@ -336,6 +636,7 @@ async fn runtime_thread_panic_remains_a_cell_error_without_owner_supervision() {
+@@ -337,6 +636,7 @@ async fn runtime_thread_panic_remains_a_cell_error_without_owner_supervision() {
              content_items: OutputCollector::Client(Vec::new()),
              result_buffered_for: Duration::ZERO,
              error_text: Some("exec runtime ended unexpectedly".to_string()),
@@ -1689,7 +4090,7 @@ index 14c69011451b8c54f708d0aecfebb54d0ad2dda8..d743efbc3baad87897e53cbeb89def3b
          })
      );
      harness.task.await.expect("cell task");
-@@ -629,13 +930,14 @@ async fn only_the_first_termination_claims_a_buffered_completion() {
+@@ -630,13 +930,14 @@ async fn only_the_first_termination_claims_a_buffered_completion() {
          content_items: OutputCollector::Client(Vec::new()),
          result_buffered_for: Duration::ZERO,
          error_text: None,
@@ -1705,7 +4106,7 @@ index 14c69011451b8c54f708d0aecfebb54d0ad2dda8..d743efbc3baad87897e53cbeb89def3b
          CompletionDelivery::Buffered
      ));
 
-@@ -686,6 +988,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
+@@ -687,6 +988,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
          }]),
          result_buffered_for,
          error_text: None,
@@ -1713,7 +4114,7 @@ index 14c69011451b8c54f708d0aecfebb54d0ad2dda8..d743efbc3baad87897e53cbeb89def3b
      };
      assert_eq!(
          cell_state.commit_completion(|| completion(Duration::ZERO), || {}),
-@@ -694,7 +997,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
+@@ -695,7 +997,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
      let (response_tx, response_rx) = oneshot::channel();
      drop(response_rx);
      assert!(matches!(
@@ -2058,13 +4459,14 @@ index 8c488bc9069c572140fda386d35bf34b44617398..3896c7b75bcdcc13162cf7a755cb4aad
      Box::pin(async move { response_rx.await.unwrap_or(Err(CellError::Closed)) })
  }
 diff --git a/codex-rs/code-mode-runtime/src/lib.rs b/codex-rs/code-mode-runtime/src/lib.rs
-index c3dd01d2dfddfaa13973beec6fe7b3f9b1c4ed49..26f2ef699ef994b19b1997c4ccc425f8d52e0772 100644
+index b97819b8fea96d94474e9c6be7f50eaa57f408f5..26f2ef699ef994b19b1997c4ccc425f8d52e0772 100644
 --- a/codex-rs/code-mode-runtime/src/lib.rs
 +++ b/codex-rs/code-mode-runtime/src/lib.rs
-@@ -10,6 +10,7 @@ pub(crate) type TaskFailureHandler = std::sync::Arc<dyn Fn(String) + Send + Sync
+@@ -10,7 +10,7 @@ pub(crate) type TaskFailureHandler = std::sync::Arc<dyn Fn(String) + Send + Sync
 
  pub use codex_code_mode_protocol::*;
  pub use service::InProcessCodeModeSession;
+-pub use service::ToolPreload;
 +pub use session_runtime::CompletedCellRetention;
  pub use ui::run as run_ui_sandbox;
  pub use v8_init::V8JitMode;
@@ -2179,10 +4581,10 @@ index 597c67d05ec468113976e7cb6da311c3d9d71098..171a629694ecb762f5e9132f59ccfce6
      /// allocate an arbitrarily large formatted copy before selecting its output.
      pub(crate) fn push_error(&mut self, error: &str) {
 diff --git a/codex-rs/code-mode-runtime/src/runtime/mod.rs b/codex-rs/code-mode-runtime/src/runtime/mod.rs
-index 812305bf5b657b49b8838d4fab870185b9feed82..37f3bc598d0f52c6de44b815f92a30853c07c082 100644
+index 2ca46c65bd4c277bfdbd8507f99adeb108a0b785..63be08fca7bb0c6e39f2af486e6ebc64d5bb22c3 100644
 --- a/codex-rs/code-mode-runtime/src/runtime/mod.rs
 +++ b/codex-rs/code-mode-runtime/src/runtime/mod.rs
-@@ -24,6 +24,7 @@ pub(crate) use event_channel::RuntimeEventReceiver;
+@@ -25,6 +25,7 @@ pub(crate) use event_channel::RuntimeEventReceiver;
  pub(crate) use event_channel::RuntimeEventSender;
  pub(crate) use event_channel::runtime_event_channel;
  use serde_json::Value as JsonValue;
@@ -2190,7 +4592,7 @@ index 812305bf5b657b49b8838d4fab870185b9feed82..37f3bc598d0f52c6de44b815f92a3085
 
  #[derive(Debug)]
  pub(crate) enum RuntimeCommand {
-@@ -82,6 +83,7 @@ pub(crate) fn spawn_runtime(
+@@ -83,6 +84,7 @@ pub(crate) fn spawn_runtime(
          std_mpsc::Sender<RuntimeCommand>,
          std_mpsc::Sender<RuntimeControlCommand>,
          v8::IsolateHandle,
@@ -2198,7 +4600,7 @@ index 812305bf5b657b49b8838d4fab870185b9feed82..37f3bc598d0f52c6de44b815f92a3085
      ),
      String,
  > {
-@@ -100,31 +102,33 @@ pub(crate) fn spawn_runtime(
+@@ -102,31 +104,33 @@ pub(crate) fn spawn_runtime(
      };
 
      let runtime_handle = tokio::runtime::Handle::current();
@@ -2246,7 +4648,7 @@ index 812305bf5b657b49b8838d4fab870185b9feed82..37f3bc598d0f52c6de44b815f92a3085
      thread::spawn(move || {
          if catch_unwind(AssertUnwindSafe(runtime)).is_err() {
              if let Some(task_failure_handler) = task_failure_handler {
-@@ -132,7 +136,9 @@ fn spawn_supervised_runtime_thread(
+@@ -134,7 +138,9 @@ fn spawn_supervised_runtime_thread(
              }
              let _ = event_tx.blocking_send(RuntimeEvent::ThreadPanicked);
          }
@@ -2256,7 +4658,7 @@ index 812305bf5b657b49b8838d4fab870185b9feed82..37f3bc598d0f52c6de44b815f92a3085
  }
 
  #[derive(Clone)]
-@@ -359,6 +365,24 @@ mod tests {
+@@ -363,6 +369,24 @@ mod tests {
          );
      }
 
@@ -2281,7 +4683,7 @@ index 812305bf5b657b49b8838d4fab870185b9feed82..37f3bc598d0f52c6de44b815f92a3085
      #[tokio::test]
      async fn runtime_thread_panic_before_initialization_is_reported_directly() {
          let (event_tx, event_rx) = mpsc::unbounded_channel();
-@@ -417,14 +441,15 @@ text("continued after cancellation");
+@@ -421,14 +445,15 @@ text("continued after cancellation");
  "#,
          ] {
              let (event_tx, mut event_rx) = mpsc::unbounded_channel();
@@ -2305,7 +4707,7 @@ index 812305bf5b657b49b8838d4fab870185b9feed82..37f3bc598d0f52c6de44b815f92a3085
 
              let started_event = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
                  .await
-@@ -462,20 +487,21 @@ text("continued after cancellation");
+@@ -466,20 +491,21 @@ text("continued after cancellation");
      #[tokio::test]
      async fn pending_mode_freezes_runtime_commands_until_resume() {
          let (event_tx, mut event_rx) = mpsc::unbounded_channel();
@@ -2337,7 +4739,7 @@ index 812305bf5b657b49b8838d4fab870185b9feed82..37f3bc598d0f52c6de44b815f92a3085
 
          assert!(matches!(
              tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
-@@ -529,21 +555,22 @@ await new Promise(() => {});
+@@ -533,21 +559,22 @@ await new Promise(() => {});
      #[tokio::test]
      async fn timers_release_tasks_when_cleared_or_the_cell_finishes() {
          let (event_tx, mut event_rx) = mpsc::unbounded_channel();
@@ -2371,34 +4773,37 @@ index 812305bf5b657b49b8838d4fab870185b9feed82..37f3bc598d0f52c6de44b815f92a3085
          loop {
              match tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
 diff --git a/codex-rs/code-mode-runtime/src/service.rs b/codex-rs/code-mode-runtime/src/service.rs
-index 7704d179d1601975f109d53425496326759e93cf..599f44515ddfdd16ae0ef0739e739af935e55a98 100644
+index 662f4ade24841349500fdcbcd3cc95ae41ef1461..feb1e3611b5e2c4e575f93911fc1cf6386c4c7e0 100644
 --- a/codex-rs/code-mode-runtime/src/service.rs
 +++ b/codex-rs/code-mode-runtime/src/service.rs
-@@ -64,9 +64,22 @@ impl InProcessCodeModeSession {
-     pub fn with_options(
+@@ -79,17 +79,21 @@ impl InProcessCodeModeSession {
          options: CodeModeSessionOptions,
          task_failure_handler: Option<TaskFailureHandler>,
-+    ) -> Self {
+     ) -> Self {
+-        Self::with_options_and_tool_preloads(options, task_failure_handler, &[])
 +        Self::with_options_and_retention(
 +            options,
 +            task_failure_handler,
 +            Arc::new(runtime::CompletedCellRetention::default()),
 +        )
-+    }
-+
+     }
+
+-    /// Creates a session with trusted host helpers selected against each cell's tool catalog.
+-    pub fn with_options_and_tool_preloads(
 +    /// Share completed-result limits among sessions belonging to one host.
 +    pub fn with_options_and_retention(
-+        options: CodeModeSessionOptions,
-+        task_failure_handler: Option<TaskFailureHandler>,
+         options: CodeModeSessionOptions,
+         task_failure_handler: Option<TaskFailureHandler>,
+-        tool_preloads: &'static [ToolPreload],
 +        retention: Arc<runtime::CompletedCellRetention>,
      ) -> Self {
          Self {
 -            runtime: SessionRuntime::new_with_task_failure_handler(task_failure_handler),
 +            runtime: SessionRuntime::new_with_retention(task_failure_handler, retention),
              catalog: Default::default(),
+             tool_preloads,
              options: CodeModeSessionOptions {
-                 cell_execution_limits: CodeModeSessionCellExecutionLimits {
-@@ -248,12 +261,28 @@ impl InProcessCodeModeSession {
+@@ -273,12 +277,28 @@ impl InProcessCodeModeSession {
                              max_output_tokens,
                          )?))
                      }
@@ -2427,7 +4832,7 @@ index 7704d179d1601975f109d53425496326759e93cf..599f44515ddfdd16ae0ef0739e739af9
              Err(error) => Box::pin(async move { Err(error.to_string()) }),
          }
      }
-@@ -277,6 +306,14 @@ impl InProcessCodeModeSession {
+@@ -302,6 +322,14 @@ impl InProcessCodeModeSession {
                      max_output_tokens,
                  )?))
              }
@@ -2442,7 +4847,7 @@ index 7704d179d1601975f109d53425496326759e93cf..599f44515ddfdd16ae0ef0739e739af9
              Err(error) => Err(error.to_string()),
          }
      }
-@@ -307,6 +344,14 @@ impl InProcessCodeModeSession {
+@@ -332,6 +360,14 @@ impl InProcessCodeModeSession {
                      /*max_output_tokens*/ None,
                  )?))
              }
@@ -2457,7 +4862,7 @@ index 7704d179d1601975f109d53425496326759e93cf..599f44515ddfdd16ae0ef0739e739af9
              Err(error) => Err(error.to_string()),
          }
      }
-@@ -437,6 +482,15 @@ impl runtime::SessionRuntimeDelegate for ProtocolDelegate {
+@@ -462,6 +498,15 @@ impl runtime::SessionRuntimeDelegate for ProtocolDelegate {
      fn cell_closed(&self, cell_id: &runtime::CellId) {
          self.delegate.cell_closed(&protocol_cell_id(cell_id));
      }
@@ -2473,7 +4878,7 @@ index 7704d179d1601975f109d53425496326759e93cf..599f44515ddfdd16ae0ef0739e739af9
  }
 
  fn runtime_cell_id(cell_id: &CellId) -> runtime::CellId {
-@@ -471,7 +525,7 @@ fn pending_outcome(
+@@ -496,7 +541,7 @@ fn pending_outcome(
      }
  }
 
@@ -2482,7 +4887,7 @@ index 7704d179d1601975f109d53425496326759e93cf..599f44515ddfdd16ae0ef0739e739af9
      cell_id: &CellId,
      event: runtime::CellEvent,
      output_truncation: CodeModeOutputTruncation,
-@@ -487,13 +541,18 @@ fn runtime_response(
+@@ -512,13 +557,18 @@ fn runtime_response(
              content_items,
              error_text,
              result_buffered_for,
@@ -2508,7 +4913,7 @@ index 7704d179d1601975f109d53425496326759e93cf..599f44515ddfdd16ae0ef0739e739af9
          runtime::CellEvent::Terminated { content_items } => Ok(RuntimeResponse::Terminated {
              cell_id: cell_id.clone(),
              content_items: rendered_items(content_items, output_truncation, max_output_tokens),
-@@ -523,6 +582,15 @@ fn missing_cell_response(
+@@ -548,6 +598,15 @@ fn missing_cell_response(
      max_output_tokens: Option<usize>,
  ) -> Result<RuntimeResponse, String> {
      let error_text = format!("exec cell {cell_id} not found");
@@ -3439,7 +5844,7 @@ index 0000000000000000000000000000000000000000..0da3a38329f895d550fe72621e5ee916
 +    }
 +}
 diff --git a/codex-rs/code-mode-runtime/src/session_runtime/tests.rs b/codex-rs/code-mode-runtime/src/session_runtime/tests.rs
-index 11815a5b9eba32a5a25b6370e7ab24e6d1c8ff3d..43941ca6ce1575046cbd85741e1651051a5a4ab5 100644
+index 2f4e75a4ce12ca678f595375449b6ca0dea4cc1f..2fdaa82adb50336b0a776f52ff57e67fc34934d4 100644
 --- a/codex-rs/code-mode-runtime/src/session_runtime/tests.rs
 +++ b/codex-rs/code-mode-runtime/src/session_runtime/tests.rs
 @@ -87,6 +87,7 @@ async fn reports_cell_actor_panics_to_the_owner() {
@@ -3459,7 +5864,7 @@ index 11815a5b9eba32a5a25b6370e7ab24e6d1c8ff3d..43941ca6ce1575046cbd85741e165105
      };
      let stored_values = runtime.inner.stored_values.lock().await;
      let commit = host.commit_completion(
-@@ -161,6 +162,7 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
+@@ -162,6 +163,7 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
              }]),
              result_buffered_for: Duration::ZERO,
              error_text: None,
@@ -3468,7 +5873,7 @@ index 11815a5b9eba32a5a25b6370e7ab24e6d1c8ff3d..43941ca6ce1575046cbd85741e165105
      );
      runtime.shutdown().await.unwrap();
 diff --git a/codex-rs/code-mode-runtime/src/session_runtime/types.rs b/codex-rs/code-mode-runtime/src/session_runtime/types.rs
-index 40d80a08de129bd3e3e37a10ba75ea5af519c975..ddea1b88aeaae94aed106c8d0f09eb2eb87fd610 100644
+index c4a7e999a1a0b8fba92272b69fe79d2cfd11f8e1..189c00b954ce2b965af0939a5dede6b38ad7c559 100644
 --- a/codex-rs/code-mode-runtime/src/session_runtime/types.rs
 +++ b/codex-rs/code-mode-runtime/src/session_runtime/types.rs
 @@ -6,6 +6,7 @@ use std::time::Duration;
@@ -3488,7 +5893,7 @@ index 40d80a08de129bd3e3e37a10ba75ea5af519c975..ddea1b88aeaae94aed106c8d0f09eb2e
      },
      Terminated {
          content_items: OutputCollector,
-@@ -136,6 +139,13 @@ pub(crate) trait SessionRuntimeDelegate: Send + Sync + 'static {
+@@ -137,6 +140,13 @@ pub(crate) trait SessionRuntimeDelegate: Send + Sync + 'static {
      ) -> impl Future<Output = Result<(), String>> + Send;
 
      fn cell_closed(&self, cell_id: &CellId);
@@ -3502,7 +5907,7 @@ index 40d80a08de129bd3e3e37a10ba75ea5af519c975..ddea1b88aeaae94aed106c8d0f09eb2e
  }
 
  /// A failure reported by a session runtime operation.
-@@ -148,6 +158,7 @@ pub(crate) enum Error {
+@@ -149,6 +159,7 @@ pub(crate) enum Error {
      BusyObserver(CellId),
      AlreadyTerminating(CellId),
      ClosedCell(CellId),
@@ -3510,7 +5915,7 @@ index 40d80a08de129bd3e3e37a10ba75ea5af519c975..ddea1b88aeaae94aed106c8d0f09eb2e
      Runtime(String),
  }
 
-@@ -172,6 +183,12 @@ impl fmt::Display for Error {
+@@ -173,6 +184,12 @@ impl fmt::Display for Error {
              Self::ClosedCell(cell_id) => {
                  write!(formatter, "exec cell {cell_id} closed unexpectedly")
              }

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index d1291d12863da69edbc37b2e0abf7f28d6032766..a6e7592ebd13b89fbbf206682f7a9dd859f60cc8 100644
+index b74863faae18a42f6b1369622dad6d16e3e9d06e..69f20ac28630fc81f3a64517219605d419ca4238 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -14259,6 +14259,427 @@ async fn source_history_preserves_attached_visibility() {
+@@ -14261,6 +14261,427 @@ async fn source_history_preserves_attached_visibility() {
      }
  }
 

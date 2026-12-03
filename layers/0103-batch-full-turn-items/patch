@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 8686d461969cf363ad4809c53afba0eb64308e4e..d01f5dbfad45f1b13068bbea988f2e4517b8de3c 100644
+index 7c239b621052939293ceaf372eab7f31b39682dd..6ebb6a9f39b6b1220ace2e6825365e261d2063ed 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4399,13 +4399,50 @@ impl ThreadRequestProcessor {
+@@ -4409,13 +4409,50 @@ impl ThreadRequestProcessor {
                      err => internal_error(format!("failed to list thread history: {err}")),
                  })?
          };
@@ -57,10 +57,10 @@ index 8686d461969cf363ad4809c53afba0eb64308e4e..d01f5dbfad45f1b13068bbea988f2e45
              turns.push(turn);
          }
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index f32105cc02ec99c32ca363b7cf900428250a4c08..62cd95e4dbc392be3fca44128524f69ac47617c7 100644
+index 3bf3301205aa1c400205c495605c2e97610fbe87..e5552c90fd90434458b17d0375bd7d8b5833eef2 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -624,6 +624,15 @@ impl LocalThreadStore {
+@@ -634,6 +634,15 @@ impl LocalThreadStore {
          thread_history::try_list_uncertified_turn_items(self, params).await
      }
 
@@ -77,7 +77,7 @@ index f32105cc02ec99c32ca363b7cf900428250a4c08..62cd95e4dbc392be3fca44128524f69a
      pub async fn try_projected_source_resume_backwards_cursors(
          &self,
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 76d648d06cebb7969f097f6306dffb8f72076ae0..9e871e5ecd168e88fc55b77e95f7d998e8a6bca9 100644
+index 0642315022834c675c1282d3515a2a447c81a504..a840932045e796ec074ee1bc94d63a2e80d15622 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
 @@ -37,6 +37,7 @@ pub(super) use read::list_segmented_legacy_turns;

@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
-index f74a2288ff1e8c0c99de22dd30c04f66f8fe09b8..b85ef4d2d190ce6a94d71520744e356f89301622 100644
+index 4431154ab4df072cb8f3f4c5378462ae2b2efb24..c2bc17d42323c2d19e27db23229a793a50594b78 100644
 --- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
 +++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
 @@ -1,6 +1,10 @@
@@ -13,7 +13,7 @@ index f74a2288ff1e8c0c99de22dd30c04f66f8fe09b8..b85ef4d2d190ce6a94d71520744e356f
  use std::sync::Arc;
  use std::sync::atomic::AtomicBool;
  use std::sync::atomic::AtomicUsize;
-@@ -200,6 +204,117 @@ async fn saved_restart_settings(path: &Path) -> Result<ThreadSettingsSnapshot> {
+@@ -199,6 +203,117 @@ async fn saved_restart_settings(path: &Path) -> Result<ThreadSettingsSnapshot> {
          .context("saved child settings")
  }
 
@@ -131,7 +131,7 @@ index f74a2288ff1e8c0c99de22dd30c04f66f8fe09b8..b85ef4d2d190ce6a94d71520744e356f
  fn response_input_contains_call_output(
      request: &wiremock::Request,
      call_id: &str,
-@@ -1127,6 +1242,8 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
+@@ -1126,6 +1241,8 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
  #[test_case::test_case(true, false, true, false, true, 72, false, false, false, false, false; "cancel_during_optional_worker_mcp_discovery")]
  #[test_case::test_case(true, false, false, false, true, 73, true, false, false, false, false; "late_fork_refreshes_inherited_optional_mcp_catalog")]
  #[test_case::test_case(true, false, true, false, true, 74, false, false, false, false, false; "status_reload_does_not_start_unvalidated_worker_mcp")]
@@ -140,7 +140,7 @@ index f74a2288ff1e8c0c99de22dd30c04f66f8fe09b8..b85ef4d2d190ce6a94d71520744e356f
  #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
  async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
      fork: bool,
-@@ -1173,16 +1290,17 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1172,16 +1289,17 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
      let changed_approval = matches!(selection_order, 31 | 47);
      let legacy_template_case = matches!(selection_order, 44..=47);
      let pre_parent_child_turn = selection_order == 32;
@@ -163,7 +163,7 @@ index f74a2288ff1e8c0c99de22dd30c04f66f8fe09b8..b85ef4d2d190ce6a94d71520744e356f
      let named_parent_then_narrows = selection_order == 39;
      let named_disjoint_worker = selection_order == 40;
      let expected_default_denial = matches!(selection_order, 34 | 36);
-@@ -1197,7 +1315,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1196,7 +1314,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
          45 => 17,
          46 => 26,
          47 => 29,
@@ -172,7 +172,7 @@ index f74a2288ff1e8c0c99de22dd30c04f66f8fe09b8..b85ef4d2d190ce6a94d71520744e356f
          order => order,
      };
      const REMOTE_ID: &str = "child-worker";
-@@ -2784,6 +2902,45 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -2783,6 +2901,45 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                      )?;
                  }
                  if distinct_parent_worker {
@@ -218,7 +218,7 @@ index f74a2288ff1e8c0c99de22dd30c04f66f8fe09b8..b85ef4d2d190ce6a94d71520744e356f
                      let child_history =
                          RolloutRecorder::get_rollout_history(child_path.as_path()).await?;
                      let child_meta = child_history
-@@ -2804,10 +2961,15 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -2803,10 +2960,15 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                          child_meta.history_mode,
                          codex_protocol::protocol::ThreadHistoryMode::Paginated
                      );
@@ -239,10 +239,10 @@ index f74a2288ff1e8c0c99de22dd30c04f66f8fe09b8..b85ef4d2d190ce6a94d71520744e356f
                          child_meta.runtime_workspace_roots.as_ref().map(Vec::len),
                          Some(workspace_roots.len())
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index a880f30f540c868a87af7cb9f615f654a4344921..de19d18d5b960578d5b5dbb66113ad8dc953f5e7 100644
+index 08dc606807a5b6671298cf3093c3a1dfac1f5888..84dabb27d1876644b2fe6da11c5f6189facaa284 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -639,6 +639,24 @@ pub(super) async fn publish_staged_projection(
+@@ -642,6 +642,24 @@ pub(super) async fn publish_staged_projection(
              message: "staged history projection reuses the selected rollout identity".to_string(),
          });
      }
@@ -267,7 +267,7 @@ index a880f30f540c868a87af7cb9f615f654a4344921..de19d18d5b960578d5b5dbb66113ad8d
      let pool = store.thread_history_db().await?;
      let mut transaction = pool
          .begin_with("BEGIN IMMEDIATE")
-@@ -709,6 +727,23 @@ pub(super) async fn publish_staged_projection(
+@@ -712,6 +730,23 @@ pub(super) async fn publish_staged_projection(
      transaction.commit().await.map_err(thread_history_error)?;
      #[cfg(test)]
      super::projection_rebuild::crash_at_boundary(selected_thread_id, "after_projection_commit");
@@ -292,7 +292,7 @@ index a880f30f540c868a87af7cb9f615f654a4344921..de19d18d5b960578d5b5dbb66113ad8d
  }
 
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index bda4a104c52ff93a31de8c76c87467c2f3b2b440..d1291d12863da69edbc37b2e0abf7f28d6032766 100644
+index d9a195514612d9294db7f5527176d6e041919b45..b74863faae18a42f6b1369622dad6d16e3e9d06e 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -1052,6 +1052,889 @@ async fn reopen_history_store(home: &std::path::Path) -> LocalThreadStore {

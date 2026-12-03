@@ -1870,10 +1870,10 @@ index e1363da5ef175f3b6faab0164d6d1d0b35601476..eb54993195ab0b6eff0f1bfdb307de6f
  }
 
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 9379cda25b5b7affbbcf518d47dd64bd56c0277b..6f58cacb08e33031cc85beb5072c1dd44ec40df1 100644
+index a9a8e0c3274fecc9ad60f61f96b70130c78ba03b..2b4675809abf846c02ab2ede58bf29d7542f19e7 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -1541,6 +1541,11 @@ impl ThreadManager {
+@@ -1571,6 +1571,11 @@ impl ThreadManager {
          self.state.thread_created_tx.subscribe()
      }
 

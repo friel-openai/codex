@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
-index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff976a0437ea 100644
+index 80c67513dbd6a9ecfd320151eba3c133a9e00817..3f27af10aee55ef27bd3dc4bca7a56c215cd7926 100644
 --- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
 +++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
-@@ -123,6 +123,100 @@ async fn wait_for_optional_secondary_verification(
+@@ -122,6 +122,100 @@ async fn wait_for_optional_secondary_verification(
      Ok(())
  }
 
@@ -103,7 +103,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
  #[tokio::test]
  async fn thread_start_reports_selected_environment_metadata() -> Result<()> {
      let server = responses::start_mock_server().await;
-@@ -944,14 +1038,73 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
+@@ -943,14 +1037,73 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
  }
 
  /// A native child's triggering mailbox turns must reverify the parent's default worker.
@@ -181,7 +181,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
  ) -> Result<()> {
      use codex_app_server_protocol::ClientRequest;
      use tokio_tungstenite::accept_hdr_async;
-@@ -961,161 +1114,514 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -960,161 +1113,514 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
      use tokio_tungstenite::tungstenite::http::StatusCode;
      use tokio_util::task::AbortOnDropHandle;
 
@@ -807,7 +807,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
      for (phase, tool, args) in [
          (
              "fresh",
-@@ -1138,6 +1644,21 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1137,6 +1643,21 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
              json!({"target": "worker", "message": "Try the worker after its owner removed it"}),
          ),
      ] {
@@ -829,7 +829,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
          let marker = match phase {
              "fresh" => Some(("fresh child worker instructions", "fresh_child_ok")),
              "resumed" => Some(("resumed child worker instructions", "resumed_child_ok")),
-@@ -1158,112 +1679,158 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1157,112 +1678,158 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
          } else {
              None
          };
@@ -1071,7 +1071,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
          if let Some(child_done) = child_done {
              let completed = timeout(
                  BOUNDED_RESUME_TIMEOUT,
-@@ -1285,10 +1852,44 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1284,10 +1851,44 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
              } else {
                  child_id = Some(id);
              }
@@ -1119,7 +1119,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
              if phase == "revoked" {
                  anyhow::ensure!(
                      output
-@@ -1303,6 +1904,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1302,6 +1903,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                  );
                  continue;
              }
@@ -1132,7 +1132,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
              anyhow::ensure!(
                  output.to_string().contains(output_marker),
                  "child Code Mode result did not contain the executor output: {output}"
-@@ -1370,7 +1977,376 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1369,7 +1976,376 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                  child_requests_before,
                  "queue-only mail must not wake the child"
              );
@@ -1510,7 +1510,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
                  let loaded: ThreadLoadedListResponse = app
                      .request(|request_id| ClientRequest::ThreadLoadedList {
                          request_id,
-@@ -1493,12 +2469,146 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1492,12 +2468,146 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
              }
          }
      }
@@ -1660,7 +1660,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
      Ok(())
  }
 
-@@ -4309,6 +5419,7 @@ enum InstructionDiscoveryExecutor {
+@@ -4308,6 +5418,7 @@ enum InstructionDiscoveryExecutor {
      ReadyWithAnyProcess {
          source: PathUri,
          instructions: Arc<std::sync::Mutex<String>>,
@@ -1668,7 +1668,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
      },
      HeldMetadata {
          source: PathUri,
-@@ -4325,6 +5436,7 @@ enum InstructionDiscoveryExecutor {
+@@ -4324,6 +5435,7 @@ enum InstructionDiscoveryExecutor {
  /// Counts discovery RPCs before the server proceeds to the next request.
  #[derive(Default)]
  struct InstructionDiscoveryRequests {
@@ -1676,7 +1676,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
      total: AtomicUsize,
      stalled_metadata_seen: Notify,
      metadata_released: Notify,
-@@ -4346,6 +5458,7 @@ async fn serve_instruction_discovery_executor(
+@@ -4345,6 +5457,7 @@ async fn serve_instruction_discovery_executor(
          "capabilities": {"environmentConfigRead": true},
      });
      let mut websocket = accept_exec_server_environment(listener, environment_info.clone()).await?;
@@ -1684,7 +1684,7 @@ index 102585ffa987713cf049cc1a9d0372041775d653..7f0309790f2f008653ea3f0c2dc3ff97
      let instruction_path = match &executor {
          InstructionDiscoveryExecutor::Ready { source, .. }
          | InstructionDiscoveryExecutor::ReadyWithProcess { source, .. }
-@@ -4391,6 +5504,18 @@ async fn serve_instruction_discovery_executor(
+@@ -4390,6 +5503,18 @@ async fn serve_instruction_discovery_executor(
                      gate.acquire().await?.forget();
                      requests.metadata_released.notify_one();
                  }
@@ -2445,7 +2445,7 @@ index 5dcb3947138176e4615ebcbefe601f4ab04d68f5..c8385c51e8ffb5161a1a899dd960f6bb
  async fn completion_watcher_finish_wakes_all_waiters() {
      let lifecycle = Arc::new(AgentLifecycle::default());
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 2ccbfdd53b0d7d41e7144a562628519839a74131..51b84dd084d52fa9200a13334b9784ad5742d10a 100644
+index da04e5431a870463ecdef06f04b155adb138e4bc..ab898a7c449645f66dc553ef39496827cf992cd8 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -25,6 +25,7 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
@@ -2456,7 +2456,7 @@ index 2ccbfdd53b0d7d41e7144a562628519839a74131..51b84dd084d52fa9200a13334b9784ad
  use codex_protocol::protocol::AskForApproval;
  use codex_protocol::protocol::EnvironmentConfig;
  use codex_protocol::protocol::EnvironmentConfigState;
-@@ -412,6 +413,55 @@ impl DefaultSecondaryEnvironment {
+@@ -441,6 +442,55 @@ impl DefaultSecondaryEnvironment {
              Self::InitiallyUnavailable(original) => original.rejection == *current,
          }
      }
@@ -2512,7 +2512,7 @@ index 2ccbfdd53b0d7d41e7144a562628519839a74131..51b84dd084d52fa9200a13334b9784ad
  }
 
  /// The rejected selection and the single registration eligible for later verification.
-@@ -2770,6 +2820,54 @@ impl InheritedDefaultSecondary {
+@@ -2817,6 +2867,54 @@ impl InheritedDefaultSecondary {
  }
 
  impl TurnEnvironmentSnapshot {
@@ -2567,7 +2567,7 @@ index 2ccbfdd53b0d7d41e7144a562628519839a74131..51b84dd084d52fa9200a13334b9784ad
      pub(crate) fn inherited_default_secondary_count(&self) -> usize {
          self.inherited_default_secondaries.len()
      }
-@@ -3702,6 +3800,231 @@ mod tests {
+@@ -3750,6 +3848,231 @@ mod tests {
          websocket
      }
 
@@ -2852,10 +2852,10 @@ index f63f7ec8ca83cc20de18b5a0658ad1b8d4c0fc49..d8747165b8b22dc1810b2086a8c317f5
      pub(crate) async fn verify_requested_default_secondary(
          &self,
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 03b61f65c5c6f95bdc94ec68adc9c47369196066..cfd4fd80d6861857b61337afa0d772071e93a83e 100644
+index 0c7e4a349971bd831f46053b7587cbb80a8652db..30f4d4817b92abd5f3dfc7a70211562de7dfa603 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3366,6 +3366,26 @@ impl Session {
+@@ -3381,6 +3381,26 @@ impl Session {
          snapshot.await.without_initial_recovery()
      }
 

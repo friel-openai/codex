@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 89a1687c31a48688346b113737b023425f45592d..983bc9a1f8a9171c38341815968a794e70426c05 100644
+index 7aae34360e7c91cc1db59d53d23880a8f90a419a..14939145fa36bf13a4c8107fd3fa654eeac12852 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -2584,6 +2584,7 @@ dependencies = [
+@@ -2607,6 +2607,7 @@ dependencies = [
   "chrono",
   "clap",
   "clap_complete",
@@ -10,7 +10,7 @@ index 89a1687c31a48688346b113737b023425f45592d..983bc9a1f8a9171c38341815968a794e
   "codex-api",
   "codex-app-server",
   "codex-app-server-client",
-@@ -2613,6 +2614,7 @@ dependencies = [
+@@ -2636,6 +2637,7 @@ dependencies = [
   "codex-login",
   "codex-mcp",
   "codex-memories-write",
@@ -19,10 +19,10 @@ index 89a1687c31a48688346b113737b023425f45592d..983bc9a1f8a9171c38341815968a794e
   "codex-models-manager",
   "codex-multi-env-copy-file",
 diff --git a/codex-rs/cli/Cargo.toml b/codex-rs/cli/Cargo.toml
-index 2c3472948253a53ee1ab0f681287a54c3b1044be..8228bd28f5e91eb3b277a645b91e5a30d1cfbbef 100644
+index 0a90b46866eddc8895c3381d622f592dbe7d6e57..d07c44521877d90331d2b7b1144c0facab3b62d6 100644
 --- a/codex-rs/cli/Cargo.toml
 +++ b/codex-rs/cli/Cargo.toml
-@@ -32,6 +32,7 @@ anyhow = { workspace = true }
+@@ -33,6 +33,7 @@ anyhow = { workspace = true }
  chrono = { workspace = true }
  clap = { workspace = true, features = ["derive", "env"] }
  clap_complete = { workspace = true }
@@ -30,7 +30,7 @@ index 2c3472948253a53ee1ab0f681287a54c3b1044be..8228bd28f5e91eb3b277a645b91e5a30
  codex-app-server = { workspace = true }
  codex-app-server-daemon = { workspace = true }
  codex-app-server-protocol = { workspace = true }
-@@ -61,6 +62,7 @@ codex-git-utils = { workspace = true }
+@@ -62,6 +63,7 @@ codex-git-utils = { workspace = true }
  codex-install-context = { workspace = true }
  codex-login = { workspace = true }
  codex-memories-write = { workspace = true }
@@ -39,7 +39,7 @@ index 2c3472948253a53ee1ab0f681287a54c3b1044be..8228bd28f5e91eb3b277a645b91e5a30
  codex-model-provider = { workspace = true }
  codex-models-manager = { workspace = true }
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index 0dd8c266138bea4afdd0e931747ca5f215bc74ff..a2e765cb71fd643193c631afc776d6e023a16209 100644
+index 7e0ac39a28f19bf7572d738c0e2113f860cdc634..6ee7809d2757cd24d08c4aafea40f01f5a7fa0b0 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
 @@ -76,6 +76,7 @@ mod mcp_login;
@@ -60,7 +60,7 @@ index 0dd8c266138bea4afdd0e931747ca5f215bc74ff..a2e765cb71fd643193c631afc776d6e0
      /// Unarchive a saved session by id or session name.
      Unarchive(SessionArchiveCommand),
 
-@@ -1666,6 +1670,14 @@ async fn dispatch_cli(
+@@ -1668,6 +1672,14 @@ async fn dispatch_cli(
              )
              .await?;
          }
@@ -75,7 +75,7 @@ index 0dd8c266138bea4afdd0e931747ca5f215bc74ff..a2e765cb71fd643193c631afc776d6e0
          Some(Subcommand::Unarchive(cmd)) => {
              let output = run_session_archive_cli_command(
                  codex_tui::SessionArchiveAction::Unarchive,
-@@ -2440,6 +2452,7 @@ fn unsupported_subcommand_name_for_strict_config(
+@@ -2442,6 +2454,7 @@ fn unsupported_subcommand_name_for_strict_config(
          Some(Subcommand::Plugin(_)) => Some("plugin"),
          Some(Subcommand::MigrateRollouts(_)) => Some("migrate-rollouts"),
          Some(Subcommand::MigrateNfsDb(_)) => Some("migrate-nfs-db"),
@@ -83,7 +83,7 @@ index 0dd8c266138bea4afdd0e931747ca5f215bc74ff..a2e765cb71fd643193c631afc776d6e0
          #[cfg(any(target_os = "macos", target_os = "windows"))]
          Some(Subcommand::App(_)) => Some("app"),
          Some(Subcommand::Login(_)) => Some("login"),
-@@ -4437,6 +4450,55 @@ enabled = true
+@@ -4450,6 +4463,55 @@ enabled = true
          );
      }
 
@@ -317,7 +317,7 @@ index 0000000000000000000000000000000000000000..1048e404e595fc4c8f2b62bce2b4d9a1
 +    }
 +}
 diff --git a/codex-rs/thread-store/src/lib.rs b/codex-rs/thread-store/src/lib.rs
-index 8bb8200b0215da61f4d391ae19b634d5515c3fd5..39b3a6ebbb20fead44a0dc6b144f3b54befd73a4 100644
+index 00adb3c610417e259ac38d495b0105f0a497c2e7..42de362c6dcf2be8343c35ed2b395cbc3a149cee 100644
 --- a/codex-rs/thread-store/src/lib.rs
 +++ b/codex-rs/thread-store/src/lib.rs
 @@ -36,6 +36,7 @@ pub use in_memory::InMemoryThreadStore;
@@ -375,7 +375,7 @@ index b39c6d4c14834b1f9d9f7142e85f16b3a09571a8..fdb9b2e6dd2c05fe0489d5878359f33f
 
  impl DeleteThreadFailure {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 9d069b8b0e6b3dd3313d92d059e2af033db9d6a9..bd1a63db85569cb4ae75a7470f0966c4c3cafb41 100644
+index b7ce1758979f0f196ccfb35e38975f74c17bd5dd..9b0f130a1d7b41364695b8bc8557efdef8e78780 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -18,6 +18,7 @@ mod paginated_fork;
@@ -386,7 +386,7 @@ index 9d069b8b0e6b3dd3313d92d059e2af033db9d6a9..bd1a63db85569cb4ae75a7470f0966c4
  mod read_thread;
  mod revert_thread;
  mod rollout_migration;
-@@ -148,6 +149,7 @@ use crate::UpdateProjectParams;
+@@ -150,6 +151,7 @@ use crate::UpdateProjectParams;
  use crate::UpdateThreadMetadataParams;
  use crate::UpdatedProject;
 

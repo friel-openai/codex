@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index dea16542ff9b51288ddae1372286073942991e78..52a9e250e8481fc3f78f5e69d5985a1dfb01175a 100644
+index 0866c487eca8069d5a67c32d52b7ba77cac142c1..35403e7165f347b73552f7b427aa3591805101ff 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2348,7 +2348,7 @@ impl ThreadRequestProcessor {
+@@ -2360,7 +2360,7 @@ impl ThreadRequestProcessor {
                          "archive failed for thread {thread_id}; prior archived identities were retired, but runtime shutdown reported an error: {cleanup_err}"
                      );
                  }
@@ -11,7 +11,7 @@ index dea16542ff9b51288ddae1372286073942991e78..52a9e250e8481fc3f78f5e69d5985a1d
              }
          };
          let mut current_agent_ids_to_evict = already_archived_thread_ids;
-@@ -7189,6 +7189,28 @@ impl ThreadRequestProcessor {
+@@ -7205,6 +7205,28 @@ impl ThreadRequestProcessor {
          &self,
          stored_thread: &StoredThread,
      ) -> Result<(), JSONRPCErrorError> {
@@ -274,7 +274,7 @@ index 0000000000000000000000000000000000000000..8e468af8ea9e2edcc13ac4729817818e
 +    Ok(())
 +}
 diff --git a/codex-rs/core/tests/suite/rollout_compression.rs b/codex-rs/core/tests/suite/rollout_compression.rs
-index 4f5b77cc3c907d94b75b68de53603873caec751d..39b44b41b3b532923ae19d4e2a7e85d422acedcf 100644
+index b54365b2dd62c9a1ecc7fc9864d8140b00feaecc..bd9230d956217062583a97ed72d18ad01d9785a0 100644
 --- a/codex-rs/core/tests/suite/rollout_compression.rs
 +++ b/codex-rs/core/tests/suite/rollout_compression.rs
 @@ -35,6 +35,7 @@ use pretty_assertions::assert_eq;
@@ -285,7 +285,7 @@ index 4f5b77cc3c907d94b75b68de53603873caec751d..39b44b41b3b532923ae19d4e2a7e85d4
  async fn compressed_shared_fork_resume_preserves_checkpoint_and_frozen_history() -> Result<()> {
      skip_if_no_network!(Ok(()));
 
-@@ -111,16 +112,20 @@ async fn compressed_shared_fork_resume_preserves_checkpoint_and_frozen_history()
+@@ -112,16 +113,20 @@ async fn compressed_shared_fork_resume_preserves_checkpoint_and_frozen_history()
      let child_path = child.thread.rollout_path().context("child rollout")?;
      test.codex.shutdown_and_wait().await?;
      child.thread.shutdown_and_wait().await?;
@@ -315,7 +315,7 @@ index 4f5b77cc3c907d94b75b68de53603873caec751d..39b44b41b3b532923ae19d4e2a7e85d4
      let original_bytes = paths
          .iter()
          .map(std::fs::read)
-@@ -154,7 +159,19 @@ async fn compressed_shared_fork_resume_preserves_checkpoint_and_frozen_history()
+@@ -155,7 +160,19 @@ async fn compressed_shared_fork_resume_preserves_checkpoint_and_frozen_history()
          }
      })
      .await
@@ -336,7 +336,7 @@ index 4f5b77cc3c907d94b75b68de53603873caec751d..39b44b41b3b532923ae19d4e2a7e85d4
      for (path, original) in paths.into_iter().zip(original_bytes) {
          let compressed = std::fs::File::open(path.with_extension("jsonl.zst"))?;
          assert_eq!(zstd::stream::decode_all(compressed)?, original);
-@@ -215,6 +232,11 @@ async fn compressed_shared_fork_resume_preserves_checkpoint_and_frozen_history()
+@@ -216,6 +233,11 @@ async fn compressed_shared_fork_resume_preserves_checkpoint_and_frozen_history()
          "reading the ancestor must not materialize it"
      );
      assert!(parent_path.with_extension("jsonl.zst").exists());
@@ -349,10 +349,10 @@ index 4f5b77cc3c907d94b75b68de53603873caec751d..39b44b41b3b532923ae19d4e2a7e85d4
      Ok(())
  }
 diff --git a/codex-rs/rollout/src/compression_tests.rs b/codex-rs/rollout/src/compression_tests.rs
-index ced0edf245bd0a0d728ae65b9dace29b27bed78e..ef7e58691fbf10f6f28c97dcfef5c5a10ceeaf50 100644
+index 9a1f09bec74d872bf8833b223852a059ca3a247a..3214b615e5fcd92bbefe40db4170da0ab4821ef9 100644
 --- a/codex-rs/rollout/src/compression_tests.rs
 +++ b/codex-rs/rollout/src/compression_tests.rs
-@@ -815,6 +815,7 @@ async fn worker_preserves_inherited_acl_through_append() -> anyhow::Result<()> {
+@@ -826,6 +826,7 @@ async fn worker_preserves_inherited_acl_through_append() -> anyhow::Result<()> {
  #[cfg(unix)]
  #[tokio::test]
  async fn worker_preserves_alternate_group_through_materialization() -> anyhow::Result<()> {
@@ -360,7 +360,7 @@ index ced0edf245bd0a0d728ae65b9dace29b27bed78e..ef7e58691fbf10f6f28c97dcfef5c5a1
      use std::os::unix::fs::MetadataExt;
      use std::process::Command;
 
-@@ -833,34 +834,39 @@ async fn worker_preserves_alternate_group_through_materialization() -> anyhow::R
+@@ -844,34 +845,39 @@ async fn worker_preserves_alternate_group_through_materialization() -> anyhow::R
          .collect::<Result<Vec<_>, _>>()?;
      #[cfg(target_os = "linux")]
      let groups = {
@@ -411,7 +411,7 @@ index ced0edf245bd0a0d728ae65b9dace29b27bed78e..ef7e58691fbf10f6f28c97dcfef5c5a1
      assert_eq!(fs::metadata(&path)?.gid(), group);
 
      worker::run(home.path().to_path_buf(), Startup).await?;
-@@ -1059,6 +1065,33 @@ async fn compression_preserves_read_only_rollout_permissions() -> anyhow::Result
+@@ -1070,6 +1076,33 @@ async fn compression_preserves_read_only_rollout_permissions() -> anyhow::Result
      Ok(())
  }
 
@@ -446,10 +446,10 @@ index ced0edf245bd0a0d728ae65b9dace29b27bed78e..ef7e58691fbf10f6f28c97dcfef5c5a1
  async fn worker_skips_existing_compressed_archived_rollouts() -> anyhow::Result<()> {
      let home = TempDir::new()?;
 diff --git a/codex-rs/rollout/src/list.rs b/codex-rs/rollout/src/list.rs
-index 3d0073bad0c97b661ba04d05e59471d3fae496eb..965bdd3358e3f07f3875e1e29fdb1e104d9e39d4 100644
+index df3e9272780ab6c7a5609e0c272e29184b1bd41d..94bb954dc01a679e4924c2860764d5604b3f6018 100644
 --- a/codex-rs/rollout/src/list.rs
 +++ b/codex-rs/rollout/src/list.rs
-@@ -1254,12 +1254,12 @@ async fn select_thread_candidates(
+@@ -1267,12 +1267,12 @@ async fn select_thread_candidates(
                  continue;
              }
          }
@@ -976,10 +976,10 @@ index 928c8cbdb675e98ab13fafb8d8c3bc722deb79d1..241026b703c2b7043d382181ff00ce8a
  mod tests {
      use std::time::Duration;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index eaa1a84975979411382d8f5099ca7ca1829332ba..9d069b8b0e6b3dd3313d92d059e2af033db9d6a9 100644
+index bc46b210465b6176692fcb6e84dadd31625291d8..b7ce1758979f0f196ccfb35e38975f74c17bd5dd 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1773,8 +1773,6 @@ impl ThreadStore for LocalThreadStore {
+@@ -1835,8 +1835,6 @@ impl ThreadStore for LocalThreadStore {
 
      fn archive_thread(&self, params: ArchiveThreadParams) -> ThreadStoreFuture<'_, ()> {
          Box::pin(async move {
@@ -988,7 +988,7 @@ index eaa1a84975979411382d8f5099ca7ca1829332ba..9d069b8b0e6b3dd3313d92d059e2af03
              archive_thread::archive_threads(
                  self,
                  ArchiveThreadsParams {
-@@ -1791,12 +1789,7 @@ impl ThreadStore for LocalThreadStore {
+@@ -1853,12 +1851,7 @@ impl ThreadStore for LocalThreadStore {
          &self,
          params: ArchiveThreadsParams,
      ) -> ThreadStoreFuture<'_, Vec<ThreadId>> {

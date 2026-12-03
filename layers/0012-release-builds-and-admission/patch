@@ -230,10 +230,10 @@ index 0000000000000000000000000000000000000000..f466fdf6bafd1c437a968f1929e7d790
 +          files: dist/**
 +          prerelease: true
 diff --git a/codex-rs/app-server-protocol/scripts/write_schema_fixtures.py b/codex-rs/app-server-protocol/scripts/write_schema_fixtures.py
-index 65432a219e7a0902e5e17eac1a6f5e7f53e24bd5..d771c2cf2d9107b9de4c37d0a81de319d020c98d 100644
+index bf354e108948bf10924b80dd62eea44a6c9e4356..68605dad185dd405b3261168f39eb1e4ee56c2aa 100644
 --- a/codex-rs/app-server-protocol/scripts/write_schema_fixtures.py
 +++ b/codex-rs/app-server-protocol/scripts/write_schema_fixtures.py
-@@ -40,15 +40,15 @@ def main() -> None:
+@@ -41,15 +41,15 @@ def main() -> None:
 
      subprocess.run(
          [
@@ -742,7 +742,7 @@ index 35467c8fd206f2ddcaa0f61a952361a67b04ef28..20cd6bc1d568f6ed33d86341be66cd34
  mod fs;
  #[path = "gateway_oauth_tests.rs"]
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index e25dd777910f2d4e87c5d0ae2b124a8c617072c7..0dd8c266138bea4afdd0e931747ca5f215bc74ff 100644
+index 7dd50802895c644f3cb423fe34309c6743cc1d77..7e0ac39a28f19bf7572d738c0e2113f860cdc634 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
 @@ -1,3 +1,6 @@

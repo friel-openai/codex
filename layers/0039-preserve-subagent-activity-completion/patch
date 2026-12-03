@@ -141,10 +141,10 @@ index 692f7d03d70f25369edc76fe2bd566e47f20eb3a..86e28de7bdb3018a382fcda14f6ffbd1
      }
 
 diff --git a/codex-rs/thread-store/src/local/rollout_migration_tests.rs b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-index f428c2b8790caa5dc6523dd563a37fa90a033679..8e06697f243a8a174b720902ed873eeeb2378679 100644
+index 63a1dc84ee5a24b3eeb53e90774a71375489a8c2..4e9eb1dba470f0ebec1b62588c36a6cd198087bf 100644
 --- a/codex-rs/thread-store/src/local/rollout_migration_tests.rs
 +++ b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-@@ -7647,6 +7647,86 @@ async fn migration_refuses_archived_compressed_malformed_reference_without_mater
+@@ -7646,6 +7646,86 @@ async fn migration_refuses_archived_compressed_malformed_reference_without_mater
      assert_no_migration_artifacts(home.path(), &compressed, thread_id).await;
  }
 

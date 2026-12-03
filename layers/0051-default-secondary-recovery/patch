@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
-index e25d4352bcc45350545b19281b12f4ee32466893..07d98f7d4144e387c3233de695b725a7ddcab33f 100644
+index 004f7eacf91aab4a9adbc254bf46317211c9c9ea..6be6ea3b255ddbd1fe9baffd39efdded38fcf215 100644
 --- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
 +++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
-@@ -925,15 +925,128 @@ async fn later_turn_denies_stdin_for_terminal_in_quarantined_default_secondary()
+@@ -924,15 +924,128 @@ async fn later_turn_denies_stdin_for_terminal_in_quarantined_default_secondary()
 
  #[tokio::test]
  async fn initially_unavailable_default_secondary_joins_an_ordinary_later_turn() -> Result<()> {
@@ -134,7 +134,7 @@ index e25d4352bcc45350545b19281b12f4ee32466893..07d98f7d4144e387c3233de695b725a7
      use codex_app_server_protocol::EnvironmentAddResponse;
      use codex_app_server_protocol::EnvironmentInfoResponse;
      use codex_app_server_protocol::EnvironmentStatusKind;
-@@ -970,21 +1083,30 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
+@@ -969,21 +1082,30 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
              responses::ev_completed(id),
          ])
      };
@@ -179,7 +179,7 @@ index e25d4352bcc45350545b19281b12f4ee32466893..07d98f7d4144e387c3233de695b725a7
      let codex_home = TempDir::new()?;
      let workspace_dir = TempDir::new()?;
      let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
-@@ -1142,29 +1264,38 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
+@@ -1141,29 +1263,38 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
      } else {
          assert_eq!(ready_addr, original_addr);
      }
@@ -240,7 +240,7 @@ index e25d4352bcc45350545b19281b12f4ee32466893..07d98f7d4144e387c3233de695b725a7
      }
 
      let later = timeout(
-@@ -1177,15 +1308,87 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
+@@ -1176,15 +1307,87 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
      .await??;
      assert_eq!(later.turn.status, TurnStatus::Completed);
      assert_ne!(first.turn.id, later.turn.id);
@@ -335,7 +335,7 @@ index e25d4352bcc45350545b19281b12f4ee32466893..07d98f7d4144e387c3233de695b725a7
      let instructions = input
          .iter()
          .rfind(|text| text.starts_with("# AGENTS.md instructions"))
-@@ -1199,7 +1402,7 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
+@@ -1198,7 +1401,7 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
                  .all(|text| !text.contains(REMOTE_INSTRUCTIONS)),
              "the replacement's instructions must not reach this thread"
          );
@@ -344,7 +344,7 @@ index e25d4352bcc45350545b19281b12f4ee32466893..07d98f7d4144e387c3233de695b725a7
              .function_call_output_content_and_success(LATER_CALL)
              .context("denial of exec on the replacement registration")?;
          assert_ne!(success, Some(true));
-@@ -1216,7 +1419,7 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
+@@ -1215,7 +1418,7 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
          return Ok(());
      }
      assert!(instructions.contains(REMOTE_INSTRUCTIONS), "{instructions}");
@@ -353,7 +353,7 @@ index e25d4352bcc45350545b19281b12f4ee32466893..07d98f7d4144e387c3233de695b725a7
          .function_call_output_content_and_success(LATER_CALL)
          .context("exec output from the newly attached executor")?;
      assert_ne!(success, Some(false));
-@@ -1226,9 +1429,12 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
+@@ -1225,9 +1428,12 @@ async fn check_initial_default_secondary_admission(replace_registration: bool) -
          .find_map(|line| line.strip_prefix("Process running with session ID "))
          .context("expected an open terminal on the newly attached executor")?
          .parse()?;
@@ -370,7 +370,7 @@ index e25d4352bcc45350545b19281b12f4ee32466893..07d98f7d4144e387c3233de695b725a7
      assert_eq!(command["params"]["metadata"]["threadId"], thread_id);
      assert_eq!(command["params"]["metadata"]["toolCallId"], LATER_CALL);
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 44b64bd700eb34de3fb9610d0aa024622ec5b7bc..fbf062dde219871b5111370c00ef342e3ff48ed4 100644
+index 1a00f78fd14048c70270085deb4f79bff18d7b8b..cc7a48d83529b0ba753bd39a68dfbcf9e7774a05 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -6,6 +6,7 @@ use std::sync::Arc;
@@ -408,7 +408,7 @@ index 44b64bd700eb34de3fb9610d0aa024622ec5b7bc..fbf062dde219871b5111370c00ef342e
  /// Records whether a normalized config should follow later thread setting updates.
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
  pub(crate) enum EnvironmentConfigOrigin {
-@@ -412,9 +418,10 @@ pub(crate) struct InitialDefaultSecondary {
+@@ -441,9 +447,10 @@ pub(crate) struct InitialDefaultSecondary {
  }
 
  /// The registration present at startup, or the first registration captured while it was absent.
@@ -420,7 +420,7 @@ index 44b64bd700eb34de3fb9610d0aa024622ec5b7bc..fbf062dde219871b5111370c00ef342e
  }
 
  impl InitialSecondaryRegistration {
-@@ -424,111 +431,12 @@ impl InitialSecondaryRegistration {
+@@ -453,111 +460,12 @@ impl InitialSecondaryRegistration {
              Self::First(capture) => capture.get(),
          }
      }
@@ -536,7 +536,7 @@ index 44b64bd700eb34de3fb9610d0aa024622ec5b7bc..fbf062dde219871b5111370c00ef342e
      }
  }
 
-@@ -762,7 +670,8 @@ impl ThreadEnvironments {
+@@ -791,7 +699,8 @@ impl ThreadEnvironments {
                      Some(registration) => Some(InitialSecondaryRegistration::Existing(
                          Arc::downgrade(registration),
                      )),
@@ -546,7 +546,7 @@ index 44b64bd700eb34de3fb9610d0aa024622ec5b7bc..fbf062dde219871b5111370c00ef342e
                  };
                  if let Some(recovery_registration) = recovery_registration {
                      let original = Arc::new(InitialDefaultSecondary {
-@@ -771,13 +680,11 @@ impl ThreadEnvironments {
+@@ -800,13 +709,11 @@ impl ThreadEnvironments {
                          revoked: CancellationToken::new(),
                          background: Some(BackgroundSecondaryVerification {
                              limit: Arc::clone(&limit),
@@ -562,7 +562,7 @@ index 44b64bd700eb34de3fb9610d0aa024622ec5b7bc..fbf062dde219871b5111370c00ef342e
                      initially_unavailable
                          .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
                  }
-@@ -1841,12 +1748,8 @@ impl ThreadEnvironments {
+@@ -1903,12 +1810,8 @@ impl ThreadEnvironments {
                          if attempt.original.background.is_some() {
                              let original = Arc::clone(&attempt.original);
                              if let Some(config) = background_config
@@ -577,7 +577,7 @@ index 44b64bd700eb34de3fb9610d0aa024622ec5b7bc..fbf062dde219871b5111370c00ef342e
                              {
                                  attempt.revoked = revoked.clone();
                                  environment.initial_recovery =
-@@ -3028,7 +2931,7 @@ mod tests {
+@@ -3076,7 +2979,7 @@ mod tests {
                  .await;
          let original = Arc::new(InitialDefaultSecondary {
              rejection: rejection.clone(),
@@ -586,7 +586,7 @@ index 44b64bd700eb34de3fb9610d0aa024622ec5b7bc..fbf062dde219871b5111370c00ef342e
              revoked: CancellationToken::new(),
              background: None,
          });
-@@ -3067,7 +2970,7 @@ mod tests {
+@@ -3115,7 +3018,7 @@ mod tests {
                  .await;
          let original = Arc::new(InitialDefaultSecondary {
              rejection: rejection.clone(),
@@ -845,7 +845,7 @@ index 0000000000000000000000000000000000000000..58b60059f2b43a5e71be0f9d6a2fef10
 +    }
 +}
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index 9e18ea5fa381f4c3a1e1c96885a2c42b99d0576a..95d83b48b00f5096d49f8775a8305c99abc36caa 100644
+index 912ff8b5b6121461228663456ff88469982d7dd4..7907a026a5bf2f56d65adf8383d755e25d4c6ab4 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
 @@ -16,6 +16,7 @@ use tracing::debug_span;
@@ -856,7 +856,7 @@ index 9e18ea5fa381f4c3a1e1c96885a2c42b99d0576a..95d83b48b00f5096d49f8775a8305c99
  use crate::session::thread_settings;
  use crate::session::turn_input;
 
-@@ -326,6 +327,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -335,6 +336,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
          let mut state = sess.state.lock().await;
          // Stop admission and take the current warmup together so resume cannot replace it.
          state.shutting_down = true;
@@ -869,10 +869,10 @@ index 9e18ea5fa381f4c3a1e1c96885a2c42b99d0576a..95d83b48b00f5096d49f8775a8305c99
      };
      if let Some(startup_prewarm) = startup_prewarm {
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 5f50cac172f6137403c3c9b50627ee40e4e85bcd..6b981c286136e87c08e4d21a9126a25c9e362d29 100644
+index f761bb52d5333aa1bc1d441587cea725ea874864..e62055a08e3b74bd5fd680a29dee9b46f39b2272 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -492,7 +492,7 @@ impl SessionConfiguration {
+@@ -496,7 +496,7 @@ impl SessionConfiguration {
                          if Arc::ptr_eq(previous, current))
                  })
              {

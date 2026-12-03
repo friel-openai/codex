@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
-index 07d98f7d4144e387c3233de695b725a7ddcab33f..5dab01608ed9e71e7d1e2b15dc153ba7078f536d 100644
+index 6be6ea3b255ddbd1fe9baffd39efdded38fcf215..134b7347175ca562925e883ea6db6d7744c7eeab 100644
 --- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
 +++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
-@@ -2342,13 +2342,17 @@ async fn exercise_first_registration_race(scenario: FirstRegistrationRace) -> Re
+@@ -2341,13 +2341,17 @@ async fn exercise_first_registration_race(scenario: FirstRegistrationRace) -> Re
              responses::ev_completed(id),
          ])
      };
@@ -25,7 +25,7 @@ index 07d98f7d4144e387c3233de695b725a7ddcab33f..5dab01608ed9e71e7d1e2b15dc153ba7
      let codex_home = TempDir::new()?;
      let workspace_dir = TempDir::new()?;
      let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
-@@ -2528,6 +2532,124 @@ async fn exercise_first_registration_race(scenario: FirstRegistrationRace) -> Re
+@@ -2527,6 +2531,124 @@ async fn exercise_first_registration_race(scenario: FirstRegistrationRace) -> Re
      Ok(())
  }
 
@@ -150,7 +150,7 @@ index 07d98f7d4144e387c3233de695b725a7ddcab33f..5dab01608ed9e71e7d1e2b15dc153ba7
  #[tokio::test]
  async fn thread_resume_bounds_saved_implicit_environment_discovery_and_keeps_required_environments()
  -> Result<()> {
-@@ -2688,6 +2810,26 @@ async fn thread_resume_bounds_saved_implicit_environment_discovery_and_keeps_req
+@@ -2687,6 +2809,26 @@ async fn thread_resume_bounds_saved_implicit_environment_discovery_and_keeps_req
          }
      }
 
@@ -178,10 +178,10 @@ index 07d98f7d4144e387c3233de695b725a7ddcab33f..5dab01608ed9e71e7d1e2b15dc153ba7
          &mut app_server,
          &required_id,
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 7e512fb80f8fec4b741f9ee81655cca2b5476c7b..18e7f2664d535d0938ff62087ff938b05ef4b0d2 100644
+index 9a59b9591a40e6cff4edb97f2917197a95a962eb..246f4a23687d5ce05488aef3c4d13ef4bbba55dd 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -2855,35 +2855,34 @@ impl ThreadManager {
+@@ -2887,35 +2887,34 @@ impl ThreadManager {
          let inherited_selection = options.environments.is_none();
          options.environments = options.environments.or(environments);
          if inherited_selection

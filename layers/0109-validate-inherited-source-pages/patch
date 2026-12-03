@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 9e37fba0481505eecd905b3b986d2c0f885b3d4e..9593936f1eafe5798b14ecc5a49e73f990e1fd6e 100644
+index 654c8dca744db615182b3d1dbbb0e7e44176f9b0..dee07c97f9664868a81dd3a27dc377770ebfa549 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4618,6 +4618,18 @@ impl ThreadRequestProcessor {
+@@ -4628,6 +4628,18 @@ impl ThreadRequestProcessor {
              .await
              .map_err(thread_read_view_error)?
          };
@@ -21,7 +21,7 @@ index 9e37fba0481505eecd905b3b986d2c0f885b3d4e..9593936f1eafe5798b14ecc5a49e73f9
          let has_live_running_thread = match loaded_thread.as_ref() {
              Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
              None => false,
-@@ -5586,6 +5598,11 @@ impl ThreadRequestProcessor {
+@@ -5596,6 +5608,11 @@ impl ThreadRequestProcessor {
          // Reference expansion still validates ancestors; publication readers remain strict.
          let (active_lines, _, _) =
              codex_rollout::RolloutRecorder::load_rollout_lines(rollout_path).await?;
@@ -33,7 +33,7 @@ index 9e37fba0481505eecd905b3b986d2c0f885b3d4e..9593936f1eafe5798b14ecc5a49e73f9
          if matches!(sort_direction, SortDirection::Asc) && cursor.is_none() {
              return Ok(LegacyHistoryWindow {
                  items: codex_rollout::materialize_recent_rollout_lines_from(
-@@ -5761,7 +5778,7 @@ impl ThreadRequestProcessor {
+@@ -5771,7 +5788,7 @@ impl ThreadRequestProcessor {
              {
                  return Ok(LegacyHistoryWindow {
                      items,
@@ -1034,10 +1034,10 @@ index 8ff65fb592f294b02a56e1c7560c22c52d7fcba1..15cb41fc1b2aee0b91095712e9184dba
      home: &Path,
  ) -> (ThreadId, PathBuf, PathBuf, HistoryPosition) {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 5e6af6320a730032960013216b87b7327ceb29a9..bda4a104c52ff93a31de8c76c87467c2f3b2b440 100644
+index 794f500812e5b3aba4ddffc4ec9d4440f7462e41..d9a195514612d9294db7f5527176d6e041919b45 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -13648,12 +13648,218 @@ async fn non_attached_rotated_pages_reject_missing_inherited_source() {
+@@ -13650,12 +13650,218 @@ async fn non_attached_rotated_pages_reject_missing_inherited_source() {
          ["last-turn", "first-turn", "older-turn", "parent-turn"]
      );
      fs::remove_file(hidden).unwrap();

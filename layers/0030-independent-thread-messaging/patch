@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/src/extensions.rs b/codex-rs/app-server/src/extensions.rs
-index caa9b4da77c8ae870e08b573d90ffad14c0450d0..651660b3031c5eb48ff71fab8bde525c31b0b529 100644
+index 1dcad2566d7ec025ef99f0276e4cf497e3ce1a8c..1f07f6aad806dc773ec6d2e444a018d8ed63849a 100644
 --- a/codex-rs/app-server/src/extensions.rs
 +++ b/codex-rs/app-server/src/extensions.rs
 @@ -84,6 +84,7 @@ pub(crate) fn thread_extensions(
@@ -11,7 +11,7 @@ index caa9b4da77c8ae870e08b573d90ffad14c0450d0..651660b3031c5eb48ff71fab8bde525c
          codex_goal_extension::install_with_backend(
              &mut builder,
 diff --git a/codex-rs/core/src/compact.rs b/codex-rs/core/src/compact.rs
-index 7eface70e1d5bbae1c00eeee78ac1501140fb68f..c2275c870e3f1c8c6bed92f26531d85b96b601ac 100644
+index a41770b2fd1ca34d79f44a283e1d6a72555843c0..b0317b2daaffac7fce94dd6d363ae418231914fc 100644
 --- a/codex-rs/core/src/compact.rs
 +++ b/codex-rs/core/src/compact.rs
 @@ -22,6 +22,8 @@ use crate::hook_runtime::PostCompactHookOutcome;
@@ -32,10 +32,10 @@ index 7eface70e1d5bbae1c00eeee78ac1501140fb68f..c2275c870e3f1c8c6bed92f26531d85b
          // This replacement history skips `record_conversation_items`; only the appended summary
          // belongs to this compaction turn.
 diff --git a/codex-rs/core/src/compact_remote_history.rs b/codex-rs/core/src/compact_remote_history.rs
-index 25321d6464cdef80976f18118d131a7262a92b5a..551847637acc1a256a9b593f0b064b400383e432 100644
+index 87ae231bf783243ade246c51de971f590293d62b..79e8668e0028bab8bb884e7a5abe782cd10d05ce 100644
 --- a/codex-rs/core/src/compact_remote_history.rs
 +++ b/codex-rs/core/src/compact_remote_history.rs
-@@ -168,6 +168,9 @@ pub(crate) fn trim_function_call_history_to_fit_context_window(
+@@ -171,6 +171,9 @@ pub(crate) fn trim_function_call_history_to_fit_context_window(
  fn rewritten_output_for_context_window(
      envelope: &ResponseItemEnvelope,
  ) -> Option<ResponseItemEnvelope> {
@@ -82,7 +82,7 @@ index c1dde7d9d67c56b070e28448485c4afe392f849b..21b1bf6aa17c2403f5488872cfe493b4
  fn rewritten_output_preserves_harness_metadata() {
      let envelope = ResponseItemEnvelope {
 diff --git a/codex-rs/core/src/compact_remote_v2.rs b/codex-rs/core/src/compact_remote_v2.rs
-index 294cef4d888627ddd2bfd93f22f4a3ace1b364b0..2b09d876415960f0fea3fdcbb846265834607460 100644
+index f9e305c439a75e42f2bbd2fbf8511c37f4ba00c4..6eb7ba53a61f960b16a32e52721801ad94fa6838 100644
 --- a/codex-rs/core/src/compact_remote_v2.rs
 +++ b/codex-rs/core/src/compact_remote_v2.rs
 @@ -19,6 +19,7 @@ use crate::compact::CompactionAnalyticsAttempt;
@@ -94,7 +94,7 @@ index 294cef4d888627ddd2bfd93f22f4a3ace1b364b0..2b09d876415960f0fea3fdcbb8462658
  use crate::compact_model_fallback::record_model_fallback;
  use crate::compact_model_fallback::should_retry_with_current_model;
 diff --git a/codex-rs/core/src/compact_remote_v2_installation.rs b/codex-rs/core/src/compact_remote_v2_installation.rs
-index 5732eb61f6c7ea6c17546b2717993eaa81f89529..00eed499ad27fbdceca49efe043ee26cb2a85c01 100644
+index 04c7f45aabd0c7568b7d5e41a7ee53c62dc3f4bc..437d609458d70817ebfb8b6b9a0501991f4cbe63 100644
 --- a/codex-rs/core/src/compact_remote_v2_installation.rs
 +++ b/codex-rs/core/src/compact_remote_v2_installation.rs
 @@ -225,18 +225,19 @@ async fn build_and_install_compaction(
@@ -129,10 +129,10 @@ index 5732eb61f6c7ea6c17546b2717993eaa81f89529..00eed499ad27fbdceca49efe043ee26c
              previous_items,
              &mut compacted_history,
 diff --git a/codex-rs/core/src/context_manager/history.rs b/codex-rs/core/src/context_manager/history.rs
-index 9600a6a9401272d50faa517c3c9a4cc3ba13a8db..191b48db6404a5c794be11c072e27ad21eb6839f 100644
+index f5411019f14950cca8ef26f35fbcd8a4e55e95d6..f5956887ee028423e293ce25f835ea232eae93ee 100644
 --- a/codex-rs/core/src/context_manager/history.rs
 +++ b/codex-rs/core/src/context_manager/history.rs
-@@ -660,6 +660,11 @@ impl ContextManager {
+@@ -690,6 +690,11 @@ impl ContextManager {
          metadata: Option<&CodexHarnessMetadata>,
          policy: TruncationPolicy,
      ) -> ResponseItem {
@@ -1190,10 +1190,10 @@ index 0000000000000000000000000000000000000000..ec21030fe941b331d166492ba9bc1c92
 +    assert!(!is_independent_thread_message(&message.item));
 +}
 diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
-index 627efe02243cfa1a7e744fdbdfba2de52c052643..29e7abaa37cd66930f246b9c3c6abc6ced8ac1e1 100644
+index 3f839e010ea8af281a63039b60fc073a8e9a01c6..7fb9cec2526fa40d4d9d59026458caec803ef6d2 100644
 --- a/codex-rs/core/src/lib.rs
 +++ b/codex-rs/core/src/lib.rs
-@@ -93,6 +93,8 @@ pub use rollout_budget::RolloutBudget;
+@@ -95,6 +95,8 @@ pub use rollout_budget::RolloutBudget;
  pub use rollout_budget::RolloutBudgetReminder;
  mod agent_communication;
  pub use agent_communication::PendingAgentMessage;
@@ -1203,10 +1203,10 @@ index 627efe02243cfa1a7e744fdbdfba2de52c052643..29e7abaa37cd66930f246b9c3c6abc6c
  mod code_mode_host;
  mod codex_delegate;
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 5050b4fa9300bc4bb01c2572efae6e8dca1adb48..04f212453511c10ed3d589963aafd8651b6d5979 100644
+index 75cf8da7b60677396e132bfa3e49d270e3cfa37c..e9eeb0095d8b44745b51e6dce96c687af2d57f56 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -5574,6 +5574,7 @@ impl Session {
+@@ -5630,6 +5630,7 @@ impl Session {
              executor_hook_sources,
              mcp,
              required_mcp_servers: required_servers.to_vec(),
@@ -1215,18 +1215,19 @@ index 5050b4fa9300bc4bb01c2572efae6e8dca1adb48..04f212453511c10ed3d589963aafd865
              loaded_agents_md,
              context_transition: Default::default(),
 diff --git a/codex-rs/core/src/session/step_context.rs b/codex-rs/core/src/session/step_context.rs
-index 5365808a73974b80070fe193caaab79a2d04150c..66634a2046976f571d485e554ce7bc9ed4a4bb58 100644
+index b05600f48f4261fea63251a7cacc3ba36e47128c..3485ba60cb03302572b6b3b5f6cefaa0ae525e03 100644
 --- a/codex-rs/core/src/session/step_context.rs
 +++ b/codex-rs/core/src/session/step_context.rs
-@@ -21,6 +21,7 @@ use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
+@@ -21,7 +21,7 @@ use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
  use codex_model_provider_info::GCP_PROVIDER_ID;
  use codex_otel::SessionTelemetry;
  use codex_plugin::ExecutorPluginHookSource;
+-use codex_protocol::config_types::ModeKind;
 +use codex_protocol::dynamic_tools::DynamicToolSpec;
  use codex_protocol::items::ModelInvocationContext;
  use codex_protocol::protocol::TurnContextItem;
  use tokio_util::sync::CancellationToken;
-@@ -59,6 +60,8 @@ pub(crate) struct StepContext {
+@@ -64,6 +64,8 @@ pub(crate) struct StepContext {
      /// A model reroute preserves these names when it rebuilds the step so steering input does not
      /// lose a server that was not required by the original turn input.
      pub(crate) required_mcp_servers: Vec<String>,
@@ -1236,7 +1237,7 @@ index 5365808a73974b80070fe193caaab79a2d04150c..66634a2046976f571d485e554ce7bc9e
      pub(crate) tool_router: Arc<ToolRouter>,
      /// The canonical AGENTS.md value observed with this environment snapshot.
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index d9ff69648fc2c2cf800985c0a01c6985cf98373e..a5cc9f174a92b9f0ffd2d5aee3f392455c5c471b 100644
+index 50125733945b65421d67aefa610b10b21fe6acd9..6b3156387b1f726a343761947c78c86e8004de75 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -339,6 +339,7 @@ impl StepContext {
@@ -1248,7 +1249,7 @@ index d9ff69648fc2c2cf800985c0a01c6985cf98373e..a5cc9f174a92b9f0ffd2d5aee3f39245
                  ToolRegistry::empty_for_test(),
                  Vec::new(),
 diff --git a/codex-rs/core/src/tools/spec_plan.rs b/codex-rs/core/src/tools/spec_plan.rs
-index c3f7cb84b706ab7e4b845953bba1cfa799a2464c..62806f0c0fd49c94ef6b9e4a4b28dc728a1aed5c 100644
+index adf8732dd06d5c00547a875ddc593be0df5e64c6..c32aac513c92c97d0dd6ea09dfb06a6c9aaeb94a 100644
 --- a/codex-rs/core/src/tools/spec_plan.rs
 +++ b/codex-rs/core/src/tools/spec_plan.rs
 @@ -159,6 +159,8 @@ pub(crate) fn build_tool_router(

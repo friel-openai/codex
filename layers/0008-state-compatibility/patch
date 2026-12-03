@@ -1809,7 +1809,7 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
      repair_legacy_recency_migration_version(&pool, &STATE_MIGRATOR)
          .await
 diff --git a/codex-rs/state/src/sqlite.rs b/codex-rs/state/src/sqlite.rs
-index 11cfc1356eff013be51d4c655aa4b48b3a390648..aaf8fdaaa2ad88602ecb6455c78002cb6a858907 100644
+index 79cad72ab3f112d181ebd0ca7c94acaca4dc66a8..e9ae83dce852478a7d9add7ae1b9c0b74cb01e0c 100644
 --- a/codex-rs/state/src/sqlite.rs
 +++ b/codex-rs/state/src/sqlite.rs
 @@ -11,6 +11,7 @@

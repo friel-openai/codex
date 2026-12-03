@@ -23,7 +23,7 @@ index d4f98f635c1e95978a698baa3d4dc5df6aecfcfb..194a8e1a229a0dc2ff3be9ab17359b84
                  cursor: None,
                  limit: Some(50),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_list.rs b/codex-rs/app-server/tests/suite/v2/thread_list.rs
-index 0f2e346d01f57e30800df46c92a32de777810873..f1a50157ad59844903c3480348d9449409ab6722 100644
+index c78482de4c1088984b35b6de3d2b01b65a6257ee..4be868009844a6ca7854a61a28752c081358451c 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_list.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_list.rs
 @@ -2125,6 +2125,7 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
@@ -119,10 +119,10 @@ index 8e703715a8c41b6704128b6cbca6a18f09f58dae..96060fe2c01c6d3b0861787851f40f37
                      cursor: None,
                      limit: Some(200),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_start.rs b/codex-rs/app-server/tests/suite/v2/thread_start.rs
-index 66b0096ccba2e89ae81d164f8d082c27b7387e13..c7ac8a0552613a50eab7814d1cba809ae9f7e06a 100644
+index 714cc4113d8d1836f3e87bf95a057d34115f5a2b..62dee81c11737c9c4969d736a74ce5441ceddc54 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_start.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_start.rs
-@@ -1218,6 +1218,7 @@ async fn thread_start_system_ephemeral_stays_unpersisted_with_debug_materializat
+@@ -1380,6 +1380,7 @@ async fn thread_start_system_ephemeral_stays_unpersisted_with_debug_materializat
              .send_thread_list_request(ThreadListParams {
                  include_attached_threads: false,
                  current_account_only: false,
@@ -131,10 +131,10 @@ index 66b0096ccba2e89ae81d164f8d082c27b7387e13..c7ac8a0552613a50eab7814d1cba809a
                  cursor: None,
                  limit: Some(50),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-index 6fa2d533f0a9f9f07b3efb9dfb71849c7d3814a3..3b61fbf9edbb6a3fd4ce1458ec19054c4262441b 100644
+index ae51e0c4e0d89688556a0d9231cbdb7cc0d953b8..659a9edea0cd6e4f2e6a16f5caa8b6d244c4869e 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-@@ -446,7 +446,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -447,7 +447,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
              TurnItem::AgentMessage(AgentMessageItem {
                  moderation: None,
                  id: format!("agent-{index}"),
@@ -142,7 +142,7 @@ index 6fa2d533f0a9f9f07b3efb9dfb71849c7d3814a3..3b61fbf9edbb6a3fd4ce1458ec19054c
                  questions: None,
                  content: vec![AgentMessageContent::Text {
                      text: format!("recent answer {index}"),
-@@ -566,7 +565,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -567,7 +566,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
                      cursor: None,
                      limit: Some(10),
                      sort_direction: Some(SortDirection::Asc),

@@ -507,7 +507,7 @@ index 7f3d2f229e6e131302f947fbf4626f2ad6bb5fcb..4cfac1164b71c92e9771e7aaf1aece91
              codex_rollout::materialize_rollout_items(home.path(), stable_path.as_path())
                  .await
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index f0b7853e8dbcfe3c03ff18912423f3c733074707..76d648d06cebb7969f097f6306dffb8f72076ae0 100644
+index 4626af96f684df6c3e14cd4fcfa247f479549257..0642315022834c675c1282d3515a2a447c81a504 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
 @@ -26,6 +26,7 @@ pub(super) use projection_certificate::FileIdentity as ProjectionLeafIdentity;
@@ -518,7 +518,7 @@ index f0b7853e8dbcfe3c03ff18912423f3c733074707..76d648d06cebb7969f097f6306dffb8f
  pub(super) use read::has_complete_root_projection_for_resolved;
  pub(super) use read::has_complete_segmented_legacy_projection;
  pub(super) use read::indexed_same_thread_lineage;
-@@ -431,15 +432,60 @@ pub(super) async fn reset_projection_for_replacement(
+@@ -434,15 +435,60 @@ pub(super) async fn reset_projection_for_replacement(
      store: &LocalThreadStore,
      thread_id: ThreadId,
      next_rollout_ordinal: u64,
@@ -582,7 +582,7 @@ index f0b7853e8dbcfe3c03ff18912423f3c733074707..76d648d06cebb7969f097f6306dffb8f
      .await
      .map_err(thread_history_error)?;
      if existing_state
-@@ -448,10 +494,31 @@ pub(super) async fn reset_projection_for_replacement(
+@@ -451,10 +497,31 @@ pub(super) async fn reset_projection_for_replacement(
      {
          return Err(ThreadStoreError::Conflict {
              message: format!(
@@ -615,7 +615,7 @@ index f0b7853e8dbcfe3c03ff18912423f3c733074707..76d648d06cebb7969f097f6306dffb8f
      let lineage_complete = existing_state
          .map(|(encoded_offset, _)| decode_paginated_projection_offset(encoded_offset))
          .transpose()?
-@@ -468,15 +535,19 @@ ON CONFLICT(thread_id) DO UPDATE SET
+@@ -471,15 +538,19 @@ ON CONFLICT(thread_id) DO UPDATE SET
      next_rollout_ordinal = excluded.next_rollout_ordinal
          "#,
      )
@@ -637,7 +637,7 @@ index f0b7853e8dbcfe3c03ff18912423f3c733074707..76d648d06cebb7969f097f6306dffb8f
      Ok(())
  }
 
-@@ -706,6 +777,7 @@ WHERE thread_id = ?
+@@ -709,6 +780,7 @@ WHERE thread_id = ?
      .fetch_optional(&mut *transaction)
      .await
      .map_err(thread_history_error)?;
@@ -645,7 +645,7 @@ index f0b7853e8dbcfe3c03ff18912423f3c733074707..76d648d06cebb7969f097f6306dffb8f
      let (expected_offset, mut next_ordinal, lineage_complete) = match projection_state {
          Some((encoded_offset, next_ordinal)) => {
              let (expected_offset, lineage_complete) =
-@@ -728,9 +800,10 @@ WHERE thread_id = ?
+@@ -731,9 +803,10 @@ WHERE thread_id = ?
          });
      }
 
@@ -657,7 +657,7 @@ index f0b7853e8dbcfe3c03ff18912423f3c733074707..76d648d06cebb7969f097f6306dffb8f
                  &mut transaction,
                  &thread_id,
                  path,
-@@ -747,6 +820,28 @@ WHERE thread_id = ?
+@@ -750,6 +823,28 @@ WHERE thread_id = ?
      } else {
          None
      };

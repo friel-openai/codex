@@ -75,7 +75,7 @@ index 3a4d201cd015d892a2aa2651f5ff69a1d6236e20..e1fe8b326e20c6622af6ebbb68737782
 
  /// Read an existing segmented legacy projection without exposing indexed cursors.
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index a8b2725cad527730db39d8ca205568f93ec7d656..8e484c0bce06a416b9e1d2a057d5b11052c39476 100644
+index 21347efec32a8784eb6707e0761463f5df9781e3..01da6df8de56df7782bbf9e69e55bdb0a39ccf48 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -4729,6 +4729,16 @@ async fn certified_split_turn_pages_do_not_open_unneeded_ancestors() {

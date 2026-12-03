@@ -764,7 +764,7 @@ index 0000000000000000000000000000000000000000..553346d9b969605db647d39d95f4b3e3
 +    Ok(())
 +}
 diff --git a/codex-rs/rollout/src/compression_tests.rs b/codex-rs/rollout/src/compression_tests.rs
-index ef7e58691fbf10f6f28c97dcfef5c5a10ceeaf50..52a689cc67207f2bfbe6d9383ee972c6b670966b 100644
+index 3214b615e5fcd92bbefe40db4170da0ab4821ef9..2cfeac465b9965654b2957fc7a7f4030d80d4336 100644
 --- a/codex-rs/rollout/src/compression_tests.rs
 +++ b/codex-rs/rollout/src/compression_tests.rs
 @@ -32,6 +32,9 @@ use crate::append_rollout_item_to_path;
@@ -778,10 +778,10 @@ index ef7e58691fbf10f6f28c97dcfef5c5a10ceeaf50..52a689cc67207f2bfbe6d9383ee972c6
  async fn full_scan_capacity_preserves_plain_and_compressed_records() -> anyhow::Result<()> {
      let home = TempDir::new()?;
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index f05d7655ef4cee8eb5202db3b787607684129273..032d6b422d6abb045c711b0184756feb299cfab7 100644
+index 9226a6161f30a280670c5ee2a1364588670cd007..b44cfcff975b914150dbf78c48588f9ff2667606 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -228,6 +228,7 @@ pub use reference::materialize_model_context_rollout_items_from;
+@@ -229,6 +229,7 @@ pub use reference::materialize_model_context_rollout_items_from;
  pub use reference::materialize_recent_rollout_items;
  pub use reference::materialize_recent_rollout_lines;
  pub use reference::materialize_recent_rollout_lines_from;
@@ -1667,7 +1667,7 @@ index ccc655eb655a85c8d32ed7be062801968bc5e601..4f67063e34599388ea54c9cff818b97f
          reference_policy,
          needs_repair: false,
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index 9debbbdfd13feea7fb4b5b9d471ebfa8141633af..32c589fd9faf06d838eec92bf95128dc59bd291f 100644
+index 8ebeec56bde90d0b4366d33195798b870563c2e7..a0e1320f4cf4903f303f7a062229ecf7330a9c45 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
 @@ -1,4 +1,6 @@
@@ -1687,7 +1687,7 @@ index 9debbbdfd13feea7fb4b5b9d471ebfa8141633af..32c589fd9faf06d838eec92bf95128dc
  use tracing::warn;
 
  use super::LocalThreadStore;
-@@ -493,17 +492,6 @@ async fn build_segmented_legacy_history_projection(
+@@ -499,17 +498,6 @@ async fn build_segmented_legacy_history_projection(
      }
 
      let lineage = segmented_legacy_rollout_paths(store, thread_id, rollout_path).await?;
@@ -1705,7 +1705,7 @@ index 9debbbdfd13feea7fb4b5b9d471ebfa8141633af..32c589fd9faf06d838eec92bf95128dc
 
      let rollout_id = super::thread_rollout_resolver::rollout_id_from_path_or_legacy_thread_id(
          rollout_path,
-@@ -511,16 +499,15 @@ async fn build_segmented_legacy_history_projection(
+@@ -517,16 +505,15 @@ async fn build_segmented_legacy_history_projection(
          ThreadHistoryMode::Legacy,
      )?;
      let projection = super::thread_history::projection_state(store, rollout_id).await?;
@@ -1725,7 +1725,7 @@ index 9debbbdfd13feea7fb4b5b9d471ebfa8141633af..32c589fd9faf06d838eec92bf95128dc
          )
          .await;
      }
-@@ -583,6 +570,22 @@ async fn build_segmented_legacy_history_projection(
+@@ -589,6 +576,22 @@ async fn build_segmented_legacy_history_projection(
      Ok(builder)
  }
 
@@ -1748,7 +1748,7 @@ index 9debbbdfd13feea7fb4b5b9d471ebfa8141633af..32c589fd9faf06d838eec92bf95128dc
  async fn segmented_legacy_rollout_paths(
      store: &LocalThreadStore,
      thread_id: ThreadId,
-@@ -709,21 +712,19 @@ async fn stream_segmented_legacy_history_builder(
+@@ -715,21 +718,19 @@ async fn stream_segmented_legacy_history_builder(
      let mut builder = ThreadHistoryBuilder::new();
      builder.handle_rollout_item_with_changes(&canonical_session_meta);
      for rollout_path in lineage {
@@ -2345,7 +2345,7 @@ index 78ae92cfd45060365ff8d24f25777f1a6e468a5d..35cdacfffcf1cc05eeafa750be262f3f
      let db_path = store.config.sqlite.thread_history_db_path();
      let db_exists = tokio::fs::try_exists(db_path)
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index c7ae96b4f3f9a4e76ca7c43478e7eb3a5446c794..87e06be91b048d88dddfeaab8892956a6b16397c 100644
+index 1f0ccaf2a8e4704f76aac7d65cc2397ce8192934..a0206fd5907c23e0ce96ae48bfb007fb04b69560 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -519,6 +519,11 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
@@ -2386,7 +2386,7 @@ index c7ae96b4f3f9a4e76ca7c43478e7eb3a5446c794..87e06be91b048d88dddfeaab8892956a
      assert!(older_turn_page.turns[0].items.is_empty());
 
      let oldest_turn_page = indexed_projected_turn_page(
-@@ -4529,23 +4546,58 @@ async fn assert_native_lineage_pagination(
+@@ -4531,23 +4548,58 @@ async fn assert_native_lineage_pagination(
          matches!(store.list_items(anchored).await, Err(ThreadStoreError::InvalidRequest { message }) if message == "cursor.itemId does not identify an item in the requested history scope")
      );
 
@@ -2475,10 +2475,10 @@ index 3e41d0afd60d5c85f089806c3786975ee52300f4..7bfa5d3d61a26b5fadeaeec63fb53d1e
      status,
      error_json,
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization.rs b/codex-rs/thread-store/src/local/thread_history_materialization.rs
-index 308c84aaaabad6aa8d6cdadc1f7861cbf0e934cb..6411ab4a7287434e1f4190dca7da7f9e18447df4 100644
+index f7cf5fd8d7460bf5341e84554df5585ab44dff8b..42e77fe2409faa5f2f1740a2a0e113c94ee2485b 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization.rs
-@@ -807,7 +807,7 @@ fn thread_history_error(err: impl std::fmt::Display) -> ThreadStoreError {
+@@ -808,7 +808,7 @@ fn thread_history_error(err: impl std::fmt::Display) -> ThreadStoreError {
      }
  }
 
@@ -2487,7 +2487,7 @@ index 308c84aaaabad6aa8d6cdadc1f7861cbf0e934cb..6411ab4a7287434e1f4190dca7da7f9e
      batches: tokio::sync::mpsc::Receiver<Vec<Vec<u8>>>,
      pending_lines: std::vec::IntoIter<Vec<u8>>,
      worker: Option<tokio::task::JoinHandle<io::Result<()>>>,
-@@ -815,7 +815,7 @@ struct LegacyProjectionReader {
+@@ -816,7 +816,7 @@ struct LegacyProjectionReader {
  }
 
  impl LegacyProjectionReader {
@@ -2496,7 +2496,7 @@ index 308c84aaaabad6aa8d6cdadc1f7861cbf0e934cb..6411ab4a7287434e1f4190dca7da7f9e
          loop {
              if let Some(line) = self.pending_lines.next() {
                  return Ok(Some(line));
-@@ -835,7 +835,7 @@ impl LegacyProjectionReader {
+@@ -836,7 +836,7 @@ impl LegacyProjectionReader {
      }
  }
 

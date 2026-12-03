@@ -1,5 +1,5 @@
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index f3ae8b19180c9a53ba8d66e782762dbcef8ba7ab..5f1c2e641b5240e64237c0137b99f3938405ad7d 100644
+index a49858a4b22170f933cac1cfc7e065e18d17104f..3b7714e1ee0d5c7ee451a95436e00afaa37a6cce 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
 @@ -183,6 +183,7 @@ pub use list::read_session_meta_line_exact;
@@ -11,10 +11,10 @@ index f3ae8b19180c9a53ba8d66e782762dbcef8ba7ab..5f1c2e641b5240e64237c0137b99f393
  pub use maintenance::MAX_CONCURRENT_ROLLOUT_MIGRATIONS;
  pub use maintenance::RolloutMaintenanceGuard;
 diff --git a/codex-rs/rollout/src/list.rs b/codex-rs/rollout/src/list.rs
-index 8207c18cf4d7a96ee8ec62ea5a3de7de7c31e4ef..1736b1a3e1da7786f979325328d7eba9334bb1ef 100644
+index a81833c5c55f50bbce8b69ba1987c789270625e7..36b510a58e14bdcf04a2d48bb6586b6aeb5ca210 100644
 --- a/codex-rs/rollout/src/list.rs
 +++ b/codex-rs/rollout/src/list.rs
-@@ -2280,8 +2280,27 @@ pub async fn index_rollout_paths_by_rollout_id(
+@@ -2296,8 +2296,27 @@ pub async fn index_rollout_paths_by_rollout_id(
  pub async fn snapshot_rollout_paths_by_rollout_id(
      codex_home: &Path,
      rollout_ids: &HashSet<RolloutId>,
@@ -42,7 +42,7 @@ index 8207c18cf4d7a96ee8ec62ea5a3de7de7c31e4ef..1736b1a3e1da7786f979325328d7eba9
      let mut directories = DirectorySnapshot {
          directories: Vec::new(),
          valid: true,
-@@ -2290,9 +2309,18 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
+@@ -2306,9 +2325,18 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
          visit_rollout_filenames_recording::<()>(
              codex_home.join(subdir).as_path(),
              /*excluded_path*/ None,
@@ -63,7 +63,7 @@ index 8207c18cf4d7a96ee8ec62ea5a3de7de7c31e4ef..1736b1a3e1da7786f979325328d7eba9
                  ControlFlow::Continue(())
              },
              Some(&mut directories),
-@@ -2302,6 +2330,9 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
+@@ -2318,6 +2346,9 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
      if !directories.valid {
          return Ok(None);
      }

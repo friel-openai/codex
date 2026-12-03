@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
-index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b05a2482a1 100644
+index 3f27af10aee55ef27bd3dc4bca7a56c215cd7926..d9fba8aeced0c8510fdbbb968e4fedc968bbfbc4 100644
 --- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
 +++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
 @@ -1,6 +1,10 @@
@@ -13,7 +13,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
  use std::sync::Arc;
  use std::sync::atomic::AtomicBool;
  use std::sync::atomic::AtomicUsize;
-@@ -126,8 +130,9 @@ async fn wait_for_optional_secondary_verification(
+@@ -125,8 +129,9 @@ async fn wait_for_optional_secondary_verification(
  async fn register_inert_restart_workers(
      app: &mut TestAppServer,
      address: std::net::SocketAddr,
@@ -24,7 +24,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
          let request = app
              .send_raw_request(
                  "environment/add",
-@@ -199,6 +204,117 @@ async fn saved_restart_settings(path: &Path) -> Result<ThreadSettingsSnapshot> {
+@@ -198,6 +203,117 @@ async fn saved_restart_settings(path: &Path) -> Result<ThreadSettingsSnapshot> {
          .context("saved child settings")
  }
 
@@ -142,7 +142,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
  fn response_input_contains_call_output(
      request: &wiremock::Request,
      call_id: &str,
-@@ -1092,6 +1208,11 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
+@@ -1091,6 +1207,11 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
  #[test_case::test_case(true, false, true, false, true, 38, false, false, false, true, false; "priority_named_workspace_parent_legacy_child")]
  #[test_case::test_case(true, false, true, false, true, 39, false, false, false, true, false; "priority_named_workspace_parent_then_narrows_denied")]
  #[test_case::test_case(true, false, true, false, true, 40, false, false, false, true, false; "priority_named_workspace_parent_disjoint_worker_denied")]
@@ -154,7 +154,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
  #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
  async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
      fork: bool,
-@@ -1116,11 +1237,15 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1115,11 +1236,15 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
 
      let changed_approval = selection_order == 31;
      let pre_parent_child_turn = selection_order == 32;
@@ -172,7 +172,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
      let named_parent_then_narrows = selection_order == 39;
      let named_disjoint_worker = selection_order == 40;
      let expected_default_denial = matches!(selection_order, 34 | 36);
-@@ -1129,11 +1254,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1128,11 +1253,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
          30 => 12,
          31 | 32 => 29,
          33 => 17,
@@ -186,7 +186,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
      let explicit_selection =
          named_disjoint_worker || matches!(selection_order, 1..=3 | 5 | 7..=9 | 11 | 16 | 21);
      let initially_connected = selection_order != 0;
-@@ -1143,6 +1269,17 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1142,6 +1268,17 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
      let isolated_home = codex_home.path().to_str().context("UTF-8 test home")?;
      let workspace_dir = TempDir::new()?;
      let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
@@ -204,7 +204,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
      let worker_workspace_dir = TempDir::new()?;
      let worker_workspace = if named_disjoint_worker || matches!(selection_order, 9 | 16) {
          worker_workspace_dir
-@@ -1314,9 +1451,33 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1313,9 +1450,33 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
          )?;
      }
      let requests = Arc::new(InstructionDiscoveryRequests::default());
@@ -238,7 +238,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
      let startup_gate = Arc::new(Semaphore::new(0));
      let mut stop = None;
      let mut executor = None;
-@@ -1378,12 +1539,31 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1377,12 +1538,31 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
          let _: serde_json::Value =
              timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
      }
@@ -271,7 +271,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
              sandbox: if explicit_start_workspace {
                  Some(codex_app_server_protocol::SandboxMode::WorkspaceWrite)
              } else if explicit_start_read_only {
-@@ -1622,6 +1802,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1621,6 +1801,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
 
      let mut child_id: Option<String> = None;
      let mut saved_child_settings = None;
@@ -279,7 +279,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
      for (phase, tool, args) in [
          (
              "fresh",
-@@ -1801,6 +1982,8 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1800,6 +1981,8 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                  BOUNDED_RESUME_TIMEOUT,
                  app.start_turn_and_wait_for_completion(TurnStartParams {
                      environments: (phase == "revoked").then(|| local_only.clone()),
@@ -288,7 +288,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
                      permissions: (phase == "resumed"
                          && (selection_order == 17 || named_parent_then_narrows))
                          .then(|| ":read-only".to_string()),
-@@ -1956,6 +2139,59 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1955,6 +2138,59 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                      .any(|command| command.contains(output_marker)),
                  "the child command did not reach process/start"
              );
@@ -348,7 +348,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
              anyhow::ensure!(
                  child_first
                      .expect("child request")
-@@ -1994,6 +2230,93 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -1993,6 +2229,93 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                      "first app-server did not exit cleanly: {status}"
                  );
                  drop(app);
@@ -442,7 +442,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
                  if selection_order >= 4 {
                      saved_child_settings = Some((
                          child_path.clone(),
-@@ -2014,6 +2337,15 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -2013,6 +2336,15 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                  eprintln!(
                      "saved child worker: source={source}, startup_unavailable={unavailable}, implicit={implicit}, order={order:?}"
                  );
@@ -458,7 +458,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
                  if selection_order == 21 {
                      anyhow::ensure!(
                          source == "thread" && !unavailable,
-@@ -2084,6 +2416,34 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -2083,6 +2415,34 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                      executor.take().expect("first executor"),
                  )
                  .await?;
@@ -493,7 +493,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
                  let listener = TcpListener::bind(worker_addr).await?;
                  let (next_stop, stopped) = oneshot::channel();
                  stop = Some(next_stop);
-@@ -2118,8 +2478,23 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -2117,8 +2477,23 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                      let _: serde_json::Value =
                          timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
                  }
@@ -518,7 +518,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
                  }
                  if selection_order == 4 {
                      let starts = requests.process_starts.load(Ordering::Relaxed);
-@@ -2231,7 +2606,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -2230,7 +2605,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                      .context("sixteen slow workers must start discovery")?;
                  }
                  if parent_after_restart {
@@ -532,7 +532,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
                      let script = format!("text(await tools.exec_command({command}));");
                      let parent_id = root.id.clone();
                      responses::mount_sse_once_match(
-@@ -2293,6 +2673,14 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -2292,6 +2672,14 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                          retry.to_string().contains("parent_ok"),
                          "resumed parent did not execute: {retry}"
                      );
@@ -547,7 +547,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
                      let (source, unavailable, implicit, order) =
                          timeout(DEFAULT_READ_TIMEOUT, async {
                              loop {
-@@ -2313,6 +2701,23 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -2312,6 +2700,23 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                      eprintln!(
                          "saved parent after restart: source={source}, startup_unavailable={unavailable}, implicit={implicit}, order={order:?}"
                      );
@@ -571,7 +571,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
                      if named_resume_workspace {
                          let parent_settings = saved_restart_settings(parent_path.as_path()).await?;
                          let child_settings = &saved_child_settings
-@@ -2343,7 +2748,13 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -2342,7 +2747,13 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                                  .map(|profile| profile.id.as_str()),
                              Some(":workspace")
                          );
@@ -586,7 +586,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
                      }
                  }
              } else if residency {
-@@ -2572,6 +2983,20 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+@@ -2571,6 +2982,20 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
          .send(())
          .expect("executor active");
      timeout(DEFAULT_READ_TIMEOUT, executor.take().expect("executor")).await???;
@@ -607,7 +607,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
      if let Some((path, before)) = saved_child_settings {
          let status = timeout(BOUNDED_RESUME_TIMEOUT, app.shutdown_gracefully()).await??;
          anyhow::ensure!(
-@@ -5444,6 +5869,7 @@ struct InstructionDiscoveryRequests {
+@@ -5443,6 +5868,7 @@ struct InstructionDiscoveryRequests {
      instruction_contents: std::sync::Mutex<Vec<String>>,
      process_starts: AtomicUsize,
      process_commands: std::sync::Mutex<Vec<String>>,
@@ -615,7 +615,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
      allow_repeated_instruction_reads: AtomicBool,
  }
 
-@@ -5585,6 +6011,11 @@ async fn serve_instruction_discovery_executor(
+@@ -5584,6 +6010,11 @@ async fn serve_instruction_discovery_executor(
                      );
                  }
                  requests.process_starts.fetch_add(1, Ordering::Relaxed);
@@ -628,7 +628,7 @@ index 7f0309790f2f008653ea3f0c2dc3ff976a0437ea..6ef3c23f013089a7105b065459b674b0
                  requests
                      .process_commands
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d901bd7f670 100644
+index ab898a7c449645f66dc553ef39496827cf992cd8..a54cc0a01370903fe60d544d75b5bf9741c22b67 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -24,8 +24,10 @@ use codex_protocol::capabilities::EnvironmentCapabilityRoots;
@@ -642,7 +642,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
  use codex_protocol::protocol::AskForApproval;
  use codex_protocol::protocol::EnvironmentConfig;
  use codex_protocol::protocol::EnvironmentConfigState;
-@@ -480,6 +482,8 @@ pub(crate) struct InitialDefaultSecondary {
+@@ -509,6 +511,8 @@ pub(crate) struct InitialDefaultSecondary {
      // A reloaded session owns the authority transferred from its evicted predecessor.
      eviction_owner: Option<Arc<EvictionAuthorityOwner>>,
      inherited_config: Option<EnvironmentConfig>,
@@ -651,7 +651,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
      owns_registration_capture: bool,
  }
 
-@@ -512,6 +516,7 @@ impl InitialDefaultSecondary {
+@@ -541,6 +545,7 @@ impl InitialDefaultSecondary {
              eviction_transfers: AtomicUsize::new(0),
              eviction_owner: None,
              inherited_config,
@@ -659,7 +659,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
              owns_registration_capture: true,
          }
      }
-@@ -2731,6 +2736,8 @@ pub(crate) struct InheritedDefaultSecondary {
+@@ -2778,6 +2783,8 @@ pub(crate) struct InheritedDefaultSecondary {
      selection: TurnEnvironmentSelection,
      authority: CancellationToken,
      eviction_transfer: Option<Arc<EvictionAuthorityTransfer>>,
@@ -668,7 +668,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
  }
 
  /// Keeps a policy authority alive only while an eviction snapshot owns it.
-@@ -2783,6 +2790,7 @@ impl InheritedDefaultSecondary {
+@@ -2830,6 +2837,7 @@ impl InheritedDefaultSecondary {
              .unwrap_or_else(PoisonError::into_inner)
              .clone();
          Self {
@@ -676,7 +676,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
              original,
              selection,
              authority,
-@@ -2811,6 +2819,7 @@ impl InheritedDefaultSecondary {
+@@ -2858,6 +2866,7 @@ impl InheritedDefaultSecondary {
              owner,
          });
          Some(Self {
@@ -684,7 +684,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
              original,
              selection,
              authority,
-@@ -2819,6 +2828,77 @@ impl InheritedDefaultSecondary {
+@@ -2866,6 +2875,77 @@ impl InheritedDefaultSecondary {
      }
  }
 
@@ -762,7 +762,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
  impl TurnEnvironmentSnapshot {
      /// A profile mismatch must not borrow configuration from the parent.
      pub(crate) fn discard_inherited_environment_authority(&mut self) {
-@@ -2846,10 +2926,11 @@ impl TurnEnvironmentSnapshot {
+@@ -2893,10 +2973,11 @@ impl TurnEnvironmentSnapshot {
          retained: &PermissionProfileSnapshot,
      ) {
          self.inherited_default_secondaries.retain_mut(|inherited| {
@@ -776,7 +776,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
                      .permission_profile()
                      .clone()
                      .materialize_project_roots_with_path_uris(&inherited.selection.workspace_roots)
-@@ -2858,8 +2939,24 @@ impl TurnEnvironmentSnapshot {
+@@ -2905,8 +2986,24 @@ impl TurnEnvironmentSnapshot {
                          .clone()
                          .materialize_project_roots_with_path_uris(
                              &inherited.selection.workspace_roots,
@@ -803,7 +803,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
                  config.permission_profile = retained.clone();
                  true
              } else {
-@@ -2945,6 +3042,7 @@ impl TurnEnvironmentSnapshot {
+@@ -2992,6 +3089,7 @@ impl TurnEnvironmentSnapshot {
                      }),
                      Some(config.clone()),
                  );
@@ -811,7 +811,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
                  child.inherited_authority = if same_thread {
                      Arc::clone(&original.inherited_authority)
                  } else {
-@@ -4025,6 +4123,132 @@ mod tests {
+@@ -4073,6 +4171,132 @@ mod tests {
          assert_eq!(existing.len(), 1);
      }
 
@@ -944,7 +944,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
      #[tokio::test]
      async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
          let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
-@@ -4168,13 +4392,34 @@ mod tests {
+@@ -4216,13 +4440,34 @@ mod tests {
          let environments =
              resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
          environments.update_configured_selections(&[local.clone(), rejection.clone()]);
@@ -981,7 +981,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
          let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
              Arc::clone(&original),
          )];
-@@ -4195,6 +4440,10 @@ mod tests {
+@@ -4243,6 +4488,10 @@ mod tests {
              panic!("child must inherit verification eligibility");
          };
          assert!(!Arc::ptr_eq(child, &original));
@@ -992,7 +992,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
          assert_eq!(
              child.inherited_config.as_ref(),
              match &admission.selection.config {
-@@ -4237,6 +4486,10 @@ mod tests {
+@@ -4285,6 +4534,10 @@ mod tests {
          else {
              panic!("grandchild must inherit eligibility");
          };
@@ -1003,7 +1003,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
          child_environments.update_selections(&[local.clone()]);
          let evicted = child_environments.snapshot_for_eviction(&child_defaults);
          assert_eq!(evicted.all_selections(), [local.clone(), rejection.clone()]);
-@@ -4259,6 +4512,10 @@ mod tests {
+@@ -4307,6 +4560,10 @@ mod tests {
          else {
              panic!("eviction must retain eligibility after the turn grant ends");
          };
@@ -1014,7 +1014,7 @@ index 51b84dd084d52fa9200a13334b9784ad5742d10a..64b9e0029378c4a2fc0e65b492862d90
          assert!(
              !retained.revoked.is_cancelled(),
              "the resumed verifier must have fresh authority"
-@@ -4415,6 +4672,117 @@ mod tests {
+@@ -4463,6 +4720,117 @@ mod tests {
          assert_eq!(environments.snapshot_now().all_selections(), [local]);
      }
 

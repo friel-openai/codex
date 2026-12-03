@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 80338855022b9bd392b457ac22e7702818a39a94..370c77d85b363d463636626c9757cbbf8efdbaf2 100644
+index 64d6ba2808460acaf876b90d747539eb04a556ff..6afafb53cf3c1943df629709ec86fb30814039aa 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -220,6 +220,71 @@ async fn descending_turn_page_depends_on_ancestor_start_not_root_checkpoint() {
@@ -74,7 +74,7 @@ index 80338855022b9bd392b457ac22e7702818a39a94..370c77d85b363d463636626c9757cbbf
  async fn persistent_source_scan_fixture(
      count: usize,
  ) -> (
-@@ -8095,6 +8160,82 @@ async fn segmented_legacy_reads_reject_same_thread_history_bases() {
+@@ -8097,6 +8162,82 @@ async fn segmented_legacy_reads_reject_same_thread_history_bases() {
      );
  }
 
