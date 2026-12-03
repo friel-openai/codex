@@ -3537,6 +3537,272 @@ async fn automatic_migration_rewrites_reference_behind_native_history_base() {
 }
 
 #[tokio::test]
+async fn metadata_only_fork_read_defers_inherited_reference_until_history_read() {
+    let home = TempDir::new().expect("create Codex home");
+    let parent_id = ThreadId::new();
+    let thread_id = ThreadId::new();
+    let root_rollout_id = ThreadId::new();
+    let oldest_rollout_id = ThreadId::new();
+    let middle_rollout_id = ThreadId::new();
+    let segment_ids = [SegmentId::new(), SegmentId::new(), SegmentId::new()];
+    let history_root = home
+        .path()
+        .join(codex_rollout::SESSIONS_SUBDIR)
+        .join(codex_rollout::ROLLOUT_SEGMENTS_SUBDIR)
+        .join("2025/01/03");
+    let oldest = history_root.join(format!(
+        "rollout-2025-01-03T12-00-00-{parent_id}_{oldest_rollout_id}.jsonl"
+    ));
+    let oldest_end = write_paginated_segment(
+        &oldest,
+        home.path(),
+        parent_id,
+        segment_ids[0],
+        0,
+        vec![user_message("deferred oldest")],
+    );
+    let middle = history_root.join(format!(
+        "rollout-2025-01-03T12-00-01-{parent_id}_{middle_rollout_id}.jsonl"
+    ));
+    let middle_end = write_paginated_segment(
+        &middle,
+        home.path(),
+        parent_id,
+        segment_ids[1],
+        oldest_end,
+        vec![
+            RolloutItem::RolloutReference(RolloutReferenceItem {
+                rollout_id: Some(oldest_rollout_id),
+                rollout_path: oldest.clone(),
+                thread_id: Some(parent_id),
+                rollout_timestamp: None,
+                segment_id: Some(segment_ids[0]),
+                max_depth: codex_rollout::MAX_ROLLOUT_REFERENCE_DEPTH,
+                nth_user_message: None,
+                compacted_replacement_history_filter_texts: None,
+            }),
+            user_message("deferred middle"),
+        ],
+    );
+    let root = home.path().join("sessions/2025/01/03").join(format!(
+        "rollout-2025-01-03T12-00-02-{thread_id}_{root_rollout_id}.jsonl"
+    ));
+    write_paginated_segment(
+        &root,
+        home.path(),
+        thread_id,
+        segment_ids[2],
+        middle_end,
+        vec![user_message("deferred root")],
+    );
+    set_history_base(
+        &root,
+        HistoryPosition {
+            thread_id: middle_rollout_id,
+            end_ordinal_exclusive: middle_end,
+            end_byte_offset: fs::metadata(&middle).unwrap().len(),
+        },
+    );
+    let contents = fs::read_to_string(&root).unwrap();
+    let (head, rest) = contents.split_once('\n').unwrap();
+    let mut head: serde_json::Value = serde_json::from_str(head).unwrap();
+    head["payload"]["forked_from_id"] = serde_json::to_value(parent_id).unwrap();
+    fs::write(
+        &root,
+        format!("{}\n{rest}", serde_json::to_string(&head).unwrap()),
+    )
+    .unwrap();
+    let originals = [&oldest, &middle, &root].map(|path| fs::read(path).unwrap());
+    let store = indexed_store(home.path()).await;
+    crate::local::thread_history_materialization::materialize_to_sqlite(&store, thread_id, &root)
+        .await
+        .expect("seed physical root projection");
+    // Model a positive EOF root checkpoint with an inherited reference; the checkpoint is not
+    // evidence that the other owner's history has already been migrated.
+    let updated = sqlx::query("UPDATE thread_history_projection_state SET thread_id = ?, next_rollout_byte_offset = ? WHERE thread_id = ?")
+        .bind(root_rollout_id.to_string())
+        .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+        .bind(thread_id.to_string())
+        .execute(store.thread_history_db().await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    let projection = thread_history::projection_state(&store, root_rollout_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(projection.lineage_complete);
+    assert_eq!(
+        projection.next_byte_offset,
+        fs::metadata(&root).unwrap().len()
+    );
+    store.start_automatic_rollout_migration();
+    let metadata = store
+        .read_thread(ReadThreadParams {
+            thread_id,
+            include_archived: false,
+            include_history: false,
+        })
+        .await
+        .expect("read root metadata without classifying ancestors");
+    assert_eq!(metadata.forked_from_id, Some(parent_id));
+    assert!(
+        super::startup::processed_thread_ids(&store)
+            .await
+            .is_empty()
+    );
+
+    let observer = indexed_store(home.path()).await;
+    observer.start_automatic_rollout_migration();
+    assert!(
+        super::try_read_paginated_fork_metadata(
+            &observer,
+            &ReadThreadParams {
+                thread_id,
+                include_archived: false,
+                include_history: false,
+            },
+        )
+        .await
+        .is_some(),
+        "independent store is eligible before the converter starts"
+    );
+    assert!(
+        !super::can_prepare_native_fork_history(&observer, thread_id).await,
+        "an inherited reference must not be classified as a native source scan"
+    );
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    store
+        .rollout_migration_coordinator
+        .prepublication_barriers
+        .lock()
+        .await
+        .insert(thread_id, barrier.clone());
+    let migrating = store.clone();
+    let history_read = tokio::spawn(async move {
+        migrating
+            .prepare_paginated_resume_history(thread_id)
+            .await?;
+        migrating
+            .load_latest_model_context(LoadThreadHistoryParams {
+                thread_id,
+                include_archived: false,
+            })
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(30), barrier.wait())
+        .await
+        .expect("converter holds migration ownership before publication");
+    for id in [thread_id, root_rollout_id] {
+        assert!(
+            !home
+                .path()
+                .join("rollout-migrations")
+                .join(format!("{id}.pending"))
+                .exists()
+        );
+    }
+    assert!(
+        super::try_read_paginated_fork_metadata(
+            &observer,
+            &ReadThreadParams {
+                thread_id,
+                include_archived: false,
+                include_history: false,
+            },
+        )
+        .await
+        .is_none(),
+        "an independent store must not bypass the pre-publication converter"
+    );
+    assert!(
+        !super::can_prepare_native_fork_history(&observer, thread_id).await,
+        "a pre-publication converter must exclude source-scan preparation"
+    );
+    barrier.wait().await;
+    let context = history_read
+        .await
+        .unwrap()
+        .expect("model context read migrates the inherited reference");
+    assert_eq!(
+        super::startup::processed_thread_ids(&store).await,
+        [thread_id]
+    );
+    let context_json = serde_json::to_string(&context.items).unwrap();
+    for message in ["deferred oldest", "deferred middle", "deferred root"] {
+        assert_eq!(context_json.matches(message).count(), 1, "{message}");
+    }
+    let full = store
+        .read_thread(ReadThreadParams {
+            thread_id,
+            include_archived: false,
+            include_history: true,
+        })
+        .await
+        .expect("full history remains readable after conversion");
+    assert!(full.history.is_some());
+    store
+        .resume_thread(crate::ResumeThreadParams {
+            thread_id,
+            rollout_path: None,
+            history: Some(std::sync::Arc::new(context.items)),
+            history_revision: context.revision,
+            include_archived: false,
+            metadata: crate::ThreadPersistenceMetadata {
+                cwd: Some(home.path().to_path_buf()),
+                model_provider: "test-provider".to_string(),
+                memory_mode: codex_protocol::protocol::ThreadMemoryMode::Enabled,
+            },
+        })
+        .await
+        .expect("resume after inherited reference conversion");
+    store
+        .append_items(crate::AppendThreadItemsParams {
+            thread_id,
+            items: vec![
+                turn_started("after-conversion"),
+                completed_user_message(
+                    thread_id,
+                    "after-conversion",
+                    "after-conversion-item",
+                    "after conversion resume",
+                ),
+                turn_complete("after-conversion"),
+            ],
+        })
+        .await
+        .expect("append after resume");
+    store.flush_thread(thread_id).await.unwrap();
+    store.shutdown_thread(thread_id).await.unwrap();
+    let selected = store
+        .state_db()
+        .await
+        .unwrap()
+        .get_thread(thread_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .rollout_path;
+    let materialized = codex_rollout::materialize_rollout_lines(home.path(), &selected)
+        .await
+        .unwrap();
+    let materialized = serde_json::to_string(&materialized).unwrap();
+    for message in [
+        "deferred oldest",
+        "deferred middle",
+        "deferred root",
+        "after conversion resume",
+    ] {
+        assert_eq!(materialized.matches(message).count(), 1, "{message}");
+    }
+    assert!(!materialized.contains("rollout_reference"));
+    assert_eq!(
+        [&oldest, &middle, &root].map(|path| fs::read(path).unwrap()),
+        originals
+    );
+}
+
+#[tokio::test]
 async fn migration_rewrites_a_legacy_reference_after_a_native_history_base() {
     let home = TempDir::new().expect("create Codex home");
     let thread_id = ThreadId::new();

@@ -19,7 +19,7 @@ use super::LocalThreadStore;
 use super::RolloutLineage;
 use super::RolloutLineageSegment;
 use super::malformed_lineage;
-use super::read_rollout_head;
+use super::read_native_rollout_head;
 use super::resolve_indexed_rollout_path_by_id;
 use super::rollout_path_is_compressed;
 use super::thread_rollout_resolver;
@@ -211,7 +211,7 @@ impl<'a> HistoryPageWalk<'a> {
         };
         let head = match deferred_head {
             Some(head) => head,
-            None => match read_rollout_head(&path).await {
+            None => match read_native_rollout_head(&path).await {
                 Ok(head) => head,
                 Err(_) => return Ok(WalkStep::FullResolution),
             },
