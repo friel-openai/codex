@@ -205,6 +205,16 @@ impl Session {
         {
             warn!("failed to refresh critical path timing config: {err}");
         }
+        let host_selected_reviewer = self
+            .services
+            .thread_extension_data
+            .get::<crate::guardian::GuardianReviewerInference>()
+            .is_some();
+        if host_selected_reviewer {
+            // A reload must not restore actor aliases or publish them into the host's catalog.
+            config.custom_models.clear();
+            config.auto_review_use_ultrafast = false;
+        }
         let mut config = Arc::new(config);
         let notify_contributors = !matches!(scope, RuntimeConfigRefresh::Mcp)
             && !self.services.extensions.config_contributors().is_empty();
@@ -288,6 +298,7 @@ impl Session {
 
             // Alias changes publish with their owning config snapshot, never a stale refresh.
             if !matches!(scope, RuntimeConfigRefresh::Mcp)
+                && !host_selected_reviewer
                 && outcome == ConfigRefreshOutcome::Published
             {
                 let selected_model = state

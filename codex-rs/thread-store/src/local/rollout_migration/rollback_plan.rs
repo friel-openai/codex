@@ -272,6 +272,8 @@ pub(super) struct RollbackPlanner {
     compactions: Vec<CompactionFrame>,
     model_replay: ModelReplayPlanner,
     modern_replay: ModernRollbackPlanner,
+    saw_rollback: bool,
+    saw_elastic_retention: bool,
     /// These snapshots survive rollback independently of their originating user turn.
     sticky_record_indices: Vec<usize>,
 }
@@ -295,6 +297,8 @@ impl RollbackPlanner {
             compactions: Vec::new(),
             model_replay: ModelReplayPlanner::new(),
             modern_replay: ModernRollbackPlanner::new(),
+            saw_rollback: false,
+            saw_elastic_retention: false,
             sticky_record_indices: Vec::new(),
         }
     }
@@ -312,6 +316,39 @@ impl RollbackPlanner {
     }
 
     fn observe_inner(&mut self, line: &RolloutLine, native: bool) -> ThreadStoreResult<()> {
+        match &line.item {
+            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(event)) => {
+                self.saw_rollback |= event.num_turns != 0;
+            }
+            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
+                self.saw_elastic_retention |= event.thread_settings.guardian_retention.is_some();
+            }
+            RolloutItem::Compacted(checkpoint) => {
+                let replay = checkpoint
+                    .retained_context_replay
+                    .iter()
+                    .flat_map(|replay| {
+                        [
+                            &replay.legacy,
+                            &replay.thread_owned_root,
+                            &replay.thread_owned_worker,
+                        ]
+                    });
+                self.saw_elastic_retention |= checkpoint
+                    .retained_context
+                    .iter()
+                    .chain(replay)
+                    .any(|context| context.message_retention().is_some());
+            }
+            _ => {}
+        }
+        // Both rollback rewrites assume fixed retention limits. A later settings record
+        // can select larger limits for replay, so check both orders before publishing.
+        if self.saw_rollback && self.saw_elastic_retention {
+            return Err(migration_error(
+                "cannot migrate rollback history with Elastic Guardian retention",
+            ));
+        }
         let index = self.record_boundaries.len();
         self.modern_replay.observe(index, &line.item);
         if matches!(
@@ -371,6 +408,11 @@ impl RollbackPlanner {
             RolloutItem::DynamicToolsUpdated { .. } | RolloutItem::SessionMeta(_) => {
                 self.record_boundaries[index] = None
             }
+            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
+                if event.thread_id.is_some() =>
+            {
+                self.record_boundaries[index] = None;
+            }
             RolloutItem::RolloutReference(_) => {}
             RolloutItem::ResponseItem(response) => {
                 if matches!(&response.item, ResponseItem::Message { role, .. } if role == "assistant")
@@ -394,7 +436,7 @@ impl RollbackPlanner {
                         self.boundaries[boundary].fingerprint =
                             Some(instruction_fingerprint(&response.item)?);
                     }
-                } else if rollback::counts_as_boundary(&response.item) {
+                } else if rollback::counts_as_boundary(response) {
                     let boundary = self.start_boundary(index);
                     self.boundaries[boundary].message_id = response.id().cloned();
                     if response.id().is_none() {

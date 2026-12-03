@@ -178,7 +178,11 @@ sandbox = "unelevated"
         )
     });
     assert_eq!(attached.thread_id, current_thread_id, "{observed}");
-    assert_eq!(attached.cwd.as_path(), source.path(), "{observed}");
+    assert_eq!(
+        attached.cwd.to_abs_path()?.as_path(),
+        source.path(),
+        "{observed}"
+    );
     let actual = server
         .thread_read(current_thread_id, /*include_turns*/ false)
         .await
