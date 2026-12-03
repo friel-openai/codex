@@ -1350,6 +1350,7 @@
         "local::thread_history::read::tests::source_full_turn_batch_rejects_replaced_root_at_revalidation",
         "local::thread_history::read::tests::source_full_turn_batch_respects_fork_cutoff_and_rejects_split_turn",
         "local::thread_history::read::tests::source_history_preserves_attached_visibility",
+        "local::thread_history::read::tests::source_index_rechecks_paths_after_unrelated_directory_changes",
         "local::thread_history::read::tests::source_item_page_never_serves_stale_data_after_destructive_change",
         "local::thread_history::read::tests::source_page_refreshes_root_appended_before_scan",
         "local::thread_history::read::tests::source_page_rejects_destructive_changes_during_prefix_verification",
