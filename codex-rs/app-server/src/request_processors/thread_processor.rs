@@ -7192,13 +7192,14 @@ impl ThreadRequestProcessor {
             let active_path = existing_thread_rollout_path
                 .as_ref()
                 .or(source_thread.rollout_path.as_ref());
-            if let (Some(requested_path), Some(active_path)) = (params.path.as_ref(), active_path)
-                && !path_utils::paths_match_after_normalization(requested_path, active_path)
+            if let Some(requested_path) = params.path.as_ref()
+                && !active_path.is_some_and(|active_path| {
+                    path_utils::paths_match_after_normalization(requested_path, active_path)
+                })
             {
                 return Err(invalid_request(format!(
-                    "cannot resume running thread {existing_thread_id} with stale path: requested `{}`, active `{}`",
-                    requested_path.display(),
-                    active_path.display()
+                    "cannot resume running thread {existing_thread_id} with stale path: requested `{}`, active {active_path:?}",
+                    requested_path.display()
                 )));
             }
             permit.check_id(existing_thread_id)?;
@@ -7312,9 +7313,18 @@ impl ThreadRequestProcessor {
                     &config_snapshot,
                     equivalent_permissions,
                 ) {
-                    return Err(invalid_request(format!(
-                        "cannot apply or verify the requested permission or security overrides while thread {existing_thread_id} is in use; retry after it is idle and unsubscribed"
-                    )));
+                    // Attaching must not restart a running supervisor or change the
+                    // permissions of its current turn. The response reports the
+                    // active settings; explicit turn settings are validated at admission.
+                    self.outgoing
+                        .send_server_notification_to_connections(
+                            &[request_id.connection_id],
+                            ServerNotification::Warning(codex_app_server_protocol::WarningNotification {
+                                thread_id: Some(existing_thread_id.to_string()),
+                                message: "Some requested settings could not be applied or verified while the thread is in use. The resume response contains the active settings; request permission changes on a new turn or retry after the thread is idle and unsubscribed.".to_string(),
+                            }),
+                        )
+                        .await;
                 }
 
                 // Preserve rejoin semantics when another client can still observe
