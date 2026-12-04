@@ -1204,6 +1204,91 @@ mod owner_resume_version_tests {
     use super::*;
 
     #[tokio::test]
+    async fn unnamed_inheritance_requires_the_recorded_concrete_profile() {
+        use codex_protocol::config_types::ApprovalsReviewer;
+        use codex_protocol::config_types::CollaborationMode;
+        use codex_protocol::config_types::ModeKind;
+        use codex_protocol::config_types::Settings;
+        use codex_protocol::permissions::NetworkSandboxPolicy;
+        use codex_protocol::protocol::AskForApproval;
+        use codex_utils_absolute_path::AbsolutePathBuf;
+
+        let config = crate::config::test_config().await;
+        let root = AbsolutePathBuf::from_absolute_path("/legacy-worker").expect("absolute root");
+        let nested =
+            AbsolutePathBuf::from_absolute_path("/legacy-worker/nested").expect("absolute root");
+        let other = AbsolutePathBuf::from_absolute_path("/legacy-other").expect("absolute root");
+        let roots = vec![root.clone(), nested, other];
+        let live = PermissionProfileSnapshot::legacy(PermissionProfile::workspace_write());
+        let concrete = live
+            .permission_profile()
+            .clone()
+            .materialize_project_roots_with_workspace_roots(&roots);
+        let settings = ThreadSettingsSnapshot {
+            model: "test-model".to_string(),
+            model_provider_id: "test-provider".to_string(),
+            service_tier: None,
+            approval_policy: AskForApproval::Never,
+            approvals_reviewer: ApprovalsReviewer::User,
+            requested_approvals_reviewer: None,
+            permission_profile: concrete.clone(),
+            active_permission_profile: None,
+            cwd: root,
+            runtime_workspace_roots: Some(roots.clone()),
+            environments: None,
+            workspace_roots: Some(roots.clone()),
+            profile_workspace_roots: Some(Vec::new()),
+            windows_sandbox_level: None,
+            reasoning_effort: None,
+            reasoning_summary: None,
+            personality: None,
+            collaboration_mode: CollaborationMode {
+                mode: ModeKind::Default,
+                settings: Settings {
+                    model: "test-model".to_string(),
+                    reasoning_effort: None,
+                    developer_instructions: None,
+                },
+            },
+            disabled_plugin_ids: Vec::new(),
+        };
+        assert!(matching_live_child_permission_profile(&live, &concrete, &settings).is_some());
+        assert!(
+            matching_inherited_child_permission_profile(
+                &live, &concrete, &settings, &settings, &config
+            )
+            .is_some()
+        );
+
+        let extra = AbsolutePathBuf::from_absolute_path("/approved-extra").expect("absolute grant");
+        let changed = PermissionProfile::workspace_write_with(
+            &[extra],
+            NetworkSandboxPolicy::Restricted,
+            false,
+            false,
+        )
+        .materialize_project_roots_with_workspace_roots(&roots);
+        let mut changed_settings = settings.clone();
+        changed_settings.permission_profile = changed.clone();
+        assert!(
+            matching_inherited_child_permission_profile(
+                &live,
+                &changed,
+                &changed_settings,
+                &settings,
+                &config
+            )
+            .is_none()
+        );
+        assert!(
+            matching_inherited_child_permission_profile(
+                &live, &changed, &settings, &settings, &config
+            )
+            .is_none()
+        );
+    }
+
+    #[tokio::test]
     async fn owner_resume_rejects_disabled_override() {
         use codex_features::Feature;
         use codex_protocol::protocol::SessionMeta;

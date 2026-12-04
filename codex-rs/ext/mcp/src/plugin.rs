@@ -190,6 +190,14 @@ impl McpServerContributor<Config> for PluginContributor {
         "plugin"
     }
 
+    fn unchanged_by_rootless_executor(
+        &self,
+        _thread_store: &codex_extension_api::ExtensionData,
+        _current_config: &codex_mcp::McpConfig,
+    ) -> bool {
+        true
+    }
+
     fn contribute<'a>(
         &'a self,
         context: McpServerContributionContext<'a, Config>,
