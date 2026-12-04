@@ -12289,24 +12289,24 @@ async fn goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot_i
     const THREAD_MARKER: &str = "goal-supervisor-thread-provider-instructions";
     let _materialize_ephemeral_rollouts =
         EnvVarGuard::set(MATERIALIZE_EPHEMERAL_ROLLOUTS, OsStr::new("1"));
-    let server = start_mock_server().await;
+    // TurnComplete can retire the ephemeral helper and unregister its rollout writer.
+    // Keep each helper live until the test has inspected it.
+    let (child_tx, child_rx) = tokio::sync::oneshot::channel();
+    let (repeat_tx, repeat_rx) = tokio::sync::oneshot::channel();
+    let response = |id: &str, gate| {
+        vec![StreamingSseChunk {
+            gate,
+            body: sse(vec![ev_response_created(id), ev_completed(id)]),
+        }]
+    };
     let mut responses = vec![
-        sse(vec![
-            ev_response_created("resp-parent"),
-            ev_completed("resp-parent"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-child"),
-            ev_completed("resp-child"),
-        ]),
+        response("resp-parent", None),
+        response("resp-child", Some(child_rx)),
     ];
     if repeat_helper {
-        responses.push(sse(vec![
-            ev_response_created("resp-child-repeat"),
-            ev_completed("resp-child-repeat"),
-        ]));
+        responses.push(response("resp-child-repeat", Some(repeat_rx)));
     }
-    let request_log = mount_sse_sequence(&server, responses).await;
+    let (server, _) = start_streaming_sse_server(responses).await;
     let (home, mut config) = test_config().await;
     let _ = config.features.enable(Feature::AgentPromptInjection);
     let _ = config.features.enable(Feature::MultiAgentV2);
@@ -12551,7 +12551,9 @@ while True:
         "goal supervisor helper should inherit the parent MCP tool snapshot"
     );
 
-    wait_for_turn_complete(child_thread.as_ref()).await;
+    timeout(Duration::from_secs(5), server.wait_for_request_count(2))
+        .await
+        .expect("the supervisor should issue its request");
     if history_mode == ThreadHistoryMode::Paginated {
         child_thread.session.flush_rollout().await?;
         let child_rollout_path = child_thread
@@ -12564,6 +12566,14 @@ while True:
         else {
             panic!("paginated supervisor child should load as resumed physical history");
         };
+        let messages = child_rollout.history.iter().filter_map(|item| match item {
+            RolloutItem::ResponseItem(response) => Some(&response.item),
+            _ => None,
+        });
+        assert!(
+            history_contains_text(messages, "# Goal Supervisor Continuity"),
+            "the physical rollout must include the supervisor startup context"
+        );
         assert!(
             !child_rollout.history.iter().any(|item| {
                 matches!(item, RolloutItem::RolloutReference(_))
@@ -12576,15 +12586,17 @@ while True:
         );
     }
     assert!(child_thread.config_snapshot().await.ephemeral);
+    child_tx.send(()).expect("release the supervisor response");
+    wait_for_turn_complete(child_thread.as_ref()).await;
     assert_eq!(
         supervisor_test_segment_files(harness.config.codex_home.as_path())?,
         before_segments,
         "an ephemeral supervisor must not install a parent snapshot or installation temporary"
     );
-    let requests = request_log.requests();
+    let requests = server.requests().await;
     assert_eq!(requests.len(), 2);
-    let parent_body = requests[0].body_json();
-    let child_body = requests[1].body_json();
+    let parent_body: serde_json::Value = serde_json::from_slice(&requests[0])?;
+    let child_body: serde_json::Value = serde_json::from_slice(&requests[1])?;
     let parent_input = parent_body["input"]
         .as_array()
         .expect("parent input should be an array");
@@ -12807,11 +12819,12 @@ while True:
                 .await?;
         assert_ne!(repeated_id, child_thread_id);
         let repeated_thread = harness.manager.get_thread(repeated_id).await?;
-        wait_for_turn_complete(repeated_thread.as_ref()).await;
         assert!(repeated_thread.config_snapshot().await.ephemeral);
-        let requests = request_log.requests();
+        repeat_tx.send(()).expect("release the repeated response");
+        wait_for_turn_complete(repeated_thread.as_ref()).await;
+        let requests = server.requests().await;
         assert_eq!(requests.len(), 3);
-        let repeated_body = requests[2].body_json();
+        let repeated_body: serde_json::Value = serde_json::from_slice(&requests[2])?;
         let repeated_input = repeated_body["input"].as_array().expect("repeated input");
         assert_eq!(&repeated_input[..parent_input.len()], parent_input);
         assert_eq!(
