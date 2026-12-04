@@ -1633,18 +1633,48 @@ impl AppServerSession {
         .await
     }
 
+    fn fork_launch_overrides(
+        &self,
+        local_settings: &LocalSettings,
+        config: &Config,
+        config_source: ForkConfigSource<'_>,
+    ) -> LaunchOverrides {
+        let mut launch = LaunchOverrides::for_session(config, self.thread_params_mode());
+        let tier = match config_source {
+            ForkConfigSource::Local => launch_overrides::launch_tier(&config.config_layer_stack),
+            ForkConfigSource::Session { .. } => config.service_tier.clone(),
+        };
+        // CLI forks have no destination tier yet. A model choice alone must not
+        // replace the destination's configured tier with a catalog default.
+        let tier_model = match config_source {
+            ForkConfigSource::Local if tier.is_none() => None,
+            _ => launch.model.as_deref(),
+        };
+        launch.service_tier = self.request_service_tier(
+            tier.as_deref(),
+            tier_model,
+            config.features.get(),
+            local_settings,
+        );
+        launch
+    }
+
     pub(crate) async fn prepare_fork_handoff(
         &mut self,
+        local_settings: &LocalSettings,
         config: Config,
         thread_id: ThreadId,
     ) -> Result<PathBuf> {
-        let session_config = if config.model.is_none() {
-            config.clone()
-        } else {
-            self.session_config_with_effective_service_tier(&config)
-        };
+        let launch = self.fork_launch_overrides(
+            local_settings,
+            &config,
+            ForkConfigSource::Session {
+                workspace_roots: None,
+            },
+        );
         let mut params = thread_fork_params_from_config(
-            session_config,
+            launch,
+            config.clone(),
             thread_id,
             self.thread_params_mode(),
             self.remote_cwd_override.as_deref(),
@@ -1746,23 +1776,7 @@ impl AppServerSession {
                 .is_some_and(|thread| thread.history_mode == ThreadHistoryMode::Paginated)
                 || presentation != ForkPresentation::Regular);
         let request_id = self.next_request_id();
-        let mut launch = LaunchOverrides::for_session(&config, self.thread_params_mode());
-        let tier = match config_source {
-            ForkConfigSource::Local => launch_overrides::launch_tier(&config.config_layer_stack),
-            ForkConfigSource::Session { .. } => config.service_tier.clone(),
-        };
-        // CLI forks have no destination tier yet. A model choice alone must not
-        // replace the destination's configured tier with a catalog default.
-        let tier_model = match config_source {
-            ForkConfigSource::Local if tier.is_none() => None,
-            _ => launch.model.as_deref(),
-        };
-        launch.service_tier = self.request_service_tier(
-            tier.as_deref(),
-            tier_model,
-            config.features.get(),
-            local_settings,
-        );
+        let launch = self.fork_launch_overrides(local_settings, &config, config_source);
         let mut params = ThreadForkParams {
             attach_to_source: presentation
                 == ForkPresentation::SideConversation(SideChatStorage::Attached),
@@ -3869,7 +3883,7 @@ model = "gpt-5.1-codex"
     async fn fetch_custom_aliases(app_server: &AppServerSession) -> Result<Vec<String>> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let request_id = Uuid::new_v4();
-        app_server.fetch_models(request_id, AppEventSender::new(tx));
+        app_server.fetch_models(request_id, /*provider*/ None, AppEventSender::new(tx));
         let event = tokio::time::timeout(Duration::from_secs(10), rx.recv())
             .await?
             .wrap_err("model/list did not return a TUI event")?;

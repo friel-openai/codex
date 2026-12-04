@@ -746,7 +746,10 @@ impl LegacyRolloutCanonicalizer {
             None => return Ok(()),
         };
         let generated_id = match &item {
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => self
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } => self
                 .pending_generated_item_id
                 .take()
                 .filter(|id| *id == event.item.id()),

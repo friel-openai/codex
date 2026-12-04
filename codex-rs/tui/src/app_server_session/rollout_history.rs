@@ -335,7 +335,6 @@ impl AppServerSession {
                 params: params.clone(),
             })
             .await;
-        drop(rollout_maintenance_guard);
         let mut response: ThreadResumeResponse = match resume_response {
             Ok(response) => response,
             Err(TypedRequestError::Server { source, .. })

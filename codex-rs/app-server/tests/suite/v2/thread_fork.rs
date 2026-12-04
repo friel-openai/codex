@@ -162,7 +162,11 @@ fn assert_reference_backed_fork_checkpoint(items: &[RolloutItem]) {
     assert!(
         !items.iter().any(|item| matches!(
             item,
-            RolloutItem::ResponseItem(_) | RolloutItem::EventMsg(EventMsg::ItemCompleted(_))
+            RolloutItem::ResponseItem(_)
+                | RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(_),
+                    ..
+                }
         )),
         "a completed fork must not copy canonical parent activity rows"
     );
@@ -197,7 +201,11 @@ fn assert_history_base_backed_fork_checkpoint(items: &[RolloutItem]) {
     assert!(
         !items.iter().any(|item| matches!(
             item,
-            RolloutItem::ResponseItem(_) | RolloutItem::EventMsg(EventMsg::ItemCompleted(_))
+            RolloutItem::ResponseItem(_)
+                | RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(_),
+                    ..
+                }
         )),
         "a completed fork must not copy canonical parent activity rows"
     );
@@ -1999,7 +2007,11 @@ async fn live_paginated_fork_preserves_model_history_and_token_usage() -> Result
         !child_rollout_items.iter().any(|item| {
             matches!(
                 item,
-                RolloutItem::ResponseItem(_) | RolloutItem::EventMsg(EventMsg::ItemCompleted(_))
+                RolloutItem::ResponseItem(_)
+                    | RolloutItem::EventMsg {
+                        event: EventMsg::ItemCompleted(_),
+                        ..
+                    }
             )
         }),
         "live fork must not copy inherited model or visible parent messages into child storage"
@@ -2731,6 +2743,7 @@ pub(super) fn certified_indexed_fork_checkpoint(
         ThreadSettingsAppliedEvent {
             thread_id: None,
             thread_settings: ThreadSettingsSnapshot {
+                spawn_service_tier_override: None,
                 guardian_retention: None,
                 model: "mock-model".to_string(),
                 model_provider_id: "mock_provider".to_string(),
@@ -3301,7 +3314,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
             assert_eq!(child_meta.meta.forked_from_id, Some(source_thread_id));
             if source == IndexedForkSource::ColdCompactedActiveTurn {
                 assert!(child_rollout_items.iter().any(|item| matches!(item,
-                    RolloutItem::EventMsg(EventMsg::TurnAborted(event))
+                    RolloutItem::EventMsg { event: EventMsg::TurnAborted(event), .. }
                         if event.turn_id.as_deref() == Some(format!("turn-{}", segment_count - 1).as_str())
                 )), "the child must persist the original active turn's interruption");
             }
@@ -3896,7 +3909,7 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
     )));
     assert!(materialized_child.iter().any(|item| matches!(
         item,
-        RolloutItem::EventMsg(EventMsg::TurnAborted(aborted))
+        RolloutItem::EventMsg { event: EventMsg::TurnAborted(aborted), .. }
             if aborted.turn_id.as_deref() == Some("active-turn")
     )));
 

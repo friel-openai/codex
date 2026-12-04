@@ -540,7 +540,8 @@ pub fn retain_inherited_supervisor_rollout_item(
             compacted.guardian_history = None;
             // Replay would otherwise restore the parent's review evidence over the empty context.
             compacted.retained_context_replay = None;
-            compacted.retained_context = (multi_agent_version.is_some_and(MultiAgentVersion::uses_v2_runtime)
+            compacted.retained_context = (multi_agent_version
+                .is_some_and(MultiAgentVersion::uses_v2_runtime)
                 && compacted.retained_context.as_ref().is_some_and(|context| {
                     context.user_messages_complete() && context.verified_answers_complete()
                 }))
@@ -559,14 +560,17 @@ pub fn retain_inherited_supervisor_rollout_item(
         RolloutItem::TokenUsageRecord(_)
         | RolloutItem::RetainedContext(_)
         | RolloutItem::SecurityRiskScore(_)
-        | RolloutItem::EventMsg(EventMsg::TokenCount(_)) => return false,
+        | RolloutItem::EventMsg {
+            event: EventMsg::TokenCount(_),
+            ..
+        } => return false,
         RolloutItem::SessionMeta(_)
         | RolloutItem::DynamicToolsUpdated { .. }
         | RolloutItem::RolloutReference(_)
         | RolloutItem::InterAgentCommunicationMetadata { .. }
         | RolloutItem::TurnContext(_)
         | RolloutItem::WorldState(_)
-        | RolloutItem::EventMsg(_)
+        | RolloutItem::EventMsg { event: _, .. }
         | RolloutItem::RealtimeItem(_) => {}
     }
     true
