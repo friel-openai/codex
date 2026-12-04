@@ -305,8 +305,11 @@ impl LocalThreadStore {
             .referenced_thread_ids
             .sort_unstable_by_key(ToString::to_string);
         if !report.eligible_thread_ids.is_empty() {
-            self.ensure_no_attached_threads(&report.eligible_thread_ids)
-                .await?;
+            self.preflight_delete_threads(
+                &report.eligible_thread_ids,
+                /*include_fork_references*/ false,
+            )
+            .await?;
         }
         if !apply || eligible.is_empty() {
             return Ok(report);

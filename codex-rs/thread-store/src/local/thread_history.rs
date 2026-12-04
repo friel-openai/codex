@@ -830,6 +830,7 @@ pub(super) async fn apply_projection_with_leaf_proof(
 pub(super) async fn apply_legacy_projection(
     store: &LocalThreadStore,
     thread_id: ThreadId,
+    rollout_path: &Path,
     start_offset: u64,
     next_offset: u64,
     initial_ordinal: u64,
@@ -839,7 +840,7 @@ pub(super) async fn apply_legacy_projection(
     apply_projection_inner(
         store,
         thread_id,
-        /*rollout_path*/ None,
+        Some(rollout_path),
         start_offset,
         next_offset,
         initial_ordinal,
@@ -911,22 +912,27 @@ WHERE thread_id = ?
         None => (0, sqlite_integer(initial_ordinal, "rollout ordinal")?, true),
     };
     let start_offset_sqlite = sqlite_integer(start_offset, "rollout byte offset")?;
+    // During a legacy backfill this sentinel spans batches and physical files.
+    // It certifies no byte prefix, so treating it as an offset would skip every batch.
+    let incomplete_legacy = expected_offset == INCOMPLETE_LEGACY_PROJECTION_BYTE_OFFSET;
     if expected_offset < start_offset_sqlite
-        && !(legacy_backfill_complete.is_some()
-            && expected_offset == INCOMPLETE_LEGACY_PROJECTION_BYTE_OFFSET)
+        || (incomplete_legacy && legacy_backfill_complete.is_none())
     {
         return Err(ThreadStoreError::Internal {
             message: format!("thread history projection for {thread_id} is behind durable rollout"),
         });
     }
 
-    let replaying = expected_offset > start_offset_sqlite;
+    let replaying = !incomplete_legacy && expected_offset > start_offset_sqlite;
     if replaying && expected_offset >= sqlite_integer(next_offset, "rollout byte offset")? {
         return transaction.rollback().await.map_err(thread_history_error);
     }
 
     let mut next_ordinal = committed_ordinal;
-    let mut refreshed_proof = if !replaying && lineage_complete && legacy_backfill_complete.is_none() {
+    let mut refreshed_proof = if !replaying
+        && lineage_complete
+        && legacy_backfill_complete.is_none()
+    {
         match participating_leaf {
             Some((path, identity, source_sha256)) => projection_certificate::prepare_leaf_refresh(
                 store,
