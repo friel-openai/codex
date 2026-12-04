@@ -300,6 +300,7 @@ fn checkpoint_lines(message: &str, first_ordinal: u64) -> Vec<RolloutLine> {
         thread_id: None,
         thread_settings: ThreadSettingsSnapshot {
             disabled_plugin_ids: Vec::new(),
+            guardian_retention: None,
             model: "test-model".to_string(),
             model_provider_id: "test-provider".to_string(),
             service_tier: None,

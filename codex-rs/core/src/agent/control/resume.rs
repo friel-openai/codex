@@ -1255,6 +1255,7 @@ mod owner_resume_version_tests {
                 },
             },
             disabled_plugin_ids: Vec::new(),
+            guardian_retention: None,
         };
         assert!(matching_live_child_permission_profile(&live, &concrete, &settings).is_some());
         assert!(

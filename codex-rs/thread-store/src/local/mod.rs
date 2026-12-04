@@ -61,6 +61,7 @@ use codex_protocol::ThreadId;
 use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::ThreadHistoryMode;
+use codex_protocol::realtime::RealtimeItem;
 use codex_rollout::ResponseItemEnvelope;
 use codex_rollout::RolloutItem;
 use codex_rollout::RolloutRecorder;
@@ -76,6 +77,8 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
 use tokio::sync::OnceCell;
 use tokio::sync::OwnedMutexGuard;
@@ -247,6 +250,7 @@ struct LiveRecorderEntry {
     // so missing SQLite rows can still be seeded.
     history_mode: ThreadHistoryMode,
     writer_lock: WriterLockGuard,
+    realtime_seals: Arc<Mutex<RealtimeSeals>>,
     /// Whether the recorder may materialize its canonical in-memory queue.
     persistence_mode: ThreadPersistenceMode,
     // Legacy rollout records do not contain canonical projected items or ordinals.
@@ -259,6 +263,12 @@ struct LiveRecorderEntry {
     // A resumed legacy writer rebuilds reducer state from complete canonical
     // lineage before its first append, not from bounded model context.
     legacy_history_builder_needs_rebuild: bool,
+}
+
+#[derive(Default)]
+struct RealtimeSeals {
+    pending: Option<String>,
+    committed: HashSet<String>,
 }
 
 /// Information needed to reopen a live recorder after active-rollout replacement.
@@ -1485,6 +1495,7 @@ impl LocalThreadStore {
                     rollout_id,
                     history_mode,
                     writer_lock,
+                    realtime_seals: Arc::new(Mutex::new(RealtimeSeals::default())),
                     persistence_mode,
                     legacy_history_builder: Arc::new(Mutex::new(ThreadHistoryBuilder::new())),
                     legacy_history_projection_enabled: true,
@@ -2055,7 +2066,13 @@ impl ThreadStore for LocalThreadStore {
             }
             // Legacy rollout migration rewrites rolled-back history. Enroll only once
             // the live thread is already paginated, so the realtime stream stays intact.
-            let (_, _, history_mode) = live_writer::live_writer_parts(self, thread_id).await?;
+            let history_mode = self
+                .live_recorders
+                .lock()
+                .await
+                .get(&thread_id)
+                .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?
+                .history_mode;
             if history_mode != ThreadHistoryMode::Paginated {
                 return Ok(false);
             }
@@ -2273,6 +2290,56 @@ mod tests {
     use crate::local::test_support::write_archived_session_file;
     use crate::local::test_support::write_session_file;
     use crate::local::test_support::write_session_file_with_history_mode;
+
+    #[tokio::test]
+    async fn realtime_frames_require_enabled_paginated_local_history() {
+        let home = TempDir::new().expect("temp dir");
+        let config = test_config(home.path());
+        let runtime = codex_state::StateRuntime::init(
+            config.sqlite.clone(),
+            config.default_model_provider_id.clone(),
+        )
+        .await
+        .expect("state db should initialize");
+        let store = Arc::new(LocalThreadStore::new(config, Some(runtime)));
+
+        for (history_mode, expected) in [
+            (ThreadHistoryMode::Legacy, false),
+            (ThreadHistoryMode::Paginated, true),
+        ] {
+            let thread_id = ThreadId::default();
+            let mut params = create_thread_params(thread_id);
+            params.history_mode = history_mode;
+            let live_thread = LiveThread::create(store.clone(), params)
+                .await
+                .expect("create live thread");
+            assert!(!store.realtime_frames_enabled(thread_id).await.unwrap());
+            store.set_realtime_frames_local_enabled(/*enabled*/ true);
+            assert_eq!(
+                store.realtime_frames_enabled(thread_id).await.unwrap(),
+                expected
+            );
+            if expected {
+                live_thread
+                    .append_items(&[RolloutItem::RealtimeItem(RealtimeItem {
+                        id: "realtime-session-start:call-1".to_string(),
+                        realtime_session_id: "call-1".to_string(),
+                        observed_at_ms: Some(1),
+                        content:
+                            codex_protocol::realtime::RealtimeItemContent::RealtimeSessionStarted,
+                    })])
+                    .await
+                    .unwrap();
+                live_thread.persist(PersistContext::Standard).await.unwrap();
+                live_thread.flush().await.unwrap();
+            }
+            store.set_realtime_frames_local_enabled(/*enabled*/ false);
+            assert_eq!(
+                store.realtime_frames_enabled(thread_id).await.unwrap(),
+                expected
+            );
+        }
+    }
 
     #[tokio::test]
     async fn try_reserving_writers_retains_cloned_locks_and_reports_conflicts() {

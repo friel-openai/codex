@@ -116,9 +116,11 @@ impl Session {
                 &mut saved,
             )
             .await?;
-            let reconstructed = self
-                .reconstruct_history_from_rollout(&turn_context, &saved)
-                .await;
+            let reconstructed = self.reconstruct_history_with_retention(
+                &turn_context,
+                &saved,
+                state.session_configuration.guardian_retention,
+            );
             let mut saved_counts = HashMap::<Vec<u8>, usize>::new();
             for envelope in &reconstructed.history {
                 *saved_counts
