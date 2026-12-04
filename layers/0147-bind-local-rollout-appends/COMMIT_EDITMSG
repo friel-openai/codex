@@ -1,0 +1,3 @@
+Reject late rollout appends through a replacement writer
+
+A thread ID survives shutdown and reopen. Check the original writer under the append lock so a stale LiveThread cannot write into its replacement. Report the failed stage, record kinds and eligible count without logging payloads.

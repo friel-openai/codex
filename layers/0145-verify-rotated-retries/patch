@@ -1,0 +1,715 @@
+diff --git a/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair_tests.rs b/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair_tests.rs
+index aa49b4e9d6d724ffe583f49fd9dad7c479b71b9d..d0ae698b54aa951994ac61d4f89a45c202b2f153 100644
+--- a/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair_tests.rs
++++ b/codex-rs/thread-store/src/local/goal_supervisor_runtime_repair_tests.rs
+@@ -396,6 +396,7 @@ fn history_base_rollout(
+         panic!("expected SessionMeta");
+     };
+     meta.meta.history_base = Some(history_base);
++    lines[0].ordinal = Some(history_base.end_ordinal_exclusive);
+     encode_rollout(&lines[..1])
+ }
+
+@@ -1279,21 +1280,34 @@ async fn compressed_history_base_repairs_only_the_consumed_jsonl_prefix() {
+     let consumed_prefix = encode_rollout(&parent_lines[..4]);
+     let parent_path = write_rollout(home.path(), parent_thread_id, parent.as_slice());
+     let compressed_path = parent_path.with_extension("jsonl.zst");
+-    std::fs::write(compressed_path.as_path(), compress(parent.as_slice()))
+-        .expect("write compressed parent");
++    let original = compress(parent.as_slice());
++    std::fs::write(&compressed_path, &original).expect("write compressed parent");
+     std::fs::remove_file(parent_path.as_path()).expect("remove plain parent");
+-    let child = history_base_rollout(
+-        child_thread_id,
+-        SegmentId::new(),
+-        HistoryPosition {
+-            thread_id: parent_thread_id,
+-            end_ordinal_exclusive: 3,
+-            end_byte_offset: consumed_prefix.len() as u64,
+-        },
+-    );
+-    let child_path = write_rollout(home.path(), child_thread_id, child.as_slice());
++    let child_segment = SegmentId::new();
++    let mut cutoff = HistoryPosition {
++        thread_id: parent_thread_id,
++        end_ordinal_exclusive: 3,
++        end_byte_offset: consumed_prefix.len() as u64,
++    };
++    let invalid = history_base_rollout(child_thread_id, child_segment, cutoff);
++    let child_path = write_rollout(home.path(), child_thread_id, &invalid);
+     let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
+
++    let error = repair_compatibility_history_before_access(&store, child_thread_id, &child_path)
++        .await
++        .expect_err("the prefix includes the message at ordinal 3");
++    assert!(
++        error
++            .to_string()
++            .contains("cutoff byte offset does not match its ordinal boundary"),
++        "{error}"
++    );
++    assert_eq!(std::fs::read(&compressed_path).unwrap(), original);
++    assert_eq!(std::fs::read(&child_path).unwrap(), invalid);
++
++    cutoff.end_ordinal_exclusive = 4;
++    let child = history_base_rollout(child_thread_id, child_segment, cutoff);
++    std::fs::write(&child_path, &child).expect("write exact cutoff");
+     let access =
+         repair_compatibility_history_before_access(&store, child_thread_id, child_path.as_path())
+             .await
+diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
+index d309da23d37b57a1333d4586cc81741190daf8cb..e22d1ad9cb4749071507f826c54e270e76523471 100644
+--- a/codex-rs/thread-store/src/local/model_context_tests.rs
++++ b/codex-rs/thread-store/src/local/model_context_tests.rs
+@@ -346,15 +346,16 @@ async fn active_scan_limit_yields_to_unmarked_paginated_compatibility_reader() {
+             .expect("yield to compatibility reader")
+             .is_none()
+     );
+-    let expected = scan_model_context_from_lineage(
++    let mut expected = scan_model_context_from_lineage(
+         store
+             .resolve_rollout_lineage(thread_id)
+             .await
+             .expect("resolve complete lineage"),
+-        session_meta,
++        session_meta.clone(),
+     )
+     .await
+     .expect("scan complete compatibility lineage");
++    expected.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
+     let actual = store
+         .load_latest_model_context(LoadThreadHistoryParams {
+             thread_id,
+@@ -407,7 +408,17 @@ async fn assert_certified_active_checkpoint_skips_predecessor(compressed: bool)
+     let compressed_bytes = compressed.then(|| compress_fixture(&path));
+     let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
+
+-    let (physical_path, mut access) = prepare_history_access(&store, thread_id, path.clone())
++    if compressed {
++        assert!(matches!(
++            prepare_history_access(&store, thread_id, path.clone()).await,
++            Err(crate::ThreadStoreError::Conflict { .. })
++        ));
++    }
++    let selected = super::super::thread_rollout_resolver::resolve_current(&store, thread_id)
++        .await
++        .expect("resolve checkpoint")
++        .expect("selected rollout");
++    let (physical_path, mut access) = prepare_history_access(&store, thread_id, selected.path)
+         .await
+         .expect("repair preflight must also avoid ancestors");
+     let snapshot = access
+@@ -431,7 +442,7 @@ async fn assert_certified_active_checkpoint_skips_predecessor(compressed: bool)
+             if compacted.message == "active checkpoint"
+                 && compacted.segment_state_checkpoint.is_some()
+     ));
+-    read_thread::load_history_items(home.path(), path.as_path())
++    read_thread::load_history_items(home.path(), physical_path.as_path())
+         .await
+         .expect_err("complete history still requires the predecessor");
+     if let Some(bytes) = compressed_bytes {
+@@ -1375,7 +1386,7 @@ async fn unmarked_active_compaction_uses_compatibility_lineage() {
+     let session_meta = codex_rollout::read_session_meta_line(&path)
+         .await
+         .expect("read active metadata");
+-    let expected = scan_model_context_from_lineage(
++    let mut expected = scan_model_context_from_lineage(
+         store
+             .resolve_rollout_lineage(thread_id)
+             .await
+@@ -1390,6 +1401,7 @@ async fn unmarked_active_compaction_uses_compatibility_lineage() {
+             .expect("scan active rollout")
+             .is_none()
+     );
++    expected.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
+     let actual = store
+         .load_latest_model_context(LoadThreadHistoryParams {
+             thread_id,
+@@ -1870,7 +1882,7 @@ async fn same_thread_fork_fast_path_rejects_invalid_native_byte_cutoffs() {
+ }
+
+ #[tokio::test]
+-async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility() {
++async fn same_thread_fork_rejects_partial_record_cutoff_until_both_coordinates_match() {
+     for compressed in [false, true] {
+         let home = TempDir::new().expect("temp dir");
+         let (thread_id, predecessor, active, history_base) =
+@@ -1901,9 +1913,26 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
+                     /*include_full_history*/ true
+                 )
+                 .await
+-                .expect("inspect stabilized offset")
++                .expect("defer incomplete prefix to compatibility validation")
+                 .is_none()
+         );
++        let error = store
++            .resolve_rollout_lineage_for_reference_reserved(
++                thread_id,
++                Some(thread_id),
++                &reservation,
++                /*excluded*/ &[],
++                /*original*/ None,
++            )
++            .await
++            .expect_err("an ordinal cannot authorize bytes beyond the recorded cutoff");
++        let reason = if compressed {
++            "cutoff byte offset does not match its ordinal boundary"
++        } else {
++            "cutoff byte offset is not a complete record boundary"
++        };
++        assert!(error.to_string().contains(reason), "{error}");
++        set_history_base(&active, history_base);
+         let (lineage, _) = store
+             .resolve_rollout_lineage_for_reference_reserved(
+                 thread_id,
+@@ -1913,7 +1942,7 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
+                 /*original*/ None,
+             )
+             .await
+-            .expect("recover stale offset through compatibility validator");
++            .expect("accept the exact ordinal and record boundary");
+         assert_eq!(
+             lineage.segments()[0].jsonl_end_byte_offset,
+             Some(history_base.end_byte_offset)
+diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
+index 8abfc5111a27d4d1a2c6fddd4fcbd91a7419aee3..9303c2d0faf2806ce56f598e4c249b669ebf4ba2 100644
+--- a/codex-rs/thread-store/src/local/rollout_lineage.rs
++++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
+@@ -886,8 +886,8 @@ impl LocalThreadStore {
+                 )
+             })?;
+             if segment.jsonl_end_byte_offset.is_some() && end != 0 && !prefix.ends_with(b"\n") {
+-                // Snapshot stabilization can move record boundaries. Leave that narrow
+-                // ordinal recovery to the compatibility validator, not this fast path.
++                // Never advance a recorded byte cutoff to the next newline using the
++                // ordinal alone. Let the compatibility validator report the invalid prefix.
+                 return Ok(None);
+             }
+             let parsed =
+diff --git a/codex-rs/thread-store/src/local/rollout_lineage_tests.rs b/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
+index 5aea2d83457686fe627135080813024cbdd9457b..48accaaee3e83f21a71e89a48f81ae1c6815a9f1 100644
+--- a/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
++++ b/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
+@@ -1765,16 +1765,20 @@ async fn normalizes_rollout_references_and_same_thread_rotations() {
+     assert_eq!(
+         lineage.segments,
+         vec![
+-            expected_segment(
+-                parent,
+-                fs::canonicalize(&parent_path).expect("canonical parent rollout path"),
+-                /*start_ordinal*/ 1,
+-                Some(history_position(
+-                    parent_path.as_path(),
++            RolloutLineageSegment {
++                // The reference records a user-message boundary, not a JSONL byte offset.
++                byte_boundary_recorded: false,
++                ..expected_segment(
+                     parent,
+-                    /*end_ordinal_exclusive*/ 3,
+-                )),
+-            ),
++                    fs::canonicalize(&parent_path).expect("canonical parent rollout path"),
++                    /*start_ordinal*/ 1,
++                    Some(history_position(
++                        parent_path.as_path(),
++                        parent,
++                        /*end_ordinal_exclusive*/ 3,
++                    )),
++                )
++            },
+             expected_segment_with_provenance(
+                 child, child_path, /*start_ordinal*/ 4, /*end*/ None,
+                 /*uses_history_base*/ false, /*uses_fork_boundary*/ true,
+diff --git a/codex-rs/thread-store/src/local/search_threads_tests.rs b/codex-rs/thread-store/src/local/search_threads_tests.rs
+index 78a6a2405e5e3d4f9b58fa83d6d3a1eb754606ff..35b459accfc81775fd76fb9daae45309429b2b6f 100644
+--- a/codex-rs/thread-store/src/local/search_threads_tests.rs
++++ b/codex-rs/thread-store/src/local/search_threads_tests.rs
+@@ -1122,12 +1122,15 @@ async fn search_paginates_equal_timestamps_in_active_and_archived_rollouts() {
+                 ThreadHistoryMode::Legacy,
+             )
+             .expect("write rollout");
+-            if n == 2 {
++            let path = if n == 2 {
+                 let contents = std::fs::read(&path).unwrap();
+                 let compressed = zstd::stream::encode_all(contents.as_slice(), 3).unwrap();
+                 std::fs::write(path.with_extension("jsonl.zst"), compressed).unwrap();
+                 std::fs::remove_file(&path).unwrap();
+-            }
++                path.with_extension("jsonl.zst")
++            } else {
++                path
++            };
+             let mut metadata = codex_state::ThreadMetadataBuilder::new(
+                 thread_id,
+                 path,
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index 8153ee6828c553d28962d705a5cbedea57441536..63576efd588014c379ef11fbb8bdc1403f8e5699 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -12202,24 +12202,9 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
+             time_to_first_token_ms: None,
+         })),
+     ];
+-    let mut file = fs::OpenOptions::new()
+-        .append(true)
+-        .open(&snapshot)
+-        .expect("snapshot");
+-    for (index, item) in records.into_iter().enumerate() {
+-        writeln!(
+-            file,
+-            "{}",
+-            serde_json::to_string(&RolloutLine {
+-                timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+-                ordinal: Some(index as u64 + 1),
+-                item,
+-            })
+-            .expect("encode canonical record")
+-        )
+-        .expect("append canonical record");
++    for (index, item) in records.iter().cloned().enumerate() {
++        append_timeline_record(&snapshot, index as u64 + 1, item);
+     }
+-    drop(file);
+     let cutoff = history_position(&snapshot, snapshot_id, /*end_ordinal_exclusive*/ 6);
+     write_rollout_with_end(
+         &rollout_path(home.path(), child_id),
+@@ -12455,17 +12440,48 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
+         .rebuild_history_projection(child_id)
+         .await
+         .expect("restore complete realtime projection");
+-    fs::remove_file(&snapshot).expect("remove immutable predecessor after verified rebuild");
+-    let (rebuilt, stats) = realtime::list_timeline_with_read_stats(
+-        &store,
+-        ListTimelineParams {
+-            thread_id: child_id,
+-            cursor: None,
+-            page_size: 2,
+-        },
+-    )
+-    .await
+-    .expect("flattened root timeline");
++    let params = ListTimelineParams {
++        thread_id: child_id,
++        cursor: None,
++        page_size: 2,
++    };
++    let (inherited, stats) = realtime::list_timeline_with_read_stats(&store, params.clone())
++        .await
++        .expect("rebuilt fork timeline");
++    assert_eq!(inherited.items, page.items);
++    assert_eq!(
++        inherited.active_realtime_session_at_page_start,
++        page.active_realtime_session_at_page_start
++    );
++    assert_eq!(stats.canonical_segments, 1);
++    assert_eq!(
++        stats.canonical_bytes,
++        fs::metadata(&snapshot).unwrap().len()
++    );
++
++    // Rebuilding SQLite does not remove the child's history_base or authorize a missing source.
++    fs::remove_file(&snapshot).expect("remove immutable predecessor");
++    assert!(matches!(
++        store.list_timeline(params.clone()).await,
++        Err(ThreadStoreError::InvalidRequest { message }) if message.contains("missing source rollout")
++    ));
++
++    // A self-contained rollout can serve the same timeline from SQLite alone.
++    let flattened = selected_rollout_path(home.path(), child_id, ThreadId::new());
++    write_rollout(&flattened, child_id, None);
++    for (index, item) in records.into_iter().enumerate() {
++        append_timeline_record(&flattened, index as u64 + 1, item);
++    }
++    select_rollout_path(&store, child_id, flattened).await;
++    assert!(
++        store
++            .rebuild_history_projection(child_id)
++            .await
++            .expect("project self-contained rollout")
++    );
++    let (rebuilt, stats) = realtime::list_timeline_with_read_stats(&store, params)
++        .await
++        .expect("flattened root timeline");
+     assert_eq!(rebuilt.items, page.items);
+     assert_eq!(
+         rebuilt.active_realtime_session_at_page_start,
+@@ -14693,13 +14709,16 @@ async fn child_source_snapshot_reuses_directory_selection_until_rename_or_replac
+     );
+     let first = fixture.store.list_turns(turns.clone()).await.unwrap();
+     assert_eq!(turn_ids(&first), ["latest", "split"]);
+-    let persisted: i64 =
+-        sqlx::query_scalar("SELECT count(*) FROM frodex_source_scan_cache WHERE root_id = ?")
+-            .bind(fixture.child.to_string())
+-            .fetch_one(history_db(&fixture.store).await)
+-            .await
+-            .unwrap();
+-    assert_eq!(persisted, 0);
++    // The first persistent scan creates its table in the same transaction as the row.
++    let has_cache: bool = sqlx::query_scalar(
++        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'frodex_source_scan_cache')",
++    )
++    .fetch_one(history_db(&fixture.store).await)
++    .await
++    .unwrap();
++    if has_cache {
++        assert_eq!(staged_scan_rows(&fixture.store, fixture.child).await, 0);
++    }
+     let mut events = [0_u8; 4096];
+     assert!(watch.read(&mut events).unwrap() > 0);
+     let warm = fixture.store.list_turns(turns.clone()).await.unwrap();
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index a521e6ee53718d34a37dd5be578c7db5cc22afeb..1ed31eba58a5560a846be97b18c8c692018c8d41 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -468,51 +468,113 @@ impl<'de> Deserialize<'de> for UniqueFields {
+ /// A rollout envelope with the same duplicate-field checks as `Record`.
+ struct UniqueRolloutValue(serde_json::Value);
+
+-/// Extracts an ordinal parsed before a truncated JSON value, without accepting valid JSON.
+-fn truncated_record_ordinal(bytes: &[u8]) -> Option<u64> {
+-    use serde::de::DeserializeSeed;
++/// Only fields parsed before an unexpected EOF can identify an interrupted write.
++fn truncated_record_header(bytes: &[u8], check_kind: bool) -> Option<(u64, Option<String>)> {
+     use serde::de::IgnoredAny;
+
+-    struct Seed<'a>(&'a mut Option<u64>);
+-    impl<'de> DeserializeSeed<'de> for Seed<'_> {
++    // The visitor must retain the parsed fields even when the payload ends mid-value.
++    #[derive(Default)]
++    struct Header {
++        ordinal: Option<u64>,
++        kind: Option<String>,
++        check_kind: bool,
++    }
++    impl<'de> Visitor<'de> for &mut Header {
+         type Value = ();
+
+-        fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+-            struct PrefixVisitor<'a>(&'a mut Option<u64>);
+-            impl<'de> Visitor<'de> for PrefixVisitor<'_> {
+-                type Value = ();
+-
+-                fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-                    formatter.write_str("a rollout record object")
+-                }
++        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++            formatter.write_str("a rollout record object")
++        }
+
+-                fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<(), M::Error> {
+-                    while let Some(key) = map.next_key::<String>()? {
+-                        if key == "ordinal" {
+-                            if self.0.is_some() {
+-                                return Err(serde::de::Error::custom("duplicate ordinal"));
+-                            }
+-                            *self.0 = Some(map.next_value()?);
+-                        } else {
+-                            map.next_value::<IgnoredAny>()?;
++        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<(), M::Error> {
++            while let Some(key) = map.next_key::<String>()? {
++                match key.as_str() {
++                    "ordinal" => {
++                        if self.ordinal.is_some() {
++                            return Err(serde::de::Error::duplicate_field("ordinal"));
++                        }
++                        self.ordinal = Some(map.next_value()?);
++                    }
++                    "type" if self.check_kind => {
++                        if self.kind.is_some() {
++                            return Err(serde::de::Error::duplicate_field("type"));
+                         }
++                        self.kind = Some(map.next_value()?);
++                    }
++                    _ => {
++                        map.next_value::<IgnoredAny>()?;
+                     }
+-                    Ok(())
+                 }
+             }
+-            deserializer.deserialize_map(PrefixVisitor(self.0))
++            Ok(())
+         }
+     }
+
+-    let mut ordinal = None;
++    let mut header = Header {
++        check_kind,
++        ..Default::default()
++    };
+     let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+-    match Seed(&mut ordinal).deserialize(&mut deserializer) {
+-        Err(error) if error.is_eof() => ordinal,
++    match serde::Deserializer::deserialize_map(&mut deserializer, &mut header) {
++        Err(error) if error.is_eof() => Some((header.ordinal?, header.kind)),
+         _ => None,
+     }
+ }
+
++/// A retry must have a single interpretation even for nested, untyped event fields.
++/// Decoding into a JSON Value first would silently discard earlier duplicate keys.
++struct UnambiguousRetry;
++
++impl<'de> Deserialize<'de> for UnambiguousRetry {
++    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
++        deserializer.deserialize_any(Self)
++    }
++}
++
++impl<'de> Visitor<'de> for UnambiguousRetry {
++    type Value = Self;
++
++    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        formatter.write_str("JSON with unique object keys")
++    }
++
++    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self, M::Error> {
++        let mut keys = HashSet::new();
++        while let Some(key) = map.next_key::<String>()? {
++            if !keys.insert(key) {
++                return Err(serde::de::Error::custom("duplicate retry field"));
++            }
++            map.next_value::<Self>()?;
++        }
++        Ok(self)
++    }
++
++    fn visit_seq<S: serde::de::SeqAccess<'de>>(self, mut seq: S) -> Result<Self, S::Error> {
++        while seq.next_element::<Self>()?.is_some() {}
++        Ok(self)
++    }
++
++    fn visit_unit<E>(self) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_str<E>(self, _: &str) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
++        Ok(self)
++    }
++    fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
++        Ok(self)
++    }
++}
++
+ impl<'de> Deserialize<'de> for UniqueRolloutValue {
+     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+         struct RolloutVisitor;
+@@ -950,6 +1012,7 @@ pub(in crate::local) async fn prepared_native_lineage_is_current(
+     };
+     !graph.attached
+         && !graph.subagent
++        && !graph.reference_backed
+         && graph.lineage.root_rollout_id() == root_rollout_id
+         && graph.lineage.leaf_path() == root_path
+         && supported_owner_order(&graph)
+@@ -971,6 +1034,11 @@ pub(in crate::local) async fn prepare_native_lineage_scan(
+         existing
+     } else {
+         let graph = discover(store, id).await.ok()??;
++        // A page may read a RolloutReference directly, but that does not make the
++        // referenced history native or exempt it from automatic migration.
++        if graph.reference_backed {
++            return None;
++        }
+         let scan = Arc::new(scan_ancestors(&graph).await.ok()??);
+         let current = discover_cached_after_scan(store, id, &scan, &graph)
+             .await
+@@ -2794,6 +2862,7 @@ fn scan_source(
+     let mut offset = 0_u64;
+     let mut previous = None;
+     let mut pending_malformed_retry = false;
++    let mut recovered_predecessor = false;
+     let mut record_index = 0_usize;
+     let mut result = SourceScan::default();
+     let mut items: HashMap<String, (i64, StoredThreadItem)> = HashMap::new();
+@@ -2882,22 +2951,41 @@ fn scan_source(
+             (ordinal, None)
+         } else {
+             let Ok(record) = serde_json::from_slice::<Record<'_>>(&bytes) else {
+-                // A terminated partial write may be followed by a complete retry at the same
+-                // ordinal. The next valid record must prove continuity; an unfinished tail,
+-                // ambiguous valid JSON, or a second malformed line still fails closed.
+-                if root_guard.is_some()
+-                    && previous.is_some()
+-                    && !pending_malformed_retry
+-                    && truncated_record_ordinal(&bytes)
+-                        == previous.and_then(|ordinal: u64| ordinal.checked_add(1))
+-                    && boundary.is_none_or(|(_, end)| next <= end)
++                let Some((ordinal, kind)) = truncated_record_header(&bytes, root_guard.is_none())
++                else {
++                    return Ok(None);
++                };
++                // A predecessor can contain an interrupted event followed by its complete
++                // retry. The metadata and first local record establish lineage and cannot
++                // be skipped. Both the retry and the recorded cutoff must still match.
++                if root_guard.is_none() {
++                    if record_index < 2
++                        || kind.as_deref() != Some("event_msg")
++                        || !segment.byte_boundary_recorded
++                        || boundary.is_none()
++                    {
++                        return Ok(None);
++                    }
++                    recovered_predecessor = true;
++                }
++                if pending_malformed_retry
++                    || previous.and_then(|value: u64| value.checked_add(1)) != Some(ordinal)
++                    || boundary.is_some_and(|(_, end)| next >= end)
+                 {
+-                    pending_malformed_retry = true;
+-                    offset = next;
+-                    continue;
++                    return Ok(None);
+                 }
+-                return Ok(None);
++                pending_malformed_retry = true;
++                offset = next;
++                continue;
+             };
++            if pending_malformed_retry
++                && recovered_predecessor
++                && (record.kind != "event_msg"
++                    || serde_json::from_slice::<UnambiguousRetry>(&bytes).is_err()
++                    || serde_json::from_str::<EventMsg>(record.payload.get()).is_err())
++            {
++                return Ok(None);
++            }
+             if record_index == 1 && record.kind == "compacted" {
+                 match codex_rollout::RolloutRecorder::parse_rollout_line_bytes(&bytes) {
+                     Ok(Some(codex_rollout::RolloutLine {
+@@ -2930,7 +3018,9 @@ fn scan_source(
+             break;
+         }
+         if previous.is_some_and(|value: u64| {
+-            ordinal <= value || (!frozen_snapshot && value.checked_add(1) != Some(ordinal))
++            ordinal <= value
++                || ((!frozen_snapshot || pending_malformed_retry)
++                    && value.checked_add(1) != Some(ordinal))
+         }) {
+             return Ok(None);
+         }
+@@ -3133,7 +3223,10 @@ fn scan_source(
+         }
+         offset = next;
+     }
+-    if pending_malformed_retry {
++    if pending_malformed_retry
++        || (recovered_predecessor
++            && previous.and_then(|value| value.checked_add(1)) != segment.end_ordinal())
++    {
+         return Ok(None);
+     }
+     if let (Some(guard), Some(file)) = (source_guard, source_file)
+@@ -3177,7 +3270,7 @@ mod tests {
+     use super::check_summary_source_size;
+     use super::compare_item_json;
+     use super::has_canonical_compacted_header;
+-    use super::truncated_record_ordinal;
++    use super::truncated_record_header;
+
+     #[test]
+     fn compacted_ancestor_record_limits_preserve_validation_and_cutoffs() {
+@@ -3714,6 +3807,9 @@ mod tests {
+
+     #[test]
+     fn truncated_retry_requires_an_unambiguous_ordinal() {
++        let truncated_record_ordinal = |bytes: &[u8]| {
++            truncated_record_header(bytes, /*check_kind*/ false).map(|h| h.0)
++        };
+         assert_eq!(
+             truncated_record_ordinal(b"{\"ordinal\":7,\"payload\":{\"text\":\"partial\n"),
+             Some(7)
+@@ -3730,6 +3826,85 @@ mod tests {
+         );
+     }
+
++    #[test]
++    fn predecessor_retry_requires_a_complete_event_inside_the_recorded_cutoff() {
++        use super::RolloutLineageSegment;
++        use super::scan_source;
++        use std::sync::Arc;
++        use std::sync::atomic::AtomicBool;
++
++        let home = tempfile::tempdir().unwrap();
++        let id = codex_protocol::ThreadId::new();
++        let stop = Arc::new(AtomicBool::new(false));
++        let meta = "{\"ordinal\":0,\"timestamp\":\"2025-01-01T00:00:00Z\",\"type\":\"session_meta\",\"payload\":{}}\n";
++        let event = |ordinal| {
++            format!(
++                "{{\"ordinal\":{ordinal},\"timestamp\":\"2025-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"agent_message\",\"message\":\"complete\"}}}}\n"
++            )
++        };
++        let first = event(1);
++        let retry = event(2);
++        let gap = event(3);
++        let partial = "{\"ordinal\":2,\"type\":\"event_msg\",\"payload\":\"partial\n";
++        let structural = "{\"ordinal\":2,\"type\":\"rollout_reference\",\"payload\":\"partial\n";
++        let invalid = "{\"ordinal\":2,\"timestamp\":\"2025-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{}}\n";
++        let duplicate = "{\"ordinal\":2,\"timestamp\":\"2025-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"complete\",\"extra\":[{\"id\":1,\"id\":2}]}}\n";
++        let first_partial = "{\"ordinal\":1,\"type\":\"event_msg\",\"payload\":\"partial\n";
++        for (body, end_ordinal, trim, accepted) in [
++            (format!("{first}{partial}{retry}"), 3, 0, true),
++            (format!("{first}{partial}{retry}"), 4, 0, false),
++            (format!("{first}{partial}{retry}"), 3, 1, false),
++            (format!("{first}{partial}{retry}"), 2, retry.len(), false),
++            (format!("{first}{partial}"), 3, 0, false),
++            (format!("{first}{partial}{gap}"), 4, 0, false),
++            (format!("{first}{partial}{invalid}"), 3, 0, false),
++            (format!("{first}{partial}{duplicate}"), 3, 0, false),
++            (format!("{first}{partial}{partial}{retry}"), 3, 0, false),
++            (format!("{first}{structural}{retry}"), 3, 0, false),
++            (format!("{first_partial}{first}"), 2, 0, false),
++        ] {
++            let contents = format!("{meta}{body}");
++            let end = (contents.len() - trim) as u64;
++            for compressed in [false, true] {
++                let (path, bytes) = if compressed {
++                    (
++                        home.path().join("ancestor.jsonl.zst"),
++                        zstd::encode_all(contents.as_bytes(), 0).unwrap(),
++                    )
++                } else {
++                    (
++                        home.path().join("ancestor.jsonl"),
++                        contents.as_bytes().to_vec(),
++                    )
++                };
++                std::fs::write(&path, &bytes).unwrap();
++                let segment = RolloutLineageSegment {
++                    thread_id: id,
++                    rollout_id: codex_protocol::ThreadId::new(),
++                    segment_id: None,
++                    rollout_path: path.clone(),
++                    start_ordinal: 1,
++                    physical_start_ordinal: 1,
++                    history_page_visible: true,
++                    history_page_start: None,
++                    end_ordinal_exclusive: Some(end_ordinal),
++                    end_byte_offset: Some(end),
++                    jsonl_end_byte_offset: Some(end),
++                    byte_boundary_recorded: true,
++                    physical_size: Some(bytes.len() as u64),
++                    filter_texts: Vec::new(),
++                    goal_supervisor_provenance: Default::default(),
++                    uses_history_base: false,
++                    uses_fork_boundary: false,
++                };
++                let scan = scan_source(&segment, None, true, None, true, &stop, None, None, false)
++                    .unwrap();
++                assert_eq!(scan.is_some(), accepted, "{body:?}, {end_ordinal}, {trim}");
++                assert_eq!(std::fs::read(path).unwrap(), bytes);
++            }
++        }
++    }
++
+     #[test]
+     fn bounded_frozen_snapshot_preserves_forward_ordinal_gaps() {
+         use super::RolloutLineageSegment;

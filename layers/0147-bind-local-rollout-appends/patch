@@ -1,0 +1,609 @@
+diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
+index 20903242187e3d2aaa84eb12ba0f7d9505b4c099..3cc8fe2a302a6401a63c30f495c8ad3d718f36e0 100644
+--- a/codex-rs/rollout/src/lib.rs
++++ b/codex-rs/rollout/src/lib.rs
+@@ -210,6 +210,7 @@ pub use model_context::ModelContextScanProgress;
+ pub use persistence_metrics::RolloutPersistenceBatchMeasurement;
+ pub use persistence_metrics::RolloutPersistenceTelemetry;
+ pub use persistence_metrics::measure_and_filter_rollout_items;
++pub use persistence_metrics::rollout_item_type;
+ pub use policy::PERSISTED_MCP_RESULT_MAX_BYTES;
+ pub use policy::into_persisted_rollout_items;
+ pub use policy::persisted_rollout_item;
+diff --git a/codex-rs/rollout/src/persistence_metrics.rs b/codex-rs/rollout/src/persistence_metrics.rs
+index 3bac1ead0dcd4108f0b91de33390a60260e84514..983ecc405baef1fcde640fd994df6b56e62c1a2b 100644
+--- a/codex-rs/rollout/src/persistence_metrics.rs
++++ b/codex-rs/rollout/src/persistence_metrics.rs
+@@ -251,7 +251,8 @@ impl Write for CountingWriter {
+     }
+ }
+
+-fn rollout_item_type(item: &RolloutItem) -> String {
++/// Returns the protocol variant label for diagnostics without including payloads.
++pub fn rollout_item_type(item: &RolloutItem) -> String {
+     match item {
+         RolloutItem::DynamicToolsUpdated { .. } => "dynamic_tools_updated".to_string(),
+         RolloutItem::SessionMeta(_) => "session_meta".to_string(),
+diff --git a/codex-rs/thread-store/src/live_thread.rs b/codex-rs/thread-store/src/live_thread.rs
+index 6276fff2409bece51f28a710ae5362a97486f138..eee81cf143424fc4f9d19747c488fecc658d0300 100644
+--- a/codex-rs/thread-store/src/live_thread.rs
++++ b/codex-rs/thread-store/src/live_thread.rs
+@@ -1,4 +1,5 @@
+ use codex_rollout::ResponseItemEnvelope;
++use std::collections::BTreeMap;
+ use std::future::Future;
+ use std::panic::AssertUnwindSafe;
+ use std::path::PathBuf;
+@@ -49,6 +50,34 @@ use crate::thread_metadata_sync::parse_session_timestamp;
+
+ const BACKGROUND_ROOT_RECENCY_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
++// The store looks up the writer even for transient events. Count only records
++// eligible for history and never include free-form roles or message text.
++fn append_failure_summary(
++    items: &[RolloutItem],
++    history_mode: ThreadHistoryMode,
++) -> (usize, BTreeMap<String, usize>) {
++    let mut eligible = 0;
++    let mut kinds = BTreeMap::new();
++    for item in items {
++        eligible += usize::from(persisted_rollout_item(item, history_mode).is_some());
++        let kind = match item {
++            RolloutItem::ResponseItem(ResponseItemEnvelope {
++                item: codex_protocol::models::ResponseItem::Message { role, .. },
++                ..
++            }) => match role.as_str() {
++                "user" => "response.message.user".to_owned(),
++                "assistant" => "response.message.assistant".to_owned(),
++                "developer" => "response.message.developer".to_owned(),
++                "system" => "response.message.system".to_owned(),
++                _ => "response.message.other".to_owned(),
++            },
++            _ => codex_rollout::rollout_item_type(item),
++        };
++        *kinds.entry(kind).or_default() += 1;
++    }
++    (eligible, kinds)
++}
++
+ /// Handle for an active thread's persistence lifecycle.
+ ///
+ /// `LiveThread` keeps lifecycle decisions with the caller while delegating storage details to
+@@ -59,6 +88,8 @@ pub struct LiveThread {
+     thread_id: ThreadId,
+     history_mode: ThreadHistoryMode,
+     thread_store: Arc<dyn ThreadStore>,
++    /// Local stores reuse a thread ID when a new session takes over its rollout.
++    local_writer: Option<crate::local::LocalWriterId>,
+     /// Creation time captured by the store, or once at startup when it is unavailable.
+     created_at: DateTime<Utc>,
+     metadata_sync: Arc<Mutex<ThreadMetadataSync>>,
+@@ -223,7 +254,16 @@ impl LiveThread {
+             ThreadMetadataSync::for_create(&params, inherited_preview.as_deref()).await;
+         let created_at_fallback = metadata_sync.initial_created_at().unwrap_or_else(Utc::now);
+         let persistence_mode = params.persistence_mode;
+-        let timestamp = thread_store.create_thread_with_created_at(params).await?;
++        let (timestamp, local_writer) =
++            if let Some(local) = thread_store.as_any().downcast_ref::<LocalThreadStore>() {
++                let (timestamp, writer) = Box::pin(local.create_live_thread(params)).await?;
++                (timestamp, Some(writer))
++            } else {
++                (
++                    thread_store.create_thread_with_created_at(params).await?,
++                    None,
++                )
++            };
+         let created_at = match timestamp {
+             Some(created_at) => {
+                 // The metadata patch must preserve the store's creation time.
+@@ -239,6 +279,7 @@ impl LiveThread {
+             thread_id,
+             history_mode,
+             thread_store,
++            local_writer,
+             created_at,
+             metadata_sync: Arc::new(Mutex::new(metadata_sync)),
+             persistence_mode: Arc::new(Mutex::new(persistence_mode)),
+@@ -310,13 +351,16 @@ impl LiveThread {
+         } else {
+             None
+         };
+-        let history = match resume_preparation {
+-            Some(preparation) => {
+-                thread_store
+-                    .resume_thread_with_preparation(params.clone(), preparation)
+-                    .await?
+-            }
+-            None => thread_store.resume_thread(params.clone()).await?,
++        let (history, local_writer) = if let Some(preparation) = resume_preparation {
++            let history = thread_store
++                .resume_thread_with_preparation(params.clone(), preparation)
++                .await?;
++            (history, None)
++        } else if let Some(local) = thread_store.as_any().downcast_ref::<LocalThreadStore>() {
++            let (history, writer) = Box::pin(local.resume_live_thread(params.clone())).await?;
++            (history, Some(writer))
++        } else {
++            (thread_store.resume_thread(params.clone()).await?, None)
+         };
+         let created_at = metadata
+             .as_ref()
+@@ -345,6 +389,7 @@ impl LiveThread {
+                 thread_id,
+                 history_mode,
+                 thread_store,
++                local_writer,
+                 created_at,
+                 metadata_sync: Arc::new(Mutex::new(metadata_sync)),
+                 persistence_mode: Arc::new(Mutex::new(ThreadPersistenceMode::Durable)),
+@@ -373,15 +418,37 @@ impl LiveThread {
+     pub async fn append_items(&self, raw_items: &[RolloutItem]) -> ThreadStoreResult<()> {
+         let persistence_mode = self.persistence_mode.lock().await;
+         self.ensure_persistence_available("append rollout items")?;
++        let report = |stage: &'static str| {
++            let (eligible_items, item_kinds) = append_failure_summary(raw_items, self.history_mode);
++            warn!(
++                thread_id = %self.thread_id,
++                persistence_mode = ?*persistence_mode,
++                history_mode = ?self.history_mode,
++                stage,
++                eligible_items,
++                ?item_kinds,
++                "rollout append failed"
++            );
++        };
+         let items = self
+             .persist_appended_items(raw_items)
+-            .await?
++            .await
++            .inspect_err(|error| {
++                if self.local_writer.is_some()
++                    && matches!(error, ThreadStoreError::ThreadNotFound { .. })
++                {
++                    report("local_writer_lookup");
++                } else {
++                    report("store_append");
++                }
++            })?
+             .unwrap_or_else(|| persisted_rollout_items(raw_items, self.history_mode));
+         if items.is_empty() {
+             return Ok(());
+         }
+         self.observe_appended_metadata(&items, *persistence_mode)
+             .await
++            .inspect_err(|_| report("metadata_after_append"))
+     }
+
+     async fn observe_appended_metadata(
+@@ -468,12 +535,20 @@ impl LiveThread {
+             .persistence_telemetry
+             .is_enabled()
+             .then(|| measure_and_filter_rollout_items(raw_items, self.history_mode));
+-        self.thread_store
+-            .append_items(AppendThreadItemsParams {
+-                thread_id: self.thread_id,
+-                items: raw_items.to_vec(),
+-            })
+-            .await?;
++        let params = AppendThreadItemsParams {
++            thread_id: self.thread_id,
++            items: raw_items.to_vec(),
++        };
++        if let Some(writer) = &self.local_writer {
++            let local = self
++                .thread_store
++                .as_any()
++                .downcast_ref::<LocalThreadStore>()
++                .expect("only local stores issue writer identities");
++            Box::pin(local.append_live_items(params, writer)).await?;
++        } else {
++            self.thread_store.append_items(params).await?;
++        }
+         Ok(measured.map(|(items, measurement)| {
+             self.persistence_telemetry
+                 .record_batch(raw_items, &measurement);
+diff --git a/codex-rs/thread-store/src/live_thread_tests.rs b/codex-rs/thread-store/src/live_thread_tests.rs
+index 9d337d94e881d766a597835df9c075f85f9ccda3..6220af60c7c63fd260b300b8509fb6e0933d4ae4 100644
+--- a/codex-rs/thread-store/src/live_thread_tests.rs
++++ b/codex-rs/thread-store/src/live_thread_tests.rs
+@@ -7,6 +7,50 @@ use codex_protocol::models::ResponseItem;
+ use codex_protocol::protocol::SessionSource;
+ use pretty_assertions::assert_eq;
+
++#[test]
++fn append_failure_summary_distinguishes_transient_warnings_without_payloads() {
++    let warning = RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::Warning(
++        codex_protocol::protocol::WarningEvent {
++            message: "private failure detail".to_owned(),
++        },
++    ));
++    let message = |role: &str| {
++        RolloutItem::ResponseItem(
++            ResponseItem::Message {
++                id: None,
++                role: role.to_owned(),
++                content: vec![ContentItem::InputText {
++                    text: "private conversation".to_owned(),
++                }],
++                phase: None,
++                status: None,
++                encrypted_content: None,
++                internal_chat_message_metadata_passthrough: None,
++            }
++            .into(),
++        )
++    };
++    assert_eq!(
++        append_failure_summary(
++            &[
++                warning.clone(),
++                warning,
++                message("user"),
++                message("private role")
++            ],
++            ThreadHistoryMode::Paginated
++        ),
++        (
++            2,
++            BTreeMap::from([
++                ("event.warning".to_owned(), 2),
++                ("response.message.user".to_owned(), 1),
++                ("response.message.other".to_owned(), 1),
++            ])
++        )
++    );
++}
++
+ /// A store whose first metadata read is not yet visible after creation.
+ struct DelayedVisibilityStore {
+     inner: InMemoryThreadStore,
+diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
+index 2f81d802362c4e775be9a91cebe2a6c9978f770f..7e4cc31ac624efa4bafa2e352285c2fbf7177590 100644
+--- a/codex-rs/thread-store/src/local/live_writer.rs
++++ b/codex-rs/thread-store/src/local/live_writer.rs
+@@ -37,7 +37,7 @@ mod selection_tests;
+ pub(super) async fn create_thread(
+     store: &LocalThreadStore,
+     params: CreateThreadParams,
+-) -> ThreadStoreResult<()> {
++) -> ThreadStoreResult<super::LocalWriterId> {
+     if params.inherited_history_visibility == InheritedHistoryVisibility::ModelContextOnly {
+         return Err(ThreadStoreError::Unsupported {
+             operation: "model_context_only_inherited_history",
+@@ -97,6 +97,7 @@ pub(super) async fn create_thread(
+             return Err(error);
+         }
+     }
++    let writer_id = Arc::downgrade(&writer_lock);
+     store
+         .insert_live_recorder(
+             thread_id,
+@@ -116,13 +117,13 @@ pub(super) async fn create_thread(
+         entry.legacy_history_builder_needs_rebuild = false;
+     }
+     *cursor = inherited_cursor;
+-    Ok(())
++    Ok(writer_id)
+ }
+
+ pub(super) async fn resume_thread(
+     store: &LocalThreadStore,
+     params: ResumeThreadParams,
+-) -> ThreadStoreResult<Arc<Vec<RolloutItem>>> {
++) -> ThreadStoreResult<(Arc<Vec<RolloutItem>>, super::LocalWriterId)> {
+     // Keep the duplicate-writer error ahead of history inspection.
+     store.ensure_live_recorder_absent(params.thread_id).await?;
+     if let Some(history) = params.history.as_deref() {
+@@ -387,6 +388,7 @@ pub(super) async fn resume_thread(
+             ),
+         });
+     }
++    let writer_id = Arc::downgrade(&writer_lock);
+     store
+         .insert_live_recorder(
+             params.thread_id,
+@@ -403,7 +405,7 @@ pub(super) async fn resume_thread(
+         entry.legacy_history_projection_enabled = projection_complete;
+         entry.legacy_history_builder_needs_rebuild = projection_complete;
+     }
+-    Ok(history)
++    Ok((history, writer_id))
+ }
+
+ /// Returns the authoritative selected path without requiring a paginated rollout to parse first.
+@@ -786,11 +788,16 @@ async fn stream_segmented_legacy_history_builder(
+ pub(super) async fn append_items(
+     store: &LocalThreadStore,
+     params: AppendThreadItemsParams,
++    expected_writer: Option<&super::LocalWriterId>,
+ ) -> ThreadStoreResult<()> {
+-    write_and_project(
++    let thread_id = params.thread_id;
++    let mut cursor = store.live_writer_locks.lock(thread_id).await;
++    write_and_project_reserved(
+         store,
+-        params.thread_id,
++        thread_id,
+         RolloutWriteOp::AppendItems(params.items),
++        Some(&mut cursor),
++        expected_writer,
+     )
+     .await
+ }
+@@ -822,6 +829,7 @@ pub(super) async fn seal_realtime_items(
+                 thread_id,
+                 items: records,
+             },
++            None,
+         )
+         .await?;
+         flush_thread(store, thread_id).await
+@@ -867,7 +875,7 @@ async fn seal_realtime_records(
+     };
+     let mut seals = seals.lock_owned().await;
+     if let Some(pending) = seals.pending.clone() {
+-        write_and_project_reserved(store, thread_id, RolloutWriteOp::Flush, None).await?;
++        write_and_project_reserved(store, thread_id, RolloutWriteOp::Flush, None, None).await?;
+         seals.pending = None;
+         seals.committed.insert(pending);
+     }
+@@ -890,7 +898,7 @@ async fn seal_realtime_records(
+             .map_err(thread_store_io_error)?;
+         *cursor = next;
+         seals.pending = Some(id.clone());
+-        write_and_project_reserved(store, thread_id, RolloutWriteOp::Flush, None).await?;
++        write_and_project_reserved(store, thread_id, RolloutWriteOp::Flush, None, None).await?;
+         seals.pending = None;
+         seals.committed.insert(id);
+     }
+@@ -908,7 +916,7 @@ pub(super) async fn persist_thread_reserved(
+     store: &LocalThreadStore,
+     thread_id: ThreadId,
+ ) -> ThreadStoreResult<()> {
+-    write_and_project_reserved(store, thread_id, RolloutWriteOp::Persist, None).await
++    write_and_project_reserved(store, thread_id, RolloutWriteOp::Persist, None, None).await
+ }
+
+ pub(super) async fn flush_thread(
+@@ -1117,12 +1125,36 @@ pub(super) async fn live_writer_parts(
+     RolloutId,
+     ThreadHistoryMode,
+     ThreadPersistenceMode,
++)> {
++    live_writer_parts_for(store, thread_id, None).await
++}
++
++async fn live_writer_parts_for(
++    store: &LocalThreadStore,
++    thread_id: ThreadId,
++    expected_writer: Option<&super::LocalWriterId>,
++) -> ThreadStoreResult<(
++    RolloutRecorder,
++    RolloutId,
++    ThreadHistoryMode,
++    ThreadPersistenceMode,
+ )> {
+     let (recovery, writer_lock) = {
+         let live_recorders = store.live_recorders.lock().await;
+         let entry = live_recorders
+             .get(&thread_id)
+             .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?;
++        // Shutdown and reopen reuse the thread ID. Check the writer while holding
++        // the same per-thread lock that protects enqueue, before recovering it.
++        if let Some(expected) = expected_writer
++            && !expected.ptr_eq(&Arc::downgrade(&entry.writer_lock))
++        {
++            return Err(ThreadStoreError::Conflict {
++                message: format!(
++                    "refusing to append to a replacement writer for thread {thread_id}"
++                ),
++            });
++        }
+         match entry.recovery.clone() {
+             Some(recovery) => (recovery, Arc::clone(&entry.writer_lock)),
+             None => {
+@@ -1184,7 +1216,7 @@ async fn write_and_project(
+     // shutdown/discard/delete removes it. Keep the lookup defensive so late writes fail after
+     // teardown.
+     let mut cursor = store.live_writer_locks.lock(thread_id).await;
+-    write_and_project_reserved(store, thread_id, write_op, Some(&mut cursor)).await
++    write_and_project_reserved(store, thread_id, write_op, Some(&mut cursor), None).await
+ }
+
+ async fn write_and_project_reserved(
+@@ -1192,9 +1224,10 @@ async fn write_and_project_reserved(
+     thread_id: ThreadId,
+     write_op: RolloutWriteOp,
+     cursor: Option<&mut u64>,
++    expected_writer: Option<&super::LocalWriterId>,
+ ) -> ThreadStoreResult<()> {
+     let (recorder, rollout_id, history_mode, persistence_mode) =
+-        live_writer_parts(store, thread_id).await?;
++        live_writer_parts_for(store, thread_id, expected_writer).await?;
+     let sync_rollout_path = matches!(&write_op, RolloutWriteOp::Persist | RolloutWriteOp::Flush);
+     let is_flush = matches!(&write_op, RolloutWriteOp::Flush);
+     let write_op = match write_op {
+diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
+index d5d9dabf27a47e0b180ef71403e3ce5fb755cb22..cc19b262db90fa8e10ff57e1d873aa165edf45c4 100644
+--- a/codex-rs/thread-store/src/local/mod.rs
++++ b/codex-rs/thread-store/src/local/mod.rs
+@@ -222,6 +222,9 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
+
+ type WriterLockGuard = Arc<codex_rollout::WriterLockGuard>;
+
++/// Identifies one local writer across segment rotations without keeping it open.
++pub(crate) type LocalWriterId = std::sync::Weak<codex_rollout::WriterLockGuard>;
++
+ fn writer_lock_error(error: std::io::Error) -> ThreadStoreError {
+     if error.kind() == std::io::ErrorKind::WouldBlock {
+         ThreadStoreError::Conflict {
+@@ -1313,6 +1316,37 @@ impl LocalThreadStore {
+         Ok((lifecycle, reader))
+     }
+
++    pub(crate) async fn create_live_thread(
++        &self,
++        params: CreateThreadParams,
++    ) -> ThreadStoreResult<(Option<chrono::DateTime<chrono::Utc>>, LocalWriterId)> {
++        let thread_id = params.thread_id;
++        let writer = live_writer::create_thread(self, params).await?;
++        let created_at = self
++            .live_creation_timestamp(thread_id)
++            .await
++            .as_deref()
++            .and_then(crate::thread_metadata_sync::parse_session_timestamp);
++        Ok((created_at, writer))
++    }
++
++    pub(crate) async fn resume_live_thread(
++        &self,
++        params: ResumeThreadParams,
++    ) -> ThreadStoreResult<(Arc<Vec<RolloutItem>>, LocalWriterId)> {
++        self.await_automatic_rollout_migration(params.thread_id)
++            .await?;
++        live_writer::resume_thread(self, params).await
++    }
++
++    pub(crate) async fn append_live_items(
++        &self,
++        params: AppendThreadItemsParams,
++        writer: &LocalWriterId,
++    ) -> ThreadStoreResult<()> {
++        live_writer::append_items(self, params, Some(writer)).await
++    }
++
+     pub(crate) async fn live_persistence_mode(
+         &self,
+         thread_id: ThreadId,
+@@ -1723,22 +1757,14 @@ impl ThreadStore for LocalThreadStore {
+     }
+
+     fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
+-        Box::pin(async move { live_writer::create_thread(self, params).await })
++        Box::pin(async move { live_writer::create_thread(self, params).await.map(|_| ()) })
+     }
+
+     fn create_thread_with_created_at(
+         &self,
+         params: CreateThreadParams,
+     ) -> ThreadStoreFuture<'_, Option<chrono::DateTime<chrono::Utc>>> {
+-        Box::pin(async move {
+-            let thread_id = params.thread_id;
+-            live_writer::create_thread(self, params).await?;
+-            Ok(self
+-                .live_creation_timestamp(thread_id)
+-                .await
+-                .as_deref()
+-                .and_then(crate::thread_metadata_sync::parse_session_timestamp))
+-        })
++        Box::pin(async move { self.create_live_thread(params).await.map(|(time, _)| time) })
+     }
+
+     fn stage_pending_thread_metadata(
+@@ -1786,14 +1812,14 @@ impl ThreadStore for LocalThreadStore {
+         params: ResumeThreadParams,
+     ) -> ThreadStoreFuture<'_, Arc<Vec<RolloutItem>>> {
+         Box::pin(async move {
+-            self.await_automatic_rollout_migration(params.thread_id)
+-                .await?;
+-            live_writer::resume_thread(self, params).await
++            self.resume_live_thread(params)
++                .await
++                .map(|(history, _)| history)
+         })
+     }
+
+     fn append_items(&self, params: AppendThreadItemsParams) -> ThreadStoreFuture<'_, ()> {
+-        Box::pin(async move { live_writer::append_items(self, params).await })
++        Box::pin(async move { live_writer::append_items(self, params, None).await })
+     }
+
+     fn persist_segment_checkpoint(
+diff --git a/codex-rs/thread-store/src/local/tests/live_writer_tests.rs b/codex-rs/thread-store/src/local/tests/live_writer_tests.rs
+index 768d187c9f450320df25c739bb9d1a519020e007..3d1bda4c99e749a73d219b40a100b152b17af016 100644
+--- a/codex-rs/thread-store/src/local/tests/live_writer_tests.rs
++++ b/codex-rs/thread-store/src/local/tests/live_writer_tests.rs
+@@ -1,6 +1,82 @@
+-//! Shutdown releases writer ownership even when metadata synchronization fails.
++//! Writer ownership across shutdown and reopen.
+
+ use super::*;
++use pretty_assertions::assert_eq;
++
++#[tokio::test]
++async fn late_appends_cannot_use_a_reopened_paginated_writer() {
++    let home = TempDir::new().unwrap();
++    let config = test_config(home.path());
++    let runtime = codex_state::StateRuntime::init(
++        config.sqlite.clone(),
++        config.default_model_provider_id.clone(),
++    )
++    .await
++    .unwrap();
++    let store = Arc::new(LocalThreadStore::new(config, Some(runtime)));
++    let thread_id = ThreadId::new();
++    let mut params = create_thread_params(thread_id);
++    params.history_mode = ThreadHistoryMode::Paginated;
++    let mut live = LiveThread::create(store.clone(), params).await.unwrap();
++    live.persist(PersistContext::Standard).await.unwrap();
++    let path = live.local_rollout_path().await.unwrap().unwrap();
++    live.append_items(&[response_user_message_item("initial")])
++        .await
++        .unwrap();
++
++    // A supervisor can keep a clone after an idle parent exits. Exercise both
++    // a newly created parent and a resumed parent without relying on timer timing.
++    for message in ["first reopen", "second reopen"] {
++        let stale = live.clone();
++        live.shutdown().await.unwrap();
++        let warning =
++            RolloutItem::EventMsg(EventMsg::Warning(codex_protocol::protocol::WarningEvent {
++                message: "retry".to_string(),
++            }));
++        assert!(matches!(
++            stale.append_items(&[warning]).await,
++            Err(ThreadStoreError::ThreadNotFound { thread_id: missing }) if missing == thread_id
++        ));
++        (live, _) = LiveThread::resume(
++            store.clone(),
++            ThreadHistoryMode::Paginated,
++            ResumeThreadParams {
++                thread_id,
++                rollout_path: Some(path.clone()),
++                history: None,
++                history_revision: None,
++                include_archived: false,
++                metadata: thread_metadata(),
++            },
++            None,
++        )
++        .await
++        .unwrap();
++        assert!(matches!(
++            stale
++                .append_items(&[response_user_message_item("late")])
++                .await,
++            Err(ThreadStoreError::Conflict { .. })
++        ));
++        live.append_items(&[response_user_message_item(message)])
++            .await
++            .unwrap();
++    }
++    live.shutdown().await.unwrap();
++    let (items, _, _) = RolloutRecorder::load_rollout_items(&path).await.unwrap();
++    let responses = items
++        .into_iter()
++        .filter(|item| matches!(item, RolloutItem::ResponseItem(_)))
++        .collect::<Vec<_>>();
++    assert_eq!(
++        serde_json::json!(responses),
++        serde_json::json!([
++            response_user_message_item("initial"),
++            response_user_message_item("first reopen"),
++            response_user_message_item("second reopen"),
++        ])
++    );
++}
+
+ #[tokio::test(flavor = "current_thread")]
+ async fn shutdown_releases_writer_after_metadata_sync_failure() {

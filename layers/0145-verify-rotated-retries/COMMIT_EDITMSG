@@ -1,0 +1,3 @@
+Verify retried events inside sealed history cutoffs
+
+Accept a truncated event only when its complete, unambiguous replacement is inside the recorded prefix at the same ordinal. Keep inherited rollout references eligible for migration. Exercise compressed sources, missing predecessors, split turns and exact fork cutoffs.
