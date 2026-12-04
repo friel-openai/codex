@@ -144,6 +144,7 @@
         "suite::v2::thread_archive::thread_archive_shuts_down_resumed_archived_descendant",
         "suite::v2::thread_archive::thread_archive_succeeds_when_descendant_archive_fails",
         "suite::v2::thread_archive_discovery::thread_archive_loaded_fork_does_not_read_unrelated_rollouts",
+        "suite::v2::thread_fork::bounded_ephemeral_subagent_fork_never_publishes_a_rollout",
         "suite::v2::thread_fork::bounded_paginated_fork_preserves_latest_multi_agent_version::cold_parent",
         "suite::v2::thread_fork::bounded_paginated_fork_preserves_latest_multi_agent_version::warm_parent",
         "suite::v2::thread_fork::cold_uncompacted_paginated_fork_rollout_file_opens_grow_linearly",

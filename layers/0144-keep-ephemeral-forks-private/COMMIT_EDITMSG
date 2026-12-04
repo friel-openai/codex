@@ -1,0 +1,7 @@
+Keep ephemeral forks private when they reference parent history
+
+An explicit fork cutoff can give a deferred thread a history reference.
+Only durable writers need to publish that reference during startup.
+Check the rollout directories and thread index at fork, after a turn,
+and after shutdown.
+
