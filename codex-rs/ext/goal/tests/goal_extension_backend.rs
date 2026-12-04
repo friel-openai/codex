@@ -135,7 +135,7 @@ async fn installed_goal_tools_accept_full_sixteen_thousand_character_objective()
         json!({ "objective": objective.clone() }),
     );
     let output = create_tool.handle(invocation.clone()).await?;
-    let result = output.code_mode_result(&invocation.payload);
+    let result = output.code_mode_result(&invocation.payload).into_json();
     assert_eq!(result["goal"]["objective"], objective);
     assert_eq!(
         result["goal"]["objective"]
@@ -165,7 +165,7 @@ async fn installed_goal_tools_ignore_legacy_maximum_token_budget() -> anyhow::Re
     );
 
     let output = create_tool.handle(invocation.clone()).await?;
-    let result = output.code_mode_result(&invocation.payload);
+    let result = output.code_mode_result(&invocation.payload).into_json();
     assert_eq!(None, result["goal"].get("tokenBudget"));
     assert_eq!(None, result.get("remainingTokens"));
     assert_eq!(
@@ -246,7 +246,7 @@ async fn installed_get_goal_reads_legacy_budget() -> anyhow::Result<()> {
     let invocation = tool_call("get_goal", "call-get-goal", json!({}));
 
     let output = get_tool.handle(invocation.clone()).await?;
-    let result = output.code_mode_result(&invocation.payload);
+    let result = output.code_mode_result(&invocation.payload).into_json();
     assert_eq!(
         result,
         json!({
@@ -288,7 +288,7 @@ async fn completed_unbudgeted_goal_omits_budget_output_fields() -> anyhow::Resul
     );
 
     let output = update_tool.handle(invocation.clone()).await?;
-    let result = output.code_mode_result(&invocation.payload);
+    let result = output.code_mode_result(&invocation.payload).into_json();
     assert_eq!(
         result,
         json!({
