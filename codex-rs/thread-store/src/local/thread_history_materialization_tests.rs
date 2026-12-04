@@ -15,6 +15,7 @@ use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::TurnStatus;
 use codex_protocol::AgentPath;
+use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
@@ -64,6 +65,7 @@ use codex_protocol::realtime::RealtimeSessionOutcome;
 use codex_protocol::realtime::RealtimeTranscriptRole;
 use codex_rollout::CertifiedSegmentStateCheckpoint;
 use codex_rollout::CompactedItem;
+use codex_rollout::ResponseItemEnvelope;
 use codex_rollout::RolloutConfig;
 use codex_rollout::RolloutItem;
 use codex_rollout::RolloutLine;
@@ -2346,6 +2348,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
                     observed_at_ms: None,
                     content: RealtimeItemContent::RealtimeSessionClosed {
                         outcome: RealtimeSessionOutcome::Ended,
+                        final_frame_sequence: None,
                     },
                 }),
             ],
@@ -2486,6 +2489,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
             initial_rollout_ordinal: 0,
             persistence_mode: crate::ThreadPersistenceMode::Durable,
             history_base: None,
+            inherited_history_visibility: Default::default(),
             subagent_history_start_ordinal: None,
             initial_window_id: codex_protocol::ContextWindowId::Text("window-1".to_string()),
             runtime_workspace_roots: None,
@@ -4461,6 +4465,7 @@ fn certified_test_checkpoint(message: &str) -> CertifiedSegmentStateCheckpoint {
                 profile_workspace_roots: Some(Vec::new()),
                 windows_sandbox_level: Some(WindowsSandboxLevel::Disabled),
                 disabled_plugin_ids: Vec::new(),
+                guardian_retention: None,
                 reasoning_effort: None,
                 reasoning_summary: None,
                 personality: None,
@@ -7524,6 +7529,7 @@ async fn create_legacy_thread(store: &LocalThreadStore, thread_id: ThreadId) {
             multi_agent_version: None,
             history_mode: ThreadHistoryMode::Legacy,
             history_base: None,
+            inherited_history_visibility: Default::default(),
             subagent_history_start_ordinal: None,
             persistence_mode: crate::ThreadPersistenceMode::Durable,
             initial_rollout_ordinal: 0,

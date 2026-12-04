@@ -622,11 +622,11 @@ async fn accepted_permissions_survive_directory_change_before_notification() -> 
         );
         assert_eq!(
             returned.runtime_workspace_roots,
-            vec![destination.clone()],
+            vec![codex_utils_path_uri::PathUri::from(destination.clone())],
             "preserve_history={preserve_history}, errors={:?}",
             fixture_errors(),
         );
-        assert_eq!(app.config.workspace_roots, returned.runtime_workspace_roots);
+        assert_eq!(app.config.workspace_roots, vec![destination.clone()]);
         assert_eq!(
             (&app.config.cwd, app.config.permissions.permission_profile()),
             (&destination, &PermissionProfile::read_only()),

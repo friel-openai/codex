@@ -60,7 +60,7 @@ async fn failed_realtime_receipt_preserves_sibling_input_before_sampling() {
             ),
         ],
         &mut McpStartupRequirements::default(),
-        /*prewarmed_client_session*/ None,
+        RunTurnProviderStartup::Ready(/*prewarmed_client_session*/ None),
         CancellationToken::new(),
     )
     .await

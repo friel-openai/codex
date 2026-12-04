@@ -261,14 +261,16 @@ impl ThreadRequestProcessor {
                 stored_thread.section_position,
             )
         });
-        let persisted_thread = stored_thread.map(|stored_thread| {
-            thread_from_stored_thread(
-                stored_thread,
-                self.config.model_provider_id.as_str(),
-                &self.config.cwd,
-            )
-            .0
-        });
+        let persisted_thread = stored_thread
+            .map(|stored_thread| {
+                thread_from_stored_thread(
+                    stored_thread,
+                    self.config.model_provider_id.as_str(),
+                    &self.config.cwd,
+                )
+                .map(|(thread, _)| thread)
+            })
+            .transpose()?;
 
         let (
             mut thread,
@@ -282,7 +284,7 @@ impl ThreadRequestProcessor {
         ) = if let Some(loaded_thread) = loaded_thread.as_ref() {
             let config_snapshot = loaded_thread.config_snapshot().await;
             let fallback_thread =
-                build_thread_from_loaded_snapshot(thread_id, &config_snapshot, loaded_thread);
+                build_thread_from_loaded_snapshot(loaded_thread, &config_snapshot)?;
             let thread = merge_current_agent_live_thread(persisted_thread, fallback_thread);
             match stored_values {
                 Some((source, archived, created, updated, recency, section_position)) => (
@@ -322,16 +324,15 @@ impl ThreadRequestProcessor {
                 CurrentAgentHydrationKind::Persisted,
             )
         } else {
-            let (thread, source, archived, created, updated, recency, section_position) =
-                minimal_current_agent_thread(&self.config, &member);
+            let (thread, source) = minimal_current_agent_thread(&self.config, &member)?;
             (
                 thread,
                 source,
-                archived,
-                created,
-                updated,
-                recency,
-                section_position,
+                false,
+                0,
+                0,
+                0,
+                None,
                 CurrentAgentHydrationKind::MinimalFallback,
             )
         };
@@ -375,21 +376,15 @@ fn merge_current_agent_live_thread(
     thread.can_accept_direct_input = fallback_thread.can_accept_direct_input;
     thread.model = fallback_thread.model;
     thread.reasoning_effort = fallback_thread.reasoning_effort;
+    thread.daybreak_program_propagation_enrolled =
+        fallback_thread.daybreak_program_propagation_enrolled;
     thread
 }
 
 fn minimal_current_agent_thread(
     config: &Config,
     member: &CurrentAgentMember,
-) -> (
-    Thread,
-    codex_protocol::protocol::SessionSource,
-    bool,
-    i64,
-    i64,
-    i64,
-    Option<i64>,
-) {
+) -> Result<(Thread, codex_protocol::protocol::SessionSource), JSONRPCErrorError> {
     let agent_path = member.agent_path.clone();
     let depth = agent_path.as_ref().map_or(1, |agent_path| {
         i32::try_from(agent_path.as_str().matches('/').count().saturating_sub(1))
@@ -403,7 +398,7 @@ fn minimal_current_agent_thread(
         agent_role: member.agent_role.clone(),
     });
     let thread_id = member.thread_id.to_string();
-    (
+    Ok((
         Thread {
             id: thread_id.clone(),
             environments: None,
@@ -427,7 +422,7 @@ fn minimal_current_agent_thread(
             status: ThreadStatus::NotLoaded,
             agent_status: Some(member.status.clone().into()),
             path: None,
-            cwd: config.cwd.clone(),
+            cwd: thread_cwd_for_api(&config.cwd)?,
             cli_version: env!("CARGO_PKG_VERSION").to_string(),
             originator: None,
             source: source.clone().into(),
@@ -438,15 +433,11 @@ fn minimal_current_agent_thread(
             git_info: None,
             name: None,
             daybreak_enabled: None,
+            daybreak_program_propagation_enrolled: None,
             turns: Vec::new(),
         },
         source,
-        false,
-        0,
-        0,
-        0,
-        None,
-    )
+    ))
 }
 
 fn apply_current_agent_member(thread: &mut Thread, member: &CurrentAgentMember) {

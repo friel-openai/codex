@@ -5,6 +5,7 @@ use codex_app_server_protocol::ThreadTimelineEntry;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::project_rollout_line;
 use codex_protocol::protocol::HistoryPosition;
+use codex_protocol::realtime::RealtimeItemContent;
 use codex_rollout::RolloutItem;
 use codex_rollout::RolloutRecorder;
 use serde::Deserialize;
@@ -196,7 +197,13 @@ fn reduce_segment(
                 **item = change.item;
             }
         }
-        if let RolloutItem::RealtimeItem(item) = line.item {
+        if let RolloutItem::RealtimeItem(item) = line.item
+            && !matches!(
+                item.content,
+                RealtimeItemContent::TurnInputAccepted { .. }
+                    | RealtimeItemContent::SessionInputSaved { .. }
+            )
+        {
             realtime
                 .entry(item.id.clone())
                 .or_insert_with(|| ThreadTimelineEntry::Realtime {

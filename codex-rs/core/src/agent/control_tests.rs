@@ -34,7 +34,6 @@ use crate::session::step_context::StepContext;
 use crate::session::step_settings::StepSettingsUpdate;
 use crate::session::tests::update_selected_settings_for_test;
 use crate::state::ActiveTurn;
-use crate::thread_manager::ForkSnapshot;
 use crate::thread_manager::StartThreadOptions;
 use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolInvocation;
@@ -70,7 +69,6 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::ServiceTier;
 use codex_protocol::config_types::Settings;
 use codex_protocol::error::AgentErrorContext;
@@ -123,11 +121,13 @@ use codex_protocol_test_support::ContentItemTestExt;
 use codex_rollout::CertifiedSegmentStateCheckpoint;
 use codex_rollout::RolloutRecorder;
 use codex_state::DirectionalThreadSpawnEdgeStatus;
+use codex_thread_context_ids_test_support::thread_context_ids;
 use codex_thread_store::AppendThreadItemsParams;
 use codex_thread_store::ArchiveThreadParams;
 use codex_thread_store::CreateThreadParams;
 use codex_thread_store::FreezeRolloutSegmentParams;
 use codex_thread_store::InMemoryThreadStore;
+use codex_thread_store::InheritedHistoryVisibility;
 use codex_thread_store::LoadThreadHistoryParams;
 use codex_thread_store::LocalThreadStore;
 use codex_thread_store::LocalThreadStoreConfig;
@@ -1159,56 +1159,6 @@ async fn persist_thread_for_tree_resume(thread: &Arc<CodexThread>, message: &str
         .flush_rollout()
         .await
         .expect("test thread rollout should flush");
-}
-
-/// Builds a request entirely in process; it does not install a transport or send anything.
-/// The destination filtering behavior is covered separately in `client_tests`.
-async fn mcp_attribution_in_constructed_request(thread: &CodexThread) -> McpAttribution {
-    let turn_context = thread.session.new_default_turn().await;
-    let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let prompt = crate::session::turn::build_prompt(
-        thread
-            .session
-            .clone_history()
-            .await
-            .for_prompt(
-                &step_context.settings.model_info.input_modalities,
-                thread.session.services.image_store.as_ref(),
-            )
-            .await,
-        &step_context,
-        thread.session.get_prompt_base_instructions().await,
-        thread
-            .session
-            .current_window_uses_incremental_tools(&step_context)
-            .await,
-    );
-    let metadata = thread
-        .session
-        .responses_metadata(&step_context, CodexResponsesRequestKind::Turn)
-        .await;
-    let request = thread
-        .session
-        .services
-        .model_client
-        .build_responses_request(
-            &prompt,
-            &step_context.settings.model_info,
-            /*effort*/ None,
-            ReasoningSummary::None,
-            /*service_tier*/ None,
-            &metadata,
-            /*include_internal*/ true,
-        )
-        .expect("construct request");
-    serde_json::from_str(
-        request
-            .client_metadata
-            .as_ref()
-            .and_then(|metadata| metadata.get("mcp_attribution"))
-            .expect("request MCP attribution"),
-    )
-    .expect("valid request MCP attribution")
 }
 
 async fn persist_thread_environment_for_resume(
@@ -2243,8 +2193,7 @@ async fn ensure_v2_child_loaded_preserves_evicted_parent_authority() {
     check_v2_agent_reload(V2ReloadRoute::NestedParent).await;
 }
 
-#[tokio::test]
-async fn cancelled_v2_send_finishes_reload_registration() {
+async fn evicted_v2_child() -> (AgentControlHarness, LocalAgentControl, ThreadId, LiveAgent) {
     let (home, mut config) = test_config().await;
     config.features.enable(Feature::MultiAgentV2).unwrap();
     config.features.enable(Feature::Sqlite).unwrap();
@@ -2284,6 +2233,45 @@ async fn cancelled_v2_send_finishes_reload_registration() {
             .is_some()
     );
 
+    (harness, control, parent_id, child)
+}
+
+#[tokio::test]
+async fn queue_only_send_keeps_source_tool_call_id_in_evicted_mailbox() {
+    let (harness, control, parent_id, child) = evicted_v2_child().await;
+    let control: &dyn AgentControl = &control;
+    let receipt = control
+        .send(SendRequest {
+            caller: parent_id,
+            target: AgentTarget::Id(child.thread_id),
+            resume_config: harness.config.clone(),
+            input: AgentInput::Message {
+                message: AgentMessage::Plaintext("queued".to_string()),
+                mode: MessageDeliveryMode::QueueOnly,
+                source_tool_call_id: Some("sending-call".to_string()),
+            },
+            start_options: Default::default(),
+        })
+        .await
+        .expect("queue message without reloading the child");
+    assert_eq!(receipt.thread_id, child.thread_id);
+    assert_thread_not_loaded(&harness.manager, child.thread_id).await;
+    let messages = control.take_mailbox(child.thread_id);
+    assert_eq!(messages.len(), 1);
+    assert!(!messages[0].trigger_turn);
+    assert_eq!(
+        messages[0]
+            .delivery
+            .as_ref()
+            .and_then(|delivery| delivery.source_tool_call_id.as_deref()),
+        Some("sending-call")
+    );
+}
+
+#[tokio::test]
+async fn cancelled_v2_send_finishes_reload_registration() {
+    let (harness, control, parent_id, child) = evicted_v2_child().await;
+    let child_id = child.thread_id;
     let mut sender_config = harness.config.clone();
     sender_config.approvals_reviewer = ApprovalsReviewer::AutoReview;
     sender_config.requested_approvals_reviewer = Some(ApprovalsReviewer::AutoReview);
@@ -3571,6 +3559,7 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
                 input: AgentInput::Message {
                     message: AgentMessage::Plaintext("queued while cold".to_string()),
                     mode: MessageDeliveryMode::QueueOnly,
+                    source_tool_call_id: None,
                 },
                 start_options: TurnStartOptions::default(),
             })
@@ -3618,6 +3607,7 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
                 input: AgentInput::Message {
                     message: AgentMessage::Plaintext("cold v1 delivery".to_string()),
                     mode: MessageDeliveryMode::TriggerTurn,
+                    source_tool_call_id: None,
                 },
                 start_options: TurnStartOptions {
                     parent_turn_id: Some(parent_turn_id.to_string()),
@@ -5365,6 +5355,7 @@ async fn full_history_fork_copies_paginated_history_base_lineage_across_resume()
             multi_agent_version: None,
             history_mode: ThreadHistoryMode::Paginated,
             history_base,
+            inherited_history_visibility: InheritedHistoryVisibility::Full,
             subagent_history_start_ordinal: None,
             persistence_mode: ThreadPersistenceMode::Durable,
             initial_rollout_ordinal: 0,
@@ -5516,7 +5507,11 @@ async fn full_history_fork_copies_paginated_history_base_lineage_across_resume()
     );
     let (prepared_child, _) = harness
         .manager
-        .fork_prepared_thread(StartThreadOptions::new(harness.config.clone()), prepared)
+        .fork_prepared_thread(
+            StartThreadOptions::new(harness.config.clone()),
+            prepared,
+            InheritedHistoryVisibility::Full,
+        )
         .await
         .expect("thread/fork should copy the complete history-base lineage");
     let prepared_child_history = prepared_child.thread.session.clone_history().await;
@@ -5835,14 +5830,6 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool) 
             .record_annotated_conversation_items(&turn, turn.model_info(), items.to_vec())
             .await;
     }
-    // Parent persistence adds a cumulative checkpoint even without MCP calls. Compare the
-    // fork with that recorded parent metadata, including compaction's final-item checkpoint.
-    let checkpoint_index = if compacted { 1 } else { 0 };
-    items[checkpoint_index]
-        .metadata
-        .as_mut()
-        .expect("source metadata")
-        .mcp_attribution = Some(McpAttribution::default());
     let recorded_parent_items = parent
         .session
         .clone_history()

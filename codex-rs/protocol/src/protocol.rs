@@ -5330,6 +5330,7 @@ mod tests {
                 },
             },
             disabled_plugin_ids: vec!["disabled-plugin".to_string()],
+            guardian_retention: None,
         }
     }
 
