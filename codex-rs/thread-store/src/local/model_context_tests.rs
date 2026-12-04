@@ -1924,6 +1924,40 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn inherited_source_replacement_after_scan_is_rejected() {
+    let home = TempDir::new().expect("temp dir");
+    let (thread_id, predecessor, active, _) =
+        write_same_thread_fork_cutoff_fixture(home.path()).await;
+    let replacement = home.path().join("replacement.jsonl");
+    std::fs::copy(&predecessor, &replacement).expect("copy predecessor");
+    let pause = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
+    let worker_pause = pause.clone();
+    let store = LocalThreadStore::new(test_config(home.path()), None);
+    let task = tokio::spawn(async move {
+        super::TEST_INHERITED_SCAN_PAUSE
+            .scope(worker_pause, async move {
+                super::load_from_rollout_path(&store, thread_id, &active, None).await
+            })
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), pause.0.notified())
+        .await
+        .expect("scanner reached validation barrier");
+    std::fs::rename(&replacement, &predecessor).expect("replace predecessor");
+    pause.1.notify_one();
+    let error = match task.await.expect("join scanner") {
+        Err(error) => error,
+        Ok(_) => panic!("replacement must be rejected"),
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("inherited rollout changed while reading")
+    );
+}
+
 async fn write_same_thread_fork_cutoff_fixture(
     home: &Path,
 ) -> (ThreadId, PathBuf, PathBuf, HistoryPosition) {
