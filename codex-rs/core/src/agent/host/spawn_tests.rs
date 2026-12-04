@@ -36,6 +36,16 @@ use std::task::Poll;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+fn spawn_config(home: &tempfile::TempDir) -> ConfigBuilder {
+    // No discovery endpoint accepts the dummy API key used by these policy tests.
+    ConfigBuilder::without_managed_config_for_tests()
+        .codex_home(home.path().to_path_buf())
+        .cli_overrides(vec![(
+            "features.api_key_model_discovery".to_string(),
+            toml::Value::Boolean(false),
+        )])
+}
+
 async fn spawn_call(parent: &CodexThread) -> anyhow::Result<ToolInvocation> {
     parent
         .thread_extension_data()
@@ -65,9 +75,7 @@ async fn spawn_call(parent: &CodexThread) -> anyhow::Result<ToolInvocation> {
 async fn prepare_child_retains_loaded_exec_policy_requirements_after_mcp_refresh()
 -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
-    let builder =
-        || ConfigBuilder::without_managed_config_for_tests().codex_home(home.path().to_path_buf());
-    let mut config = builder()
+    let mut config = spawn_config(&home)
         .cloud_config_bundle(CloudConfigBundleFixture::loader_with_enterprise_requirement(
             "[[rules.prefix_rules]]\npattern = [{ token = 'managed-command' }]\ndecision = 'forbidden'",
         ))
@@ -93,7 +101,7 @@ async fn prepare_child_retains_loaded_exec_policy_requirements_after_mcp_refresh
         .expect("startup has a managed exec policy");
     assert_eq!(
         parent
-            .refresh_mcp_config(Arc::clone(&startup), builder().build().await?)
+            .refresh_mcp_config(Arc::clone(&startup), spawn_config(&home).build().await?)
             .await,
         ConfigRefreshOutcome::Published
     );
@@ -130,10 +138,7 @@ async fn prepare_child_retains_loaded_exec_policy_requirements_after_mcp_refresh
 async fn same_manager_creation_retains_step_executor_and_shares_exec_policy() -> anyhow::Result<()>
 {
     let home = tempfile::tempdir()?;
-    let mut config = ConfigBuilder::without_managed_config_for_tests()
-        .codex_home(home.path().to_path_buf())
-        .build()
-        .await?;
+    let mut config = spawn_config(&home).build().await?;
     let manager = ThreadManager::with_models_provider_and_home_for_tests(
         CodexAuth::from_api_key("dummy"),
         config.model_provider.clone(),
@@ -268,10 +273,7 @@ async fn same_manager_creation_retains_step_executor_and_shares_exec_policy() ->
 #[tokio::test]
 async fn prepared_spawn_captures_policy_after_fork_history() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
-    let mut config = ConfigBuilder::without_managed_config_for_tests()
-        .codex_home(home.path().to_path_buf())
-        .build()
-        .await?;
+    let mut config = spawn_config(&home).build().await?;
     config.features.enable(Feature::MultiAgentV2)?;
     let manager = ThreadManager::with_models_provider_and_home_for_tests(
         CodexAuth::from_api_key("dummy"),
