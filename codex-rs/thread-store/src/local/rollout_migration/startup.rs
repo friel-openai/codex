@@ -2,8 +2,9 @@
 //!
 //! App-server startup enables migration without inventorying rollout files. A request that loads
 //! one Legacy or `RolloutReference`-backed Paginated thread migrates that thread and waits for the
-//! shared attempt. Native thread loads, list operations, and search operations do not start
-//! unrelated migration work.
+//! shared attempt. A metadata-only read of a verified Paginated fork root may defer inspection of
+//! inherited history until a history-bearing request. Native thread loads, list operations, and
+//! search operations do not start unrelated migration work.
 //!
 //! The older creation-ordered Legacy cursor remains below for compatibility with the explicit
 //! startup migration entry point and its persisted skip fingerprints. Automatic native
@@ -28,6 +29,8 @@ use codex_protocol::protocol::ThreadHistoryMode;
 use codex_rollout::StateDbHandle;
 use codex_state::RolloutMigrationCursor;
 use codex_state::RolloutMigrationSkippedRollout;
+use tokio::io::AsyncBufReadExt;
+use tokio::io::AsyncReadExt;
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
 use tokio::sync::watch;
@@ -48,6 +51,8 @@ use super::migration_error;
 use super::publish::migration_journal_path;
 use super::publish::pending_migration_thread_ids;
 use super::telemetry::RolloutMigrationTrigger;
+use crate::ReadThreadParams;
+use crate::StoredThread;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 use crate::local::live_writer;
@@ -77,6 +82,16 @@ pub(crate) struct StartupMigrationCoordinator {
     /// Tests pause after durable journal creation without holding a coordinator mutex.
     #[cfg(test)]
     pub(super) journal_barriers: Mutex<HashMap<ThreadId, Arc<tokio::sync::Barrier>>>,
+    #[cfg(test)]
+    metadata_barriers: Mutex<HashMap<ThreadId, Arc<tokio::sync::Barrier>>>,
+    #[cfg(test)]
+    pub(super) prepublication_barriers: Mutex<HashMap<ThreadId, Arc<tokio::sync::Barrier>>>,
+    #[cfg(test)]
+    native_scan_reservation_barriers: Mutex<HashMap<ThreadId, Arc<tokio::sync::Barrier>>>,
+    #[cfg(test)]
+    native_scan_prepared_barriers: Mutex<HashMap<ThreadId, Arc<tokio::sync::Barrier>>>,
+    #[cfg(test)]
+    native_scan_publish_barriers: Mutex<HashMap<ThreadId, Arc<tokio::sync::Barrier>>>,
 }
 
 #[derive(Default)]
@@ -144,9 +159,515 @@ pub(super) fn start_automatic_rollout_migration(store: LocalThreadStore) {
         .store(true, Ordering::Release);
 }
 
+pub(super) fn automatic_migration_enabled(store: &LocalThreadStore) -> bool {
+    store
+        .rollout_migration_coordinator
+        .enabled
+        .load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+pub(in crate::local) async fn pause_paginated_fork_metadata_read(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> Arc<tokio::sync::Barrier> {
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    store
+        .rollout_migration_coordinator
+        .metadata_barriers
+        .lock()
+        .await
+        .insert(thread_id, barrier.clone());
+    barrier
+}
+
+/// Pauses before expanding a native scan's root reservation to every discovered source.
+#[cfg(test)]
+pub(in crate::local) async fn pause_native_scan_reservation(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> Arc<tokio::sync::Barrier> {
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    store
+        .rollout_migration_coordinator
+        .native_scan_reservation_barriers
+        .lock()
+        .await
+        .insert(thread_id, barrier.clone());
+    barrier
+}
+
+/// Pauses with the complete source reservation before the native decision.
+#[cfg(test)]
+pub(in crate::local) async fn pause_prepared_native_scan(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> Arc<tokio::sync::Barrier> {
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    store
+        .rollout_migration_coordinator
+        .native_scan_prepared_barriers
+        .lock()
+        .await
+        .insert(thread_id, barrier.clone());
+    barrier
+}
+
+/// Pauses after releasing the coordinator mutex while source reservations are still held.
+#[cfg(test)]
+pub(in crate::local) async fn pause_native_scan_publish(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> Arc<tokio::sync::Barrier> {
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    store
+        .rollout_migration_coordinator
+        .native_scan_publish_barriers
+        .lock()
+        .await
+        .insert(thread_id, barrier.clone());
+    barrier
+}
+
+/// Reads only selected-root metadata without classifying inherited history.
+///
+/// History-bearing requests still await migration. A journal, changed root or selected path, or
+/// an active migration falls back to the normal migration path rather than returning this read.
+pub(in crate::local) async fn try_read_paginated_fork_metadata(
+    store: &LocalThreadStore,
+    params: &ReadThreadParams,
+) -> Option<StoredThread> {
+    if params.include_history
+        || !store
+            .rollout_migration_coordinator
+            .enabled
+            .load(Ordering::Acquire)
+        || store
+            .rollout_migration_coordinator
+            .state
+            .lock()
+            .await
+            .entries
+            .contains_key(&params.thread_id)
+    {
+        return None;
+    }
+    let resolved =
+        thread_rollout_resolver::resolve_current_including_archived(store, params.thread_id)
+            .await
+            .ok()??;
+    let metadata = resolved.authenticated_session_meta.as_ref()?;
+    if metadata.id != params.thread_id
+        || metadata.history_mode != ThreadHistoryMode::Paginated
+        || resolved
+            .path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            != Some("jsonl")
+        || metadata.history_base.is_none()
+        || metadata.forked_from_id.is_none()
+        || metadata.attached_thread
+        || metadata.subagent_history_start_ordinal.is_some()
+    {
+        return None;
+    }
+    // A converter can begin before creating its journal. Reserve both identities until the
+    // metadata read finishes, so cross-process migration cannot publish in that interval.
+    let _migration_guard = codex_rollout::try_acquire_rollout_migration_dependency_lock(
+        &store.config.codex_home,
+        &[params.thread_id, resolved.rollout_id],
+    )
+    .ok()??;
+    let ids = [params.thread_id, resolved.rollout_id];
+    no_pending_migration_journals(&store.config.codex_home, &ids).await?;
+    let identity = crate::local::thread_history::projection_leaf_identity(&resolved.path).await?;
+    let head_meta = read_unreferenced_root_head(&resolved.path).await?;
+    if head_meta.id != params.thread_id
+        || head_meta.history_mode != ThreadHistoryMode::Paginated
+        || head_meta.history_base != metadata.history_base
+        || head_meta.forked_from_id != metadata.forked_from_id
+        || head_meta.attached_thread
+        || head_meta.subagent_history_start_ordinal.is_some()
+    {
+        return None;
+    }
+    let projection = crate::local::thread_history::projection_state(store, resolved.rollout_id)
+        .await
+        .ok()??;
+    if !projection.lineage_complete
+        || tokio::fs::metadata(&resolved.path).await.ok()?.len() != projection.next_byte_offset
+    {
+        return None;
+    }
+    let thread = crate::local::read_thread::read_thread(store, params.clone())
+        .await
+        .ok()?;
+    #[cfg(test)]
+    {
+        let barrier = store
+            .rollout_migration_coordinator
+            .metadata_barriers
+            .lock()
+            .await
+            .remove(&params.thread_id);
+        if let Some(barrier) = barrier {
+            barrier.wait().await;
+            barrier.wait().await;
+        }
+    }
+    if thread.thread_id != params.thread_id
+        || thread.history_mode != ThreadHistoryMode::Paginated
+        || !codex_rollout::rollout_paths_match(thread.rollout_path.as_deref()?, &resolved.path)
+            .await
+        || crate::local::thread_history::projection_leaf_identity(&resolved.path)
+            .await
+            .as_ref()
+            != Some(&identity)
+        || store
+            .rollout_migration_coordinator
+            .state
+            .lock()
+            .await
+            .entries
+            .contains_key(&params.thread_id)
+    {
+        return None;
+    }
+    no_pending_migration_journals(&store.config.codex_home, &ids).await?;
+    let current =
+        thread_rollout_resolver::resolve_current_including_archived(store, params.thread_id)
+            .await
+            .ok()??;
+    if current.rollout_id != resolved.rollout_id || current.path != resolved.path {
+        return None;
+    }
+    let current_projection =
+        crate::local::thread_history::projection_state(store, resolved.rollout_id)
+            .await
+            .ok()??;
+    if !current_projection.lineage_complete
+        || current_projection.next_byte_offset != projection.next_byte_offset
+        || current_projection.next_ordinal != projection.next_ordinal
+        || crate::local::thread_history::projection_leaf_identity(&resolved.path)
+            .await
+            .as_ref()
+            != Some(&identity)
+    {
+        return None;
+    }
+    no_pending_migration_journals(&store.config.codex_home, &ids).await?;
+    Some(thread)
+}
+
+/// Reads the complete first local record so an ordinal-less reference cannot appear native.
+async fn read_unreferenced_root_head(path: &Path) -> Option<codex_protocol::protocol::SessionMeta> {
+    let file = tokio::fs::File::open(path).await.ok()?;
+    let mut reader = tokio::io::BufReader::new(file);
+    let mut first = Vec::new();
+    (&mut reader)
+        .take(64 * 1024)
+        .read_until(b'\n', &mut first)
+        .await
+        .ok()?;
+    if first.last() != Some(&b'\n') {
+        return None;
+    }
+    let first = codex_rollout::RolloutRecorder::parse_rollout_line_bytes(&first).ok()??;
+    let codex_rollout::RolloutItem::SessionMeta(head) = first.item else {
+        return None;
+    };
+    let mut local = Vec::new();
+    let count = (&mut reader)
+        .take(crate::local::model_context::MAX_INTERACTIVE_MODEL_CONTEXT_SCAN_BYTES)
+        .read_until(b'\n', &mut local)
+        .await
+        .ok()?;
+    if count != 0 {
+        if local.last() != Some(&b'\n') {
+            return None;
+        }
+        let line = codex_rollout::RolloutRecorder::parse_rollout_line_bytes(&local).ok()??;
+        if matches!(
+            line.item,
+            codex_rollout::RolloutItem::RolloutReference(_)
+                | codex_rollout::RolloutItem::SessionMeta(_)
+        ) {
+            return None;
+        }
+    }
+    Some(head.meta)
+}
+
+async fn no_pending_migration_journals(home: &Path, ids: &[ThreadId]) -> Option<()> {
+    for id in ids {
+        if tokio::fs::try_exists(migration_journal_path(home, *id))
+            .await
+            .ok()?
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+/// Holds migration admission while a newly prepared source scan is checked for a native read.
+struct PreparedNativeLineage {
+    _guard: codex_rollout::RolloutMaintenanceJobGuard,
+    scan: crate::local::thread_history::PreparedNativeLineageScan,
+    ids: Vec<ThreadId>,
+    rollout_id: ThreadId,
+    path: PathBuf,
+}
+
+enum NativeForkPreparation {
+    Ready(PreparedNativeLineage),
+    Pending(Vec<ThreadId>),
+    Failed(ThreadStoreError),
+}
+
+/// Prepares the source index only for fork pages that would otherwise build it after migration.
+async fn prepare_native_fork_history(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> Option<NativeForkPreparation> {
+    if !store
+        .rollout_migration_coordinator
+        .enabled
+        .load(Ordering::Acquire)
+        || live_writer::rollout_path(store, thread_id).await.is_ok()
+        || store
+            .rollout_migration_coordinator
+            .state
+            .lock()
+            .await
+            .entries
+            .contains_key(&thread_id)
+    {
+        return None;
+    }
+    let resolved = thread_rollout_resolver::resolve_current_including_archived(store, thread_id)
+        .await
+        .ok()??;
+    let metadata = resolved.authenticated_session_meta.as_ref()?;
+    if metadata.id != thread_id
+        || metadata.history_mode != ThreadHistoryMode::Paginated
+        || metadata.history_base.is_none()
+        || metadata.forked_from_id.is_none()
+        || metadata.attached_thread
+        || metadata.subagent_history_start_ordinal.is_some()
+        || resolved.path.extension().and_then(|value| value.to_str()) != Some("jsonl")
+    {
+        return None;
+    }
+    // A converter may have reserved the root without having created its journal yet.
+    let ids = [thread_id, resolved.rollout_id];
+    let root_guard = codex_rollout::try_acquire_rollout_migration_dependency_lock(
+        &store.config.codex_home,
+        &ids,
+    )
+    .ok()??;
+    no_pending_migration_journals(&store.config.codex_home, &ids).await?;
+    let identity = crate::local::thread_history::projection_leaf_identity(&resolved.path).await?;
+    let head = read_unreferenced_root_head(&resolved.path).await?;
+    if head.id != thread_id
+        || head.history_mode != ThreadHistoryMode::Paginated
+        || head.history_base != metadata.history_base
+        || head.forked_from_id != metadata.forked_from_id
+        || head.attached_thread
+        || head.subagent_history_start_ordinal.is_some()
+    {
+        return None;
+    }
+    let projection = crate::local::thread_history::projection_state(store, resolved.rollout_id)
+        .await
+        .ok()??;
+    if !projection.lineage_complete
+        || tokio::fs::metadata(&resolved.path).await.ok()?.len() != projection.next_byte_offset
+    {
+        return None;
+    }
+    let scan = crate::local::thread_history::prepare_native_lineage_scan(
+        store,
+        thread_id,
+        resolved.rollout_id,
+        &resolved.path,
+    )
+    .await?;
+    // Reserve every discovered owner and physical rollout before relying on the scan. A converter
+    // can win while the reservation expands, so revalidate the complete scan after acquiring it.
+    drop(root_guard);
+    #[cfg(test)]
+    {
+        let barrier = store
+            .rollout_migration_coordinator
+            .native_scan_reservation_barriers
+            .lock()
+            .await
+            .remove(&thread_id);
+        if let Some(barrier) = barrier {
+            barrier.wait().await;
+            barrier.wait().await;
+        }
+    }
+    let ids = scan.ids.clone();
+    let guard = codex_rollout::try_acquire_rollout_migration_dependency_lock(
+        &store.config.codex_home,
+        &ids,
+    )
+    .ok()??;
+    match super::archive_gate::pending_for_history(store, thread_id, &scan.paths).await {
+        Ok(pending) if !pending.is_empty() => return Some(NativeForkPreparation::Pending(pending)),
+        Err(error) => return Some(NativeForkPreparation::Failed(error)),
+        Ok(_) => {}
+    }
+    if !crate::local::thread_history::prepared_native_lineage_is_current(
+        store,
+        thread_id,
+        resolved.rollout_id,
+        &resolved.path,
+        &scan,
+    )
+    .await
+    {
+        return None;
+    }
+    let current = thread_rollout_resolver::resolve_current_including_archived(store, thread_id)
+        .await
+        .ok()??;
+    let current_projection =
+        crate::local::thread_history::projection_state(store, resolved.rollout_id)
+            .await
+            .ok()??;
+    if current.path != resolved.path
+        || current.rollout_id != resolved.rollout_id
+        || crate::local::thread_history::projection_leaf_identity(&resolved.path)
+            .await
+            .as_ref()
+            != Some(&identity)
+        || !current_projection.lineage_complete
+        || current_projection.next_byte_offset != projection.next_byte_offset
+        || current_projection.next_ordinal != projection.next_ordinal
+        || store
+            .rollout_migration_coordinator
+            .state
+            .lock()
+            .await
+            .entries
+            .contains_key(&thread_id)
+    {
+        return None;
+    }
+    match super::archive_gate::pending_for_history(store, thread_id, &scan.paths).await {
+        Ok(pending) if !pending.is_empty() => return Some(NativeForkPreparation::Pending(pending)),
+        Err(error) => return Some(NativeForkPreparation::Failed(error)),
+        Ok(_) => {}
+    }
+    Some(NativeForkPreparation::Ready(PreparedNativeLineage {
+        _guard: guard,
+        scan,
+        ids,
+        rollout_id: resolved.rollout_id,
+        path: resolved.path,
+    }))
+}
+
+#[cfg(test)]
+pub(in crate::local) async fn can_prepare_native_fork_history(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> bool {
+    matches!(
+        prepare_native_fork_history(store, thread_id).await,
+        Some(NativeForkPreparation::Ready(_))
+    )
+}
+
 pub(super) async fn await_thread_migration(
     store: &LocalThreadStore,
     thread_id: ThreadId,
+) -> ThreadStoreResult<()> {
+    await_thread_migration_with_prepared(store, thread_id, None).await
+}
+
+pub(super) async fn await_thread_migration_for_history_page(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> ThreadStoreResult<()> {
+    for _ in 0..4 {
+        let prepared = match prepare_native_fork_history(store, thread_id).await {
+            Some(NativeForkPreparation::Ready(prepared)) => Some(prepared),
+            Some(NativeForkPreparation::Pending(pending)) => {
+                recover_history_migrations(store, &pending).await?;
+                continue;
+            }
+            Some(NativeForkPreparation::Failed(error)) => return Err(error),
+            None => None,
+        };
+        #[cfg(test)]
+        if prepared.is_some() {
+            let barrier = store
+                .rollout_migration_coordinator
+                .native_scan_prepared_barriers
+                .lock()
+                .await
+                .remove(&thread_id);
+            if let Some(barrier) = barrier {
+                barrier.wait().await;
+                barrier.wait().await;
+            }
+        }
+        let pending = if let Some(prepared) = prepared.as_ref() {
+            super::archive_gate::pending_for_history(store, thread_id, &prepared.scan.paths).await?
+        } else {
+            Vec::new()
+        };
+        if !pending.is_empty() {
+            drop(prepared);
+            recover_history_migrations(store, &pending).await?;
+            continue;
+        }
+        return await_thread_migration_with_prepared(store, thread_id, prepared).await;
+    }
+    Err(migration_error(
+        "history migration dependencies changed repeatedly",
+    ))
+}
+
+async fn recover_history_migrations(
+    store: &LocalThreadStore,
+    pending: &[ThreadId],
+) -> ThreadStoreResult<()> {
+    for owner in pending {
+        let state = store.state_db().await.ok_or_else(|| {
+            migration_error("cannot recover a history migration without SQLite metadata")
+        })?;
+        if state
+            .get_thread(*owner)
+            .await
+            .map_err(migration_error)?
+            .is_none()
+        {
+            return Err(migration_error(format!(
+                "pending history migration {owner} has no selected SQLite rollout"
+            )));
+        }
+        await_thread_migration(store, *owner).await?;
+        if tokio::fs::try_exists(migration_journal_path(&store.config.codex_home, *owner))
+            .await
+            .map_err(migration_error)?
+        {
+            return Err(migration_error(format!(
+                "pending history migration {owner} was not recovered"
+            )));
+        }
+    }
+    Ok(())
+}
+
+async fn await_thread_migration_with_prepared(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    mut prepared: Option<PreparedNativeLineage>,
 ) -> ThreadStoreResult<()> {
     if live_writer::rollout_path(store, thread_id).await.is_ok() {
         return Ok(());
@@ -164,6 +685,8 @@ pub(super) async fn await_thread_migration(
         subscribe_to_existing(&mut state, thread_id)
     };
     let mut receiver = if let Some(receiver) = existing_receiver {
+        // The worker must be able to acquire the migration guard we held while indexing.
+        drop(prepared.take());
         receiver
     } else {
         if recent_failures::should_defer_retry(store, thread_id).await {
@@ -193,9 +716,52 @@ pub(super) async fn await_thread_migration(
                     resolved.clone(),
                 )
                 .await?;
-        let inspection = if complete_native_root {
+        let prepared_native_lineage = if let Some(prepared) = prepared.as_ref() {
+            super::ensure_no_pending_history_migration(store, thread_id, &prepared.scan.paths)
+                .await?;
+            prepared.rollout_id == resolved.rollout_id
+                && prepared.path == resolved.path
+                && prepared.ids == prepared.scan.ids
+                && crate::local::thread_history::prepared_native_lineage_is_current(
+                    store,
+                    thread_id,
+                    resolved.rollout_id,
+                    &resolved.path,
+                    &prepared.scan,
+                )
+                .await
+        } else {
+            false
+        };
+        // The prepared scan is not published until the native decision succeeds. A cached scan
+        // still requires the independent SQLite projection check below.
+        let cached_native_lineage = !complete_native_root
+            && resolved
+                .authenticated_session_meta
+                .as_ref()
+                .is_some_and(|metadata| {
+                    metadata.history_mode == ThreadHistoryMode::Paginated
+                        && metadata.history_base.is_some()
+                        && !metadata.attached_thread
+                        && metadata.subagent_history_start_ordinal.is_none()
+                })
+            && !tokio::fs::try_exists(&journal)
+                .await
+                .map_err(migration_error)?
+            && (prepared_native_lineage
+                || (prepared.is_none()
+                    && crate::local::thread_history::has_current_cached_native_lineage(
+                        store,
+                        thread_id,
+                        resolved.rollout_id,
+                        &resolved.path,
+                    )
+                    .await));
+        let inspection = if complete_native_root || cached_native_lineage {
             Ok(StartupInspection::Paginated)
         } else {
+            #[cfg(test)]
+            crate::local::thread_history::test_observation::inspected(thread_id);
             inspect_rollout_path(store, &resolved.path).await
         };
         let inspection = match inspection {
@@ -237,7 +803,14 @@ pub(super) async fn await_thread_migration(
         }
         let mut native_history_ready = match inspection {
             StartupInspection::Paginated => {
-                complete_native_root || store.has_history_projection(thread_id).await?
+                complete_native_root
+                    || store
+                        .has_history_projection_with_verified_native_lineage(
+                            thread_id,
+                            prepared_native_lineage
+                                .then_some((resolved.rollout_id, resolved.path.as_path())),
+                        )
+                        .await?
             }
             StartupInspection::Compatible => true,
             StartupInspection::Legacy
@@ -252,6 +825,7 @@ pub(super) async fn await_thread_migration(
                 .await
                 .map_err(migration_error)?
         {
+            drop(prepared.take());
             // Projection repair has its own writer reservations. It must not queue behind a
             // different thread's Legacy conversion or acquire that conversion's home-wide job.
             match store.try_complete_history_projection(thread_id).await {
@@ -288,9 +862,27 @@ pub(super) async fn await_thread_migration(
                 }
             }
         }
-        let already_native = !tokio::fs::try_exists(&journal)
-            .await
-            .map_err(migration_error)?
+        let prepared_current = if let Some(prepared) = prepared.as_ref() {
+            super::ensure_no_pending_history_migration(store, thread_id, &prepared.scan.paths)
+                .await?;
+            prepared.rollout_id == resolved.rollout_id
+                && prepared.path == resolved.path
+                && prepared.ids == prepared.scan.ids
+                && crate::local::thread_history::prepared_native_lineage_is_current(
+                    store,
+                    thread_id,
+                    resolved.rollout_id,
+                    &resolved.path,
+                    &prepared.scan,
+                )
+                .await
+        } else {
+            true
+        };
+        let already_native = prepared_current
+            && !tokio::fs::try_exists(&journal)
+                .await
+                .map_err(migration_error)?
             && native_history_ready
             && rollout_fingerprint(&resolved.path).await? == before
             && !tokio::fs::try_exists(&journal)
@@ -305,6 +897,8 @@ pub(super) async fn await_thread_migration(
         let admission = if already_native {
             MigrationAdmission::Exclusive
         } else {
+            // A failed revalidation must release admission before scheduling recovery.
+            drop(prepared.take());
             match discover_dependencies(&store.config.codex_home, &resolved.path).await {
                 Ok(Some(dependencies)) => MigrationAdmission::Shared(Arc::new(dependencies)),
                 Ok(None) | Err(_) => MigrationAdmission::Exclusive,
@@ -312,10 +906,54 @@ pub(super) async fn await_thread_migration(
         };
         let mut state = store.rollout_migration_coordinator.state.lock().await;
         if let Some(receiver) = subscribe_to_existing(&mut state, thread_id) {
+            drop(prepared.take());
             receiver
         } else if already_native {
             // Native reads must not join a worker that is converting an unrelated Legacy thread.
-            return Ok(());
+            let Some(prepared) = prepared.take() else {
+                return Ok(());
+            };
+            drop(state);
+            #[cfg(test)]
+            {
+                let barrier = store
+                    .rollout_migration_coordinator
+                    .native_scan_publish_barriers
+                    .lock()
+                    .await
+                    .remove(&thread_id);
+                if let Some(barrier) = barrier {
+                    barrier.wait().await;
+                    barrier.wait().await;
+                }
+            }
+            let PreparedNativeLineage {
+                _guard,
+                scan,
+                rollout_id,
+                path,
+                ..
+            } = prepared;
+            // Cancellation must not release source reservations before stale-cache cleanup.
+            let publishing_store = store.clone();
+            let published = tokio::spawn(async move {
+                let result = crate::local::thread_history::publish_native_lineage_scan(
+                    &publishing_store,
+                    thread_id,
+                    rollout_id,
+                    &path,
+                    scan,
+                )
+                .await;
+                drop(_guard);
+                result
+            })
+            .await
+            .map_err(migration_error)??;
+            if published {
+                return Ok(());
+            }
+            return Box::pin(await_thread_migration(store, thread_id)).await;
         } else {
             let (completion, receiver) = watch::channel(MigrationCompletion::Pending);
             state.entries.insert(
