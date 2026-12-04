@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index 4f7bbc72969012aab97f40b1838e12f0aca78d58..cd689bab3943fd3ef16f031d3144ebdde2be5fdc 100644
+index 1b2086992d13d22ec3c95ebfe77bf6b988923cc1..b4461cb2bf16b6fb662ba3cc590076c0938c50fe 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -4192,6 +4192,7 @@ mod tests {
+@@ -4055,6 +4055,7 @@ mod tests {
                      id,
                      text,
                      phase,
@@ -10,7 +10,7 @@ index 4f7bbc72969012aab97f40b1838e12f0aca78d58..cd689bab3943fd3ef16f031d3144ebdd
                      delivery,
                      questions,
                      memory_citation,
-@@ -4205,6 +4206,7 @@ mod tests {
+@@ -4068,6 +4069,7 @@ mod tests {
                      "Agent message: ready for review from /root/goal_supervisor"
                  );
                  assert_eq!(phase, Some(MessagePhase::Commentary));
@@ -50,7 +50,7 @@ index 91c490021b1b73afd48c2f06a04c85d99e4e5193..d702636cfd496bd906f26f4516ad0a0a
          preview: "source".to_string(),
          name: None,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-index 1d33c882953cc7779fb731582165b1daea59ac19..c4a47efa938a8de9b55a04493ce457d790935ab4 100644
+index 8e5c04bc13d1615e9deed403c45a347c85f1e5bf..af94334df6dfdb64cdd57f3c0436ef7c996bf91d 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 @@ -142,7 +142,6 @@ mod persisted_resume_approval_policy_tests {
@@ -87,10 +87,10 @@ index 1d33c882953cc7779fb731582165b1daea59ac19..c4a47efa938a8de9b55a04493ce457d7
              comp_hash: None,
              collaboration_mode: None,
 diff --git a/codex-rs/app-server/src/thread_state.rs b/codex-rs/app-server/src/thread_state.rs
-index 454af2455b137fc5aff815293d633be50dea2e22..69cb3e5dafbc97bef9a7a509a14d3badaaee4f7e 100644
+index 56cc0fac4d62c5aaef821485c136f7104e4476d1..99074d8b5754247f752578b1e877ad90247e03e2 100644
 --- a/codex-rs/app-server/src/thread_state.rs
 +++ b/codex-rs/app-server/src/thread_state.rs
-@@ -666,6 +666,7 @@ mod tests {
+@@ -665,6 +665,7 @@ mod tests {
              &EventMsg::Error(codex_protocol::protocol::ErrorEvent {
                  message: "settings rejected".into(),
                  codex_error_info: None,

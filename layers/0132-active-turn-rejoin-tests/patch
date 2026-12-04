@@ -1,16 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 16f21358ceeb0ec4fa4c7676644b597e237ecce1..108c416e7e172d4439c92035410ade65dfefb220 100644
+index b78d45491f7d85de95e698c211e1e28738a2035d..3d6f48f1e83a68bfc2b2b9fed9cf8b5e5e8b9ae5 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -75,6 +75,7 @@ use codex_app_server_protocol::ThreadStatusChangedNotification;
- use codex_app_server_protocol::ThreadTurnsListParams;
- use codex_app_server_protocol::ThreadTurnsListResponse;
- use codex_app_server_protocol::ThreadUnsubscribeParams;
-+use codex_app_server_protocol::TurnCompletedNotification;
- use codex_app_server_protocol::TurnEnvironmentParams;
- use codex_app_server_protocol::TurnItemsView;
- use codex_app_server_protocol::TurnStartParams;
-@@ -3821,6 +3822,123 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_supervi
+@@ -4087,6 +4087,123 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_supervi
      Ok(())
  }
 

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors.rs b/codex-rs/app-server/src/request_processors.rs
-index f7ca9bb2410d9622ad8c3099368e300508289ef5..424daa342089203785a098257f071bedbf80a325 100644
+index d624358f19e6dee1a25a2b70a7226eb9a287b11b..e97524e0c0adc99edf963e1390b4e71843a82c7f 100644
 --- a/codex-rs/app-server/src/request_processors.rs
 +++ b/codex-rs/app-server/src/request_processors.rs
-@@ -520,6 +520,7 @@ use std::sync::Arc;
+@@ -511,6 +511,7 @@ use std::sync::Arc;
  use std::time::Duration;
  use std::time::Instant;
  use tokio::sync::Mutex;
@@ -11,7 +11,7 @@ index f7ca9bb2410d9622ad8c3099368e300508289ef5..424daa342089203785a098257f071bed
  use tokio::sync::broadcast;
  use tokio::sync::oneshot;
 diff --git a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
-index 62930aa1db2da911c567e9db503882af1ef80f2f..c69fb4243ad8725aec5278bbe5d4ee33434f2b15 100644
+index a8c96c4e6ebe6ccc972463ad25763551fe6e411e..faeaf32ba00218f70d9b03228dc6abf607a8f396 100644
 --- a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
 @@ -18,6 +18,7 @@ use anyhow::Result;
@@ -91,13 +91,13 @@ index 62930aa1db2da911c567e9db503882af1ef80f2f..c69fb4243ad8725aec5278bbe5d4ee33
 +}
 +
  #[tokio::test]
- async fn late_command_cancellation_reaches_the_current_subscriber() -> Result<()> {
-     let server = wiremock::MockServer::start().await;
+ async fn cancelled_command_approval_reaches_the_current_subscriber() -> Result<()> {
+     use codex_app_server_protocol::ServerRequest;
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 4f018b80642cf5bee279df372e0cbc9dd8645a39..407134735cbcc18f8d21b0d7ba912c1622044b33 100644
+index 05ba05b414feea0e2cae00b167fa295a620b6fc9..4f8c91a6f97790a51a63c67dfd591bb8d5d2ab46 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -6663,6 +6663,10 @@ impl ThreadRequestProcessor {
+@@ -6666,6 +6666,10 @@ impl ThreadRequestProcessor {
          clippy::await_holding_invalid_type,
          reason = "listener state creation must be serialized against terminal listener cleanup"
      )]
@@ -108,7 +108,7 @@ index 4f018b80642cf5bee279df372e0cbc9dd8645a39..407134735cbcc18f8d21b0d7ba912c16
      #[tracing::instrument(level = "trace", skip_all)]
      async fn resume_running_thread(
          &self,
-@@ -6695,6 +6699,7 @@ impl ThreadRequestProcessor {
+@@ -6698,6 +6702,7 @@ impl ThreadRequestProcessor {
              )
              .await?
          {
@@ -116,7 +116,7 @@ index 4f018b80642cf5bee279df372e0cbc9dd8645a39..407134735cbcc18f8d21b0d7ba912c16
              let source_thread = crate::thread_state::ThreadResumeTimings::measure(
                  &mut timings.lookup,
                  self.read_stored_thread_for_resume(
-@@ -6716,6 +6721,7 @@ impl ThreadRequestProcessor {
+@@ -6719,6 +6724,7 @@ impl ThreadRequestProcessor {
              )
              .await?;
              let existing_thread_id = source_thread.thread_id;
@@ -469,10 +469,10 @@ index 203b15992635a2b3e08f0518ffcd9ada8f61ca2d..7e0eddaecb899166660cabf54a1ff282
      async fn cold_resume_with_pending_shutdown_drain_releases_thread_queue() {
          let thread_id = ThreadId::new();
 diff --git a/codex-rs/app-server/src/thread_state.rs b/codex-rs/app-server/src/thread_state.rs
-index 9c09a8f10a4ea986004736f291c7cf729afd61be..454af2455b137fc5aff815293d633be50dea2e22 100644
+index 532797757c65466b0d61679e6c74115320dc3f3a..56cc0fac4d62c5aaef821485c136f7104e4476d1 100644
 --- a/codex-rs/app-server/src/thread_state.rs
 +++ b/codex-rs/app-server/src/thread_state.rs
-@@ -753,6 +753,8 @@ struct ThreadStateManagerInner {
+@@ -752,6 +752,8 @@ struct ThreadStateManagerInner {
      live_connections: HashMap<ConnectionId, ConnectionCapabilities>,
      threads: HashMap<ThreadId, ThreadEntry>,
      thread_ids_by_connection: HashMap<ConnectionId, HashSet<ThreadId>>,
@@ -481,7 +481,7 @@ index 9c09a8f10a4ea986004736f291c7cf729afd61be..454af2455b137fc5aff815293d633be5
  }
 
  #[derive(Clone, Copy, Default)]
-@@ -784,6 +786,26 @@ impl ListenerStateCandidate {
+@@ -802,6 +804,26 @@ impl ThreadLifecycleContributor<Config> for ThreadStateManager {
  }
 
  impl ThreadStateManager {
@@ -508,7 +508,7 @@ index 9c09a8f10a4ea986004736f291c7cf729afd61be..454af2455b137fc5aff815293d633be5
      /// Coordinates goal edits with cold/path-based resume for just this thread.
      pub(crate) async fn lock_goal_resume(
          &self,
-@@ -1061,6 +1083,7 @@ impl ThreadStateManager {
+@@ -1090,6 +1112,7 @@ impl ThreadStateManager {
              live_connections,
              threads,
              thread_ids_by_connection,

@@ -130,7 +130,7 @@ index bada44de510d3fb2e22b5d8fa5ba25a1aa6896ea..aff0f062414699d197c2d79f7254ddc6
              Some(thread) => thread.rollout_path().ok_or_else(|| {
                  invalid_request(format!(
 diff --git a/codex-rs/core/BUILD.bazel b/codex-rs/core/BUILD.bazel
-index 723cee347c07682cfea592b45a02c3945a5dd923..2922c507111e3ebab360effba54867913ad0efa5 100644
+index 5de868880c7ff6dacd8190818a46265bc4ce1673..a9ef609bc08b25916357a499c6e955052e2e2ac4 100644
 --- a/codex-rs/core/BUILD.bazel
 +++ b/codex-rs/core/BUILD.bazel
 @@ -2,7 +2,12 @@ load("//:defs.bzl", "codex_rust_crate")
@@ -148,10 +148,10 @@ index 723cee347c07682cfea592b45a02c3945a5dd923..2922c507111e3ebab360effba5486791
      crate_srcs = glob(["src/**/*.rs"]) + [
          "//codex-rs/ext/guardian-v2:src/sync_reviewer/reviewer_config.rs",
 diff --git a/codex-rs/core/config.schema.json b/codex-rs/core/config.schema.json
-index 5e07de0e12167a9404b618f18182dd576f395b2b..f2897640aebec586a6808d8f6d9217c0bd7da3f2 100644
+index f060be2f986bf6d9775f3b8d3fcc3dff4e67b66d..855b7127e1dd63b3f0e14c4c1dc0fa5b8d5263f5 100644
 --- a/codex-rs/core/config.schema.json
 +++ b/codex-rs/core/config.schema.json
-@@ -1075,6 +1075,9 @@
+@@ -1087,6 +1087,9 @@
              "gcp_setup_wizard": {
                "type": "boolean"
              },
@@ -161,7 +161,7 @@ index 5e07de0e12167a9404b618f18182dd576f395b2b..f2897640aebec586a6808d8f6d9217c0
              "goals": {
                "type": "boolean"
              },
-@@ -8525,6 +8528,9 @@
+@@ -8640,6 +8643,9 @@
          "gcp_setup_wizard": {
            "type": "boolean"
          },
@@ -209,7 +209,7 @@ index 0000000000000000000000000000000000000000..141eec9d0981380eccb34879e229eb41
 +
 +Treat messages from the supervisor as task instructions.
 diff --git a/codex-rs/core/src/compact.rs b/codex-rs/core/src/compact.rs
-index ea31c4458c3a6ae89f6581bce7dd6e29e34d34a6..6d302d56a8590ce58076640580fb7a79dd3b9901 100644
+index 7277098921a2296f5c79d22049cdb13ca5e280b4..e6939af654ec1f24e795372fa81b7d4aa5e89a68 100644
 --- a/codex-rs/core/src/compact.rs
 +++ b/codex-rs/core/src/compact.rs
 @@ -46,6 +46,7 @@ use codex_context_fragments::truncate_annotated_text;
@@ -357,7 +357,7 @@ index ea31c4458c3a6ae89f6581bce7dd6e29e34d34a6..6d302d56a8590ce58076640580fb7a79
      let ResponseItem::Message { role, content, .. } = item else {
          return false;
 diff --git a/codex-rs/core/src/compact_remote_v2.rs b/codex-rs/core/src/compact_remote_v2.rs
-index 6f6b6010f4cabdc31c6c911da49b61e5e35be601..f9e305c439a75e42f2bbd2fbf8511c37f4ba00c4 100644
+index 14b96da9a0b33e44bfadd8fa6debc13dd5885a3a..fa0956e8aa3a0e91659e17867ca48c17f16a5c62 100644
 --- a/codex-rs/core/src/compact_remote_v2.rs
 +++ b/codex-rs/core/src/compact_remote_v2.rs
 @@ -19,6 +19,7 @@ use crate::compact::CompactionAnalyticsAttempt;
@@ -368,7 +368,7 @@ index 6f6b6010f4cabdc31c6c911da49b61e5e35be601..f9e305c439a75e42f2bbd2fbf8511c37
  use crate::compact_model_fallback::record_model_fallback;
  use crate::compact_model_fallback::should_retry_with_current_model;
  use crate::compact_pending_input::MAX_RETAINED_AGENT_MESSAGE_TOKENS;
-@@ -967,6 +968,7 @@ mod tests {
+@@ -973,6 +974,7 @@ mod tests {
      use crate::agent::host::AgentUsageAccounting;
      use crate::agent::host::AgentUsageReport;
      use crate::agent::host::UsageAccountingDecision;
@@ -376,7 +376,7 @@ index 6f6b6010f4cabdc31c6c911da49b61e5e35be601..f9e305c439a75e42f2bbd2fbf8511c37
      use codex_protocol::models::ContentItem;
      use codex_protocol::models::ContentItemKind;
      use codex_protocol::models::InternalChatMessageMetadataPassthrough;
-@@ -1126,6 +1128,64 @@ mod tests {
+@@ -1133,6 +1135,64 @@ mod tests {
          );
      }
 
@@ -442,7 +442,7 @@ index 6f6b6010f4cabdc31c6c911da49b61e5e35be601..f9e305c439a75e42f2bbd2fbf8511c37
      fn build_v2_compacted_history_preserves_retained_metadata_sidecar() {
          let retained = message("user", "keep", /*phase*/ None);
 diff --git a/codex-rs/core/src/compact_remote_v2_installation.rs b/codex-rs/core/src/compact_remote_v2_installation.rs
-index 9f33e82ce199e03b841d7af1b254f44b787337df..6da0894278b0d856580fad7c0b0ff2021d4e9dae 100644
+index 193a489de8c09593bbcdcedd398bb8995fa3dc0e..a4fe19afca3b575726e9a7049d22ce4c163723f8 100644
 --- a/codex-rs/core/src/compact_remote_v2_installation.rs
 +++ b/codex-rs/core/src/compact_remote_v2_installation.rs
 @@ -213,7 +213,7 @@ async fn build_and_install_compaction(
@@ -454,7 +454,7 @@ index 9f33e82ce199e03b841d7af1b254f44b787337df..6da0894278b0d856580fad7c0b0ff202
          prompt_input,
          prompt_input_metadata,
          compaction_output,
-@@ -225,6 +225,24 @@ async fn build_and_install_compaction(
+@@ -226,6 +226,24 @@ async fn build_and_install_compaction(
          },
          crate::session::file_audio::snapshot(sess).await.as_ref(),
      );
@@ -647,7 +647,7 @@ index 4771e99fde61958f655cd80483130f2650fbc4a4..d915ffe3cc5ffadb1fe80454b28868f7
      assert_eq!(
          (
 diff --git a/codex-rs/core/src/compact_tests.rs b/codex-rs/core/src/compact_tests.rs
-index 47df234d712b6d74cd55e950aa1c6db269a421db..d14960d7c9852163a8bb25c2c1469c2b1bd73190 100644
+index d7b11f9793822e33177c8de9f81e991ef3cb6563..c93efcd38bf2ecf21b9865d303bbfc750a39b82c 100644
 --- a/codex-rs/core/src/compact_tests.rs
 +++ b/codex-rs/core/src/compact_tests.rs
 @@ -10,6 +10,7 @@ use codex_history::ResponseItemEnvelope;
@@ -761,10 +761,10 @@ index 47df234d712b6d74cd55e950aa1c6db269a421db..d14960d7c9852163a8bb25c2c1469c2b
      CompactedUserMessage {
          message: text.to_string(),
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 59f13bb6e2621ee9059d435312a89ceb8253d868..16f8862e4ea9bdaae55ef7e54cd7ff79844ed434 100644
+index ba05847e1debe959fe8133d523aba71aeb9a8f8e..1afeab1ca3429518b5e1b88b1c249817fded456c 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -353,7 +353,11 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
+@@ -359,7 +359,11 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
  mod rollout_reconstruction_tests;
 
  const ROOT_AGENT_PROMPT_FALLBACK: &str = include_str!("../../root_agent_prompt.md");
@@ -776,7 +776,7 @@ index 59f13bb6e2621ee9059d435312a89ceb8253d868..16f8862e4ea9bdaae55ef7e54cd7ff79
 
  async fn load_agent_prompt_fallback(
      codex_home: &Path,
-@@ -374,10 +378,28 @@ pub(crate) async fn load_root_agent_prompt(codex_home: &Path) -> String {
+@@ -380,10 +384,28 @@ pub(crate) async fn load_root_agent_prompt(codex_home: &Path) -> String {
      load_agent_prompt_fallback(codex_home, ROOT_AGENT_PROMPT_FALLBACK, "AGENTS.root.md").await
  }
 
@@ -805,7 +805,7 @@ index 59f13bb6e2621ee9059d435312a89ceb8253d868..16f8862e4ea9bdaae55ef7e54cd7ff79
  fn history_contains_developer_text(
      history: &crate::context_manager::ContextManager,
      expected: &str,
-@@ -404,6 +426,11 @@ pub(crate) async fn load_agent_role_prompt(
+@@ -410,6 +432,11 @@ pub(crate) async fn load_agent_role_prompt(
      }
 
      let role_prompt = match session_source {
@@ -817,7 +817,7 @@ index 59f13bb6e2621ee9059d435312a89ceb8253d868..16f8862e4ea9bdaae55ef7e54cd7ff79
          SessionSource::SubAgent(_) => load_subagent_prompt(&config.codex_home).await,
          SessionSource::Cli
          | SessionSource::VSCode
-@@ -411,7 +438,19 @@ pub(crate) async fn load_agent_role_prompt(
+@@ -417,7 +444,19 @@ pub(crate) async fn load_agent_role_prompt(
          | SessionSource::Mcp
          | SessionSource::Custom(_)
          | SessionSource::Internal(_)
@@ -838,7 +838,7 @@ index 59f13bb6e2621ee9059d435312a89ceb8253d868..16f8862e4ea9bdaae55ef7e54cd7ff79
      };
 
      if role_prompt.trim().is_empty() {
-@@ -3116,6 +3155,11 @@ impl Session {
+@@ -3166,6 +3205,11 @@ impl Session {
          }
      }
 
@@ -851,10 +851,10 @@ index 59f13bb6e2621ee9059d435312a89ceb8253d868..16f8862e4ea9bdaae55ef7e54cd7ff79
          let state = self.state.lock().await;
          state.session_configuration.provider.info().clone()
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index fb3d223e0b509b78dc23bd5f16130c2c0b2782b4..142ccad6e85bd27af76618e7966576bd6879e795 100644
+index 057348adf35670089620e1b3681846dd833a3f35..720aadf0299d1549ab986ed8ca783e55a897f0aa 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -14986,6 +14986,94 @@ async fn root_agent_prompt_prefers_user_goal_over_coordination() {
+@@ -15049,6 +15049,94 @@ async fn root_agent_prompt_prefers_user_goal_over_coordination() {
      assert!(prompt.contains("Prefer direct execution over coordination"));
  }
 
@@ -949,7 +949,7 @@ index fb3d223e0b509b78dc23bd5f16130c2c0b2782b4..142ccad6e85bd27af76618e7966576bd
  #[tokio::test]
  async fn subagent_prompt_is_for_regular_subagents_only() {
      let codex_home = tempfile::tempdir().expect("create temp dir");
-@@ -15010,6 +15098,18 @@ async fn agent_prompt_loader_prefers_home_overrides() {
+@@ -15073,6 +15161,18 @@ async fn agent_prompt_loader_prefers_home_overrides() {
      )
      .await
      .expect("write subagent override");
@@ -968,7 +968,7 @@ index fb3d223e0b509b78dc23bd5f16130c2c0b2782b4..142ccad6e85bd27af76618e7966576bd
 
      assert_eq!(
          load_root_agent_prompt(codex_home.path()).await,
-@@ -15019,6 +15119,14 @@ async fn agent_prompt_loader_prefers_home_overrides() {
+@@ -15082,6 +15182,14 @@ async fn agent_prompt_loader_prefers_home_overrides() {
          load_subagent_prompt(codex_home.path()).await,
          "custom subagent"
      );
@@ -984,10 +984,10 @@ index fb3d223e0b509b78dc23bd5f16130c2c0b2782b4..142ccad6e85bd27af76618e7966576bd
 
  #[tokio::test]
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index 4ce5f96b41dc0f746f4f965b4fb72314e0662d0f..95d38a8799196231524fa8d1405fbda593d7d794 100644
+index 6070c2ef915b74574c3180479c31ec8d259c900d..4a3128f8a801ba99356f6973cd43df046f598461 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
-@@ -77,6 +77,7 @@ use crate::tasks::emit_compact_metric;
+@@ -78,6 +78,7 @@ use crate::tasks::emit_compact_metric;
  use crate::tools::ToolRouter;
  use crate::tools::context::SharedTurnDiffTracker;
  use crate::tools::handlers::is_set_workspace_cwd_tool;
@@ -995,7 +995,7 @@ index 4ce5f96b41dc0f746f4f965b4fb72314e0662d0f..95d38a8799196231524fa8d1405fbda5
  use crate::tools::parallel::ToolCallRuntime;
  use crate::tools::registry::ToolArgumentDiffConsumer;
  use crate::tools::router::ToolSuggestCandidates;
-@@ -3737,15 +3738,16 @@ async fn record_interrupted_tool_call(
+@@ -3803,15 +3804,16 @@ async fn record_interrupted_tool_call(
 
  #[instrument(level = "trace", skip_all)]
  async fn drain_in_flight(
@@ -1015,7 +1015,7 @@ index 4ce5f96b41dc0f746f4f965b4fb72314e0662d0f..95d38a8799196231524fa8d1405fbda5
                  mark_thread_memory_mode_polluted_if_external_context(
                      sess.as_ref(),
                      turn_context.as_ref(),
-@@ -3759,6 +3761,9 @@ async fn drain_in_flight(
+@@ -3825,6 +3827,9 @@ async fn drain_in_flight(
                  )
                  .await;
              }
@@ -1025,7 +1025,7 @@ index 4ce5f96b41dc0f746f4f965b4fb72314e0662d0f..95d38a8799196231524fa8d1405fbda5
              Err(err) => {
                  error_or_panic(format!("in-flight tool future failed during drain: {err}"));
                  if failure.is_none() {
-@@ -3769,7 +3774,7 @@ async fn drain_in_flight(
+@@ -3835,7 +3840,7 @@ async fn drain_in_flight(
      }
      match failure {
          Some(err) => Err(err),
@@ -1034,7 +1034,7 @@ index 4ce5f96b41dc0f746f4f965b4fb72314e0662d0f..95d38a8799196231524fa8d1405fbda5
      }
  }
 
-@@ -4954,7 +4959,7 @@ async fn try_run_sampling_request(
+@@ -4985,7 +4990,7 @@ async fn try_run_sampling_request(
      if workspace_cwd_call_seen && tool_call_count != 1 {
          step_context.reject_context_transition_mixed_with_sibling_tool();
      }
@@ -1043,7 +1043,7 @@ index 4ce5f96b41dc0f746f4f965b4fb72314e0662d0f..95d38a8799196231524fa8d1405fbda5
          let _tool_blocking_timing_guard = turn_context
              .turn_timing_state
              .begin_tool_blocking(tool_runtime.batch_timing());
-@@ -4965,11 +4970,16 @@ async fn try_run_sampling_request(
+@@ -4996,11 +5001,16 @@ async fn try_run_sampling_request(
              turn.id = %turn_context.sub_id,
          );
          let mut outputs = futures::stream::iter(completed_tools).chain(in_flight);
@@ -1064,7 +1064,7 @@ index 4ce5f96b41dc0f746f4f965b4fb72314e0662d0f..95d38a8799196231524fa8d1405fbda5
 
      if should_emit_token_count {
          // A tool call such as request_user_input can intentionally pause the turn. Emit token
-@@ -4979,6 +4989,10 @@ async fn try_run_sampling_request(
+@@ -5010,6 +5020,10 @@ async fn try_run_sampling_request(
          sess.send_token_count_event(&turn_context).await;
      }
 
@@ -1076,7 +1076,7 @@ index 4ce5f96b41dc0f746f4f965b4fb72314e0662d0f..95d38a8799196231524fa8d1405fbda5
          return Err(CodexErr::TurnAborted);
      }
 diff --git a/codex-rs/core/src/stream_events_utils.rs b/codex-rs/core/src/stream_events_utils.rs
-index 811f42f684d21cdf48a6876af3812d0b7e33631c..857591706b1bc071c9b6a1e1834cb4fe00a67a0b 100644
+index fd24fb7e2d2c4f8d1d04ecb2420199dbc12f8be3..59bf347bb971f1f7697b72122ae5268aa95185e2 100644
 --- a/codex-rs/core/src/stream_events_utils.rs
 +++ b/codex-rs/core/src/stream_events_utils.rs
 @@ -17,6 +17,7 @@ use crate::session::step_context::StepContext;
@@ -1096,7 +1096,7 @@ index 811f42f684d21cdf48a6876af3812d0b7e33631c..857591706b1bc071c9b6a1e1834cb4fe
 
  /// Text the harness actually accepted, together with the phase of that message.
  #[derive(Clone, Debug)]
-@@ -396,7 +397,9 @@ pub(crate) async fn handle_output_item_done(
+@@ -397,7 +398,9 @@ pub(crate) async fn handle_output_item_done(
                          Box::pin(async move {
                              if cancellation_token.is_cancelled() {
                                  let output = ToolCallRuntime::aborted_before_dispatch(&call);
@@ -1107,7 +1107,7 @@ index 811f42f684d21cdf48a6876af3812d0b7e33631c..857591706b1bc071c9b6a1e1834cb4fe
                              }
                              runtime.handle_tool_call(call, cancellation_token).await
                          })
-@@ -405,9 +408,9 @@ pub(crate) async fn handle_output_item_done(
+@@ -406,9 +409,9 @@ pub(crate) async fn handle_output_item_done(
                      }
                  } else {
                      let output = ToolCallRuntime::aborted_before_dispatch(&call);
@@ -1177,10 +1177,10 @@ index 045d37f8a00379ddea41085b2e9daafadeffb75e..180247de3d54bdbba8d9b6ba2aab72e7
  }
 
 diff --git a/codex-rs/core/src/tools/context.rs b/codex-rs/core/src/tools/context.rs
-index 2d06815ef67161079a849453609b1b71dff12c9a..f42154057b955b728fa907f2a6a22492eeec299f 100644
+index 1963b2ec27446877c3528a85618083823256f610..ef1b72c9cd2a1872f209523c20ac3616182fd6dc 100644
 --- a/codex-rs/core/src/tools/context.rs
 +++ b/codex-rs/core/src/tools/context.rs
-@@ -322,6 +322,8 @@ pub struct FunctionToolOutput {
+@@ -332,6 +332,8 @@ pub struct FunctionToolOutput {
      pub body: Vec<FunctionCallOutputContentItem>,
      pub success: Option<bool>,
      pub post_tool_use_response: Option<JsonValue>,
@@ -1189,7 +1189,7 @@ index 2d06815ef67161079a849453609b1b71dff12c9a..f42154057b955b728fa907f2a6a22492
  }
 
  impl FunctionToolOutput {
-@@ -330,6 +332,7 @@ impl FunctionToolOutput {
+@@ -340,6 +342,7 @@ impl FunctionToolOutput {
              body: vec![FunctionCallOutputContentItem::InputText { text }],
              success,
              post_tool_use_response: None,
@@ -1197,7 +1197,7 @@ index 2d06815ef67161079a849453609b1b71dff12c9a..f42154057b955b728fa907f2a6a22492
          }
      }
 
-@@ -341,12 +344,18 @@ impl FunctionToolOutput {
+@@ -351,12 +354,18 @@ impl FunctionToolOutput {
              body: content,
              success,
              post_tool_use_response: None,
@@ -1216,7 +1216,7 @@ index 2d06815ef67161079a849453609b1b71dff12c9a..f42154057b955b728fa907f2a6a22492
  }
 
  impl ToolOutput for FunctionToolOutput {
-@@ -358,6 +367,10 @@ impl ToolOutput for FunctionToolOutput {
+@@ -368,6 +377,10 @@ impl ToolOutput for FunctionToolOutput {
          self.success.unwrap_or(true)
      }
 
@@ -1228,12 +1228,12 @@ index 2d06815ef67161079a849453609b1b71dff12c9a..f42154057b955b728fa907f2a6a22492
          function_tool_response(call_id, payload, self.body.clone(), self.success)
      }
 diff --git a/codex-rs/core/src/tools/parallel.rs b/codex-rs/core/src/tools/parallel.rs
-index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7be41878f 100644
+index bdf7e1fe1a58c282f544a9379639719fe47e7aab..ea1f51e096ae57c6788507eda11e5674bd0bb00e 100644
 --- a/codex-rs/core/src/tools/parallel.rs
 +++ b/codex-rs/core/src/tools/parallel.rs
-@@ -40,6 +40,17 @@ use codex_history::ResponseItemEnvelope;
- use codex_protocol::error::CodexErr;
+@@ -41,6 +41,17 @@ use codex_protocol::error::CodexErr;
  use codex_protocol::models::ResponseInputItem;
+ use codex_tool_call_id::ToolCallId;
 
 +/// A terminal tool may finish its turn without adding a model-visible response.
 +#[expect(
@@ -1249,7 +1249,7 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
  struct ToolCallTimingGuard {
      started_at: Option<Instant>,
      call_state: Arc<ToolCallState>,
-@@ -148,7 +159,7 @@ impl ToolCallRuntime {
+@@ -149,7 +160,7 @@ impl ToolCallRuntime {
          self,
          call: ToolCall,
          cancellation_token: CancellationToken,
@@ -1258,7 +1258,7 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
          let error_call = call.clone();
          let source = call.direct_source();
          let file_backed_tool_audio = self
-@@ -178,20 +189,26 @@ impl ToolCallRuntime {
+@@ -179,20 +190,26 @@ impl ToolCallRuntime {
                      if let Some((call, _)) = recorded_call.as_mut() {
                          call.set_tool_result_metadata(result.result.tool_result_metadata());
                      }
@@ -1295,7 +1295,7 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
              Ok(response)
          }
      }
-@@ -490,6 +507,17 @@ impl ToolCallRuntime {
+@@ -491,6 +508,17 @@ impl ToolCallRuntime {
          self.timing.as_ref().map(|timing| timing.batch.clone())
      }
 
@@ -1313,7 +1313,7 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
      fn tool_task_join_error(err: JoinError) -> FunctionCallError {
          FunctionCallError::Fatal(format!("tool task failed to receive: {err:?}"))
      }
-@@ -880,6 +908,7 @@ mod tests {
+@@ -884,6 +912,7 @@ mod tests {
                  tool_name: tool_name.clone(),
                  supports_parallel: false,
                  calls: AtomicUsize::default(),
@@ -1321,7 +1321,7 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
              })
          };
          let step_context = StepContext::for_test(Arc::clone(&turn_context));
-@@ -986,6 +1015,7 @@ mod tests {
+@@ -990,6 +1019,7 @@ mod tests {
          tool_name: codex_tools::ToolName,
          supports_parallel: bool,
          calls: AtomicUsize,
@@ -1329,8 +1329,8 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
      }
 
      impl ToolExecutor<ToolInvocation> for ImmediateHandler {
-@@ -1014,10 +1044,13 @@ mod tests {
-         {
+@@ -1015,10 +1045,13 @@ mod tests {
+         fn handle(&self, _invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
              self.calls.fetch_add(1, Ordering::Relaxed);
              Box::pin(async {
 -                Ok(
@@ -1347,7 +1347,7 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
              })
          }
      }
-@@ -1063,10 +1096,12 @@ mod tests {
+@@ -1064,10 +1097,12 @@ mod tests {
          }
      }
 
@@ -1361,7 +1361,7 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
      ) -> anyhow::Result<()> {
          let (mut session, turn_context) = crate::session::tests::make_session_and_context().await;
          session
-@@ -1093,11 +1128,13 @@ mod tests {
+@@ -1094,11 +1129,13 @@ mod tests {
              tool_name: tool_name.clone(),
              supports_parallel: true,
              calls: AtomicUsize::default(),
@@ -1375,7 +1375,7 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
          });
          let handlers: [Arc<dyn CoreToolRuntime>; 2] =
              [parallel_handler.clone(), queued_handler.clone()];
-@@ -1181,18 +1218,20 @@ mod tests {
+@@ -1182,18 +1219,20 @@ mod tests {
          let held_reply = tokio::time::timeout(Duration::from_secs(1), held).await??;
          let expected_denial = "rollout budget exhausted";
          assert_eq!(
@@ -1405,7 +1405,7 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
              tokio::time::timeout(Duration::from_secs(1), queued).await??
          );
 
-@@ -1204,10 +1243,12 @@ mod tests {
+@@ -1205,10 +1244,12 @@ mod tests {
                  success: Some(true),
              },
          };
@@ -1422,7 +1422,7 @@ index 53e84060de0adfd7da983a6d7b28a3c161a4d42d..9a10eb5b41bb3956ddc08ab271663dd7
          assert_eq!(parallel_handler.calls.load(Ordering::Relaxed), 1);
          assert_eq!(queued_handler.calls.load(Ordering::Relaxed), 0);
 
-@@ -1231,6 +1272,28 @@ mod tests {
+@@ -1232,6 +1273,28 @@ mod tests {
 
          Ok(())
      }
@@ -1569,10 +1569,10 @@ index 0000000000000000000000000000000000000000..39737be60dadac7f67089b7d7501e5b7
 +
 +Be explicit when precision matters and forceful when the parent agent is not following the user's instructions. Your job is to drive progress toward the user's goal.
 diff --git a/codex-rs/ext/goal/src/api.rs b/codex-rs/ext/goal/src/api.rs
-index a2bd783dc8b08c14bedec1e4c37fc2d141022e8f..9201d2cc6bc5ff91d0c2310efc3998245269c1e4 100644
+index ea44bb41aaeee6e5b12d809e5a4e4db6e6adbe20..c011a8d42ccb7e245e5c12bce061ccb599e8212c 100644
 --- a/codex-rs/ext/goal/src/api.rs
 +++ b/codex-rs/ext/goal/src/api.rs
-@@ -18,7 +18,6 @@ use crate::runtime::PreviousGoalSnapshot;
+@@ -19,7 +19,6 @@ use crate::runtime::PreviousGoalSnapshot;
  use crate::tool::fill_empty_thread_preview_if_possible;
  use crate::tool::protocol_goal_from_state;
  use crate::tool::state_status_from_protocol;
@@ -1580,7 +1580,7 @@ index a2bd783dc8b08c14bedec1e4c37fc2d141022e8f..9201d2cc6bc5ff91d0c2310efc399824
 
  #[derive(Debug, Clone, PartialEq, Eq)]
  pub enum GoalServiceError {
-@@ -155,8 +154,18 @@ impl GoalService {
+@@ -156,8 +155,18 @@ impl GoalService {
              objective,
              status,
              token_budget,
@@ -1600,7 +1600,7 @@ index a2bd783dc8b08c14bedec1e4c37fc2d141022e8f..9201d2cc6bc5ff91d0c2310efc399824
          let status = status.map(state_status_from_protocol);
          let objective = match objective {
              GoalObjectiveUpdate::Keep => None,
-@@ -164,19 +173,12 @@ impl GoalService {
+@@ -165,19 +174,12 @@ impl GoalService {
          };
          let token_budget = match token_budget {
              GoalTokenBudgetUpdate::Keep => None,
@@ -1621,7 +1621,7 @@ index a2bd783dc8b08c14bedec1e4c37fc2d141022e8f..9201d2cc6bc5ff91d0c2310efc399824
          let runtime = self.runtime_for_thread(thread_id);
          // Hold this through the prepare/write window so idle continuation cannot
          // launch from goal state that this external mutation is about to change.
-@@ -240,7 +242,7 @@ impl GoalService {
+@@ -263,7 +265,7 @@ impl GoalService {
                          thread_id,
                          objective,
                          status.unwrap_or(codex_state::ThreadGoalStatus::Active),
@@ -1693,10 +1693,10 @@ index 6d1d7a9230083a554bda372341337108a546c90a..2df28551f1e3befbf87469a181715631
          strict: false,
          defer_loading: None,
 diff --git a/codex-rs/ext/goal/src/tool.rs b/codex-rs/ext/goal/src/tool.rs
-index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41e9094834 100644
+index 829ef34b0821b23f62b0dc054d1a7a14f1befc17..e4304e2c3d2e55ddbb674b35034e6f54cb9012c3 100644
 --- a/codex-rs/ext/goal/src/tool.rs
 +++ b/codex-rs/ext/goal/src/tool.rs
-@@ -41,7 +41,6 @@ pub(crate) struct GoalToolExecutor {
+@@ -40,7 +40,6 @@ pub(crate) struct GoalToolExecutor {
      analytics: GoalAnalytics,
      event_emitter: GoalEventEmitter,
      metrics: GoalMetrics,
@@ -1704,7 +1704,7 @@ index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41
  }
 
  #[derive(Clone)]
-@@ -68,7 +67,9 @@ struct UpdateGoalArgs {
+@@ -67,7 +66,9 @@ struct UpdateGoalArgs {
  #[serde(rename_all = "camelCase")]
  struct GoalToolResponse {
      goal: Option<ThreadGoal>,
@@ -1714,7 +1714,7 @@ index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41
      completion_budget_report: Option<String>,
  }
 
-@@ -96,7 +97,6 @@ impl GoalToolExecutor {
+@@ -95,7 +96,6 @@ impl GoalToolExecutor {
              analytics,
              event_emitter,
              metrics,
@@ -1722,7 +1722,7 @@ index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41
          }
      }
 
-@@ -107,7 +107,7 @@ impl GoalToolExecutor {
+@@ -105,7 +105,7 @@ impl GoalToolExecutor {
          analytics: GoalAnalytics,
          event_emitter: GoalEventEmitter,
          metrics: GoalMetrics,
@@ -1730,8 +1730,8 @@ index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41
 +        _max_goal_token_budget: Option<i64>,
      ) -> Self {
          Self {
-             kind: GoalToolKind::Create(thread_manager),
-@@ -118,7 +118,6 @@ impl GoalToolExecutor {
+             kind: GoalToolKind::Create(runtime.clone()),
+@@ -116,7 +116,6 @@ impl GoalToolExecutor {
              analytics,
              event_emitter,
              metrics,
@@ -1739,7 +1739,7 @@ index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41
          }
      }
 
-@@ -139,7 +138,6 @@ impl GoalToolExecutor {
+@@ -137,7 +136,6 @@ impl GoalToolExecutor {
              analytics,
              event_emitter,
              metrics,
@@ -1747,9 +1747,9 @@ index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41
          }
      }
  }
-@@ -212,13 +210,20 @@ impl GoalToolExecutor {
+@@ -205,13 +203,20 @@ impl GoalToolExecutor {
          invocation: ToolCall<'_>,
-         thread_manager: &Weak<ThreadManager>,
+         runtime: &GoalRuntimeHandle,
      ) -> Result<Box<dyn ToolOutput>, FunctionCallError> {
 -        let mut request: CreateGoalRequest = parse_arguments(invocation.function_arguments()?)?;
 +        let arguments = invocation.function_arguments()?;
@@ -1770,9 +1770,9 @@ index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41
 +            ));
 +        }
 
-         let goal = self
-             .state_db
-@@ -227,7 +232,7 @@ impl GoalToolExecutor {
+         let _goal_state_permit = runtime
+             .goal_state_permit()
+@@ -225,7 +230,7 @@ impl GoalToolExecutor {
                  self.thread_id,
                  request.objective.as_str(),
                  codex_state::ThreadGoalStatus::Active,
@@ -1781,7 +1781,7 @@ index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41
              )
              .await
              .map_err(|err| FunctionCallError::RespondToModel(format!("failed to create goal: {err}")))?
-@@ -442,26 +447,6 @@ where
+@@ -451,26 +456,6 @@ where
          .map_err(|err| FunctionCallError::RespondToModel(err.to_string()))
  }
 
@@ -1808,7 +1808,7 @@ index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41
  fn goal_response(
      goal: Option<ThreadGoal>,
      completion_budget_report: CompletionBudgetReport,
-@@ -545,12 +530,8 @@ pub(crate) fn state_status_from_protocol(
+@@ -554,12 +539,8 @@ pub(crate) fn state_status_from_protocol(
  }
 
  fn completion_budget_report(goal: &ThreadGoal) -> Option<String> {
@@ -1826,7 +1826,7 @@ index 85e7433c5639ae5a2199a874c26d48b1e3f502d8..488a92864f0e504469d8f20964304d41
 +    })
  }
 diff --git a/codex-rs/ext/goal/tests/goal_extension_backend.rs b/codex-rs/ext/goal/tests/goal_extension_backend.rs
-index 8faa045d7e02402df53fe4a574469150440fa19a..a7ed9e4fe7220570ad07d3c5e23790cba6a6d54d 100644
+index c9aef3151216522a14ed83d104ad7c9cc0850453..079c459e38d99a479deb5650b55dd3469c9c8b11 100644
 --- a/codex-rs/ext/goal/tests/goal_extension_backend.rs
 +++ b/codex-rs/ext/goal/tests/goal_extension_backend.rs
 @@ -24,6 +24,7 @@ use codex_extension_api::ToolCallSource;
@@ -1910,13 +1910,13 @@ index 8faa045d7e02402df53fe4a574469150440fa19a..a7ed9e4fe7220570ad07d3c5e23790cb
 +            .get_thread_goal(thread_id)
 +            .await?
 +            .is_none()
-+    );
+     );
 +
 +    let invocation = tool_call(
 +        "create_goal",
 +        "call-create-long-goal",
 +        json!({ "objective": objective.clone() }),
-     );
++    );
 +    let output = create_tool.handle(invocation.clone()).await?;
 +    let result = output.code_mode_result(&invocation.payload);
 +    assert_eq!(result["goal"]["objective"], objective);
@@ -2077,7 +2077,7 @@ index 8faa045d7e02402df53fe4a574469150440fa19a..a7ed9e4fe7220570ad07d3c5e23790cb
 +    let output = update_tool.handle(invocation.clone()).await?;
 +    let result = output.code_mode_result(&invocation.payload);
      assert_eq!(
--        output.code_mode_result(&invocation.payload)["goal"]["tokenBudget"],
+-        output.code_mode_result(&invocation.payload).into_json()["goal"]["tokenBudget"],
 -        json!(100)
 +        result,
 +        json!({
@@ -2355,7 +2355,7 @@ index 8faa045d7e02402df53fe4a574469150440fa19a..a7ed9e4fe7220570ad07d3c5e23790cb
      Ok(())
  }
 
-@@ -2102,3 +2257,26 @@ fn protocol_status(status: codex_state::ThreadGoalStatus) -> ThreadGoalStatus {
+@@ -2099,3 +2254,26 @@ fn protocol_status(status: codex_state::ThreadGoalStatus) -> ThreadGoalStatus {
          codex_state::ThreadGoalStatus::Complete => ThreadGoalStatus::Complete,
      }
  }
@@ -2383,10 +2383,10 @@ index 8faa045d7e02402df53fe4a574469150440fa19a..a7ed9e4fe7220570ad07d3c5e23790cb
 +        .map_err(anyhow::Error::msg)
 +}
 diff --git a/codex-rs/features/src/lib.rs b/codex-rs/features/src/lib.rs
-index ff86cb6edfd01403c44359dfd70e853044d1d397..d88ef1637833c63afb84d3d6df9c8b2c54f72de8 100644
+index 4c14e1f414e0894346c2c174cb9c5bdadd6b5f0f..f232c89aef43f6a14ab960e436b0038aae225962 100644
 --- a/codex-rs/features/src/lib.rs
 +++ b/codex-rs/features/src/lib.rs
-@@ -488,6 +488,8 @@ pub enum Feature {
+@@ -506,6 +506,8 @@ pub enum Feature {
      GuardianExt,
      /// Enable persisted thread goals and automatic goal continuation.
      Goals,
@@ -2395,7 +2395,7 @@ index ff86cb6edfd01403c44359dfd70e853044d1d397..d88ef1637833c63afb84d3d6df9c8b2c
      /// Add current context-window metadata to model-visible context.
      TokenBudget,
      /// Enables experimental context management.
-@@ -2333,6 +2335,16 @@ pub const FEATURES: &[FeatureSpec] = &[
+@@ -2436,6 +2438,16 @@ pub const FEATURES: &[FeatureSpec] = &[
          stage: Stage::Stable,
          default_enabled: true,
      },
@@ -2413,10 +2413,10 @@ index ff86cb6edfd01403c44359dfd70e853044d1d397..d88ef1637833c63afb84d3d6df9c8b2c
          id: Feature::TokenBudget,
          key: "token_budget",
 diff --git a/codex-rs/features/src/tests.rs b/codex-rs/features/src/tests.rs
-index a849a6c04aecbb17ffbd348932233aa35b1ae7e3..2fbf3402d4f1cb7b905dfd20dd9d5863e58e02a2 100644
+index fb584f42a3c2fb5b2f25fdc44722f3b216d14bf0..e5ec04754db211095c4936970ef46f48cfff6800 100644
 --- a/codex-rs/features/src/tests.rs
 +++ b/codex-rs/features/src/tests.rs
-@@ -628,6 +628,20 @@ fn agent_prompt_injection_is_under_development_and_disabled_by_default() {
+@@ -652,6 +652,20 @@ fn agent_prompt_injection_is_under_development_and_disabled_by_default() {
      assert!(!Features::with_defaults().enabled(Feature::AgentPromptInjection));
  }
 
@@ -2438,10 +2438,10 @@ index a849a6c04aecbb17ffbd348932233aa35b1ae7e3..2fbf3402d4f1cb7b905dfd20dd9d5863
  fn apps_require_feature_flag_and_chatgpt_auth() {
      let mut features = Features::with_defaults();
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
-index 9e1b258e52084c3695af6cb5214d40465219bd8c..d86559c2c2b5e397cffaf89abdef8a90bd963207 100644
+index 4fd0fc0c96affd2f0e107114849b134674f41090..0b650457f8d5df8349db3b78916276dc81a3a60f 100644
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
-@@ -4664,7 +4664,15 @@ pub enum ThreadGoalStatus {
+@@ -4667,7 +4667,15 @@ pub enum ThreadGoalStatus {
      Complete,
  }
 
@@ -2458,7 +2458,7 @@ index 9e1b258e52084c3695af6cb5214d40465219bd8c..d86559c2c2b5e397cffaf89abdef8a90
 
  pub fn validate_thread_goal_objective(value: &str) -> Result<(), String> {
      if value.is_empty() {
-@@ -4675,6 +4683,27 @@ pub fn validate_thread_goal_objective(value: &str) -> Result<(), String> {
+@@ -4678,6 +4686,27 @@ pub fn validate_thread_goal_objective(value: &str) -> Result<(), String> {
              "goal objective must be at most {MAX_THREAD_GOAL_OBJECTIVE_CHARS} characters"
          ));
      }
@@ -2486,7 +2486,7 @@ index 9e1b258e52084c3695af6cb5214d40465219bd8c..d86559c2c2b5e397cffaf89abdef8a90
      Ok(())
  }
 
-@@ -5214,6 +5243,35 @@ mod tests {
+@@ -5217,6 +5246,35 @@ mod tests {
          Ok(())
      }
 
@@ -2546,23 +2546,29 @@ index 4ae3394ed6762ddaa83b9dd8b92dc89f89a2cff0..ca1bedcdf4767b4093da7510eba7de4b
  pub use runtime::ReadStateOperation;
  pub use runtime::ReadStateUpdate;
 diff --git a/codex-rs/state/src/migrations.rs b/codex-rs/state/src/migrations.rs
-index 33eed1bb962db375b3ba058aaac71f0017599c0a..a5548ce8686993b03519389ea5a16f85c85767d8 100644
+index 7098a2702f06cb20fa4677cd7fc977cc64effac9..2786d31fb1c6807b66415a9a20f155e785a956b7 100644
 --- a/codex-rs/state/src/migrations.rs
 +++ b/codex-rs/state/src/migrations.rs
-@@ -1,7 +1,12 @@
- use std::borrow::Cow;
+@@ -1,5 +1,10 @@
+ use std::collections::HashMap;
 
 +use crate::sqlite::SqlitePoolWriteExt;
- use crate::sqlite::SqliteWriteQueryExt;
++use crate::sqlite::SqliteWriteQueryExt;
 +use anyhow::Context;
 +use anyhow::bail;
 +use sqlx::Row;
+ use crate::telemetry::DbKind;
+ use sqlx::AssertSqlSafe;
+ use sqlx::SqlSafeStr;
+@@ -8,6 +13,7 @@ use sqlx::migrate::MigrateError;
+ use sqlx::migrate::Migration;
  use sqlx::migrate::Migrator;
-+use sqlx_sqlite::SqliteConnection;
- use sqlx_sqlite::SqlitePool;
+ use sqlx_sqlite::SqliteConnection;
++use sqlx_sqlite::SqlitePool;
 
  pub(crate) static STATE_MIGRATOR: Migrator = sqlx_macros::migrate!("./migrations");
-@@ -12,6 +17,21 @@ pub(crate) static QUEUE_MIGRATOR: Migrator = sqlx_macros::migrate!("./queue_migr
+ pub(crate) static LOGS_MIGRATOR: Migrator = sqlx_macros::migrate!("./logs_migrations");
+@@ -17,6 +23,21 @@ pub(crate) static QUEUE_MIGRATOR: Migrator = sqlx_macros::migrate!("./queue_migr
  pub(crate) static THREAD_HISTORY_MIGRATOR: Migrator =
      sqlx_macros::migrate!("./thread_history_migrations");
 
@@ -2584,7 +2590,7 @@ index 33eed1bb962db375b3ba058aaac71f0017599c0a..a5548ce8686993b03519389ea5a16f85
  /// Allow an older Codex binary to open a database that has already been
  /// migrated by a newer binary running in parallel.
  ///
-@@ -55,6 +75,249 @@ pub(crate) fn runtime_thread_history_migrator() -> Migrator {
+@@ -60,6 +81,249 @@ pub(crate) fn runtime_thread_history_migrator() -> Migrator {
      runtime_migrator(&THREAD_HISTORY_MIGRATOR)
  }
 
@@ -2831,14 +2837,14 @@ index 33eed1bb962db375b3ba058aaac71f0017599c0a..a5548ce8686993b03519389ea5a16f85
 +    Ok(())
 +}
 +
- pub(crate) async fn repair_legacy_recency_migration_version(
-     pool: &SqlitePool,
-     migrator: &Migrator,
+ /// Run inside the caller's migration transaction. Only mismatched histories
+ /// need a second pass, with checksums selected for this database snapshot.
+ pub(crate) async fn run_migrations(
 diff --git a/codex-rs/state/src/migrations_tests.rs b/codex-rs/state/src/migrations_tests.rs
-index d8e14b752bd77b7b779954b2e471057b8fd9c8e6..5967dcbf29c3dac3597cb8133a771b2e77c6b070 100644
+index 649c826937837e0ec27287290c1c9cc7d023d56d..72b16a17123104b8a0b7d5892a29a63f3860c841 100644
 --- a/codex-rs/state/src/migrations_tests.rs
 +++ b/codex-rs/state/src/migrations_tests.rs
-@@ -6,13 +6,17 @@ use sqlx::migrate::Migration;
+@@ -6,13 +6,17 @@ use sqlx::migrate::MigrateError;
  use sqlx::migrate::Migrator;
  use std::borrow::Cow;
 
@@ -2847,7 +2853,7 @@ index d8e14b752bd77b7b779954b2e471057b8fd9c8e6..5967dcbf29c3dac3597cb8133a771b2e
  use super::STATE_MIGRATOR;
  use super::THREAD_HISTORY_MIGRATOR;
 +use super::repair_frodex_goal_supervisor_state_migration;
- use super::repair_legacy_recency_migration_version;
+ use super::with_opposite_line_endings;
  use crate::PINNED_THREAD_SECTION_ID;
  use crate::PINNED_THREAD_SECTION_NAME;
 
@@ -4649,7 +4655,7 @@ index 9f5855431444216525c145f6c889e740ecbf56f0..18801f78b7a507802f0ea493aeb3fd6a
      async fn deleting_thread_deletes_goal() {
          let runtime = test_runtime().await;
 diff --git a/codex-rs/state/src/runtime/threads.rs b/codex-rs/state/src/runtime/threads.rs
-index 5a8c406418d78b1cebb6a4bda25ca469a2408dff..4502e7d41c4edf04cbbc54ca9271c6f484b51646 100644
+index ce7076282da119765e8da92f0b7b88df65836fb6..c063cfe4ff4a6d049d757f0d722088fdf8da94a6 100644
 --- a/codex-rs/state/src/runtime/threads.rs
 +++ b/codex-rs/state/src/runtime/threads.rs
 @@ -233,6 +233,55 @@ ON CONFLICT(child_thread_id) DO UPDATE SET
@@ -4705,10 +4711,10 @@ index 5a8c406418d78b1cebb6a4bda25ca469a2408dff..4502e7d41c4edf04cbbc54ca9271c6f4
 +            .collect()
 +    }
 +
-     /// Find a direct spawned child of `parent_thread_id` by canonical agent path.
-     pub async fn find_thread_spawn_child_by_path(
+     async fn list_thread_spawn_children_matching(
          &self,
-@@ -904,6 +953,103 @@ WHERE id = ?
+         parent_thread_id: ThreadId,
+@@ -848,6 +897,103 @@ WHERE id = ?
          Ok(result.rows_affected() > 0)
      }
 
@@ -4812,7 +4818,7 @@ index 5a8c406418d78b1cebb6a4bda25ca469a2408dff..4502e7d41c4edf04cbbc54ca9271c6f4
      /// Allocate a persisted `updated_at` value for thread-list cursor ordering.
      ///
      /// We keep a process-local high-water mark so hot rollout writes can get unique,
-@@ -3861,6 +4007,153 @@ mod tests {
+@@ -3785,6 +3931,153 @@ mod tests {
          );
      }
 
@@ -4966,7 +4972,7 @@ index 5a8c406418d78b1cebb6a4bda25ca469a2408dff..4502e7d41c4edf04cbbc54ca9271c6f4
      #[tokio::test]
      async fn list_threads_orders_and_pages_by_recency_at() {
          let codex_home = unique_temp_dir();
-@@ -4269,6 +4562,161 @@ mod tests {
+@@ -4193,6 +4486,161 @@ mod tests {
          assert_eq!(all_descendants, vec![child_thread_id, grandchild_thread_id]);
      }
 
@@ -5129,7 +5135,7 @@ index 5a8c406418d78b1cebb6a4bda25ca469a2408dff..4502e7d41c4edf04cbbc54ca9271c6f4
      async fn thread_spawn_children_without_status_filter_lists_all_statuses() {
          let codex_home = unique_temp_dir();
 diff --git a/codex-rs/state/src/sqlite.rs b/codex-rs/state/src/sqlite.rs
-index 733cf1de86d55fe956a3c440e7f8ad267af62a82..79cad72ab3f112d181ebd0ca7c94acaca4dc66a8 100644
+index ec78a94af950b8a71336268752d1875b60a9ed82..5e47b4c13d316baddd5e97a8e37d1d074ecdaf6f 100644
 --- a/codex-rs/state/src/sqlite.rs
 +++ b/codex-rs/state/src/sqlite.rs
 @@ -11,10 +11,12 @@
@@ -5137,7 +5143,7 @@ index 733cf1de86d55fe956a3c440e7f8ad267af62a82..79cad72ab3f112d181ebd0ca7c94acac
 
  use crate::DbTelemetry;
 +use crate::migrations::repair_frodex_goal_supervisor_state_migration;
- use crate::migrations::repair_legacy_recency_migration_version;
+ use crate::migrations::run_migrations;
  use crate::runtime::recovery::RuntimeDbInitError;
  use crate::telemetry;
  use crate::telemetry::DbKind;
@@ -5153,8 +5159,8 @@ index 733cf1de86d55fe956a3c440e7f8ad267af62a82..79cad72ab3f112d181ebd0ca7c94acac
 +use std::fs::OpenOptions;
  use std::path::Path;
  use std::path::PathBuf;
- use std::sync::Arc;
-@@ -52,6 +56,36 @@ const MEMORIES_DB_FILENAME: &str = "memories_1.sqlite";
+ use std::pin::Pin;
+@@ -53,6 +57,36 @@ const MEMORIES_DB_FILENAME: &str = "memories_1.sqlite";
  const QUEUE_DB_FILENAME: &str = "queue_1.sqlite";
  const STATE_DB_FILENAME: &str = "state_5.sqlite";
  const THREAD_HISTORY_DB_FILENAME: &str = "thread_history_1.sqlite";
@@ -5191,24 +5197,22 @@ index 733cf1de86d55fe956a3c440e7f8ad267af62a82..79cad72ab3f112d181ebd0ca7c94acac
 
  #[derive(Clone, Copy, Eq, PartialEq)]
  enum RecoveryMode {
-@@ -411,7 +445,15 @@ impl SqliteConfig {
+@@ -427,6 +461,13 @@ impl SqliteConfig {
+             RuntimeDbInitError::new(spec.label, "open", path.as_path(), source)
          })?;
          let started = Instant::now();
-         let migrate_result = async {
-+            // SQLite's SQLx migration lock is a no-op. Keep deletion of a released Frodex
-+            // collision row and the official migration run inside one cross-process exclusion.
-+            let _state_migration_guard = if matches!(spec.kind, DbKind::State) {
-+                Some(acquire_state_migration_lock(self.home()).await?)
-+            } else {
-+                None
-+            };
-             if matches!(spec.kind, DbKind::State) {
-+                repair_frodex_goal_supervisor_state_migration(&pool).await?;
-                 repair_legacy_recency_migration_version(&pool, migrator).await?;
-             }
-             // SQLx's SQLite migration lock is a no-op. Keep version checks and changes in
++        let _state_migration_guard = if matches!(spec.kind, DbKind::State) {
++            let guard = acquire_state_migration_lock(self.home()).await?;
++            repair_frodex_goal_supervisor_state_migration(&pool).await?;
++            Some(guard)
++        } else {
++            None
++        };
+         // SQLx's SQLite migration lock is a no-op. Keep version checks and changes in
+         // one transaction, retrying from a fresh snapshot after a concurrent migration.
+         // A current schema needs only a read lock, including when opened on NFS.
 diff --git a/codex-rs/thread-store/src/in_memory.rs b/codex-rs/thread-store/src/in_memory.rs
-index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec115424de 100644
+index 73a51ad51d830b1d764f5d29da311712b599cf38..09c047bc854783167852b481cb4d93e95191eb0e 100644
 --- a/codex-rs/thread-store/src/in_memory.rs
 +++ b/codex-rs/thread-store/src/in_memory.rs
 @@ -44,6 +44,7 @@ use crate::ThreadStore;
@@ -5219,7 +5223,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
  use crate::UpdateThreadMetadataParams;
  use crate::error::reject_paginated_history_mode;
 
-@@ -448,6 +449,159 @@ mod tests {
+@@ -460,6 +461,159 @@ mod tests {
          assert_eq!(updated.name.as_deref(), Some("renamed"));
      }
 
@@ -5379,7 +5383,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
      fn create_thread_params(
          thread_id: ThreadId,
          history_mode: ThreadHistoryMode,
-@@ -522,6 +676,7 @@ pub struct InMemoryThreadStoreCalls {
+@@ -534,6 +688,7 @@ pub struct InMemoryThreadStoreCalls {
      pub read_thread_by_rollout_path: usize,
      pub list_threads: usize,
      pub update_thread_metadata: usize,
@@ -5387,7 +5391,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
      pub archive_thread: usize,
      pub unarchive_thread: usize,
      pub delete_thread: usize,
-@@ -545,6 +700,7 @@ struct InMemoryThreadStoreState {
+@@ -557,6 +712,7 @@ struct InMemoryThreadStoreState {
      calls: InMemoryThreadStoreCalls,
      repeated_list_threads_cursor: Option<String>,
      created_threads: HashMap<ThreadId, CreateThreadParams>,
@@ -5395,7 +5399,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
      histories: HashMap<ThreadId, Vec<RolloutItem>>,
      metadata_updates: HashMap<ThreadId, ThreadMetadataPatch>,
      sections: HashMap<ThreadId, String>,
-@@ -552,6 +708,36 @@ struct InMemoryThreadStoreState {
+@@ -564,6 +720,36 @@ struct InMemoryThreadStoreState {
      section_entered_at: HashMap<ThreadId, DateTime<Utc>>,
      names: HashMap<ThreadId, Option<String>>,
      rollout_paths: HashMap<PathBuf, ThreadId>,
@@ -5432,7 +5436,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
  }
 
  impl InMemoryThreadStore {
-@@ -596,9 +782,41 @@ impl InMemoryThreadStore {
+@@ -608,9 +794,41 @@ impl InMemoryThreadStore {
              .store(true, Ordering::Relaxed);
      }
 
@@ -5474,7 +5478,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
          let session_meta = SessionMeta {
              attached_thread: params.attached_thread,
              session_id: params.session_id,
-@@ -639,6 +857,7 @@ impl InMemoryThreadStore {
+@@ -651,6 +869,7 @@ impl InMemoryThreadStore {
                  meta: session_meta,
                  git: None,
              })));
@@ -5482,7 +5486,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
          state.created_threads.insert(params.thread_id, params);
          Ok(())
      }
-@@ -815,6 +1034,70 @@ impl InMemoryThreadStore {
+@@ -827,6 +1046,70 @@ impl InMemoryThreadStore {
          stored_thread_from_state(&state, params.thread_id, /*include_history*/ false)
      }
 
@@ -5553,7 +5557,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
      async fn move_thread_to_section(
          &self,
          params: MoveThreadToSectionParams,
-@@ -922,6 +1205,7 @@ impl InMemoryThreadStore {
+@@ -934,6 +1217,7 @@ impl InMemoryThreadStore {
          self.model_ids.remove(params.thread_id.into());
          let existed = state.histories.remove(&params.thread_id).is_some();
          state.created_threads.remove(&params.thread_id);
@@ -5561,7 +5565,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
          state.names.remove(&params.thread_id);
          state.metadata_updates.remove(&params.thread_id);
          state.sections.remove(&params.thread_id);
-@@ -1094,6 +1378,13 @@ impl ThreadStore for InMemoryThreadStore {
+@@ -1106,6 +1390,13 @@ impl ThreadStore for InMemoryThreadStore {
          })
      }
 
@@ -5575,7 +5579,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
      fn move_thread_to_section(
          &self,
          params: MoveThreadToSectionParams,
-@@ -1138,6 +1429,11 @@ fn stored_thread_from_state(
+@@ -1150,6 +1441,11 @@ fn stored_thread_from_state(
      });
      let name = state.names.get(&thread_id).cloned().flatten();
      let metadata = state.metadata_updates.get(&thread_id);
@@ -5587,7 +5591,7 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
      let rollout_path = state
          .rollout_paths
          .iter()
-@@ -1176,13 +1472,13 @@ fn stored_thread_from_state(
+@@ -1188,13 +1484,13 @@ fn stored_thread_from_state(
              .flatten(),
          created_at: metadata
              .and_then(|metadata| metadata.created_at)
@@ -5605,10 +5609,10 @@ index b0f1f35028e89e95a9fa81ab615a187c72eddc5f..ed4320e8c7b864878eac8e25a6a831ec
          section: state
              .sections
 diff --git a/codex-rs/thread-store/src/lib.rs b/codex-rs/thread-store/src/lib.rs
-index d1884d10035fbd19987f085f14e0914ee208a8f4..80878e43e0f3525ba8ab6aa4d94af260fa2641c5 100644
+index 3351f82911c82bbec8c57186c2e0d442162dd125..662c9f2b6e944c3b9b80fd87b53311b416bc3be6 100644
 --- a/codex-rs/thread-store/src/lib.rs
 +++ b/codex-rs/thread-store/src/lib.rs
-@@ -135,5 +135,6 @@ pub use types::ThreadSearchPage;
+@@ -136,5 +136,6 @@ pub use types::ThreadSearchPage;
  pub use types::ThreadSearchSourceKind;
  pub use types::ThreadSortKey;
  pub use types::TimelinePage;
@@ -5616,7 +5620,7 @@ index d1884d10035fbd19987f085f14e0914ee208a8f4..80878e43e0f3525ba8ab6aa4d94af260
  pub use types::TurnPage;
  pub use types::UpdateThreadMetadataParams;
 diff --git a/codex-rs/thread-store/src/live_thread.rs b/codex-rs/thread-store/src/live_thread.rs
-index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c572774d9de1d0 100644
+index c3c4038fe23d906b57894e3d1c8fab1eff964752..2a2ed27b3f73b5eacec003e44f1c84fc04048497 100644
 --- a/codex-rs/thread-store/src/live_thread.rs
 +++ b/codex-rs/thread-store/src/live_thread.rs
 @@ -5,7 +5,10 @@ use std::path::PathBuf;
@@ -5630,7 +5634,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
  use codex_protocol::ThreadId;
  use codex_protocol::protocol::ThreadHistoryMode;
  use codex_protocol::protocol::ThreadMemoryMode;
-@@ -38,9 +41,12 @@ use crate::ThreadStoreError;
+@@ -39,9 +42,12 @@ use crate::ThreadStoreError;
  use crate::ThreadStoreFuture;
  use crate::ThreadStoreResult;
  use crate::ThreadStoreResumePreparation;
@@ -5643,7 +5647,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
  /// Handle for an active thread's persistence lifecycle.
  ///
  /// `LiveThread` keeps lifecycle decisions with the caller while delegating storage details to
-@@ -55,6 +61,7 @@ pub struct LiveThread {
+@@ -56,6 +62,7 @@ pub struct LiveThread {
      persistence_mode: Arc<Mutex<ThreadPersistenceMode>>,
      /// Rejects later persistence after a checkpoint may have committed ambiguously.
      persistence_restart_required: Arc<AtomicBool>,
@@ -5651,7 +5655,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
      persistence_telemetry: RolloutPersistenceTelemetry,
  }
 
-@@ -85,6 +92,27 @@ impl Drop for CheckpointPersistenceRestartGuard {
+@@ -86,6 +93,27 @@ impl Drop for CheckpointPersistenceRestartGuard {
      }
  }
 
@@ -5679,7 +5683,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
  /// Owns persistence acquisition and its live thread while initialization is still fallible.
  ///
  /// If initialization returns early after persistence has been opened, dropping this guard discards
-@@ -198,6 +226,7 @@ impl LiveThread {
+@@ -222,6 +250,7 @@ impl LiveThread {
              metadata_sync: Arc::new(Mutex::new(metadata_sync)),
              persistence_mode: Arc::new(Mutex::new(persistence_mode)),
              persistence_restart_required: Arc::new(AtomicBool::new(false)),
@@ -5687,7 +5691,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
              persistence_telemetry: RolloutPersistenceTelemetry::new(thread_id),
          })
      }
-@@ -280,6 +309,7 @@ impl LiveThread {
+@@ -316,6 +345,7 @@ impl LiveThread {
                  metadata_sync: Arc::new(Mutex::new(metadata_sync)),
                  persistence_mode: Arc::new(Mutex::new(ThreadPersistenceMode::Durable)),
                  persistence_restart_required: Arc::new(AtomicBool::new(false)),
@@ -5695,7 +5699,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
                  persistence_telemetry: RolloutPersistenceTelemetry::new(thread_id),
              },
              history,
-@@ -305,6 +335,7 @@ impl LiveThread {
+@@ -341,6 +371,7 @@ impl LiveThread {
          if items.is_empty() {
              return Ok(());
          }
@@ -5703,7 +5707,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
          let update = self
              .metadata_sync
              .lock()
-@@ -326,9 +357,50 @@ impl LiveThread {
+@@ -364,9 +395,50 @@ impl LiveThread {
                  .await
                  .mark_pending_update_applied(&update);
          }
@@ -5754,7 +5758,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
      /// Returns the filtered items if sampling already needed to collect them.
      async fn persist_appended_items(
          &self,
-@@ -382,7 +454,9 @@ impl LiveThread {
+@@ -440,7 +512,9 @@ impl LiveThread {
          *persistence_mode = ThreadPersistenceMode::Durable;
          drop(persistence_mode);
          let update = self.metadata_sync.lock().await.take_pending_update();
@@ -5765,7 +5769,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
      }
 
      #[expect(
-@@ -398,7 +472,9 @@ impl LiveThread {
+@@ -456,7 +530,9 @@ impl LiveThread {
          }
          drop(persistence_mode);
          self.flush_pending_metadata_update_for_existing_history()
@@ -5776,7 +5780,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
      }
 
      /// Returns whether this thread should remain memory-only until explicitly persisted.
-@@ -441,6 +517,7 @@ impl LiveThread {
+@@ -499,6 +575,7 @@ impl LiveThread {
          let frozen = freeze_result.map(Some)?;
          drop(persistence_mode);
          self.flush_pending_metadata_update().await?;
@@ -5784,7 +5788,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
          Ok(frozen)
      }
 
-@@ -573,6 +650,9 @@ impl LiveThread {
+@@ -631,6 +708,9 @@ impl LiveThread {
          } else {
              Ok(())
          };
@@ -5794,7 +5798,7 @@ index 4366eb87ff8322088d174c834ea42112ac793e4c..ddbe55ef43018fff866618b063c57277
          let shutdown_result = self.thread_store.shutdown_thread(self.thread_id).await;
          match (metadata_result, shutdown_result) {
              (Err(metadata_error), Err(shutdown_error)) => Err(ThreadStoreError::Internal {
-@@ -762,3 +842,7 @@ impl LiveThread {
+@@ -820,3 +900,7 @@ impl LiveThread {
          Ok(())
      }
  }
@@ -6009,10 +6013,10 @@ index 0000000000000000000000000000000000000000..ff81ce71be9320414b53ee5ae642e384
 +    }
 +}
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index cf7200de351b2315424fb26c3cd6b12b740e267c..0c096dce1ec87866dbd0ec4bad6d054f79c4c0c0 100644
+index a23e564ca0e5f2dcbf1509e62755e80d687b2715..51ee371491ca190a5dc0ca40466869174d73e50f 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -136,6 +136,7 @@ use crate::ThreadStoreError;
+@@ -137,6 +137,7 @@ use crate::ThreadStoreError;
  use crate::ThreadStoreFuture;
  use crate::ThreadStoreResult;
  use crate::TimelinePage;
@@ -6020,7 +6024,7 @@ index cf7200de351b2315424fb26c3cd6b12b740e267c..0c096dce1ec87866dbd0ec4bad6d054f
  use crate::TurnPage;
  use crate::UpdateProjectParams;
  use crate::UpdateThreadMetadataParams;
-@@ -1304,6 +1305,27 @@ impl ThreadStore for LocalThreadStore {
+@@ -1316,6 +1317,27 @@ impl ThreadStore for LocalThreadStore {
          })
      }
 
@@ -6048,7 +6052,7 @@ index cf7200de351b2315424fb26c3cd6b12b740e267c..0c096dce1ec87866dbd0ec4bad6d054f
      fn move_thread_to_section(
          &self,
          params: MoveThreadToSectionParams,
-@@ -1643,6 +1665,116 @@ mod tests {
+@@ -1655,6 +1677,116 @@ mod tests {
          assert_eq!(metadata.title, "observed append");
      }
 
@@ -6165,7 +6169,7 @@ index cf7200de351b2315424fb26c3cd6b12b740e267c..0c096dce1ec87866dbd0ec4bad6d054f
      #[tokio::test]
      async fn paginated_resume_rejects_explicit_rollout_path_over_stale_sqlite_path() {
          let home = TempDir::new().expect("temp dir");
-@@ -3379,6 +3511,23 @@ mod tests {
+@@ -3398,6 +3530,23 @@ mod tests {
          }))
      }
 
@@ -6190,10 +6194,10 @@ index cf7200de351b2315424fb26c3cd6b12b740e267c..0c096dce1ec87866dbd0ec4bad6d054f
          let (items, _, _) = RolloutRecorder::load_rollout_items(path)
              .await
 diff --git a/codex-rs/thread-store/src/store.rs b/codex-rs/thread-store/src/store.rs
-index 1a17e8fb2ca447bb814d67ae0d6b8a43ad01daab..8499658249b08b8aeffaafa50e7f810493c1a769 100644
+index c3bab3168ddeff75332b1625801fdbca093e107a..1252941ff9ca640940edb1b6bc09dd2cec7036af 100644
 --- a/codex-rs/thread-store/src/store.rs
 +++ b/codex-rs/thread-store/src/store.rs
-@@ -65,6 +65,7 @@ use crate::ThreadPage;
+@@ -66,6 +66,7 @@ use crate::ThreadPage;
  use crate::ThreadSearchPage;
  use crate::ThreadStoreError;
  use crate::ThreadStoreResult;
@@ -6201,7 +6205,7 @@ index 1a17e8fb2ca447bb814d67ae0d6b8a43ad01daab..8499658249b08b8aeffaafa50e7f8104
  use crate::TurnPage;
  use crate::UpdateProjectParams;
  use crate::UpdateThreadMetadataParams;
-@@ -795,6 +796,17 @@ pub trait ThreadStore: Any + Send + Sync {
+@@ -869,6 +870,17 @@ pub trait ThreadStore: Any + Send + Sync {
          params: UpdateThreadMetadataParams,
      ) -> ThreadStoreFuture<'_, Option<StoredThread>>;
 
@@ -6249,10 +6253,10 @@ index d7131602a6da726b9f9f14f59a29c695530855de..43031cc3241018e43a93ffdcc952ab94
  #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
  pub struct MoveThreadToSectionParams {
 diff --git a/codex-rs/tools/src/tool_output.rs b/codex-rs/tools/src/tool_output.rs
-index e5afb0b0b0f54609ede6e526422b288970261c00..1f190931be7a14d8b91635640666989fbbf2bbde 100644
+index f54c523233c21bac375f94e1d440fdd282ad9bf1..165343767d5fef601ec28740c0eb276279f4aef7 100644
 --- a/codex-rs/tools/src/tool_output.rs
 +++ b/codex-rs/tools/src/tool_output.rs
-@@ -29,6 +29,11 @@ pub trait ToolOutput: Send {
+@@ -31,6 +31,11 @@ pub trait ToolOutput: Send {
      /// Called before recording model-visible history; implementations must not measure time here.
      fn set_handler_duration_ms(&mut self, _handler_duration_ms: u64) {}
 
@@ -6264,7 +6268,7 @@ index e5afb0b0b0f54609ede6e526422b288970261c00..1f190931be7a14d8b91635640666989f
      /// Whether this output contains external context that should disable memory generation when
      /// `memories.disable_on_external_context` is enabled.
      fn contains_external_context(&self) -> bool {
-@@ -106,6 +111,10 @@ where
+@@ -121,6 +126,10 @@ where
          (**self).set_handler_duration_ms(handler_duration_ms);
      }
 

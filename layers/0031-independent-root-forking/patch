@@ -1870,10 +1870,10 @@ index e1363da5ef175f3b6faab0164d6d1d0b35601476..eb54993195ab0b6eff0f1bfdb307de6f
  }
 
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index a9a8e0c3274fecc9ad60f61f96b70130c78ba03b..2b4675809abf846c02ab2ede58bf29d7542f19e7 100644
+index 0352e9d8cb012e8d07a913182f08cfc9d2c327e5..d00fad44c9b4145a64bd345d92eaead805307778 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -1571,6 +1571,11 @@ impl ThreadManager {
+@@ -1587,6 +1587,11 @@ impl ThreadManager {
          self.state.thread_created_tx.subscribe()
      }
 
@@ -1886,10 +1886,10 @@ index a9a8e0c3274fecc9ad60f61f96b70130c78ba03b..2b4675809abf846c02ab2ede58bf29d7
          let thread = self.state.get_thread(thread_id).await?;
          if !thread.has_persistence() && self.state.is_saved_target(thread_id) {
 diff --git a/codex-rs/core/src/tools/handlers/dynamic.rs b/codex-rs/core/src/tools/handlers/dynamic.rs
-index 0eac846e05187ab469d9ecc33f295b75e06f7a48..5e5beef1e477f4f265c82d9a2e9dae5986a8c6d1 100644
+index fc8b82162bac2843199c5ccfbb4c9150a715a842..f217d325ff460acfe8f5d3f199399e9dd6030db1 100644
 --- a/codex-rs/core/src/tools/handlers/dynamic.rs
 +++ b/codex-rs/core/src/tools/handlers/dynamic.rs
-@@ -187,7 +187,7 @@ impl CoreToolRuntime for DynamicToolHandler {
+@@ -320,7 +320,7 @@ impl CoreToolRuntime for DynamicToolHandler {
      clippy::await_holding_invalid_type,
      reason = "active turn checks and dynamic tool response registration must remain atomic"
  )]

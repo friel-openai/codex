@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index e76855566609b23d0354f7a942b21c35cba9b6b0..ccaed2ece9f7766689ce79f7f9f066410e397eb8 100644
+index 3d1c6b9899d6a937b3b680876cfaf18bf61cfba7..de76ba4f30f9b7b38ca2c60e272f143e47d5af75 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
-@@ -200,6 +200,42 @@ struct ThreadEnvironmentOverride {
+@@ -201,6 +201,42 @@ struct ThreadEnvironmentOverride {
      runtime_workspace_roots: Option<Vec<AbsolutePathBuf>>,
  }
 
@@ -45,7 +45,7 @@ index e76855566609b23d0354f7a942b21c35cba9b6b0..ccaed2ece9f7766689ce79f7f9f06641
  struct ThreadSettingsBuildParams {
      method: &'static str,
      disabled_plugin_ids: Option<Vec<String>>,
-@@ -892,7 +928,7 @@ impl TurnRequestProcessor {
+@@ -938,7 +974,7 @@ impl TurnRequestProcessor {
              return ThreadEnvironmentOverride::default();
          }
 
@@ -54,7 +54,7 @@ index e76855566609b23d0354f7a942b21c35cba9b6b0..ccaed2ece9f7766689ce79f7f9f06641
          // `runtimeWorkspaceRoots` is only a compatibility input for default environments.
          if let Some(environment_requests) = environment_requests {
              let legacy_fallback_cwd = match cwd {
-@@ -906,11 +942,31 @@ impl TurnRequestProcessor {
+@@ -952,11 +988,31 @@ impl TurnRequestProcessor {
                      None => thread.config_snapshot().await.cwd().clone(),
                  },
              };
@@ -311,10 +311,10 @@ index 93dc7a932d0e6db2c7d7ca50fec0716b3f1a239f..73d3ae04b99f956b921813be0aaa295f
          })
          .await?;
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 1c13acbb7ec20fe7003bcc2d3e56d1b1db39d77b..a343206f0d6f6ed2a23afca751ee20195f997230 100644
+index e045793412c1bf18b514b03bbbd3de11adcfa818..a478ab06383467cf68233b1ae4f8f0ce2a694602 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1139,6 +1139,9 @@ impl CodexThread {
+@@ -1228,6 +1228,9 @@ impl CodexThread {
                  approval_policy,
                  approvals_reviewer,
              },
@@ -401,10 +401,10 @@ index d6f08e5bc0f3739bd4734a54f1d1bab625ad9976..e59928f92b14f16232cce3b7312cbfb0
              ensure_configs_stay_owner_provided(current_environments, &environments.environments)?;
          }
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 8322d7f41653f8940a2319a7f05060de10655f77..297769fb8b397b598ef77a32034fe53fdc637473 100644
+index 51bd555aa5b38d15e95de1205ec432d0603c35ce..7dbd908b2c6ba9565d32fb7da5eaacb5e934445d 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -639,6 +639,8 @@ pub(crate) struct SessionSettingsUpdate {
+@@ -645,6 +645,8 @@ pub(crate) struct SessionSettingsUpdate {
      /// Omission preserves the current data; an empty initializer clears it.
      pub(crate) turn_extension_init: Option<ExtensionDataInit>,
      pub(crate) environments: Option<TurnEnvironmentSelections>,
@@ -414,10 +414,10 @@ index 8322d7f41653f8940a2319a7f05060de10655f77..297769fb8b397b598ef77a32034fe53f
      pub(crate) profile_workspace_roots: Option<Vec<ProfileWorkspaceRoot>>,
      /// Compatibility input consumed when normalizing settings at admission.
 diff --git a/codex-rs/core/src/session/thread_settings.rs b/codex-rs/core/src/session/thread_settings.rs
-index 0a4e21f09aaffd3aa3467ee8c5f1c5aceee24e69..474fa927fbffdad25d06c4619b7b99bffba85fe3 100644
+index 871584b35c138b2ff83dc626b344bacb76789ae7..35e6733822d51bf6e876b2a6b33ef6388804fd60 100644
 --- a/codex-rs/core/src/session/thread_settings.rs
 +++ b/codex-rs/core/src/session/thread_settings.rs
-@@ -148,6 +148,9 @@ pub(super) fn prepare_update(
+@@ -149,6 +149,9 @@ pub(super) fn prepare_update(
              approval_policy,
              approvals_reviewer,
          },
@@ -428,10 +428,10 @@ index 0a4e21f09aaffd3aa3467ee8c5f1c5aceee24e69..474fa927fbffdad25d06c4619b7b99bf
          runtime_workspace_roots,
          profile_workspace_roots,
 diff --git a/codex-rs/protocol/src/environment.rs b/codex-rs/protocol/src/environment.rs
-index 01620c122a745ad298946d2ffa8fea6eb358cda6..54ae955a6cac93214289dc1dc5e5f73db7133cf9 100644
+index 6d55006c889cda34067f88645aa735f81ecf03c6..3af8dd35abdbedae9108b4595fca311470e9338c 100644
 --- a/codex-rs/protocol/src/environment.rs
 +++ b/codex-rs/protocol/src/environment.rs
-@@ -197,6 +197,7 @@ impl TurnEnvironmentSelections {
+@@ -200,6 +200,7 @@ impl TurnEnvironmentSelections {
      /// Requests these environments again, leaving root choices to the receiving thread.
      pub fn into_requests(self) -> TurnEnvironmentRequests {
          TurnEnvironmentRequests {
@@ -439,7 +439,7 @@ index 01620c122a745ad298946d2ffa8fea6eb358cda6..54ae955a6cac93214289dc1dc5e5f73d
              legacy_fallback_cwd: self.legacy_fallback_cwd,
              environment_requests: self
                  .environments
-@@ -212,6 +213,9 @@ impl TurnEnvironmentSelections {
+@@ -215,6 +216,9 @@ impl TurnEnvironmentSelections {
  /// The receiving thread attaches roots in `select` before capturing these environments.
  #[derive(Debug, Clone, PartialEq)]
  pub struct TurnEnvironmentRequests {
@@ -449,7 +449,7 @@ index 01620c122a745ad298946d2ffa8fea6eb358cda6..54ae955a6cac93214289dc1dc5e5f73d
      pub legacy_fallback_cwd: AbsolutePathBuf,
      pub environment_requests: Vec<TurnEnvironmentRequest>,
      /// Whether the environment list came from registry defaults.
-@@ -224,6 +228,7 @@ impl TurnEnvironmentRequests {
+@@ -227,6 +231,7 @@ impl TurnEnvironmentRequests {
          environment_requests: Vec<TurnEnvironmentRequest>,
      ) -> Self {
          Self {

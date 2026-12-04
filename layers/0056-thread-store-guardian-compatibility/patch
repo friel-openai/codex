@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index cf5bb9dcb729a5e7e40e0e4b046ade07ef45b5b7..6b7733f9798a78afbcb0cc5bb4c6e83bb9fd12bd 100644
+index 777cdc1bb0525f8c79344eef2613c06f1a2e89d7..d1d8a70929702565e55d5f2af5abc2ecb9eb7ea1 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4867,6 +4867,7 @@ impl ThreadRequestProcessor {
+@@ -4874,6 +4874,7 @@ impl ThreadRequestProcessor {
                      sort_direction: StoreSortDirection::Asc,
                      sort_key: StoreItemSortKey::CreatedAtOrdinal,
                      after_updated_at_ordinal: None,
@@ -10,7 +10,7 @@ index cf5bb9dcb729a5e7e40e0e4b046ade07ef45b5b7..6b7733f9798a78afbcb0cc5bb4c6e83b
                  })
                  .await
                  .map_err(paginated_history_list_error)?
-@@ -4922,6 +4923,7 @@ impl ThreadRequestProcessor {
+@@ -4929,6 +4930,7 @@ impl ThreadRequestProcessor {
                      sort_direction: StoreSortDirection::Asc,
                      sort_key: StoreItemSortKey::CreatedAtOrdinal,
                      after_updated_at_ordinal: None,
@@ -19,21 +19,18 @@ index cf5bb9dcb729a5e7e40e0e4b046ade07ef45b5b7..6b7733f9798a78afbcb0cc5bb4c6e83b
                  .await
                  .map_err(paginated_history_list_error)?;
 diff --git a/codex-rs/ext/guardian-v3/src/evidence.rs b/codex-rs/ext/guardian-v3/src/evidence.rs
-index a93d587aaeb98128b6faca3b0bb845e328f3e568..f5ea184e9b6de6429f3bc0e193a55dbea51e0b52 100644
+index d4020f6d3927fc78619129b14b0e871bd6bfab9e..d76cb4f7c548ccbbee99df90a5564764e7dd85fe 100644
 --- a/codex-rs/ext/guardian-v3/src/evidence.rs
 +++ b/codex-rs/ext/guardian-v3/src/evidence.rs
-@@ -341,7 +341,9 @@ fn review_original(
-             }
+@@ -378,6 +378,7 @@ fn review_original(
              message.complete
          }
--        RolloutItem::SessionMeta(_) | RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_)) => {
-+        RolloutItem::SessionMeta(_)
+         RolloutItem::SessionMeta(_)
 +        | RolloutItem::RolloutReference(_)
-+        | RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_)) => {
-             anyhow::bail!("evidence history was replaced");
-         }
-         RolloutItem::RetainedContext(RetainedContextEvent::AcceptedFileAudio { .. })
-@@ -373,3 +375,24 @@ fn review_original(
+         | RolloutItem::EventMsg {
+             event: EventMsg::ThreadRolledBack(_),
+             ..
+@@ -433,3 +434,24 @@ fn review_original(
      }
      Ok(Some(item))
  }
@@ -59,62 +56,26 @@ index a93d587aaeb98128b6faca3b0bb845e328f3e568..f5ea184e9b6de6429f3bc0e193a55dbe
 +    }
 +}
 diff --git a/codex-rs/ext/guardian-v3/tests/evidence.rs b/codex-rs/ext/guardian-v3/tests/evidence.rs
-index 67bc6f59ac6a12678c1af8d1c35a03f30eb30e67..2561c310820edf5583fd816aa1e62828bc854ab6 100644
+index 246b894db65ddb4a939b71b8e24853209847fa47..9bb512fa9e2dd62fc0ab03c485dd12648f004213 100644
 --- a/codex-rs/ext/guardian-v3/tests/evidence.rs
 +++ b/codex-rs/ext/guardian-v3/tests/evidence.rs
-@@ -20,6 +20,7 @@ use codex_protocol::ThreadId;
- use codex_protocol::models::BaseInstructions;
- use codex_protocol::models::ContentItemKind;
+@@ -20,6 +20,7 @@ use codex_protocol::models::ContentItemKind;
  use codex_protocol::models::ContentItemMetadata;
+ use codex_protocol::models::ImageDetail;
+ use codex_protocol::models::local_image_content_items;
 +use codex_protocol::protocol::RolloutReferenceItem;
  use codex_protocol::protocol::SessionSource;
  use codex_protocol::protocol::ThreadHistoryMode;
  use codex_protocol::protocol::ThreadMemoryMode;
-@@ -35,6 +36,79 @@ use pretty_assertions::assert_eq;
- use serde_json::json;
+@@ -36,6 +37,43 @@ use serde_json::json;
+ use std::path::Path;
  use std::sync::Arc;
 
 +#[tokio::test]
 +async fn unresolved_reference_stops_capture_without_advancing_cursor() -> anyhow::Result<()> {
 +    let dir = tempfile::tempdir()?;
 +    let owner = ThreadId::new();
-+    let store = LocalThreadStore::new(
-+        LocalThreadStoreConfig {
-+            codex_home: dir.path().to_path_buf(),
-+            sqlite: SqliteConfig::new_for_testing(dir.path().to_path_buf().try_into()?),
-+            default_model_provider_id: "test-provider".into(),
-+        },
-+        /*state_db*/ None,
-+    );
-+    store
-+        .create_thread(CreateThreadParams {
-+            attached_thread: false,
-+            creator_user_id: None,
-+            creator_account_id: None,
-+            session_id: owner.into(),
-+            thread_id: owner,
-+            extra_config: None,
-+            forked_from_id: None,
-+            parent_thread_id: None,
-+            source: SessionSource::Exec,
-+            thread_source: None,
-+            originator: "test-originator".into(),
-+            base_instructions: BaseInstructions::default(),
-+            dynamic_tools: Vec::new(),
-+            selected_capability_roots: Vec::new(),
-+            multi_agent_version: None,
-+            history_mode: ThreadHistoryMode::Paginated,
-+            history_base: None,
-+            subagent_history_start_ordinal: None,
-+            initial_window_id: codex_protocol::ContextWindowId::new_uuid_v7(),
-+            runtime_workspace_roots: None,
-+            metadata: ThreadPersistenceMetadata {
-+                cwd: Some(dir.path().to_path_buf()),
-+                model_provider: "test-provider".into(),
-+                memory_mode: ThreadMemoryMode::Disabled,
-+            },
-+        })
-+        .await?;
++    let store = create_store(dir.path(), owner).await?;
 +    store
 +        .persist_thread(owner, PersistContext::Standard)
 +        .await?;
@@ -147,9 +108,9 @@ index 67bc6f59ac6a12678c1af8d1c35a03f30eb30e67..2561c310820edf5583fd816aa1e62828
 +    Ok(())
 +}
 +
- #[tokio::test]
- async fn captures_originals_without_generated_context_or_later_appends() -> anyhow::Result<()> {
-     let dir = tempfile::tempdir()?;
+ async fn create_store(path: &Path, owner: ThreadId) -> anyhow::Result<LocalThreadStore> {
+     let store = LocalThreadStore::new(
+         LocalThreadStoreConfig {
 diff --git a/codex-rs/thread-store/Cargo.toml b/codex-rs/thread-store/Cargo.toml
 index 5b3503aa0c67c3b131bb97aa81c82a3bf21dafed..38683398d9a3fca3b8d05e33a1d2f45e804c9de8 100644
 --- a/codex-rs/thread-store/Cargo.toml
@@ -268,7 +229,7 @@ index 8eeeea24609381fe76721a557fc0ce98d423b331..c8ad1d52e31d42139d3552208895b4be
      )
      .await?
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index 3163f079bf8418dec5ee0c9db87e449576374c31..c531f5258eba33347a558c880d6201d432569048 100644
+index c92fb45cfef8f3cdfd2ad889dd5427a626b2ec84..3fcefe1bd1fa1dc55450e7caf99fb9864f086b8d 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
 @@ -92,6 +92,7 @@ pub(super) struct RolloutLineage {
@@ -338,7 +299,7 @@ index 3163f079bf8418dec5ee0c9db87e449576374c31..c531f5258eba33347a558c880d6201d4
                      filter_texts: Vec::new(),
                      goal_supervisor_provenance: GoalSupervisorLineageProvenance::Untrusted,
                      uses_history_base: false,
-@@ -1565,6 +1579,8 @@ impl RolloutLineage {
+@@ -1571,6 +1585,8 @@ impl RolloutLineage {
          self.root_rollout_id == other.root_rollout_id
              && self.requested_thread_id == other.requested_thread_id
              && self.mode == other.mode
@@ -347,7 +308,7 @@ index 3163f079bf8418dec5ee0c9db87e449576374c31..c531f5258eba33347a558c880d6201d4
              && self.leaf_path == other.leaf_path
              && self.leaf_cutoff == other.leaf_cutoff
              && self.segments == other.segments
-@@ -1608,6 +1624,7 @@ impl RolloutLineage {
+@@ -1614,6 +1630,7 @@ impl RolloutLineage {
              reads: AncestorReads::default(),
              requested_thread_id,
              mode: LineageResolutionMode::ModelContext,
@@ -355,7 +316,7 @@ index 3163f079bf8418dec5ee0c9db87e449576374c31..c531f5258eba33347a558c880d6201d4
              leaf_path,
              leaf_cutoff: None,
              excluded: Vec::new(),
-@@ -2204,7 +2221,7 @@ async fn resolve_path_iteratively(
+@@ -2210,7 +2227,7 @@ async fn resolve_path_iteratively(
          break;
      }
 

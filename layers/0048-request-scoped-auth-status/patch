@@ -14,10 +14,10 @@ index f185a4371815992bbdf1b154a0c4509e63346c5f..b09f67f87fda05754fe26477ee9c514e
 + */
 +allowRetryableError?: boolean, };
 diff --git a/codex-rs/app-server-protocol/src/protocol/common.rs b/codex-rs/app-server-protocol/src/protocol/common.rs
-index dd3f04fb7a392b5f438f66f04041b3059c4f0dce..9b4f650677306759f195bfc73fded7d1a81978db 100644
+index be03d7d13cd93ff81ff0a20f6f8a9694a6460d96..fee61248b524a065168d745f6834d9128393ae3b 100644
 --- a/codex-rs/app-server-protocol/src/protocol/common.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/common.rs
-@@ -3078,6 +3078,33 @@ mod tests {
+@@ -3094,6 +3094,33 @@ mod tests {
          Ok(())
      }
 
@@ -67,10 +67,10 @@ index cdf6ca20a48c9c23447cf17311f0762c846d9281..a361090a4f71d65360ffbd882e0835bf
 
  #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index 9f6ee89cf7a087163bfe9e912c12c72b3e5576a4..445ddd1a7fe14b50d66468b949d81b4dbcd36cbe 100644
+index 745d55c954927497971004dad53fabd14ff4a534..2febbb85dde1f8a30355747df3f2247257ebc434 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
-@@ -697,6 +697,16 @@ API-key and explicitly external-auth providers bypass discovery. Custom ChatGPT-
+@@ -783,6 +783,16 @@ API-key and explicitly external-auth providers bypass discovery. Custom ChatGPT-
  require discovery before being treated as independent. Changing a workspace-bound thread's
  bootstrap origin requires a new thread.
 
@@ -108,7 +108,7 @@ index ce5e1947d2fdce7ddbe0acba5820071ed6049a99..3eecaca2ae1612a6f9531a8a1c301a89
      error(INVALID_REQUEST_ERROR_CODE, message)
  }
 diff --git a/codex-rs/app-server/src/message_processor.rs b/codex-rs/app-server/src/message_processor.rs
-index 0454a2458f5f234e0a4d58a4ae3436397c2d8e02..6f9720d2fd9cb48b736a7a1d3c373e45a4bf76dd 100644
+index 714d97e07dfe8bbaf0b30408647c70983c04c255..192400b242f9a01dbdf64a1495f778a2d6161f73 100644
 --- a/codex-rs/app-server/src/message_processor.rs
 +++ b/codex-rs/app-server/src/message_processor.rs
 @@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
@@ -135,7 +135,7 @@ index 0454a2458f5f234e0a4d58a4ae3436397c2d8e02..6f9720d2fd9cb48b736a7a1d3c373e45
  use codex_app_server_protocol::JSONRPCError;
  use codex_app_server_protocol::JSONRPCErrorError;
  use codex_app_server_protocol::JSONRPCNotification;
-@@ -113,6 +116,7 @@ use codex_thread_store::ThreadStoreError;
+@@ -114,6 +117,7 @@ use codex_thread_store::ThreadStoreError;
  use tokio::sync::Mutex;
  use tokio::sync::broadcast;
  use tokio::sync::mpsc;
@@ -143,7 +143,7 @@ index 0454a2458f5f234e0a4d58a4ae3436397c2d8e02..6f9720d2fd9cb48b736a7a1d3c373e45
  use tokio::sync::watch;
  use tokio::time::Duration;
  use tokio::time::timeout;
-@@ -123,6 +127,7 @@ use crate::models_refresh_worker::ModelsRefreshWorker;
+@@ -124,6 +128,7 @@ use crate::models_refresh_worker::ModelsRefreshWorker;
  use crate::turn_admission::TurnAdmission;
 
  const CONNECTION_RPC_DRAIN_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);
@@ -151,7 +151,7 @@ index 0454a2458f5f234e0a4d58a4ae3436397c2d8e02..6f9720d2fd9cb48b736a7a1d3c373e45
 
  /// Erases a selected handler's future so the dispatcher does not retain every request variant.
  type InitializedRequestFuture = Pin<
-@@ -1120,6 +1125,21 @@ impl MessageProcessor {
+@@ -1128,6 +1133,21 @@ impl MessageProcessor {
              &codex_request,
          );
 
@@ -173,7 +173,7 @@ index 0454a2458f5f234e0a4d58a4ae3436397c2d8e02..6f9720d2fd9cb48b736a7a1d3c373e45
          let (turn_admission, recheck_turn_admission) = match &codex_request {
              ClientRequest::ThreadStart { .. }
              | ClientRequest::ThreadFork { .. }
-@@ -1259,6 +1279,82 @@ impl MessageProcessor {
+@@ -1267,6 +1287,82 @@ impl MessageProcessor {
          }))
      }
 

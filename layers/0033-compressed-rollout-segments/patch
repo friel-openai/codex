@@ -1588,10 +1588,10 @@ index 630636ba0a4a40ef3ea49ea2374785a98a0e4c14..a29658c5b4d2da01ee691e90d2656157
      assert_eq!(
          event_messages(&bounded),
 diff --git a/codex-rs/rollout/src/rollout_reference_index.rs b/codex-rs/rollout/src/rollout_reference_index.rs
-index 07f1909dca59189876588be768f714500d4d94dc..8241f391932a8b4746bd1806f862cf54f69603cf 100644
+index 4798c5790620969a4db8a520623a3feb7b2dddce..4d8c1d09f09b64e1a04b7747cd9b3e44d12c52e2 100644
 --- a/codex-rs/rollout/src/rollout_reference_index.rs
 +++ b/codex-rs/rollout/src/rollout_reference_index.rs
-@@ -246,8 +246,9 @@ impl RolloutReferenceIndex {
+@@ -248,8 +248,9 @@ impl RolloutReferenceIndex {
  }
 
  /// Immutable snapshot references protect the snapshot path, not the mutable rollout that supplied
@@ -1667,7 +1667,7 @@ index ccc655eb655a85c8d32ed7be062801968bc5e601..4f67063e34599388ea54c9cff818b97f
          reference_policy,
          needs_repair: false,
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index 8ebeec56bde90d0b4366d33195798b870563c2e7..a0e1320f4cf4903f303f7a062229ecf7330a9c45 100644
+index 9329da0b7c0e741976746bf47fb018fac7ef589c..d7925c530894e2da06805e5d4a380b02be6f7538 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
 @@ -1,4 +1,6 @@
@@ -2085,10 +2085,10 @@ index c6cece5b04d64c835920b1daebe341b2cf7c8648..71adb06b6cb5799e4638d67085d30db1
 
  #[tokio::test]
 diff --git a/codex-rs/thread-store/src/local/read_thread.rs b/codex-rs/thread-store/src/local/read_thread.rs
-index 27f737d535307d07670f09587202d78b6f015736..ad23c09a21b8a7b09ecea40e976aeafe4495296a 100644
+index e9980e39b1c8f0e473cb255299fd66657a9af2a4..fa66243f33edf8faa03a67dff697e323ec507dc6 100644
 --- a/codex-rs/thread-store/src/local/read_thread.rs
 +++ b/codex-rs/thread-store/src/local/read_thread.rs
-@@ -494,15 +494,17 @@ pub(super) async fn load_history_items(
+@@ -565,15 +565,17 @@ pub(super) async fn load_history_items(
                  ),
              });
          }

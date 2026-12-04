@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 0866c487eca8069d5a67c32d52b7ba77cac142c1..35403e7165f347b73552f7b427aa3591805101ff 100644
+index f0ec3e23684fcabef11a33938c86a7cf8545db1a..c18f20d4175d4302aad87d74dfffd57d1698a517 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2360,7 +2360,7 @@ impl ThreadRequestProcessor {
+@@ -2362,7 +2362,7 @@ impl ThreadRequestProcessor {
                          "archive failed for thread {thread_id}; prior archived identities were retired, but runtime shutdown reported an error: {cleanup_err}"
                      );
                  }
@@ -11,7 +11,7 @@ index 0866c487eca8069d5a67c32d52b7ba77cac142c1..35403e7165f347b73552f7b427aa3591
              }
          };
          let mut current_agent_ids_to_evict = already_archived_thread_ids;
-@@ -7205,6 +7205,28 @@ impl ThreadRequestProcessor {
+@@ -7208,6 +7208,28 @@ impl ThreadRequestProcessor {
          &self,
          stored_thread: &StoredThread,
      ) -> Result<(), JSONRPCErrorError> {
@@ -446,7 +446,7 @@ index 9a1f09bec74d872bf8833b223852a059ca3a247a..3214b615e5fcd92bbefe40db4170da0a
  async fn worker_skips_existing_compressed_archived_rollouts() -> anyhow::Result<()> {
      let home = TempDir::new()?;
 diff --git a/codex-rs/rollout/src/list.rs b/codex-rs/rollout/src/list.rs
-index df3e9272780ab6c7a5609e0c272e29184b1bd41d..94bb954dc01a679e4924c2860764d5604b3f6018 100644
+index 4e1b21361ace20f95b84525b82046e7837cd3fd4..90f59c31dfde68e6aff15eb4bf9bd9d1d825df02 100644
 --- a/codex-rs/rollout/src/list.rs
 +++ b/codex-rs/rollout/src/list.rs
 @@ -1267,12 +1267,12 @@ async fn select_thread_candidates(
@@ -863,7 +863,7 @@ index 0000000000000000000000000000000000000000..5e6e812a727cbfa943a7048446599cd2
 +    assert!(!path.exists());
 +}
 diff --git a/codex-rs/thread-store/src/local/archive_thread.rs b/codex-rs/thread-store/src/local/archive_thread.rs
-index 928c8cbdb675e98ab13fafb8d8c3bc722deb79d1..241026b703c2b7043d382181ff00ce8a367ff208 100644
+index eede2ef77cd572c27e83efcb9a1263eb67562527..88a0f6ef8290ff7e3895629ee60ea8d01af732fb 100644
 --- a/codex-rs/thread-store/src/local/archive_thread.rs
 +++ b/codex-rs/thread-store/src/local/archive_thread.rs
 @@ -1,14 +1,16 @@
@@ -976,10 +976,10 @@ index 928c8cbdb675e98ab13fafb8d8c3bc722deb79d1..241026b703c2b7043d382181ff00ce8a
  mod tests {
      use std::time::Duration;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index bc46b210465b6176692fcb6e84dadd31625291d8..b7ce1758979f0f196ccfb35e38975f74c17bd5dd 100644
+index 6ba73b76e6531d739f6d06912ca7b390489b45f3..e67e76d5948750bf9813e8bca548924ae269ba67 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1835,8 +1835,6 @@ impl ThreadStore for LocalThreadStore {
+@@ -1847,8 +1847,6 @@ impl ThreadStore for LocalThreadStore {
 
      fn archive_thread(&self, params: ArchiveThreadParams) -> ThreadStoreFuture<'_, ()> {
          Box::pin(async move {
@@ -988,7 +988,7 @@ index bc46b210465b6176692fcb6e84dadd31625291d8..b7ce1758979f0f196ccfb35e38975f74
              archive_thread::archive_threads(
                  self,
                  ArchiveThreadsParams {
-@@ -1853,12 +1851,7 @@ impl ThreadStore for LocalThreadStore {
+@@ -1865,12 +1863,7 @@ impl ThreadStore for LocalThreadStore {
          &self,
          params: ArchiveThreadsParams,
      ) -> ThreadStoreFuture<'_, Vec<ThreadId>> {

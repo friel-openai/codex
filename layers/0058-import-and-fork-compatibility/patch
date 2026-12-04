@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index 055d4240ac12b8be309d7f34977e937657f6e281..4f7bbc72969012aab97f40b1838e12f0aca78d58 100644
+index 8a9b09dd9a1774400ad5272a131d848893e335fa..1b2086992d13d22ec3c95ebfe77bf6b988923cc1 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -1595,6 +1595,7 @@ fn raw_response_item_completed_notification(
+@@ -1543,6 +1543,7 @@ fn raw_response_item_completed_notification(
              thread_id: conversation_id.to_string(),
              turn_id: turn_id.to_string(),
              item: thread_item,
@@ -10,7 +10,7 @@ index 055d4240ac12b8be309d7f34977e937657f6e281..4f7bbc72969012aab97f40b1838e12f0
              completed_at_ms: now_unix_timestamp_ms(),
          };
          return ServerNotification::ItemCompleted(notification);
-@@ -1621,6 +1622,7 @@ fn inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> Opti
+@@ -1569,6 +1570,7 @@ fn inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> Opti
              .unwrap_or_else(|| format!("item-{}", ThreadId::new())),
          text,
          phase: Some(MessagePhase::Commentary),
@@ -19,10 +19,10 @@ index 055d4240ac12b8be309d7f34977e937657f6e281..4f7bbc72969012aab97f40b1838e12f0
          questions: None,
          memory_citation: None,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 6b7733f9798a78afbcb0cc5bb4c6e83bb9fd12bd..73031c2e2d16c902ae8219aa28f5dadb6aa58ced 100644
+index d1d8a70929702565e55d5f2af5abc2ecb9eb7ea1..af07b2d4fb216dae2ff616400a221b70200fcd0c 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -58,7 +58,6 @@ use codex_protocol::error::CodexErrorDetails;
+@@ -57,7 +57,6 @@ use codex_protocol::error::CodexErrorDetails;
  use codex_protocol::mcp::ClientMcpExtensions;
  use codex_protocol::mcp::plain_output_text;
  use codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH;
@@ -30,7 +30,7 @@ index 6b7733f9798a78afbcb0cc5bb4c6e83bb9fd12bd..73031c2e2d16c902ae8219aa28f5dadb
  use codex_protocol::protocol::SubAgentSource;
  use codex_protocol::protocol::ThreadHistoryMode;
  use codex_rollout::ReverseJsonlScanner;
-@@ -4630,6 +4629,7 @@ impl ThreadRequestProcessor {
+@@ -4637,6 +4636,7 @@ impl ThreadRequestProcessor {
                      ThreadItemEntry {
                          turn_id: turn.id.clone(),
                          item,
@@ -38,7 +38,7 @@ index 6b7733f9798a78afbcb0cc5bb4c6e83bb9fd12bd..73031c2e2d16c902ae8219aa28f5dadb
                          started_at_ms: timestamps.started_at_ms,
                          completed_at_ms: timestamps.completed_at_ms,
                      }
-@@ -8308,8 +8308,10 @@ impl ThreadRequestProcessor {
+@@ -8311,8 +8311,10 @@ impl ThreadRequestProcessor {
              .and_then(|fork| fork.preview_before_compaction.take())
          {
              preview
@@ -64,7 +64,7 @@ index 82411e239a22e73c6165db7f94437d176e30050e..18ca2da0fd3c2112b635584b15c6fc01
              preview: String::new(),
              ephemeral: true,
 diff --git a/codex-rs/external-agent-migration/src/sessions/append.rs b/codex-rs/external-agent-migration/src/sessions/append.rs
-index 42b9870545f80327997538fc7f40f3b8c9909205..64ce8685985709d223a958bf3ae28d687e6e3326 100644
+index 177c6050411a80416c8c591350707706bd3b63e3..2e17a4a326664a2e5cc710b2c6e3dc48bbbdc5e8 100644
 --- a/codex-rs/external-agent-migration/src/sessions/append.rs
 +++ b/codex-rs/external-agent-migration/src/sessions/append.rs
 @@ -203,7 +203,13 @@ fn native_import_items(thread_id: ThreadId, source: &[RolloutItem]) -> Option<Ve
@@ -91,7 +91,7 @@ index 42b9870545f80327997538fc7f40f3b8c9909205..64ce8685985709d223a958bf3ae28d68
                  completed_at_ms: started_at_ms.unwrap_or_default(),
              })),
 diff --git a/codex-rs/external-agent-migration/src/sessions/append_tests.rs b/codex-rs/external-agent-migration/src/sessions/append_tests.rs
-index aa0fd7e834a497b58c6ab0a0579e8d84d95d8cac..3c19bc91252d9bf69c8c20cedf97f3692cd2c191 100644
+index a078e8e6087558ca45ff40d868ae55693213fb25..f0fa80ad8a709206e005a9f709ea9baec6ccf033 100644
 --- a/codex-rs/external-agent-migration/src/sessions/append_tests.rs
 +++ b/codex-rs/external-agent-migration/src/sessions/append_tests.rs
 @@ -8,6 +8,7 @@ use codex_protocol::models::ResponseItem;

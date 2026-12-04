@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 98cbf9d52e57e5e16ccca34afe29a761930aeafe..7c239b621052939293ceaf372eab7f31b39682dd 100644
+index da89e963f646ee1c4b075cfd614b5e732911ad58..b63ab8d0744b31118732a6e353d2ba5eeddb1203 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -8553,10 +8553,8 @@ impl ThreadRequestProcessor {
+@@ -8556,10 +8556,8 @@ impl ThreadRequestProcessor {
          )
          .await?;
          if session_configured.rollout_path.is_some() {
@@ -14,7 +14,7 @@ index 98cbf9d52e57e5e16ccca34afe29a761930aeafe..7c239b621052939293ceaf372eab7f31
              } else {
                  preview_from_rollout_items(&response_history_items)
              };
-@@ -8667,10 +8665,8 @@ impl ThreadRequestProcessor {
+@@ -8670,10 +8668,8 @@ impl ThreadRequestProcessor {
                  &config_snapshot,
                  /*path*/ None,
              );
@@ -188,7 +188,7 @@ index 2da91082513d00f5d5f175892ee3ae90e57e529d..ebe3319f012739671ce72a1baba26227
          && lineage.segments().len() == 1
          && !lineage.segments()[0].filters_items()
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 7ebd2ff50b721ef8fc7a6566136328ba517bef5a..ecac076e76c98c7851046fe8bdfca2fc60cbfd2c 100644
+index a80d31adf589a18a3af135564bb5c2cfb838e086..8686fcc71a3728e58e7a5079517c0a2e3fb705fb 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 @@ -3315,6 +3315,76 @@ async fn paginated_fork_without_response_history_reuses_bounded_model_context()

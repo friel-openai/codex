@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 6ebb6a9f39b6b1220ace2e6825365e261d2063ed..26603851f9fa6b50b6bc7f3d375c0d1945e9172d 100644
+index d5aee96500b09df5aa244f542089215e8d51223c..50ea26db3d190604dbca8b106132a2cd076fa346 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5264,24 +5264,31 @@ impl ThreadRequestProcessor {
+@@ -5271,24 +5271,31 @@ impl ThreadRequestProcessor {
              .await
              .contains(&thread_id);
          let fast_page = if !has_anchor {
@@ -49,7 +49,7 @@ index 6ebb6a9f39b6b1220ace2e6825365e261d2063ed..26603851f9fa6b50b6bc7f3d375c0d19
              }
          } else {
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index 9c3733b74ef6fa6419cd32401da448e2d2ed0d5c..a4f5d6c7bbc9f1acabcb39b1e2075cd9d029b904 100644
+index 49e0af67dd6d931ecf5083d8235ad2249721a3cf..fb5248aabc0536484494f64db529b8f9f9f9d87d 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
 @@ -2409,6 +2409,23 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res

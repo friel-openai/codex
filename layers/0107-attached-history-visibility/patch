@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index cab2e25f019d86629932301044874075e9f909bd..858b6839b77a79fa432d3a84afc189f9697c620b 100644
+index 33ebca09975be53a5f5686cf406e0b9e6f4f0273..9eeaceff7eb9944641324284c658cdfa3a36f625 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
-@@ -2042,6 +2042,37 @@ async fn resolve_path_iteratively(
+@@ -2048,6 +2048,37 @@ async fn resolve_path_iteratively(
                          .is_none_or(|reference| reference.nth_user_message.is_none())
                  })
              {

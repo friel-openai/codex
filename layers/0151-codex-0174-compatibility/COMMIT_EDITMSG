@@ -1,0 +1,13 @@
+Adapt Frodex to Codex 0.174.0
+
+Preserve rollout event metadata when migrating history. Distinguish
+legacy backfill from a replayable prefix and check ownership separately
+for each side chat before deletion.
+
+Use a read transaction for databases whose migrations are complete.
+Recheck under BEGIN IMMEDIATE before applying or repairing migrations.
+
+Update tool results, agent ownership restoration, shared MCP startup,
+Guardian review cancellation, TUI launch settings and protocol exports
+for the upstream APIs. Exercise failed placement receipts and wait for
+both leaf results before testing adoption and promotion.

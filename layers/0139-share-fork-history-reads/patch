@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 7cd606b39a503512aaeaf1f4c87e73a1c3286b40..d3902b7f49a7a5b3d9431caa3903ef930baa0022 100644
+index 5229291d19f7974cad9be0c8b5c8dbe5e8b5476a..6bbad6589f9b894d421ba06d1e50b102b7a8ba0d 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 @@ -3274,6 +3274,15 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
@@ -77,10 +77,10 @@ index 5c24c3a6563b64c7c0c4bc07528d4280113bee42..a33713ab23cff7211a0aa22799d909df
              .entry(item.turn_id.clone())
              .or_insert_with(Vec::new)
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 84dabb27d1876644b2fe6da11c5f6189facaa284..e0a25da6f51084a90a45ab6d80fd72d3ada05451 100644
+index 481af8f56a19a2ac5d513a089ccf759e8583129e..ca2cfd1c4186b4f50b41fdcc0fc8113d68913ea5 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -27,6 +27,7 @@ pub(super) use projection_certificate::ProjectionCertificate;
+@@ -29,6 +29,7 @@ pub(super) use projection_certificate::ProjectionCertificate;
  pub(super) use projection_certificate::certificate_is_current;
  pub(super) use projection_certificate::leaf_identity as projection_leaf_identity;
 

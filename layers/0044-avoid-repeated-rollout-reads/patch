@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/message_processor.rs b/codex-rs/app-server/src/message_processor.rs
-index d76845ee74cef5c5980f3792b548f59180f7f1d0..0454a2458f5f234e0a4d58a4ae3436397c2d8e02 100644
+index 473c95d97be94291c275062aab230a327f4b5086..714d97e07dfe8bbaf0b30408647c70983c04c255 100644
 --- a/codex-rs/app-server/src/message_processor.rs
 +++ b/codex-rs/app-server/src/message_processor.rs
-@@ -1180,6 +1180,7 @@ impl MessageProcessor {
+@@ -1188,6 +1188,7 @@ impl MessageProcessor {
              _ => None,
          };
          let serialization_scope = codex_request.serialization_scope();
@@ -10,7 +10,7 @@ index d76845ee74cef5c5980f3792b548f59180f7f1d0..0454a2458f5f234e0a4d58a4ae343639
          let error_request_id = connection_request_id.clone();
          let rpc_gate = Arc::clone(&session.rpc_gate);
          let processor = Arc::clone(self);
-@@ -1216,7 +1217,8 @@ impl MessageProcessor {
+@@ -1224,7 +1225,8 @@ impl MessageProcessor {
                  }
              }
              .instrument(span),
@@ -21,10 +21,10 @@ index d76845ee74cef5c5980f3792b548f59180f7f1d0..0454a2458f5f234e0a4d58a4ae343639
          if let Some(scope) = serialization_scope {
              let (key, access) = RequestSerializationQueueKey::from_scope(connection_id, scope);
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index e43e27219a042e7fafb0cb4a6eeb21d1e309dcbd..29725dd48b6cb232552591b1d153363212286cd6 100644
+index a3a0bd46c16e54bd334a67e2c2d78f529a006329..0f669f487a2eeabd11ee519b6f79ac9deff5f547 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -3926,18 +3926,20 @@ impl ThreadRequestProcessor {
+@@ -3933,18 +3933,20 @@ impl ThreadRequestProcessor {
                  "ephemeral threads do not support includeTurns".to_string(),
              ));
          }
@@ -54,7 +54,7 @@ index e43e27219a042e7fafb0cb4a6eeb21d1e309dcbd..29725dd48b6cb232552591b1d1533632
              if !include_turns {
                  if let Some(title) = display_thread_title(
                      thread.history_mode,
-@@ -3950,9 +3952,9 @@ impl ThreadRequestProcessor {
+@@ -3957,9 +3959,9 @@ impl ThreadRequestProcessor {
              }
              thread
          } else {
@@ -66,7 +66,7 @@ index e43e27219a042e7fafb0cb4a6eeb21d1e309dcbd..29725dd48b6cb232552591b1d1533632
          self.attach_thread_name(thread_id, &mut thread).await;
          if include_turns {
              thread.turns = match thread.history_mode {
-@@ -5030,6 +5032,15 @@ impl ThreadRequestProcessor {
+@@ -5037,6 +5039,15 @@ impl ThreadRequestProcessor {
          thread_store: &dyn ThreadStore,
          thread_id: ThreadId,
      ) -> Result<(Option<String>, Option<String>), JSONRPCErrorError> {
@@ -155,10 +155,10 @@ index b520927c25671ecb23944416e1cea9671748b7fb..18b61b46a2a708dc88a9828c7770b0f0
                  RequestSerializationQueueKey::Thread { thread_id } => Some(thread_id.as_str()),
                  _ => None,
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 9b0f130a1d7b41364695b8bc8557efdef8e78780..6268d7ef1f4e95fa0862f6bd5638ec55471bcd6f 100644
+index 2590ba2c74b257b2b6c1f00fc460f3b02337bf68..abeb0545af9d19a57182782b2f317ea8c621e7e4 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1297,6 +1297,16 @@ impl LocalThreadStore {
+@@ -1298,6 +1298,16 @@ impl LocalThreadStore {
          .await
      }
 
@@ -176,10 +176,10 @@ index 9b0f130a1d7b41364695b8bc8557efdef8e78780..6268d7ef1f4e95fa0862f6bd5638ec55
      pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
          self.await_automatic_rollout_migration(params.thread_id)
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 2d8648e6d6d8fe81aeed1173bdfd32d808316d02..dd117aa434597c64de22afc74aaebed6b1b35bfe 100644
+index cf876de926502ebbbc948c9cb569043aef83067b..cd1721ce67c853f28b7eab87333132fb86c769dd 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -27,6 +27,7 @@ pub(super) use read::list_items;
+@@ -29,6 +29,7 @@ pub(super) use read::list_items;
  pub(super) use read::list_segmented_legacy_items;
  pub(super) use read::list_segmented_legacy_turns;
  pub(super) use read::list_turns;

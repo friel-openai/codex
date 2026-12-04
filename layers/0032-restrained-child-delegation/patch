@@ -70,10 +70,10 @@ index 4d4e927fb65aaa38380f63fffe24286c7c4a5df8..c34331d75f50b70067a44d1066815f99
 -<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>
 +<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Complete your assigned work directly. Spawn sub-agents only when the user, your parent, or applicable AGENTS.md/skill instructions explicitly assign scoped work requiring further delegation. General encouragement to parallelize is not permission to subdivide your assignment.</multi_agent_mode>
 diff --git a/codex-rs/core/src/session/multi_agents.rs b/codex-rs/core/src/session/multi_agents.rs
-index 167b9ce44f2ddedea20af58f2c759f9f25e46141..e7dd547256dcdab3d72014616c755787a97128b7 100644
+index 0a4c9d27bba0f922c793b72d20fc90a5e5bd9f63..b10724e2f5b4eaaf925093ba5cd096832bf6cf96 100644
 --- a/codex-rs/core/src/session/multi_agents.rs
 +++ b/codex-rs/core/src/session/multi_agents.rs
-@@ -88,6 +88,14 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
+@@ -94,6 +94,14 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
          return None;
      }
 
@@ -88,7 +88,7 @@ index 167b9ce44f2ddedea20af58f2c759f9f25e46141..e7dd547256dcdab3d72014616c755787
      let config = &turn_context.config.multi_agent_v2;
      let model_messages = if config.disable_native_tools {
          ResolvedModelMessages::bundled()
-@@ -123,8 +131,7 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
+@@ -129,8 +137,7 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
      };
 
      match &turn_context.session_source {
@@ -336,10 +336,10 @@ index 0000000000000000000000000000000000000000..32aa1bafcb90060bb24a6453da18563f
 +    Ok(())
 +}
 diff --git a/codex-rs/core/tests/suite/mod.rs b/codex-rs/core/tests/suite/mod.rs
-index aee2c60ae5414f347e017bfbb8af8f977d1ed4bd..7f580dbc3572de31ada49d62db026ac37bcf3c66 100644
+index 9e8ce48b8854d89a018c98dc788dbf30bfe9661a..bff79bdba6e7ac3055c3dd38aa16e56e4b492fb4 100644
 --- a/codex-rs/core/tests/suite/mod.rs
 +++ b/codex-rs/core/tests/suite/mod.rs
-@@ -106,6 +106,7 @@ mod reasoning_replay_metrics;
+@@ -107,6 +107,7 @@ mod reasoning_replay_metrics;
  // Uses the same command-approval harness as guardian_review below.
  mod builtin_model_catalog;
  mod canonical_plugin_connectors;
@@ -348,7 +348,7 @@ index aee2c60ae5414f347e017bfbb8af8f977d1ed4bd..7f580dbc3572de31ada49d62db026ac3
  mod gateway_auth;
  mod guardian_connector_trust;
 diff --git a/codex-rs/core/tests/suite/multi_agent_mode.rs b/codex-rs/core/tests/suite/multi_agent_mode.rs
-index 18b1ffd3f1caeb512ccfddb9fb511687bca5ca29..a10faa130200515c842012bb3aee98ad9a99e6bc 100644
+index 145737038bd858368a7746cae187f2f7ec9ef7c2..86d179ebdcef0ade492f7a8d9f21a4f252213b3f 100644
 --- a/codex-rs/core/tests/suite/multi_agent_mode.rs
 +++ b/codex-rs/core/tests/suite/multi_agent_mode.rs
 @@ -26,7 +26,8 @@ use serde_json::Value;
@@ -826,12 +826,12 @@ index 9d29212c2ea36ef3d4c9c3ee059d6c8fe4860d35..a85cc7acb421970b7e6e6ab7aec15f5b
 +09:message/user:
      Continue after restart.
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
-index fec4764764ea53f92512d0bf26d10afc2dc2d7e9..4add8185f895a35626428bddd4134f42fcdd5bc5 100644
+index da2bb900676e371c20c02cecc6d4e2bfbc5aea34..6918bab5b4d64d97360e09b1019164319b7fd814 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
-@@ -14,10 +14,12 @@ Settings:
-   store: false
+@@ -15,10 +15,12 @@ Settings:
    stream: true
+   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
    tool_choice: "auto"
 -  tools (6; hash=6d27d4ee152c61c9):
 +  tools (7; hash=c95f91442f992620):
@@ -843,7 +843,7 @@ index fec4764764ea53f92512d0bf26d10afc2dc2d7e9..4add8185f895a35626428bddd4134f42
      - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
      - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=94c598b3c6ca141b
        - function/close_agent
-@@ -29,12 +31,29 @@ Settings:
+@@ -30,12 +32,29 @@ Settings:
  -- request 1 (turn) --
  00:message/developer:
      Test model instructions.
@@ -944,10 +944,10 @@ index 66378384f28faff32e207a3ade47873214a86b47..5d664ff45463b739bc951dcc7f2472c0
 +06:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Continue in the new context window"}]}
 +07:function_call_output:Plan updated
 diff --git a/codex-rs/core/tests/suite/subagent_notifications.rs b/codex-rs/core/tests/suite/subagent_notifications.rs
-index 4cf2187ed4827bb66268be8c8322b8a314faf91f..8e0691278c82cd70542120b0b0f4a84a20a6cdf1 100644
+index ce1d797d604d6e2cab5645868794e6c4ecbee18f..ee85c5c4d050143e5012b9c07def659568e7faf3 100644
 --- a/codex-rs/core/tests/suite/subagent_notifications.rs
 +++ b/codex-rs/core/tests/suite/subagent_notifications.rs
-@@ -138,7 +138,7 @@ const FULL_HISTORY_SHARED_USAGE_HINT: &str = "Shared delegation guidance.";
+@@ -143,7 +143,7 @@ const FULL_HISTORY_SHARED_USAGE_HINT: &str = "Shared delegation guidance.";
  const FULL_HISTORY_PROACTIVE_PROMPT: &str = "switch to proactive delegation";
  const FULL_HISTORY_EXPLICIT_PROMPT: &str = "restore explicit-only delegation";
  const FULL_HISTORY_PROACTIVE_POLICY: &str = "Proactive multi-agent delegation is active.";
@@ -956,7 +956,7 @@ index 4cf2187ed4827bb66268be8c8322b8a314faf91f..8e0691278c82cd70542120b0b0f4a84a
 
  fn body_contains(req: &wiremock::Request, text: &str) -> bool {
      decoded_body(req)
-@@ -1643,7 +1643,7 @@ enum FullHistoryV2ModelSelection {
+@@ -1734,7 +1734,7 @@ enum FullHistoryV2ModelSelection {
  #[test_case(FullHistoryV2ModelSelection::WorldStateIdentity; "world state appends context window when agent identity changes")]
  #[test_case(FullHistoryV2ModelSelection::CurrentTimeReminders; "full fork appends current-time reminders after inherited notices")]
  #[test_case(FullHistoryV2ModelSelection::MultiAgentModeInstructions; "full fork appends child multi-agent mode instructions")]
@@ -965,7 +965,7 @@ index 4cf2187ed4827bb66268be8c8322b8a314faf91f..8e0691278c82cd70542120b0b0f4a84a
  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
  async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_context(
      selection: FullHistoryV2ModelSelection,
-@@ -2016,8 +2016,15 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -2107,8 +2107,15 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
              (
                  mode_instruction_count(&parent_request.message_input_texts("developer")),
                  mode_instruction_count(&child_developer_messages),
@@ -982,7 +982,7 @@ index 4cf2187ed4827bb66268be8c8322b8a314faf91f..8e0691278c82cd70542120b0b0f4a84a
          );
      }
      if matches!(
-@@ -2028,10 +2035,10 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -2119,10 +2126,10 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
              .message_input_texts("developer")
              .into_iter()
              .rfind(|message| message.starts_with(MULTI_AGENT_MODE_OPEN_TAG))
@@ -995,7 +995,7 @@ index 4cf2187ed4827bb66268be8c8322b8a314faf91f..8e0691278c82cd70542120b0b0f4a84a
          assert_eq!(
              (
                  child_developer_messages
-@@ -2051,7 +2058,7 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -2142,7 +2149,7 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
                      .filter(|message| message.contains(FULL_HISTORY_SHARED_USAGE_HINT))
                      .count(),
              ),
@@ -1005,10 +1005,10 @@ index 4cf2187ed4827bb66268be8c8322b8a314faf91f..8e0691278c82cd70542120b0b0f4a84a
      }
      if matches!(selection, FullHistoryV2ModelSelection::CurrentTimeReminders) {
 diff --git a/codex-rs/prompts/src/model_messages/multi_agent.rs b/codex-rs/prompts/src/model_messages/multi_agent.rs
-index 533b52d6db392e04b239af7b12c0248908836cfa..416ffc4b673e5abcc4d114d8dd94d9180d7efa5e 100644
+index 513649e6fae9c317017a10da99dffbbd5963aa9b..fe99a54f6a3998bffe88e052aeae6f605c028be5 100644
 --- a/codex-rs/prompts/src/model_messages/multi_agent.rs
 +++ b/codex-rs/prompts/src/model_messages/multi_agent.rs
-@@ -7,11 +7,11 @@ use codex_protocol::openai_models::MultiAgentMessages;
+@@ -9,11 +9,11 @@ use codex_protocol::protocol::MultiAgentVersion;
  const DEFAULT_MULTI_AGENT_V2_ROOT_AGENT_USAGE_HINT_TEXT: &str = r#"You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
 
  At the start of your turn, you are the active agent.
@@ -1022,7 +1022,7 @@ index 533b52d6db392e04b239af7b12c0248908836cfa..416ffc4b673e5abcc4d114d8dd94d918
  You can decide how much context you want to propagate to your sub-agents with the `fork_turns` parameter.
 
  You will receive messages in the analysis channel in the form:
-@@ -26,10 +26,10 @@ They may be addressed as to=/root
+@@ -28,10 +28,10 @@ They may be addressed as to=/root
  "#;
  const DEFAULT_MULTI_AGENT_V2_SUBAGENT_USAGE_HINT_TEXT: &str = r#"You are an agent in a team of agents collaborating to complete a task.
 
@@ -1035,7 +1035,7 @@ index 533b52d6db392e04b239af7b12c0248908836cfa..416ffc4b673e5abcc4d114d8dd94d918
 
  When you provide a response in the final channel, that content is immediately delivered back to your parent agent.
 
-@@ -43,8 +43,8 @@ Payload:
+@@ -45,8 +45,8 @@ Payload:
  ```
  You may also see them addressed as to=/root/..., which indicates your identity is /root/...
  "#;

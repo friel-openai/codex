@@ -1,5 +1,5 @@
 diff --git a/codex-rs/ext/guardian-v3/tests/evidence.rs b/codex-rs/ext/guardian-v3/tests/evidence.rs
-index 2561c310820edf5583fd816aa1e62828bc854ab6..93ab1ea3101f7c00125997c5e59efe9be9da9852 100644
+index 9bb512fa9e2dd62fc0ab03c485dd12648f004213..5e187ac00e0131245e385aef7b58bc5decdd2136 100644
 --- a/codex-rs/ext/guardian-v3/tests/evidence.rs
 +++ b/codex-rs/ext/guardian-v3/tests/evidence.rs
 @@ -31,6 +31,7 @@ use codex_thread_store::LocalThreadStore;
@@ -10,16 +10,7 @@ index 2561c310820edf5583fd816aa1e62828bc854ab6..93ab1ea3101f7c00125997c5e59efe9b
  use codex_thread_store::ThreadStore;
  use pretty_assertions::assert_eq;
  use serde_json::json;
-@@ -68,6 +69,8 @@ async fn unresolved_reference_stops_capture_without_advancing_cursor() -> anyhow
-             history_mode: ThreadHistoryMode::Paginated,
-             history_base: None,
-             subagent_history_start_ordinal: None,
-+            persistence_mode: ThreadPersistenceMode::Durable,
-+            initial_rollout_ordinal: 0,
-             initial_window_id: codex_protocol::ContextWindowId::new_uuid_v7(),
-             runtime_workspace_roots: None,
-             metadata: ThreadPersistenceMetadata {
-@@ -142,6 +145,8 @@ async fn captures_originals_without_generated_context_or_later_appends() -> anyh
+@@ -104,6 +105,8 @@ async fn create_store(path: &Path, owner: ThreadId) -> anyhow::Result<LocalThrea
              history_base: None,
              inherited_history_visibility: Default::default(),
              subagent_history_start_ordinal: None,

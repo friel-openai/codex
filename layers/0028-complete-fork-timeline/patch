@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index d0cfe53ecfecde28e104793ac6d89651a2ab82a0..18299a48c8b0cda692bbf68aafcc1e499e2e3b06 100644
+index 1f5d3ce0046c776851371bfbe1bf801177ca98ed..837ebf23cf6ffd314ccad2d155b0cbbf600c587e 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 @@ -3739,6 +3739,7 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
@@ -309,7 +309,7 @@ index b569e21744e44a66b21a7ade56f4804091c6ad4e..8eeeea24609381fe76721a557fc0ce98
                  return Err(ThreadStoreError::InvalidRequest {
                      message: format!("turn {turn_id} does not have a persisted start boundary"),
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index 03f95ce08ffd89a4b3830b188021488d6e1607b1..3163f079bf8418dec5ee0c9db87e449576374c31 100644
+index d8f6d6e4ce0897e9370138a704cf1ff984f146d1..c92fb45cfef8f3cdfd2ad889dd5427a626b2ec84 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
 @@ -88,6 +88,8 @@ pub(super) struct RolloutLineage {
@@ -534,7 +534,7 @@ index 03f95ce08ffd89a4b3830b188021488d6e1607b1..3163f079bf8418dec5ee0c9db87e4495
              requested_thread_id: meta.meta.id,
              mode: LineageResolutionMode::ModelContext,
              leaf_path,
-@@ -1513,6 +1604,7 @@ impl RolloutLineage {
+@@ -1519,6 +1610,7 @@ impl RolloutLineage {
          Self {
              root_rollout_id,
              segments,
@@ -542,7 +542,7 @@ index 03f95ce08ffd89a4b3830b188021488d6e1607b1..3163f079bf8418dec5ee0c9db87e4495
              reads: AncestorReads::default(),
              requested_thread_id,
              mode: LineageResolutionMode::ModelContext,
-@@ -1772,7 +1864,7 @@ async fn resolve_path(
+@@ -1778,7 +1870,7 @@ async fn resolve_path(
      references: &mut HashMap<PathBuf, RolloutReferenceItem>,
      failed: &mut Option<(PathBuf, Option<HistoryPosition>)>,
      offset_mode: LineageOffsetMode,
@@ -551,7 +551,7 @@ index 03f95ce08ffd89a4b3830b188021488d6e1607b1..3163f079bf8418dec5ee0c9db87e4495
      let mut inserted_paths = Vec::new();
      let result = resolve_path_iteratively(
          store,
-@@ -1813,13 +1905,14 @@ async fn resolve_path_iteratively(
+@@ -1819,13 +1911,14 @@ async fn resolve_path_iteratively(
      references: &mut HashMap<PathBuf, RolloutReferenceItem>,
      failed: &mut Option<(PathBuf, Option<HistoryPosition>)>,
      offset_mode: LineageOffsetMode,
@@ -567,7 +567,7 @@ index 03f95ce08ffd89a4b3830b188021488d6e1607b1..3163f079bf8418dec5ee0c9db87e4495
 
      loop {
          let resolved_path = if tokio::fs::symlink_metadata(&rollout_path)
-@@ -1870,6 +1963,7 @@ async fn resolve_path_iteratively(
+@@ -1876,6 +1969,7 @@ async fn resolve_path_iteratively(
              ));
          }
          let segment_goal_supervisor_provenance = goal_supervisor_provenance;
@@ -575,7 +575,7 @@ index 03f95ce08ffd89a4b3830b188021488d6e1607b1..3163f079bf8418dec5ee0c9db87e4495
          let current_goal_supervisor_provenance =
              goal_supervisor_provenance.continued_through_session_meta(&head.session_meta);
 
-@@ -2213,7 +2307,7 @@ async fn resolve_path_iteratively(
+@@ -2219,7 +2313,7 @@ async fn resolve_path_iteratively(
              });
          }
      }
@@ -584,7 +584,7 @@ index 03f95ce08ffd89a4b3830b188021488d6e1607b1..3163f079bf8418dec5ee0c9db87e4495
  }
 
  pub(super) async fn read_rollout_head(path: &Path) -> ThreadStoreResult<RolloutHead> {
-@@ -2433,7 +2527,10 @@ async fn trim_to_history_position(
+@@ -2439,7 +2533,10 @@ async fn trim_to_history_position(
  }
 
  /// Authenticates both parts of a native history boundary, including unordinaled suffixes.
@@ -788,10 +788,10 @@ index e524ac584236b0473589cb8441ce31af857402e5..03e7b6fca6e7bb3ba3525297598499a8
  }
 
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 1fc969fa46088ed984b583161d5f44a667e4b978..2d8648e6d6d8fe81aeed1173bdfd32d808316d02 100644
+index 3849df6fa6ec0be572cc899004952ecbacd8ce70..cf876de926502ebbbc948c9cb569043aef83067b 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -127,6 +127,51 @@ WHERE next_rollout_byte_offset >= 0
+@@ -129,6 +129,51 @@ WHERE next_rollout_byte_offset >= 0
          .await
          .map_err(thread_history_error)?;
      }
@@ -843,7 +843,7 @@ index 1fc969fa46088ed984b583161d5f44a667e4b978..2d8648e6d6d8fe81aeed1173bdfd32d8
      for statement in [
          r#"
  CREATE TRIGGER IF NOT EXISTS frodex_thread_turns_projection_insert
-@@ -212,6 +257,61 @@ BEGIN
+@@ -214,6 +259,61 @@ BEGIN
          ELSE next_rollout_byte_offset
      END
      WHERE thread_id = OLD.thread_id;
@@ -905,7 +905,7 @@ index 1fc969fa46088ed984b583161d5f44a667e4b978..2d8648e6d6d8fe81aeed1173bdfd32d8
  END
          "#,
      ] {
-@@ -394,9 +494,11 @@ pub(super) async fn publish_staged_projection(
+@@ -396,9 +496,11 @@ pub(super) async fn publish_staged_projection(
              ),
          });
      }

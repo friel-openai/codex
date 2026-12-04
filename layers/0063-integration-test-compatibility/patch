@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/model_list.rs b/codex-rs/app-server/tests/suite/v2/model_list.rs
-index 3e3f85e1f1fb6094717f2b5145175597138d34f7..4134c7d3a40585965fd70e3f4bb41f602a0c1a1c 100644
+index c86b8c5233736f2a069d763256e680feab037f36..7c6aa4d4f2d1ca1822b67f9a001e6b0e2f9bd83c 100644
 --- a/codex-rs/app-server/tests/suite/v2/model_list.rs
 +++ b/codex-rs/app-server/tests/suite/v2/model_list.rs
-@@ -699,6 +699,7 @@ async fn listed_aliases(app: &mut TestAppServer) -> Result<Vec<String>> {
+@@ -782,6 +782,7 @@ async fn listed_aliases(app: &mut TestAppServer) -> Result<Vec<String>> {
                  limit: Some(100),
                  cursor: None,
                  include_hidden: Some(true),
@@ -71,7 +71,7 @@ index b885ead789a265b843dcfbb5d8b8b2a7757ebf14..c0a2d6dace5b55541d9db88c82119d0b
          turn_id: turn_id.to_string(),
          item: TurnItem::UserMessage(UserMessageItem {
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 18299a48c8b0cda692bbf68aafcc1e499e2e3b06..b40a943f0a8287868e06511bf54d6b504921b621 100644
+index 837ebf23cf6ffd314ccad2d155b0cbbf600c587e..2e4830560e7d4daab1c7aa124b4fbba4ed34190c 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 @@ -127,7 +127,6 @@ use serde_json::json;
@@ -160,7 +160,7 @@ index 18299a48c8b0cda692bbf68aafcc1e499e2e3b06..b40a943f0a8287868e06511bf54d6b50
                      thread_id: source_thread_id,
                      turn_id: turn_id.clone(),
                      item,
-@@ -4328,6 +4333,8 @@ async fn thread_fork_system_ephemeral_stays_unpersisted_with_debug_materializati
+@@ -4330,6 +4335,8 @@ async fn thread_fork_system_ephemeral_stays_unpersisted_with_debug_materializati
      for archived in [false, true] {
          let list_id = mcp
              .send_thread_list_request(ThreadListParams {
@@ -322,7 +322,7 @@ index 34cc8108b98b41d0944c1682b46d601493e5b46e..8e703715a8c41b6704128b6cbca6a18f
                      cursor: None,
                      limit: Some(200),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index 4b2cb5fadbcaa8c91a78ee3afb5459308f77aa70..3cfb0fafd9a217fc72e66ccd3a64f3ac8e8fc558 100644
+index ab8afeee010a49469513a3dbda57b68e5e292336..b18ba387949c67841e9f21b049062bf164f8ee2a 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
 @@ -66,8 +66,8 @@ use codex_core::config::ConfigBuilder;
@@ -613,7 +613,7 @@ index 4b2cb5fadbcaa8c91a78ee3afb5459308f77aa70..3cfb0fafd9a217fc72e66ccd3a64f3ac
                          questions: None,
                          message: "x".repeat(1024),
                          phase: None,
-@@ -4166,6 +4186,7 @@ async fn thread_resume_initial_turns_page_matches_requested_turns_list_page() ->
+@@ -4191,6 +4211,7 @@ async fn thread_resume_initial_turns_page_matches_requested_turns_list_page() ->
              .map(|item| ThreadItemEntry {
                  turn_id: turn.id.clone(),
                  item,
@@ -621,7 +621,7 @@ index 4b2cb5fadbcaa8c91a78ee3afb5459308f77aa70..3cfb0fafd9a217fc72e66ccd3a64f3ac
                  started_at_ms: None,
                  completed_at_ms: None,
              })
-@@ -5876,6 +5897,8 @@ async fn create_paginated_thread(
+@@ -5901,6 +5922,8 @@ async fn create_paginated_thread(
              history_base: None,
              inherited_history_visibility: Default::default(),
              subagent_history_start_ordinal: None,
@@ -644,10 +644,10 @@ index 6f798da0f28ca60f3562f1f3579a513671859f37..e80814d09d8d7642d6d69e520e6a6b5e
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(codex_home.path().to_path_buf()),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 6ac6ac80680338ac697e9aa7567966eb43ca9068..2aaa7558b2e45def1eafdf0d5bf72541614e51ed 100644
+index 7ee3d95e063c22a75f3695ac5451c778b9bc120a..0ae4dcbe754fee5cdbcd3c5e57913786deebe1b3 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -258,6 +258,7 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() ->
+@@ -419,6 +419,7 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() ->
              collaboration_mode_kind: Default::default(),
          }),
          EventMsg::ItemCompleted(ItemCompletedEvent {
@@ -656,7 +656,7 @@ index 6ac6ac80680338ac697e9aa7567966eb43ca9068..2aaa7558b2e45def1eafdf0d5bf72541
              turn_id: "saved-turn".to_string(),
              item: CoreTurnItem::UserMessage(UserMessageItem {
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_start.rs b/codex-rs/app-server/tests/suite/v2/thread_start.rs
-index 731f823080f659ce2eab5cc7661eda9e5d30401d..714cc4113d8d1836f3e87bf95a057d34115f5a2b 100644
+index f1bfaed2c7d49293616886f03916c47b9ed82853..de7f94a34de46645df0e22a1e328338f668fd0ed 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_start.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_start.rs
 @@ -1378,6 +1378,8 @@ async fn thread_start_system_ephemeral_stays_unpersisted_with_debug_materializat

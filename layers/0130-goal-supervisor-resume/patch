@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
-index ad1e957707447c3cd0e32eea42d48e467ac5509d..453265b5ce283f8ad4284ec459dc1c0fea95b53a 100644
+index 0eb059090d940413c20fd7528943d6fc02e5b883..c222cedcf5e33fe6088a26c20300be8157bc5402 100644
 --- a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
 @@ -27,17 +27,33 @@ use codex_arg0::Arg0DispatchPaths;
@@ -405,10 +405,10 @@ index ad1e957707447c3cd0e32eea42d48e467ac5509d..453265b5ce283f8ad4284ec459dc1c0f
  fn cold_daemon_resume_shares_list_permit_with_an_unrelated_resume() -> Result<()> {
      run_cold_daemon_test(cold_daemon_resume_shares_list_permit_with_an_unrelated_resume_inner)
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f07492318 100644
+index b6af8b8dc3ee65b665d396dd105a14131a1246d3..d07085ebbff13045d0807d4ce474b178283cc27b 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -400,10 +400,46 @@ struct ResumeConfigState {
+@@ -399,10 +399,46 @@ struct ResumeConfigState {
  #[derive(Default)]
  struct ResumeRetryState<'a> {
      prepared_config: Option<PreparedResumeConfig>,
@@ -455,7 +455,7 @@ index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f
  impl<'a> ResumeRetryState<'a> {
      async fn upgrade(&mut self, permit: ResumePermit<'a>) -> Result<(), JSONRPCErrorError> {
          self.force_exclusive = true;
-@@ -447,7 +483,8 @@ fn collect_resume_override_mismatches(
+@@ -446,7 +482,8 @@ fn collect_resume_override_mismatches(
      request: &ThreadResumeParams,
      config_snapshot: &ThreadConfigSnapshot,
      selected_service_tier: Option<&str>,
@@ -465,7 +465,7 @@ index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f
      let mut mismatch_details = Vec::new();
 
      if let Some(requested_model) = request.model.as_deref()
-@@ -511,27 +548,15 @@ fn collect_resume_override_mismatches(
+@@ -510,27 +547,15 @@ fn collect_resume_override_mismatches(
              ));
          }
      }
@@ -501,7 +501,7 @@ index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f
          mismatch_details.push(format!(
              "permissions override was provided and ignored while running; active={:?}",
              config_snapshot.active_permission_profile
-@@ -562,6 +587,53 @@ fn collect_resume_override_mismatches(
+@@ -561,6 +586,53 @@ fn collect_resume_override_mismatches(
      Ok(mismatch_details)
  }
 
@@ -555,7 +555,7 @@ index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f
  fn merge_persisted_resume_metadata(
      request_overrides: &mut Option<HashMap<String, serde_json::Value>>,
      typesafe_overrides: &mut ConfigOverrides,
-@@ -962,6 +1034,87 @@ impl ThreadRequestProcessor {
+@@ -961,6 +1033,87 @@ impl ThreadRequestProcessor {
          client_mcp_extensions: ClientMcpExtensions,
      ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
          let mut retry = ResumeRetryState::default();
@@ -643,7 +643,7 @@ index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f
          let mut timings = crate::thread_state::ThreadResumeTimings::new(
              !params.exclude_turns,
              params.initial_turns_page.is_some(),
-@@ -1582,6 +1735,48 @@ impl ThreadRequestProcessor {
+@@ -1581,6 +1734,48 @@ impl ThreadRequestProcessor {
              .await;
      }
 
@@ -692,7 +692,7 @@ index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f
      async fn thread_unsubscribe_response_inner(
          &self,
          params: ThreadUnsubscribeParams,
-@@ -5942,6 +6137,7 @@ impl ThreadRequestProcessor {
+@@ -5949,6 +6144,7 @@ impl ThreadRequestProcessor {
                      app_server_client_name.clone(),
                      app_server_client_version.clone(),
                      /*cold_resume_history*/ None,
@@ -700,7 +700,7 @@ index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f
                      timings,
                  )
                  .await?
-@@ -6301,6 +6497,7 @@ impl ThreadRequestProcessor {
+@@ -6308,6 +6504,7 @@ impl ThreadRequestProcessor {
                      app_server_client_name,
                      app_server_client_version,
                      cold_resume_history,
@@ -708,7 +708,7 @@ index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f
                      timings,
                  )
                  .await?
-@@ -6905,6 +7102,7 @@ impl ThreadRequestProcessor {
+@@ -6908,6 +7105,7 @@ impl ThreadRequestProcessor {
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
          cold_resume_history: Option<&[RolloutItem]>,
@@ -716,7 +716,7 @@ index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f
          timings: &mut crate::thread_state::ThreadResumeTimings,
      ) -> Result<RunningThreadResumeResult, JSONRPCErrorError> {
          let running_thread = if params.history.is_some() {
-@@ -7019,11 +7217,18 @@ impl ThreadRequestProcessor {
+@@ -7022,11 +7220,18 @@ impl ThreadRequestProcessor {
              {
                  return Ok(RunningThreadResumeResult::NeedsExclusive);
              }
@@ -736,7 +736,7 @@ index 4f79cd2481ba24971b6cc0af9f3a697152308d0d..d2799089b1014eae57a81483d106205f
              if !mismatch_details.is_empty() {
                  let has_subscribers = !self
                      .thread_state_manager
-@@ -7046,27 +7251,72 @@ impl ThreadRequestProcessor {
+@@ -7049,27 +7254,72 @@ impl ThreadRequestProcessor {
                      && matches!(loaded_status, ThreadStatus::Idle)
                      && !is_running
                      && !existing_thread.has_active_turn().await
@@ -1130,10 +1130,10 @@ index c2bc17d42323c2d19e27db23229a793a50594b78..bef4287803c3d08df6b79bef436d10f7
  async fn requested_secondary_bypasses_saturated_optional_verifiers() -> Result<()> {
      use codex_app_server_protocol::EnvironmentAddResponse;
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 2aaa7558b2e45def1eafdf0d5bf72541614e51ed..91408fb8e334cfcc94681be9a5ab9f9ed8d7b74c 100644
+index 0ae4dcbe754fee5cdbcd3c5e57913786deebe1b3..cc1e67499fd54eddf2a9b25736f0d92d2f31a2d1 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -3678,6 +3678,575 @@ async fn app_server_restart_recovers_overdue_goal_with_default_supervisor() -> R
+@@ -3944,6 +3944,575 @@ async fn app_server_restart_recovers_overdue_goal_with_default_supervisor() -> R
      Ok(())
  }
 
@@ -1710,10 +1710,10 @@ index 2aaa7558b2e45def1eafdf0d5bf72541614e51ed..91408fb8e334cfcc94681be9a5ab9f9e
  async fn scheduler_materialized_thread_unloads_after_supervisor_snoozes() -> Result<()> {
      let server = MockServer::start().await;
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index a84b7f936e9916d217dcd96ca7318d6fd91c10a9..4d8015e339b70758baf18a1718b5464850407883 100644
+index a3b2cf78a8f416ce428ef1b22ad3bad57c2bce0b..3fcb83230a200a3c7b2108e9977b1118ff58fcce 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -10216,6 +10216,234 @@ async fn goal_supervisor_waits_for_parent_turn_to_finish_inner() {
+@@ -10223,6 +10223,234 @@ async fn goal_supervisor_waits_for_parent_turn_to_finish_inner() {
      assert!(harness.manager.get_thread(helper_thread_id).await.is_ok());
  }
 
@@ -1949,10 +1949,10 @@ index a84b7f936e9916d217dcd96ca7318d6fd91c10a9..4d8015e339b70758baf18a1718b54648
  fn goal_supervisor_finish_serializes_with_the_next_start() -> anyhow::Result<()> {
      run_goal_supervisor_test(
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 6f1d1ac0c9cdf8f496693a85ded81376310019a3..12e1110436b0c10707eff58d5f34d676a52fab71 100644
+index 9b0c2a6deaf2226e0b20f6ee08990534655641cb..32107cc1c6a02afa384828c0974d4e99adf77155 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1022,6 +1022,13 @@ impl CodexThread {
+@@ -1111,6 +1111,13 @@ impl CodexThread {
          crate::goal_supervisor::has_running_supervisor_helper(&self.session).await
      }
 
@@ -1966,7 +1966,7 @@ index 6f1d1ac0c9cdf8f496693a85ded81376310019a3..12e1110436b0c10707eff58d5f34d676
      pub async fn set_app_server_client_info(
          &self,
          app_server_client_name: Option<String>,
-@@ -1612,6 +1619,11 @@ impl CodexThread {
+@@ -1726,6 +1733,11 @@ impl CodexThread {
          self.session.get_config().await
      }
 
@@ -2115,24 +2115,22 @@ index 24d0e6a43bbdb03c0309659924bb14beff94be09..3d7068c2627a887d6e2bc37018ed11ff
          .goal_supervisor_runtime
          .active_helper_id
 diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
-index 5bcfe2ff64ac5fdd61718db5ff9224d65864812a..419196d00c024f1c3b391d3b2101ff3065df8298 100644
+index b7fac7966766bc060625c80ad96b5e6536ec576b..c9bd6949a155f5f6ec416cbb87123d06c030aee2 100644
 --- a/codex-rs/core/src/lib.rs
 +++ b/codex-rs/core/src/lib.rs
-@@ -65,8 +65,7 @@ pub use codex_thread::GuardianAuthorizationVersion;
- pub use codex_thread::GuardianRootMessage;
- pub use codex_thread::GuardianRootSnapshot;
- pub use codex_thread::ThreadConfigSnapshot;
--pub use codex_thread::TurnAdmissionState;
--pub use guardian::GuardianInferenceContext;
+@@ -73,6 +73,7 @@ pub use codex_thread::ThreadEnvironmentView;
+ pub use codex_thread::ThreadViewSettings;
+ pub use codex_thread::TurnAdmissionState;
+ pub use guardian::GuardianInferenceContext;
 +pub use goal_supervisor::GoalSupervisorIdleShutdownGuard;
  pub use guardian::ScoreAuthorization as GuardianScoreAuthorization;
  pub use guardian::guardian_policy_model;
  pub use session::turn_context::TurnContext;
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index e62055a08e3b74bd5fd680a29dee9b46f39b2272..34c2f523e70fd0c6c0b1b7ba9e93a5ac8eb734a8 100644
+index 6ae96042cbb3b129bb88c38a249ca4d4ddd485a3..7c25da091397ef079bc4f7d3c0d5770fc0b631bf 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -790,6 +790,10 @@ impl Session {
+@@ -796,6 +796,10 @@ impl Session {
          self.thread_id
      }
 
@@ -2144,7 +2142,7 @@ index e62055a08e3b74bd5fd680a29dee9b46f39b2272..34c2f523e70fd0c6c0b1b7ba9e93a5ac
      pub(crate) fn session_id(&self) -> SessionId {
          self.services.agent_control.identity()
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 016095e70ca9a32d8c4b56c371372f31eab08ae1..561789f3fa65d9ed1c39930c4a28e6c930f8d5b0 100644
+index 7d3deae58ac0ef195329cfc1cff2173080ea1b61..655e0eb4b7a0800c1dec85c6672747dd4b2be9e5 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
 @@ -91,12 +91,13 @@ pub(crate) const GRACEFULL_INTERRUPTION_TIMEOUT_MS: u64 = 100;
@@ -2166,7 +2164,7 @@ index 016095e70ca9a32d8c4b56c371372f31eab08ae1..561789f3fa65d9ed1c39930c4a28e6c9
  }
 
  pub(crate) type SessionTaskResult = CodexResult<Option<regular::RegularTaskOutput>>;
-@@ -696,11 +697,10 @@ impl Session {
+@@ -705,11 +706,10 @@ impl Session {
          let wake_options = self.input_queue.pending_wake_options().await;
          let triggered = wake_options.is_some();
          let start_options = wake_options.unwrap_or(previous_options);

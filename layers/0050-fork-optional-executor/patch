@@ -689,7 +689,7 @@ index c53febfbcec5252ce58a29a9f431f88f6e84dda1..004f7eacf91aab4a9adbc254bf463172
                  let error = json!({"code": -32601, "message": "not supported by test executor"});
                  let response = json!({"id": id, "error": error});
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 9fc80ae7002d00c453082c62cee27ef2aebce94b..1a00f78fd14048c70270085deb4f79bff18d7b8b 100644
+index c9ae09f660ed76240ac88c17ff92ebdc796f4528..0520efa48920544b660c67b92ca019a01b6e1c9d 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -14,6 +14,7 @@ use codex_exec_server::EnvironmentInfo;
@@ -799,120 +799,124 @@ index 9fc80ae7002d00c453082c62cee27ef2aebce94b..1a00f78fd14048c70270085deb4f79bf
                  let mut input = original.rejection.clone();
                  input.config = EnvironmentConfigState::FromThread;
                  let (selection, _) = resolve_selection_config(input, &state.thread_defaults);
-@@ -2949,7 +2984,7 @@ mod tests {
-             resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
-         let original = Arc::new(InitialDefaultSecondary {
-             rejection: rejection.clone(),
--            registration: Arc::downgrade(&remote),
-+            registration: InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
-             revoked: CancellationToken::new(),
-             background: None,
-         });
-@@ -3003,6 +3038,99 @@ mod tests {
-         );
-     }
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index 91400fe0a03af901bd039d22be5b4d7e1469d5ab..871f265a9b6c782c65650f0fc8ce2a1794c6c71e 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -327,7 +327,7 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+         resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
+     let original = Arc::new(InitialDefaultSecondary {
+         rejection: rejection.clone(),
+-        registration: Arc::downgrade(&remote),
++        registration: InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
+         revoked: CancellationToken::new(),
+         background: None,
+     });
+@@ -381,6 +381,99 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+     );
+ }
 
-+    #[tokio::test]
-+    async fn captured_first_registration_stays_bound_and_cancellation_revokes_attempt() {
-+        let manager = Arc::new(EnvironmentManager::default_for_tests());
-+        let capture = manager.capture_first_environment_registration(REMOTE_ENVIRONMENT_ID);
-+        manager
-+            .upsert_environment(
-+                REMOTE_ENVIRONMENT_ID.to_string(),
-+                "ws://127.0.0.1:1".to_string(),
-+                None,
-+            )
-+            .expect("first registration");
-+        let first = manager
-+            .get_environment(REMOTE_ENVIRONMENT_ID)
-+            .expect("first");
-+        manager
-+            .upsert_environment(
-+                REMOTE_ENVIRONMENT_ID.to_string(),
-+                "ws://127.0.0.1:2".to_string(),
-+                None,
-+            )
-+            .expect("replacement registration");
-+        let local = TurnEnvironmentSelection {
-+            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
-+            cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
-+            workspace_roots: Vec::new(),
-+            config: EnvironmentConfigState::FromThread,
-+            selected_capability_roots: Default::default(),
-+        };
-+        let rejection = TurnEnvironmentSelection {
-+            environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
-+            config: EnvironmentConfigState::StartupUnavailable,
-+            ..local.clone()
-+        };
-+        let environments =
-+            resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
-+                .await;
-+        let original = Arc::new(InitialDefaultSecondary {
-+            rejection: rejection.clone(),
-+            registration: InitialSecondaryRegistration::First(capture),
-+            revoked: CancellationToken::new(),
-+            background: None,
-+        });
-+        let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
-+        let admissions = environments
++#[tokio::test]
++async fn captured_first_registration_stays_bound_and_cancellation_revokes_attempt() {
++    let manager = Arc::new(EnvironmentManager::default_for_tests());
++    let capture = manager.capture_first_environment_registration(REMOTE_ENVIRONMENT_ID);
++    manager
++        .upsert_environment(
++            REMOTE_ENVIRONMENT_ID.to_string(),
++            "ws://127.0.0.1:1".to_string(),
++            None,
++        )
++        .expect("first registration");
++    let first = manager
++        .get_environment(REMOTE_ENVIRONMENT_ID)
++        .expect("first");
++    manager
++        .upsert_environment(
++            REMOTE_ENVIRONMENT_ID.to_string(),
++            "ws://127.0.0.1:2".to_string(),
++            None,
++        )
++        .expect("replacement registration");
++    let local = TurnEnvironmentSelection {
++        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
++        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
++        workspace_roots: Vec::new(),
++        config: EnvironmentConfigState::FromThread,
++        selected_capability_roots: Default::default(),
++    };
++    let rejection = TurnEnvironmentSelection {
++        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
++        config: EnvironmentConfigState::StartupUnavailable,
++        ..local.clone()
++    };
++    let environments =
++        resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
++            .await;
++    let original = Arc::new(InitialDefaultSecondary {
++        rejection: rejection.clone(),
++        registration: InitialSecondaryRegistration::First(capture),
++        revoked: CancellationToken::new(),
++        background: None,
++    });
++    let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
++    let admissions = environments
++        .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
++        .expect("captured first registration");
++    let admission = &admissions.secondaries[0];
++    assert!(Arc::ptr_eq(&admission.registration, &first));
++    assert!(!environments.is_current_registration(admission));
++    let attempt = admission.initial_recovery.as_ref().expect("attempt");
++    environments.update_selections(std::slice::from_ref(&local));
++    assert!(attempt.revoked.is_cancelled());
++    assert_eq!(environments.snapshot_now().all_selections(), [local]);
++}
++
++#[tokio::test]
++async fn captured_non_remote_registration_cannot_be_admitted_as_a_secondary() {
++    let manager = Arc::new(EnvironmentManager::default_for_tests());
++    // Use the real local registration as a synthetic wrong-kind capture.
++    let capture = manager.capture_first_environment_registration(LOCAL_ENVIRONMENT_ID);
++    let local = TurnEnvironmentSelection {
++        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
++        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
++        workspace_roots: Vec::new(),
++        config: EnvironmentConfigState::FromThread,
++        selected_capability_roots: Default::default(),
++    };
++    let rejection = TurnEnvironmentSelection {
++        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
++        config: EnvironmentConfigState::StartupUnavailable,
++        ..local.clone()
++    };
++    let environments =
++        resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
++            .await;
++    let original = Arc::new(InitialDefaultSecondary {
++        rejection: rejection.clone(),
++        registration: InitialSecondaryRegistration::First(capture),
++        revoked: CancellationToken::new(),
++        background: None,
++    });
++    let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
++    assert!(
++        environments
 +            .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
-+            .expect("captured first registration");
-+        let admission = &admissions.secondaries[0];
-+        assert!(Arc::ptr_eq(&admission.registration, &first));
-+        assert!(!environments.is_current_registration(admission));
-+        let attempt = admission.initial_recovery.as_ref().expect("attempt");
-+        environments.update_selections(std::slice::from_ref(&local));
-+        assert!(attempt.revoked.is_cancelled());
-+        assert_eq!(environments.snapshot_now().all_selections(), [local]);
-+    }
++            .is_none()
++    );
++    assert_eq!(
++        environments.snapshot_now().all_selections(),
++        [local, rejection]
++    );
++}
 +
-+    #[tokio::test]
-+    async fn captured_non_remote_registration_cannot_be_admitted_as_a_secondary() {
-+        let manager = Arc::new(EnvironmentManager::default_for_tests());
-+        // Use the real local registration as a synthetic wrong-kind capture.
-+        let capture = manager.capture_first_environment_registration(LOCAL_ENVIRONMENT_ID);
-+        let local = TurnEnvironmentSelection {
-+            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
-+            cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
-+            workspace_roots: Vec::new(),
-+            config: EnvironmentConfigState::FromThread,
-+            selected_capability_roots: Default::default(),
-+        };
-+        let rejection = TurnEnvironmentSelection {
-+            environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
-+            config: EnvironmentConfigState::StartupUnavailable,
-+            ..local.clone()
-+        };
-+        let environments =
-+            resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
-+                .await;
-+        let original = Arc::new(InitialDefaultSecondary {
-+            rejection: rejection.clone(),
-+            registration: InitialSecondaryRegistration::First(capture),
-+            revoked: CancellationToken::new(),
-+            background: None,
-+        });
-+        let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
-+        assert!(
-+            environments
-+                .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
-+                .is_none()
-+        );
-+        assert_eq!(
-+            environments.snapshot_now().all_selections(),
-+            [local, rejection]
-+        );
-+    }
-+
-     #[tokio::test]
-     async fn default_thread_environment_requests_use_manager_default_id() {
-         let cwd = AbsolutePathBuf::current_dir().expect("cwd");
+ #[tokio::test]
+ async fn default_thread_environment_requests_use_manager_default_id() {
+     let cwd = AbsolutePathBuf::current_dir().expect("cwd");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 1d3a60b1b76c90c0fc2cd70ede2d857bf9606462..9eb9972f6d5545c27d32aa83cb94481b9aad44fe 100644
+index fddb11b81776fdf940456eb0f046bb38419089b5..ff201872b1edac9ba58bd6052827fa2d7348469d 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -617,6 +617,8 @@ pub(crate) struct StartupEnvironmentDiscovery {
+@@ -620,6 +620,8 @@ pub(crate) struct StartupEnvironmentDiscovery {
      pub(crate) cold_resume: bool,
      /// Ordinary local conversation does not await registry secondaries.
      pub(crate) defer_registry_secondaries: bool,
@@ -921,7 +925,7 @@ index 1d3a60b1b76c90c0fc2cd70ede2d857bf9606462..9eb9972f6d5545c27d32aa83cb94481b
      /// Explicit exceptions for one cold resume, never part of saved settings.
      pub(crate) optional_on_resume: Arc<HashSet<String>>,
      /// Present only for the actual local-primary registry selection at a new app-server start.
-@@ -687,6 +689,7 @@ impl StartThreadOptions {
+@@ -690,6 +692,7 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: false,
                  defer_registry_secondaries: implicit_selection,
@@ -929,7 +933,7 @@ index 1d3a60b1b76c90c0fc2cd70ede2d857bf9606462..9eb9972f6d5545c27d32aa83cb94481b
                  optional_on_resume: Arc::default(),
                  default_registrations,
              });
-@@ -797,6 +800,7 @@ impl StartThreadOptions {
+@@ -800,6 +803,7 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: true,
                  defer_registry_secondaries,
@@ -937,7 +941,7 @@ index 1d3a60b1b76c90c0fc2cd70ede2d857bf9606462..9eb9972f6d5545c27d32aa83cb94481b
                  optional_on_resume: Arc::new(optional_on_resume),
                  default_registrations: HashMap::new(),
              });
-@@ -2845,13 +2849,25 @@ impl ThreadManager {
+@@ -2861,13 +2865,25 @@ impl ThreadManager {
          {
              meta.meta.multi_agent_version = Some(multi_agent_version);
          }
@@ -969,7 +973,7 @@ index 1d3a60b1b76c90c0fc2cd70ede2d857bf9606462..9eb9972f6d5545c27d32aa83cb94481b
          if options.config.workspace_roots_explicit
              && let Some(environments) = environments.as_mut()
          {
-@@ -2878,7 +2894,42 @@ impl ThreadManager {
+@@ -2894,7 +2910,42 @@ impl ThreadManager {
          }
          let agent_control = self.agent_control_for_config(&options.config);
          options.initial_history = history;
@@ -1013,7 +1017,7 @@ index 1d3a60b1b76c90c0fc2cd70ede2d857bf9606462..9eb9972f6d5545c27d32aa83cb94481b
              ThreadSpawnRequest::new(options, Arc::clone(&self.state.auth_manager), agent_control);
          if let Some(native_persistence) = native_persistence {
 diff --git a/codex-rs/exec-server/src/environment.rs b/codex-rs/exec-server/src/environment.rs
-index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c5056c96a2f 100644
+index 21f5d3d90704e64fd91d9ceae87d165aca3d23f7..7078ab897ce9b8dba79873d0048f4ce659c449ba 100644
 --- a/codex-rs/exec-server/src/environment.rs
 +++ b/codex-rs/exec-server/src/environment.rs
 @@ -1,6 +1,7 @@
@@ -1033,7 +1037,7 @@ index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c50
 
  pub const CODEX_EXEC_SERVER_URL_ENV_VAR: &str = "CODEX_EXEC_SERVER_URL";
  pub const CODEX_EXEC_SERVER_NOISE_REGISTRY_URL_ENV_VAR: &str =
-@@ -106,11 +109,15 @@ pub enum ConnectionAttemptOutcome {
+@@ -107,11 +110,15 @@ pub enum ConnectionAttemptOutcome {
  pub struct EnvironmentManager {
      default_environment: Option<String>,
      pub(super) environments: RwLock<HashMap<String, Arc<Environment>>>,
@@ -1049,7 +1053,7 @@ index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c50
  /// Information supplied by the environment owner when an environment is ready.
  #[derive(Clone, Debug, Default, Eq, PartialEq)]
  pub struct EnvironmentReadyInfo {
-@@ -157,6 +164,7 @@ impl EnvironmentManager {
+@@ -158,6 +165,7 @@ impl EnvironmentManager {
                  LOCAL_ENVIRONMENT_ID.to_string(),
                  Arc::new(Environment::default_for_tests()),
              )])),
@@ -1057,7 +1061,7 @@ index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c50
              local_environment: Some(Arc::new(Environment::default_for_tests())),
              local_runtime_paths: None,
              // Test-only construction has no application config from which to resolve proxy policy.
-@@ -169,6 +177,7 @@ impl EnvironmentManager {
+@@ -170,6 +178,7 @@ impl EnvironmentManager {
          Self {
              default_environment: None,
              environments: RwLock::new(HashMap::new()),
@@ -1065,7 +1069,7 @@ index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c50
              local_environment: None,
              local_runtime_paths: None,
              http_client_factory,
-@@ -250,6 +259,7 @@ impl EnvironmentManager {
+@@ -251,6 +260,7 @@ impl EnvironmentManager {
          let manager = Self {
              default_environment: Some(REMOTE_ENVIRONMENT_ID.to_string()),
              environments: RwLock::new(HashMap::new()),
@@ -1073,7 +1077,7 @@ index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c50
              local_environment: None,
              local_runtime_paths,
              http_client_factory,
-@@ -366,6 +376,7 @@ impl EnvironmentManager {
+@@ -367,6 +377,7 @@ impl EnvironmentManager {
          Ok(Self {
              default_environment,
              environments: RwLock::new(environment_map),
@@ -1081,7 +1085,7 @@ index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c50
              local_environment,
              local_runtime_paths,
              http_client_factory,
-@@ -428,6 +439,26 @@ impl EnvironmentManager {
+@@ -429,6 +440,26 @@ impl EnvironmentManager {
              .cloned()
      }
 
@@ -1108,7 +1112,7 @@ index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c50
      /// Removes a registration without invalidating existing handles or changing the default ID.
      /// The caller must coordinate removal with use and registration. The returned environment
      /// remains alive until its last handle is dropped, outside the registry lock.
-@@ -487,7 +518,8 @@ impl EnvironmentManager {
+@@ -490,7 +521,8 @@ impl EnvironmentManager {
                  self.provisioning_noise_environment(provider_if_missing, Some(Err(error)))?,
              ),
          };
@@ -1118,7 +1122,7 @@ index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c50
          Ok(Some(environment))
      }
 
-@@ -567,7 +599,8 @@ impl EnvironmentManager {
+@@ -570,7 +602,8 @@ impl EnvironmentManager {
 
          let environment =
              Arc::new(self.provisioning_noise_environment(provider, /*initial_result*/ None)?);
@@ -1128,7 +1132,7 @@ index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c50
          Ok(environment)
      }
 
-@@ -601,7 +634,8 @@ impl EnvironmentManager {
+@@ -604,7 +637,8 @@ impl EnvironmentManager {
                  .environments
                  .write()
                  .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1138,7 +1142,7 @@ index 34652528d1c312c866505663c63015641b3802dd..c6a1f1f3ce2d2fb690ccd3df6c030c50
              if let Some(client) = replaced.as_ref().and_then(|old| old.remote_client.as_ref()) {
                  client.retire_initial_recovery();
              }
-@@ -1755,6 +1789,29 @@ mod tests {
+@@ -1758,6 +1792,29 @@ mod tests {
          assert!(manager.get_environment("does-not-exist").is_none());
      }
 
@@ -1385,7 +1389,7 @@ index 0000000000000000000000000000000000000000..6c119d5c69fc2307c91db2cac68ffa22
 +    }
 +}
 diff --git a/codex-rs/exec-server/src/lib.rs b/codex-rs/exec-server/src/lib.rs
-index 6240e8abb12ac07e25898c52147bb2b686ada166..6ebb59de9cbb872c2dd3613500c8fda8e00d4e49 100644
+index 8c3a4d74557552198a2ef6a6d549c417ded798ef..f9402655ab83185fa41adb9aca126c7bbc174ef9 100644
 --- a/codex-rs/exec-server/src/lib.rs
 +++ b/codex-rs/exec-server/src/lib.rs
 @@ -122,6 +122,7 @@ pub use environment::EnvironmentConnectionState;

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/ext/goal/src/extension.rs b/codex-rs/ext/goal/src/extension.rs
-index a4d242da4c903711fd49b5d9a19b344220d0d8bd..1110d944883fdbd5c61e190343743528f0ce9c23 100644
+index 61ed1f7d037703f121a354630e820a8e501d9ba5..ddddb339b60220366f0ad828cb81ac2015167613 100644
 --- a/codex-rs/ext/goal/src/extension.rs
 +++ b/codex-rs/ext/goal/src/extension.rs
-@@ -40,6 +40,7 @@ use crate::analytics::GoalAnalytics;
+@@ -39,6 +39,7 @@ use crate::analytics::GoalAnalytics;
  use crate::api::GoalService;
  use crate::events::GoalEventEmitter;
  use crate::metrics::GoalMetrics;
@@ -10,7 +10,7 @@ index a4d242da4c903711fd49b5d9a19b344220d0d8bd..1110d944883fdbd5c61e190343743528
  use crate::runtime::ActiveGoalStopReason;
  use crate::runtime::GoalRuntimeConfig;
  use crate::runtime::GoalRuntimeHandle;
-@@ -149,6 +150,7 @@ where
+@@ -148,6 +149,7 @@ where
                          enabled,
                          tools_available_for_thread,
                          tools_visible_for_thread,
@@ -18,7 +18,7 @@ index a4d242da4c903711fd49b5d9a19b344220d0d8bd..1110d944883fdbd5c61e190343743528
                          root_accounting_state,
                      },
                  )
-@@ -597,13 +599,21 @@ where
+@@ -593,13 +595,21 @@ where
                  self.metrics.clone(),
              ),
          ];
@@ -27,7 +27,7 @@ index a4d242da4c903711fd49b5d9a19b344220d0d8bd..1110d944883fdbd5c61e190343743528
              .into_iter()
              .map(|mut tool| {
                  tool.execution_allowed = runtime.tools_available();
-                 Arc::new(tool) as Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>
+                 Arc::new(tool) as Arc<dyn ToolExecutor>
              })
 -            .collect()
 +            .collect();
@@ -207,10 +207,10 @@ index 0000000000000000000000000000000000000000..b8bcc3480cb7460e4200456cc98e0a2c
 +    }
 +}
 diff --git a/codex-rs/ext/goal/src/runtime.rs b/codex-rs/ext/goal/src/runtime.rs
-index d147da903530bae91b0dae8fdf02ae6a0b003486..ddbe03d71acf72e51b21327916e7cb6894c19484 100644
+index 04f62577817f07070aae9f2c54b9e98d9e36093d..13b095cd74279fb5bcc1c16bb5acb814820af24f 100644
 --- a/codex-rs/ext/goal/src/runtime.rs
 +++ b/codex-rs/ext/goal/src/runtime.rs
-@@ -32,6 +32,8 @@ pub(crate) struct GoalRuntimeConfig {
+@@ -36,6 +36,8 @@ pub(crate) struct GoalRuntimeConfig {
      pub(crate) enabled: bool,
      pub(crate) tools_available_for_thread: bool,
      pub(crate) tools_visible_for_thread: bool,
@@ -219,23 +219,23 @@ index d147da903530bae91b0dae8fdf02ae6a0b003486..ddbe03d71acf72e51b21327916e7cb68
      pub(crate) root_accounting_state: Option<Arc<GoalAccountingState>>,
  }
 
-@@ -61,6 +63,7 @@ struct GoalRuntimeInner {
+@@ -65,6 +67,7 @@ struct GoalRuntimeInner {
      enabled: AtomicBool,
      tools_available_for_thread: bool,
      tools_visible_for_thread: bool,
 +    resume_available_for_thread: bool,
      goal_state_lock: Semaphore,
+     daybreak: Mutex<Option<(String, GoalDaybreakPreference)>>,
  }
-
-@@ -115,6 +118,7 @@ impl GoalRuntimeHandle {
+@@ -132,6 +135,7 @@ impl GoalRuntimeHandle {
                  enabled: AtomicBool::new(config.enabled),
                  tools_available_for_thread: config.tools_available_for_thread,
                  tools_visible_for_thread: config.tools_visible_for_thread,
 +                resume_available_for_thread: config.resume_available_for_thread,
                  goal_state_lock: Semaphore::new(/*permits*/ 1),
+                 daybreak: Mutex::new(None),
              }),
-         }
-@@ -136,6 +140,10 @@ impl GoalRuntimeHandle {
+@@ -154,6 +158,10 @@ impl GoalRuntimeHandle {
          self.is_enabled() && self.inner.tools_available_for_thread
      }
 
@@ -247,7 +247,7 @@ index d147da903530bae91b0dae8fdf02ae6a0b003486..ddbe03d71acf72e51b21327916e7cb68
          self.inner.thread_id
      }
 diff --git a/codex-rs/ext/goal/tests/goal_extension_backend.rs b/codex-rs/ext/goal/tests/goal_extension_backend.rs
-index 787febfb647dfe72dad25d9577f9d71c46c4efc6..9d31c77e16312eb37c02558a617910087427f9ff 100644
+index ce3e7294a02105c1f773ef09686f9e9f3dd831ce..b526633370d45a9ac65646aeed839a41c2b5d0f8 100644
 --- a/codex-rs/ext/goal/tests/goal_extension_backend.rs
 +++ b/codex-rs/ext/goal/tests/goal_extension_backend.rs
 @@ -53,6 +53,9 @@ use pretty_assertions::assert_eq;

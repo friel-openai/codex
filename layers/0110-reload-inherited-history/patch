@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index b131b47cf5a831e0bb773af34ec0b62c5eef0d3d..e5784dfbfad0c2a8e64cc4965a0e61cd8ca0f3e3 100644
+index cd650df9ec20b32d8ad09466ae561024f666840c..4b2f7ae918fffbc3d0423cd594b2fe4fc1fe0c53 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
 @@ -241,6 +241,22 @@ pub(super) async fn resume_thread(

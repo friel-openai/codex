@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 7402f9a202219232b425b23cfca15bda681c38f7..6ac6ac80680338ac697e9aa7567966eb43ca9068 100644
+index ee80ba02c214371ba518c3b1cdec0b23bfbe8275..7ee3d95e063c22a75f3695ac5451c778b9bc120a 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -3544,12 +3544,25 @@ async fn thread_resume_keeps_tool_paused_goal_paused() -> Result<()> {
+@@ -3810,12 +3810,25 @@ async fn thread_resume_keeps_tool_paused_goal_paused() -> Result<()> {
  }
 
  #[tokio::test]
@@ -31,7 +31,7 @@ index 7402f9a202219232b425b23cfca15bda681c38f7..6ac6ac80680338ac697e9aa7567966eb
          .write(codex_home.path())?;
      let thread_id = create_fake_rollout(
          codex_home.path(),
-@@ -3591,10 +3604,11 @@ async fn app_server_restart_recovers_overdue_goal_without_thread_resume() -> Res
+@@ -3857,10 +3870,11 @@ async fn app_server_restart_recovers_overdue_goal_without_thread_resume() -> Res
      timeout(DEFAULT_READ_TIMEOUT, first.initialize()).await??;
      tokio::time::sleep(Duration::from_millis(100)).await;
      assert!(
@@ -47,7 +47,7 @@ index 7402f9a202219232b425b23cfca15bda681c38f7..6ac6ac80680338ac697e9aa7567966eb
          "the future deadline must not run before restart"
      );
      first.shutdown_gracefully().await?;
-@@ -3630,6 +3644,36 @@ async fn app_server_restart_recovers_overdue_goal_without_thread_resume() -> Res
+@@ -3896,6 +3910,36 @@ async fn app_server_restart_recovers_overdue_goal_without_thread_resume() -> Res
      assert!(input.contains("# Goal Supervisor Assignment"));
      assert!(input.contains("continue after app-server restart"));
 
@@ -85,10 +85,10 @@ index 7402f9a202219232b425b23cfca15bda681c38f7..6ac6ac80680338ac697e9aa7567966eb
  }
 
 diff --git a/codex-rs/core/config.schema.json b/codex-rs/core/config.schema.json
-index d8dc69385c0a81b7d1c658c864c652bdfe45e14a..17eedff03cca5a6c7fb19e7ac67408da82218ebe 100644
+index 5242f8a4903723ed17212b9276eb90f43ca032bf..bd0dabd594e35b32fe7f82ee769af284fb105c8a 100644
 --- a/codex-rs/core/config.schema.json
 +++ b/codex-rs/core/config.schema.json
-@@ -3576,7 +3576,7 @@
+@@ -3680,7 +3680,7 @@
            "type": "boolean"
          },
          "enable_thread_adoption": {
@@ -98,10 +98,10 @@ index d8dc69385c0a81b7d1c658c864c652bdfe45e14a..17eedff03cca5a6c7fb19e7ac67408da
          },
          "enabled": {
 diff --git a/codex-rs/core/src/config/config_tests.rs b/codex-rs/core/src/config/config_tests.rs
-index 3ff1a5941e4920168472e1e523bc7ccc97e1895d..b8b04adc42be37fea404d145e3a1bd0460e260dd 100644
+index 915367df016415434bb7240511f2f164c7f6f4ca..0dc7c1b2be0d9ed60d7fc54b7c3bf459992ec4d5 100644
 --- a/codex-rs/core/src/config/config_tests.rs
 +++ b/codex-rs/core/src/config/config_tests.rs
-@@ -13452,9 +13452,11 @@ enabled = true
+@@ -13582,9 +13582,11 @@ enabled = true
      assert_eq!(
          (
              config.agent_max_threads,
@@ -114,7 +114,7 @@ index 3ff1a5941e4920168472e1e523bc7ccc97e1895d..b8b04adc42be37fea404d145e3a1bd04
      );
 
      Ok(())
-@@ -13615,24 +13617,39 @@ fn multi_agent_v2_exposes_model_overrides_by_default() {
+@@ -13752,24 +13754,39 @@ fn multi_agent_v2_exposes_model_overrides_by_default() {
  }
 
  #[test]
@@ -160,10 +160,10 @@ index 3ff1a5941e4920168472e1e523bc7ccc97e1895d..b8b04adc42be37fea404d145e3a1bd04
 
  #[tokio::test]
 diff --git a/codex-rs/core/src/config/mod.rs b/codex-rs/core/src/config/mod.rs
-index f3e882137efa9ecde12ecd11c72dad80ca7b056b..40200d58e5a039e9eaccbb4e589b57001990b6c5 100644
+index 3bf932ee7349f39a539e4d937c5d54109873352f..042ab03c0582db5e5031fbb9058a988c3b83db1a 100644
 --- a/codex-rs/core/src/config/mod.rs
 +++ b/codex-rs/core/src/config/mod.rs
-@@ -280,8 +280,9 @@ impl Default for GhostSnapshotConfig {
+@@ -286,8 +286,9 @@ impl Default for GhostSnapshotConfig {
  /// files are *silently truncated* to this size so we do not take up too much of
  /// the context window.
  pub(crate) const AGENTS_MD_MAX_BYTES: usize = DEFAULT_PROJECT_DOC_MAX_BYTES; // 32 KiB
@@ -175,7 +175,7 @@ index f3e882137efa9ecde12ecd11c72dad80ca7b056b..40200d58e5a039e9eaccbb4e589b5700
  pub(crate) const DEFAULT_MULTI_AGENT_V2_MIN_WAIT_TIMEOUT_MS: i64 = 10_000;
  pub(crate) const DEFAULT_MULTI_AGENT_V2_MAX_WAIT_TIMEOUT_MS: i64 = 3600 * 1000;
  pub(crate) const DEFAULT_MULTI_AGENT_V2_DEFAULT_WAIT_TIMEOUT_MS: i64 = 30_000;
-@@ -1487,7 +1488,7 @@ pub struct MultiAgentV2Config {
+@@ -1498,7 +1499,7 @@ pub struct MultiAgentV2Config {
      pub disable_direct_message: bool,
      pub message_board_in_memory: bool,
      pub message_board_remote: Option<codex_features::RemoteMessageBoardConfigToml>,
@@ -184,7 +184,7 @@ index f3e882137efa9ecde12ecd11c72dad80ca7b056b..40200d58e5a039e9eaccbb4e589b5700
      pub enable_thread_adoption: bool,
      pub non_code_mode_only: bool,
  }
-@@ -1514,7 +1515,7 @@ impl MultiAgentV2Config {
+@@ -1526,7 +1527,7 @@ impl MultiAgentV2Config {
              disable_direct_message: false,
              message_board_in_memory: false,
              message_board_remote: None,
@@ -194,18 +194,18 @@ index f3e882137efa9ecde12ecd11c72dad80ca7b056b..40200d58e5a039e9eaccbb4e589b5700
          }
      }
 diff --git a/codex-rs/core/src/session/multi_agents.rs b/codex-rs/core/src/session/multi_agents.rs
-index 56130b1a61baceb259b06429ac0bad1f93e152ac..167b9ce44f2ddedea20af58f2c759f9f25e46141 100644
+index bdd8707207d264864ed94bf4c0b22aad7e063c00..0a4c9d27bba0f922c793b72d20fc90a5e5bd9f63 100644
 --- a/codex-rs/core/src/session/multi_agents.rs
 +++ b/codex-rs/core/src/session/multi_agents.rs
-@@ -6,7 +6,6 @@ use codex_prompts::ResolvedMessage;
- use codex_prompts::ResolvedModelMessages;
+@@ -7,6 +7,7 @@ use codex_prompts::ResolvedModelMessages;
  use codex_prompts::ResolvedMultiAgentMessages;
  use codex_protocol::config_types::MultiAgentMode;
--use codex_protocol::openai_models::ReasoningEffort;
- use codex_protocol::protocol::MultiAgentVersion;
+ use codex_protocol::openai_models::ReasoningEffort;
++use codex_protocol::protocol::MultiAgentVersion;
  use codex_protocol::protocol::SessionSource;
  use codex_protocol::protocol::SubAgentSource;
-@@ -100,18 +99,13 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
+
+@@ -104,18 +105,13 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
          .multi_agent_mode_hint_text
          .as_deref()
          .or(multi_agent_messages.hint);
@@ -228,7 +228,7 @@ index 56130b1a61baceb259b06429ac0bad1f93e152ac..167b9ce44f2ddedea20af58f2c759f9f
              if config.disable_native_tools {
                  let policy = message
                      .text()
-@@ -122,7 +116,7 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
+@@ -126,7 +122,7 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
              } else {
                  match message {
                      ResolvedMessage::Catalog(text) => MultiAgentMode::Custom(text.to_owned()),
@@ -238,10 +238,10 @@ index 56130b1a61baceb259b06429ac0bad1f93e152ac..167b9ce44f2ddedea20af58f2c759f9f
              }
          }
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index c3c0a6d592bae7533ef19a044791a452c24274fc..be7cedd7608a17547582c2fc3354f404f27a8afa 100644
+index cce157a95ab2a4a274087d921087838dce7433f5..e8db72353e14d1c46500430f17c293bde3a3803b 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -13911,6 +13911,11 @@ async fn make_multi_agent_v2_usage_hint_test_session(
+@@ -13974,6 +13974,11 @@ async fn make_multi_agent_v2_usage_hint_test_session(
          |config| {
              if enable_multi_agent_v2 {
                  let _ = config.features.enable(Feature::MultiAgentV2);
@@ -253,7 +253,7 @@ index c3c0a6d592bae7533ef19a044791a452c24274fc..be7cedd7608a17547582c2fc3354f404
              }
              config.multi_agent_v2.root_agent_usage_hint_text = Some("Root guidance.".to_string());
              config.multi_agent_v2.subagent_usage_hint_text = Some("Subagent guidance.".to_string());
-@@ -16838,16 +16843,10 @@ async fn root_agent_prompt_prefers_user_goal_over_coordination() {
+@@ -16901,16 +16906,10 @@ async fn root_agent_prompt_prefers_user_goal_over_coordination() {
  async fn root_agent_role_prompt_includes_persistent_goal_scheduling() {
      let codex_home = tempfile::tempdir().expect("create temp dir");
      let mut config = build_test_config(codex_home.path()).await;
@@ -275,10 +275,10 @@ index c3c0a6d592bae7533ef19a044791a452c24274fc..be7cedd7608a17547582c2fc3354f404
      let prompt = load_agent_role_prompt(&config, &SessionSource::Cli)
          .await
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-index d589635fada5ebf2269905c149e0dedef2a2bedd..d14244d610b0b9679d6d10faa2bffd92860c5bc9 100644
+index a0f175556eb5b40420e72aed45cb0955dbee70ef..fa5b048b10af601ba9fc8a7750c1f7b8b98185fd 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-@@ -1126,7 +1126,7 @@ async fn multi_agent_v2_spawn_rejects_adoption_fields() {
+@@ -1133,7 +1133,7 @@ async fn multi_agent_v2_spawn_rejects_adoption_fields() {
  }
 
  #[tokio::test]
@@ -287,7 +287,7 @@ index d589635fada5ebf2269905c149e0dedef2a2bedd..d14244d610b0b9679d6d10faa2bffd92
      let (mut session, mut turn) = make_session_and_context().await;
      let manager = thread_manager(&turn);
      let root = manager
-@@ -1136,6 +1136,7 @@ async fn multi_agent_v2_ownership_transfer_is_disabled_by_default() {
+@@ -1143,6 +1143,7 @@ async fn multi_agent_v2_ownership_transfer_is_disabled_by_default() {
      set_agent_control(&mut session, manager.agent_control());
      session.thread_id = root.thread_id;
      let mut config = (*turn.config).clone();
@@ -295,7 +295,7 @@ index d589635fada5ebf2269905c149e0dedef2a2bedd..d14244d610b0b9679d6d10faa2bffd92
      config
          .features
          .enable(Feature::MultiAgentV2)
-@@ -1157,7 +1158,7 @@ async fn multi_agent_v2_ownership_transfer_is_disabled_by_default() {
+@@ -1164,7 +1165,7 @@ async fn multi_agent_v2_ownership_transfer_is_disabled_by_default() {
          ))
          .await
      else {
@@ -304,7 +304,7 @@ index d589635fada5ebf2269905c149e0dedef2a2bedd..d14244d610b0b9679d6d10faa2bffd92
      };
      let Err(promote_error) = PromoteAgentHandler
          .handle(invocation(
-@@ -1168,7 +1169,7 @@ async fn multi_agent_v2_ownership_transfer_is_disabled_by_default() {
+@@ -1175,7 +1176,7 @@ async fn multi_agent_v2_ownership_transfer_is_disabled_by_default() {
          ))
          .await
      else {
@@ -313,7 +313,7 @@ index d589635fada5ebf2269905c149e0dedef2a2bedd..d14244d610b0b9679d6d10faa2bffd92
      };
 
      let expected = FunctionCallError::RespondToModel(
-@@ -5234,12 +5235,13 @@ async fn multi_agent_v2_interrupt_agent_accepts_unloaded_task_name_target() {
+@@ -5241,12 +5242,13 @@ async fn multi_agent_v2_interrupt_agent_accepts_unloaded_task_name_target() {
          .expect("closed children should load");
      assert_eq!(closed_children, Vec::<ThreadId>::new());
 
@@ -329,10 +329,10 @@ index d589635fada5ebf2269905c149e0dedef2a2bedd..d14244d610b0b9679d6d10faa2bffd92
          .await
          .expect("list_agents should succeed");
 diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
-index 9b472b8a9eb2883b393c38dc2702a220853f47ad..518dba5c0aa4d86be5d4c9c7d3ba99a40d4a2454 100644
+index 669997f5790b5767511e2ac14097a099b3f7bab4..bce51ee5472c6e59694a062beeefa0635eb4848e 100644
 --- a/codex-rs/core/src/tools/spec_plan_tests.rs
 +++ b/codex-rs/core/src/tools/spec_plan_tests.rs
-@@ -2859,6 +2859,10 @@ async fn code_mode_excludes_default_namespace_tools() {
+@@ -2850,6 +2850,10 @@ async fn code_mode_excludes_default_namespace_tools() {
 
  #[tokio::test]
  async fn multi_agent_feature_selects_one_agent_tool_family() {
@@ -343,7 +343,7 @@ index 9b472b8a9eb2883b393c38dc2702a220853f47ad..518dba5c0aa4d86be5d4c9c7d3ba99a4
      let v1 = probe(|turn| {
          set_feature(turn, Feature::Collab, /*enabled*/ true);
          set_feature(turn, Feature::MultiAgentV2, /*enabled*/ false);
-@@ -3004,9 +3008,11 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
+@@ -2995,9 +2999,11 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
  }
 
  #[tokio::test]
@@ -357,7 +357,7 @@ index 9b472b8a9eb2883b393c38dc2702a220853f47ad..518dba5c0aa4d86be5d4c9c7d3ba99a4
      })
      .await;
 
-@@ -3025,13 +3031,7 @@ async fn multi_agent_v2_ownership_tools_use_separate_opt_in_namespace() {
+@@ -3016,13 +3022,7 @@ async fn multi_agent_v2_ownership_tools_use_separate_opt_in_namespace() {
              ))
      );
 
@@ -372,7 +372,7 @@ index 9b472b8a9eb2883b393c38dc2702a220853f47ad..518dba5c0aa4d86be5d4c9c7d3ba99a4
      assert_eq!(
          enabled.namespace_function_names(FRODEX_AGENT_OWNERSHIP_NAMESPACE),
          &[
-@@ -3057,7 +3057,7 @@ async fn multi_agent_v2_ownership_tools_use_separate_opt_in_namespace() {
+@@ -3048,7 +3048,7 @@ async fn multi_agent_v2_ownership_tools_use_separate_opt_in_namespace() {
              )
          })
      else {
@@ -397,7 +397,7 @@ index 9921a132dc7963eb54831c472edacbf3f343ab0c..cc3924a48ee07ffcaf7b8054fcb54eca
                          if incremental_tools {
                              config
 diff --git a/codex-rs/core/tests/suite/multi_agent_mode.rs b/codex-rs/core/tests/suite/multi_agent_mode.rs
-index aa086aaaa72c2825202e2145484450ddee23ae8c..18b1ffd3f1caeb512ccfddb9fb511687bca5ca29 100644
+index 2fd39666a778268eab5382fd88bb801ee42b3e9e..145737038bd858368a7746cae187f2f7ec9ef7c2 100644
 --- a/codex-rs/core/tests/suite/multi_agent_mode.rs
 +++ b/codex-rs/core/tests/suite/multi_agent_mode.rs
 @@ -128,6 +128,56 @@ async fn submit_turn(
@@ -545,10 +545,10 @@ index aa086aaaa72c2825202e2145484450ddee23ae8c..18b1ffd3f1caeb512ccfddb9fb511687
          })
          .build(&server)
 diff --git a/codex-rs/core/tests/suite/pending_input_persistence.rs b/codex-rs/core/tests/suite/pending_input_persistence.rs
-index 277f32cce21da4ad4c50815cc70dda7644ccb73b..4999b45c42054a6a798be3a4f8f390ba9e2d6be3 100644
+index f180f294231c13b4c185636c590896ff94056438..80ceec3a7db1419767f5a4089dd3ba708f3a67a6 100644
 --- a/codex-rs/core/tests/suite/pending_input_persistence.rs
 +++ b/codex-rs/core/tests/suite/pending_input_persistence.rs
-@@ -825,6 +825,11 @@ async fn cancelled_spawn_discards_provisional_child(caller: SpawnCaller) -> anyh
+@@ -966,6 +966,11 @@ async fn cancelled_spawn_discards_provisional_child(caller: SpawnCaller) -> anyh
                      .features
                      .enable(Feature::MultiAgentV2)
                      .expect("enable V2");
@@ -561,10 +561,10 @@ index 277f32cce21da4ad4c50815cc70dda7644ccb73b..4999b45c42054a6a798be3a4f8f390ba
              config
                  .features
 diff --git a/codex-rs/core/tests/suite/skills_extension.rs b/codex-rs/core/tests/suite/skills_extension.rs
-index bb68c4be1d833ede7daecc54efd16823ac9b6f8f..27f1b0db64e1b06ca40338262504abfe786515d1 100644
+index 1ec3f2ec0f3b964d65b52c366b508625a47b0f4b..8d1e79f3bb8c96967b4bc84ce450908891aed77b 100644
 --- a/codex-rs/core/tests/suite/skills_extension.rs
 +++ b/codex-rs/core/tests/suite/skills_extension.rs
-@@ -3627,6 +3627,13 @@ async fn production_turn_keeps_rebalanced_catalogs_stable_after_compaction_and_r
+@@ -3614,6 +3614,13 @@ async fn production_turn_keeps_rebalanced_catalogs_stable_after_compaction_and_r
              config.cloud_skill_enabled = true;
              config.model_provider.name = "Skills compaction test".to_string();
              config.model_post_turn_compact_threshold_percent = 50;
@@ -579,7 +579,7 @@ index bb68c4be1d833ede7daecc54efd16823ac9b6f8f..27f1b0db64e1b06ca40338262504abfe
                  .features
                  .enable(Feature::DeferredExecutor)
 diff --git a/codex-rs/core/tests/suite/spawn_agent_description.rs b/codex-rs/core/tests/suite/spawn_agent_description.rs
-index 85f32c046df217de67dae9263d20f0e66eeb96c8..d9f510125134560ba2bc3afa80a879c919705de6 100644
+index 179728bccf312b3639282c3c9190ef6bcf4e58d6..31e71f0e80e9cfb862582f90acd8370dc6eb0810 100644
 --- a/codex-rs/core/tests/suite/spawn_agent_description.rs
 +++ b/codex-rs/core/tests/suite/spawn_agent_description.rs
 @@ -346,6 +346,10 @@ pub(super) async fn model_catalog_refresh_requests(
@@ -594,10 +594,10 @@ index 85f32c046df217de67dae9263d20f0e66eeb96c8..d9f510125134560ba2bc3afa80a879c9
                  .features
                  .enable(Feature::Collab)
 diff --git a/codex-rs/features/src/feature_configs.rs b/codex-rs/features/src/feature_configs.rs
-index 7eb7f1ad1c5dd1d2f6d449182113c731e6b8d478..448c76d93f9e04148216fb8a516a54f5f30f39b3 100644
+index fece5419e961af25e1b430523096af44dd0ee60e..43a3b61a8024516c8ee48fdeeed27c90ca795548 100644
 --- a/codex-rs/features/src/feature_configs.rs
 +++ b/codex-rs/features/src/feature_configs.rs
-@@ -416,7 +416,7 @@ pub struct MultiAgentV2ConfigToml {
+@@ -465,7 +465,7 @@ pub struct MultiAgentV2ConfigToml {
      /// Use a session-scoped remote board instead of local storage.
      #[serde(skip_serializing_if = "Option::is_none")]
      pub message_board_remote: Option<RemoteMessageBoardConfigToml>,
@@ -607,10 +607,10 @@ index 7eb7f1ad1c5dd1d2f6d449182113c731e6b8d478..448c76d93f9e04148216fb8a516a54f5
      pub enable_thread_adoption: Option<bool>,
      #[serde(skip_serializing_if = "Option::is_none")]
 diff --git a/codex-rs/features/src/lib.rs b/codex-rs/features/src/lib.rs
-index 8d179d1c55a3d405c52f7f63dd7fa9a4f1f618d0..189b1d2d143b46dc65105def4ff7c893d169f61e 100644
+index 3c85966422326f762320d5a38ef0595e96074b91..26abc29ec4c006bb51f8ab26347c101121e2b89c 100644
 --- a/codex-rs/features/src/lib.rs
 +++ b/codex-rs/features/src/lib.rs
-@@ -1721,7 +1721,7 @@ pub const FEATURES: &[FeatureSpec] = &[
+@@ -1806,7 +1806,7 @@ pub const FEATURES: &[FeatureSpec] = &[
          id: Feature::MultiAgentV2,
          key: "multi_agent_v2",
          stage: Stage::Stable,
@@ -619,7 +619,7 @@ index 8d179d1c55a3d405c52f7f63dd7fa9a4f1f618d0..189b1d2d143b46dc65105def4ff7c893
      },
      FeatureSpec {
          id: Feature::ModelCatalogInContext,
-@@ -1780,8 +1780,8 @@ pub const FEATURES: &[FeatureSpec] = &[
+@@ -1865,8 +1865,8 @@ pub const FEATURES: &[FeatureSpec] = &[
      FeatureSpec {
          id: Feature::AgentPromptInjection,
          key: "agent_prompt_injection",
@@ -630,7 +630,7 @@ index 8d179d1c55a3d405c52f7f63dd7fa9a4f1f618d0..189b1d2d143b46dc65105def4ff7c893
      },
      FeatureSpec {
          id: Feature::SpawnCsv,
-@@ -2338,12 +2338,8 @@ pub const FEATURES: &[FeatureSpec] = &[
+@@ -2441,12 +2441,8 @@ pub const FEATURES: &[FeatureSpec] = &[
      FeatureSpec {
          id: Feature::GoalSupervisor,
          key: "goal_supervisor",
@@ -646,10 +646,10 @@ index 8d179d1c55a3d405c52f7f63dd7fa9a4f1f618d0..189b1d2d143b46dc65105def4ff7c893
      FeatureSpec {
          id: Feature::TokenBudget,
 diff --git a/codex-rs/features/src/tests.rs b/codex-rs/features/src/tests.rs
-index 1ab73f18fbe2017dfad6ec1f3d3fb91053d35261..12f573ffd5fbd897f56c87ee81d471ac7b1616e7 100644
+index 55b73a94249cf87adaa4ea079f343d0f6f00892e..a9310e1eb40f59dcfb252fb52155bb38934e0d76 100644
 --- a/codex-rs/features/src/tests.rs
 +++ b/codex-rs/features/src/tests.rs
-@@ -615,31 +615,49 @@ fn codex_hooks_is_legacy_alias_for_hooks() {
+@@ -639,31 +639,49 @@ fn codex_hooks_is_legacy_alias_for_hooks() {
  }
 
  #[test]

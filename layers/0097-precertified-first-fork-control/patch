@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 194a8e1a229a0dc2ff3be9ab17359b84e07db9e4..5627bcd7a18bbfab750a52ba35a7c4192a649447 100644
+index 2b8eb68bddc135990296c27254141d8a6ed91315..111b1ea054fa994b03f554eb8dbd78c0d2651135 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 @@ -2703,6 +2703,30 @@ async fn compacted_paginated_fork_rollout_file_opens_are_bounded() -> Result<()>

@@ -178,10 +178,10 @@ index 6be6ea3b255ddbd1fe9baffd39efdded38fcf215..134b7347175ca562925e883ea6db6d77
          &mut app_server,
          &required_id,
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 9a59b9591a40e6cff4edb97f2917197a95a962eb..246f4a23687d5ce05488aef3c4d13ef4bbba55dd 100644
+index 34b6cb00cba52531b2a29586f470ba5345dff50d..2a03a1c3d569c5ced439bceb0436d22f9f271168 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -2887,35 +2887,34 @@ impl ThreadManager {
+@@ -2903,35 +2903,34 @@ impl ThreadManager {
          let inherited_selection = options.environments.is_none();
          options.environments = options.environments.or(environments);
          if inherited_selection

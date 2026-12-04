@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 35f3ac141547f713c6c1bf003b95f8a621788cf7..47a2dc966b4e4c5c6619b40c4ffadc7df6a18801 100644
+index 005aab2638b720e2fe8e52d8eceb7872f0664cb9..ca9d5d32fb6715b659dfd9f02beacce53bcde8ef 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -220,6 +220,11 @@ async fn test_config_with_cli_overrides(
+@@ -221,6 +221,11 @@ async fn test_config_with_cli_overrides(
          "model".to_string(),
          TomlValue::String("gpt-5.5".to_string()),
      ));
@@ -14,7 +14,7 @@ index 35f3ac141547f713c6c1bf003b95f8a621788cf7..47a2dc966b4e4c5c6619b40c4ffadc7d
      let config = ConfigBuilder::without_managed_config_for_tests()
          .codex_home(home.path().to_path_buf())
          .cli_overrides(cli_overrides)
-@@ -4917,20 +4922,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -4916,20 +4921,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
              &[spawn_agent_call(&parent_spawn_call_id)],
          )
          .await;
@@ -77,7 +77,7 @@ index 35f3ac141547f713c6c1bf003b95f8a621788cf7..47a2dc966b4e4c5c6619b40c4ffadc7d
      );
      let copied_parent_context_count = lines
          .iter()
-@@ -5093,13 +5114,18 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5094,13 +5115,18 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
          .get_thread(resumed_thread_id)
          .await
          .expect("resumed copied-prefix child should be registered");
@@ -100,7 +100,7 @@ index 35f3ac141547f713c6c1bf003b95f8a621788cf7..47a2dc966b4e4c5c6619b40c4ffadc7d
 
      let _ = harness
          .control
-@@ -5841,6 +5867,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
+@@ -5842,6 +5868,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
          .cloned()
          .collect::<Vec<_>>();
      assert_eq!(recorded_parent_items.len(), items.len());
@@ -113,7 +113,7 @@ index 35f3ac141547f713c6c1bf003b95f8a621788cf7..47a2dc966b4e4c5c6619b40c4ffadc7d
          for (expected, recorded) in items.iter_mut().zip(&recorded_parent_items) {
              let source = recorded
 diff --git a/codex-rs/core/src/agent/host/spawn_tests.rs b/codex-rs/core/src/agent/host/spawn_tests.rs
-index 35cf04f8793180ff00beb6c97970827c1f7cdc07..bae4f38cb25f2ea2638371ddec46cfd773ecc950 100644
+index 3a282ccdcbf6a1095e8bb4e5697ad83e98c5780a..c3921f113c1e084bdd5421042450da47bfb95fb2 100644
 --- a/codex-rs/core/src/agent/host/spawn_tests.rs
 +++ b/codex-rs/core/src/agent/host/spawn_tests.rs
 @@ -36,6 +36,16 @@ use std::task::Poll;
@@ -165,7 +165,7 @@ index 35cf04f8793180ff00beb6c97970827c1f7cdc07..bae4f38cb25f2ea2638371ddec46cfd7
      let manager = ThreadManager::with_models_provider_and_home_for_tests(
          CodexAuth::from_api_key("dummy"),
          config.model_provider.clone(),
-@@ -262,10 +267,7 @@ async fn same_manager_creation_retains_step_executor_and_shares_exec_policy() ->
+@@ -268,10 +273,7 @@ async fn same_manager_creation_retains_step_executor_and_shares_exec_policy() ->
  #[tokio::test]
  async fn prepared_spawn_captures_policy_after_fork_history() -> anyhow::Result<()> {
      let home = tempfile::tempdir()?;
@@ -177,33 +177,33 @@ index 35cf04f8793180ff00beb6c97970827c1f7cdc07..bae4f38cb25f2ea2638371ddec46cfd7
      config.features.enable(Feature::MultiAgentV2)?;
      let manager = ThreadManager::with_models_provider_and_home_for_tests(
          CodexAuth::from_api_key("dummy"),
-diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 7649a86cd4f74edcff6f9ae1ba9daac78cecc9c3..e5fa0c7366a69649613bbe568c614317b8c36946 100644
---- a/codex-rs/core/src/environment_selection.rs
-+++ b/codex-rs/core/src/environment_selection.rs
-@@ -5893,6 +5893,17 @@ mod tests {
-         let attempt = admission.initial_recovery.as_ref().expect("attempt");
-         environments.update_selections(std::slice::from_ref(&local));
-         assert!(attempt.revoked.is_cancelled());
-+        assert_eq!(environments.selections(), [local.clone()]);
-+        let snapshot = environments.snapshot_now();
-+        assert_eq!(snapshot.to_selections(), [local.clone()]);
-+        assert_eq!(snapshot.inherited_default_secondary_count(), 0);
-+        // MCP lookup must still see the denial for the rest of this step.
-+        assert_eq!(snapshot.all_selections(), [local.clone(), rejection]);
-+        assert!(
-+            environments
-+                .begin_default_secondary_admissions(std::slice::from_ref(&local), &defaults)
-+                .is_none()
-+        );
-         assert_eq!(environments.snapshot_now().all_selections(), [local]);
-     }
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index 8cbc184223b6a451e128c252e8291d61fef0bf49..bc548ca7b99d7468880cf7a9cc531d00dfa13c06 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -2146,6 +2146,17 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
+     let attempt = admission.initial_recovery.as_ref().expect("attempt");
+     environments.update_selections(std::slice::from_ref(&local));
+     assert!(attempt.revoked.is_cancelled());
++    assert_eq!(environments.selections(), [local.clone()]);
++    let snapshot = environments.snapshot_now();
++    assert_eq!(snapshot.to_selections(), [local.clone()]);
++    assert_eq!(snapshot.inherited_default_secondary_count(), 0);
++    // MCP lookup must still see the denial for the rest of this step.
++    assert_eq!(snapshot.all_selections(), [local.clone(), rejection]);
++    assert!(
++        environments
++            .begin_default_secondary_admissions(std::slice::from_ref(&local), &defaults)
++            .is_none()
++    );
+     assert_eq!(environments.snapshot_now().all_selections(), [local]);
+ }
 
 diff --git a/codex-rs/core/src/session/rollout_reconstruction_tests.rs b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
-index 3dd6a82de0db8b7bb7be60611da653d65e7402c8..bcc91d2a8838eebbe02edef49eb421823f2030bf 100644
+index 4bb1973823475ec11bcca78a2578dc667274836c..7c6b77cfb8fc8c47c8b94d5e2ef8116692c79170 100644
 --- a/codex-rs/core/src/session/rollout_reconstruction_tests.rs
 +++ b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
-@@ -6217,10 +6217,14 @@ async fn reconstruction_preserves_legacy_only_review_input_applicability() {
+@@ -6228,10 +6228,14 @@ async fn reconstruction_preserves_legacy_only_review_input_applicability() {
      assert_eq!(predecessor.retained_context, thread_owned);
  }
 
@@ -221,7 +221,7 @@ index 3dd6a82de0db8b7bb7be60611da653d65e7402c8..bcc91d2a8838eebbe02edef49eb42182
      let home = tempfile::tempdir().expect("isolated CODEX_HOME");
      let (session, mut turn_context) = make_session_and_context().await;
      turn_context.history_mode = ThreadHistoryMode::Paginated;
-@@ -6242,21 +6246,28 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
+@@ -6253,21 +6257,28 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
          None,
          codex_protocol::openai_models::TruncationPolicyConfig::bytes(small_budget).into(),
      );
@@ -813,10 +813,10 @@ index b9eb689dd72f3835462bc69884527bf31556dd27..042bb9335694886d9064a73fd5f31b65
          "parameters": {
            "additionalProperties": false,
 diff --git a/codex-rs/core/tests/suite/compact.rs b/codex-rs/core/tests/suite/compact.rs
-index a7c204145912d8b864e508d13e269538e83bbaef..f55736dedaf4cfb8c48338c25c1d419aa9833720 100644
+index 2fdc9c553b3709a524905311299061631ec5d4a1..581bd164b79968b3c330d7a130da0e359c8a97e9 100644
 --- a/codex-rs/core/tests/suite/compact.rs
 +++ b/codex-rs/core/tests/suite/compact.rs
-@@ -5004,7 +5004,8 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5133,7 +5133,8 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
          config.model_provider = model_provider;
          set_test_compact_prompt(config);
      });
@@ -826,7 +826,7 @@ index a7c204145912d8b864e508d13e269538e83bbaef..f55736dedaf4cfb8c48338c25c1d419a
 
      codex
          .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-@@ -5020,8 +5021,10 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5149,8 +5150,10 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
          "author": "/root/worker", "recipient": "/root",
          "content": [{"type": "input_text", "text": "Message Type: FINAL_ANSWER\nThe worker found a release blocker."}],
      });
@@ -838,7 +838,7 @@ index a7c204145912d8b864e508d13e269538e83bbaef..f55736dedaf4cfb8c48338c25c1d419a
          .await
          .unwrap();
 
-@@ -5050,16 +5053,18 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5179,16 +5182,18 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
      wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
      let requests = responses_mock.requests();
@@ -1158,10 +1158,10 @@ index 931302ead474f9289d400850514bcc27a13c66f3..48d8bc151f7e40c465639621fc8940a1
              configure_mcp_with_env_and_timeout(
                  config,
 diff --git a/codex-rs/core/tests/suite/mcp_tool_cache.rs b/codex-rs/core/tests/suite/mcp_tool_cache.rs
-index 4b5ebca14c1018dc2af71df2c1e291acbe66355f..24d872c39f545a48124eddad2df4875e82a34e95 100644
+index fe47ac7e2393fab13a92741135a0cf65df128779..92dbab87ff324b493ea890d1177a85966582b152 100644
 --- a/codex-rs/core/tests/suite/mcp_tool_cache.rs
 +++ b/codex-rs/core/tests/suite/mcp_tool_cache.rs
-@@ -54,6 +54,7 @@ use test_case::test_case;
+@@ -55,6 +55,7 @@ use test_case::test_case;
 
  use super::rmcp_client::remote_aware_environment_id;
  use super::rmcp_client::remote_aware_stdio_server_bin;
@@ -1169,7 +1169,7 @@ index 4b5ebca14c1018dc2af71df2c1e291acbe66355f..24d872c39f545a48124eddad2df4875e
 
  const SERVER_NAME: &str = "cached_rmcp";
  const NAMESPACE: &str = "mcp__cached_rmcp";
-@@ -612,14 +613,11 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
+@@ -613,14 +614,11 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
      let responses_server = responses::start_mock_server().await;
      let command = remote_aware_stdio_server_bin()?;
      let environment_id = remote_aware_environment_id();
@@ -1187,7 +1187,7 @@ index 4b5ebca14c1018dc2af71df2c1e291acbe66355f..24d872c39f545a48124eddad2df4875e
              config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
              config
 diff --git a/codex-rs/core/tests/suite/rmcp_client.rs b/codex-rs/core/tests/suite/rmcp_client.rs
-index 1dd6f638eaebfe316b5471d8d67c745399979027..a6375cddf67cd01960199679492842fbea54c1ed 100644
+index a08d3376b7f43d11f8b70bb5dec42002bfda41fa..1ee6621512d7aa6a1613b3effa1239d9ad753d4e 100644
 --- a/codex-rs/core/tests/suite/rmcp_client.rs
 +++ b/codex-rs/core/tests/suite/rmcp_client.rs
 @@ -113,6 +113,7 @@ use core_test_support::skip_if_wine_exec;
@@ -1484,19 +1484,19 @@ index a85cc7acb421970b7e6e6ab7aec15f5b97842083..2942dd644e8c8cf40688d024d529052a
      <MULTI_AGENT_MODE>
  04:message/user:
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__cached_stdio_stays_dormant_in_a_new_chat_until_first_use.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__cached_stdio_stays_dormant_in_a_new_chat_until_first_use.snap
-index d776f3c985ce4c0c8d18fd70b209b27b14ab7189..be04c095dd53184625f97ac617e983d8e19a14ee 100644
+index bab33bef8e94d0aaa1a76c43760cbc5e9be14845..dd4eb6b9c48ec0786189455da950bd60bfbecbcd 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__cached_stdio_stays_dormant_in_a_new_chat_until_first_use.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__cached_stdio_stays_dormant_in_a_new_chat_until_first_use.snap
-@@ -14,7 +14,7 @@ Settings:
-   store: false
+@@ -15,7 +15,7 @@ Settings:
    stream: true
+   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
    tool_choice: "auto"
 -  tools (11; hash=067d271a36f2eb01):
 +  tools (13; hash=a015a4fb6f7da353):
      - function/exec_command: Runs a command in a PTY, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=24f4b6739dd5d940
      - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
      - function/list_mcp_resources: Lists resources provided by MCP servers. Resources allow servers to share data that provides cont...; args=[cursor, server]; hash=6792edaff13561bd
-@@ -22,13 +22,20 @@ Settings:
+@@ -23,13 +23,20 @@ Settings:
      - function/read_mcp_resource: Read a specific resource from an MCP server given the server name and resource URI.; args=[server, uri]; hash=24246896b39008ae
      - function/update_plan: Updates the task plan. Provide an optional explanation and a list of plan items, each with a step...; args=[explanation, plan]; hash=cbba5ed302a9c0eb
      - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
@@ -1521,7 +1521,7 @@ index d776f3c985ce4c0c8d18fd70b209b27b14ab7189..be04c095dd53184625f97ac617e983d8
      - namespace/mcp__cached_rmcp: Use the tools from cached-helper.; hash=504240b4b47f91f5
        - function/cwd
        - function/echo
-@@ -36,47 +43,89 @@ Settings:
+@@ -37,47 +44,89 @@ Settings:
  -- request 1 (request) --
  00:message/developer:
      <MODEL_INSTRUCTIONS>
@@ -1762,12 +1762,12 @@ index 37588d2f710733278e108b287570adb84f4a6ad1..f4d3675e49cca0d0358d18a450c573ac
 +07:function_call_output:Wall time: <DURATION> seconds
      Output: | Sora
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
-index 4add8185f895a35626428bddd4134f42fcdd5bc5..3723a0553e5df0b4472229445df00a3bad547996 100644
+index 6918bab5b4d64d97360e09b1019164319b7fd814..69c139d2a1d9f317bd07b9d31065d31e3636db13 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
-@@ -14,7 +14,7 @@ Settings:
-   store: false
+@@ -15,7 +15,7 @@ Settings:
    stream: true
+   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
    tool_choice: "auto"
 -  tools (7; hash=c95f91442f992620):
 +  tools (7; hash=720ca2c60403f825):

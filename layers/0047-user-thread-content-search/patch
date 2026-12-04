@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index 9053a32e1636013424c285fa771bafb73fd5ffc4..9f6ee89cf7a087163bfe9e912c12c72b3e5576a4 100644
+index 5af2149378591ae5e9759790b6024bfbc8ba7c81..745d55c954927497971004dad53fabd14ff4a534 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
 @@ -32,6 +32,10 @@ unreadable, or blank. It never falls back to the other memory version.
@@ -38,7 +38,7 @@ index cf46f8b623cddadbcf5fb966cc1ae157215da299..1e1b9ff8558fbe573022e495139bea1a
          let patterns = Arc::clone(self.compiled_patterns()?);
          lines
 diff --git a/codex-rs/state/src/runtime/threads.rs b/codex-rs/state/src/runtime/threads.rs
-index b78c6884db0213eae23dfbcc7d82d00f9e8409d2..310cdf6b62393b3aee95b32f051bb7cc775b7076 100644
+index 314931d1200a66b4a93b3c214f42ae0cf0d2b338..f055fe6c4676304a30249554523b01851556de73 100644
 --- a/codex-rs/state/src/runtime/threads.rs
 +++ b/codex-rs/state/src/runtime/threads.rs
 @@ -819,7 +819,20 @@ ON CONFLICT(child_thread_id) DO NOTHING

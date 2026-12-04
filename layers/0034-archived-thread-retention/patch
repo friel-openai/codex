@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 7aae34360e7c91cc1db59d53d23880a8f90a419a..14939145fa36bf13a4c8107fd3fa654eeac12852 100644
+index e6064153a2b9f59205449ca54c6fa696c5b0e19f..517539c4c88dc499b3b924f5a2b634642aeaac83 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -2607,6 +2607,7 @@ dependencies = [
+@@ -2649,6 +2649,7 @@ dependencies = [
   "chrono",
   "clap",
   "clap_complete",
@@ -10,7 +10,7 @@ index 7aae34360e7c91cc1db59d53d23880a8f90a419a..14939145fa36bf13a4c8107fd3fa654e
   "codex-api",
   "codex-app-server",
   "codex-app-server-client",
-@@ -2636,6 +2637,7 @@ dependencies = [
+@@ -2678,6 +2679,7 @@ dependencies = [
   "codex-login",
   "codex-mcp",
   "codex-memories-write",
@@ -39,10 +39,10 @@ index 0a90b46866eddc8895c3381d622f592dbe7d6e57..d07c44521877d90331d2b7b1144c0fac
  codex-model-provider = { workspace = true }
  codex-models-manager = { workspace = true }
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index 7e0ac39a28f19bf7572d738c0e2113f860cdc634..6ee7809d2757cd24d08c4aafea40f01f5a7fa0b0 100644
+index befae23b6465bec7c5f9f41faf260f64fc242bc9..fe1a2b10726cef624f4a6541073d8b2a4431aee7 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
-@@ -76,6 +76,7 @@ mod mcp_login;
+@@ -75,6 +75,7 @@ mod mcp_login;
  mod migrate_nfs_db;
  mod migrate_rollouts;
  mod plugin_cmd;
@@ -50,7 +50,7 @@ index 7e0ac39a28f19bf7572d738c0e2113f860cdc634..6ee7809d2757cd24d08c4aafea40f01f
  mod queue_cmd;
  mod remote_control_cmd;
  #[cfg(target_os = "windows")]
-@@ -230,6 +231,9 @@ enum Subcommand {
+@@ -228,6 +229,9 @@ enum Subcommand {
      /// [experimental] Migrate configured SQLite databases to DELETE mode in place.
      MigrateNfsDb(migrate_nfs_db::MigrateNfsDbCommand),
 
@@ -60,7 +60,7 @@ index 7e0ac39a28f19bf7572d738c0e2113f860cdc634..6ee7809d2757cd24d08c4aafea40f01f
      /// Unarchive a saved session by id or session name.
      Unarchive(SessionArchiveCommand),
 
-@@ -1668,6 +1672,14 @@ async fn dispatch_cli(
+@@ -1687,6 +1691,14 @@ async fn dispatch_cli(
              )
              .await?;
          }
@@ -75,7 +75,7 @@ index 7e0ac39a28f19bf7572d738c0e2113f860cdc634..6ee7809d2757cd24d08c4aafea40f01f
          Some(Subcommand::Unarchive(cmd)) => {
              let output = run_session_archive_cli_command(
                  codex_tui::SessionArchiveAction::Unarchive,
-@@ -2442,6 +2454,7 @@ fn unsupported_subcommand_name_for_strict_config(
+@@ -2458,6 +2470,7 @@ fn unsupported_subcommand_name_for_strict_config(
          Some(Subcommand::Plugin(_)) => Some("plugin"),
          Some(Subcommand::MigrateRollouts(_)) => Some("migrate-rollouts"),
          Some(Subcommand::MigrateNfsDb(_)) => Some("migrate-nfs-db"),
@@ -83,7 +83,7 @@ index 7e0ac39a28f19bf7572d738c0e2113f860cdc634..6ee7809d2757cd24d08c4aafea40f01f
          #[cfg(any(target_os = "macos", target_os = "windows"))]
          Some(Subcommand::App(_)) => Some("app"),
          Some(Subcommand::Login(_)) => Some("login"),
-@@ -4450,6 +4463,55 @@ enabled = true
+@@ -4477,6 +4490,55 @@ enabled = true
          );
      }
 
@@ -317,7 +317,7 @@ index 0000000000000000000000000000000000000000..1048e404e595fc4c8f2b62bce2b4d9a1
 +    }
 +}
 diff --git a/codex-rs/thread-store/src/lib.rs b/codex-rs/thread-store/src/lib.rs
-index 00adb3c610417e259ac38d495b0105f0a497c2e7..42de362c6dcf2be8343c35ed2b395cbc3a149cee 100644
+index 838ec196fa7eeba00c043e02aa444e841c0ab14c..193dd2ff57422036ff1efdfb0bfcd28e77fec43d 100644
 --- a/codex-rs/thread-store/src/lib.rs
 +++ b/codex-rs/thread-store/src/lib.rs
 @@ -36,6 +36,7 @@ pub use in_memory::InMemoryThreadStore;
@@ -329,10 +329,10 @@ index 00adb3c610417e259ac38d495b0105f0a497c2e7..42de362c6dcf2be8343c35ed2b395cbc
  pub use local::LocalThreadStoreConfig;
  pub use local::RolloutMigrationAdditionalFreeSpace;
 diff --git a/codex-rs/thread-store/src/local/delete_thread.rs b/codex-rs/thread-store/src/local/delete_thread.rs
-index b39c6d4c14834b1f9d9f7142e85f16b3a09571a8..fdb9b2e6dd2c05fe0489d5878359f33f882c215f 100644
+index 633c0b82ce5d129158c3a2a86884e379fc5281f6..9bda7910d36e4278e9a093e116afd037d3ece4e9 100644
 --- a/codex-rs/thread-store/src/local/delete_thread.rs
 +++ b/codex-rs/thread-store/src/local/delete_thread.rs
-@@ -72,8 +72,8 @@ fn check_attached_children(
+@@ -82,8 +82,8 @@ fn check_attached_children(
 
  /// A physical rollout whose ownership has been checked before any deletion-side effects.
  #[derive(Clone)]
@@ -343,7 +343,7 @@ index b39c6d4c14834b1f9d9f7142e85f16b3a09571a8..fdb9b2e6dd2c05fe0489d5878359f33f
      rollout_id: RolloutId,
      /// Noncanonical files are authenticated individually and must not authorize sibling deletion.
      authenticated_noncanonical: bool,
-@@ -326,7 +326,7 @@ fn referenced_thread_error(thread_id: codex_protocol::ThreadId) -> ThreadStoreEr
+@@ -336,7 +336,7 @@ fn referenced_thread_error(thread_id: codex_protocol::ThreadId) -> ThreadStoreEr
      }
  }
 
@@ -352,7 +352,7 @@ index b39c6d4c14834b1f9d9f7142e85f16b3a09571a8..fdb9b2e6dd2c05fe0489d5878359f33f
      store: &LocalThreadStore,
      thread_id: ThreadId,
  ) -> ThreadStoreResult<Vec<OwnedRollout>> {
-@@ -471,7 +471,7 @@ async fn owned_rollouts_for_thread(
+@@ -481,7 +481,7 @@ async fn owned_rollouts_for_thread(
      Ok(owned_rollouts)
  }
 
@@ -361,7 +361,7 @@ index b39c6d4c14834b1f9d9f7142e85f16b3a09571a8..fdb9b2e6dd2c05fe0489d5878359f33f
      store: &LocalThreadStore,
      thread_id: codex_protocol::ThreadId,
      owned_rollouts: Vec<OwnedRollout>,
-@@ -532,9 +532,9 @@ async fn delete_thread_after_reference_check(
+@@ -551,9 +551,9 @@ async fn delete_thread_after_reference_check(
  }
 
  /// Records whether a failed deletion has already removed the thread's readable rollout data.
@@ -375,7 +375,7 @@ index b39c6d4c14834b1f9d9f7142e85f16b3a09571a8..fdb9b2e6dd2c05fe0489d5878359f33f
 
  impl DeleteThreadFailure {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index b7ce1758979f0f196ccfb35e38975f74c17bd5dd..9b0f130a1d7b41364695b8bc8557efdef8e78780 100644
+index e67e76d5948750bf9813e8bca548924ae269ba67..2590ba2c74b257b2b6c1f00fc460f3b02337bf68 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -18,6 +18,7 @@ mod paginated_fork;
@@ -386,7 +386,7 @@ index b7ce1758979f0f196ccfb35e38975f74c17bd5dd..9b0f130a1d7b41364695b8bc8557efde
  mod read_thread;
  mod revert_thread;
  mod rollout_migration;
-@@ -150,6 +151,7 @@ use crate::UpdateProjectParams;
+@@ -151,6 +152,7 @@ use crate::UpdateProjectParams;
  use crate::UpdateThreadMetadataParams;
  use crate::UpdatedProject;
 

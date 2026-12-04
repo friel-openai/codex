@@ -11,10 +11,10 @@ index a49858a4b22170f933cac1cfc7e065e18d17104f..3b7714e1ee0d5c7ee451a95436e00afa
  pub use maintenance::MAX_CONCURRENT_ROLLOUT_MIGRATIONS;
  pub use maintenance::RolloutMaintenanceGuard;
 diff --git a/codex-rs/rollout/src/list.rs b/codex-rs/rollout/src/list.rs
-index a81833c5c55f50bbce8b69ba1987c789270625e7..36b510a58e14bdcf04a2d48bb6586b6aeb5ca210 100644
+index 1dab4cbb950662a71d7bbd3b98b69d237ba7fb9b..84cace36003f101154d98ae9ead382a6e9709ad5 100644
 --- a/codex-rs/rollout/src/list.rs
 +++ b/codex-rs/rollout/src/list.rs
-@@ -2296,8 +2296,27 @@ pub async fn index_rollout_paths_by_rollout_id(
+@@ -2295,8 +2295,27 @@ pub async fn index_rollout_paths_by_rollout_id(
  pub async fn snapshot_rollout_paths_by_rollout_id(
      codex_home: &Path,
      rollout_ids: &HashSet<RolloutId>,
@@ -42,7 +42,7 @@ index a81833c5c55f50bbce8b69ba1987c789270625e7..36b510a58e14bdcf04a2d48bb6586b6a
      let mut directories = DirectorySnapshot {
          directories: Vec::new(),
          valid: true,
-@@ -2306,9 +2325,18 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
+@@ -2305,9 +2324,18 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
          visit_rollout_filenames_recording::<()>(
              codex_home.join(subdir).as_path(),
              /*excluded_path*/ None,
@@ -63,7 +63,7 @@ index a81833c5c55f50bbce8b69ba1987c789270625e7..36b510a58e14bdcf04a2d48bb6586b6a
                  ControlFlow::Continue(())
              },
              Some(&mut directories),
-@@ -2318,6 +2346,9 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
+@@ -2317,6 +2345,9 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
      if !directories.valid {
          return Ok(None);
      }

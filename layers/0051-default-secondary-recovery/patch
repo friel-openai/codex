@@ -370,7 +370,7 @@ index 004f7eacf91aab4a9adbc254bf46317211c9c9ea..6be6ea3b255ddbd1fe9baffd39efdded
      assert_eq!(command["params"]["metadata"]["threadId"], thread_id);
      assert_eq!(command["params"]["metadata"]["toolCallId"], LATER_CALL);
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 1a00f78fd14048c70270085deb4f79bff18d7b8b..cc7a48d83529b0ba753bd39a68dfbcf9e7774a05 100644
+index 0520efa48920544b660c67b92ca019a01b6e1c9d..5a571ced3825013ef93ed940c0fef16513ebcc8d 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -6,6 +6,7 @@ use std::sync::Arc;
@@ -577,24 +577,6 @@ index 1a00f78fd14048c70270085deb4f79bff18d7b8b..cc7a48d83529b0ba753bd39a68dfbcf9
                              {
                                  attempt.revoked = revoked.clone();
                                  environment.initial_recovery =
-@@ -3076,7 +2979,7 @@ mod tests {
-                 .await;
-         let original = Arc::new(InitialDefaultSecondary {
-             rejection: rejection.clone(),
--            registration: InitialSecondaryRegistration::First(capture),
-+            registration: InitialSecondaryRegistration::First(Arc::new(capture)),
-             revoked: CancellationToken::new(),
-             background: None,
-         });
-@@ -3115,7 +3018,7 @@ mod tests {
-                 .await;
-         let original = Arc::new(InitialDefaultSecondary {
-             rejection: rejection.clone(),
--            registration: InitialSecondaryRegistration::First(capture),
-+            registration: InitialSecondaryRegistration::First(Arc::new(capture)),
-             revoked: CancellationToken::new(),
-             background: None,
-         });
 diff --git a/codex-rs/core/src/environment_selection/secondary_verifier.rs b/codex-rs/core/src/environment_selection/secondary_verifier.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..58b60059f2b43a5e71be0f9d6a2fef10ab3b7387
@@ -844,8 +826,30 @@ index 0000000000000000000000000000000000000000..58b60059f2b43a5e71be0f9d6a2fef10
 +        self.replace_result(None);
 +    }
 +}
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index 871f265a9b6c782c65650f0fc8ce2a1794c6c71e..916ef711147874403495512f819bb258f334789b 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -419,7 +419,7 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
+             .await;
+     let original = Arc::new(InitialDefaultSecondary {
+         rejection: rejection.clone(),
+-        registration: InitialSecondaryRegistration::First(capture),
++        registration: InitialSecondaryRegistration::First(Arc::new(capture)),
+         revoked: CancellationToken::new(),
+         background: None,
+     });
+@@ -458,7 +458,7 @@ async fn captured_non_remote_registration_cannot_be_admitted_as_a_secondary() {
+             .await;
+     let original = Arc::new(InitialDefaultSecondary {
+         rejection: rejection.clone(),
+-        registration: InitialSecondaryRegistration::First(capture),
++        registration: InitialSecondaryRegistration::First(Arc::new(capture)),
+         revoked: CancellationToken::new(),
+         background: None,
+     });
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index 912ff8b5b6121461228663456ff88469982d7dd4..7907a026a5bf2f56d65adf8383d755e25d4c6ab4 100644
+index 8bd81f69ba0931c61d71d7ac7283c79847f326ae..bff392ef9b6612be0538775cb6fb276d6a1b560c 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
 @@ -16,6 +16,7 @@ use tracing::debug_span;
@@ -856,7 +860,7 @@ index 912ff8b5b6121461228663456ff88469982d7dd4..7907a026a5bf2f56d65adf8383d755e2
  use crate::session::thread_settings;
  use crate::session::turn_input;
 
-@@ -335,6 +336,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -490,6 +491,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
          let mut state = sess.state.lock().await;
          // Stop admission and take the current warmup together so resume cannot replace it.
          state.shutting_down = true;
@@ -869,10 +873,10 @@ index 912ff8b5b6121461228663456ff88469982d7dd4..7907a026a5bf2f56d65adf8383d755e2
      };
      if let Some(startup_prewarm) = startup_prewarm {
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index f761bb52d5333aa1bc1d441587cea725ea874864..e62055a08e3b74bd5fd680a29dee9b46f39b2272 100644
+index f047259871160cc612c7f2c85f9328c6ad23b289..6ae96042cbb3b129bb88c38a249ca4d4ddd485a3 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -496,7 +496,7 @@ impl SessionConfiguration {
+@@ -502,7 +502,7 @@ impl SessionConfiguration {
                          if Arc::ptr_eq(previous, current))
                  })
              {

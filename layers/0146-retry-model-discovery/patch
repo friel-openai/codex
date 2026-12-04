@@ -1,5 +1,5 @@
 diff --git a/codex-rs/models-manager/src/manager.rs b/codex-rs/models-manager/src/manager.rs
-index 8e3c5ab9693c1490b8fb4636a952af320f313822..3d121331bf367750c5e9a48cf33a5cec91d499ea 100644
+index a785f7ed4f833abb0bb5175ee8b814465a22d179..13c474bb46d6d0db9361893c925a468e476712eb 100644
 --- a/codex-rs/models-manager/src/manager.rs
 +++ b/codex-rs/models-manager/src/manager.rs
 @@ -265,7 +265,7 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
@@ -123,7 +123,7 @@ index 8e3c5ab9693c1490b8fb4636a952af320f313822..3d121331bf367750c5e9a48cf33a5cec
      async fn fetch_and_update_models(
          &self,
          http_client_factory: &HttpClientFactory,
-@@ -1426,14 +1476,15 @@ impl OpenAiModelsManager {
+@@ -1442,14 +1492,15 @@ impl OpenAiModelsManager {
              codex_otel::start_global_timer("codex.remote_models.load_cache.duration_ms", &[]);
          let client_version = crate::client_version_to_whole();
          info!(client_version, "models cache: evaluating cache eligibility");
@@ -143,7 +143,7 @@ index 8e3c5ab9693c1490b8fb4636a952af320f313822..3d121331bf367750c5e9a48cf33a5cec
              {
                  return false;
              }
-@@ -1460,13 +1511,19 @@ impl OpenAiModelsManager {
+@@ -1476,13 +1527,19 @@ impl OpenAiModelsManager {
              );
              return false;
          }

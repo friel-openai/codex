@@ -483,10 +483,10 @@ index 2ae267346fe7a56bdf0575cfcbc6a2ce352890b9..9f2052d10ea9ec785015ad8fe5a94a70
  async fn lineage_reads_page_across_parent_and_child_segments() {
      assert_native_lineage_pagination(
 diff --git a/codex-rs/thread-store/src/local/thread_history/search.rs b/codex-rs/thread-store/src/local/thread_history/search.rs
-index 4d71a1abf4af846a9590f7a2562463d8898996f4..f2e2ba585626886f65deb7f78c719440222f88d5 100644
+index 7731868582a880ffe50128877ad4dca1ef49f85f..47c966f7f26555e144a485e2ec1eac122f0f3ce6 100644
 --- a/codex-rs/thread-store/src/local/thread_history/search.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/search.rs
-@@ -153,8 +153,7 @@ FROM (
+@@ -156,8 +156,7 @@ FROM (
        )
        AND items.rollout_ordinal >= ?
        AND items.rollout_ordinal < ?
@@ -496,7 +496,7 @@ index 4d71a1abf4af846a9590f7a2562463d8898996f4..f2e2ba585626886f65deb7f78c719440
 
      UNION ALL
 
-@@ -173,8 +172,7 @@ FROM (
+@@ -176,8 +175,7 @@ FROM (
        AND turns.final_agent_item_id IS NOT NULL
        AND items.rollout_ordinal >= ?
        AND items.rollout_ordinal < ?
@@ -506,7 +506,7 @@ index 4d71a1abf4af846a9590f7a2562463d8898996f4..f2e2ba585626886f65deb7f78c719440
  )
  ORDER BY rollout_ordinal ASC
          "#,
-@@ -182,11 +180,13 @@ ORDER BY rollout_ordinal ASC
+@@ -185,11 +183,13 @@ ORDER BY rollout_ordinal ASC
          .bind(projection_rollout_id.to_string())
          .bind(next_rollout_ordinal)
          .bind(end_rollout_ordinal)
@@ -520,7 +520,7 @@ index 4d71a1abf4af846a9590f7a2562463d8898996f4..f2e2ba585626886f65deb7f78c719440
          .bind(segment_start_ordinal)
          .bind(end_rollout_ordinal)
          .fetch(pool);
-@@ -195,6 +195,15 @@ ORDER BY rollout_ordinal ASC
+@@ -198,6 +198,15 @@ ORDER BY rollout_ordinal ASC
          let mut matching_occurrences = 0_usize;
          while let Some(row) = rows.try_next().await.map_err(thread_history_error)? {
              let row = candidate_row(row)?;
@@ -536,7 +536,7 @@ index 4d71a1abf4af846a9590f7a2562463d8898996f4..f2e2ba585626886f65deb7f78c719440
              let item = serde_json::from_str::<ThreadItemPayload>(row.item_json.as_str()).map_err(
                  |err| ThreadStoreError::Internal {
                      message: format!("failed to deserialize stored thread item: {err}"),
-@@ -241,9 +250,13 @@ ORDER BY rollout_ordinal ASC
+@@ -244,9 +253,13 @@ ORDER BY rollout_ordinal ASC
              } else if let Some(ordinal) = effective_turn_ordinals.get(&row.turn_id) {
                  *ordinal
              } else {

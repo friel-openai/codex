@@ -165,7 +165,7 @@ index 965ba89630ed6c9e8259527d0c76fbc190d44b8c..cd8f0527ddf293208985af3287c46f45
                      Some(json!({
                          "label": "child",
 diff --git a/codex-rs/core/tests/suite/mcp_turn_metadata.rs b/codex-rs/core/tests/suite/mcp_turn_metadata.rs
-index 598b2523a2af85276211abcffce8c0014f952dd8..d71672772e644365937c4445d9411a95b7d9e45d 100644
+index b3a4ff5807f2dde1794681ac1c619d1dfbe2f50e..af679b1f0d72024b53c31e57d57dd9b2972cefa9 100644
 --- a/codex-rs/core/tests/suite/mcp_turn_metadata.rs
 +++ b/codex-rs/core/tests/suite/mcp_turn_metadata.rs
 @@ -53,7 +53,6 @@ use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
@@ -249,10 +249,10 @@ index 51d7cacd973a94dddf99a9a7ecb61a7dced92bbb..9ce6e55b19da93f42453d16597f2fed2
          .fork_prepared_thread(
              StartThreadOptions {
 diff --git a/codex-rs/core/tests/suite/scenarios.rs b/codex-rs/core/tests/suite/scenarios.rs
-index 0939a500d8eb4b1d7e6085302707103db180c576..8726cdb0116342049412c7517462d2d2a2dc6494 100644
+index 82c5a16fffb674cac8116cffeaf1850e543f32ca..4c0442fdc6594023ecf357a66115b43ace671e26 100644
 --- a/codex-rs/core/tests/suite/scenarios.rs
 +++ b/codex-rs/core/tests/suite/scenarios.rs
-@@ -3655,7 +3655,7 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
+@@ -3719,7 +3719,7 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
      );
      let mut resume_options = StartThreadOptions::new(options.config.clone());
      resume_options.environments = options.environments.clone();

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 7c239b621052939293ceaf372eab7f31b39682dd..6ebb6a9f39b6b1220ace2e6825365e261d2063ed 100644
+index b63ab8d0744b31118732a6e353d2ba5eeddb1203..d5aee96500b09df5aa244f542089215e8d51223c 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4409,13 +4409,50 @@ impl ThreadRequestProcessor {
+@@ -4416,13 +4416,50 @@ impl ThreadRequestProcessor {
                      err => internal_error(format!("failed to list thread history: {err}")),
                  })?
          };
@@ -57,10 +57,10 @@ index 7c239b621052939293ceaf372eab7f31b39682dd..6ebb6a9f39b6b1220ace2e6825365e26
              turns.push(turn);
          }
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 3bf3301205aa1c400205c495605c2e97610fbe87..e5552c90fd90434458b17d0375bd7d8b5833eef2 100644
+index 39e0ffd23b9a87ea1b2e1e8fbb3e0ae7a372d15b..aa8804d69de0ac1e266b5270ad199cb1211537d4 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -634,6 +634,15 @@ impl LocalThreadStore {
+@@ -635,6 +635,15 @@ impl LocalThreadStore {
          thread_history::try_list_uncertified_turn_items(self, params).await
      }
 
@@ -77,10 +77,10 @@ index 3bf3301205aa1c400205c495605c2e97610fbe87..e5552c90fd90434458b17d0375bd7d8b
      pub async fn try_projected_source_resume_backwards_cursors(
          &self,
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 0642315022834c675c1282d3515a2a447c81a504..a840932045e796ec074ee1bc94d63a2e80d15622 100644
+index 6939f2232c84a429f3aa9e3c4f38203548b91686..a1dcab80bf3073d2fc741be3a6f3663965b194f9 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -37,6 +37,7 @@ pub(super) use read::list_segmented_legacy_turns;
+@@ -39,6 +39,7 @@ pub(super) use read::list_segmented_legacy_turns;
  pub(super) use read::list_turns;
  pub(super) use read::resume_backwards_cursors;
  pub(super) use read::try_list_source_backed_turns;

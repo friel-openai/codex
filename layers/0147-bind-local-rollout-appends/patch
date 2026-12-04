@@ -11,7 +11,7 @@ index 20903242187e3d2aaa84eb12ba0f7d9505b4c099..3cc8fe2a302a6401a63c30f495c8ad3d
  pub use policy::into_persisted_rollout_items;
  pub use policy::persisted_rollout_item;
 diff --git a/codex-rs/rollout/src/persistence_metrics.rs b/codex-rs/rollout/src/persistence_metrics.rs
-index 3bac1ead0dcd4108f0b91de33390a60260e84514..983ecc405baef1fcde640fd994df6b56e62c1a2b 100644
+index 644cda34902fb8fbd6dbbf31505f3b0eacd318a7..24b701519702c3e26c5c2c34971ee01e6cb8c37f 100644
 --- a/codex-rs/rollout/src/persistence_metrics.rs
 +++ b/codex-rs/rollout/src/persistence_metrics.rs
 @@ -251,7 +251,8 @@ impl Write for CountingWriter {
@@ -25,7 +25,7 @@ index 3bac1ead0dcd4108f0b91de33390a60260e84514..983ecc405baef1fcde640fd994df6b56
          RolloutItem::DynamicToolsUpdated { .. } => "dynamic_tools_updated".to_string(),
          RolloutItem::SessionMeta(_) => "session_meta".to_string(),
 diff --git a/codex-rs/thread-store/src/live_thread.rs b/codex-rs/thread-store/src/live_thread.rs
-index 6276fff2409bece51f28a710ae5362a97486f138..eee81cf143424fc4f9d19747c488fecc658d0300 100644
+index 97185a4246bacd4e77e7468824f9a098e8a18f22..52a1753c23ac6633e2fe149bb36795e47c64fa6c 100644
 --- a/codex-rs/thread-store/src/live_thread.rs
 +++ b/codex-rs/thread-store/src/live_thread.rs
 @@ -1,4 +1,5 @@
@@ -34,7 +34,7 @@ index 6276fff2409bece51f28a710ae5362a97486f138..eee81cf143424fc4f9d19747c488fecc
  use std::future::Future;
  use std::panic::AssertUnwindSafe;
  use std::path::PathBuf;
-@@ -49,6 +50,34 @@ use crate::thread_metadata_sync::parse_session_timestamp;
+@@ -50,6 +51,34 @@ use crate::thread_metadata_sync::parse_session_timestamp;
 
  const BACKGROUND_ROOT_RECENCY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
@@ -69,7 +69,7 @@ index 6276fff2409bece51f28a710ae5362a97486f138..eee81cf143424fc4f9d19747c488fecc
  /// Handle for an active thread's persistence lifecycle.
  ///
  /// `LiveThread` keeps lifecycle decisions with the caller while delegating storage details to
-@@ -59,6 +88,8 @@ pub struct LiveThread {
+@@ -60,6 +89,8 @@ pub struct LiveThread {
      thread_id: ThreadId,
      history_mode: ThreadHistoryMode,
      thread_store: Arc<dyn ThreadStore>,
@@ -78,25 +78,43 @@ index 6276fff2409bece51f28a710ae5362a97486f138..eee81cf143424fc4f9d19747c488fecc
      /// Creation time captured by the store, or once at startup when it is unavailable.
      created_at: DateTime<Utc>,
      metadata_sync: Arc<Mutex<ThreadMetadataSync>>,
-@@ -223,7 +254,16 @@ impl LiveThread {
+@@ -240,19 +271,25 @@ impl LiveThread {
              ThreadMetadataSync::for_create(&params, inherited_preview.as_deref()).await;
          let created_at_fallback = metadata_sync.initial_created_at().unwrap_or_else(Utc::now);
          let persistence_mode = params.persistence_mode;
--        let timestamp = thread_store.create_thread_with_created_at(params).await?;
-+        let (timestamp, local_writer) =
-+            if let Some(local) = thread_store.as_any().downcast_ref::<LocalThreadStore>() {
-+                let (timestamp, writer) = Box::pin(local.create_live_thread(params)).await?;
-+                (timestamp, Some(writer))
-+            } else {
-+                (
-+                    thread_store.create_thread_with_created_at(params).await?,
-+                    None,
-+                )
-+            };
+-        let timestamp = match preparation {
+-            Some(preparation) => {
+-                let thread_id = params.thread_id;
+-                thread_store
+-                    .create_thread_with_preparation(params, preparation)
+-                    .await?;
+-                thread_store.read_thread(ReadThreadParams {
++        let (timestamp, local_writer) = if let Some(preparation) = preparation {
++            thread_store
++                .create_thread_with_preparation(params, preparation)
++                .await?;
++            let timestamp = thread_store
++                .read_thread(ReadThreadParams {
+                     thread_id,
+                     include_archived: true,
+                     include_history: false,
+-                }).await.ok().map(|thread| thread.created_at)
+-            }
+-            None => thread_store.create_thread_with_created_at(params).await?,
++                })
++                .await
++                .ok()
++                .map(|thread| thread.created_at);
++            (timestamp, None)
++        } else if let Some(local) = thread_store.as_any().downcast_ref::<LocalThreadStore>() {
++            let (timestamp, writer) = Box::pin(local.create_live_thread(params)).await?;
++            (timestamp, Some(writer))
++        } else {
++            (thread_store.create_thread_with_created_at(params).await?, None)
+         };
          let created_at = match timestamp {
              Some(created_at) => {
-                 // The metadata patch must preserve the store's creation time.
-@@ -239,6 +279,7 @@ impl LiveThread {
+@@ -269,6 +306,7 @@ impl LiveThread {
              thread_id,
              history_mode,
              thread_store,
@@ -104,7 +122,7 @@ index 6276fff2409bece51f28a710ae5362a97486f138..eee81cf143424fc4f9d19747c488fecc
              created_at,
              metadata_sync: Arc::new(Mutex::new(metadata_sync)),
              persistence_mode: Arc::new(Mutex::new(persistence_mode)),
-@@ -310,13 +351,16 @@ impl LiveThread {
+@@ -352,13 +390,16 @@ impl LiveThread {
          } else {
              None
          };
@@ -128,7 +146,7 @@ index 6276fff2409bece51f28a710ae5362a97486f138..eee81cf143424fc4f9d19747c488fecc
          };
          let created_at = metadata
              .as_ref()
-@@ -345,6 +389,7 @@ impl LiveThread {
+@@ -387,6 +428,7 @@ impl LiveThread {
                  thread_id,
                  history_mode,
                  thread_store,
@@ -136,7 +154,7 @@ index 6276fff2409bece51f28a710ae5362a97486f138..eee81cf143424fc4f9d19747c488fecc
                  created_at,
                  metadata_sync: Arc::new(Mutex::new(metadata_sync)),
                  persistence_mode: Arc::new(Mutex::new(ThreadPersistenceMode::Durable)),
-@@ -373,15 +418,37 @@ impl LiveThread {
+@@ -415,15 +457,37 @@ impl LiveThread {
      pub async fn append_items(&self, raw_items: &[RolloutItem]) -> ThreadStoreResult<()> {
          let persistence_mode = self.persistence_mode.lock().await;
          self.ensure_persistence_available("append rollout items")?;
@@ -175,7 +193,7 @@ index 6276fff2409bece51f28a710ae5362a97486f138..eee81cf143424fc4f9d19747c488fecc
      }
 
      async fn observe_appended_metadata(
-@@ -468,12 +535,20 @@ impl LiveThread {
+@@ -512,12 +576,20 @@ impl LiveThread {
              .persistence_telemetry
              .is_enabled()
              .then(|| measure_and_filter_rollout_items(raw_items, self.history_mode));
@@ -258,7 +276,7 @@ index 9d337d94e881d766a597835df9c075f85f9ccda3..6220af60c7c63fd260b300b8509fb6e0
  struct DelayedVisibilityStore {
      inner: InMemoryThreadStore,
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index 2f81d802362c4e775be9a91cebe2a6c9978f770f..7e4cc31ac624efa4bafa2e352285c2fbf7177590 100644
+index 9b71d08f340e3cc43ecd0a744d2020efa267d439..2d09e7e4ab95a9adcc643aff1a44be6776d99a7d 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
 @@ -37,7 +37,7 @@ mod selection_tests;
@@ -424,10 +442,10 @@ index 2f81d802362c4e775be9a91cebe2a6c9978f770f..7e4cc31ac624efa4bafa2e352285c2fb
      let is_flush = matches!(&write_op, RolloutWriteOp::Flush);
      let write_op = match write_op {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index d5d9dabf27a47e0b180ef71403e3ce5fb755cb22..cc19b262db90fa8e10ff57e1d873aa165edf45c4 100644
+index 6df995df08050ad2ad9b7f032c398e0b885319dc..593e6f5d9b6a751bd4f12b32808cf884ffcbd986 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -222,6 +222,9 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
+@@ -223,6 +223,9 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
 
  type WriterLockGuard = Arc<codex_rollout::WriterLockGuard>;
 
@@ -437,7 +455,7 @@ index d5d9dabf27a47e0b180ef71403e3ce5fb755cb22..cc19b262db90fa8e10ff57e1d873aa16
  fn writer_lock_error(error: std::io::Error) -> ThreadStoreError {
      if error.kind() == std::io::ErrorKind::WouldBlock {
          ThreadStoreError::Conflict {
-@@ -1313,6 +1316,37 @@ impl LocalThreadStore {
+@@ -1314,6 +1317,37 @@ impl LocalThreadStore {
          Ok((lifecycle, reader))
      }
 
@@ -475,7 +493,7 @@ index d5d9dabf27a47e0b180ef71403e3ce5fb755cb22..cc19b262db90fa8e10ff57e1d873aa16
      pub(crate) async fn live_persistence_mode(
          &self,
          thread_id: ThreadId,
-@@ -1723,22 +1757,14 @@ impl ThreadStore for LocalThreadStore {
+@@ -1728,22 +1762,14 @@ impl ThreadStore for LocalThreadStore {
      }
 
      fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
@@ -500,7 +518,7 @@ index d5d9dabf27a47e0b180ef71403e3ce5fb755cb22..cc19b262db90fa8e10ff57e1d873aa16
      }
 
      fn stage_pending_thread_metadata(
-@@ -1786,14 +1812,14 @@ impl ThreadStore for LocalThreadStore {
+@@ -1791,14 +1817,14 @@ impl ThreadStore for LocalThreadStore {
          params: ResumeThreadParams,
      ) -> ThreadStoreFuture<'_, Arc<Vec<RolloutItem>>> {
          Box::pin(async move {

@@ -172,7 +172,7 @@ index d309da23d37b57a1333d4586cc81741190daf8cb..e22d1ad9cb4749071507f826c54e270e
              lineage.segments()[0].jsonl_end_byte_offset,
              Some(history_base.end_byte_offset)
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index 8abfc5111a27d4d1a2c6fddd4fcbd91a7419aee3..9303c2d0faf2806ce56f598e4c249b669ebf4ba2 100644
+index d5d06b844ecf8c11c29241b4c4bb77b04217881c..98807187368de21056e0405c4f8333a31a6aa894 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
 @@ -886,8 +886,8 @@ impl LocalThreadStore {

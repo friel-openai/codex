@@ -1,8 +1,8 @@
 diff --git a/codex-rs/codex-mcp/src/connection_manager_tests.rs b/codex-rs/codex-mcp/src/connection_manager_tests.rs
-index 1671cca8f4ddc3f18a9264533e0110f3ce17b937..ff39da5cfd2d768ecb9366823e98c8ec00005653 100644
+index d354b1688b82ffe3faba65cc504ec6f1a22b13a3..b0abca185def482a3bd65c5c005222bf5be94e69 100644
 --- a/codex-rs/codex-mcp/src/connection_manager_tests.rs
 +++ b/codex-rs/codex-mcp/src/connection_manager_tests.rs
-@@ -6,6 +6,7 @@ mod network_policy_tests;
+@@ -8,6 +8,7 @@ mod startup_wait_tests;
  use crate::McpBinding;
  use crate::McpServerPermissions;
  use crate::client_tool_catalog::ClientToolCatalog;
@@ -10,7 +10,7 @@ index 1671cca8f4ddc3f18a9264533e0110f3ce17b937..ff39da5cfd2d768ecb9366823e98c8ec
  use crate::elicitation::ElicitationLifecycle;
  use crate::elicitation::ElicitationRequestManager;
  use crate::elicitation::ElicitationRequestRouter;
-@@ -3695,6 +3696,77 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
+@@ -3706,6 +3707,77 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
      );
  }
 
@@ -88,7 +88,7 @@ index 1671cca8f4ddc3f18a9264533e0110f3ce17b937..ff39da5cfd2d768ecb9366823e98c8ec
  #[tokio::test(start_paused = true)]
  async fn capture_binding_waits_for_optional_startup_when_shared_grace_is_disabled() {
      let approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
-@@ -6854,6 +6926,305 @@ fn start_early_ema_request(
+@@ -6915,6 +6987,305 @@ fn start_early_ema_request(
      })
  }
 
@@ -395,10 +395,10 @@ index 1671cca8f4ddc3f18a9264533e0110f3ce17b937..ff39da5cfd2d768ecb9366823e98c8ec
  async fn early_ema_request_uses_initializer_route_across_refresh() -> anyhow::Result<()> {
      let owner = Arc::new(OnceLock::new());
 diff --git a/codex-rs/codex-mcp/src/connection_pool.rs b/codex-rs/codex-mcp/src/connection_pool.rs
-index 2dcb792271e2d93ebce8f9d31574d202bd6c8d28..74ccddd61b920db76ad120e324babcef10ff5b38 100644
+index 7396317b0738568a8fc316b8779c2bec8b9e9da0..02484a55fa2da4e01fa7bb62091c33b5fc684762 100644
 --- a/codex-rs/codex-mcp/src/connection_pool.rs
 +++ b/codex-rs/codex-mcp/src/connection_pool.rs
-@@ -304,9 +304,21 @@ struct SharedConnection {
+@@ -306,9 +306,21 @@ struct SharedConnection {
      retirement: Mutex<RetirementCause>,
      shutdown_tasks: TaskTracker,
      shutdown_reservation: Mutex<Option<TaskTrackerToken>>,
@@ -420,7 +420,7 @@ index 2dcb792271e2d93ebce8f9d31574d202bd6c8d28..74ccddd61b920db76ad120e324babcef
  impl SharedConnection {
      fn new(mut client: AsyncManagedClient) -> Self {
          let startup_permit = Arc::new(AtomicBool::new(true));
-@@ -336,10 +348,24 @@ impl SharedConnection {
+@@ -338,10 +350,24 @@ impl SharedConnection {
              retirement: Mutex::new(RetirementCause::Active),
              shutdown_tasks,
              shutdown_reservation: Mutex::new(Some(shutdown_reservation)),
@@ -445,7 +445,7 @@ index 2dcb792271e2d93ebce8f9d31574d202bd6c8d28..74ccddd61b920db76ad120e324babcef
      fn check_new_request(&self) -> Result<()> {
          if self.owners.load(Ordering::Acquire) == 0
              || *self
-@@ -2316,6 +2342,21 @@ impl McpPooledClient {
+@@ -2318,6 +2344,21 @@ impl McpPooledClient {
          self.connection.start_retired_shutdown();
      }
 
@@ -467,7 +467,7 @@ index 2dcb792271e2d93ebce8f9d31574d202bd6c8d28..74ccddd61b920db76ad120e324babcef
      async fn retire_after_route_close(&self) {
          self.prepare_retirement_after_route_close();
          self.connection.start_retired_shutdown();
-@@ -2448,11 +2489,22 @@ impl Drop for RetireConnectionOnDrop {
+@@ -2450,11 +2491,22 @@ impl Drop for RetireConnectionOnDrop {
                      let Some(slot) = client.slot.upgrade() else {
                          return;
                      };
@@ -492,7 +492,7 @@ index 2dcb792271e2d93ebce8f9d31574d202bd6c8d28..74ccddd61b920db76ad120e324babcef
              }
          });
      }
-@@ -2646,7 +2698,9 @@ impl McpConnectionLease {
+@@ -2648,7 +2700,9 @@ impl McpConnectionLease {
                      tokio::select! {
                          biased;
                          () = lease_cancelled.cancelled() => {
@@ -503,7 +503,7 @@ index 2dcb792271e2d93ebce8f9d31574d202bd6c8d28..74ccddd61b920db76ad120e324babcef
                              Err(anyhow!("MCP connection lease released"))
                          }
                          () = superseded => Err(anyhow!("shared MCP connection superseded")),
-@@ -2654,7 +2708,9 @@ impl McpConnectionLease {
+@@ -2656,7 +2710,9 @@ impl McpConnectionLease {
                              Err(anyhow!("shared MCP connection closed"))
                          }
                          () = route_for_task.closed() => {
@@ -514,7 +514,7 @@ index 2dcb792271e2d93ebce8f9d31574d202bd6c8d28..74ccddd61b920db76ad120e324babcef
                              Err(anyhow!("MCP session route closed"))
                          }
                          value = operation(task_client.clone()) => Ok(value),
-@@ -3409,6 +3465,39 @@ impl McpConnectionLease {
+@@ -3411,6 +3467,39 @@ impl McpConnectionLease {
          self.inner.slot.current().client.cancel_token.clone()
      }
 

@@ -195,10 +195,10 @@ index affcd0ceee75d1479a84b5fb40db024395eb0e20..8dd9433057c35266d5b0db5c6154d33d
          self.closed.cancel();
          self.writer.wait().await;
 diff --git a/codex-rs/code-mode-host/src/grpc/mod.rs b/codex-rs/code-mode-host/src/grpc/mod.rs
-index e83458d6c3298dea75111a99e54aa1dcd26d3c24..890184e4c30b3e37b3dfc6d8b1025bfbb616f1a7 100644
+index f1d0c76fec6b0b0f29a54c55b6611032b6e684a8..bf068059b9bed19b0ff845853c52682df825e4f3 100644
 --- a/codex-rs/code-mode-host/src/grpc/mod.rs
 +++ b/codex-rs/code-mode-host/src/grpc/mod.rs
-@@ -229,6 +229,9 @@ impl GrpcCodeModeHost {
+@@ -227,6 +227,9 @@ impl GrpcCodeModeHost {
          validation::identifier(&request.execution_id, "execution ID")?;
          let request_permit = self.state.request_permit()?;
          let execution_id = request.execution_id.clone();
@@ -208,7 +208,7 @@ index e83458d6c3298dea75111a99e54aa1dcd26d3c24..890184e4c30b3e37b3dfc6d8b1025bfb
          let catalog_revision = request.catalog_revision;
          let request = conversions::execute_request(request)?;
          let cell_permit = self.state.cell_permit()?;
-@@ -241,7 +244,7 @@ impl GrpcCodeModeHost {
+@@ -239,7 +242,7 @@ impl GrpcCodeModeHost {
              _ = session.closed.cancelled() => {
                  return Err(Status::cancelled("code-mode session is closed"));
              }
@@ -218,10 +218,10 @@ index e83458d6c3298dea75111a99e54aa1dcd26d3c24..890184e4c30b3e37b3dfc6d8b1025bfb
              }
          };
 diff --git a/codex-rs/code-mode-host/src/grpc/robustness_tests.rs b/codex-rs/code-mode-host/src/grpc/robustness_tests.rs
-index b8ad5f19f9f6b63f640cd20ec05ece585b5811d7..4d767cdbc609d42fb42d6a2b82cb79687e1ebd21 100644
+index 692229fc75eca9073c596550ab346b95db3e9914..850557201b636355bab51a6e24f1ee33b4fd8303 100644
 --- a/codex-rs/code-mode-host/src/grpc/robustness_tests.rs
 +++ b/codex-rs/code-mode-host/src/grpc/robustness_tests.rs
-@@ -147,6 +147,28 @@ async fn dropping_execution_before_admission_releases_its_reservation() {
+@@ -148,6 +148,28 @@ async fn dropping_execution_before_admission_releases_its_reservation() {
      assert_eq!(error.code(), Code::Cancelled);
  }
 
@@ -250,7 +250,7 @@ index b8ad5f19f9f6b63f640cd20ec05ece585b5811d7..4d767cdbc609d42fb42d6a2b82cb7968
  #[tokio::test]
  async fn dropping_an_unread_buffered_execution_outcome_retires_its_cell() {
      let host = GrpcCodeModeHost::new();
-@@ -225,6 +247,93 @@ async fn closing_a_session_releases_buffered_cell_permits() {
+@@ -226,6 +248,93 @@ async fn closing_a_session_releases_buffered_cell_permits() {
      );
  }
 
@@ -345,7 +345,7 @@ index b8ad5f19f9f6b63f640cd20ec05ece585b5811d7..4d767cdbc609d42fb42d6a2b82cb7968
  async fn dropping_a_lease_after_its_host_shuts_down_closes_the_session() {
      let host = GrpcCodeModeHost::new();
 diff --git a/codex-rs/code-mode-host/src/grpc/service_tests.rs b/codex-rs/code-mode-host/src/grpc/service_tests.rs
-index 2b248915ba0afcc67144dd4b238250d3ae2c475b..b3e26f45e300dca8be2297223e6abe663f47af9b 100644
+index 150fa66275ccb61f2531a4c3dbf6e6adc321a573..fbd11f67ef7895e31b30a0aacbf4f6f054eb55d8 100644
 --- a/codex-rs/code-mode-host/src/grpc/service_tests.rs
 +++ b/codex-rs/code-mode-host/src/grpc/service_tests.rs
 @@ -6,6 +6,7 @@ use codex_code_mode_runtime::ToolPreload;
@@ -356,7 +356,7 @@ index 2b248915ba0afcc67144dd4b238250d3ae2c475b..b3e26f45e300dca8be2297223e6abe66
  use std::time::Duration;
  use tokio::time::sleep;
  use tokio_stream::wrappers::UnboundedReceiverStream;
-@@ -305,6 +306,178 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
+@@ -306,6 +307,178 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
      ));
  }
 
@@ -536,17 +536,17 @@ index 2b248915ba0afcc67144dd4b238250d3ae2c475b..b3e26f45e300dca8be2297223e6abe66
  #[tokio::test]
  async fn filtered_subscriptions_match_default_namespace_aliases() {
 diff --git a/codex-rs/code-mode-host/src/grpc/session.rs b/codex-rs/code-mode-host/src/grpc/session.rs
-index d1d1ed3d128644ddadadaa3af3c702e592a0b8bd..cef0b5c014f84c71247cf78738df668ad201915b 100644
+index 7445341b0f755e7d45b5870291440fc9c51cb98c..a4369ae8c55001ac6168ee76177a64d385eacd33 100644
 --- a/codex-rs/code-mode-host/src/grpc/session.rs
 +++ b/codex-rs/code-mode-host/src/grpc/session.rs
-@@ -17,6 +17,7 @@ use codex_code_mode_protocol::TerminateRequest;
+@@ -18,6 +18,7 @@ use codex_code_mode_protocol::TerminateRequest;
  use codex_code_mode_protocol::WaitOutcome;
  use codex_code_mode_protocol::grpc as proto;
  use codex_code_mode_protocol::host::MAX_PENDING_DELEGATE_CALLS;
 +use codex_code_mode_runtime::CompletedCellRetention;
  use codex_code_mode_runtime::InProcessCodeModeSession;
  use codex_code_mode_runtime::ToolPreload;
- use serde_json::Value as JsonValue;
+ use tokio::sync::Notify;
 @@ -42,7 +43,7 @@ use crate::OUTGOING_CHANNEL_CAPACITY;
 
  pub(super) struct GrpcHostState {
@@ -582,7 +582,7 @@ index d1d1ed3d128644ddadadaa3af3c702e592a0b8bd..cef0b5c014f84c71247cf78738df668a
          );
          events
              .try_send(Ok(proto::SessionEvent {
-@@ -230,7 +232,7 @@ impl GrpcSession {
+@@ -231,7 +233,7 @@ impl GrpcSession {
          delegate_permits: Arc<Semaphore>,
          options: CodeModeSessionOptions,
          max_pending_delegate_calls: usize,
@@ -591,7 +591,7 @@ index d1d1ed3d128644ddadadaa3af3c702e592a0b8bd..cef0b5c014f84c71247cf78738df668a
      ) -> Arc<Self> {
          Arc::new_cyclic(|weak: &Weak<Self>| {
              let failure_session = weak.clone();
-@@ -242,10 +244,10 @@ impl GrpcSession {
+@@ -243,10 +245,10 @@ impl GrpcSession {
              });
              Self {
                  id,
@@ -604,7 +604,7 @@ index d1d1ed3d128644ddadadaa3af3c702e592a0b8bd..cef0b5c014f84c71247cf78738df668a
                  )),
                  closed,
                  state: Mutex::new(SessionState::default()),
-@@ -331,6 +333,7 @@ impl GrpcSession {
+@@ -332,6 +334,7 @@ impl GrpcSession {
          if !state.pending_executions.remove(&execution_id) {
              return Err(Status::cancelled("code-mode execution was abandoned"));
          }
@@ -612,7 +612,7 @@ index d1d1ed3d128644ddadadaa3af3c702e592a0b8bd..cef0b5c014f84c71247cf78738df668a
          let Entry::Vacant(entry) = state.cells.entry(cell_id.clone()) else {
              return Err(Status::internal(
                  "code-mode runtime reused an active cell ID",
-@@ -340,7 +343,7 @@ impl GrpcSession {
+@@ -341,7 +344,7 @@ impl GrpcSession {
              execution_id,
              traceparent,
              tool_call_sequence: 0,
@@ -621,7 +621,7 @@ index d1d1ed3d128644ddadadaa3af3c702e592a0b8bd..cef0b5c014f84c71247cf78738df668a
          });
          let closed = state.pending_closures.remove(&cell_id);
          let closed_execution = closed.then(|| state.cells.remove(&cell_id)).flatten();
-@@ -418,6 +421,40 @@ impl GrpcSession {
+@@ -419,6 +422,40 @@ impl GrpcSession {
          if let Some(execution) = execution {
              self.send_cell_closed(cell_id, execution);
          }
@@ -662,7 +662,7 @@ index d1d1ed3d128644ddadadaa3af3c702e592a0b8bd..cef0b5c014f84c71247cf78738df668a
      }
 
      fn send_cell_closed(&self, cell_id: &str, execution: ExecutionState) {
-@@ -427,7 +464,7 @@ impl GrpcSession {
+@@ -428,7 +465,7 @@ impl GrpcSession {
                  cell_id: cell_id.to_string(),
                  final_tool_call_sequence: execution.tool_call_sequence,
              }),
@@ -3414,10 +3414,10 @@ index 0000000000000000000000000000000000000000..6923e07276bda5dae0611aa5a8900cc4
 +
 +impl std::error::Error for InvalidSupportedProtocolVersions {}
 diff --git a/codex-rs/code-mode-protocol/src/session.rs b/codex-rs/code-mode-protocol/src/session.rs
-index 8250117ddca3605c37e4ed9ce062b73154d3efe9..5dc6744f1df0921217a58fb1627fea9a014083de 100644
+index 77fe5202f5663ee900e84be3214285fef96d4bea..0ebff56c0ae72a6470cc48aa108e9cfd8c740388 100644
 --- a/codex-rs/code-mode-protocol/src/session.rs
 +++ b/codex-rs/code-mode-protocol/src/session.rs
-@@ -147,6 +147,14 @@ pub trait CodeModeSessionDelegate: Send + Sync {
+@@ -168,6 +168,14 @@ pub trait CodeModeSessionDelegate: Send + Sync {
 
      /// Releases delegate state associated with a cell after it reaches a terminal state.
      fn cell_closed(&self, cell_id: &CellId);
@@ -3432,7 +3432,7 @@ index 8250117ddca3605c37e4ed9ce062b73154d3efe9..5dc6744f1df0921217a58fb1627fea9a
  }
 
  /// A session delegate for clients that do not expose nested tools or notifications.
-@@ -200,6 +208,9 @@ pub trait CodeModeSession: Send + Sync {
+@@ -221,6 +229,9 @@ pub trait CodeModeSession: Send + Sync {
 
      /// Waits for a cell, yielding the observation if `preempt` is signaled while the cell continues.
      /// Server mode applies the request's output limit; Client mode ignores it.
@@ -3672,7 +3672,7 @@ index 85b9ce24ae081dceebeb2dd7fd30112ff4608682..541bc05d6448e255d7abba92b24cad41
  }
 
 diff --git a/codex-rs/code-mode-runtime/src/cell_actor/tests.rs b/codex-rs/code-mode-runtime/src/cell_actor/tests.rs
-index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3bfbc3fa79 100644
+index 2639709385d36de34af237c2706caf63711fad78..c7278c60b378a208ccea43134e4a81db9aa6fa3e 100644
 --- a/codex-rs/code-mode-runtime/src/cell_actor/tests.rs
 +++ b/codex-rs/code-mode-runtime/src/cell_actor/tests.rs
 @@ -1,6 +1,7 @@
@@ -3683,7 +3683,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
  use std::sync::atomic::Ordering;
  use std::sync::mpsc as std_mpsc;
  use std::time::Duration;
-@@ -17,10 +18,148 @@ use super::*;
+@@ -18,10 +19,148 @@ use super::*;
  use crate::runtime::RuntimeEventSender;
  use crate::session_runtime::OutputItem;
 
@@ -3832,7 +3832,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
  }
 
  #[derive(Default)]
-@@ -28,6 +167,49 @@ struct RecordingHost {
+@@ -29,6 +168,49 @@ struct RecordingHost {
      notified: AtomicBool,
  }
 
@@ -3882,7 +3882,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
  impl CellHost for TestHost {
      async fn invoke_tool(
          &self,
-@@ -60,6 +242,17 @@ impl CellHost for TestHost {
+@@ -61,6 +243,17 @@ impl CellHost for TestHost {
      }
 
      async fn closed(&self) {}
@@ -3900,7 +3900,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
  }
 
  impl CellHost for RecordingHost {
-@@ -101,6 +294,7 @@ struct CellActorHarness {
+@@ -102,6 +295,7 @@ struct CellActorHarness {
      task: tokio::task::JoinHandle<()>,
      runtime_control_rx: std_mpsc::Receiver<RuntimeControlCommand>,
      _runtime_event_rx: mpsc::UnboundedReceiver<RuntimeEvent>,
@@ -3908,7 +3908,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
  }
 
  fn spawn_cell_actor_harness(initial_observe_mode: ObserveMode) -> CellActorHarness {
-@@ -128,37 +322,48 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
+@@ -129,37 +323,48 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
      let (event_tx, event_rx) = runtime_event_channel(output_truncation);
      let output = OutputCollector::new(output_truncation);
      let (command_tx, command_rx) = mpsc::unbounded_channel();
@@ -3974,7 +3974,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
          Observer {
              observation: initial_observe_mode.with_yield_signal(yield_signal.clone()),
              response_tx: initial_event_tx,
-@@ -174,6 +379,7 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
+@@ -175,6 +380,7 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
          task,
          runtime_control_rx,
          _runtime_event_rx: runtime_event_rx,
@@ -3982,7 +3982,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
      }
  }
 
-@@ -267,6 +473,99 @@ async fn unexpected_runtime_thread_exit_is_reported_to_the_session_owner() {
+@@ -268,6 +474,99 @@ async fn unexpected_runtime_thread_exit_is_reported_to_the_session_owner() {
      harness.task.await.expect("cell task");
  }
 
@@ -4082,7 +4082,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
  #[tokio::test]
  async fn termination_during_completion_commit_preserves_output_and_discards_losing_error() {
      for mode in [
-@@ -337,6 +636,7 @@ async fn runtime_thread_panic_remains_a_cell_error_without_owner_supervision() {
+@@ -338,6 +637,7 @@ async fn runtime_thread_panic_remains_a_cell_error_without_owner_supervision() {
              content_items: OutputCollector::Client(Vec::new()),
              result_buffered_for: Duration::ZERO,
              error_text: Some("exec runtime ended unexpectedly".to_string()),
@@ -4090,7 +4090,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
          })
      );
      harness.task.await.expect("cell task");
-@@ -630,13 +930,14 @@ async fn only_the_first_termination_claims_a_buffered_completion() {
+@@ -631,13 +931,14 @@ async fn only_the_first_termination_claims_a_buffered_completion() {
          content_items: OutputCollector::Client(Vec::new()),
          result_buffered_for: Duration::ZERO,
          error_text: None,
@@ -4106,7 +4106,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
          CompletionDelivery::Buffered
      ));
 
-@@ -687,6 +988,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
+@@ -688,6 +989,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
          }]),
          result_buffered_for,
          error_text: None,
@@ -4114,7 +4114,7 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
      };
      assert_eq!(
          cell_state.commit_completion(|| completion(Duration::ZERO), || {}),
-@@ -695,7 +997,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
+@@ -696,7 +998,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
      let (response_tx, response_rx) = oneshot::channel();
      drop(response_rx);
      assert!(matches!(
@@ -4124,10 +4124,10 @@ index 29066f237df3a7fe5efd3e9a079b25b43a983acb..d743efbc3baad87897e53cbeb89def3b
      ));
      assert!(cell_state.accepting_observations());
 diff --git a/codex-rs/code-mode-runtime/src/cell_actor/types.rs b/codex-rs/code-mode-runtime/src/cell_actor/types.rs
-index 8c488bc9069c572140fda386d35bf34b44617398..3896c7b75bcdcc13162cf7a755cb4aad57a14950 100644
+index 41b2d48f1bf579485627536cecfc38a877782205..038e71cd3634ce22b6dc8c6b3ff5805b089496bc 100644
 --- a/codex-rs/code-mode-runtime/src/cell_actor/types.rs
 +++ b/codex-rs/code-mode-runtime/src/cell_actor/types.rs
-@@ -3,9 +3,14 @@ use std::future::Future;
+@@ -3,10 +3,15 @@ use std::future::Future;
  use std::pin::Pin;
  use std::sync::Arc;
  use std::sync::Mutex;
@@ -4135,6 +4135,7 @@ index 8c488bc9069c572140fda386d35bf34b44617398..3896c7b75bcdcc13162cf7a755cb4aad
 +use std::task::Poll;
  use tokio::time::Instant;
 
+ use codex_code_mode_protocol::CodeModeToolResult;
  use serde_json::Value as JsonValue;
 +use tokio::sync::OwnedSemaphorePermit;
 +use tokio::sync::Semaphore;
@@ -4142,7 +4143,7 @@ index 8c488bc9069c572140fda386d35bf34b44617398..3896c7b75bcdcc13162cf7a755cb4aad
  use tokio::sync::mpsc;
  use tokio::sync::oneshot;
  use tokio_util::sync::CancellationToken;
-@@ -59,21 +64,52 @@ pub(crate) trait CellHost: Send + Sync + 'static {
+@@ -60,21 +65,52 @@ pub(crate) trait CellHost: Send + Sync + 'static {
          cell_state: Arc<CellState>,
      ) -> impl Future<Output = CompletionCommit> + Send;
 
@@ -4198,7 +4199,7 @@ index 8c488bc9069c572140fda386d35bf34b44617398..3896c7b75bcdcc13162cf7a755cb4aad
      }
 
      pub(crate) fn observe(&self, observation: impl Into<Observation>) -> CellEventFuture {
-@@ -81,17 +117,68 @@ impl CellHandle {
+@@ -82,17 +118,68 @@ impl CellHandle {
              return closed_event();
          }
          let (response_tx, response_rx) = oneshot::channel();
@@ -4276,7 +4277,7 @@ index 8c488bc9069c572140fda386d35bf34b44617398..3896c7b75bcdcc13162cf7a755cb4aad
      }
 
      pub(crate) fn terminate(&self) -> CellEventFuture {
-@@ -129,6 +216,7 @@ enum CellPhase {
+@@ -130,6 +217,7 @@ enum CellPhase {
  pub(crate) enum CompletionDelivery {
      Delivered,
      Buffered,
@@ -4284,7 +4285,7 @@ index 8c488bc9069c572140fda386d35bf34b44617398..3896c7b75bcdcc13162cf7a755cb4aad
      Rejected(Option<oneshot::Sender<Result<CellEvent, CellError>>>),
  }
 
-@@ -223,6 +311,7 @@ impl CellState {
+@@ -224,6 +312,7 @@ impl CellState {
      pub(crate) fn deliver_completion(
          &self,
          response_tx: Option<oneshot::Sender<Result<CellEvent, CellError>>>,
@@ -4292,7 +4293,7 @@ index 8c488bc9069c572140fda386d35bf34b44617398..3896c7b75bcdcc13162cf7a755cb4aad
      ) -> CompletionDelivery {
          let mut phase = self
              .phase
-@@ -238,28 +327,43 @@ impl CellState {
+@@ -239,28 +328,43 @@ impl CellState {
                  return CompletionDelivery::Rejected(response_tx);
              }
          };
@@ -4351,7 +4352,7 @@ index 8c488bc9069c572140fda386d35bf34b44617398..3896c7b75bcdcc13162cf7a755cb4aad
      pub(crate) fn route_observation(
          &self,
          response_tx: oneshot::Sender<Result<CellEvent, CellError>>,
-@@ -360,9 +464,106 @@ pub(super) enum CellCommand {
+@@ -361,9 +465,106 @@ pub(super) enum CellCommand {
      Observe {
          observation: Observation,
          response_tx: oneshot::Sender<Result<CellEvent, CellError>>,
@@ -4581,10 +4582,10 @@ index 597c67d05ec468113976e7cb6da311c3d9d71098..171a629694ecb762f5e9132f59ccfce6
      /// allocate an arbitrarily large formatted copy before selecting its output.
      pub(crate) fn push_error(&mut self, error: &str) {
 diff --git a/codex-rs/code-mode-runtime/src/runtime/mod.rs b/codex-rs/code-mode-runtime/src/runtime/mod.rs
-index 2ca46c65bd4c277bfdbd8507f99adeb108a0b785..63be08fca7bb0c6e39f2af486e6ebc64d5bb22c3 100644
+index 48332c06b3e40c0fddcff0f1e4b1251d6b6f6b8b..5e43f273c80f98fe3e3fa7c4c9ad65c4e6c7d2fc 100644
 --- a/codex-rs/code-mode-runtime/src/runtime/mod.rs
 +++ b/codex-rs/code-mode-runtime/src/runtime/mod.rs
-@@ -25,6 +25,7 @@ pub(crate) use event_channel::RuntimeEventReceiver;
+@@ -28,6 +28,7 @@ pub(crate) use event_channel::RuntimeEventReceiver;
  pub(crate) use event_channel::RuntimeEventSender;
  pub(crate) use event_channel::runtime_event_channel;
  use serde_json::Value as JsonValue;
@@ -4592,7 +4593,7 @@ index 2ca46c65bd4c277bfdbd8507f99adeb108a0b785..63be08fca7bb0c6e39f2af486e6ebc64
 
  #[derive(Debug)]
  pub(crate) enum RuntimeCommand {
-@@ -83,6 +84,7 @@ pub(crate) fn spawn_runtime(
+@@ -94,6 +95,7 @@ pub(crate) fn spawn_runtime(
          std_mpsc::Sender<RuntimeCommand>,
          std_mpsc::Sender<RuntimeControlCommand>,
          v8::IsolateHandle,
@@ -4600,7 +4601,7 @@ index 2ca46c65bd4c277bfdbd8507f99adeb108a0b785..63be08fca7bb0c6e39f2af486e6ebc64
      ),
      String,
  > {
-@@ -102,31 +104,33 @@ pub(crate) fn spawn_runtime(
+@@ -113,31 +115,33 @@ pub(crate) fn spawn_runtime(
      };
 
      let runtime_handle = tokio::runtime::Handle::current();
@@ -4648,7 +4649,7 @@ index 2ca46c65bd4c277bfdbd8507f99adeb108a0b785..63be08fca7bb0c6e39f2af486e6ebc64
      thread::spawn(move || {
          if catch_unwind(AssertUnwindSafe(runtime)).is_err() {
              if let Some(task_failure_handler) = task_failure_handler {
-@@ -134,7 +138,9 @@ fn spawn_supervised_runtime_thread(
+@@ -145,7 +149,9 @@ fn spawn_supervised_runtime_thread(
              }
              let _ = event_tx.blocking_send(RuntimeEvent::ThreadPanicked);
          }
@@ -4658,7 +4659,7 @@ index 2ca46c65bd4c277bfdbd8507f99adeb108a0b785..63be08fca7bb0c6e39f2af486e6ebc64
  }
 
  #[derive(Clone)]
-@@ -363,6 +369,24 @@ mod tests {
+@@ -374,6 +380,24 @@ mod tests {
          );
      }
 
@@ -4683,7 +4684,7 @@ index 2ca46c65bd4c277bfdbd8507f99adeb108a0b785..63be08fca7bb0c6e39f2af486e6ebc64
      #[tokio::test]
      async fn runtime_thread_panic_before_initialization_is_reported_directly() {
          let (event_tx, event_rx) = mpsc::unbounded_channel();
-@@ -421,14 +445,15 @@ text("continued after cancellation");
+@@ -427,14 +451,15 @@ text("continued after cancellation");
  "#,
          ] {
              let (event_tx, mut event_rx) = mpsc::unbounded_channel();
@@ -4707,7 +4708,7 @@ index 2ca46c65bd4c277bfdbd8507f99adeb108a0b785..63be08fca7bb0c6e39f2af486e6ebc64
 
              let started_event = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
                  .await
-@@ -466,20 +491,21 @@ text("continued after cancellation");
+@@ -472,20 +497,21 @@ text("continued after cancellation");
      #[tokio::test]
      async fn pending_mode_freezes_runtime_commands_until_resume() {
          let (event_tx, mut event_rx) = mpsc::unbounded_channel();
@@ -4739,7 +4740,7 @@ index 2ca46c65bd4c277bfdbd8507f99adeb108a0b785..63be08fca7bb0c6e39f2af486e6ebc64
 
          assert!(matches!(
              tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
-@@ -533,21 +559,22 @@ await new Promise(() => {});
+@@ -539,21 +565,22 @@ await new Promise(() => {});
      #[tokio::test]
      async fn timers_release_tasks_when_cleared_or_the_cell_finishes() {
          let (event_tx, mut event_rx) = mpsc::unbounded_channel();
@@ -4773,7 +4774,7 @@ index 2ca46c65bd4c277bfdbd8507f99adeb108a0b785..63be08fca7bb0c6e39f2af486e6ebc64
          loop {
              match tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
 diff --git a/codex-rs/code-mode-runtime/src/service.rs b/codex-rs/code-mode-runtime/src/service.rs
-index 662f4ade24841349500fdcbcd3cc95ae41ef1461..feb1e3611b5e2c4e575f93911fc1cf6386c4c7e0 100644
+index bea193416ce7250e7cab56d5f02bdba5186844dd..908c3907a0930b3de94db1e47a79b218c50126c4 100644
 --- a/codex-rs/code-mode-runtime/src/service.rs
 +++ b/codex-rs/code-mode-runtime/src/service.rs
 @@ -79,17 +79,21 @@ impl InProcessCodeModeSession {
@@ -4803,7 +4804,7 @@ index 662f4ade24841349500fdcbcd3cc95ae41ef1461..feb1e3611b5e2c4e575f93911fc1cf63
              catalog: Default::default(),
              tool_preloads,
              options: CodeModeSessionOptions {
-@@ -273,12 +277,28 @@ impl InProcessCodeModeSession {
+@@ -274,12 +278,28 @@ impl InProcessCodeModeSession {
                              max_output_tokens,
                          )?))
                      }
@@ -4832,7 +4833,7 @@ index 662f4ade24841349500fdcbcd3cc95ae41ef1461..feb1e3611b5e2c4e575f93911fc1cf63
              Err(error) => Box::pin(async move { Err(error.to_string()) }),
          }
      }
-@@ -302,6 +322,14 @@ impl InProcessCodeModeSession {
+@@ -303,6 +323,14 @@ impl InProcessCodeModeSession {
                      max_output_tokens,
                  )?))
              }
@@ -4847,7 +4848,7 @@ index 662f4ade24841349500fdcbcd3cc95ae41ef1461..feb1e3611b5e2c4e575f93911fc1cf63
              Err(error) => Err(error.to_string()),
          }
      }
-@@ -332,6 +360,14 @@ impl InProcessCodeModeSession {
+@@ -333,6 +361,14 @@ impl InProcessCodeModeSession {
                      /*max_output_tokens*/ None,
                  )?))
              }
@@ -4862,7 +4863,7 @@ index 662f4ade24841349500fdcbcd3cc95ae41ef1461..feb1e3611b5e2c4e575f93911fc1cf63
              Err(error) => Err(error.to_string()),
          }
      }
-@@ -462,6 +498,15 @@ impl runtime::SessionRuntimeDelegate for ProtocolDelegate {
+@@ -463,6 +499,15 @@ impl runtime::SessionRuntimeDelegate for ProtocolDelegate {
      fn cell_closed(&self, cell_id: &runtime::CellId) {
          self.delegate.cell_closed(&protocol_cell_id(cell_id));
      }
@@ -4878,7 +4879,7 @@ index 662f4ade24841349500fdcbcd3cc95ae41ef1461..feb1e3611b5e2c4e575f93911fc1cf63
  }
 
  fn runtime_cell_id(cell_id: &CellId) -> runtime::CellId {
-@@ -496,7 +541,7 @@ fn pending_outcome(
+@@ -497,7 +542,7 @@ fn pending_outcome(
      }
  }
 
@@ -4887,7 +4888,7 @@ index 662f4ade24841349500fdcbcd3cc95ae41ef1461..feb1e3611b5e2c4e575f93911fc1cf63
      cell_id: &CellId,
      event: runtime::CellEvent,
      output_truncation: CodeModeOutputTruncation,
-@@ -512,13 +557,18 @@ fn runtime_response(
+@@ -513,13 +558,18 @@ fn runtime_response(
              content_items,
              error_text,
              result_buffered_for,
@@ -4913,7 +4914,7 @@ index 662f4ade24841349500fdcbcd3cc95ae41ef1461..feb1e3611b5e2c4e575f93911fc1cf63
          runtime::CellEvent::Terminated { content_items } => Ok(RuntimeResponse::Terminated {
              cell_id: cell_id.clone(),
              content_items: rendered_items(content_items, output_truncation, max_output_tokens),
-@@ -548,6 +598,15 @@ fn missing_cell_response(
+@@ -549,6 +599,15 @@ fn missing_cell_response(
      max_output_tokens: Option<usize>,
  ) -> Result<RuntimeResponse, String> {
      let error_text = format!("exec cell {cell_id} not found");
@@ -4930,10 +4931,10 @@ index 662f4ade24841349500fdcbcd3cc95ae41ef1461..feb1e3611b5e2c4e575f93911fc1cf63
      let event = take_completed_event(&mut output, Some(error_text));
      runtime_response(&cell_id, event, mode, max_output_tokens)
 diff --git a/codex-rs/code-mode-runtime/src/service_tests.rs b/codex-rs/code-mode-runtime/src/service_tests.rs
-index 7f445ed025679859d3a510970c37eb93d483a4cf..649230ce13a0a30ac03955f3803210122b3d66bb 100644
+index a537990c6a754a4e856c4f0edf6a08c60f54e072..c3107f85ecaaec20afda92a2fe01dca94b5cf3c6 100644
 --- a/codex-rs/code-mode-runtime/src/service_tests.rs
 +++ b/codex-rs/code-mode-runtime/src/service_tests.rs
-@@ -24,9 +24,167 @@ use codex_protocol::ToolName;
+@@ -25,9 +25,167 @@ use codex_protocol::ToolName;
  use pretty_assertions::assert_eq;
  use serde_json::Value as JsonValue;
  use tokio::sync::Notify;
@@ -5102,7 +5103,7 @@ index 7f445ed025679859d3a510970c37eb93d483a4cf..649230ce13a0a30ac03955f380321012
  fn resolve_yield_timeout_applies_grace_before_session_limits() {
      for (max_yield_time_ms, requested_yield_time_ms, expected_timeout) in [
 diff --git a/codex-rs/code-mode-runtime/src/session_runtime/mod.rs b/codex-rs/code-mode-runtime/src/session_runtime/mod.rs
-index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810bc655592c 100644
+index 5fbe7517a8472f8308e91909599458a0b2cbc7d3..edd1a85899e774178f9e4edc73246219f7ee20d6 100644
 --- a/codex-rs/code-mode-runtime/src/session_runtime/mod.rs
 +++ b/codex-rs/code-mode-runtime/src/session_runtime/mod.rs
 @@ -1,9 +1,14 @@
@@ -5120,7 +5121,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
  use std::sync::atomic::AtomicU64;
  use std::sync::atomic::Ordering;
 
-@@ -11,6 +16,7 @@ pub(crate) use codex_code_mode_protocol::FunctionCallOutputContentItem as Output
+@@ -12,6 +17,7 @@ pub(crate) use codex_code_mode_protocol::FunctionCallOutputContentItem as Output
  use opentelemetry::context::FutureExt;
  use serde_json::Value as JsonValue;
  use tokio::sync::Mutex;
@@ -5128,7 +5129,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
  use tokio_util::sync::CancellationToken;
  use tokio_util::task::TaskTracker;
 
-@@ -34,6 +40,11 @@ use crate::cell_actor::CellHost;
+@@ -35,6 +41,11 @@ use crate::cell_actor::CellHost;
  use crate::cell_actor::CellState;
  use crate::cell_actor::CellToolCall;
  use crate::cell_actor::CompletionCommit;
@@ -5140,7 +5141,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
 
  type RuntimeEventFuture = Pin<Box<dyn Future<Output = Result<CellEvent, Error>> + Send + 'static>>;
 
-@@ -51,6 +62,47 @@ struct Inner {
+@@ -52,6 +63,47 @@ struct Inner {
      shutdown_token: CancellationToken,
      task_failure_handler: Option<TaskFailureHandler>,
      next_cell_id: AtomicU64,
@@ -5188,7 +5189,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
  }
 
  impl SessionRuntime {
-@@ -59,8 +111,19 @@ impl SessionRuntime {
+@@ -60,8 +112,19 @@ impl SessionRuntime {
          Self::new_with_task_failure_handler(/*task_failure_handler*/ None)
      }
 
@@ -5208,7 +5209,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
      ) -> Self {
          Self {
              inner: Arc::new(Inner {
-@@ -70,6 +133,9 @@ impl SessionRuntime {
+@@ -71,6 +134,9 @@ impl SessionRuntime {
                  shutdown_token: CancellationToken::new(),
                  task_failure_handler,
                  next_cell_id: AtomicU64::new(1),
@@ -5218,7 +5219,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
              }),
          }
      }
-@@ -118,9 +184,13 @@ impl SessionRuntime {
+@@ -119,9 +185,13 @@ impl SessionRuntime {
              .await
              .get(cell_id)
              .cloned()
@@ -5234,7 +5235,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
          })
      }
 
-@@ -132,11 +202,11 @@ impl SessionRuntime {
+@@ -133,11 +203,11 @@ impl SessionRuntime {
              .await
              .get(cell_id)
              .cloned()
@@ -5248,7 +5249,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
      }
 
      pub(crate) async fn shutdown(&self) -> Result<(), Error> {
-@@ -172,7 +242,7 @@ impl SessionRuntime {
+@@ -173,7 +243,7 @@ impl SessionRuntime {
              delegate,
              cell_id: cell_id.clone(),
              inner: Arc::clone(&self.inner),
@@ -5257,7 +5258,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
          });
          let mut cells = self.inner.cells.lock().await;
          if self.inner.shutdown_token.is_cancelled() {
-@@ -204,7 +274,11 @@ impl SessionRuntime {
+@@ -205,7 +275,11 @@ impl SessionRuntime {
              });
          }
          drop(cells);
@@ -5270,7 +5271,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
      }
 
      fn begin_shutdown(&self) {
-@@ -248,7 +322,7 @@ struct RuntimeCellHost<D: SessionRuntimeDelegate> {
+@@ -249,7 +323,7 @@ struct RuntimeCellHost<D: SessionRuntimeDelegate> {
      inner: Arc<Inner>,
      // Callbacks outlive the initial request and run in separate tasks. Preserve
      // their trace parent without retaining the request's tracing span.
@@ -5279,10 +5280,10 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
  }
 
  impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
-@@ -257,6 +331,12 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
+@@ -258,6 +332,12 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
          invocation: CellToolCall,
          cancellation_token: CancellationToken,
-     ) -> Result<JsonValue, String> {
+     ) -> Result<CodeModeToolResult, String> {
 +        let execution_context = self
 +            .execution_context
 +            .lock()
@@ -5292,7 +5293,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
          self.delegate
              .invoke_tool(
                  NestedToolCall {
-@@ -268,7 +348,7 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
+@@ -269,7 +349,7 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
                  },
                  cancellation_token,
              )
@@ -5301,7 +5302,7 @@ index b677233c68bc37718aac58ee56f76757ca721d38..66e8661ce3798bb046504bc3b48d810b
              .await
      }
 
-@@ -307,17 +387,50 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
+@@ -308,17 +388,50 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
          self.inner.cells.lock().await.remove(&self.cell_id);
          self.delegate.cell_closed(&self.cell_id);
      }
@@ -5844,7 +5845,7 @@ index 0000000000000000000000000000000000000000..0da3a38329f895d550fe72621e5ee916
 +    }
 +}
 diff --git a/codex-rs/code-mode-runtime/src/session_runtime/tests.rs b/codex-rs/code-mode-runtime/src/session_runtime/tests.rs
-index 2f4e75a4ce12ca678f595375449b6ca0dea4cc1f..2fdaa82adb50336b0a776f52ff57e67fc34934d4 100644
+index 1a66f9660b542784e490ada3ee84bc748736ff01..d070eb39322c75e4395f272283d24283986925c5 100644
 --- a/codex-rs/code-mode-runtime/src/session_runtime/tests.rs
 +++ b/codex-rs/code-mode-runtime/src/session_runtime/tests.rs
 @@ -87,6 +87,7 @@ async fn reports_cell_actor_panics_to_the_owner() {
@@ -5873,10 +5874,10 @@ index 2f4e75a4ce12ca678f595375449b6ca0dea4cc1f..2fdaa82adb50336b0a776f52ff57e67f
      );
      runtime.shutdown().await.unwrap();
 diff --git a/codex-rs/code-mode-runtime/src/session_runtime/types.rs b/codex-rs/code-mode-runtime/src/session_runtime/types.rs
-index c4a7e999a1a0b8fba92272b69fe79d2cfd11f8e1..189c00b954ce2b965af0939a5dede6b38ad7c559 100644
+index e8cda4d3341b2863f06d8074b65ffffb58f77ec1..8df29303efa27aa4ee9601b99ae48f082598287e 100644
 --- a/codex-rs/code-mode-runtime/src/session_runtime/types.rs
 +++ b/codex-rs/code-mode-runtime/src/session_runtime/types.rs
-@@ -6,6 +6,7 @@ use std::time::Duration;
+@@ -7,6 +7,7 @@ use codex_code_mode_protocol::CodeModeToolResult;
  use serde_json::Value as JsonValue;
  use tokio_util::sync::CancellationToken;
 
@@ -5884,7 +5885,7 @@ index c4a7e999a1a0b8fba92272b69fe79d2cfd11f8e1..189c00b954ce2b965af0939a5dede6b3
  use crate::output::OutputCollector;
 
  /// Identifies one execution cell within a session runtime.
-@@ -74,6 +75,8 @@ pub(crate) enum CellEvent {
+@@ -75,6 +76,8 @@ pub(crate) enum CellEvent {
          error_text: Option<String>,
          /// Time the completed result spent waiting for an observer.
          result_buffered_for: Duration,
@@ -5893,7 +5894,7 @@ index c4a7e999a1a0b8fba92272b69fe79d2cfd11f8e1..189c00b954ce2b965af0939a5dede6b3
      },
      Terminated {
          content_items: OutputCollector,
-@@ -137,6 +140,13 @@ pub(crate) trait SessionRuntimeDelegate: Send + Sync + 'static {
+@@ -138,6 +141,13 @@ pub(crate) trait SessionRuntimeDelegate: Send + Sync + 'static {
      ) -> impl Future<Output = Result<(), String>> + Send;
 
      fn cell_closed(&self, cell_id: &CellId);
@@ -5907,7 +5908,7 @@ index c4a7e999a1a0b8fba92272b69fe79d2cfd11f8e1..189c00b954ce2b965af0939a5dede6b3
  }
 
  /// A failure reported by a session runtime operation.
-@@ -149,6 +159,7 @@ pub(crate) enum Error {
+@@ -150,6 +160,7 @@ pub(crate) enum Error {
      BusyObserver(CellId),
      AlreadyTerminating(CellId),
      ClosedCell(CellId),
@@ -5915,7 +5916,7 @@ index c4a7e999a1a0b8fba92272b69fe79d2cfd11f8e1..189c00b954ce2b965af0939a5dede6b3
      Runtime(String),
  }
 
-@@ -173,6 +184,12 @@ impl fmt::Display for Error {
+@@ -174,6 +185,12 @@ impl fmt::Display for Error {
              Self::ClosedCell(cell_id) => {
                  write!(formatter, "exec cell {cell_id} closed unexpectedly")
              }

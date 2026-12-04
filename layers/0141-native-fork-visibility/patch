@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 9f988b3a1adf5c157086149e71325b8eb17a89e2..0970db1492042bf447fcdd40cda49662ac696821 100644
+index 3525a97d0c29fccfbc178e86e25489ed962e433c..0275c467df5803bd90f5d31ddc5cc8faf2d29271 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -1509,6 +1509,7 @@ impl ThreadRequestProcessor {
+@@ -1508,6 +1508,7 @@ impl ThreadRequestProcessor {
              .await;
          }
          if include_turns
@@ -10,7 +10,7 @@ index 9f988b3a1adf5c157086149e71325b8eb17a89e2..0970db1492042bf447fcdd40cda49662
              && let Ok(thread_id) = ThreadId::from_string(&thread_id)
              && let Some(projection) = self.subagent_history_projection(thread_id).await
          {
-@@ -1525,6 +1526,7 @@ impl ThreadRequestProcessor {
+@@ -1524,6 +1525,7 @@ impl ThreadRequestProcessor {
          let thread_id = params.thread_id.clone();
          let mut response = self.thread_turns_list_response_inner(params).await?;
          if include_full_items
@@ -18,7 +18,7 @@ index 9f988b3a1adf5c157086149e71325b8eb17a89e2..0970db1492042bf447fcdd40cda49662
              && let Ok(thread_id) = ThreadId::from_string(&thread_id)
              && let Some(projection) = self.subagent_history_projection(thread_id).await
          {
-@@ -6981,10 +6983,10 @@ impl ThreadRequestProcessor {
+@@ -6984,10 +6986,10 @@ impl ThreadRequestProcessor {
                      })
                      .filter(|turn_id| !turn_id.is_empty())
                      .filter(|_| !paginated_resume || thread.forked_from_id.is_none());
@@ -308,10 +308,10 @@ index 651c7f11c5a86b18d11e5bf854cc7db3f4f09648..24d6c1ea92de9324157ca103d0501752
  async fn projection_preserves_agent_identities_after_decimal_token_count() {
      let home = TempDir::new().expect("temporary rollout home");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 2547d3cbb531ec042599b3d7cb235b142dcae24c..d587edb0c0205a514ea592f910e4382168d4b08f 100644
+index 7b8e5b0fb300cd36d5c9e7400801e3e2e852209c..3e13a71b40f0bd69ce6093ef1c6f1d724f02ccbf 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -2663,6 +2663,7 @@ impl ThreadManager {
+@@ -2679,6 +2679,7 @@ impl ThreadManager {
              InitialHistory::Forked(prepared_response_history)
          };
          let synthesized_suffix = &snapshot_response_history.get_rollout_items()[prepared_items..];
@@ -319,7 +319,7 @@ index 2547d3cbb531ec042599b3d7cb235b142dcae24c..d587edb0c0205a514ea592f910e43821
          let mut history = if let Some(copied_history) = copied_history {
              let copied_history = Arc::unwrap_or_clone(Arc::clone(copied_history));
              if interrupt_if_open {
-@@ -2675,7 +2676,26 @@ impl ThreadManager {
+@@ -2691,7 +2692,26 @@ impl ThreadManager {
                  InitialHistory::Forked(copied_history)
              }
          } else if let Some(frozen_segment) = prepared.frozen_segment.clone() {
@@ -347,7 +347,7 @@ index 2547d3cbb531ec042599b3d7cb235b142dcae24c..d587edb0c0205a514ea592f910e43821
          } else if options.config.ephemeral {
              snapshot_response_history.clone()
          } else {
-@@ -2751,7 +2771,7 @@ impl ThreadManager {
+@@ -2767,7 +2787,7 @@ impl ThreadManager {
                  ForkHistory {
                      snapshot: None,
                      initial_history: history,

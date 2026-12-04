@@ -11,10 +11,10 @@ index c0a2d6dace5b55541d9db88c82119d0b2f888c3c..d0b76d03f8d91702ab5bed081dfb3db4
              cursor: None,
              limit: Some(10),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index d4f98f635c1e95978a698baa3d4dc5df6aecfcfb..194a8e1a229a0dc2ff3be9ab17359b84e07db9e4 100644
+index ffcc29e1bd3979cfcf3055072cb77afdb432e79a..2b8eb68bddc135990296c27254141d8a6ed91315 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-@@ -4335,6 +4335,7 @@ async fn thread_fork_system_ephemeral_stays_unpersisted_with_debug_materializati
+@@ -4337,6 +4337,7 @@ async fn thread_fork_system_ephemeral_stays_unpersisted_with_debug_materializati
              .send_thread_list_request(ThreadListParams {
                  include_attached_threads: false,
                  current_account_only: false,
@@ -119,7 +119,7 @@ index 8e703715a8c41b6704128b6cbca6a18f09f58dae..96060fe2c01c6d3b0861787851f40f37
                      cursor: None,
                      limit: Some(200),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_start.rs b/codex-rs/app-server/tests/suite/v2/thread_start.rs
-index 714cc4113d8d1836f3e87bf95a057d34115f5a2b..62dee81c11737c9c4969d736a74ce5441ceddc54 100644
+index de7f94a34de46645df0e22a1e328338f668fd0ed..d8ed4f22ea0b91bbdd95051a5b164efab5045a42 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_start.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_start.rs
 @@ -1380,6 +1380,7 @@ async fn thread_start_system_ephemeral_stays_unpersisted_with_debug_materializat

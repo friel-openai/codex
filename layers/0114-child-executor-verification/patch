@@ -790,7 +790,7 @@ index 24e01cabfc1e97484145619fabfbf3fcc9b07553..fda85a36b0fd409e15896ceaf5bfe707
              Ok(if removed {
                  ThreadEvictionOutcome::Evicted
 diff --git a/codex-rs/core/src/agent/control/residency_tests.rs b/codex-rs/core/src/agent/control/residency_tests.rs
-index 6c5fc61467da2f71bed3c392cf749ad363912461..fa0b240d690b7336827c99d797a765911620daaf 100644
+index 70f444103e19c8bba4d21dfa42e909f690cb2ef5..940106d537ac6abd26b8bfb41270125b5750e5e8 100644
 --- a/codex-rs/core/src/agent/control/residency_tests.rs
 +++ b/codex-rs/core/src/agent/control/residency_tests.rs
 @@ -4,6 +4,7 @@ use crate::ThreadManager;
@@ -853,7 +853,7 @@ index 6c5fc61467da2f71bed3c392cf749ad363912461..fa0b240d690b7336827c99d797a76591
  async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
      assert_residency_slot_unloads_oldest_idle_agent(MultiAgentVersion::V2).await;
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 373186108e3125c8cf1400e9757694566ff2dbcd..da04e5431a870463ecdef06f04b155adb138e4bc 100644
+index 0fcbfe653122a59ee498a6584e2ed1d7c539113d..9113836f9bf5cc7f37971e2dbb18a700d97205ed 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -6,6 +6,8 @@ use std::sync::Arc;
@@ -1067,117 +1067,6 @@ index 373186108e3125c8cf1400e9757694566ff2dbcd..da04e5431a870463ecdef06f04b155ad
                  child.owns_registration_capture = false;
                  Some(DefaultSecondaryEnvironment::InitiallyUnavailable(Arc::new(
                      child,
-@@ -3759,6 +3892,7 @@ mod tests {
-         };
-         let environments =
-             resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
-+        environments.update_configured_selections(&[local.clone(), rejection.clone()]);
-         let original = Arc::new(InitialDefaultSecondary::new(
-             rejection.clone(),
-             InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
-@@ -3805,11 +3939,102 @@ mod tests {
-         else {
-             panic!("new child must inherit verification eligibility");
-         };
-+        let child_environments = resolve_turn_environments(
-+            Arc::clone(&environments.environment_manager),
-+            &[local.clone(), rejection.clone()],
-+        )
-+        .await;
-+        child_environments.update_configured_selections(&[local.clone(), rejection.clone()]);
-+        let child_defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
-+            Arc::clone(child),
-+        )];
-+        child_environments
-+            .begin_default_secondary_admissions(
-+                &[local.clone(), rejection.clone()],
-+                &child_defaults,
-+            )
-+            .expect("child admission");
-+        let grandchild_defaults = child_environments
-+            .snapshot_now()
-+            .child_default_secondaries(&environments.environment_manager);
-+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(grandchild)] =
-+            grandchild_defaults.as_slice()
-+        else {
-+            panic!("grandchild must inherit eligibility");
-+        };
-+        child_environments.update_selections(&[local.clone()]);
-+        let evicted = child_environments.snapshot_for_eviction(&child_defaults);
-+        assert_eq!(evicted.all_selections(), [local.clone(), rejection.clone()]);
-+        assert!(
-+            evicted
-+                .turn_environments()
-+                .all(|environment| !environment.environment().is_remote())
-+        );
-+        child.shutdown();
-+        assert!(
-+            child.revoked.is_cancelled(),
-+            "shutdown must stop the old verifier"
-+        );
-+        assert!(
-+            !grandchild.revoked.is_cancelled(),
-+            "eviction must not revoke descendants"
-+        );
-+        let retained = evicted.child_default_secondaries(&environments.environment_manager);
-+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(retained)] = retained.as_slice()
-+        else {
-+            panic!("eviction must retain eligibility after the turn grant ends");
-+        };
-+        assert!(
-+            !retained.revoked.is_cancelled(),
-+            "the resumed verifier must have fresh authority"
-+        );
-+        retained.revoke_inherited_authority();
-+        assert!(
-+            grandchild.revoked.is_cancelled(),
-+            "a resumed owner's settings change must revoke existing descendants"
-+        );
-+        let changed_defaults =
-+            inherited_snapshot.child_default_secondaries(&environments.environment_manager);
-+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(changed)] =
-+            changed_defaults.as_slice()
-+        else {
-+            panic!("second child must inherit eligibility");
-+        };
-+        let pending = child_environments.snapshot_for_eviction(&changed_defaults);
-+        changed.revoke();
-+        assert!(
-+            pending
-+                .child_default_secondaries(&environments.environment_manager)
-+                .is_empty(),
-+            "an owner decision after capture must revoke pending eviction authority"
-+        );
-+        let abandoned_defaults =
-+            inherited_snapshot.child_default_secondaries(&environments.environment_manager);
-+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(abandoned)] =
-+            abandoned_defaults.as_slice()
-+        else {
-+            panic!("third child must inherit eligibility");
-+        };
-+        let abandoned_snapshot = child_environments.snapshot_for_eviction(&abandoned_defaults);
-+        abandoned.shutdown();
-+        drop(abandoned_snapshot);
-+        assert!(
-+            abandoned
-+                .eviction_authority
-+                .as_ref()
-+                .unwrap()
-+                .is_cancelled(),
-+            "a stopped session's abandoned eviction must revoke its policy authority"
-+        );
-         original.revoke_inherited_authority();
-         assert!(
-             child.revoked.is_cancelled(),
-             "a parent settings change revokes children"
-         );
-+        assert!(
-+            retained.revoked.is_cancelled(),
-+            "evicted eligibility must follow owner revocation"
-+        );
-         assert!(
-             inherited_snapshot
-                 .child_default_secondaries(&environments.environment_manager)
 diff --git a/codex-rs/core/src/environment_selection/secondary_verifier.rs b/codex-rs/core/src/environment_selection/secondary_verifier.rs
 index 045bf1e48634a4abddb8e7296c4edf3269fe347f..a6833214a2cc9753ca4d535b13196df5cfc510e5 100644
 --- a/codex-rs/core/src/environment_selection/secondary_verifier.rs
@@ -1214,6 +1103,121 @@ index 045bf1e48634a4abddb8e7296c4edf3269fe347f..a6833214a2cc9753ca4d535b13196df5
          self.revoked.cancel();
          if self.owns_registration_capture
              && let InitialSecondaryRegistration::First(capture) = &self.registration
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index 908787c5e42a05ef67cc0a76ac502b72c3f84289..e630d34d4bb0b2a3bb12da7a7c0d62a703876fe9 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -585,6 +585,7 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+     };
+     let environments =
+         resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
++    environments.update_configured_selections(&[local.clone(), rejection.clone()]);
+     let original = Arc::new(InitialDefaultSecondary::new(
+         rejection.clone(),
+         InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
+@@ -631,11 +632,102 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+     else {
+         panic!("new child must inherit verification eligibility");
+     };
++    let child_environments = resolve_turn_environments(
++        Arc::clone(&environments.environment_manager),
++        &[local.clone(), rejection.clone()],
++    )
++    .await;
++    child_environments.update_configured_selections(&[local.clone(), rejection.clone()]);
++    let child_defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
++        Arc::clone(child),
++    )];
++    child_environments
++        .begin_default_secondary_admissions(
++            &[local.clone(), rejection.clone()],
++            &child_defaults,
++        )
++        .expect("child admission");
++    let grandchild_defaults = child_environments
++        .snapshot_now()
++        .child_default_secondaries(&environments.environment_manager);
++    let [DefaultSecondaryEnvironment::InitiallyUnavailable(grandchild)] =
++        grandchild_defaults.as_slice()
++    else {
++        panic!("grandchild must inherit eligibility");
++    };
++    child_environments.update_selections(&[local.clone()]);
++    let evicted = child_environments.snapshot_for_eviction(&child_defaults);
++    assert_eq!(evicted.all_selections(), [local.clone(), rejection.clone()]);
++    assert!(
++        evicted
++            .turn_environments()
++            .all(|environment| !environment.environment().is_remote())
++    );
++    child.shutdown();
++    assert!(
++        child.revoked.is_cancelled(),
++        "shutdown must stop the old verifier"
++    );
++    assert!(
++        !grandchild.revoked.is_cancelled(),
++        "eviction must not revoke descendants"
++    );
++    let retained = evicted.child_default_secondaries(&environments.environment_manager);
++    let [DefaultSecondaryEnvironment::InitiallyUnavailable(retained)] = retained.as_slice()
++    else {
++        panic!("eviction must retain eligibility after the turn grant ends");
++    };
++    assert!(
++        !retained.revoked.is_cancelled(),
++        "the resumed verifier must have fresh authority"
++    );
++    retained.revoke_inherited_authority();
++    assert!(
++        grandchild.revoked.is_cancelled(),
++        "a resumed owner's settings change must revoke existing descendants"
++    );
++    let changed_defaults =
++        inherited_snapshot.child_default_secondaries(&environments.environment_manager);
++    let [DefaultSecondaryEnvironment::InitiallyUnavailable(changed)] =
++        changed_defaults.as_slice()
++    else {
++        panic!("second child must inherit eligibility");
++    };
++    let pending = child_environments.snapshot_for_eviction(&changed_defaults);
++    changed.revoke();
++    assert!(
++        pending
++            .child_default_secondaries(&environments.environment_manager)
++            .is_empty(),
++        "an owner decision after capture must revoke pending eviction authority"
++    );
++    let abandoned_defaults =
++        inherited_snapshot.child_default_secondaries(&environments.environment_manager);
++    let [DefaultSecondaryEnvironment::InitiallyUnavailable(abandoned)] =
++        abandoned_defaults.as_slice()
++    else {
++        panic!("third child must inherit eligibility");
++    };
++    let abandoned_snapshot = child_environments.snapshot_for_eviction(&abandoned_defaults);
++    abandoned.shutdown();
++    drop(abandoned_snapshot);
++    assert!(
++        abandoned
++            .eviction_authority
++            .as_ref()
++            .unwrap()
++            .is_cancelled(),
++        "a stopped session's abandoned eviction must revoke its policy authority"
++    );
+     original.revoke_inherited_authority();
+     assert!(
+         child.revoked.is_cancelled(),
+         "a parent settings change revokes children"
+     );
++    assert!(
++        retained.revoked.is_cancelled(),
++        "evicted eligibility must follow owner revocation"
++    );
+     assert!(
+         inherited_snapshot
+             .child_default_secondaries(&environments.environment_manager)
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
 index 52b4904b2aee532d7c28e7d0e47cfc468784c4ef..f63f7ec8ca83cc20de18b5a0658ad1b8d4c0fc49 100644
 --- a/codex-rs/core/src/session/environment.rs
@@ -1232,7 +1236,7 @@ index 52b4904b2aee532d7c28e7d0e47cfc468784c4ef..f63f7ec8ca83cc20de18b5a0658ad1b8
          let mut future = state.session_configuration.environments.clone();
          let inherited = matches!(source, ConfigUpdateSource::Inherited);
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index 60e233b7f6d6fc5e377d52ee9e1910f1cc0184d9..cead073f615613d3f6c4168c23e71098069b1a65 100644
+index 3a0c75dc0e2b963a258e4e40e48b9e51346f4851..f4a2c5476423730d4f46e79eb2df59498746e6e9 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
 @@ -15,8 +15,8 @@ use tracing::Instrument;
@@ -1245,7 +1249,7 @@ index 60e233b7f6d6fc5e377d52ee9e1910f1cc0184d9..cead073f615613d3f6c4168c23e71098
  use crate::session::thread_settings;
  use crate::session::turn_input;
 
-@@ -337,10 +337,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -492,10 +492,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
          // Stop admission and take the current warmup together so resume cannot replace it.
          state.shutting_down = true;
          // Unload must stop optional executor discovery even if session handles outlive shutdown.
@@ -1262,10 +1266,10 @@ index 60e233b7f6d6fc5e377d52ee9e1910f1cc0184d9..cead073f615613d3f6c4168c23e71098
      };
      if let Some(startup_prewarm) = startup_prewarm {
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 79f7cd60de4573c3984b84c524501f12b8aaf677..0c7e4a349971bd831f46053b7587cbb80a8652db 100644
+index 80a9db36a0dcb5ab2060feadd65baea54d8ef6c2..db0c60bc79e82b3a2c8129480c3a795b464ca2ff 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3161,6 +3161,14 @@ impl Session {
+@@ -3182,6 +3182,14 @@ impl Session {
              credential_masking_warning,
          ) = {
              let mut state = self.state.lock().await;
@@ -1280,7 +1284,7 @@ index 79f7cd60de4573c3984b84c524501f12b8aaf677..0c7e4a349971bd831f46053b7587cbb8
              if self.persistence_restart_required() {
                  return Err(crate::config::ConstraintError::empty_field(
                      "thread_settings_restart_required",
-@@ -3373,6 +3381,32 @@ impl Session {
+@@ -3412,6 +3420,32 @@ impl Session {
          snapshot.await.without_initial_recovery()
      }
 
@@ -1314,7 +1318,7 @@ index 79f7cd60de4573c3984b84c524501f12b8aaf677..0c7e4a349971bd831f46053b7587cbb8
          let state = self.state.lock().await;
          state.session_configuration.environments.clone()
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 36b4d2c971d0513b66d728414990f4dc9c6098e7..016095e70ca9a32d8c4b56c371372f31eab08ae1 100644
+index be0b5aac6d2b094307d482290b3166490b0ea3b1..7d3deae58ac0ef195329cfc1cff2173080ea1b61 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
 @@ -63,6 +63,8 @@ use codex_protocol::protocol::CodexErrorInfo;
@@ -1341,7 +1345,7 @@ index 36b4d2c971d0513b66d728414990f4dc9c6098e7..016095e70ca9a32d8c4b56c371372f31
  pub(crate) type SessionTaskResult = CodexResult<Option<regular::RegularTaskOutput>>;
 
  /// Whether task completion should publish an interrupted turn.
-@@ -686,13 +696,18 @@ impl Session {
+@@ -695,6 +705,11 @@ impl Session {
          let wake_options = self.input_queue.pending_wake_options().await;
          let triggered = wake_options.is_some();
          let start_options = wake_options.unwrap_or(previous_options);
@@ -1353,9 +1357,10 @@ index 36b4d2c971d0513b66d728414990f4dc9c6098e7..016095e70ca9a32d8c4b56c371372f31
          let options = NewTurnContextOptions {
              direct_only_tool_namespaces: start_options.direct_only_tool_namespaces,
              final_output_json_schema: start_options.final_output_json_schema,
-             prompt_cache_ttl: start_options.prompt_cache_ttl,
+@@ -702,7 +717,7 @@ impl Session {
              cyber_access_program: start_options.cyber_access_program,
              helper_admission: triggered.then_some(helper_admission).flatten(),
+             goal_daybreak: None,
 -            allow_initial_default_recovery: false,
 +            allow_initial_default_recovery,
          };

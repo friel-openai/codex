@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index e9e5faa9c32a9cd6036f2e35801f3e81bb65631b..9053a32e1636013424c285fa771bafb73fd5ffc4 100644
+index ecd4d39fadb8f900d4569f72e46fb929fc203834..5af2149378591ae5e9759790b6024bfbc8ba7c81 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
-@@ -572,28 +572,31 @@ thread or connecting to its executors. To page through the messages, use
+@@ -643,28 +643,31 @@ thread or connecting to its executors. To page through the messages, use
  `thread/turns/list` with `itemsView: "full"`. Reading the history does not make
  the thread available to `turn/start`.
 
@@ -51,10 +51,10 @@ index e9e5faa9c32a9cd6036f2e35801f3e81bb65631b..9053a32e1636013424c285fa771bafb7
  To make the reviewed selection permanent, supply the retained executor IDs,
  working directories, and workspace roots in `turn/start.environments` on the
 diff --git a/codex-rs/app-server/src/request_processors.rs b/codex-rs/app-server/src/request_processors.rs
-index 14f46d454a53a692c3b112f8b6c0e94cd2f11e8e..f7ca9bb2410d9622ad8c3099368e300508289ef5 100644
+index 8033a5428cfed368ecd51b5b04d6b300d75fb2fa..d624358f19e6dee1a25a2b70a7226eb9a287b11b 100644
 --- a/codex-rs/app-server/src/request_processors.rs
 +++ b/codex-rs/app-server/src/request_processors.rs
-@@ -674,6 +674,22 @@ fn resolve_request_cwd(cwd: Option<PathBuf>) -> Result<Option<AbsolutePathBuf>,
+@@ -679,6 +679,22 @@ fn resolve_request_cwd(cwd: Option<PathBuf>) -> Result<Option<AbsolutePathBuf>,
  fn resolve_turn_environment_requests(
      thread_manager: &ThreadManager,
      environments: Option<Vec<TurnEnvironmentParams>>,
@@ -77,7 +77,7 @@ index 14f46d454a53a692c3b112f8b6c0e94cd2f11e8e..f7ca9bb2410d9622ad8c3099368e3005
  ) -> Result<Option<Vec<TurnEnvironmentRequest>>, JSONRPCErrorError> {
      let Some(environments) = environments else {
          return Ok(None);
-@@ -715,13 +731,6 @@ fn resolve_turn_environment_requests(
+@@ -720,13 +736,6 @@ fn resolve_turn_environment_requests(
              config: EnvironmentConfigState::FromThread,
          });
      }
@@ -92,10 +92,10 @@ index 14f46d454a53a692c3b112f8b6c0e94cd2f11e8e..f7ca9bb2410d9622ad8c3099368e3005
  }
 
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 3c66c6de279d4c103163a913a15ecf171a869da0..e43e27219a042e7fafb0cb4a6eeb21d1e309dcbd 100644
+index 4c413902d4a7acff33549a22360b7c059f7fd0f8..a3a0bd46c16e54bd334a67e2c2d78f529a006329 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -1979,12 +1979,6 @@ impl ThreadRequestProcessor {
+@@ -1978,12 +1978,6 @@ impl ThreadRequestProcessor {
              }
          }
 
@@ -108,7 +108,7 @@ index 3c66c6de279d4c103163a913a15ecf171a869da0..e43e27219a042e7fafb0cb4a6eeb21d1
          let dynamic_tools = dynamic_tools.unwrap_or_default();
          if !dynamic_tools.is_empty() {
              validate_dynamic_tools(&dynamic_tools).map_err(invalid_request)?;
-@@ -2007,7 +2001,10 @@ impl ThreadRequestProcessor {
+@@ -2009,7 +2003,10 @@ impl ThreadRequestProcessor {
          }
          let mut start_options = StartThreadOptions::new(config);
          start_options.thread_extension_init = thread_extension_init;
@@ -120,7 +120,7 @@ index 3c66c6de279d4c103163a913a15ecf171a869da0..e43e27219a042e7fafb0cb4a6eeb21d1
          let reserved_thread_id = if start_options.config.ephemeral {
              None
          } else {
-@@ -2048,7 +2045,6 @@ impl ThreadRequestProcessor {
+@@ -2050,7 +2047,6 @@ impl ThreadRequestProcessor {
                  dynamic_tools,
                  metrics_service_name: service_name,
                  parent_trace: request_trace,
@@ -128,7 +128,7 @@ index 3c66c6de279d4c103163a913a15ecf171a869da0..e43e27219a042e7fafb0cb4a6eeb21d1
                  client_mcp_extensions,
                  ..start_options
              })
-@@ -5777,48 +5773,62 @@ impl ThreadRequestProcessor {
+@@ -5784,48 +5780,62 @@ impl ThreadRequestProcessor {
              .prepared_config
              .as_mut()
              .and_then(|prepared| prepared.model_context.take());
@@ -230,7 +230,7 @@ index 3c66c6de279d4c103163a913a15ecf171a869da0..e43e27219a042e7fafb0cb4a6eeb21d1
          if let InitialHistory::Resumed(resumed) = &thread_history {
              permit.check_id(resumed.conversation_id)?;
          }
-@@ -6243,6 +6253,9 @@ impl ThreadRequestProcessor {
+@@ -6246,6 +6256,9 @@ impl ThreadRequestProcessor {
                  override_local_cwd,
                  override_local_roots,
                  optional_environment_ids,
@@ -241,19 +241,18 @@ index 3c66c6de279d4c103163a913a15ecf171a869da0..e43e27219a042e7fafb0cb4a6eeb21d1
              .map_err(|err| invalid_request(err.to_string()))?;
          start_options.initial_history = thread_history;
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index ccaed2ece9f7766689ce79f7f9f066410e397eb8..c1e3f7bb39ef3e09f850f68c565f0d9a3fb14b9c 100644
+index de76ba4f30f9b7b38ca2c60e272f143e47d5af75..f82c92fdb69c9cafcc6bab441ec9b5d4c4538b23 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
-@@ -8,7 +8,7 @@ use codex_app_server_protocol::ThreadGuardianReviewResponse;
- use codex_app_server_protocol::ThreadItem;
- use codex_app_server_protocol::ThreadPrepareApprovedPlanParams;
+@@ -10,6 +10,7 @@ use codex_app_server_protocol::ThreadPrepareApprovedPlanParams;
  use codex_app_server_protocol::ThreadPrepareApprovedPlanResponse;
--use codex_protocol::AgentPath;
+ use codex_core::guardian_review::RecordedReviewMode;
+ use codex_protocol::AgentPath;
 +use codex_core::validate_environment_restatement_ids_and_cwds;
  use codex_protocol::error::CodexErrorDetails;
  use codex_protocol::models::AgentMessageInputContent;
  use codex_protocol::models::ContentItem;
-@@ -200,7 +200,7 @@ struct ThreadEnvironmentOverride {
+@@ -201,7 +202,7 @@ struct ThreadEnvironmentOverride {
      runtime_workspace_roots: Option<Vec<AbsolutePathBuf>>,
  }
 
@@ -262,7 +261,7 @@ index ccaed2ece9f7766689ce79f7f9f066410e397eb8..c1e3f7bb39ef3e09f850f68c565f0d9a
      current: &TurnEnvironmentRequests,
      requested: &TurnEnvironmentRequests,
  ) -> bool {
-@@ -216,9 +216,6 @@ fn restates_unavailable_startup_secondaries(
+@@ -217,9 +218,6 @@ fn restates_unavailable_startup_secondaries(
          && primary.config == EnvironmentConfigState::FromThread
          && requested_primary.environment_id == LOCAL_ENVIRONMENT_ID
          && requested_primary.config == EnvironmentConfigState::FromThread
@@ -272,7 +271,7 @@ index ccaed2ece9f7766689ce79f7f9f066410e397eb8..c1e3f7bb39ef3e09f850f68c565f0d9a
          && secondaries.len() == requested_secondaries.len()
          && secondaries
              .iter()
-@@ -767,8 +764,7 @@ impl TurnRequestProcessor {
+@@ -812,8 +810,7 @@ impl TurnRequestProcessor {
          let runtime_workspace_roots = params
              .runtime_workspace_roots
              .map(resolve_runtime_workspace_roots);
@@ -282,7 +281,7 @@ index ccaed2ece9f7766689ce79f7f9f066410e397eb8..c1e3f7bb39ef3e09f850f68c565f0d9a
 
          let turn_has_input = !params.input.is_empty();
          let input = if let Some(tool_output) = params.tool_output {
-@@ -810,7 +806,7 @@ impl TurnRequestProcessor {
+@@ -855,7 +852,7 @@ impl TurnRequestProcessor {
                  runtime_workspace_roots,
                  environment_requests,
              )
@@ -291,7 +290,7 @@ index ccaed2ece9f7766689ce79f7f9f066410e397eb8..c1e3f7bb39ef3e09f850f68c565f0d9a
          let thread_settings = self
              .build_thread_settings_overrides(
                  thread.as_ref(),
-@@ -923,9 +919,9 @@ impl TurnRequestProcessor {
+@@ -969,9 +966,9 @@ impl TurnRequestProcessor {
          cwd: Option<AbsolutePathBuf>,
          workspace_roots: Option<Vec<AbsolutePathBuf>>,
          environment_requests: Option<Vec<TurnEnvironmentRequest>>,
@@ -303,7 +302,7 @@ index ccaed2ece9f7766689ce79f7f9f066410e397eb8..c1e3f7bb39ef3e09f850f68c565f0d9a
          }
 
          // Explicit environment requests own their workspace roots. Top-level
-@@ -944,19 +940,18 @@ impl TurnRequestProcessor {
+@@ -990,19 +987,18 @@ impl TurnRequestProcessor {
              };
              let mut requested =
                  TurnEnvironmentRequests::new(legacy_fallback_cwd, environment_requests);
@@ -329,7 +328,7 @@ index ccaed2ece9f7766689ce79f7f9f066410e397eb8..c1e3f7bb39ef3e09f850f68c565f0d9a
                  if local_changed
                      && (same_fallback
                          || local.cwd.to_abs_path().ok().as_ref()
-@@ -965,10 +960,24 @@ impl TurnRequestProcessor {
+@@ -1011,10 +1007,24 @@ impl TurnRequestProcessor {
                      requested.preserve_secondary_workspaces = true;
                  }
              }
@@ -356,7 +355,7 @@ index ccaed2ece9f7766689ce79f7f9f066410e397eb8..c1e3f7bb39ef3e09f850f68c565f0d9a
          }
 
          // Default-environment updates retain the task's fallback roots, not its active roots.
-@@ -998,13 +1007,14 @@ impl TurnRequestProcessor {
+@@ -1044,13 +1054,14 @@ impl TurnRequestProcessor {
              request.cwd = PathUri::from_abs_path(&legacy_fallback_cwd);
              request.workspace_roots = workspace_roots.iter().map(PathUri::from_abs_path).collect();
          }
@@ -377,7 +376,7 @@ index ccaed2ece9f7766689ce79f7f9f066410e397eb8..c1e3f7bb39ef3e09f850f68c565f0d9a
      }
 
      async fn build_thread_settings_overrides(
-@@ -1173,7 +1183,7 @@ impl TurnRequestProcessor {
+@@ -1219,7 +1230,7 @@ impl TurnRequestProcessor {
                  /*workspace_roots*/ None,
                  environments,
              )
@@ -2944,10 +2943,10 @@ index e7fb92c215a595f3d8da6427895c1b4c2e160958..d4a4e9c24ca5831b3a84f394a7cdd65f
 
      pub(crate) async fn inherited_instructions(&self) -> SessionInstructions {
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index a343206f0d6f6ed2a23afca751ee20195f997230..6360b67ef3dfe0ac201d074721fd94f89c7317d6 100644
+index a478ab06383467cf68233b1ae4f8f0ce2a694602..ecd02293038fe0c8bd46102f29fa8af83d4400d4 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1142,6 +1142,9 @@ impl CodexThread {
+@@ -1231,6 +1231,9 @@ impl CodexThread {
              preserve_secondary_workspaces: environment_requests
                  .as_ref()
                  .is_some_and(|requests| requests.preserve_secondary_workspaces),
@@ -2957,7 +2956,7 @@ index a343206f0d6f6ed2a23afca751ee20195f997230..6360b67ef3dfe0ac201d074721fd94f8
              environments: environment_requests
                  .map(|requests| requests.select(&self.session.services.selected_capability_roots)),
              runtime_workspace_roots,
-@@ -1566,6 +1569,11 @@ impl CodexThread {
+@@ -1680,6 +1683,11 @@ impl CodexThread {
          self.session.restorable_thread_settings().await
      }
 
@@ -2970,7 +2969,7 @@ index a343206f0d6f6ed2a23afca751ee20195f997230..6360b67ef3dfe0ac201d074721fd94f8
      pub fn client_mcp_extensions(&self) -> ClientMcpExtensions {
          self.session.services.client_mcp_extensions.clone()
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 92a50770929fb14ddbc7d0a14056a74fc4e38900..9fc80ae7002d00c453082c62cee27ef2aebce94b 100644
+index 01facf6620f8f6e0a021d8a195f8e348a08672f8..c9ae09f660ed76240ac88c17ff92ebdc796f4528 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -5,6 +5,7 @@ use std::future::Future;
@@ -3677,9 +3676,8 @@ index 92a50770929fb14ddbc7d0a14056a74fc4e38900..9fc80ae7002d00c453082c62cee27ef2
 +        self.environment_manager
 +            .get_environment(&admission.selection.environment_id)
 +            .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
-     }
-
--    fn snapshot_state(state: &Mutex<ThreadEnvironmentsState>) -> TurnEnvironmentSnapshot {
++    }
++
 +    pub(crate) async fn verify_default_secondaries(
 +        &self,
 +        config: &Config,
@@ -3855,8 +3853,9 @@ index 92a50770929fb14ddbc7d0a14056a74fc4e38900..9fc80ae7002d00c453082c62cee27ef2
 +            }
 +        };
 +        self.resolve_snapshot(snapshot).await
-+    }
-+
+     }
+
+-    fn snapshot_state(state: &Mutex<ThreadEnvironmentsState>) -> TurnEnvironmentSnapshot {
 +    fn execution_snapshot(
 +        state: &ThreadEnvironmentsState,
 +        admissions: Option<&DefaultSecondaryAdmissions>,
@@ -4136,321 +4135,6 @@ index 92a50770929fb14ddbc7d0a14056a74fc4e38900..9fc80ae7002d00c453082c62cee27ef2
                  TurnEnvironmentState::Starting(environment) => Ok(
                      environment
                          .config_origin
-@@ -1810,6 +2678,7 @@ mod tests {
-
-     use std::time::Duration;
-
-+    use crate::LoadedAgentsMd;
-     use crate::config::PermissionProfileSnapshot;
-     use codex_exec_server::Environment;
-     use codex_exec_server::ExecServerRuntimeOptions;
-@@ -1819,6 +2688,7 @@ mod tests {
-     use codex_http_client::HttpClientFactory;
-     use codex_http_client::OutboundProxyPolicy;
-     use codex_protocol::config_types::WindowsSandboxLevel;
-+    use codex_protocol::error::CodexErrorDetails;
-     use codex_protocol::models::ActivePermissionProfile;
-     use codex_protocol::models::PermissionProfile;
-     use codex_protocol::permissions::FileSystemSandboxPolicyContext;
-@@ -1908,7 +2778,7 @@ mod tests {
-         }
-     }
-
--    async fn serve_environment_info(listener: TcpListener) {
-+    async fn serve_environment_info(listener: TcpListener) -> WebSocketStream<TcpStream> {
-         let (stream, _) = listener.accept().await.expect("connection");
-         let mut websocket = accept_async(stream).await.expect("websocket handshake");
-
-@@ -1947,6 +2817,190 @@ mod tests {
-             ))
-             .await
-             .expect("environment info response");
-+        websocket
-+    }
-+
-+    #[tokio::test]
-+    async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
-+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
-+        let manager = Arc::new(
-+            EnvironmentManager::create_for_tests_with_local(
-+                Some(format!("ws://{}", listener.local_addr().expect("address"))),
-+                test_runtime_paths(),
-+            )
-+            .await,
-+        );
-+        let server = tokio::spawn(serve_environment_info(listener));
-+        let local = TurnEnvironmentSelection {
-+            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
-+            cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
-+            workspace_roots: Vec::new(),
-+            config: EnvironmentConfigState::FromThread,
-+            selected_capability_roots: Default::default(),
-+        };
-+        let default_secondary = TurnEnvironmentSelection {
-+            environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
-+            ..local.clone()
-+        };
-+        let mut selections = [local.clone(), default_secondary.clone()];
-+        let environments = ThreadEnvironments::new(
-+            manager,
-+            crate::shell::default_user_shell(),
-+            ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
-+            ShellSnapshot::disabled(),
-+            TurnEnvironmentSnapshot::default(),
-+            /*non_blocking_snapshots*/ false,
-+        );
-+        environments.update_configured_selections(&selections);
-+        environments.update_selections(&selections);
-+        let started = timeout(Duration::from_secs(5), environments.snapshot())
-+            .await
-+            .expect("executor starts");
-+        let _socket = server.await.expect("keep the verified transport connected");
-+        let mut verified = started
-+            .turn_environments()
-+            .find(|environment| environment.environment().is_remote())
-+            .expect("ready remote")
-+            .clone();
-+        let registration = Arc::clone(verified.environment());
-+        verified.attachment = verified.attachment.bind_environment(Arc::new(
-+            registration.connected_view().expect("bound transport"),
-+        ));
-+        verified.verified_project_instructions = Some(Arc::new(LoadedAgentsMd::default()));
-+        let owner_selection = verified.selection.clone();
-+        let mut admissions = environments
-+            .begin_default_secondary_admissions(
-+                &selections,
-+                &[DefaultSecondaryEnvironment::Ready(default_secondary)],
-+            )
-+            .expect("default secondary admission");
-+        admissions.secondaries[0].verified = Some(verified);
-+        environments
-+            .state
-+            .lock()
-+            .expect("environment state")
-+            .default_secondary_admissions = Some(admissions);
-+        assert_eq!(environments.snapshot_now().to_selections(), selections);
-+        assert!(
-+            environments
-+                .inherited_snapshot_now()
-+                .turn_environments()
-+                .any(|environment| environment.environment().is_remote())
-+        );
-+
-+        // Keep the normalized Ready config and registration identical while changing its owner.
-+        selections[1] = owner_selection.clone();
-+        environments.update_configured_selections(&selections);
-+        environments.update_selections(&selections);
-+        {
-+            let state = environments.state.lock().expect("environment state");
-+            let secondary = &state.environments[1];
-+            assert_eq!(secondary.selection, owner_selection);
-+            assert_eq!(secondary.config_origin, EnvironmentConfigOrigin::Owner);
-+            assert!(Arc::ptr_eq(
-+                &secondary.attachment.environment,
-+                &registration
-+            ));
-+        }
-+        assert_eq!(
-+            environments.snapshot_now().to_selections(),
-+            vec![local.clone()]
-+        );
-+        let denied = TurnEnvironmentSelection {
-+            config: EnvironmentConfigState::StartupUnavailable,
-+            ..owner_selection
-+        };
-+        for snapshot in [
-+            environments.snapshot_now(),
-+            environments.inherited_snapshot_now(),
-+        ] {
-+            assert_eq!(snapshot.all_selections(), [local.clone(), denied.clone()]);
-+        }
-+
-+        environments.activate_selections(&selections);
-+        assert!(
-+            environments
-+                .begin_default_secondary_admissions(&selections, &[])
-+                .is_none()
-+        );
-+        assert_eq!(environments.snapshot().await.to_selections(), selections);
-+    }
-+
-+    #[tokio::test]
-+    async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active_reselection() {
-+        let manager = Arc::new(EnvironmentManager::default_for_tests());
-+        let remote = Arc::new(
-+            Environment::create_for_tests(Some("ws://127.0.0.1:1".to_string()))
-+                .expect("unattached test registration"),
-+        );
-+        let local = TurnEnvironmentSelection {
-+            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
-+            cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
-+            workspace_roots: Vec::new(),
-+            config: EnvironmentConfigState::FromThread,
-+            selected_capability_roots: Default::default(),
-+        };
-+        let rejection = TurnEnvironmentSelection {
-+            environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
-+            config: EnvironmentConfigState::StartupUnavailable,
-+            ..local.clone()
-+        };
-+        let environments =
-+            resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
-+        let original = Arc::new(InitialDefaultSecondary {
-+            rejection: rejection.clone(),
-+            registration: Arc::downgrade(&remote),
-+            revoked: CancellationToken::new(),
-+            background: None,
-+        });
-+        let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
-+        let admissions = environments
-+            .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
-+            .expect("exact startup rejection");
-+        let admission = &admissions.secondaries[0];
-+        let attempt = admission
-+            .initial_recovery
-+            .as_ref()
-+            .expect("initial attempt");
-+        let mut verified = TurnEnvironment::new(
-+            admission.selection.clone(),
-+            EnvironmentConfigOrigin::Thread,
-+            remote,
-+            /*shell*/ None,
-+        );
-+        verified.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
-+            rejection: rejection.clone(),
-+            revoked: attempt.revoked.clone(),
-+        }));
-+        let inherited = TurnEnvironmentSnapshot {
-+            environments: vec![TurnEnvironmentState::Ready(verified)],
-+        };
-+        assert_eq!(
-+            inherited.inheritable_requests(),
-+            [rejection.clone().into_request()]
-+        );
-+        let mut request = rejection.clone().into_request();
-+        request.config = EnvironmentConfigState::FromThread;
-+        let mut requests = vec![request];
-+        let mut direct = inherited.clone();
-+        direct.remove_initial_recovery_for_child(&mut requests);
-+        assert_eq!(direct.all_selections(), [rejection.clone()]);
-+        assert_eq!(requests, [rejection.clone().into_request()]);
-+        requests[0].config = admission.selection.config.clone();
-+        let mut direct = inherited;
-+        direct.remove_initial_recovery_for_child(&mut requests);
-+        assert_eq!(requests[0].config, admission.selection.config);
-+
-+        environments.update_selections(std::slice::from_ref(&local));
-+        assert!(attempt.revoked.is_cancelled());
-+        environments.update_selections(&[local.clone(), rejection.clone()]);
-+        let state = environments.state.lock().expect("state");
-+        assert!(!admission.matches_initial_rejection(&state));
-+        drop(state);
-+        assert_eq!(
-+            environments.snapshot_now().all_selections(),
-+            [local, rejection]
-+        );
-     }
-
-     #[tokio::test]
-@@ -2163,6 +3217,70 @@ url = "ws://127.0.0.1:8765"
-         );
-     }
-
-+    #[tokio::test]
-+    async fn registry_primary_failure_is_distinct_from_pending_owner_configuration() {
-+        let local = TurnEnvironmentSelection {
-+            selected_capability_roots: Default::default(),
-+            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
-+            cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
-+            workspace_roots: Vec::new(),
-+            config: EnvironmentConfigState::Ready(test_environment_config()),
-+        };
-+        let remote = TurnEnvironmentSelection {
-+            environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
-+            config: EnvironmentConfigState::FromThread,
-+            ..local.clone()
-+        };
-+        let mut snapshot = TurnEnvironmentSnapshot {
-+            environments: vec![
-+                TurnEnvironmentState::Failed {
-+                    selection: remote.clone(),
-+                    required_skills: Vec::new(),
-+                    error: "connection failed".to_string(),
-+                },
-+                TurnEnvironmentState::Ready(TurnEnvironment::new(
-+                    local,
-+                    EnvironmentConfigOrigin::Thread,
-+                    Arc::new(Environment::default_for_tests()),
-+                    /*shell*/ None,
-+                )),
-+            ],
-+        };
-+
-+        assert!(snapshot.primary().is_none());
-+        assert!(snapshot.local().is_some());
-+        let error = snapshot
-+            .ensure_registry_primary_ready()
-+            .expect_err("a failed registry primary must not fall back to the local secondary");
-+        assert!(matches!(
-+            error.details(),
-+            CodexErrorDetails::InvalidRequest(message) if message.contains(REMOTE_ENVIRONMENT_ID)
-+        ));
-+
-+        let (completion, _) = watch::channel(None);
-+        let (attachment, _guard, _) = EnvironmentAttachment::new(
-+            REMOTE_ENVIRONMENT_ID,
-+            Arc::new(
-+                Environment::create_for_tests(Some("ws://127.0.0.1:1".to_string()))
-+                    .expect("unattached test registration"),
-+            ),
-+        );
-+        snapshot.environments[0] = TurnEnvironmentState::Starting(StartingTurnEnvironment {
-+            selection: TurnEnvironmentSelection {
-+                config: EnvironmentConfigState::Pending,
-+                ..remote
-+            },
-+            config_origin: EnvironmentConfigOrigin::Owner,
-+            resolution: futures::future::pending().boxed().shared(),
-+            attachment,
-+            owner_config_result: Some(pending_configuration(&completion)),
-+        });
-+        assert!(snapshot.primary().is_none());
-+        snapshot
-+            .ensure_registry_primary_ready()
-+            .expect("owner attachment can still supply configuration");
-+    }
-+
-     #[tokio::test]
-     async fn unresolved_environment_selections_are_skipped() {
-         let cwd = AbsolutePathBuf::current_dir().expect("cwd");
-@@ -2362,8 +3480,16 @@ url = "ws://127.0.0.1:8765"
-         resolution.await.expect("local environment should resolve");
-         turn_environments.update_selections(&[remote.clone(), local.clone()]);
-         let initial = turn_environments.snapshot().await;
-+        assert!(initial.primary().is_none());
-+        let error = initial
-+            .ensure_registry_primary_ready()
-+            .expect_err("an unready registry primary must not fall back to the local secondary");
-+        assert!(matches!(
-+            error.details(),
-+            CodexErrorDetails::InvalidRequest(message) if message.contains(REMOTE_ENVIRONMENT_ID)
-+        ));
-         assert_eq!(
--            initial.primary().expect("local environment").config(),
-+            initial.local().expect("local environment").config(),
-             &EnvironmentConfig {
-                 windows_sandbox_type: local_sandbox,
-                 ..test_environment_config()
-@@ -2439,6 +3565,9 @@ url = "ws://127.0.0.1:8765"
-         assert!(next_starting.has_full_access(AskForApproval::Never, &PermissionProfile::Disabled));
-         assert!(!starting.has_full_access(AskForApproval::Never, &PermissionProfile::Disabled));
-         let attached = starting.refresh_readiness();
-+        attached
-+            .ensure_registry_primary_ready()
-+            .expect("selected remote is now ready");
-
-         assert!(attached.starting().next().is_none());
-         let child = ThreadEnvironments::new(
 diff --git a/codex-rs/core/src/environment_selection/attachment.rs b/codex-rs/core/src/environment_selection/attachment.rs
 index 062c6c786b359cf09e6244eca0547b8b99ff32ed..cfdf92fc30599b898b3b4399cea8bc8823408d17 100644
 --- a/codex-rs/core/src/environment_selection/attachment.rs
@@ -4485,21 +4169,330 @@ index 062c6c786b359cf09e6244eca0547b8b99ff32ed..cfdf92fc30599b898b3b4399cea8bc88
  }
 
  async fn forward_connection_events(
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index 46e0fda86f29b126f4cd5accc43839de6d35c7b1..91400fe0a03af901bd039d22be5b4d7e1469d5ab 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -3,6 +3,7 @@
+
+ use std::time::Duration;
+
++use crate::LoadedAgentsMd;
+ use crate::config::PermissionProfileSnapshot;
+ use codex_exec_server::Environment;
+ use codex_exec_server::ExecServerRuntimeOptions;
+@@ -12,6 +13,7 @@ use codex_exec_server_test_support::environment_manager_without_environments;
+ use codex_http_client::HttpClientFactory;
+ use codex_http_client::OutboundProxyPolicy;
+ use codex_protocol::config_types::WindowsSandboxLevel;
++use codex_protocol::error::CodexErrorDetails;
+ use codex_protocol::models::ActivePermissionProfile;
+ use codex_protocol::models::PermissionProfile;
+ use codex_protocol::permissions::FileSystemSandboxPolicyContext;
+@@ -154,7 +156,7 @@ pub(super) async fn read_websocket_json(websocket: &mut WebSocketStream<TcpStrea
+     }
+ }
+
+-async fn serve_environment_info(listener: TcpListener) {
++async fn serve_environment_info(listener: TcpListener) -> WebSocketStream<TcpStream> {
+     let (stream, _) = listener.accept().await.expect("connection");
+     let mut websocket = accept_async(stream).await.expect("websocket handshake");
+
+@@ -193,6 +195,190 @@ async fn serve_environment_info(listener: TcpListener) {
+         ))
+         .await
+         .expect("environment info response");
++    websocket
++}
++
++#[tokio::test]
++async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
++    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
++    let manager = Arc::new(
++        EnvironmentManager::create_for_tests_with_local(
++            Some(format!("ws://{}", listener.local_addr().expect("address"))),
++            test_runtime_paths(),
++        )
++        .await,
++    );
++    let server = tokio::spawn(serve_environment_info(listener));
++    let local = TurnEnvironmentSelection {
++        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
++        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
++        workspace_roots: Vec::new(),
++        config: EnvironmentConfigState::FromThread,
++        selected_capability_roots: Default::default(),
++    };
++    let default_secondary = TurnEnvironmentSelection {
++        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
++        ..local.clone()
++    };
++    let mut selections = [local.clone(), default_secondary.clone()];
++    let environments = ThreadEnvironments::new(
++        manager,
++        crate::shell::default_user_shell(),
++        ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
++        ShellSnapshot::disabled(),
++        TurnEnvironmentSnapshot::default(),
++        /*non_blocking_snapshots*/ false,
++    );
++    environments.update_configured_selections(&selections);
++    environments.update_selections(&selections);
++    let started = timeout(Duration::from_secs(5), environments.snapshot())
++        .await
++        .expect("executor starts");
++    let _socket = server.await.expect("keep the verified transport connected");
++    let mut verified = started
++        .turn_environments()
++        .find(|environment| environment.environment().is_remote())
++        .expect("ready remote")
++        .clone();
++    let registration = Arc::clone(verified.environment());
++    verified.attachment = verified.attachment.bind_environment(Arc::new(
++        registration.connected_view().expect("bound transport"),
++    ));
++    verified.verified_project_instructions = Some(Arc::new(LoadedAgentsMd::default()));
++    let owner_selection = verified.selection.clone();
++    let mut admissions = environments
++        .begin_default_secondary_admissions(
++            &selections,
++            &[DefaultSecondaryEnvironment::Ready(default_secondary)],
++        )
++        .expect("default secondary admission");
++    admissions.secondaries[0].verified = Some(verified);
++    environments
++        .state
++        .lock()
++        .expect("environment state")
++        .default_secondary_admissions = Some(admissions);
++    assert_eq!(environments.snapshot_now().to_selections(), selections);
++    assert!(
++        environments
++            .inherited_snapshot_now()
++            .turn_environments()
++            .any(|environment| environment.environment().is_remote())
++    );
++
++    // Keep the normalized Ready config and registration identical while changing its owner.
++    selections[1] = owner_selection.clone();
++    environments.update_configured_selections(&selections);
++    environments.update_selections(&selections);
++    {
++        let state = environments.state.lock().expect("environment state");
++        let secondary = &state.environments[1];
++        assert_eq!(secondary.selection, owner_selection);
++        assert_eq!(secondary.config_origin, EnvironmentConfigOrigin::Owner);
++        assert!(Arc::ptr_eq(
++            &secondary.attachment.environment,
++            &registration
++        ));
++    }
++    assert_eq!(
++        environments.snapshot_now().to_selections(),
++        vec![local.clone()]
++    );
++    let denied = TurnEnvironmentSelection {
++        config: EnvironmentConfigState::StartupUnavailable,
++        ..owner_selection
++    };
++    for snapshot in [
++        environments.snapshot_now(),
++        environments.inherited_snapshot_now(),
++    ] {
++        assert_eq!(snapshot.all_selections(), [local.clone(), denied.clone()]);
++    }
++
++    environments.activate_selections(&selections);
++    assert!(
++        environments
++            .begin_default_secondary_admissions(&selections, &[])
++            .is_none()
++    );
++    assert_eq!(environments.snapshot().await.to_selections(), selections);
++}
++
++#[tokio::test]
++async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active_reselection() {
++    let manager = Arc::new(EnvironmentManager::default_for_tests());
++    let remote = Arc::new(
++        Environment::create_for_tests(Some("ws://127.0.0.1:1".to_string()))
++            .expect("unattached test registration"),
++    );
++    let local = TurnEnvironmentSelection {
++        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
++        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
++        workspace_roots: Vec::new(),
++        config: EnvironmentConfigState::FromThread,
++        selected_capability_roots: Default::default(),
++    };
++    let rejection = TurnEnvironmentSelection {
++        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
++        config: EnvironmentConfigState::StartupUnavailable,
++        ..local.clone()
++    };
++    let environments =
++        resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
++    let original = Arc::new(InitialDefaultSecondary {
++        rejection: rejection.clone(),
++        registration: Arc::downgrade(&remote),
++        revoked: CancellationToken::new(),
++        background: None,
++    });
++    let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
++    let admissions = environments
++        .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
++        .expect("exact startup rejection");
++    let admission = &admissions.secondaries[0];
++    let attempt = admission
++        .initial_recovery
++        .as_ref()
++        .expect("initial attempt");
++    let mut verified = TurnEnvironment::new(
++        admission.selection.clone(),
++        EnvironmentConfigOrigin::Thread,
++        remote,
++        /*shell*/ None,
++    );
++    verified.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
++        rejection: rejection.clone(),
++        revoked: attempt.revoked.clone(),
++    }));
++    let inherited = TurnEnvironmentSnapshot {
++        environments: vec![TurnEnvironmentState::Ready(verified)],
++    };
++    assert_eq!(
++        inherited.inheritable_requests(),
++        [rejection.clone().into_request()]
++    );
++    let mut request = rejection.clone().into_request();
++    request.config = EnvironmentConfigState::FromThread;
++    let mut requests = vec![request];
++    let mut direct = inherited.clone();
++    direct.remove_initial_recovery_for_child(&mut requests);
++    assert_eq!(direct.all_selections(), [rejection.clone()]);
++    assert_eq!(requests, [rejection.clone().into_request()]);
++    requests[0].config = admission.selection.config.clone();
++    let mut direct = inherited;
++    direct.remove_initial_recovery_for_child(&mut requests);
++    assert_eq!(requests[0].config, admission.selection.config);
++
++    environments.update_selections(std::slice::from_ref(&local));
++    assert!(attempt.revoked.is_cancelled());
++    environments.update_selections(&[local.clone(), rejection.clone()]);
++    let state = environments.state.lock().expect("state");
++    assert!(!admission.matches_initial_rejection(&state));
++    drop(state);
++    assert_eq!(
++        environments.snapshot_now().all_selections(),
++        [local, rejection]
++    );
+ }
+
+ #[tokio::test]
+@@ -410,6 +596,70 @@ async fn resolved_environment_selections_use_first_selection_as_primary() {
+     );
+ }
+
++#[tokio::test]
++async fn registry_primary_failure_is_distinct_from_pending_owner_configuration() {
++    let local = TurnEnvironmentSelection {
++        selected_capability_roots: Default::default(),
++        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
++        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
++        workspace_roots: Vec::new(),
++        config: EnvironmentConfigState::Ready(test_environment_config()),
++    };
++    let remote = TurnEnvironmentSelection {
++        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
++        config: EnvironmentConfigState::FromThread,
++        ..local.clone()
++    };
++    let mut snapshot = TurnEnvironmentSnapshot {
++        environments: vec![
++            TurnEnvironmentState::Failed {
++                selection: remote.clone(),
++                required_skills: Vec::new(),
++                error: "connection failed".to_string(),
++            },
++            TurnEnvironmentState::Ready(TurnEnvironment::new(
++                local,
++                EnvironmentConfigOrigin::Thread,
++                Arc::new(Environment::default_for_tests()),
++                /*shell*/ None,
++            )),
++        ],
++    };
++
++    assert!(snapshot.primary().is_none());
++    assert!(snapshot.local().is_some());
++    let error = snapshot
++        .ensure_registry_primary_ready()
++        .expect_err("a failed registry primary must not fall back to the local secondary");
++    assert!(matches!(
++        error.details(),
++        CodexErrorDetails::InvalidRequest(message) if message.contains(REMOTE_ENVIRONMENT_ID)
++    ));
++
++    let (completion, _) = watch::channel(None);
++    let (attachment, _guard, _) = EnvironmentAttachment::new(
++        REMOTE_ENVIRONMENT_ID,
++        Arc::new(
++            Environment::create_for_tests(Some("ws://127.0.0.1:1".to_string()))
++                .expect("unattached test registration"),
++        ),
++    );
++    snapshot.environments[0] = TurnEnvironmentState::Starting(StartingTurnEnvironment {
++        selection: TurnEnvironmentSelection {
++            config: EnvironmentConfigState::Pending,
++            ..remote
++        },
++        config_origin: EnvironmentConfigOrigin::Owner,
++        resolution: futures::future::pending().boxed().shared(),
++        attachment,
++        owner_config_result: Some(pending_configuration(&completion)),
++    });
++    assert!(snapshot.primary().is_none());
++    snapshot
++        .ensure_registry_primary_ready()
++        .expect("owner attachment can still supply configuration");
++}
++
+ #[tokio::test]
+ async fn unresolved_environment_selections_are_skipped() {
+     let cwd = AbsolutePathBuf::current_dir().expect("cwd");
+@@ -610,8 +860,16 @@ async fn snapshot_refreshes_readiness_in_selection_order(
+     resolution.await.expect("local environment should resolve");
+     turn_environments.update_selections(&[remote.clone(), local.clone()]);
+     let initial = turn_environments.snapshot().await;
++    assert!(initial.primary().is_none());
++    let error = initial
++        .ensure_registry_primary_ready()
++        .expect_err("an unready registry primary must not fall back to the local secondary");
++    assert!(matches!(
++        error.details(),
++        CodexErrorDetails::InvalidRequest(message) if message.contains(REMOTE_ENVIRONMENT_ID)
++    ));
+     assert_eq!(
+-        initial.primary().expect("local environment").config(),
++        initial.local().expect("local environment").config(),
+         &EnvironmentConfig {
+             windows_sandbox_type: local_sandbox,
+             ..test_environment_config()
+@@ -685,6 +943,9 @@ async fn snapshot_refreshes_readiness_in_selection_order(
+     assert!(next_starting.has_full_access(AskForApproval::Never, &PermissionProfile::Disabled));
+     assert!(!starting.has_full_access(AskForApproval::Never, &PermissionProfile::Disabled));
+     let attached = starting.refresh_readiness();
++    attached
++        .ensure_registry_primary_ready()
++        .expect("selected remote is now ready");
+
+     assert!(attached.starting().next().is_none());
+     let child = ThreadEnvironments::new(
 diff --git a/codex-rs/core/src/hook_runtime.rs b/codex-rs/core/src/hook_runtime.rs
-index 66ce4a0a70b0de015587d8fb75a2a177e640d437..d0b075ac476341c553a17cdaa27e956e6f9e46f0 100644
+index deec180c6f5da01fc36cb87ad957be49b705416a..e4fb800b293898cfc8305f92d1830c78c0d373b0 100644
 --- a/codex-rs/core/src/hook_runtime.rs
 +++ b/codex-rs/core/src/hook_runtime.rs
-@@ -456,8 +456,7 @@ pub(crate) async fn run_turn_stop_hooks(
-
- #[instrument(level = "trace", skip_all)]
- pub(crate) async fn run_session_end_hooks(sess: &Arc<Session>) {
--    // Building a turn can read plugins and skills from a remote executor. Check
--    // the captured hook declarations before spending any of the shutdown deadline.
-+    // A starting executor must not delay shutdown of the thread writer.
-     let environments = sess.services.turn_environments.snapshot_now();
-     let has_environment_end_hooks = environments.turn_environments().any(|environment| {
-         !environment
-@@ -470,7 +469,7 @@ pub(crate) async fn run_session_end_hooks(sess: &Arc<Session>) {
+@@ -492,7 +492,7 @@ pub(crate) async fn run_session_end_hooks(sess: &Arc<Session>) {
          return;
      }
 
@@ -4509,10 +4502,10 @@ index 66ce4a0a70b0de015587d8fb75a2a177e640d437..d0b075ac476341c553a17cdaa27e956e
      let preview_runs = hooks.preview_session_end();
      if preview_runs.is_empty() {
 diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
-index 7fb9cec2526fa40d4d9d59026458caec803ef6d2..5bcfe2ff64ac5fdd61718db5ff9224d65864812a 100644
+index d70baa47387f28ce2b4a9631ae2aa1f9b82f5505..b7fac7966766bc060625c80ad96b5e6536ec576b 100644
 --- a/codex-rs/core/src/lib.rs
 +++ b/codex-rs/core/src/lib.rs
-@@ -318,4 +318,5 @@ pub use environment_selection::TurnEnvironmentSnapshot;
+@@ -326,4 +326,5 @@ pub use environment_selection::TurnEnvironmentSnapshot;
  pub use environment_selection::validate_environment_ids_and_cwds;
 
  mod runtime_auth;
@@ -4680,11 +4673,11 @@ index e59928f92b14f16232cce3b7312cbfb07e337241..2285e2fed2e08dd3062d710d98449c81
              // Invalidate MCP before installed configuration can wake a waiting turn.
              self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8ac519d5b1 100644
+index 90fe23639ecd1e95e96bac61b9f2ab8a279b6ca3..e21244a58d072f6f62465d87a4dcec76fe1a7260 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -44,6 +44,8 @@ use crate::context::world_state::WorldStateUpdate;
- use crate::context::world_state::WorldStateUpdateContent;
+@@ -43,6 +43,8 @@ use crate::context::world_state::WorldStateSnapshot;
+ use crate::context::world_state::WorldStateUpdate;
  use crate::context::world_state::split_prefix_updates;
  use crate::current_time::TimeProvider;
 +use crate::environment_selection::DefaultSecondaryEnvironment;
@@ -4692,7 +4685,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
  use crate::environment_selection::ThreadEnvironments;
  use crate::environment_selection::TurnEnvironmentSnapshot;
  use crate::exec_policy::BANNED_PREFIX_SUGGESTIONS;
-@@ -157,6 +159,7 @@ use codex_protocol::openai_models::ModelPreset;
+@@ -156,6 +158,7 @@ use codex_protocol::openai_models::ModelPreset;
  use codex_protocol::permissions::FileSystemSandboxPolicy;
  use codex_protocol::permissions::FileSystemSandboxPolicyContext;
  use codex_protocol::permissions::NetworkSandboxPolicy;
@@ -4708,7 +4701,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
  use codex_protocol::protocol::TurnEnvironmentSelection;
  use codex_protocol::protocol::TurnStartedEvent;
  use codex_protocol::protocol::W3cTraceContext;
-@@ -1098,11 +1102,11 @@ impl Session {
+@@ -1112,11 +1116,11 @@ impl Session {
              metrics_service_name,
              user_shell_override,
              inherited_exec_policy,
@@ -4722,7 +4715,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
              mut thread_extension_init,
              turn_extension_init,
              client_mcp_extensions,
-@@ -1123,6 +1127,9 @@ impl Session {
+@@ -1137,6 +1141,9 @@ impl Session {
              .get::<codex_extension_api::SessionIsolation>()
              .map(|policy| *policy)
              .unwrap_or_default();
@@ -4732,7 +4725,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
          // Manager-owned threads and inline delegates bind roots at the same startup boundary.
          let selected_capability_roots =
              match thread_extension_init.get::<Vec<SelectedCapabilityRoot>>() {
-@@ -1453,6 +1460,7 @@ impl Session {
+@@ -1477,6 +1484,7 @@ impl Session {
                  .as_ref()
                  .map(|discovery| Arc::clone(&discovery.optional_on_resume))
                  .unwrap_or_default(),
@@ -4740,7 +4733,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
              model_info_overrides: config.to_models_manager_config().into(),
              developer_instructions: config.developer_instructions.clone(),
              base_instructions,
-@@ -1493,7 +1501,12 @@ impl Session {
+@@ -1517,7 +1525,12 @@ impl Session {
                  || !config.features.enabled(Feature::DeferredExecutor))
          {
              debug_assert!(inherited_environments.is_none());
@@ -4754,7 +4747,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
                  Arc::clone(&environment_manager),
                  session_configuration
                      .user_shell_override
-@@ -1505,11 +1518,36 @@ impl Session {
+@@ -1529,11 +1542,36 @@ impl Session {
                  ),
                  config.as_ref(),
                  &mut environment_selections,
@@ -4793,7 +4786,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
                  thread_extension_init.insert(instructions);
                  Some(environments)
              } else {
-@@ -3163,9 +3201,30 @@ impl Session {
+@@ -3184,9 +3222,30 @@ impl Session {
              // Save new environment defaults for future turns. The running turn keeps its own.
              windows_sandbox_changed =
                  state.session_configuration.windows_sandbox_level != updated.windows_sandbox_level;
@@ -4825,7 +4818,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
              if updated.environments != state.session_configuration.environments {
                  self.services
                      .turn_environments
-@@ -3291,11 +3350,11 @@ impl Session {
+@@ -3330,11 +3389,11 @@ impl Session {
          let snapshot = {
              let _state = self.state.lock().await;
              if self.features.enabled(Feature::SubagentThreadEnvironments) {
@@ -4839,7 +4832,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
      }
 
      pub(crate) async fn configured_environment_selections(&self) -> Vec<TurnEnvironmentSelection> {
-@@ -3336,6 +3395,23 @@ impl Session {
+@@ -3375,6 +3434,23 @@ impl Session {
              .restorable_thread_settings(state.session_configuration.environments.clone())
      }
 
@@ -4863,7 +4856,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
      pub(crate) async fn set_app_server_client_info(
          &self,
          app_server_client_name: Option<String>,
-@@ -3479,7 +3555,8 @@ impl Session {
+@@ -3518,7 +3594,8 @@ impl Session {
      pub(crate) async fn refresh_hooks(&self, mut config: Arc<Config>) {
          loop {
              let disabled_plugin_ids = self.state.lock().await.active_disabled_plugin_ids.clone();
@@ -4873,7 +4866,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
              let hooks_config = build_hooks_config(
                  config.as_ref(),
                  self.services.plugins_manager.as_ref(),
-@@ -5381,7 +5458,7 @@ impl Session {
+@@ -5578,7 +5655,7 @@ impl Session {
                  self.services.turn_environments.snapshot(),
                  self.features
                      .enabled(Feature::SubagentThreadEnvironments)
@@ -4881,8 +4874,8 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
 +                    .then(|| self.services.turn_environments.inherited_snapshot_now()),
              )
          };
-         if self.inherits_root_service_tier(&turn_context.session_source) {
-@@ -5411,7 +5488,13 @@ impl Session {
+         if self.inherits_root_service_tier(&turn_context) {
+@@ -5608,7 +5685,13 @@ impl Session {
          );
          let session_telemetry = settings.telemetry(&turn_context.session_telemetry);
          let environments = environments.or_cancel(cancellation_token).await?;
@@ -4898,7 +4891,7 @@ index 422d9756a3a58bc373d11f0279d9eddf252db1c8..586198b7bbd60b191a0096435877ca8a
          let load_agents_md = Box::pin(async {
              let (loaded_agents_md, warnings) = self
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 297769fb8b397b598ef77a32034fe53fdc637473..f761bb52d5333aa1bc1d441587cea725ea874864 100644
+index 7dbd908b2c6ba9565d32fb7da5eaacb5e934445d..f047259871160cc612c7f2c85f9328c6ad23b289 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
 @@ -14,6 +14,7 @@ use crate::agent::host::InheritedSessionId;
@@ -4908,8 +4901,8 @@ index 297769fb8b397b598ef77a32034fe53fdc637473..f761bb52d5333aa1bc1d441587cea725
 +use crate::environment_selection::DefaultSecondaryEnvironment;
  use crate::environment_selection::ThreadEnvironments;
  use crate::environment_selection::TurnEnvironmentSnapshot;
- use crate::hook_mcp_executor::CoreHookMcpExecutor;
-@@ -28,6 +29,7 @@ use crate::state::ActiveTurn;
+ use crate::guardian_review::PreserveReviewWrites;
+@@ -29,6 +30,7 @@ use crate::state::ActiveTurn;
  use crate::turn_metadata::ExecutionMetadata;
  use codex_analytics::ThreadProductUpdate;
  use codex_attachment_store::AttachmentStore;
@@ -4917,7 +4910,7 @@ index 297769fb8b397b598ef77a32034fe53fdc637473..f761bb52d5333aa1bc1d441587cea725
  use codex_extension_api::ExtensionDataInit;
  use codex_http_client::ClientRouteClass;
  use codex_http_client::RouteAwareClientPool;
-@@ -162,6 +164,9 @@ pub(crate) struct SessionConfiguration {
+@@ -166,6 +168,9 @@ pub(crate) struct SessionConfiguration {
      pub(super) implicit_environment_selection: bool,
      /// Saved registry executors allowed to remain unavailable for this loaded session only.
      pub(super) resume_optional_environment_ids: Arc<std::collections::HashSet<String>>,
@@ -4927,7 +4920,7 @@ index 297769fb8b397b598ef77a32034fe53fdc637473..f761bb52d5333aa1bc1d441587cea725
      /// Explicit startup overrides used when resolving effective model metadata.
      pub(super) model_info_overrides: ModelInfoOverrides,
 
-@@ -462,6 +467,40 @@ impl SessionConfiguration {
+@@ -468,6 +473,40 @@ impl SessionConfiguration {
          }
      }
 
@@ -4968,7 +4961,7 @@ index 297769fb8b397b598ef77a32034fe53fdc637473..f761bb52d5333aa1bc1d441587cea725
      pub(super) fn validate(
          &self,
          environments: &[TurnEnvironmentSelection],
-@@ -517,6 +556,11 @@ impl SessionConfiguration {
+@@ -523,6 +562,11 @@ impl SessionConfiguration {
              next_configuration.legacy_fallback_cwd = environments.legacy_fallback_cwd.clone();
              next_configuration.environments = environments.environments.clone();
              next_configuration.implicit_environment_selection = environments.implicit_selection;
@@ -4980,7 +4973,7 @@ index 297769fb8b397b598ef77a32034fe53fdc637473..f761bb52d5333aa1bc1d441587cea725
          }
          let cwd_changed = next_configuration.legacy_fallback_cwd != current_cwd;
          if let Some(runtime_workspace_roots) = &updates.runtime_workspace_roots {
-@@ -641,6 +685,8 @@ pub(crate) struct SessionSettingsUpdate {
+@@ -647,6 +691,8 @@ pub(crate) struct SessionSettingsUpdate {
      pub(crate) environments: Option<TurnEnvironmentSelections>,
      /// Recheck the secondary workspaces at commit and retain their actual bindings.
      pub(crate) preserve_secondary_workspaces: bool,
@@ -4990,10 +4983,10 @@ index 297769fb8b397b598ef77a32034fe53fdc637473..f761bb52d5333aa1bc1d441587cea725
      pub(crate) profile_workspace_roots: Option<Vec<ProfileWorkspaceRoot>>,
      /// Compatibility input consumed when normalizing settings at admission.
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index cb8abe11c8ecd21c9521933e395fecb9b7eaf952..0f5ac8104f463e38c90e8bf4c56e1ad0a6da4870 100644
+index ab5a21b076cb8f32b2bea8e94987d262da90eda0..aa1872b59355747d016836ce177f1c0ccb0201cf 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -2315,6 +2315,129 @@ async fn reload_user_config_layer_refreshes_hooks() -> anyhow::Result<()> {
+@@ -2361,6 +2361,129 @@ async fn reload_user_config_layer_refreshes_hooks() -> anyhow::Result<()> {
      Ok(())
  }
 
@@ -5123,7 +5116,7 @@ index cb8abe11c8ecd21c9521933e395fecb9b7eaf952..0f5ac8104f463e38c90e8bf4c56e1ad0
  #[tokio::test]
  async fn refresh_runtime_config_refreshes_hooks() -> anyhow::Result<()> {
      let (session, _turn_context) = make_session_and_context().await;
-@@ -6479,6 +6602,7 @@ async fn set_rate_limits_retains_previous_credits() {
+@@ -6527,6 +6650,7 @@ async fn set_rate_limits_retains_previous_credits() {
          environments: Vec::new(),
          implicit_environment_selection: false,
          resume_optional_environment_ids: Default::default(),
@@ -5131,7 +5124,7 @@ index cb8abe11c8ecd21c9521933e395fecb9b7eaf952..0f5ac8104f463e38c90e8bf4c56e1ad0
          step_settings: Arc::new(StepSettings {
              request_country: RequestCountry::default(),
              collaboration_mode,
-@@ -6606,6 +6730,7 @@ async fn set_rate_limits_updates_plan_type_when_present() {
+@@ -6654,6 +6778,7 @@ async fn set_rate_limits_updates_plan_type_when_present() {
          environments: Vec::new(),
          implicit_environment_selection: false,
          resume_optional_environment_ids: Default::default(),
@@ -5139,7 +5132,7 @@ index cb8abe11c8ecd21c9521933e395fecb9b7eaf952..0f5ac8104f463e38c90e8bf4c56e1ad0
          step_settings: Arc::new(StepSettings {
              request_country: RequestCountry::default(),
              collaboration_mode,
-@@ -7979,6 +8104,7 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
+@@ -8027,6 +8152,7 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
          environments: Vec::new(),
          implicit_environment_selection: false,
          resume_optional_environment_ids: Default::default(),
@@ -5147,7 +5140,7 @@ index cb8abe11c8ecd21c9521933e395fecb9b7eaf952..0f5ac8104f463e38c90e8bf4c56e1ad0
          step_settings: Arc::new(StepSettings {
              request_country: RequestCountry::default(),
              collaboration_mode,
-@@ -9738,6 +9864,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
+@@ -9791,6 +9917,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
          environments: default_environments.clone(),
          implicit_environment_selection: false,
          resume_optional_environment_ids: Default::default(),
@@ -5155,7 +5148,7 @@ index cb8abe11c8ecd21c9521933e395fecb9b7eaf952..0f5ac8104f463e38c90e8bf4c56e1ad0
          provider: create_model_provider(
              config.model_provider.clone(),
              Some(Arc::clone(&auth_manager)),
-@@ -10097,6 +10224,7 @@ async fn make_session_with_config_and_rx(
+@@ -10153,6 +10280,7 @@ async fn make_session_with_config_and_rx(
          environments: default_environments.clone(),
          implicit_environment_selection: false,
          resume_optional_environment_ids: Default::default(),
@@ -5163,7 +5156,7 @@ index cb8abe11c8ecd21c9521933e395fecb9b7eaf952..0f5ac8104f463e38c90e8bf4c56e1ad0
          provider: create_model_provider(
              config.model_provider.clone(),
              Some(Arc::clone(&auth_manager)),
-@@ -10242,6 +10370,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
+@@ -10300,6 +10428,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
          environments: default_environments.clone(),
          implicit_environment_selection: false,
          resume_optional_environment_ids: Default::default(),
@@ -5171,7 +5164,7 @@ index cb8abe11c8ecd21c9521933e395fecb9b7eaf952..0f5ac8104f463e38c90e8bf4c56e1ad0
          provider: create_model_provider(
              config.model_provider.clone(),
              Some(Arc::clone(&auth_manager)),
-@@ -12306,6 +12435,7 @@ where
+@@ -12366,6 +12495,7 @@ where
          environments: default_environments.clone(),
          implicit_environment_selection: false,
          resume_optional_environment_ids: Default::default(),
@@ -5179,7 +5172,7 @@ index cb8abe11c8ecd21c9521933e395fecb9b7eaf952..0f5ac8104f463e38c90e8bf4c56e1ad0
          provider: create_model_provider(
              config.model_provider.clone(),
              Some(Arc::clone(&auth_manager)),
-@@ -16081,6 +16211,51 @@ async fn thread_idle_lifecycle_waits_for_trigger_turn_mailbox_work() {
+@@ -16144,6 +16274,51 @@ async fn thread_idle_lifecycle_waits_for_trigger_turn_mailbox_work() {
      assert_eq!(0, calls.load(std::sync::atomic::Ordering::SeqCst));
  }
 
@@ -5232,10 +5225,10 @@ index cb8abe11c8ecd21c9521933e395fecb9b7eaf952..0f5ac8104f463e38c90e8bf4c56e1ad0
  async fn abort_empty_active_turn_preserves_pending_input() {
      let (sess, _tc, _rx) = make_session_and_context_with_rx().await;
 diff --git a/codex-rs/core/src/session/thread_settings.rs b/codex-rs/core/src/session/thread_settings.rs
-index 474fa927fbffdad25d06c4619b7b99bffba85fe3..cc21b62e5e7892e0847d4fe8eb4bea2e41644ca7 100644
+index 35e6733822d51bf6e876b2a6b33ef6388804fd60..990d88acb8253b1a949f53c383bffa7fb5e37613 100644
 --- a/codex-rs/core/src/session/thread_settings.rs
 +++ b/codex-rs/core/src/session/thread_settings.rs
-@@ -151,6 +151,9 @@ pub(super) fn prepare_update(
+@@ -152,6 +152,9 @@ pub(super) fn prepare_update(
          preserve_secondary_workspaces: environment_requests
              .as_ref()
              .is_some_and(|requests| requests.preserve_secondary_workspaces),
@@ -5246,10 +5239,10 @@ index 474fa927fbffdad25d06c4619b7b99bffba85fe3..cc21b62e5e7892e0847d4fe8eb4bea2e
          runtime_workspace_roots,
          profile_workspace_roots,
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f8aaccaf9 100644
+index a935cdc93db6f630c3cbd0eeb72ce2b645b56cad..e6fa27ab17ebc2552cc215cbb6896d6a036fa30b 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
-@@ -2,10 +2,12 @@ use super::step_settings::ResolvedStepSettings;
+@@ -6,10 +6,12 @@ use super::step_settings::ResolvedStepSettings;
  use super::token_budget::has_explicit_settings;
  use super::token_budget::resolve_token_budget;
  use super::*;
@@ -5262,7 +5255,7 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
  use crate::environment_selection::TurnEnvironmentSnapshot;
  use crate::exec_policy::AllowPrefixRules;
  use crate::shell_snapshot::ShellSnapshot;
-@@ -83,6 +85,10 @@ pub(crate) struct TurnEnvironment {
+@@ -91,6 +93,10 @@ pub(crate) struct TurnEnvironment {
      pub(crate) selection: TurnEnvironmentSelection,
      pub(crate) config_origin: EnvironmentConfigOrigin,
      pub(crate) attachment: Arc<EnvironmentAttachment>,
@@ -5273,7 +5266,7 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
      /// Cached from the selected executor; `None` means it did not report one.
      pub(crate) user_home_dir: Option<PathUri>,
      /// Cached from the selected executor; `None` means it did not report them.
-@@ -97,7 +103,6 @@ pub(crate) struct TurnEnvironment {
+@@ -105,7 +111,6 @@ pub(crate) struct TurnEnvironment {
  }
 
  impl TurnEnvironment {
@@ -5281,7 +5274,7 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
      pub(crate) fn new(
          selection: TurnEnvironmentSelection,
          config_origin: EnvironmentConfigOrigin,
-@@ -106,7 +111,7 @@ impl TurnEnvironment {
+@@ -114,7 +119,7 @@ impl TurnEnvironment {
      ) -> Self {
          let (attachment, guard, _) =
              EnvironmentAttachment::new(&selection.environment_id, environment);
@@ -5290,7 +5283,7 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
          guard.disarm();
          Self::from_attachment(selection, config_origin, attachment, shell)
      }
-@@ -122,6 +127,8 @@ impl TurnEnvironment {
+@@ -130,6 +135,8 @@ impl TurnEnvironment {
              selection,
              config_origin,
              attachment,
@@ -5299,16 +5292,16 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
              user_home_dir: None,
              temporary_directories: None,
              shell,
-@@ -351,6 +358,8 @@ pub(crate) struct NewTurnContextOptions {
-     pub(crate) prompt_cache_ttl: Option<crate::PromptCacheTtl>,
+@@ -378,6 +385,8 @@ pub(crate) struct NewTurnContextOptions {
      pub(crate) cyber_access_program: Option<CyberAccessProgram>,
      pub(crate) helper_admission: Option<crate::agent::helper_daybreak::turn::HelperTurnAdmission>,
+     pub(crate) goal_daybreak: Option<crate::GoalDaybreakSnapshot>,
 +    /// Automatic, context-only, and recovery tasks cannot activate a new startup recovery.
 +    pub(crate) allow_initial_default_recovery: bool,
  }
 
- /// The context needed for a single turn of the thread.
-@@ -446,6 +455,9 @@ enum TurnContextBuildMode {
+ /// Unrecorded input shared with cleanup, even after the active task is detached.
+@@ -477,6 +486,9 @@ enum TurnContextBuildMode {
      /// Captures recording settings without updating shared model/multi-agent metadata
      /// or discovering skills. Must not initialize context or capture an execution step.
      InjectItems,
@@ -5318,7 +5311,7 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
  }
 
  impl TurnContext {
-@@ -1472,7 +1484,9 @@ impl Session {
+@@ -1534,7 +1546,9 @@ impl Session {
          if let Some(service_tier) = service_tier_for_turn {
              Arc::make_mut(&mut configuration.step_settings).service_tier = Some(service_tier);
          }
@@ -5329,7 +5322,7 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
          let turn_context = self
              .new_turn_from_configuration(sub_id, configuration, turn_environments, options)
              .await;
-@@ -1567,12 +1581,12 @@ impl Session {
+@@ -1631,12 +1645,12 @@ impl Session {
              TurnContextBuildMode::Full => {
                  self.resolve_multi_agent_version_for_model(&model_info, &per_turn_config)
              }
@@ -5348,7 +5341,7 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
          };
          let plugins_input = per_turn_config.plugins_config_input();
          let plugin_outcome = self
-@@ -1585,12 +1599,15 @@ impl Session {
+@@ -1649,12 +1663,15 @@ impl Session {
              &plugin_outcome,
              per_turn_config.codex_home.as_path(),
          );
@@ -5370,7 +5363,7 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
          {
              // Executor and orchestrator catalogs are supplied independently of host skills.
              None
-@@ -1799,6 +1816,24 @@ impl Session {
+@@ -1869,6 +1886,24 @@ impl Session {
              .await
      }
 
@@ -5395,7 +5388,7 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
      async fn new_default_turn_for(&self, build_mode: TurnContextBuildMode) -> Arc<TurnContext> {
          let session_configuration = self.default_turn_configuration().await;
          let turn_environments = self.services.turn_environments.snapshot().await;
-@@ -1833,7 +1868,10 @@ impl Session {
+@@ -1903,7 +1938,10 @@ impl Session {
          options: NewTurnContextOptions,
      ) -> Arc<TurnContext> {
          let turn_environments = self
@@ -5407,7 +5400,7 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
              .await;
          self.new_turn_from_configuration(sub_id, session_configuration, turn_environments, options)
              .await
-@@ -1867,9 +1905,9 @@ impl Session {
+@@ -1937,9 +1975,9 @@ impl Session {
                          .as_ref()
                          .map(|_| current.config.code_mode.direct_only_tool_namespaces.clone()),
                      final_output_json_schema: current.final_output_json_schema.clone(),
@@ -5420,18 +5413,18 @@ index fe828ecf4d7c79149a0b5b7e50c936755c0f2876..83ae9a6403389bcba111fb55f558395f
                  TurnContextBuildMode::StartupPrewarm,
                  self.git_enrichment_policy,
 diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
-index 0295f9885a3e0b4cbacfcb487161f691aff96f1c..d76c84616dea66f2be019b9616eb6d12e596a1d3 100644
+index 983419e8aa77fc748af30b924b07a9054b622b0e..db20ededb2d38d38648c823cc95c9f06f211303d 100644
 --- a/codex-rs/core/src/session/turn_input.rs
 +++ b/codex-rs/core/src/session/turn_input.rs
-@@ -188,6 +188,7 @@ impl PreparedTurnInputSettings {
-             prompt_cache_ttl,
+@@ -193,6 +193,7 @@ impl PreparedTurnInputSettings {
              cyber_access_program,
              helper_admission,
+             goal_daybreak: self.goal_daybreak.map(|admission| admission.0.clone()),
 +            allow_initial_default_recovery: matches!(kind, TurnStartKind::User),
          };
          let turn_context = match kind {
              TurnStartKind::User | TurnStartKind::Recovery => Some(
-@@ -939,19 +940,14 @@ impl Session {
+@@ -964,19 +965,14 @@ impl Session {
              tracing::debug!(%error, "rollout budget stopped a pending-work wake");
              return None;
          }
@@ -5459,7 +5452,7 @@ index 0295f9885a3e0b4cbacfcb487161f691aff96f1c..d76c84616dea66f2be019b9616eb6d12
              Default::default()
          } else {
 diff --git a/codex-rs/core/src/session/turn_suspension.rs b/codex-rs/core/src/session/turn_suspension.rs
-index 23cf3cd54e37b107009e865253fb455e5acab40f..59b6a1e7f56f6bb0bae0269884527464d1b5c6ce 100644
+index f4f818bac7c6ab446dfcdcb02903e0b72f0337ea..d9fca3f80fd32cafd907af61ee5ccbb57cf7f05c 100644
 --- a/codex-rs/core/src/session/turn_suspension.rs
 +++ b/codex-rs/core/src/session/turn_suspension.rs
 @@ -58,6 +58,7 @@ pub(super) async fn suspend_turn_and_shutdown(
@@ -5471,18 +5464,18 @@ index 23cf3cd54e37b107009e865253fb455e5acab40f..59b6a1e7f56f6bb0bae0269884527464
      // recovering this turn under its original ID. Cancel the task without that event.
      task.cancellation_token.cancel();
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 0cc2aa1b0e5538a53fdca5ed9e4d70f1bcd3bbbf..36b4d2c971d0513b66d728414990f4dc9c6098e7 100644
+index 24373a1e688a81d82697e6768d04b54e5535a05b..be0b5aac6d2b094307d482290b3166490b0ea3b1 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
-@@ -692,6 +692,7 @@ impl Session {
-             prompt_cache_ttl: start_options.prompt_cache_ttl,
+@@ -702,6 +702,7 @@ impl Session {
              cyber_access_program: start_options.cyber_access_program,
              helper_admission: triggered.then_some(helper_admission).flatten(),
+             goal_daybreak: None,
 +            allow_initial_default_recovery: false,
          };
          let turn_context = self
              .new_turn_with_configuration(sub_id, configuration, options)
-@@ -1166,6 +1167,7 @@ impl Session {
+@@ -1207,6 +1208,7 @@ impl Session {
          };
          let saved_guardian_completion =
              matches!(event, EventMsg::TurnComplete(_)) && self.is_private_guardian_reviewer().await;
@@ -5490,16 +5483,16 @@ index 0cc2aa1b0e5538a53fdca5ed9e4d70f1bcd3bbbf..36b4d2c971d0513b66d728414990f4dc
          self.finish_turn_diff(&turn_context, &event).await;
          if !saved_guardian_completion {
              self.send_event(turn_context.as_ref(), event.clone()).await;
-@@ -1286,6 +1288,7 @@ impl Session {
-         error: Option<ErrorEvent>,
-     ) {
+@@ -1323,6 +1325,7 @@ impl Session {
+             .clone()
+             .map(CancellationToken::drop_guard);
          let sub_id = task.turn_context.sub_id.clone();
 +        self.revoke_turn_initial_recovery(task.turn_context.as_ref());
          if task.cancellation_token.is_cancelled() {
-             self.emit_turn_abort_lifecycle(reason, task.turn_context.extension_data.as_ref())
-                 .await;
+             drop(finish_recording);
+             publication.await;
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 5e6fec0f7108d09734b04991b4f790d7f89f86b8..1d3a60b1b76c90c0fc2cd70ede2d857bf9606462 100644
+index c9ebdf2c04b486d26e2f076ffc1874101bc08061..fddb11b81776fdf940456eb0f046bb38419089b5 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -32,6 +32,7 @@ use crate::config::Config;
@@ -5510,7 +5503,7 @@ index 5e6fec0f7108d09734b04991b4f790d7f89f86b8..1d3a60b1b76c90c0fc2cd70ede2d857b
  use crate::exec_policy::ExecPolicyManager;
  use crate::exec_policy::InheritedExecPolicy;
  use crate::inherited_thread_state::InheritedThreadState;
-@@ -61,6 +62,7 @@ use codex_attachment_store::InlineAttachmentStore;
+@@ -59,6 +60,7 @@ use codex_attachment_store::InlineAttachmentStore;
  use codex_code_mode::CodeModeSessionProvider;
  use codex_code_mode::DisabledCodeModeSessionProvider;
  use codex_core_plugins::PluginsManager;
@@ -5518,7 +5511,7 @@ index 5e6fec0f7108d09734b04991b4f790d7f89f86b8..1d3a60b1b76c90c0fc2cd70ede2d857b
  use codex_exec_server::EnvironmentManager;
  use codex_exec_server::LOCAL_ENVIRONMENT_ID;
  use codex_execpolicy::Policy;
-@@ -613,8 +615,12 @@ pub struct StartThreadOptions {
+@@ -616,8 +618,12 @@ pub struct StartThreadOptions {
  pub(crate) struct StartupEnvironmentDiscovery {
      pub(crate) implicit_selection: bool,
      pub(crate) cold_resume: bool,
@@ -5531,7 +5524,7 @@ index 5e6fec0f7108d09734b04991b4f790d7f89f86b8..1d3a60b1b76c90c0fc2cd70ede2d857b
  }
 
  /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
-@@ -647,23 +653,54 @@ impl StartThreadOptions {
+@@ -650,23 +656,54 @@ impl StartThreadOptions {
      }
 
      /// Bounds executor discovery for app-server thread/start before workspace startup work.
@@ -5589,7 +5582,7 @@ index 5e6fec0f7108d09734b04991b4f790d7f89f86b8..1d3a60b1b76c90c0fc2cd70ede2d857b
      ) -> CodexResult<()> {
          let selection = saved.and_then(|settings| settings.environments.as_ref());
          let implicit_selection = selection.is_none_or(|saved| saved.implicit_selection);
-@@ -723,6 +760,8 @@ impl StartThreadOptions {
+@@ -726,6 +763,8 @@ impl StartThreadOptions {
                      .collect(),
              );
          }
@@ -5598,7 +5591,7 @@ index 5e6fec0f7108d09734b04991b4f790d7f89f86b8..1d3a60b1b76c90c0fc2cd70ede2d857b
          let mut optional_on_resume = HashSet::new();
          if let Some(ids) = optional_environment_ids
              && !ids.is_empty()
-@@ -757,7 +796,9 @@ impl StartThreadOptions {
+@@ -760,7 +799,9 @@ impl StartThreadOptions {
              .insert(StartupEnvironmentDiscovery {
                  implicit_selection,
                  cold_resume: true,
@@ -5668,7 +5661,7 @@ index ec7a7d24aa87a8b28d9380f2aa8338b541c18057..e7dccd5fe07704d10f2a8b3227df52c7
  }
 
 diff --git a/codex-rs/exec-server/src/client.rs b/codex-rs/exec-server/src/client.rs
-index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d479d25aac 100644
+index 3a262f671355a555dbc6cfca53567816a2025639..ffb447d99576d82b4ad9817a387dd12e83a94139 100644
 --- a/codex-rs/exec-server/src/client.rs
 +++ b/codex-rs/exec-server/src/client.rs
 @@ -4,6 +4,7 @@ use std::future::Future;
@@ -5870,7 +5863,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
          self.cached_client()
              .and_then(|client| client.executor_registration_id())
      }
-@@ -760,6 +878,66 @@ impl ExecServerClient {
+@@ -762,6 +880,66 @@ impl ExecServerClient {
          Ok(Self {
              inner: Arc::clone(&self.inner),
              recovery_policy: RecoveryPolicy::FailFast,
@@ -5937,7 +5930,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
          })
      }
 
-@@ -769,6 +947,22 @@ impl ExecServerClient {
+@@ -771,6 +949,22 @@ impl ExecServerClient {
              .connection
              .lock()
              .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -5960,7 +5953,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
          match &connection.status {
              ConnectionStatus::Connected(rpc_client) if !rpc_client.is_disconnected() => {
                  Ok(Arc::clone(rpc_client))
-@@ -878,11 +1072,19 @@ impl ExecServerClient {
+@@ -880,11 +1074,19 @@ impl ExecServerClient {
 
      /// Returns shared cached executor metadata, fetching it lazily if initialization omitted it.
      pub async fn environment_info(&self) -> Result<Arc<EnvironmentInfo>, ExecServerError> {
@@ -5984,7 +5977,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
      }
 
      /// Fetches executor metadata over RPC without reading or updating the cache.
-@@ -914,10 +1116,15 @@ impl ExecServerClient {
+@@ -916,10 +1118,15 @@ impl ExecServerClient {
      pub async fn environment_status(&self) -> Result<EnvironmentStatus, ExecServerError> {
          // Health checks only reuse an existing RPC connection and never initiate recovery.
          let rpc_client = self.rpc_client_without_recovery()?;
@@ -6004,7 +5997,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
          )
      }
 
-@@ -1052,6 +1259,11 @@ impl ExecServerClient {
+@@ -1054,6 +1261,11 @@ impl ExecServerClient {
          &self,
          params: FsCloseParams,
      ) -> Result<FsCloseResponse, ExecServerError> {
@@ -6016,7 +6009,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
          self.call_for_cleanup(FS_CLOSE_METHOD, &params).await
      }
 
-@@ -1082,11 +1294,18 @@ impl ExecServerClient {
+@@ -1084,11 +1296,18 @@ impl ExecServerClient {
          if !self.environment_info().await?.capabilities.fs_watch_missing {
              return Ok(None);
          }
@@ -6038,7 +6031,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
      }
 
      pub(crate) fn supports_metadata_batch(&self) -> bool {
-@@ -1191,6 +1410,9 @@ impl ExecServerClient {
+@@ -1193,6 +1412,9 @@ impl ExecServerClient {
          loop {
              let rpc_client = self.rpc_client().await?;
              if !self.inner.begin_process_start(&rpc_client) {
@@ -6048,19 +6041,29 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
                  continue;
              }
 
-@@ -1229,10 +1451,22 @@ impl ExecServerClient {
+@@ -1231,19 +1453,32 @@ impl ExecServerClient {
              let (result_received_tx, result_received_rx) = tokio::sync::oneshot::channel();
              let process_start_task = async move {
                  let _active_start = active_start;
--                match client
--                    .call_rpc::<_, ExecResponse>(&rpc_client, EXEC_METHOD, &params)
--                    .await
--                {
 +                if let Err(error) = client.check_bound_transport() {
 +                    client.inner.remove_session_if(&process_id, &state);
 +                    let _ = result_tx.send(Err(error));
 +                    return;
 +                }
+                 // The connection may have recovered while the caller was cancelling.
+                 // Once dispatched, preserve the response and normal abandoned-start cleanup.
+                 if options
+                     .cancel_before_start
+                     .is_some_and(|token| token.is_cancelled())
+                 {
++                    client.inner.remove_session_if(&process_id, &state);
+                     let _ = result_tx.send(Err(ExecServerError::StartCancelled));
+                     return;
+                 }
+-                match client
+-                    .call_rpc::<_, ExecResponse>(&rpc_client, EXEC_METHOD, &params)
+-                    .await
+-                {
 +                let dispatched = AtomicBool::new(false);
 +                let result = client
 +                    .call_on_transport::<_, ExecResponse>(
@@ -6075,7 +6078,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
                      Ok(response) => {
                          state.recoverable.store(true, Ordering::Release);
                          let session = Session {
-@@ -1251,7 +1485,10 @@ impl ExecServerClient {
+@@ -1262,7 +1497,10 @@ impl ExecServerClient {
                          }
                      }
                      Err(error) => {
@@ -6087,7 +6090,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
                              tokio::spawn(async move {
                                  cleanup_process_start(&client, &process_id, &state).await;
                              });
-@@ -1275,6 +1512,7 @@ impl ExecServerClient {
+@@ -1286,6 +1524,7 @@ impl ExecServerClient {
                  ));
              }
              if matches!(&result, Ok(Ok(_))) {
@@ -6095,7 +6098,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
                  pending_start.armed = false;
                  let _ = result_received_tx.send(());
              }
-@@ -1369,6 +1607,7 @@ impl ExecServerClient {
+@@ -1380,6 +1619,7 @@ impl ExecServerClient {
          let session_id = OnceLock::new();
          let (connection_changed, _connection_changed_rx) = watch::channel(());
          let inner = Arc::new(Inner {
@@ -6103,7 +6106,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
              connection: StdMutex::new(ConnectionState {
                  status: ConnectionStatus::Connected(Arc::clone(&rpc_client)),
                  executor_registration_id: noise_context
-@@ -1397,6 +1636,7 @@ impl ExecServerClient {
+@@ -1408,6 +1648,7 @@ impl ExecServerClient {
          let client = Self {
              inner,
              recovery_policy: RecoveryPolicy::Wait,
@@ -6111,7 +6114,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
          };
          // An explicit resume can redirect notifications from running processes
          // before initialize returns. Drain them immediately so a burst cannot
-@@ -1435,14 +1675,26 @@ impl ExecServerClient {
+@@ -1446,14 +1687,26 @@ impl ExecServerClient {
      {
          let rpc_client = self.rpc_client().await?;
          // Bound sending as well as receiving: a stuck transport can fill the outbound queue.
@@ -6141,7 +6144,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
                      // Retire only the connection we probed; recovery ignores a stale client.
                      rpc_client.close_transport().await;
                      self.inner.request_recovery(rpc_client, error.to_string());
-@@ -1462,7 +1714,37 @@ impl ExecServerClient {
+@@ -1473,7 +1726,37 @@ impl ExecServerClient {
          P: serde::Serialize,
          T: serde::de::DeserializeOwned,
      {
@@ -6180,7 +6183,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
      }
 
      async fn call_for_cleanup<P, T>(&self, method: &str, params: &P) -> Result<T, ExecServerError>
-@@ -1470,10 +1752,27 @@ impl ExecServerClient {
+@@ -1481,10 +1764,27 @@ impl ExecServerClient {
          P: serde::Serialize,
          T: serde::de::DeserializeOwned,
      {
@@ -6209,7 +6212,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
      fn map_rpc_call_result<T>(
          &self,
          result: Result<T, RpcCallError>,
-@@ -1501,10 +1800,16 @@ async fn cleanup_process_start(
+@@ -1512,10 +1812,16 @@ async fn cleanup_process_start(
      process_id: &ProcessId,
      state: &Arc<SessionState>,
  ) {
@@ -6227,7 +6230,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
                  continue;
              }
              Err(_) => break,
-@@ -1750,6 +2055,7 @@ impl Session {
+@@ -1772,6 +2078,7 @@ impl Session {
          max_bytes: Option<usize>,
          wait_ms: Option<u64>,
      ) -> Result<ReadResponse, ExecServerError> {
@@ -6235,15 +6238,15 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
          loop {
              if let Some(response) = self.state.failed_response() {
                  return Ok(response);
-@@ -1766,6 +2072,7 @@ impl Session {
-                 .await
-             {
-                 Ok(response) => return Ok(response),
+@@ -1793,6 +2100,7 @@ impl Session {
+                     }
+                     return Ok(response);
+                 }
 +                Err(error) if self.client.bound_transport.is_some() => return Err(error),
                  Err(error)
                      if is_transport_closed_error(&error) && !self.client.inner.is_failed() =>
                  {
-@@ -1785,6 +2092,7 @@ impl Session {
+@@ -1812,6 +2120,7 @@ impl Session {
      }
 
      pub(crate) async fn write(&self, chunk: Vec<u8>) -> Result<WriteResponse, ExecServerError> {
@@ -6251,7 +6254,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
          let write_id = self.state.next_write_id();
          loop {
              match self
-@@ -1793,6 +2101,7 @@ impl Session {
+@@ -1820,6 +2129,7 @@ impl Session {
                  .await
              {
                  Ok(response) => return Ok(response),
@@ -6259,7 +6262,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
                  Err(error)
                      if is_transport_closed_error(&error) && !self.client.inner.is_failed() =>
                  {
-@@ -2057,14 +2366,18 @@ mod tests {
+@@ -2092,14 +2402,18 @@ mod tests {
      use tokio_tungstenite::WebSocketStream;
      use tokio_tungstenite::accept_async;
      use tokio_tungstenite::tungstenite::Message;
@@ -6278,7 +6281,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
      use crate::Environment;
      use crate::EnvironmentObservedStatus;
      use crate::ExecutorFileSystem;
-@@ -2077,12 +2390,15 @@ mod tests {
+@@ -2112,12 +2426,15 @@ mod tests {
      use crate::client_api::StdioExecServerCommand;
      use crate::client_api::StdioExecServerConnectArgs;
      use crate::connection::JsonRpcConnection;
@@ -6294,7 +6297,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
      use crate::protocol::EXEC_WRITE_METHOD;
      use crate::protocol::EnvironmentInfo;
      use crate::protocol::ExecClosedNotification;
-@@ -2093,11 +2409,14 @@ mod tests {
+@@ -2128,11 +2445,14 @@ mod tests {
      use crate::protocol::ExecResponse;
      use crate::protocol::FS_CLOSE_METHOD;
      use crate::protocol::FS_OPEN_METHOD;
@@ -6309,7 +6312,7 @@ index c5d94e1e9bde073e75f22aff5e694c5f2413233a..56daa5946acd077b267802929e5122d4
      use crate::protocol::INITIALIZE_METHOD;
      use crate::protocol::INITIALIZED_METHOD;
      use crate::protocol::InitializeResponse;
-@@ -2133,6 +2452,532 @@ mod tests {
+@@ -2168,6 +2488,532 @@ mod tests {
              .expect("json-rpc line should write");
      }
 
@@ -6873,10 +6876,10 @@ index 61f12219fe01189ff4f1bd1a55411aa3a76fa47b..c44d1d0e33e3690015173c95fb66bf29
              .await?
              .replace_accepted_websocket(websocket)
 diff --git a/codex-rs/exec-server/src/client_recovery.rs b/codex-rs/exec-server/src/client_recovery.rs
-index 78c945aec96f169d9fb7331497a24e3e212fe95e..3f0eaa12d1a362d289e47cfbf70f987abb03c2f8 100644
+index a3ff8edfc1c8cad18e1fd918cd3ae436cb6fdff6..b370f7b51857637e9ca2945b192532ff663ab524 100644
 --- a/codex-rs/exec-server/src/client_recovery.rs
 +++ b/codex-rs/exec-server/src/client_recovery.rs
-@@ -560,6 +560,7 @@ impl Inner {
+@@ -563,6 +563,7 @@ impl Inner {
          let client = ExecServerClient {
              inner: Arc::clone(self),
              recovery_policy: RecoveryPolicy::Wait,
@@ -6911,7 +6914,7 @@ index 3f1d312fb5524f6d612cad705baf6265775bce83..8555a347c3678308c044a28b85da181d
                          self.environment_connection_state_tx.clone(),
                      );
 diff --git a/codex-rs/exec-server/src/environment.rs b/codex-rs/exec-server/src/environment.rs
-index 90df063d34dbfa8b11bdb28796170d2b1db5c2b0..34652528d1c312c866505663c63015641b3802dd 100644
+index 1811b47a571cfdac75cd78c780a64ae23d47d099..21f5d3d90704e64fd91d9ceae87d165aca3d23f7 100644
 --- a/codex-rs/exec-server/src/environment.rs
 +++ b/codex-rs/exec-server/src/environment.rs
 @@ -17,6 +17,7 @@ use codex_http_client::OutboundProxyPolicy;
@@ -6922,7 +6925,7 @@ index 90df063d34dbfa8b11bdb28796170d2b1db5c2b0..34652528d1c312c866505663c6301564
 
  use crate::CapabilityRootsDiscoverParams;
  use crate::CapabilityRootsDiscoverResponse;
-@@ -385,6 +386,14 @@ impl EnvironmentManager {
+@@ -386,6 +387,14 @@ impl EnvironmentManager {
 
      /// Returns the ordered environment ids used for new thread startup.
      pub fn default_environment_ids(&self) -> Vec<String> {
@@ -6937,7 +6940,7 @@ index 90df063d34dbfa8b11bdb28796170d2b1db5c2b0..34652528d1c312c866505663c6301564
          let Some(default_environment_id) = self.default_environment.as_ref() else {
              return Vec::new();
          };
-@@ -392,15 +401,17 @@ impl EnvironmentManager {
+@@ -393,15 +402,17 @@ impl EnvironmentManager {
              .environments
              .read()
              .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -6962,7 +6965,7 @@ index 90df063d34dbfa8b11bdb28796170d2b1db5c2b0..34652528d1c312c866505663c6301564
      }
 
      /// Returns the local environment instance when one is configured.
-@@ -590,7 +601,11 @@ impl EnvironmentManager {
+@@ -593,7 +604,11 @@ impl EnvironmentManager {
                  .environments
                  .write()
                  .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -6975,7 +6978,7 @@ index 90df063d34dbfa8b11bdb28796170d2b1db5c2b0..34652528d1c312c866505663c6301564
          };
          drop(replaced);
          environment.start_connecting();
-@@ -1136,6 +1151,9 @@ impl Environment {
+@@ -1139,6 +1154,9 @@ impl Environment {
          let Some(client) = &environment.remote_client else {
              return;
          };
@@ -6985,7 +6988,7 @@ index 90df063d34dbfa8b11bdb28796170d2b1db5c2b0..34652528d1c312c866505663c6301564
          let mut startup_task = environment
              .startup_task
              .lock()
-@@ -1207,6 +1225,77 @@ impl Environment {
+@@ -1210,6 +1228,77 @@ impl Environment {
          Arc::clone(&self.filesystem)
      }
 
@@ -7270,10 +7273,10 @@ index a207b72bff01a5f80de34f8d19a53d55ee23d7f5..269232cdc29bf50e8b4e93724b1056e8
          }
          tracing::event!(
 diff --git a/codex-rs/protocol/src/environment.rs b/codex-rs/protocol/src/environment.rs
-index 54ae955a6cac93214289dc1dc5e5f73db7133cf9..48750ba83c778eaaae3a46be025039f6ff0d49d5 100644
+index 3af8dd35abdbedae9108b4595fca311470e9338c..0d07f92951953ecdb6828808de050c45112b93f7 100644
 --- a/codex-rs/protocol/src/environment.rs
 +++ b/codex-rs/protocol/src/environment.rs
-@@ -198,6 +198,7 @@ impl TurnEnvironmentSelections {
+@@ -201,6 +201,7 @@ impl TurnEnvironmentSelections {
      pub fn into_requests(self) -> TurnEnvironmentRequests {
          TurnEnvironmentRequests {
              preserve_secondary_workspaces: false,
@@ -7281,7 +7284,7 @@ index 54ae955a6cac93214289dc1dc5e5f73db7133cf9..48750ba83c778eaaae3a46be025039f6
              legacy_fallback_cwd: self.legacy_fallback_cwd,
              environment_requests: self
                  .environments
-@@ -216,6 +217,9 @@ pub struct TurnEnvironmentRequests {
+@@ -219,6 +220,9 @@ pub struct TurnEnvironmentRequests {
      /// Updates the local primary workspace; the remaining entries identify bindings to retain,
      /// not new selections. This is set by the app-server, not by the wire request.
      pub preserve_secondary_workspaces: bool,
@@ -7291,7 +7294,7 @@ index 54ae955a6cac93214289dc1dc5e5f73db7133cf9..48750ba83c778eaaae3a46be025039f6
      pub legacy_fallback_cwd: AbsolutePathBuf,
      pub environment_requests: Vec<TurnEnvironmentRequest>,
      /// Whether the environment list came from registry defaults.
-@@ -229,6 +233,7 @@ impl TurnEnvironmentRequests {
+@@ -232,6 +236,7 @@ impl TurnEnvironmentRequests {
      ) -> Self {
          Self {
              preserve_secondary_workspaces: false,

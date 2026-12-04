@@ -1,22 +1,28 @@
 diff --git a/codex-rs/state/src/migrations.rs b/codex-rs/state/src/migrations.rs
-index a5548ce8686993b03519389ea5a16f85c85767d8..41337c8b1e2359207909e0ee783926bcb0e43dbc 100644
+index 2786d31fb1c6807b66415a9a20f155e785a956b7..18564375aebcdc4cb2824d6ba074040279c3065e 100644
 --- a/codex-rs/state/src/migrations.rs
 +++ b/codex-rs/state/src/migrations.rs
-@@ -1,13 +1,10 @@
- use std::borrow::Cow;
+@@ -1,11 +1,8 @@
+ use std::collections::HashMap;
 
 -use crate::sqlite::SqlitePoolWriteExt;
 -use crate::sqlite::SqliteWriteQueryExt;
  use anyhow::Context;
  use anyhow::bail;
  use sqlx::Row;
+-use crate::telemetry::DbKind;
+ use sqlx::AssertSqlSafe;
+ use sqlx::SqlSafeStr;
+ use sqlx::migrate::Migrate;
+@@ -13,7 +10,6 @@ use sqlx::migrate::MigrateError;
+ use sqlx::migrate::Migration;
  use sqlx::migrate::Migrator;
  use sqlx_sqlite::SqliteConnection;
 -use sqlx_sqlite::SqlitePool;
 
  pub(crate) static STATE_MIGRATOR: Migrator = sqlx_macros::migrate!("./migrations");
  pub(crate) static LOGS_MIGRATOR: Migrator = sqlx_macros::migrate!("./logs_migrations");
-@@ -17,6 +14,18 @@ pub(crate) static QUEUE_MIGRATOR: Migrator = sqlx_macros::migrate!("./queue_migr
+@@ -23,6 +19,18 @@ pub(crate) static QUEUE_MIGRATOR: Migrator = sqlx_macros::migrate!("./queue_migr
  pub(crate) static THREAD_HISTORY_MIGRATOR: Migrator =
      sqlx_macros::migrate!("./thread_history_migrations");
 
@@ -35,7 +41,7 @@ index a5548ce8686993b03519389ea5a16f85c85767d8..41337c8b1e2359207909e0ee783926bc
  const FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION: &str = "thread goal supervisor state";
  const FRODEX_GOAL_SUPERVISOR_MIGRATION_CHECKSUM: [u8; 48] = [
      0xa3, 0x76, 0x8f, 0x53, 0x74, 0x09, 0x87, 0xd9, 0xb5, 0xf6, 0xa6, 0xdc, 0xee, 0x57, 0xab, 0x73,
-@@ -79,12 +88,12 @@ pub(crate) fn runtime_thread_history_migrator() -> Migrator {
+@@ -85,12 +93,12 @@ pub(crate) fn runtime_thread_history_migrator() -> Migrator {
  /// migrator can apply those versions. The legacy table remains until its rows are durably copied
  /// to the goals database.
  pub(crate) async fn repair_frodex_goal_supervisor_state_migration(
@@ -50,7 +56,7 @@ index a5548ce8686993b03519389ea5a16f85c85767d8..41337c8b1e2359207909e0ee783926bc
      .await?
          != 0;
      if !migrations_table_exists {
-@@ -94,25 +103,13 @@ pub(crate) async fn repair_frodex_goal_supervisor_state_migration(
+@@ -100,25 +108,13 @@ pub(crate) async fn repair_frodex_goal_supervisor_state_migration(
          "SELECT COUNT(*) FROM _sqlx_migrations WHERE version IN (33, 34) AND description = ?",
      )
      .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
@@ -77,7 +83,7 @@ index a5548ce8686993b03519389ea5a16f85c85767d8..41337c8b1e2359207909e0ee783926bc
      let candidate_rows = sqlx::query(
          r#"
  SELECT version, description, success, checksum
-@@ -123,10 +120,9 @@ ORDER BY version
+@@ -129,10 +125,9 @@ ORDER BY version
          "#,
      )
      .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
@@ -89,7 +95,7 @@ index a5548ce8686993b03519389ea5a16f85c85767d8..41337c8b1e2359207909e0ee783926bc
          return Ok(());
      }
      if candidate_rows.len() != 1 {
-@@ -143,8 +139,8 @@ ORDER BY version
+@@ -149,8 +144,8 @@ ORDER BY version
          );
      }
 
@@ -100,7 +106,7 @@ index a5548ce8686993b03519389ea5a16f85c85767d8..41337c8b1e2359207909e0ee783926bc
 
      let result = sqlx::query(
          r#"
-@@ -158,13 +154,232 @@ WHERE version = ?
+@@ -164,13 +159,232 @@ WHERE version = ?
      .bind(version)
      .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
      .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_CHECKSUM.as_slice())
@@ -335,44 +341,81 @@ index a5548ce8686993b03519389ea5a16f85c85767d8..41337c8b1e2359207909e0ee783926bc
      Ok(())
  }
 
-@@ -319,7 +534,7 @@ WHERE tbl_name = 'thread_goal_supervisor_state'
- }
-
- pub(crate) async fn repair_legacy_recency_migration_version(
--    pool: &SqlitePool,
-+    connection: &mut SqliteConnection,
-     migrator: &Migrator,
- ) -> anyhow::Result<()> {
-     let Some(recency_migration) = migrator
-@@ -332,7 +547,7 @@ pub(crate) async fn repair_legacy_recency_migration_version(
-     let migrations_table_exists = sqlx::query_scalar::<_, i64>(
-         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
-     )
--    .fetch_optional(pool)
-+    .fetch_optional(&mut *connection)
-     .await?
-     .is_some();
-     if !migrations_table_exists {
-@@ -353,7 +568,7 @@ WHERE version = ?
-     .bind(38_i64)
-     .bind(recency_migration.checksum.as_ref())
-     .bind(recency_migration.version)
--    .fetch_optional(pool)
-+    .fetch_optional(&mut *connection)
-     .await?
-     .is_some();
-     if !legacy_recency_needs_repair {
-@@ -376,7 +591,7 @@ WHERE version = ?
-     .bind(38_i64)
-     .bind(recency_migration.checksum.as_ref())
-     .bind(recency_migration.version)
--    .execute_with_busy_retry(pool)
-+    .execute(&mut *connection)
-     .await?;
+@@ -324,12 +538,48 @@ WHERE tbl_name = 'thread_goal_supervisor_state'
      Ok(())
  }
+
++pub(crate) async fn repair_legacy_recency_migration_version(
++    connection: &mut SqliteConnection,
++    migrator: &Migrator,
++) -> anyhow::Result<()> {
++    let Some(recency_migration) = migrator
++        .migrations
++        .iter()
++        .find(|migration| migration.version == 39)
++    else {
++        return Ok(());
++    };
++    let migrations_table_exists = sqlx::query_scalar::<_, i64>(
++        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
++    )
++    .fetch_optional(&mut *connection)
++    .await?
++    .is_some();
++    if !migrations_table_exists {
++        return Ok(());
++    }
++
++    // Version 38 briefly held the recency migration before upstream assigned it 39.
++    // Preserve the applied checksum, including the opposite platform's line endings.
++    let checksum = sqlx::query_scalar::<_, Vec<u8>>(
++        "SELECT checksum FROM _sqlx_migrations WHERE version = 38 AND NOT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = 39)",
++    )
++    .fetch_optional(&mut *connection)
++    .await?;
++    if checksum.is_some_and(|checksum| matches_checksum(recency_migration, &checksum)) {
++        sqlx::query("UPDATE _sqlx_migrations SET version = 39, description = ? WHERE version = 38")
++            .bind(recency_migration.description.as_ref())
++            .execute(&mut *connection)
++            .await?;
++    }
++    Ok(())
++}
++
+ /// Run inside the caller's migration transaction. Only mismatched histories
+ /// need a second pass, with checksums selected for this database snapshot.
+ pub(crate) async fn run_migrations(
+     conn: &mut SqliteConnection,
+     migrator: &Migrator,
+-    kind: DbKind,
+ ) -> Result<(), MigrateError> {
+     match migrator
+         .run_direct(/*target*/ None, conn, /*skip*/ false)
+@@ -346,22 +596,6 @@ pub(crate) async fn run_migrations(
+         .map(|row| (row.version, row.checksum))
+         .collect();
+
+-    // Some state databases recorded the recency migration as 38 before it
+-    // moved to 39. Keep its original checksum and let SQLx apply the real 38.
+-    if matches!(kind, DbKind::State)
+-        && !applied.contains_key(&39)
+-        && let Some(recency) = migrator.iter().find(|m| m.version == 39)
+-        && let Some(checksum) = applied.get(&38)
+-        && matches_checksum(recency, checksum)
+-    {
+-        sqlx::query("UPDATE _sqlx_migrations SET version = 39, description = ? WHERE version = 38")
+-            .bind(recency.description.as_ref())
+-            .execute(&mut *conn)
+-            .await?;
+-        applied.insert(39, checksum.clone());
+-        applied.remove(&38);
+-    }
+-
+     let mut compatible = Migrator {
+         ignore_missing: migrator.ignore_missing,
+         ..runtime_migrator(migrator)
 diff --git a/codex-rs/state/src/migrations_tests.rs b/codex-rs/state/src/migrations_tests.rs
-index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161561a5d0b 100644
+index 72b16a17123104b8a0b7d5892a29a63f3860c841..af7543b75088918fc736b3a884f312f2003ef88e 100644
 --- a/codex-rs/state/src/migrations_tests.rs
 +++ b/codex-rs/state/src/migrations_tests.rs
 @@ -2,7 +2,10 @@ use codex_utils_absolute_path::test_support::PathExt;
@@ -380,22 +423,21 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
  use sqlx::Connection;
  use sqlx::Row;
 +use sqlx::SqlSafeStr;
-+use sqlx::migrate::MigrateError;
- use sqlx::migrate::Migration;
+ use sqlx::migrate::MigrateError;
++use sqlx::migrate::Migration;
 +use sqlx::migrate::MigrationType;
  use sqlx::migrate::Migrator;
  use std::borrow::Cow;
 
-@@ -10,13 +13,47 @@ use super::FRODEX_GOAL_SUPERVISOR_MIGRATION_CHECKSUM;
+@@ -10,13 +13,39 @@ use super::FRODEX_GOAL_SUPERVISOR_MIGRATION_CHECKSUM;
  use super::FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION;
  use super::STATE_MIGRATOR;
  use super::THREAD_HISTORY_MIGRATOR;
 -use super::repair_frodex_goal_supervisor_state_migration;
--use super::repair_legacy_recency_migration_version;
 +use super::repair_frodex_agent_path_migration_collision as repair_frodex_agent_path_migration_collision_on;
 +use super::repair_frodex_goal_supervisor_state_migration as repair_frodex_goal_supervisor_state_migration_on;
-+use super::repair_legacy_recency_migration_version as repair_legacy_recency_migration_version_on;
 +use super::runtime_state_migrator;
+ use super::with_opposite_line_endings;
  use crate::PINNED_THREAD_SECTION_ID;
  use crate::PINNED_THREAD_SECTION_NAME;
 +use crate::sqlite::StateMigrationStep;
@@ -425,18 +467,10 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +    transaction.commit().await?;
 +    Ok(())
 +}
-+
-+async fn repair_legacy_recency_migration_version(
-+    pool: &sqlx::SqlitePool,
-+    migrator: &Migrator,
-+) -> anyhow::Result<()> {
-+    let mut connection = pool.acquire().await?;
-+    repair_legacy_recency_migration_version_on(&mut connection, migrator).await
-+}
 
  fn migrator_through(version: i64) -> Migrator {
      Migrator {
-@@ -58,6 +95,35 @@ fn migrator_with_frodex_goal_supervisor_collision(version: i64, sql: &'static st
+@@ -58,6 +87,35 @@ fn migrator_with_frodex_goal_supervisor_collision(version: i64, sql: &'static st
      Migrator::with_migrations(migrations)
  }
 
@@ -472,7 +506,7 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
  async fn new_migration_test_pool() -> (std::path::PathBuf, crate::SqliteConfig, sqlx::SqlitePool) {
      let sqlite_home = crate::runtime::test_support::unique_temp_dir();
      tokio::fs::create_dir_all(&sqlite_home)
-@@ -71,6 +137,43 @@ async fn new_migration_test_pool() -> (std::path::PathBuf, crate::SqliteConfig,
+@@ -71,6 +129,43 @@ async fn new_migration_test_pool() -> (std::path::PathBuf, crate::SqliteConfig,
      (sqlite_home, sqlite, pool)
  }
 
@@ -516,7 +550,7 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
  #[tokio::test]
  async fn repairs_exact_frodex_goal_supervisor_migration_33_and_34() {
      for version in [33_i64, 34_i64] {
-@@ -135,11 +238,198 @@ async fn repairs_exact_frodex_goal_supervisor_migration_33_and_34() {
+@@ -135,11 +230,198 @@ async fn repairs_exact_frodex_goal_supervisor_migration_33_and_34() {
      }
  }
 
@@ -716,7 +750,7 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
          "CREATE TABLE thread_goal_supervisor_state (\n    thread_id TEXT PRIMARY KEY NOT NULL REFERENCES threads(id) ON DELETE CASCADE,\n    goal_id TEXT NOT NULL,\n    snoozed_until_ms INTEGER,\n    updated_at_ms INTEGER NOT NULL\n); \n",
      );
      legacy_migrator
-@@ -180,10 +470,13 @@ async fn frodex_goal_supervisor_migration_repair_rejects_missing_or_incompatible
+@@ -180,10 +462,13 @@ async fn frodex_goal_supervisor_migration_repair_rejects_missing_or_incompatible
          "ALTER TABLE thread_goal_supervisor_state ADD COLUMN extra TEXT",
      ] {
          let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
@@ -734,7 +768,7 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
          sqlx::query(mutation).execute(&pool).await.unwrap();
 
          repair_frodex_goal_supervisor_state_migration(&pool)
-@@ -227,10 +520,13 @@ CREATE TABLE thread_goal_supervisor_state (
+@@ -227,10 +512,13 @@ CREATE TABLE thread_goal_supervisor_state (
      ];
      for schema in incompatible_schemas {
          let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
@@ -752,7 +786,7 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
          sqlx::query("DROP TABLE thread_goal_supervisor_state")
              .execute(&pool)
              .await
-@@ -247,10 +543,13 @@ CREATE TABLE thread_goal_supervisor_state (
+@@ -247,10 +535,13 @@ CREATE TABLE thread_goal_supervisor_state (
      }
 
      let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
@@ -770,7 +804,7 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
      sqlx::query(
          "CREATE TRIGGER incompatible_supervisor_trigger AFTER INSERT ON thread_goal_supervisor_state BEGIN SELECT 1; END",
      )
-@@ -303,10 +602,13 @@ STRICT
+@@ -303,10 +594,13 @@ STRICT
      ];
      for schema in incompatible_schemas {
          let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
@@ -788,24 +822,14 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
          sqlx::query("DROP TABLE thread_goal_supervisor_state")
              .execute(&pool)
              .await
-@@ -326,114 +628,903 @@ STRICT
-             .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
-             .fetch_one(&pool)
-             .await
--            .unwrap(),
--            1
--        );
-+            .unwrap(),
-+            1
-+        );
-+        pool.close().await;
-+        std::fs::remove_dir_all(sqlite_home).unwrap();
-+    }
-+}
-+
-+#[tokio::test]
-+async fn frodex_goal_supervisor_migration_repair_rejects_multiple_candidates() {
-+    let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
+@@ -337,10 +631,13 @@ STRICT
+ #[tokio::test]
+ async fn frodex_goal_supervisor_migration_repair_rejects_multiple_candidates() {
+     let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
+-    migrator_with_frodex_goal_supervisor_collision(33, FRODEX_GOAL_SUPERVISOR_MIGRATION_SQL)
+-        .run(&pool)
+-        .await
+-        .unwrap();
 +    migrator_with_frodex_goal_supervisor_collision(
 +        /*version*/ 33,
 +        FRODEX_GOAL_SUPERVISOR_MIGRATION_SQL,
@@ -813,34 +837,17 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +    .run(&pool)
 +    .await
 +    .unwrap();
-+    sqlx::query(
-+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (34, ?, 1, ?, 0)",
-+    )
-+    .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
-+    .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_CHECKSUM.as_slice())
-+    .execute(&pool)
-+    .await
-+    .unwrap();
-+    repair_frodex_goal_supervisor_state_migration(&pool)
-+        .await
-+        .expect_err("multiple candidates must fail closed");
-+    assert_eq!(
-+        sqlx::query_scalar::<_, i64>(
-+            "SELECT COUNT(*) FROM _sqlx_migrations WHERE description = ?",
-+        )
-+        .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
-+        .fetch_one(&pool)
-+        .await
-+        .unwrap(),
-+        2
-+    );
-+    pool.close().await;
-+    std::fs::remove_dir_all(sqlite_home).unwrap();
-+}
-+
-+#[tokio::test]
-+async fn frodex_goal_supervisor_migration_repair_rejects_unsuccessful_ledger_row() {
-+    let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
+     sqlx::query(
+         "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (34, ?, 1, ?, 0)",
+     )
+@@ -369,10 +666,13 @@ async fn frodex_goal_supervisor_migration_repair_rejects_multiple_candidates() {
+ #[tokio::test]
+ async fn frodex_goal_supervisor_migration_repair_rejects_unsuccessful_ledger_row() {
+     let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
+-    migrator_with_frodex_goal_supervisor_collision(33, FRODEX_GOAL_SUPERVISOR_MIGRATION_SQL)
+-        .run(&pool)
+-        .await
+-        .expect("released Frodex migration should apply");
 +    migrator_with_frodex_goal_supervisor_collision(
 +        /*version*/ 33,
 +        FRODEX_GOAL_SUPERVISOR_MIGRATION_SQL,
@@ -848,34 +855,17 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +    .run(&pool)
 +    .await
 +    .expect("released Frodex migration should apply");
-+    sqlx::query("UPDATE _sqlx_migrations SET success = 0 WHERE version = 33")
-+        .execute(&pool)
-+        .await
-+        .unwrap();
-+
-+    repair_frodex_goal_supervisor_state_migration(&pool)
-+        .await
-+        .expect_err("unsuccessful ledger row must fail closed");
-+    assert_eq!(
-+        sqlx::query_scalar::<_, i64>("SELECT success FROM _sqlx_migrations WHERE version = 33")
-+            .fetch_one(&pool)
-+            .await
-+            .unwrap(),
-+        0
-+    );
-+
-+    pool.close().await;
-+    std::fs::remove_dir_all(sqlite_home).expect("sqlite home should be removed");
-+}
-+
-+#[tokio::test]
-+async fn frodex_goal_supervisor_migration_repair_authenticates_complete_predecessor_ledger() {
-+    for mutation in [
-+        "UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = 32",
-+        "UPDATE _sqlx_migrations SET success = 0 WHERE version = 32",
-+        "DELETE FROM _sqlx_migrations WHERE version = 32",
-+    ] {
-+        let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
+     sqlx::query("UPDATE _sqlx_migrations SET success = 0 WHERE version = 33")
+         .execute(&pool)
+         .await
+@@ -401,10 +701,13 @@ async fn frodex_goal_supervisor_migration_repair_authenticates_complete_predeces
+         "DELETE FROM _sqlx_migrations WHERE version = 32",
+     ] {
+         let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
+-        migrator_with_frodex_goal_supervisor_collision(33, FRODEX_GOAL_SUPERVISOR_MIGRATION_SQL)
+-            .run(&pool)
+-            .await
+-            .expect("released Frodex migration should apply");
 +        migrator_with_frodex_goal_supervisor_collision(
 +            /*version*/ 33,
 +            FRODEX_GOAL_SUPERVISOR_MIGRATION_SQL,
@@ -883,37 +873,13 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +        .run(&pool)
 +        .await
 +        .expect("released Frodex migration should apply");
-+        sqlx::query(mutation).execute(&pool).await.unwrap();
-+
-+        repair_frodex_goal_supervisor_state_migration(&pool)
-+            .await
-+            .expect_err("an unauthenticated predecessor ledger must fail closed");
-+        assert_eq!(
-+            sqlx::query_scalar::<_, i64>(
-+                "SELECT COUNT(*) FROM _sqlx_migrations WHERE version = 33 AND description = ?",
-+            )
-+            .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
-+            .fetch_one(&pool)
-+            .await
-+            .unwrap(),
-+            1,
-+            "the collision row must remain unchanged"
-+        );
-+        assert_eq!(
-+            sqlx::query_scalar::<_, i64>(
-+                "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'thread_goal_supervisor_state'",
-+            )
-+            .fetch_one(&pool)
-+            .await
-+            .unwrap(),
-+            1,
-+            "the source table must remain unchanged"
-+        );
-+        pool.close().await;
-+        std::fs::remove_dir_all(sqlite_home).expect("sqlite home should be removed");
-+    }
-+}
-+
+         sqlx::query(mutation).execute(&pool).await.unwrap();
+
+         repair_frodex_goal_supervisor_state_migration(&pool)
+@@ -436,6 +739,786 @@ async fn frodex_goal_supervisor_migration_repair_authenticates_complete_predeces
+     }
+ }
+
 +fn released_frodex_state_migrator() -> Migrator {
 +    let mut migrations = STATE_MIGRATOR
 +        .migrations
@@ -1432,15 +1398,11 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +        assert_eq!(appearance_columns, 0);
 +        assert_eq!(legacy_indexes, 1);
 +        assert_eq!(description, "threads agent path index");
-         pool.close().await;
--        std::fs::remove_dir_all(sqlite_home).unwrap();
-     }
- }
-
- #[tokio::test]
--async fn frodex_goal_supervisor_migration_repair_rejects_multiple_candidates() {
--    let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
--    migrator_with_frodex_goal_supervisor_collision(33, FRODEX_GOAL_SUPERVISOR_MIGRATION_SQL)
++        pool.close().await;
++    }
++}
++
++#[tokio::test]
 +async fn released_frodex_migration_48_with_missing_index_fails_closed() {
 +    let sqlite_home = crate::runtime::test_support::unique_temp_dir();
 +    tokio::fs::create_dir_all(&sqlite_home)
@@ -1456,9 +1418,8 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +        .await
 +        .expect("state database should open");
 +    released_frodex_state_migrator()
-         .run(&pool)
-         .await
--        .unwrap();
++        .run(&pool)
++        .await
 +        .expect("released Frodex migrations should apply");
 +    drop(pool);
 +    let pool = sqlite
@@ -1508,31 +1469,15 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +        .execute(&pool)
 +        .await
 +        .expect("released index should drop");
-     sqlx::query(
--        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (34, ?, 1, ?, 0)",
++    sqlx::query(
 +        "CREATE INDEX idx_threads_agent_path ON threads(agent_path DESC) WHERE agent_path IS NOT NULL",
-     )
--    .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
--    .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_CHECKSUM.as_slice())
-     .execute(&pool)
-     .await
--    .unwrap();
--    repair_frodex_goal_supervisor_state_migration(&pool)
--        .await
--        .expect_err("multiple candidates must fail closed");
--    assert_eq!(
--        sqlx::query_scalar::<_, i64>(
--            "SELECT COUNT(*) FROM _sqlx_migrations WHERE description = ?",
--        )
--        .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
--        .fetch_one(&pool)
++    )
++    .execute(&pool)
++    .await
 +    .expect("alternate index should install");
 +
 +    repair_frodex_agent_path_migration_collision(&pool, &runtime_state_migrator())
-         .await
--        .unwrap(),
--        2
--    );
++        .await
 +        .expect_err("alternate index SQL should fail closed");
 +    let appearance_columns = sqlx::query_scalar::<_, i64>(
 +        "SELECT COUNT(*) FROM pragma_table_info('thread_sections') WHERE name = 'appearance'",
@@ -1555,14 +1500,10 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +    assert_eq!(appearance_columns, 0);
 +    assert!(index_sql.contains("agent_path DESC"));
 +    assert_eq!(description, "threads agent path index");
-     pool.close().await;
--    std::fs::remove_dir_all(sqlite_home).unwrap();
- }
-
- #[tokio::test]
--async fn frodex_goal_supervisor_migration_repair_rejects_unsuccessful_ledger_row() {
--    let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
--    migrator_with_frodex_goal_supervisor_collision(33, FRODEX_GOAL_SUPERVISOR_MIGRATION_SQL)
++    pool.close().await;
++}
++
++#[tokio::test]
 +async fn released_frodex_migration_48_with_upstream_column_repairs_ledger_only() {
 +    let sqlite_home = crate::runtime::test_support::unique_temp_dir();
 +    tokio::fs::create_dir_all(&sqlite_home)
@@ -1578,28 +1519,16 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +        .await
 +        .expect("state database should open");
 +    released_frodex_state_migrator()
-         .run(&pool)
-         .await
--        .expect("released Frodex migration should apply");
--    sqlx::query("UPDATE _sqlx_migrations SET success = 0 WHERE version = 33")
++        .run(&pool)
++        .await
 +        .expect("released Frodex migrations should apply");
 +    sqlx::query("ALTER TABLE thread_sections ADD COLUMN appearance TEXT")
-         .execute(&pool)
-         .await
--        .unwrap();
++        .execute(&pool)
++        .await
 +        .expect("upstream column should be added to the fixture");
-
--    repair_frodex_goal_supervisor_state_migration(&pool)
++
 +    repair_frodex_agent_path_migration_collision(&pool, &runtime_state_migrator())
-         .await
--        .expect_err("unsuccessful ledger row must fail closed");
--    assert_eq!(
--        sqlx::query_scalar::<_, i64>("SELECT success FROM _sqlx_migrations WHERE version = 33")
--            .fetch_one(&pool)
--            .await
--            .unwrap(),
--        0
--    );
++        .await
 +        .expect("compatible upstream column should repair");
 +    STATE_MIGRATOR
 +        .run(&pool)
@@ -1645,7 +1574,7 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +        .execute(&pool)
 +        .await
 +        .expect("wrong upstream column should be added to the fixture");
-
++
 +    repair_frodex_agent_path_migration_collision(&pool, &runtime_state_migrator())
 +        .await
 +        .expect_err("wrong upstream column should fail repair");
@@ -1663,23 +1592,10 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +    .expect("agent-path indexes should load");
 +    assert_eq!(description, "threads agent path index");
 +    assert_eq!(indexes, vec!["idx_threads_agent_path".to_string()]);
-     pool.close().await;
--    std::fs::remove_dir_all(sqlite_home).expect("sqlite home should be removed");
- }
-
- #[tokio::test]
--async fn frodex_goal_supervisor_migration_repair_authenticates_complete_predecessor_ledger() {
--    for mutation in [
--        "UPDATE _sqlx_migrations SET checksum = X'00' WHERE version = 32",
--        "UPDATE _sqlx_migrations SET success = 0 WHERE version = 32",
--        "DELETE FROM _sqlx_migrations WHERE version = 32",
--    ] {
--        let (sqlite_home, _sqlite, pool) = new_migration_test_pool().await;
--        migrator_with_frodex_goal_supervisor_collision(33, FRODEX_GOAL_SUPERVISOR_MIGRATION_SQL)
--            .run(&pool)
--            .await
--            .expect("released Frodex migration should apply");
--        sqlx::query(mutation).execute(&pool).await.unwrap();
++    pool.close().await;
++}
++
++#[tokio::test]
 +async fn failed_ledger_rewrite_rolls_back_the_complete_migration_48_repair() {
 +    let sqlite_home = crate::runtime::test_support::unique_temp_dir();
 +    tokio::fs::create_dir_all(&sqlite_home)
@@ -1711,34 +1627,7 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +    .execute(&pool)
 +    .await
 +    .expect("repair-blocking trigger should install");
-
--        repair_frodex_goal_supervisor_state_migration(&pool)
--            .await
--            .expect_err("an unauthenticated predecessor ledger must fail closed");
--        assert_eq!(
--            sqlx::query_scalar::<_, i64>(
--                "SELECT COUNT(*) FROM _sqlx_migrations WHERE version = 33 AND description = ?",
--            )
--            .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
--            .fetch_one(&pool)
--            .await
--            .unwrap(),
--            1,
--            "the collision row must remain unchanged"
--        );
--        assert_eq!(
--            sqlx::query_scalar::<_, i64>(
--                "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'thread_goal_supervisor_state'",
--            )
--            .fetch_one(&pool)
--            .await
--            .unwrap(),
--            1,
--            "the source table must remain unchanged"
--        );
--        pool.close().await;
--        std::fs::remove_dir_all(sqlite_home).expect("sqlite home should be removed");
--    }
++
 +    repair_frodex_agent_path_migration_collision(&pool, &runtime_state_migrator())
 +        .await
 +        .expect_err("blocked ledger rewrite should fail repair");
@@ -1769,58 +1658,26 @@ index 5967dcbf29c3dac3597cb8133a771b2e77c6b070..64198d21ce1dc2104b39e7d2c7999161
 +    assert_eq!(indexes, vec!["idx_threads_agent_path".to_string()]);
 +    assert_eq!(description, "threads agent path index");
 +    pool.close().await;
- }
-
++}
++
  #[tokio::test]
-@@ -1336,34 +2427,7 @@ async fn repairs_recency_migration_that_was_applied_as_version_38() {
-         .open_read_write_pool(&state_path)
-         .await
-         .expect("sqlite database should open");
--    migrator_through(/*version*/ 37)
--        .run(&pool)
--        .await
--        .expect("pre-recency migrations should apply");
--
--    let recency_migration = STATE_MIGRATOR
--        .migrations
--        .iter()
--        .find(|migration| migration.version == 39)
--        .expect("recency migration should exist");
--    let mut legacy_migrations = STATE_MIGRATOR
--        .migrations
--        .iter()
--        .filter(|migration| migration.version <= 37)
--        .cloned()
--        .collect::<Vec<_>>();
--    legacy_migrations.push(Migration::new(
--        38,
--        recency_migration.description.clone(),
--        recency_migration.migration_type,
--        recency_migration.sql.clone(),
--        recency_migration.no_tx,
--    ));
--    let legacy_recency_migrator = Migrator::with_migrations(legacy_migrations);
--    legacy_recency_migrator
--        .run(&pool)
--        .await
--        .expect("legacy recency migration should apply as version 38");
-+    apply_legacy_recency_migration(&pool).await;
-
-     repair_legacy_recency_migration_version(&pool, &STATE_MIGRATOR)
-         .await
+ async fn guardian_metadata_cleanup_preserves_custom_names_and_titles() {
+     let sqlite_home = crate::runtime::test_support::unique_temp_dir();
 diff --git a/codex-rs/state/src/sqlite.rs b/codex-rs/state/src/sqlite.rs
-index 79cad72ab3f112d181ebd0ca7c94acaca4dc66a8..e9ae83dce852478a7d9add7ae1b9c0b74cb01e0c 100644
+index 5e47b4c13d316baddd5e97a8e37d1d074ecdaf6f..b331eb518680c232499375696a03ff9515278813 100644
 --- a/codex-rs/state/src/sqlite.rs
 +++ b/codex-rs/state/src/sqlite.rs
-@@ -11,6 +11,7 @@
+@@ -11,7 +11,9 @@
  )]
 
  use crate::DbTelemetry;
 +use crate::migrations::repair_frodex_agent_path_migration_collision;
  use crate::migrations::repair_frodex_goal_supervisor_state_migration;
- use crate::migrations::repair_legacy_recency_migration_version;
++use crate::migrations::repair_legacy_recency_migration_version;
+ use crate::migrations::run_migrations;
  use crate::runtime::recovery::RuntimeDbInitError;
-@@ -22,19 +23,20 @@ use codex_utils_absolute_path::AbsolutePathBuf;
+ use crate::telemetry;
+@@ -22,13 +24,13 @@ use codex_utils_absolute_path::AbsolutePathBuf;
  use log::LevelFilter;
  use sqlx::ConnectOptions;
  use sqlx::Error;
@@ -1835,7 +1692,8 @@ index 79cad72ab3f112d181ebd0ca7c94acaca4dc66a8..e9ae83dce852478a7d9add7ae1b9c0b7
 -use std::fs::OpenOptions;
  use std::path::Path;
  use std::path::PathBuf;
- use std::sync::Arc;
+ use std::pin::Pin;
+@@ -36,6 +38,7 @@ use std::sync::Arc;
  use std::time::Duration;
  use std::time::Instant;
  use tokio::sync::OnceCell;
@@ -1843,7 +1701,7 @@ index 79cad72ab3f112d181ebd0ca7c94acaca4dc66a8..e9ae83dce852478a7d9add7ae1b9c0b7
 
  mod busy_retry;
  mod connection;
-@@ -56,35 +58,140 @@ const MEMORIES_DB_FILENAME: &str = "memories_1.sqlite";
+@@ -57,35 +60,137 @@ const MEMORIES_DB_FILENAME: &str = "memories_1.sqlite";
  const QUEUE_DB_FILENAME: &str = "queue_1.sqlite";
  const STATE_DB_FILENAME: &str = "state_5.sqlite";
  const THREAD_HISTORY_DB_FILENAME: &str = "thread_history_1.sqlite";
@@ -1934,10 +1792,7 @@ index 79cad72ab3f112d181ebd0ca7c94acaca4dc66a8..e9ae83dce852478a7d9add7ae1b9c0b7
 +        after_step(StateMigrationStep::AgentPathCompatibility)?;
 +        repair_legacy_recency_migration_version(&mut transaction, migrator).await?;
 +        after_step(StateMigrationStep::RecencyCompatibility)?;
-+        migrator
-+            .run_direct(None, &mut *transaction, false)
-+            .await
-+            .map_err(anyhow::Error::from)?;
++        run_migrations(&mut transaction, migrator).await?;
 +        after_step(StateMigrationStep::OfficialMigrations)?;
 +        Ok::<_, anyhow::Error>(repaired_agent_path)
 +    }
@@ -2004,7 +1859,7 @@ index 79cad72ab3f112d181ebd0ca7c94acaca4dc66a8..e9ae83dce852478a7d9add7ae1b9c0b7
  }
 
  #[derive(Clone, Copy, Eq, PartialEq)]
-@@ -430,9 +537,22 @@ impl SqliteConfig {
+@@ -447,9 +552,22 @@ impl SqliteConfig {
      ) -> anyhow::Result<SqlitePool> {
          let path = spec.path(self);
          let started = Instant::now();
@@ -2030,50 +1885,43 @@ index 79cad72ab3f112d181ebd0ca7c94acaca4dc66a8..e9ae83dce852478a7d9add7ae1b9c0b7
          telemetry::record_init_result(
              telemetry_override,
              spec.kind,
-@@ -445,32 +565,22 @@ impl SqliteConfig {
+@@ -461,24 +579,22 @@ impl SqliteConfig {
+             RuntimeDbInitError::new(spec.label, "open", path.as_path(), source)
          })?;
          let started = Instant::now();
-         let migrate_result = async {
--            // SQLite's SQLx migration lock is a no-op. Keep deletion of a released Frodex
--            // collision row and the official migration run inside one cross-process exclusion.
--            let _state_migration_guard = if matches!(spec.kind, DbKind::State) {
--                Some(acquire_state_migration_lock(self.home()).await?)
--            } else {
--                None
--            };
-             if matches!(spec.kind, DbKind::State) {
--                repair_frodex_goal_supervisor_state_migration(&pool).await?;
--                repair_legacy_recency_migration_version(&pool, migrator).await?;
+-        let _state_migration_guard = if matches!(spec.kind, DbKind::State) {
+-            let guard = acquire_state_migration_lock(self.home()).await?;
+-            repair_frodex_goal_supervisor_state_migration(&pool).await?;
+-            Some(guard)
+-        } else {
+-            None
+-        };
+-        // SQLx's SQLite migration lock is a no-op. Keep version checks and changes in
+-        // one transaction, retrying from a fresh snapshot after a concurrent migration.
+-        // A current schema needs only a read lock, including when opened on NFS.
+-        let migrate_result = retry_on_busy(|| async {
+-            let mut transaction = pool.begin().await?;
+-            if let Err(error) = run_migrations(&mut transaction, migrator, spec.kind).await {
+-                transaction.rollback().await?;
+-                return Err(error.into());
++        let migrate_result = async {
++            if matches!(spec.kind, DbKind::State) {
 +                migrate_state_database(&pool, migrator).await
 +            } else {
 +                // SQLx's SQLite migration lock is a no-op; retry from a fresh transaction.
 +                retry_on_busy(|| async {
 +                    let mut transaction = pool.begin().await?;
-+                    if let Err(error) = migrator
-+                        .run_direct(/*target*/ None, &mut *transaction, /*skip*/ false)
-+                        .await
-+                    {
++                    if let Err(error) = run_migrations(&mut transaction, migrator).await {
 +                        transaction.rollback().await?;
 +                        return Err(error.into());
 +                    }
 +                    transaction.commit().await.map_err(anyhow::Error::from)
-+                }).await
++                })
++                .await
              }
--            // SQLx's SQLite migration lock is a no-op. Keep version checks and changes in
--            // one transaction, retrying from a fresh snapshot after a concurrent migration.
--            // A current schema needs only a read lock, including when opened on NFS.
--            retry_on_busy(|| async {
--                let mut transaction = pool.begin().await?;
--                if let Err(error) = migrator
--                    .run_direct(/*target*/ None, &mut *transaction, /*skip*/ false)
--                    .await
--                {
--                    transaction.rollback().await?;
--                    return Err(error.into());
--                }
--                transaction.commit().await.map_err(anyhow::Error::from)
--            })
--            .await
-         }
+-            transaction.commit().await.map_err(anyhow::Error::from)
+-        })
++        }
          .await;
          telemetry::record_init_result(
+             telemetry_override,

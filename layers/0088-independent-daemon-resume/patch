@@ -89,7 +89,7 @@ index 6fe440334a21e81f37c2167cac073cccd1ae6350..65b81262cffc74999b5f406f2387ed1d
          drop(admission);
          Ok(Self {
 diff --git a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
-index c69fb4243ad8725aec5278bbe5d4ee33434f2b15..ad1e957707447c3cd0e32eea42d48e467ac5509d 100644
+index faeaf32ba00218f70d9b03228dc6abf607a8f396..0eb059090d940413c20fd7528943d6fc02e5b883 100644
 --- a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
 @@ -157,6 +157,414 @@ async fn loaded_resume_and_read_complete_while_an_unrelated_resume_holds_list_st
@@ -505,13 +505,13 @@ index c69fb4243ad8725aec5278bbe5d4ee33434f2b15..ad1e957707447c3cd0e32eea42d48e46
 +}
 +
  #[tokio::test]
- async fn late_command_cancellation_reaches_the_current_subscriber() -> Result<()> {
-     let server = wiremock::MockServer::start().await;
+ async fn cancelled_command_approval_reaches_the_current_subscriber() -> Result<()> {
+     use codex_app_server_protocol::ServerRequest;
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index ac6df31fffa1be4eb1886c298973ccd302ed3659..98cbf9d52e57e5e16ccca34afe29a761930aeafe 100644
+index 5d505ad1487cb8b8a638df7c34ec50f8fffce429..da89e963f646ee1c4b075cfd614b5e732911ad58 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -842,6 +842,10 @@ pub(crate) struct ThreadRequestProcessor {
+@@ -841,6 +841,10 @@ pub(crate) struct ThreadRequestProcessor {
      pub(super) turn_cost_worker: Option<crate::turn_cost_worker::TurnCostWorkerHandle>,
      pub(super) initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
      legacy_page_depth_hints: Arc<Mutex<LegacyPageDepthHints>>,
@@ -522,7 +522,7 @@ index ac6df31fffa1be4eb1886c298973ccd302ed3659..98cbf9d52e57e5e16ccca34afe29a761
  }
 
  /// Whether resume attaches a client or restores a cold runtime during daemon startup.
-@@ -911,6 +915,10 @@ impl ThreadRequestProcessor {
+@@ -910,6 +914,10 @@ impl ThreadRequestProcessor {
              turn_cost_worker,
              initial_config_warnings: Arc::new(initial_config_warnings),
              legacy_page_depth_hints: Arc::default(),
@@ -533,7 +533,7 @@ index ac6df31fffa1be4eb1886c298973ccd302ed3659..98cbf9d52e57e5e16ccca34afe29a761
          }
      }
 
-@@ -5832,8 +5840,7 @@ impl ThreadRequestProcessor {
+@@ -5839,8 +5847,7 @@ impl ThreadRequestProcessor {
          let redact_resume_payloads =
              should_redact_thread_resume_payloads(app_server_client_name.as_deref());
 
@@ -543,7 +543,7 @@ index ac6df31fffa1be4eb1886c298973ccd302ed3659..98cbf9d52e57e5e16ccca34afe29a761
          let permit_started = Instant::now();
          let permit = match retry.held_permit.take() {
              Some(permit) => Ok(permit),
-@@ -5890,6 +5897,11 @@ impl ThreadRequestProcessor {
+@@ -5897,6 +5904,11 @@ impl ThreadRequestProcessor {
                      .await?
                      .is_some()
                  {
@@ -555,7 +555,7 @@ index ac6df31fffa1be4eb1886c298973ccd302ed3659..98cbf9d52e57e5e16ccca34afe29a761
                      if let Some(saved) = saved {
                          self.continue_daemon_turn(&params.thread_id, saved.clone())
                              .await;
-@@ -5994,14 +6006,25 @@ impl ThreadRequestProcessor {
+@@ -6001,14 +6013,25 @@ impl ThreadRequestProcessor {
                  });
                  (history, Some(stored_thread), selected_home_rollout)
              };
@@ -756,10 +756,10 @@ index 7e0eddaecb899166660cabf54a1ff282488f462e..d5b321908cdddddb17faa557269382e2
      async fn cold_resume_with_pending_shutdown_drain_releases_thread_queue() {
          let thread_id = ThreadId::new();
 diff --git a/codex-rs/app-server/src/thread_state.rs b/codex-rs/app-server/src/thread_state.rs
-index 69cb3e5dafbc97bef9a7a509a14d3badaaee4f7e..4e06eeb6c8195933cfa7bf8f2af2c235d91b97c8 100644
+index 99074d8b5754247f752578b1e877ad90247e03e2..fee7e4ddf49f7f1e7c9094130b3719e4dda8f029 100644
 --- a/codex-rs/app-server/src/thread_state.rs
 +++ b/codex-rs/app-server/src/thread_state.rs
-@@ -807,6 +807,17 @@ impl ThreadStateManager {
+@@ -825,6 +825,17 @@ impl ThreadStateManager {
          lock.lock_owned().await
      }
 
