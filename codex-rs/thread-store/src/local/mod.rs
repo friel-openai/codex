@@ -12,6 +12,7 @@ mod live_writer;
 mod model_context;
 mod move_thread_to_section;
 mod original_history;
+mod ordinal_recovery;
 mod paginated_fork;
 mod pending_thread_metadata;
 mod projection_rebuild;
@@ -123,7 +124,6 @@ use crate::RevertThreadParams;
 use crate::SearchThreadOccurrencesParams;
 use crate::SearchThreadsParams;
 use crate::SegmentCheckpointPersistenceOutcome;
-use crate::SortDirection;
 use crate::StoredModelContext;
 use crate::StoredProject;
 use crate::StoredProjectsPage;
@@ -199,6 +199,10 @@ pub struct LocalThreadStore {
     startup_migration_retry_gate: Option<Arc<StartupMigrationRetryGate>>,
     projection_rebuilds: Arc<StdMutex<HashSet<ThreadId>>>,
     projection_rebuild_schedules: Arc<StdMutex<projection_rebuild::ScheduledProjectionRebuilds>>,
+    /// Bounds complete-lineage projection repair to one disk- and memory-intensive scan.
+    projection_rebuild_gate: Arc<Mutex<()>>,
+    /// Coordinates first-request rollout conversion with thread-specific reads.
+    rollout_migration_coordinator: Arc<rollout_migration::StartupMigrationCoordinator>,
 }
 
 type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()> + Send + Sync;
@@ -325,6 +329,17 @@ impl LiveWriterLocks {
             .await
     }
 
+    async fn try_lock(&self, thread_id: ThreadId) -> ThreadStoreResult<OwnedMutexGuard<()>> {
+        self.coordination(thread_id)
+            .await
+            .writer
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| ThreadStoreError::Conflict {
+                message: format!("thread {thread_id} has an active rollout operation"),
+            })
+    }
+
     async fn reserve_lifecycle(&self, thread_id: ThreadId) -> OwnedRwLockReadGuard<()> {
         self.coordination(thread_id)
             .await
@@ -402,6 +417,10 @@ impl LocalThreadStore {
             startup_migration_retry_gate: None,
             projection_rebuilds: Arc::new(StdMutex::new(HashSet::new())),
             projection_rebuild_schedules: Arc::new(StdMutex::new(HashMap::new())),
+            projection_rebuild_gate: Arc::new(Mutex::new(())),
+            rollout_migration_coordinator: Arc::new(
+                rollout_migration::StartupMigrationCoordinator::default(),
+            ),
         }
     }
 
@@ -467,14 +486,14 @@ impl LocalThreadStore {
         else {
             return Ok(false);
         };
-        if let Some(has_projection) = thread_history::has_nonempty_newest_root_turn_for_resolved(
+        if thread_history::has_complete_root_projection_for_resolved(
             self,
             thread_id,
             resolved.clone(),
         )
         .await?
         {
-            return Ok(has_projection);
+            return Ok(true);
         }
         let physical_history_mode = match resolved.authenticated_session_meta.as_ref() {
             Some(session_meta) => session_meta.history_mode,
@@ -516,30 +535,25 @@ impl LocalThreadStore {
         {
             return Ok(false);
         }
-        let newest_turn = thread_history::list_turns(
+        // The root checkpoint covers same-thread predecessors. Other histories still need their
+        // cross-thread ancestry authenticated, even when the selected file is fully projected.
+        thread_history::validate_thread_for_paginated_reads(
             self,
-            ListTurnsParams {
-                thread_id,
-                include_archived: true,
-                cursor: None,
-                page_size: 1,
-                sort_direction: SortDirection::Desc,
-                items_view: StoredTurnItemsView::Summary,
-            },
+            thread_id,
+            /*include_archived*/ true,
+            "has_history_projection",
         )
         .await?;
-
-        Ok(newest_turn
-            .turns
-            .first()
-            .is_none_or(|turn| !turn.items.is_empty()))
+        self.resolve_rollout_lineage(thread_id).await?;
+        // A complete turn can contain only tool or reasoning items, so its display summary
+        // may legitimately be empty. Completeness comes from the durable projection boundary.
+        Ok(true)
     }
 
     /// Returns whether the already-validated Paginated rollout has a complete projection at the
     /// supplied durable byte boundary.
     pub(super) async fn has_complete_history_projection_at(
         &self,
-        thread_id: ThreadId,
         rollout_id: RolloutId,
         end_byte_offset: u64,
     ) -> ThreadStoreResult<bool> {
@@ -547,27 +561,8 @@ impl LocalThreadStore {
         else {
             return Ok(false);
         };
-        if !projection_state.lineage_complete
-            || projection_state.next_byte_offset != end_byte_offset
-        {
-            return Ok(false);
-        }
-        let newest_turn = thread_history::list_turns(
-            self,
-            ListTurnsParams {
-                thread_id,
-                include_archived: true,
-                cursor: None,
-                page_size: 1,
-                sort_direction: SortDirection::Desc,
-                items_view: StoredTurnItemsView::Summary,
-            },
-        )
-        .await?;
-        Ok(newest_turn
-            .turns
-            .first()
-            .is_none_or(|turn| !turn.items.is_empty()))
+        Ok(projection_state.lineage_complete
+            && projection_state.next_byte_offset == end_byte_offset)
     }
 
     /// Rebuilds one complete same-thread Paginated projection and publishes it atomically.
@@ -697,10 +692,11 @@ impl LocalThreadStore {
         // Rotation stabilizes the active rollout's bounded reference window. History-base
         // ancestors are repaired by operations that replay them; traversing the complete lineage
         // here makes repeated rotations rescan every older immutable segment.
-        let history_access = goal_supervisor_runtime_repair::repair_recent_history_before_access(
+        let history_access = goal_supervisor_runtime_repair::repair_selected_history_before_access(
             self,
             thread_id,
             source.path.as_path(),
+            goal_supervisor_runtime_repair::RepairAccess::Recent,
         )
         .await?;
         match history_access.writer_reservation() {
@@ -742,10 +738,11 @@ impl LocalThreadStore {
                 ),
             });
         }
-        let history_access = goal_supervisor_runtime_repair::repair_recent_history_before_access(
+        let history_access = goal_supervisor_runtime_repair::repair_selected_history_before_access(
             self,
             thread_id,
             source.path.as_path(),
+            goal_supervisor_runtime_repair::RepairAccess::Recent,
         )
         .await?;
         match history_access.writer_reservation() {
@@ -776,6 +773,8 @@ impl LocalThreadStore {
         &self,
         params: PrepareForkParams,
     ) -> ThreadStoreResult<PreparedFork> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         paginated_fork::prepare_without_response_history(self, params).await
     }
 
@@ -787,6 +786,8 @@ impl LocalThreadStore {
         expected_rollout_id: codex_protocol::RolloutId,
         ephemeral_context_only: bool,
     ) -> ThreadStoreResult<PreparedFork> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         paginated_fork::prepare_without_response_history_for_rollout(
             self,
             params,
@@ -803,6 +804,8 @@ impl LocalThreadStore {
         model_context: Arc<Vec<ResponseItemEnvelope>>,
         expected_position: HistoryPosition,
     ) -> ThreadStoreResult<PreparedFork> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         paginated_fork::prepare_with_model_context(self, params, model_context, expected_position)
             .await
     }
@@ -815,6 +818,8 @@ impl LocalThreadStore {
         expected_position: HistoryPosition,
         expected_rollout_id: codex_protocol::RolloutId,
     ) -> ThreadStoreResult<PreparedFork> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         paginated_fork::prepare_with_model_context_for_rollout(
             self,
             params,
@@ -832,6 +837,8 @@ impl LocalThreadStore {
         model_context: Arc<Vec<ResponseItemEnvelope>>,
         expected_position: HistoryPosition,
     ) -> ThreadStoreResult<PreparedFork> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         paginated_fork::prepare_without_response_history_with_model_context(
             self,
             params,
@@ -851,6 +858,8 @@ impl LocalThreadStore {
         expected_rollout_id: codex_protocol::RolloutId,
         ephemeral_context_only: bool,
     ) -> ThreadStoreResult<PreparedFork> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         paginated_fork::prepare_without_response_history_with_model_context_for_rollout(
             self,
             params,
@@ -891,6 +900,8 @@ impl LocalThreadStore {
         params: PrepareForkParams,
         expected_rollout_id: codex_protocol::RolloutId,
     ) -> ThreadStoreResult<PreparedFork> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         paginated_fork::prepare_for_rollout(self, params, expected_rollout_id).await
     }
 
@@ -1012,6 +1023,45 @@ impl LocalThreadStore {
         })
     }
 
+    /// Reserve newly discovered ancestors without waiting while another thread is already locked.
+    async fn try_reserve_rollout_writers(
+        &self,
+        thread_ids: &[ThreadId],
+    ) -> ThreadStoreResult<RolloutWriterReservation> {
+        let mut thread_ids = thread_ids.to_vec();
+        thread_ids.sort_unstable_by_key(ThreadId::to_string);
+        thread_ids.dedup();
+        let mut in_process_guards = Vec::with_capacity(thread_ids.len());
+        for &thread_id in &thread_ids {
+            in_process_guards.push((thread_id, self.live_writer_locks.try_lock(thread_id).await?));
+        }
+        let mut cross_process_guards = Vec::with_capacity(thread_ids.len());
+        for &thread_id in &thread_ids {
+            let recorder = self
+                .live_recorders
+                .lock()
+                .await
+                .get(&thread_id)
+                .map(|entry| entry.recorder.clone());
+            if let Some(recorder) = recorder {
+                recorder
+                    .flush()
+                    .await
+                    .map_err(|error| ThreadStoreError::Internal {
+                        message: format!("failed to flush reserved rollout: {error}"),
+                    })?;
+                continue;
+            }
+            cross_process_guards.push((thread_id, self.acquire_writer_lock(thread_id)?));
+        }
+        Ok(RolloutWriterReservation {
+            store_identity: Arc::as_ptr(&self.live_writer_locks) as usize,
+            thread_ids,
+            _in_process_guards: Arc::new(in_process_guards),
+            cross_process_guards,
+        })
+    }
+
     async fn insert_live_recorder(
         &self,
         thread_id: ThreadId,
@@ -1089,6 +1139,37 @@ impl LocalThreadStore {
         &self,
         params: ReadThreadByRolloutPathParams,
     ) -> ThreadStoreResult<StoredThread> {
+        if params.include_history {
+            let metadata = read_thread::read_thread_by_rollout_path(
+                self,
+                params.rollout_path.clone(),
+                params.include_archived,
+                false,
+            )
+            .await?;
+            if let Some(selected) = thread_rollout_resolver::resolve_current_including_archived(
+                self,
+                metadata.thread_id,
+            )
+            .await?
+                && let Some(requested_path) = metadata.rollout_path.as_deref()
+                && codex_rollout::rollout_paths_match(requested_path, &selected.path).await
+            {
+                // Migration can change both the selected filename and its history format. Read
+                // the resume snapshot after conversion, not before opening the migrated writer.
+                self.await_automatic_rollout_migration(metadata.thread_id)
+                    .await?;
+                return read_thread::read_thread(
+                    self,
+                    ReadThreadParams {
+                        thread_id: metadata.thread_id,
+                        include_archived: params.include_archived,
+                        include_history: true,
+                    },
+                )
+                .await;
+            }
+        }
         read_thread::read_thread_by_rollout_path(
             self,
             params.rollout_path,
@@ -1100,6 +1181,8 @@ impl LocalThreadStore {
 
     /// Lists projection-backed turns without enabling app-server routing yet.
     pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         thread_history::list_turns(self, params).await
     }
 
@@ -1108,6 +1191,8 @@ impl LocalThreadStore {
         &self,
         params: ListTurnsParams,
     ) -> ThreadStoreResult<Option<TurnPage>> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         thread_history::list_segmented_legacy_turns(self, params).await
     }
 
@@ -1116,6 +1201,8 @@ impl LocalThreadStore {
         &self,
         params: ListTurnsParams,
     ) -> ThreadStoreResult<Option<TurnPage>> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         thread_history::list_existing_segmented_legacy_turns(self, params).await
     }
 
@@ -1129,6 +1216,8 @@ impl LocalThreadStore {
 
     /// Lists projection-backed items without enabling app-server routing yet.
     pub async fn list_items(&self, params: ListItemsParams) -> ThreadStoreResult<ItemPage> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         thread_history::list_items(self, params).await
     }
 
@@ -1153,6 +1242,8 @@ impl LocalThreadStore {
         &self,
         params: ListItemsParams,
     ) -> ThreadStoreResult<Option<ItemPage>> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
         thread_history::list_segmented_legacy_items(self, params).await
     }
 
@@ -1251,7 +1342,11 @@ impl ThreadStore for LocalThreadStore {
         &self,
         params: ResumeThreadParams,
     ) -> ThreadStoreFuture<'_, Arc<Vec<RolloutItem>>> {
-        Box::pin(async move { live_writer::resume_thread(self, params).await })
+        Box::pin(async move {
+            self.await_automatic_rollout_migration(params.thread_id)
+                .await?;
+            live_writer::resume_thread(self, params).await
+        })
     }
 
     fn append_items(&self, params: AppendThreadItemsParams) -> ThreadStoreFuture<'_, ()> {
@@ -1299,7 +1394,11 @@ impl ThreadStore for LocalThreadStore {
         &self,
         params: LoadThreadHistoryParams,
     ) -> ThreadStoreFuture<'_, StoredThreadHistory> {
-        Box::pin(LocalThreadStore::load_history(self, params))
+        Box::pin(async move {
+            self.await_automatic_rollout_migration(params.thread_id)
+                .await?;
+            LocalThreadStore::load_history(self, params).await
+        })
     }
 
     fn read_session_meta(
@@ -1313,7 +1412,11 @@ impl ThreadStore for LocalThreadStore {
         &self,
         params: LoadThreadHistoryParams,
     ) -> ThreadStoreFuture<'_, StoredModelContext> {
-        Box::pin(async move { model_context::load_latest_model_context(self, params).await })
+        Box::pin(async move {
+            self.await_automatic_rollout_migration(params.thread_id)
+                .await?;
+            model_context::load_latest_model_context(self, params).await
+        })
     }
 
     fn read_original_history(
@@ -1344,15 +1447,27 @@ impl ThreadStore for LocalThreadStore {
     }
 
     fn prepare_fork(&self, params: PrepareForkParams) -> ThreadStoreFuture<'_, PreparedFork> {
-        Box::pin(async move { paginated_fork::prepare(self, params).await })
+        Box::pin(async move {
+            self.await_automatic_rollout_migration(params.thread_id)
+                .await?;
+            paginated_fork::prepare(self, params).await
+        })
     }
 
     fn revert_thread(&self, params: RevertThreadParams) -> ThreadStoreFuture<'_, ()> {
-        Box::pin(async move { revert_thread::revert(self, params).await })
+        Box::pin(async move {
+            self.await_automatic_rollout_migration(params.thread_id)
+                .await?;
+            revert_thread::revert(self, params).await
+        })
     }
 
     fn read_thread(&self, params: ReadThreadParams) -> ThreadStoreFuture<'_, StoredThread> {
-        Box::pin(async move { read_thread::read_thread(self, params).await })
+        Box::pin(async move {
+            self.await_automatic_rollout_migration(params.thread_id)
+                .await?;
+            read_thread::read_thread(self, params).await
+        })
     }
 
     fn read_threads(&self, params: ReadThreadsParams) -> ThreadStoreFuture<'_, Vec<StoredThread>> {
@@ -1615,6 +1730,8 @@ impl ThreadStore for LocalThreadStore {
 
     fn archive_thread(&self, params: ArchiveThreadParams) -> ThreadStoreFuture<'_, ()> {
         Box::pin(async move {
+            self.await_automatic_rollout_migration(params.thread_id)
+                .await?;
             archive_thread::archive_threads(
                 self,
                 ArchiveThreadsParams {
@@ -1631,11 +1748,18 @@ impl ThreadStore for LocalThreadStore {
         &self,
         params: ArchiveThreadsParams,
     ) -> ThreadStoreFuture<'_, Vec<ThreadId>> {
-        Box::pin(async move { archive_thread::archive_threads(self, params).await })
+        Box::pin(async move {
+            if let Some(thread_id) = params.thread_ids.first().copied() {
+                self.await_automatic_rollout_migration(thread_id).await?;
+            }
+            archive_thread::archive_threads(self, params).await
+        })
     }
 
     fn unarchive_thread(&self, params: ArchiveThreadParams) -> ThreadStoreFuture<'_, StoredThread> {
         Box::pin(async move {
+            self.await_automatic_rollout_migration(params.thread_id)
+                .await?;
             unarchive_thread::unarchive_threads(self, params, Vec::new())
                 .await
                 .map(|(thread, _)| thread)
@@ -1648,6 +1772,8 @@ impl ThreadStore for LocalThreadStore {
         descendant_thread_ids: Vec<ThreadId>,
     ) -> ThreadStoreFuture<'_, (StoredThread, Vec<ThreadId>)> {
         Box::pin(async move {
+            self.await_automatic_rollout_migration(params.thread_id)
+                .await?;
             unarchive_thread::unarchive_threads(self, params, descendant_thread_ids).await
         })
     }
@@ -1713,53 +1839,39 @@ mod tests {
     use crate::local::test_support::write_session_file_with_history_mode;
 
     #[tokio::test]
-    async fn realtime_frames_require_enabled_paginated_local_history() {
+    async fn try_reserving_writers_retains_cloned_locks_and_reports_conflicts() {
         let home = TempDir::new().expect("temp dir");
-        let config = test_config(home.path());
-        let runtime = codex_state::StateRuntime::init(
-            config.sqlite.clone(),
-            config.default_model_provider_id.clone(),
-        )
-        .await
-        .expect("state db should initialize");
-        let store = Arc::new(LocalThreadStore::new(config, Some(runtime)));
+        let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
+        let other_store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
+        let thread_id = ThreadId::new();
+        let reservation = store
+            .try_reserve_rollout_writers(&[thread_id])
+            .await
+            .expect("reserve writer without waiting");
+        let retained = reservation.clone();
+        drop(reservation);
 
-        for (history_mode, expected) in [
-            (ThreadHistoryMode::Legacy, false),
-            (ThreadHistoryMode::Paginated, true),
-        ] {
-            let thread_id = ThreadId::default();
-            let mut params = create_thread_params(thread_id);
-            params.history_mode = history_mode;
-            let live_thread = LiveThread::create(store.clone(), params)
-                .await
-                .expect("create live thread");
-            assert!(!store.realtime_frames_enabled(thread_id).await.unwrap());
-            store.set_realtime_frames_local_enabled(/*enabled*/ true);
-            assert_eq!(
-                store.realtime_frames_enabled(thread_id).await.unwrap(),
-                expected
-            );
-            if expected {
-                live_thread
-                    .append_items(&[RolloutItem::RealtimeItem(RealtimeItem {
-                        id: "realtime-session-start:call-1".to_string(),
-                        realtime_session_id: "call-1".to_string(),
-                        observed_at_ms: Some(1),
-                        content:
-                            codex_protocol::realtime::RealtimeItemContent::RealtimeSessionStarted,
-                    })])
-                    .await
-                    .unwrap();
-                live_thread.persist(PersistContext::Standard).await.unwrap();
-                live_thread.flush().await.unwrap();
-            }
-            store.set_realtime_frames_local_enabled(/*enabled*/ false);
-            assert_eq!(
-                store.realtime_frames_enabled(thread_id).await.unwrap(),
-                expected
-            );
-        }
+        assert!(matches!(
+            store.try_reserve_rollout_writers(&[thread_id]).await,
+            Err(ThreadStoreError::Conflict { .. })
+        ));
+        assert!(matches!(
+            other_store.try_reserve_rollout_writers(&[thread_id]).await,
+            Err(ThreadStoreError::Conflict { .. })
+        ));
+
+        drop(retained);
+        let in_process_guard = store
+            .live_writer_locks
+            .try_lock(thread_id)
+            .await
+            .expect("last reservation releases the in-process lock");
+        let other_reservation = other_store
+            .try_reserve_rollout_writers(&[thread_id])
+            .await
+            .expect("last reservation releases cross-process writer ownership");
+        drop(other_reservation);
+        drop(in_process_guard);
     }
 
     #[tokio::test]
@@ -3083,7 +3195,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resume_thread_uses_supplied_history_mode_before_rollout_metadata() {
+    async fn resume_thread_rejects_supplied_history_mode_that_disagrees_with_rollout() {
         let home = TempDir::new().expect("temp dir");
         let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
         let uuid = uuid::Uuid::from_u128(410);
@@ -3109,7 +3221,8 @@ mod tests {
                 .0,
         );
 
-        store
+        let original = std::fs::read(&paginated_path).expect("original native file");
+        let error = store
             .resume_thread(ResumeThreadParams {
                 history_revision: None,
                 thread_id,
@@ -3119,18 +3232,13 @@ mod tests {
                 metadata: thread_metadata(),
             })
             .await
-            .expect("resume from supplied legacy history");
-        store
-            .append_items(AppendThreadItemsParams {
-                thread_id,
-                items: vec![user_message_item("supplied legacy history mode")],
-            })
-            .await
-            .expect("append legacy item");
-        store.flush_thread(thread_id).await.expect("flush thread");
-
-        assert_rollout_contains_message(paginated_path.as_path(), "supplied legacy history mode")
-            .await;
+            .expect_err("supplied legacy history must not configure a native writer");
+        assert!(matches!(error, ThreadStoreError::InvalidRequest { message }
+            if message.contains("history format changed before resume")));
+        assert_eq!(
+            std::fs::read(paginated_path).expect("unchanged native file"),
+            original
+        );
     }
 
     #[tokio::test]
