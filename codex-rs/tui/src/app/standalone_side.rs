@@ -49,6 +49,7 @@ impl App {
                     .fork_side_thread(
                         &local_settings,
                         config,
+                        /*workspace_roots*/ None,
                         target_session.thread_id,
                         /*selected_profile*/ None,
                         SideChatStorage::Temporary,
