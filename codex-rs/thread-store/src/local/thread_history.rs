@@ -27,6 +27,7 @@ pub(super) use projection_certificate::ProjectionCertificate;
 pub(super) use projection_certificate::certificate_is_current;
 pub(super) use projection_certificate::leaf_identity as projection_leaf_identity;
 
+pub(super) use read::fork_pages;
 pub(super) use read::has_complete_root_projection_for_resolved;
 pub(super) use read::has_complete_segmented_legacy_projection;
 pub(super) use read::indexed_same_thread_lineage;
