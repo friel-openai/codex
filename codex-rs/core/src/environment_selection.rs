@@ -6,6 +6,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use async_channel::Receiver;
@@ -448,7 +450,14 @@ pub(crate) struct InitialDefaultSecondary {
     pub(crate) revoked: CancellationToken,
     background: Option<BackgroundSecondaryVerification>,
     on_demand: tokio::sync::Mutex<()>,
-    inherited_authority: Mutex<CancellationToken>,
+    // Shared across reloads so a later owner change revokes existing descendants.
+    inherited_authority: Arc<Mutex<CancellationToken>>,
+    // A child's policy authority outlives its session verifier during eviction.
+    eviction_authority: Option<CancellationToken>,
+    // Shutdown preserves policy authority only while a captured eviction owns it.
+    eviction_transfers: AtomicUsize,
+    // A reloaded session owns the authority transferred from its evicted predecessor.
+    eviction_owner: Option<Arc<EvictionAuthorityOwner>>,
     inherited_config: Option<EnvironmentConfig>,
     owns_registration_capture: bool,
 }
@@ -477,7 +486,10 @@ impl InitialDefaultSecondary {
             revoked,
             background,
             on_demand: tokio::sync::Mutex::new(()),
-            inherited_authority: Mutex::new(inherited_authority),
+            inherited_authority: Arc::new(Mutex::new(inherited_authority)),
+            eviction_authority: None,
+            eviction_transfers: AtomicUsize::new(0),
+            eviction_owner: None,
             inherited_config,
             owns_registration_capture: true,
         }
@@ -490,7 +502,11 @@ impl InitialDefaultSecondary {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         authority.cancel();
-        *authority = self.revoked.child_token();
+        *authority = self
+            .eviction_authority
+            .as_ref()
+            .unwrap_or(&self.revoked)
+            .child_token();
     }
 }
 
@@ -1850,6 +1866,34 @@ impl ThreadEnvironments {
         Self::snapshot_state(&configured)
     }
 
+    /// Retains verifier eligibility, but not a turn's execution grant, across eviction.
+    pub(crate) fn snapshot_for_eviction(
+        &self,
+        defaults: &[DefaultSecondaryEnvironment],
+    ) -> TurnEnvironmentSnapshot {
+        let configured = self
+            .configured
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut snapshot = Self::snapshot_state(&configured);
+        for default in defaults {
+            let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default else {
+                continue;
+            };
+            let mut selection = original.rejection.clone();
+            selection.config =
+                EnvironmentConfigState::Ready(configured.thread_defaults.for_selection(&selection));
+            if matches_initial_rejection(&configured, &selection, original) {
+                if let Some(inherited) =
+                    InheritedDefaultSecondary::for_eviction(Arc::clone(original), selection)
+                {
+                    snapshot.inherited_default_secondaries.push(inherited);
+                }
+            }
+        }
+        snapshot
+    }
+
     /// Inheritance must not restore authority excluded from the active turn.
     pub(crate) fn inherited_snapshot_now(&self) -> TurnEnvironmentSnapshot {
         let active = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2683,6 +2727,46 @@ pub(crate) struct InheritedDefaultSecondary {
     original: Arc<InitialDefaultSecondary>,
     selection: TurnEnvironmentSelection,
     authority: CancellationToken,
+    eviction_transfer: Option<Arc<EvictionAuthorityTransfer>>,
+}
+
+/// Keeps a policy authority alive only while an eviction snapshot owns it.
+#[derive(Debug)]
+struct EvictionAuthorityTransfer {
+    original: Weak<InitialDefaultSecondary>,
+    owner: Arc<EvictionAuthorityOwner>,
+}
+
+/// Cancels an abandoned authority after the evicted session has stopped.
+#[derive(Debug)]
+struct EvictionAuthorityOwner {
+    original: Weak<InitialDefaultSecondary>,
+    authority: CancellationToken,
+    inherited_authority: Arc<Mutex<CancellationToken>>,
+}
+
+impl Drop for EvictionAuthorityOwner {
+    fn drop(&mut self) {
+        if self
+            .original
+            .upgrade()
+            .is_none_or(|original| original.revoked.is_cancelled())
+        {
+            self.authority.cancel();
+            self.inherited_authority
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .cancel();
+        }
+    }
+}
+
+impl Drop for EvictionAuthorityTransfer {
+    fn drop(&mut self) {
+        if let Some(original) = self.original.upgrade() {
+            original.eviction_transfers.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
 }
 
 impl InheritedDefaultSecondary {
@@ -2699,11 +2783,44 @@ impl InheritedDefaultSecondary {
             original,
             selection,
             authority,
+            eviction_transfer: None,
         }
+    }
+
+    fn for_eviction(
+        original: Arc<InitialDefaultSecondary>,
+        selection: TurnEnvironmentSelection,
+    ) -> Option<Self> {
+        let authority = original.eviction_authority.as_ref()?.clone();
+        if original.revoked.is_cancelled() || authority.is_cancelled() {
+            return None;
+        }
+        original.eviction_transfers.fetch_add(1, Ordering::AcqRel);
+        let owner = original.eviction_owner.clone().unwrap_or_else(|| {
+            Arc::new(EvictionAuthorityOwner {
+                original: Arc::downgrade(&original),
+                authority: authority.clone(),
+                inherited_authority: Arc::clone(&original.inherited_authority),
+            })
+        });
+        let transfer = Arc::new(EvictionAuthorityTransfer {
+            original: Arc::downgrade(&original),
+            owner,
+        });
+        Some(Self {
+            original,
+            selection,
+            authority,
+            eviction_transfer: Some(transfer),
+        })
     }
 }
 
 impl TurnEnvironmentSnapshot {
+    pub(crate) fn inherited_default_secondary_count(&self) -> usize {
+        self.inherited_default_secondaries.len()
+    }
+
     pub(crate) fn has_verified_secondary_instructions(&self) -> bool {
         self.turn_environments().any(|environment| {
             environment.environment().is_remote()
@@ -2756,8 +2873,14 @@ impl TurnEnvironmentSnapshot {
                     return None;
                 };
                 let original = &inherited.original;
-                let revoked = inherited.authority.child_token();
-                if revoked.is_cancelled() {
+                let same_thread = inherited.eviction_transfer.is_some();
+                let policy = if same_thread {
+                    inherited.authority.clone()
+                } else {
+                    inherited.authority.child_token()
+                };
+                let revoked = policy.child_token();
+                if policy.is_cancelled() || revoked.is_cancelled() {
                     return None;
                 }
                 let mut child = InitialDefaultSecondary::new(
@@ -2771,6 +2894,16 @@ impl TurnEnvironmentSnapshot {
                     }),
                     Some(config.clone()),
                 );
+                child.inherited_authority = if same_thread {
+                    Arc::clone(&original.inherited_authority)
+                } else {
+                    Arc::new(Mutex::new(policy.child_token()))
+                };
+                child.eviction_owner = inherited
+                    .eviction_transfer
+                    .as_ref()
+                    .map(|transfer| Arc::clone(&transfer.owner));
+                child.eviction_authority = Some(policy);
                 child.owns_registration_capture = false;
                 Some(DefaultSecondaryEnvironment::InitiallyUnavailable(Arc::new(
                     child,
@@ -3759,6 +3892,7 @@ mod tests {
         };
         let environments =
             resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
+        environments.update_configured_selections(&[local.clone(), rejection.clone()]);
         let original = Arc::new(InitialDefaultSecondary::new(
             rejection.clone(),
             InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
@@ -3805,10 +3939,101 @@ mod tests {
         else {
             panic!("new child must inherit verification eligibility");
         };
+        let child_environments = resolve_turn_environments(
+            Arc::clone(&environments.environment_manager),
+            &[local.clone(), rejection.clone()],
+        )
+        .await;
+        child_environments.update_configured_selections(&[local.clone(), rejection.clone()]);
+        let child_defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
+            Arc::clone(child),
+        )];
+        child_environments
+            .begin_default_secondary_admissions(
+                &[local.clone(), rejection.clone()],
+                &child_defaults,
+            )
+            .expect("child admission");
+        let grandchild_defaults = child_environments
+            .snapshot_now()
+            .child_default_secondaries(&environments.environment_manager);
+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(grandchild)] =
+            grandchild_defaults.as_slice()
+        else {
+            panic!("grandchild must inherit eligibility");
+        };
+        child_environments.update_selections(&[local.clone()]);
+        let evicted = child_environments.snapshot_for_eviction(&child_defaults);
+        assert_eq!(evicted.all_selections(), [local.clone(), rejection.clone()]);
+        assert!(
+            evicted
+                .turn_environments()
+                .all(|environment| !environment.environment().is_remote())
+        );
+        child.shutdown();
+        assert!(
+            child.revoked.is_cancelled(),
+            "shutdown must stop the old verifier"
+        );
+        assert!(
+            !grandchild.revoked.is_cancelled(),
+            "eviction must not revoke descendants"
+        );
+        let retained = evicted.child_default_secondaries(&environments.environment_manager);
+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(retained)] = retained.as_slice()
+        else {
+            panic!("eviction must retain eligibility after the turn grant ends");
+        };
+        assert!(
+            !retained.revoked.is_cancelled(),
+            "the resumed verifier must have fresh authority"
+        );
+        retained.revoke_inherited_authority();
+        assert!(
+            grandchild.revoked.is_cancelled(),
+            "a resumed owner's settings change must revoke existing descendants"
+        );
+        let changed_defaults =
+            inherited_snapshot.child_default_secondaries(&environments.environment_manager);
+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(changed)] =
+            changed_defaults.as_slice()
+        else {
+            panic!("second child must inherit eligibility");
+        };
+        let pending = child_environments.snapshot_for_eviction(&changed_defaults);
+        changed.revoke();
+        assert!(
+            pending
+                .child_default_secondaries(&environments.environment_manager)
+                .is_empty(),
+            "an owner decision after capture must revoke pending eviction authority"
+        );
+        let abandoned_defaults =
+            inherited_snapshot.child_default_secondaries(&environments.environment_manager);
+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(abandoned)] =
+            abandoned_defaults.as_slice()
+        else {
+            panic!("third child must inherit eligibility");
+        };
+        let abandoned_snapshot = child_environments.snapshot_for_eviction(&abandoned_defaults);
+        abandoned.shutdown();
+        drop(abandoned_snapshot);
+        assert!(
+            abandoned
+                .eviction_authority
+                .as_ref()
+                .unwrap()
+                .is_cancelled(),
+            "a stopped session's abandoned eviction must revoke its policy authority"
+        );
         original.revoke_inherited_authority();
         assert!(
             child.revoked.is_cancelled(),
             "a parent settings change revokes children"
+        );
+        assert!(
+            retained.revoked.is_cancelled(),
+            "evicted eligibility must follow owner revocation"
         );
         assert!(
             inherited_snapshot
