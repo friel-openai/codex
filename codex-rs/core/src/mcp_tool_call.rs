@@ -512,7 +512,32 @@ async fn handle_approved_mcp_tool_call(
     let mut request_rpc_error_code = None;
     let mut admission_error = None;
     let admission_session = Arc::clone(sess);
+    // An approval can outlive a Desktop reconnect. Never send an approved call
+    // through a retired endpoint or an earlier, wider tool list.
+    let desktop = (server == crate::config::DesktopMcpUpdate::SERVER)
+        .then(|| {
+            prepared_call
+                .config()
+                .mcp_server_catalog
+                .server(prepared_call.server_key())
+        })
+        .flatten()
+        .filter(|registration| {
+            matches!(registration.source(), codex_mcp::McpServerSource::Config)
+                && registration.key().scoped_environment_id().is_none()
+        });
+    let admitted_desktop = desktop.cloned();
     let admit = move || {
+        if let Some(expected) = &admitted_desktop {
+            let current = admission_session.services.mcp_runtime.current_config();
+            anyhow::ensure!(
+                current
+                    .as_ref()
+                    .and_then(|config| config.mcp_server_catalog.server(expected.key()))
+                    == Some(expected),
+                "Desktop MCP registration changed before dispatch; retry the tool"
+            );
+        }
         let reason = admission_session
             .tool_start_denial()
             .map_err(|error| McpAdmissionError(FunctionCallError::Fatal(error.to_string())))?;
@@ -545,6 +570,13 @@ async fn handle_approved_mcp_tool_call(
         let result = async {
             let result = prepared_call
                 .call_with_admission(/*requested_timeout*/ None, admit, || async {
+                    if let Some(expected) = desktop {
+                        anyhow::ensure!(
+                            sess.get_config().await.mcp_servers.get().get(&server)
+                                == Some(expected.config()),
+                            "Desktop MCP registration changed before dispatch; retry the tool"
+                        );
+                    }
                     if let McpToolApprovalApplication::Apply { decision, policy } =
                         &approval_application
                     {
