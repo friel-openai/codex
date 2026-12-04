@@ -826,6 +826,10 @@ async fn thread_fork_params_include_review_policy_when_auto_review_is_enabled() 
         Some(codex_app_server_protocol::ApprovalsReviewer::AutoReview)
     );
     assert_eq!(
+        params.runtime_workspace_roots,
+        Some(LegacyAppPathString::from_abs_paths(&config.workspace_roots))
+    );
+    assert_eq!(
         params.permissions,
         permissions_selection_from_config(&config)
     );
@@ -995,44 +999,15 @@ async fn session_configured_from_thread_fork_response_preserves_permission_profi
     let response = ThreadForkResponse {
         disabled_plugin_ids: Vec::new(),
         thread: codex_app_server_protocol::Thread {
-            originator: None,
-            environments: None,
-            id: "67e55044-10b1-426f-9247-bb680e5fe0c8".to_string(),
-            extra: None,
-            session_id: "67e55044-10b1-426f-9247-bb680e5fe0c7".to_string(),
             forked_from_id: Some("f6f10963-370f-4f42-8f3b-bb680e5fe0c8".to_string()),
-            parent_thread_id: None,
-            preview: String::new(),
-            ephemeral: false,
-            section: None,
-            section_entered_at: None,
-            project_id: None,
-            daybreak_enabled: None,
-            history_mode: Default::default(),
-            model_provider: "openai".to_string(),
-            model: None,
-            reasoning_effort: None,
-            created_at: 0,
-            updated_at: 0,
-            recency_at: Some(0),
-            status: codex_app_server_protocol::ThreadStatus::Idle,
-            agent_status: None,
             path: Some(PathBuf::from("/tmp/fork-rollout.jsonl")),
-            cwd: test_path_buf("/tmp").abs(),
-            cli_version: "0.0.0".to_string(),
-            source: codex_app_server_protocol::SessionSource::Cli,
-            can_accept_direct_input: None,
-            thread_source: Some(codex_app_server_protocol::ThreadSource::User),
-            agent_nickname: None,
-            agent_role: None,
-            git_info: None,
             name: Some("forked-thread".to_string()),
-            turns: vec![],
+            ..sample_thread_start_response().thread
         },
         model: "gpt-5.4".to_string(),
         model_provider: "openai".to_string(),
         service_tier: None,
-        cwd: test_path_buf("/tmp").abs(),
+        cwd: test_path_buf("/tmp").abs().into(),
         runtime_workspace_roots: Vec::new(),
         instruction_sources: Vec::new(),
         approval_policy: codex_app_server_protocol::AskForApproval::OnRequest,

@@ -5,7 +5,6 @@ mod regular;
 mod review;
 mod user_shell;
 
-use crate::session::turn::RunTurnProviderStartup;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,6 +38,8 @@ use crate::session::TurnInput;
 use crate::session::session::Session;
 use crate::session::turn::McpStartupRequirements;
 use crate::session::turn::record_delivered_additional_context;
+use crate::session::turn::RunTurnProviderStartup;
+use crate::session::turn::merge_submitted_context;
 use crate::session::turn::run_hooks_and_record_input_entries;
 use crate::session::turn_context::NewTurnContextOptions;
 use crate::session::turn_context::TurnContext;
@@ -524,6 +525,7 @@ impl Session {
         let storage_originator = AuthStorageOriginator::from_client_name(&turn_context.originator);
         let task_future = async move {
             let mut ctx_for_finish = Arc::clone(&ctx);
+            let mut _tool_result_capture = None;
             let mut task_result = async {
                 let input = match host_admission {
                     Some(provider) => admission::admit(
@@ -535,6 +537,13 @@ impl Session {
                     ).await?,
                     None => task_input,
                 };
+                if task_kind == TaskKind::Regular
+                    && session.services.executed_tool_calls.captures_result_bodies()
+                    && session.services.analytics_events_client.is_enabled()
+                {
+                    _tool_result_capture = session.services.executed_tool_calls.begin_turn(&ctx);
+                }
+                ctx.turn_metadata_state.admit_git_enrichment();
                 Arc::clone(&task_for_run)
                     .run(
                         Arc::clone(&session),
@@ -644,7 +653,7 @@ impl Session {
             return true;
         }
         if !self.has_outstanding_durable_sleep() {
-            return false;
+            return self.should_wake_on_agent_messages().await;
         }
 
         let session_source = self.session_source().await;

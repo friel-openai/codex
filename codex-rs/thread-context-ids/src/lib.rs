@@ -7,10 +7,10 @@ use codex_protocol::models::ResponseItem;
 use uuid::Uuid;
 
 /// Allocates IDs for one thread's context.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadContextIds(Allocator);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Allocator {
     Uuid,
 }
