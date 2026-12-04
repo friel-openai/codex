@@ -11,12 +11,17 @@ on:
         type: string
 
 concurrency:
-  group: frodex-release
+  group: frodex-release-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
   materialize:
     name: Materialize release
+    # Only choosing and pushing the next tag must wait for other revisions.
+    # Each platform builds its own immutable tag and uploads to its own run.
+    concurrency:
+      group: frodex-release-tag
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
