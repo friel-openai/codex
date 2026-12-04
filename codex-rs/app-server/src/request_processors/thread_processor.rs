@@ -2124,7 +2124,14 @@ impl ThreadRequestProcessor {
                 otel.name = "app_server.thread_start.config_snapshot",
             ))
             .await;
-        let mut thread = build_thread_from_loaded_snapshot(&thread, &config_snapshot)?;
+        let mut thread = build_thread_from_snapshot(
+            thread_id,
+            session_configured.session_id.to_string(),
+            thread.multi_agent_version(),
+            thread.created_at().timestamp(),
+            &config_snapshot,
+            session_configured.rollout_path.clone(),
+        );
         thread.project_id = project_id.clone();
         thread.daybreak_enabled = daybreak_enabled;
 
@@ -7811,8 +7818,14 @@ impl ThreadRequestProcessor {
                 }
             }
             InitialHistory::Forked(items) => {
-                let mut thread = build_thread_from_loaded_snapshot(loaded_thread, &config_snapshot)
-                    .map_err(|error| error.message)?;
+                let mut thread = build_thread_from_snapshot(
+                    thread_id,
+                    session_id.clone(),
+                    thread.multi_agent_version(),
+                    thread.created_at().timestamp(),
+                    &config_snapshot,
+                    Some(rollout_path.into()),
+                );
                 thread.preview = preview_from_rollout_items(items);
                 Ok(thread)
             }
@@ -8742,6 +8755,7 @@ impl ThreadRequestProcessor {
                 thread_id,
                 session_configured.session_id.to_string(),
                 forked_thread.multi_agent_version(),
+                forked_thread.created_at().timestamp(),
                 &config_snapshot,
                 /*path*/ None,
             );
@@ -10072,6 +10086,7 @@ fn build_thread_from_snapshot(
     thread_id: ThreadId,
     session_id: String,
     multi_agent_version: Option<codex_protocol::protocol::MultiAgentVersion>,
+    created_at: i64,
     config_snapshot: &ThreadConfigSnapshot,
 ) -> Result<Thread, JSONRPCErrorError> {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
@@ -10099,7 +10114,7 @@ fn build_thread_from_snapshot(
         model_provider: config_snapshot.model_provider_id.clone(),
         model: Some(config_snapshot.model.clone()),
         reasoning_effort: config_snapshot.reasoning_effort.clone(),
-        created_at: now,
+        created_at,
         updated_at: now,
         recency_at: Some(now),
         status: ThreadStatus::NotLoaded,
@@ -10164,6 +10179,7 @@ fn build_thread_from_loaded_snapshot(
         thread_id,
         loaded_thread.startup_metadata().session_id.to_string(),
         loaded_thread.multi_agent_version(),
+        loaded_thread.created_at().timestamp(),
         config_snapshot,
         loaded_thread.rollout_path(),
     )
