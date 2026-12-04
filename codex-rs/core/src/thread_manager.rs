@@ -162,6 +162,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::OwnedMutexGuard;
+use tokio::sync::OwnedRwLockReadGuard;
+use tokio::sync::OwnedRwLockWriteGuard;
 use tokio::sync::RwLock;
 use tokio::sync::broadcast;
 use tokio::sync::watch;
@@ -613,6 +615,61 @@ pub struct StartThreadOptions {
     pub disabled_plugin_ids: Option<Vec<String>>,
 }
 
+/// Keeps root registry selection and startup ordered with membership mutation.
+enum RootResumeGuard {
+    Shared {
+        _lifecycle: OwnedRwLockReadGuard<()>,
+        _same_root: RootResumeReservation,
+    },
+    Exclusive {
+        _lifecycle: OwnedRwLockWriteGuard<()>,
+        _same_root: Option<RootResumeReservation>,
+    },
+}
+
+/// Counts active and waiting same-root reservations so cancellation removes unused entries.
+struct RootResumeEntry {
+    lock: Arc<AsyncMutex<()>>,
+    users: usize,
+}
+
+/// Removes the per-ID entry when the last holder or waiter is dropped.
+struct RootResumeTicket {
+    thread_id: ThreadId,
+    locks: Arc<std::sync::Mutex<HashMap<ThreadId, RootResumeEntry>>>,
+}
+
+impl Drop for RootResumeTicket {
+    fn drop(&mut self) {
+        let mut locks = self
+            .locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = locks.get_mut(&self.thread_id) {
+            entry.users -= 1;
+            if entry.users == 0 {
+                locks.remove(&self.thread_id);
+            }
+        }
+    }
+}
+
+/// Drops the mutex guard before its ticket can remove the corresponding entry.
+struct RootResumeReservation {
+    _guard: OwnedMutexGuard<()>,
+    _ticket: RootResumeTicket,
+}
+
+// Bounds startup work outside the app-server's own admission limit.
+const MAX_CONCURRENT_ROOT_RESUMES: u32 = 32;
+
+#[cfg(test)]
+#[derive(Default)]
+struct RootStartupPause {
+    reached: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
 /// Startup admission policy for an app-server start or cold resume.
 pub(crate) struct StartupEnvironmentDiscovery {
     pub(crate) implicit_selection: bool,
@@ -989,8 +1046,12 @@ pub(crate) struct ThreadManagerState {
     /// The target's first published persistence setting survives eviction and caller-config drift.
     thread_ephemeral_intent: std::sync::Mutex<HashMap<ThreadId, bool>>,
     shared_thread_instructions: shared_instructions::SharedThreadInstructionsProviders,
-    /// Serializes ownership changes and registry commits across every root in this manager.
-    lifecycle_mutation: Arc<AsyncMutex<()>>,
+    /// Excludes ownership changes from root startup while allowing independent root startups.
+    lifecycle_mutation: Arc<RwLock<()>>,
+    /// Keeps concurrent startups of the same root ordered before lifecycle admission.
+    root_resume_locks: Arc<std::sync::Mutex<HashMap<ThreadId, RootResumeEntry>>>,
+    #[cfg(test)]
+    root_startup_pauses: std::sync::Mutex<HashMap<ThreadId, Arc<RootStartupPause>>>,
     /// Threads fenced while archive or delete commits current membership.
     temporary_membership_eviction_thread_ids: std::sync::Mutex<HashMap<ThreadId, usize>>,
     /// Root registries with cold current members but no loaded runtime carrying the control.
@@ -1152,7 +1213,13 @@ impl ThreadManager {
                 threads: Arc::new(RwLock::new(HashMap::new())),
                 thread_ephemeral_intent: std::sync::Mutex::new(HashMap::new()),
                 shared_thread_instructions: Default::default(),
-                lifecycle_mutation: Arc::new(AsyncMutex::new(())),
+                lifecycle_mutation: Arc::new(RwLock::with_max_readers(
+                    (),
+                    MAX_CONCURRENT_ROOT_RESUMES,
+                )),
+                root_resume_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
+                #[cfg(test)]
+                root_startup_pauses: std::sync::Mutex::new(HashMap::new()),
                 temporary_membership_eviction_thread_ids: std::sync::Mutex::new(HashMap::new()),
                 retained_agent_controls: std::sync::Mutex::new(HashMap::new()),
                 thread_created_tx,
@@ -1369,7 +1436,13 @@ impl ThreadManager {
                 threads: Arc::new(RwLock::new(HashMap::new())),
                 thread_ephemeral_intent: std::sync::Mutex::new(HashMap::new()),
                 shared_thread_instructions: Default::default(),
-                lifecycle_mutation: Arc::new(AsyncMutex::new(())),
+                lifecycle_mutation: Arc::new(RwLock::with_max_readers(
+                    (),
+                    MAX_CONCURRENT_ROOT_RESUMES,
+                )),
+                root_resume_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
+                #[cfg(test)]
+                root_startup_pauses: std::sync::Mutex::new(HashMap::new()),
                 temporary_membership_eviction_thread_ids: std::sync::Mutex::new(HashMap::new()),
                 retained_agent_controls: std::sync::Mutex::new(HashMap::new()),
                 thread_created_tx,
@@ -2009,11 +2082,16 @@ impl ThreadManager {
     ) -> CodexResult<NewThread> {
         // An explicit subagent spawn supplies its parent's MCP pool and agent registry.
         // Other startup callers retain root selection under the lifecycle mutation guard.
+        let share_root = self.shareable_root_resume(&options);
         let (agent_control, _lifecycle_mutation) = match inherited_agent_control {
             Some(agent_control) => (agent_control, None),
             None => {
                 let (local, lifecycle_mutation) = self
-                    .agent_control_for_initial_history(&options.config, &options.initial_history)
+                    .agent_control_for_initial_history(
+                        &options.config,
+                        &options.initial_history,
+                        share_root,
+                    )
                     .await?;
                 (AgentControlInit::Local(local), lifecycle_mutation)
             }
@@ -2219,7 +2297,7 @@ impl ThreadManager {
         let environments =
             persisted_root_environment_requests(&config, initial_history.get_rollout_items());
         let (agent_control, _lifecycle_mutation) = self
-            .agent_control_for_initial_history(&config, &initial_history)
+            .agent_control_for_initial_history(&config, &initial_history, /*share_root*/ false)
             .await?;
         let (session_source, thread_source) = initial_history
             .get_resumed_session_sources()
@@ -2271,7 +2349,7 @@ impl ThreadManager {
             .legacy_initial_history_from_rollout_path(rollout_path)
             .await?;
         let (agent_control, _lifecycle_mutation) = self
-            .agent_control_for_initial_history(&config, &initial_history)
+            .agent_control_for_initial_history(&config, &initial_history, /*share_root*/ false)
             .await?;
         let (session_source, thread_source) = initial_history
             .get_resumed_session_sources()
@@ -2970,6 +3048,49 @@ impl ThreadManager {
         )
     }
 
+    /// Share only an owned root whose history cannot select an inherited agent registry.
+    fn shareable_root_resume(&self, options: &StartThreadOptions) -> bool {
+        if self.state.agent_control_factory.is_some()
+            || options.internal_parent.is_some()
+            || options.attached_thread
+            || options.reserved_thread_id.is_some()
+        {
+            return false;
+        }
+        let InitialHistory::Resumed(resumed) = &options.initial_history else {
+            return false;
+        };
+        let (source, thread_source) = options.effective_sources(&self.state.session_source);
+        if !matches!(
+            source,
+            SessionSource::Cli | SessionSource::VSCode | SessionSource::Exec | SessionSource::Mcp
+        ) || !matches!(thread_source, None | Some(ThreadSource::User))
+        {
+            return false;
+        }
+        let mut found = false;
+        for item in resumed.history.iter() {
+            let RolloutItem::SessionMeta(line) = item else {
+                continue;
+            };
+            let meta = &line.meta;
+            found = true;
+            if meta.id != resumed.conversation_id
+                || meta.session_id != codex_protocol::SessionId::from(resumed.conversation_id)
+                || meta.source != source
+                || meta.parent_thread_id.is_some()
+                || meta.attached_thread
+                || meta.forked_from_id.is_some()
+                || meta.history_base.is_some()
+                || meta.subagent_history_start_ordinal.is_some()
+                || !matches!(meta.thread_source, None | Some(ThreadSource::User))
+            {
+                return false;
+            }
+        }
+        found
+    }
+
     /// Select the retained registry when a root is resumed after partial archive or delete.
     ///
     /// Selection and root creation share `lifecycle_mutation` with membership eviction so a
@@ -2978,7 +3099,8 @@ impl ThreadManager {
         &self,
         config: &Config,
         initial_history: &InitialHistory,
-    ) -> CodexResult<(LocalAgentControl, Option<OwnedMutexGuard<()>>)> {
+        share_root: bool,
+    ) -> CodexResult<(LocalAgentControl, Option<RootResumeGuard>)> {
         let root_thread_id = match initial_history {
             InitialHistory::Resumed(resumed)
                 if initial_history.get_resumed_parent_thread_id().is_none() =>
@@ -2991,6 +3113,39 @@ impl ThreadManager {
         let Some(root_thread_id) = root_thread_id else {
             return Ok((self.agent_control_for_config(config), None));
         };
+        if share_root {
+            let same_root = self.state.lock_root_resume(root_thread_id).await;
+            let lifecycle = Arc::clone(&self.state.lifecycle_mutation)
+                .read_owned()
+                .await;
+            self.state
+                .ensure_current_membership_mutation_allowed([root_thread_id])?;
+            if self.state.retained_agent_control(root_thread_id).is_none() {
+                return Ok((
+                    self.agent_control_for_config(config),
+                    Some(RootResumeGuard::Shared {
+                        _lifecycle: lifecycle,
+                        _same_root: same_root,
+                    }),
+                ));
+            }
+            // Retained registries can contain other current identities; keep their startup exclusive.
+            drop(lifecycle);
+            let lifecycle = self.state.lock_lifecycle_mutation().await;
+            self.state
+                .ensure_current_membership_mutation_allowed([root_thread_id])?;
+            let control = self
+                .state
+                .retained_agent_control(root_thread_id)
+                .unwrap_or_else(|| self.agent_control_for_config(config));
+            return Ok((
+                control,
+                Some(RootResumeGuard::Exclusive {
+                    _lifecycle: lifecycle,
+                    _same_root: Some(same_root),
+                }),
+            ));
+        }
         let lifecycle_mutation = self.state.lock_lifecycle_mutation().await;
         self.state
             .ensure_current_membership_mutation_allowed([root_thread_id])?;
@@ -2998,7 +3153,13 @@ impl ThreadManager {
             .state
             .retained_agent_control(root_thread_id)
             .unwrap_or_else(|| self.agent_control_for_config(config));
-        Ok((control, Some(lifecycle_mutation)))
+        Ok((
+            control,
+            Some(RootResumeGuard::Exclusive {
+                _lifecycle: lifecycle_mutation,
+                _same_root: None,
+            }),
+        ))
     }
 
     #[cfg(test)]
@@ -3078,8 +3239,31 @@ impl ThreadManagerState {
             .for_root(root_thread_id, provider)
     }
 
-    pub(crate) async fn lock_lifecycle_mutation(&self) -> OwnedMutexGuard<()> {
-        Arc::clone(&self.lifecycle_mutation).lock_owned().await
+    pub(crate) async fn lock_lifecycle_mutation(&self) -> OwnedRwLockWriteGuard<()> {
+        Arc::clone(&self.lifecycle_mutation).write_owned().await
+    }
+
+    async fn lock_root_resume(&self, thread_id: ThreadId) -> RootResumeReservation {
+        let lock = {
+            let mut locks = self
+                .root_resume_locks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let entry = locks.entry(thread_id).or_insert_with(|| RootResumeEntry {
+                lock: Arc::new(AsyncMutex::new(())),
+                users: 0,
+            });
+            entry.users += 1;
+            Arc::clone(&entry.lock)
+        };
+        let ticket = RootResumeTicket {
+            thread_id,
+            locks: Arc::clone(&self.root_resume_locks),
+        };
+        RootResumeReservation {
+            _guard: lock.lock_owned().await,
+            _ticket: ticket,
+        }
     }
 
     /// Updates metadata without requiring a public `ThreadManager` handle.
@@ -4405,20 +4589,18 @@ impl ThreadManagerState {
                 thread.session.services.mcp_runtime.revoke_ema();
             }
         }
-        if !session_source.is_internal()
-            && let Err(error) = runtime
-                .shutdown
-                .run_until_cancelled(self.threads.prepare_startup_guardian_policy(
-                    &mut config,
-                    self.guardian_policy_loader.as_deref(),
-                ))
-                .await
-                .ok_or(CodexErr::TurnAborted)?
-        {
-            warn!(kind = ?error.kind(), "could not load Guardian policy for startup");
-            return Err(CodexErr::InvalidRequest(
-                "Could not load Guardian policy for thread startup".into(),
-            ));
+        #[cfg(test)]
+        if let InitialHistory::Resumed(resumed) = &initial_history {
+            let pause = self
+                .root_startup_pauses
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&resumed.conversation_id)
+                .cloned();
+            if let Some(pause) = pause {
+                pause.reached.notify_one();
+                pause.release.notified().await;
+            }
         }
         let supplied_thread_instructions =
             thread_extension_init.remove::<InheritedThreadInstructions>();

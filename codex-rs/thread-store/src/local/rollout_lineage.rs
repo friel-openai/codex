@@ -2731,17 +2731,26 @@ fn compressed_history_position_matches(
         if next == end.end_byte_offset && line.last() != Some(&b'\n') {
             return Ok(false);
         }
-        let parsed = codex_rollout::parse_rollout_line_bytes(&line);
+        // Before the byte boundary, a valid lower ordinal or no ordinal cannot affect the
+        // result even if the payload is malformed. Decode the complete record for boundary
+        // candidates and envelope errors, where canonical compatibility semantics matter.
+        let skip_full_decode = offset < end.end_byte_offset
+            && codex_rollout::rollout_ordinal_from_slice(&line).is_ok_and(|ordinal| {
+                ordinal.is_none_or(|ordinal| ordinal < end.end_ordinal_exclusive)
+            });
+        let parsed = (!skip_full_decode).then(|| codex_rollout::parse_rollout_line_bytes(&line));
         if parsed
             .as_ref()
-            .ok()
+            .and_then(|parsed| parsed.as_ref().ok())
             .and_then(|line| line.ordinal)
             .is_some_and(|ordinal| ordinal >= end.end_ordinal_exclusive)
         {
             return Ok(end.end_byte_offset <= offset
                 && (end.end_byte_offset == offset || suffix_is_unordinaled));
         }
-        if offset >= end.end_byte_offset && !parsed.is_ok_and(|line| line.ordinal.is_none()) {
+        if offset >= end.end_byte_offset
+            && !parsed.is_some_and(|parsed| parsed.is_ok_and(|line| line.ordinal.is_none()))
+        {
             suffix_is_unordinaled = false;
         }
         offset = next;
