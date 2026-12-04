@@ -1,0 +1,3 @@
+Pin the spawn_agent argument error for Codex 0.174
+
+Codex 0.174 accepts service_tier in the spawn_agent parser. Serde lists it in unknown-field errors even when the default schema omits it. Keep the full error comparison and name the fixture for the version it describes.

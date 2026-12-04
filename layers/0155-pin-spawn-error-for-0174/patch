@@ -1,0 +1,167 @@
+diff --git a/codex-rs/core/tests/fixtures/collaboration_error_wire_0174.json b/codex-rs/core/tests/fixtures/collaboration_error_wire_0174.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..b1f951edd74000d55f79669a054afaa65468f289
+--- /dev/null
++++ b/codex-rs/core/tests/fixtures/collaboration_error_wire_0174.json
+@@ -0,0 +1,71 @@
++[
++  {
++    "arguments": {},
++    "call_id": "list-success",
++    "output": "{\"agents\":[{\"agent_name\":\"/root\",\"agent_status\":\"running\"}]}",
++    "success": null,
++    "tool": "list_agents"
++  },
++  {
++    "arguments": {
++      "cursor": "x"
++    },
++    "call_id": "list-error",
++    "output": "failed to parse function arguments: unknown field `cursor`, expected `path_prefix` at line 1 column 9",
++    "success": null,
++    "tool": "list_agents"
++  },
++  {
++    "arguments": {
++      "message": "x",
++      "task_name": "x",
++      "unexpected": true
++    },
++    "call_id": "spawn-error",
++    "output": "failed to parse function arguments: unknown field `unexpected`, expected one of `message`, `task_name`, `agent_type`, `model`, `reasoning_effort`, `service_tier`, `fork_turns`, `fork_context` at line 1 column 43",
++    "success": null,
++    "tool": "spawn_agent"
++  },
++  {
++    "arguments": {
++      "message": "x",
++      "target": "x",
++      "unexpected": true
++    },
++    "call_id": "send-error",
++    "output": "failed to parse function arguments: unknown field `unexpected`, expected `target` or `message` at line 1 column 40",
++    "success": null,
++    "tool": "send_message"
++  },
++  {
++    "arguments": {
++      "message": "x",
++      "target": "x",
++      "unexpected": true
++    },
++    "call_id": "followup-error",
++    "output": "failed to parse function arguments: unknown field `unexpected`, expected `target` or `message` at line 1 column 40",
++    "success": null,
++    "tool": "followup_task"
++  },
++  {
++    "arguments": {
++      "timeout_ms": 1,
++      "unexpected": true
++    },
++    "call_id": "wait-error",
++    "output": "failed to parse function arguments: unknown field `unexpected`, expected `timeout_ms` at line 1 column 28",
++    "success": null,
++    "tool": "wait_agent"
++  },
++  {
++    "arguments": {
++      "target": "x",
++      "unexpected": true
++    },
++    "call_id": "interrupt-error",
++    "output": "failed to parse function arguments: unknown field `unexpected`, expected `target` at line 1 column 26",
++    "success": null,
++    "tool": "interrupt_agent"
++  }
++]
+diff --git a/codex-rs/core/tests/fixtures/collaboration_error_wire_657a993.json b/codex-rs/core/tests/fixtures/collaboration_error_wire_657a993.json
+deleted file mode 100644
+index 17d1053a4c6d908da3198bd561321893af0d3e0d..0000000000000000000000000000000000000000
+--- a/codex-rs/core/tests/fixtures/collaboration_error_wire_657a993.json
++++ /dev/null
+@@ -1,71 +0,0 @@
+-[
+-  {
+-    "arguments": {},
+-    "call_id": "list-success",
+-    "output": "{\"agents\":[{\"agent_name\":\"/root\",\"agent_status\":\"running\"}]}",
+-    "success": null,
+-    "tool": "list_agents"
+-  },
+-  {
+-    "arguments": {
+-      "cursor": "x"
+-    },
+-    "call_id": "list-error",
+-    "output": "failed to parse function arguments: unknown field `cursor`, expected `path_prefix` at line 1 column 9",
+-    "success": null,
+-    "tool": "list_agents"
+-  },
+-  {
+-    "arguments": {
+-      "message": "x",
+-      "task_name": "x",
+-      "unexpected": true
+-    },
+-    "call_id": "spawn-error",
+-    "output": "failed to parse function arguments: unknown field `unexpected`, expected one of `message`, `task_name`, `agent_type`, `model`, `reasoning_effort`, `fork_turns`, `fork_context` at line 1 column 43",
+-    "success": null,
+-    "tool": "spawn_agent"
+-  },
+-  {
+-    "arguments": {
+-      "message": "x",
+-      "target": "x",
+-      "unexpected": true
+-    },
+-    "call_id": "send-error",
+-    "output": "failed to parse function arguments: unknown field `unexpected`, expected `target` or `message` at line 1 column 40",
+-    "success": null,
+-    "tool": "send_message"
+-  },
+-  {
+-    "arguments": {
+-      "message": "x",
+-      "target": "x",
+-      "unexpected": true
+-    },
+-    "call_id": "followup-error",
+-    "output": "failed to parse function arguments: unknown field `unexpected`, expected `target` or `message` at line 1 column 40",
+-    "success": null,
+-    "tool": "followup_task"
+-  },
+-  {
+-    "arguments": {
+-      "timeout_ms": 1,
+-      "unexpected": true
+-    },
+-    "call_id": "wait-error",
+-    "output": "failed to parse function arguments: unknown field `unexpected`, expected `timeout_ms` at line 1 column 28",
+-    "success": null,
+-    "tool": "wait_agent"
+-  },
+-  {
+-    "arguments": {
+-      "target": "x",
+-      "unexpected": true
+-    },
+-    "call_id": "interrupt-error",
+-    "output": "failed to parse function arguments: unknown field `unexpected`, expected `target` at line 1 column 26",
+-    "success": null,
+-    "tool": "interrupt_agent"
+-  }
+-]
+diff --git a/codex-rs/core/tests/suite/collaboration_contract.rs b/codex-rs/core/tests/suite/collaboration_contract.rs
+index 70947b9789c34acd2bf7718f79b657f9c39ddeca..8a1450d7f0712844844839aa717300d1a0accb1b 100644
+--- a/codex-rs/core/tests/suite/collaboration_contract.rs
++++ b/codex-rs/core/tests/suite/collaboration_contract.rs
+@@ -13,7 +13,7 @@ use serde_json::Value;
+
+ const PINNED_RESPONSES_TOOLS: &str =
+     include_str!("../fixtures/collaboration_responses_v2_root_b412ff32.json");
+-const PINNED_ERROR_WIRE: &str = include_str!("../fixtures/collaboration_error_wire_657a993.json");
++const PINNED_ERROR_WIRE: &str = include_str!("../fixtures/collaboration_error_wire_0174.json");
+ const COLLABORATION_NAMESPACE: &str = "collaboration";
+
+ fn collaboration_tools(tools: &Value) -> Vec<Value> {
