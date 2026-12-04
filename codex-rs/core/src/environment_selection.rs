@@ -71,6 +71,8 @@ const MAX_TURN_ENVIRONMENT_CWD_BYTES: usize = 8 * 1024;
 
 // Retry work across all loaded threads must not create unbounded concurrent connections.
 static OPTIONAL_SECONDARY_VERIFICATION_LIMIT: Semaphore = Semaphore::const_new(64);
+// A requested worker may be stalled; local conversation must remain responsive.
+pub(crate) const ON_DEMAND_SECONDARY_DISCOVERY_BUDGET: Duration = Duration::from_secs(3);
 
 /// Records whether a normalized config should follow later thread setting updates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -417,6 +419,7 @@ struct ThreadEnvironmentsState {
 pub(crate) struct DefaultSecondaryAdmissions {
     turn: Arc<()>,
     secondaries: Vec<DefaultSecondaryAdmission>,
+    pending: Vec<InheritedDefaultSecondary>,
 }
 
 /// Server-owned eligibility for a secondary selected by ordinary local conversation.
@@ -444,6 +447,51 @@ pub(crate) struct InitialDefaultSecondary {
     registration: InitialSecondaryRegistration,
     pub(crate) revoked: CancellationToken,
     background: Option<BackgroundSecondaryVerification>,
+    on_demand: tokio::sync::Mutex<()>,
+    inherited_authority: Mutex<CancellationToken>,
+    inherited_config: Option<EnvironmentConfig>,
+    owns_registration_capture: bool,
+}
+
+impl fmt::Debug for InitialDefaultSecondary {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InitialDefaultSecondary")
+            .field("rejection", &self.rejection)
+            .finish_non_exhaustive()
+    }
+}
+
+impl InitialDefaultSecondary {
+    fn new(
+        rejection: TurnEnvironmentSelection,
+        registration: InitialSecondaryRegistration,
+        revoked: CancellationToken,
+        background: Option<BackgroundSecondaryVerification>,
+        inherited_config: Option<EnvironmentConfig>,
+    ) -> Self {
+        let inherited_authority = revoked.child_token();
+        Self {
+            rejection,
+            registration,
+            revoked,
+            background,
+            on_demand: tokio::sync::Mutex::new(()),
+            inherited_authority: Mutex::new(inherited_authority),
+            inherited_config,
+            owns_registration_capture: true,
+        }
+    }
+
+    /// Existing children must not keep a more permissive inherited configuration.
+    pub(crate) fn revoke_inherited_authority(&self) {
+        let mut authority = self
+            .inherited_authority
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        authority.cancel();
+        *authority = self.revoked.child_token();
+    }
 }
 
 /// The registration present at startup, or the first registration captured while it was absent.
@@ -492,7 +540,25 @@ async fn verify_secondary_instructions(
 #[derive(Clone)]
 struct InitialDefaultSecondaryAttempt {
     original: Arc<InitialDefaultSecondary>,
+    authority: CancellationToken,
     revoked: CancellationToken,
+}
+
+impl InitialDefaultSecondaryAttempt {
+    fn new(original: Arc<InitialDefaultSecondary>) -> Self {
+        let authority = original.revoked.child_token();
+        let revoked = authority.child_token();
+        Self {
+            original,
+            authority,
+            revoked,
+        }
+    }
+
+    fn revoke(&self) {
+        self.authority.cancel();
+        self.revoked.cancel();
+    }
 }
 
 /// The inherited denial and the lifetime of a verified active-turn execution view.
@@ -515,6 +581,79 @@ struct DefaultSecondaryAdmission {
     registration: Arc<Environment>,
     verified: Option<TurnEnvironment>,
     initial_recovery: Option<InitialDefaultSecondaryAttempt>,
+    on_demand_turn_id: Option<String>,
+    on_demand_grant: Option<Arc<OnDemandGrant>>,
+}
+
+/// A verified worker remains quarantined unless at least one requester completes context validation.
+struct OnDemandGrant {
+    revoked: CancellationToken,
+    state: Mutex<OnDemandGrantState>,
+}
+
+#[derive(Default)]
+struct OnDemandGrantState {
+    requesters: usize,
+    committed: bool,
+}
+
+/// Rolls back an installed grant if all requesters leave before validating model instructions.
+pub(crate) struct OnDemandGrantGuard {
+    grant: Arc<OnDemandGrant>,
+}
+
+impl OnDemandGrant {
+    fn acquire(grant: &Arc<Self>) -> Option<OnDemandGrantGuard> {
+        let mut state = grant.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if grant.revoked.is_cancelled() {
+            return None;
+        }
+        state.requesters += 1;
+        Some(OnDemandGrantGuard {
+            grant: Arc::clone(grant),
+        })
+    }
+
+    fn committed(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .committed
+            && !self.revoked.is_cancelled()
+    }
+}
+
+impl OnDemandGrantGuard {
+    pub(crate) fn commit(self, cancelled: &CancellationToken) -> bool {
+        let committed = {
+            let mut state = self
+                .grant
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if self.grant.revoked.is_cancelled() || cancelled.is_cancelled() {
+                false
+            } else {
+                state.committed = true;
+                true
+            }
+        };
+        committed
+    }
+}
+
+impl Drop for OnDemandGrantGuard {
+    fn drop(&mut self) {
+        let mut state = self
+            .grant
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.requesters -= 1;
+        if state.requesters == 0 && !state.committed {
+            self.grant.revoked.cancel();
+        }
+    }
 }
 
 impl DefaultSecondaryAdmission {
@@ -550,27 +689,36 @@ impl DefaultSecondaryAdmission {
         let Some(attempt) = &self.initial_recovery else {
             return false;
         };
-        !attempt.revoked.is_cancelled()
-            && state.environments.first().is_some_and(|primary| {
-                primary.selection.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
-                    && !primary.attachment.environment.is_remote()
-                    && primary.config_origin == EnvironmentConfigOrigin::Thread
-            })
-            && state
-                .startup_rejections
-                .iter()
-                .any(|(position, rejection)| {
-                    *position > 0 && *rejection == attempt.original.rejection
-                })
-            && !state
-                .startup_rejections
-                .iter()
-                .any(|(position, _)| *position == 0)
-            && self.selection.config
-                == EnvironmentConfigState::Ready(
-                    state.thread_defaults.for_selection(&self.selection),
-                )
+        !attempt.authority.is_cancelled()
+            && !attempt.revoked.is_cancelled()
+            && matches_initial_rejection(state, &self.selection, &attempt.original)
     }
+}
+
+fn matches_initial_rejection(
+    state: &ThreadEnvironmentsState,
+    selection: &TurnEnvironmentSelection,
+    original: &InitialDefaultSecondary,
+) -> bool {
+    !original.revoked.is_cancelled()
+        && state.environments.first().is_some_and(|primary| {
+            primary.selection.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+                && !primary.attachment.environment.is_remote()
+                && primary.config_origin == EnvironmentConfigOrigin::Thread
+        })
+        && state
+            .startup_rejections
+            .iter()
+            .any(|(position, rejection)| *position > 0 && *rejection == original.rejection)
+        && !state
+            .startup_rejections
+            .iter()
+            .any(|(position, _)| *position == 0)
+        && selection.config
+            == EnvironmentConfigState::Ready(state.thread_defaults.for_selection(selection))
+        && original.inherited_config.as_ref().is_none_or(|expected| {
+            selection.config == EnvironmentConfigState::Ready(expected.clone())
+        })
 }
 
 /// Forwards the active attachments' streams to their thread's event channel.
@@ -703,16 +851,17 @@ impl ThreadEnvironments {
                         .map(|capture| InitialSecondaryRegistration::First(Arc::new(capture))),
                 };
                 if let Some(recovery_registration) = recovery_registration {
-                    let original = Arc::new(InitialDefaultSecondary {
-                        rejection: selection.clone(),
-                        registration: recovery_registration,
-                        revoked: CancellationToken::new(),
-                        background: Some(BackgroundSecondaryVerification {
+                    let original = Arc::new(InitialDefaultSecondary::new(
+                        selection.clone(),
+                        recovery_registration,
+                        CancellationToken::new(),
+                        Some(BackgroundSecondaryVerification {
                             limit: Arc::clone(&limit),
                             manager: Arc::downgrade(&environment_manager),
                             pending: Mutex::new(None),
                         }),
-                    });
+                        None,
+                    ));
                     let _ = original.take_verified_or_start(&config, &normalized);
                     initially_unavailable
                         .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
@@ -834,12 +983,13 @@ impl ThreadEnvironments {
                     .is_some_and(|environment| environment.supports_initial_default_recovery())
             {
                 initially_unavailable.push(DefaultSecondaryEnvironment::InitiallyUnavailable(
-                    Arc::new(InitialDefaultSecondary {
-                        rejection: selection.clone(),
-                        registration: InitialSecondaryRegistration::Existing(registration.clone()),
-                        revoked: CancellationToken::new(),
-                        background: None,
-                    }),
+                    Arc::new(InitialDefaultSecondary::new(
+                        selection.clone(),
+                        InitialSecondaryRegistration::Existing(registration.clone()),
+                        CancellationToken::new(),
+                        None,
+                        None,
+                    )),
                 ));
             }
         }
@@ -852,7 +1002,10 @@ impl ThreadEnvironments {
             environments.push(TurnEnvironmentState::Ready(environment));
         }
         Ok(Some(StartupEnvironmentAdmission {
-            environments: TurnEnvironmentSnapshot { environments },
+            environments: TurnEnvironmentSnapshot {
+                environments,
+                ..Default::default()
+            },
             instructions,
             initially_unavailable,
             deferred_on_resume,
@@ -1264,9 +1417,9 @@ impl ThreadEnvironments {
         if let Some(admissions) = &state.default_secondary_admissions {
             for admission in &admissions.secondaries {
                 if let Some(attempt) = &admission.initial_recovery
-                    && !admission.matches_initial_rejection(&state)
+                    && !matches_initial_rejection(&state, &admission.selection, &attempt.original)
                 {
-                    attempt.revoked.cancel();
+                    attempt.revoke();
                 }
             }
         }
@@ -1408,7 +1561,7 @@ impl ThreadEnvironments {
         if let Some(admissions) = admissions {
             for admission in &admissions.secondaries {
                 if let Some(attempt) = &admission.initial_recovery {
-                    attempt.revoked.cancel();
+                    attempt.revoke();
                 }
             }
         }
@@ -1667,6 +1820,22 @@ impl ThreadEnvironments {
             &state,
             state.default_secondary_admissions.as_ref(),
             /*include_initial_recovery*/ true,
+            None,
+        )
+        .refresh_readiness()
+    }
+
+    /// Previews one pending grant without making it executable in ordinary snapshots.
+    pub(crate) fn snapshot_for_on_demand(
+        &self,
+        guard: &OnDemandGrantGuard,
+    ) -> TurnEnvironmentSnapshot {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::execution_snapshot(
+            &state,
+            state.default_secondary_admissions.as_ref(),
+            /*include_initial_recovery*/ true,
+            Some(&guard.grant),
         )
         .refresh_readiness()
     }
@@ -1692,6 +1861,7 @@ impl ThreadEnvironments {
             &configured,
             active.default_secondary_admissions.as_ref(),
             /*include_initial_recovery*/ false,
+            None,
         )
     }
 
@@ -1726,38 +1896,53 @@ impl ThreadEnvironments {
                 registration: Arc::clone(&environment.attachment.environment),
                 verified: None,
                 initial_recovery: None,
+                on_demand_turn_id: None,
+                on_demand_grant: None,
             })
             .collect::<Vec<_>>();
+        let mut pending = Vec::new();
         if local_primary {
-            secondaries.extend(defaults.iter().filter_map(|default| {
+            for default in defaults {
                 let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default else {
-                    return None;
+                    continue;
                 };
-                let registration = original.registration.get()?;
-                if !registration.is_remote() {
-                    return None;
-                }
                 let mut input = original.rejection.clone();
                 input.config = EnvironmentConfigState::FromThread;
                 let (selection, _) = resolve_selection_config(input, &state.thread_defaults);
+                if !matches_initial_rejection(&state, &selection, original) {
+                    continue;
+                }
+                let Some(registration) = original.registration.get() else {
+                    pending.push(InheritedDefaultSecondary::capture(
+                        Arc::clone(original),
+                        selection,
+                    ));
+                    continue;
+                };
+                if !registration.is_remote() {
+                    continue;
+                }
                 let admission = DefaultSecondaryAdmission {
                     selection,
                     registration,
                     verified: None,
-                    initial_recovery: Some(InitialDefaultSecondaryAttempt {
-                        original: Arc::clone(original),
-                        revoked: original.revoked.child_token(),
-                    }),
+                    initial_recovery: Some(InitialDefaultSecondaryAttempt::new(Arc::clone(
+                        original,
+                    ))),
+                    on_demand_turn_id: None,
+                    on_demand_grant: None,
                 };
-                admission
-                    .matches_initial_rejection(&state)
-                    .then_some(admission)
-            }));
+                if admission.matches_initial_rejection(&state) {
+                    secondaries.push(admission);
+                }
+            }
         }
-        let admissions = (!secondaries.is_empty()).then(|| DefaultSecondaryAdmissions {
-            turn: Arc::new(()),
-            secondaries,
-        });
+        let admissions =
+            (!secondaries.is_empty() || !pending.is_empty()).then(|| DefaultSecondaryAdmissions {
+                turn: Arc::new(()),
+                secondaries,
+                pending,
+            });
         state.default_secondary_admissions = admissions.clone();
         admissions
     }
@@ -1766,6 +1951,293 @@ impl ThreadEnvironments {
         self.environment_manager
             .get_environment(&admission.selection.environment_id)
             .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
+    }
+
+    fn retry_rolled_back_grant(
+        &self,
+        state: &mut ThreadEnvironmentsState,
+        rejection: &TurnEnvironmentSelection,
+        turn_id: &str,
+    ) {
+        let index = state
+            .default_secondary_admissions
+            .as_ref()
+            .and_then(|admissions| {
+                admissions.secondaries.iter().position(|admission| {
+                    let (Some(attempt), Some(grant)) =
+                        (&admission.initial_recovery, &admission.on_demand_grant)
+                    else {
+                        return false;
+                    };
+                    let grant_state = grant.state.lock().unwrap_or_else(PoisonError::into_inner);
+                    admission.on_demand_turn_id.as_deref() == Some(turn_id)
+                        && attempt.original.rejection == *rejection
+                        && !attempt.authority.is_cancelled()
+                        && attempt.revoked.is_cancelled()
+                        && !grant_state.committed
+                        && grant_state.requesters == 0
+                        && matches_initial_rejection(state, &admission.selection, &attempt.original)
+                        && self.is_current_registration(admission)
+                })
+            });
+        let Some(index) = index else { return };
+        let admission = &mut state
+            .default_secondary_admissions
+            .as_mut()
+            .expect("matched admissions")
+            .secondaries[index];
+        let attempt = admission
+            .initial_recovery
+            .as_mut()
+            .expect("matched recovery");
+        attempt.revoked = attempt.authority.child_token();
+        admission.verified = None;
+        admission.on_demand_grant = None;
+    }
+
+    /// Verifies a quarantined default secondary for the next model step, not the caller's step.
+    pub(crate) async fn verify_requested_default_secondary(
+        &self,
+        config: &Arc<Config>,
+        rejection: &TurnEnvironmentSelection,
+        turn_id: &str,
+        cancelled: &CancellationToken,
+    ) -> Option<OnDemandGrantGuard> {
+        let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
+        let candidate = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            self.retry_rolled_back_grant(&mut state, rejection, turn_id);
+            state
+                .default_secondary_admissions
+                .as_ref()
+                .and_then(|admissions| {
+                    admissions
+                        .secondaries
+                        .iter()
+                        .find_map(|admission| {
+                            let attempt = admission.initial_recovery.as_ref()?;
+                            (attempt.original.rejection == *rejection
+                                && admission.matches_initial_rejection(&state))
+                            .then(|| (Arc::clone(&admissions.turn), Arc::clone(&attempt.original)))
+                        })
+                        .or_else(|| {
+                            admissions.pending.iter().find_map(|pending| {
+                                (pending.original.rejection == *rejection
+                                    && !pending.authority.is_cancelled()
+                                    && matches_initial_rejection(
+                                        &state,
+                                        &pending.selection,
+                                        &pending.original,
+                                    ))
+                                .then(|| {
+                                    (Arc::clone(&admissions.turn), Arc::clone(&pending.original))
+                                })
+                            })
+                        })
+                })
+        };
+        let Some((turn, original)) = candidate else {
+            return None;
+        };
+        // Concurrent requests for the same selection share one verification and installation.
+        let _guard = tokio::select! {
+            _ = cancelled.cancelled() => return None,
+            _ = tokio::time::sleep_until(deadline) => return None,
+            guard = original.on_demand.lock() => guard,
+        };
+        let mut admission = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            self.retry_rolled_back_grant(&mut state, rejection, turn_id);
+            state
+                .default_secondary_admissions
+                .as_ref()
+                .and_then(|admissions| {
+                    Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
+                    admissions
+                        .secondaries
+                        .iter()
+                        .find(|admission| {
+                            admission.initial_recovery.as_ref().is_some_and(|attempt| {
+                                Arc::ptr_eq(&attempt.original, &original)
+                                    && admission.matches_initial_rejection(&state)
+                            })
+                        })
+                        .cloned()
+                })
+        };
+        if admission.is_none() {
+            let registration = tokio::select! {
+                _ = cancelled.cancelled() => return None,
+                _ = original.revoked.cancelled() => return None,
+                _ = tokio::time::sleep_until(deadline) => return None,
+                registration = original.registration.wait() => registration,
+            };
+            let Some(registration) = registration.filter(|registration| registration.is_remote())
+            else {
+                return None;
+            };
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let pending = state
+                .default_secondary_admissions
+                .as_ref()
+                .and_then(|admissions| {
+                    Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
+                    admissions.pending.iter().position(|pending| {
+                        Arc::ptr_eq(&pending.original, &original)
+                            && !pending.authority.is_cancelled()
+                            && matches_initial_rejection(&state, &pending.selection, &original)
+                    })
+                });
+            let Some(index) = pending else {
+                return None;
+            };
+            let admissions = state
+                .default_secondary_admissions
+                .as_mut()
+                .expect("matched admissions");
+            let pending = admissions.pending.remove(index);
+            let new = DefaultSecondaryAdmission {
+                selection: pending.selection,
+                registration,
+                verified: None,
+                initial_recovery: Some(InitialDefaultSecondaryAttempt::new(Arc::clone(&original))),
+                on_demand_turn_id: None,
+                on_demand_grant: None,
+            };
+            admissions.secondaries.push(new.clone());
+            admission = Some(new);
+        }
+        let Some(admission) = admission else {
+            return None;
+        };
+        if !self.is_current_registration(&admission) || cancelled.is_cancelled() {
+            return None;
+        }
+        if admission
+            .verified
+            .as_ref()
+            .is_some_and(|environment| environment.environment().check_connected_view().is_ok())
+        {
+            return admission
+                .on_demand_grant
+                .as_ref()
+                .and_then(OnDemandGrant::acquire);
+        }
+        let verified = if original.background.is_some() {
+            original
+                .verify_on_demand(config, &admission.selection, cancelled, deadline)
+                .await
+        } else {
+            let attempt = admission
+                .initial_recovery
+                .as_ref()
+                .expect("initial recovery");
+            let Ok(bound) = admission
+                .registration
+                .connected_initial_default_recovery_view(attempt.revoked.clone())
+            else {
+                return None;
+            };
+            let mut environment = TurnEnvironment::new(
+                admission.selection.clone(),
+                EnvironmentConfigOrigin::Thread,
+                Arc::new(bound),
+                /*shell*/ None,
+            );
+            let verified = secondary_verifier::with_on_demand_permit(
+                cancelled,
+                &attempt.authority,
+                deadline,
+                verify_secondary_instructions(config, &mut environment),
+            )
+            .await
+            .flatten();
+            verified.map(|()| (environment, attempt.revoked.clone()))
+        };
+        let Some((mut environment, revoked)) = verified else {
+            return None;
+        };
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let index = state
+            .default_secondary_admissions
+            .as_ref()
+            .and_then(|admissions| {
+                Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
+                admissions.secondaries.iter().position(|current| {
+                    current.initial_recovery.as_ref().is_some_and(|attempt| {
+                        Arc::ptr_eq(&attempt.original, &original)
+                            && current.matches_initial_rejection(&state)
+                            && self.is_current_registration(current)
+                    })
+                })
+            });
+        let Some(index) = index.filter(|_| {
+            !cancelled.is_cancelled()
+                && !revoked.is_cancelled()
+                && environment.environment().check_connected_view().is_ok()
+        }) else {
+            revoked.cancel();
+            return None;
+        };
+        environment.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
+            rejection: original.rejection.clone(),
+            revoked: revoked.clone(),
+        }));
+        environment.shell_snapshot = Self::start_shell_snapshot_task(
+            self.shell_snapshot.clone(),
+            Arc::clone(environment.environment()),
+            environment.selection.cwd.clone(),
+            environment.shell.clone(),
+            &environment.selection.config,
+        );
+        environment.shell_snapshot_cache = Arc::default();
+        let admission = &mut state
+            .default_secondary_admissions
+            .as_mut()
+            .expect("matched admissions")
+            .secondaries[index];
+        admission
+            .initial_recovery
+            .as_mut()
+            .expect("matched recovery")
+            .revoked = revoked;
+        admission.verified = Some(environment);
+        admission.on_demand_turn_id = Some(turn_id.to_owned());
+        let grant = Arc::new(OnDemandGrant {
+            revoked: admission
+                .initial_recovery
+                .as_ref()
+                .expect("matched recovery")
+                .revoked
+                .clone(),
+            state: Mutex::new(OnDemandGrantState::default()),
+        });
+        let guard = OnDemandGrant::acquire(&grant)?;
+        admission.on_demand_grant = Some(grant);
+        Some(guard)
+    }
+
+    /// Revoke grants installed after the turn's initial environment snapshot was captured.
+    pub(crate) fn revoke_on_demand_for_turn(
+        &self,
+        turn_id: &str,
+        environment_id: Option<&str>,
+    ) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut changed = false;
+        if let Some(admissions) = &state.default_secondary_admissions {
+            for admission in &admissions.secondaries {
+                if admission.on_demand_turn_id.as_deref() == Some(turn_id)
+                    && environment_id.is_none_or(|id| admission.selection.environment_id == id)
+                    && let Some(attempt) = &admission.initial_recovery
+                    && (!attempt.authority.is_cancelled() || !attempt.revoked.is_cancelled())
+                {
+                    attempt.revoke();
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 
     pub(crate) async fn verify_default_secondaries(
@@ -1898,9 +2370,10 @@ impl ThreadEnvironments {
             } else {
                 for admission in &mut admissions.secondaries {
                     let still_selected = if admission.initial_recovery.is_some() {
+                        // Pending verification must remain eligible for an on-demand request.
                         admission.matches_initial_rejection(&state)
                             && self.is_current_registration(admission)
-                            && admission.verified.as_ref().is_some_and(|environment| {
+                            && admission.verified.as_ref().is_none_or(|environment| {
                                 environment.environment().check_connected_view().is_ok()
                             })
                     } else {
@@ -1914,7 +2387,7 @@ impl ThreadEnvironments {
                     };
                     if !still_selected {
                         if let Some(attempt) = &admission.initial_recovery {
-                            attempt.revoked.cancel();
+                            attempt.revoke();
                         }
                         admission.verified = None;
                     }
@@ -1935,6 +2408,7 @@ impl ThreadEnvironments {
                     &state,
                     state.default_secondary_admissions.as_ref(),
                     /*include_initial_recovery*/ true,
+                    None,
                 )
             }
         };
@@ -1945,10 +2419,35 @@ impl ThreadEnvironments {
         state: &ThreadEnvironmentsState,
         admissions: Option<&DefaultSecondaryAdmissions>,
         include_initial_recovery: bool,
+        pending_grant: Option<&Arc<OnDemandGrant>>,
     ) -> TurnEnvironmentSnapshot {
         let mut snapshot = Self::snapshot_state(state);
         if let Some(admissions) = admissions {
+            snapshot.inherited_default_secondaries.extend(
+                admissions
+                    .pending
+                    .iter()
+                    .filter(|pending| {
+                        !pending.authority.is_cancelled()
+                            && matches_initial_rejection(
+                                state,
+                                &pending.selection,
+                                &pending.original,
+                            )
+                    })
+                    .cloned(),
+            );
             for admission in &admissions.secondaries {
+                if let Some(attempt) = &admission.initial_recovery
+                    && admission.matches_initial_rejection(state)
+                {
+                    snapshot.inherited_default_secondaries.push(
+                        InheritedDefaultSecondary::capture(
+                            Arc::clone(&attempt.original),
+                            admission.selection.clone(),
+                        ),
+                    );
+                }
                 if let Some(environment) = snapshot.environments.iter_mut().find(|environment| {
                     let selection = match environment {
                         TurnEnvironmentState::Starting(starting) => &starting.selection,
@@ -1958,6 +2457,12 @@ impl ThreadEnvironments {
                     selection.environment_id == admission.selection.environment_id
                 }) {
                     let verified = admission.verified.as_ref().filter(|verified| {
+                        if let Some(grant) = &admission.on_demand_grant
+                            && !grant.committed()
+                            && !pending_grant.is_some_and(|pending| Arc::ptr_eq(pending, grant))
+                        {
+                            return false;
+                        }
                         if admission.initial_recovery.is_some() {
                             return include_initial_recovery
                                 && admission.matches_initial_rejection(state)
@@ -2024,7 +2529,10 @@ impl ThreadEnvironments {
                 },
             );
         }
-        TurnEnvironmentSnapshot { environments }
+        TurnEnvironmentSnapshot {
+            environments,
+            ..Default::default()
+        }
     }
 
     /// Applies the same startup policy to an already captured selection without adopting newer ones.
@@ -2165,9 +2673,112 @@ impl TurnEnvironmentState {
 pub struct TurnEnvironmentSnapshot {
     // Keep every selected environment, including failures, in its original order.
     pub(crate) environments: Vec<TurnEnvironmentState>,
+    // Eligibility is not an execution grant; children must verify their own instructions.
+    pub(crate) inherited_default_secondaries: Vec<InheritedDefaultSecondary>,
+}
+
+#[derive(Clone, Debug)]
+/// Captures the parent's eligibility without transferring its active execution grant.
+pub(crate) struct InheritedDefaultSecondary {
+    original: Arc<InitialDefaultSecondary>,
+    selection: TurnEnvironmentSelection,
+    authority: CancellationToken,
+}
+
+impl InheritedDefaultSecondary {
+    fn capture(
+        original: Arc<InitialDefaultSecondary>,
+        selection: TurnEnvironmentSelection,
+    ) -> Self {
+        let authority = original
+            .inherited_authority
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        Self {
+            original,
+            selection,
+            authority,
+        }
+    }
 }
 
 impl TurnEnvironmentSnapshot {
+    pub(crate) fn has_verified_secondary_instructions(&self) -> bool {
+        self.turn_environments().any(|environment| {
+            environment.environment().is_remote()
+                && environment.verified_project_instructions.is_some()
+        })
+    }
+
+    /// Excludes an optional worker when its complete instructions cannot reach the model.
+    pub(crate) fn quarantine_instruction_budget(&mut self, environment_id: &str) -> bool {
+        let Some(state) = self.environments.iter_mut().find(|state| {
+            matches!(state, TurnEnvironmentState::Ready(environment)
+                if environment.selection.environment_id == environment_id
+                    && environment.environment().is_remote()
+                    && environment.verified_project_instructions.is_some())
+        }) else {
+            return false;
+        };
+        let TurnEnvironmentState::Ready(environment) = state else {
+            unreachable!()
+        };
+        let selection = if let Some(recovery) = &environment.initial_recovery {
+            recovery.revoked.cancel();
+            recovery.rejection.clone()
+        } else {
+            let mut selection = environment.selection();
+            selection.config = EnvironmentConfigState::StartupUnavailable;
+            selection
+        };
+        *state = TurnEnvironmentState::Failed {
+            error: crate::agents_md::VerifiedInstructionBudgetExceeded {
+                environment_id: environment_id.to_string(),
+            }
+            .to_string(),
+            selection,
+            required_skills: Vec::new(),
+        };
+        true
+    }
+
+    /// Derives independent child verifiers bounded by the parent's captured configuration.
+    pub(crate) fn child_default_secondaries(
+        &self,
+        manager: &Arc<EnvironmentManager>,
+    ) -> Vec<DefaultSecondaryEnvironment> {
+        let limit = Arc::new(Semaphore::new(16));
+        self.inherited_default_secondaries
+            .iter()
+            .filter_map(|inherited| {
+                let EnvironmentConfigState::Ready(config) = &inherited.selection.config else {
+                    return None;
+                };
+                let original = &inherited.original;
+                let revoked = inherited.authority.child_token();
+                if revoked.is_cancelled() {
+                    return None;
+                }
+                let mut child = InitialDefaultSecondary::new(
+                    original.rejection.clone(),
+                    original.registration.clone(),
+                    revoked,
+                    Some(BackgroundSecondaryVerification {
+                        limit: Arc::clone(&limit),
+                        manager: Arc::downgrade(manager),
+                        pending: Mutex::new(None),
+                    }),
+                    Some(config.clone()),
+                );
+                child.owns_registration_capture = false;
+                Some(DefaultSecondaryEnvironment::InitiallyUnavailable(Arc::new(
+                    child,
+                )))
+            })
+            .collect()
+    }
+
     pub(crate) fn without_initial_recovery(mut self) -> Self {
         for state in &mut self.environments {
             if let Some(rejection) = state.initial_recovery_rejection().cloned() {
@@ -2271,7 +2882,10 @@ impl TurnEnvironmentSnapshot {
                 TurnEnvironmentState::Failed { .. } => environment.clone(),
             })
             .collect();
-        Self { environments }
+        Self {
+            environments,
+            inherited_default_secondaries: self.inherited_default_secondaries.clone(),
+        }
     }
 
     pub(crate) fn turn_environments(&self) -> impl Iterator<Item = &TurnEnvironment> {
@@ -2563,6 +3177,250 @@ mod connection_tests;
 #[cfg(test)]
 mod tests {
     #[tokio::test]
+    async fn on_demand_grant_rolls_back_cancelled_request_without_revoking_a_successful_waiter() {
+        let revoked = CancellationToken::new();
+        let grant = Arc::new(OnDemandGrant {
+            revoked: revoked.clone(),
+            state: Mutex::new(OnDemandGrantState::default()),
+        });
+        let first = OnDemandGrant::acquire(&grant).expect("first requester");
+        let second = OnDemandGrant::acquire(&grant).expect("coalesced requester");
+        assert!(!grant.committed());
+        let (refreshed, refreshed_rx) = tokio::sync::oneshot::channel();
+        let first_task = tokio::spawn(async move {
+            let _guard = first;
+            let _ = refreshed.send(());
+            std::future::pending::<()>().await;
+        });
+        refreshed_rx.await.expect("post-refresh barrier");
+        first_task.abort();
+        let _ = first_task.await;
+        assert!(
+            !revoked.is_cancelled(),
+            "the second requester still owns validation"
+        );
+        assert!(second.commit(&CancellationToken::new()));
+        assert!(grant.committed());
+        assert!(!revoked.is_cancelled());
+
+        let revoked = CancellationToken::new();
+        let grant = Arc::new(OnDemandGrant {
+            revoked: revoked.clone(),
+            state: Mutex::new(OnDemandGrantState::default()),
+        });
+        let guard = OnDemandGrant::acquire(&grant).expect("requester");
+        let (ready, ready_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let _guard = guard;
+            let _ = ready.send(());
+            std::future::pending::<()>().await;
+        });
+        ready_rx.await.expect("post-refresh barrier");
+        task.abort();
+        let _ = task.await;
+        assert!(
+            revoked.is_cancelled(),
+            "dropping the future revokes its uncommitted grant"
+        );
+
+        let revoked = CancellationToken::new();
+        let grant = Arc::new(OnDemandGrant {
+            revoked: revoked.clone(),
+            state: Mutex::new(OnDemandGrantState::default()),
+        });
+        let guard = OnDemandGrant::acquire(&grant).expect("requester");
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        assert!(!guard.commit(&cancelled));
+        assert!(revoked.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
+        let manager = Arc::new(EnvironmentManager::default_for_tests());
+        manager
+            .upsert_environment(
+                "retry-worker".to_string(),
+                "ws://127.0.0.1:1".to_string(),
+                None,
+            )
+            .expect("registration");
+        let registration = manager.get_environment("retry-worker").expect("registered");
+        let local = TurnEnvironmentSelection {
+            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+            cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+            workspace_roots: Vec::new(),
+            config: EnvironmentConfigState::FromThread,
+            selected_capability_roots: Default::default(),
+        };
+        let rejection = TurnEnvironmentSelection {
+            environment_id: "retry-worker".to_string(),
+            config: EnvironmentConfigState::StartupUnavailable,
+            ..local.clone()
+        };
+        let environments =
+            resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
+                .await;
+        let original = Arc::new(InitialDefaultSecondary::new(
+            rejection.clone(),
+            InitialSecondaryRegistration::Existing(Arc::downgrade(&registration)),
+            CancellationToken::new(),
+            None,
+            None,
+        ));
+        environments
+            .begin_default_secondary_admissions(
+                &[local, rejection.clone()],
+                &[DefaultSecondaryEnvironment::InitiallyUnavailable(original)],
+            )
+            .expect("admission");
+        let mut state = environments.state.lock().expect("state");
+        let admission = &mut state
+            .default_secondary_admissions
+            .as_mut()
+            .expect("admissions")
+            .secondaries[0];
+        let attempt = admission.initial_recovery.as_ref().expect("attempt");
+        let grant = Arc::new(OnDemandGrant {
+            revoked: attempt.revoked.clone(),
+            state: Mutex::new(OnDemandGrantState::default()),
+        });
+        let guard = OnDemandGrant::acquire(&grant).expect("grant");
+        admission.on_demand_turn_id = Some("turn".to_string());
+        admission.on_demand_grant = Some(grant);
+        drop(guard);
+        environments.retry_rolled_back_grant(&mut state, &rejection, "turn");
+        let admission = &mut state
+            .default_secondary_admissions
+            .as_mut()
+            .expect("admissions")
+            .secondaries[0];
+        let attempt = admission.initial_recovery.as_ref().expect("attempt");
+        assert!(
+            !attempt.revoked.is_cancelled(),
+            "same-turn retry restores only the rolled-back grant"
+        );
+
+        let grant = Arc::new(OnDemandGrant {
+            revoked: attempt.revoked.clone(),
+            state: Mutex::new(OnDemandGrantState::default()),
+        });
+        let guard = OnDemandGrant::acquire(&grant).expect("grant");
+        admission.on_demand_grant = Some(grant);
+        drop(guard);
+        admission
+            .initial_recovery
+            .as_ref()
+            .expect("attempt")
+            .revoke();
+        environments.retry_rolled_back_grant(&mut state, &rejection, "turn");
+        let attempt = state
+            .default_secondary_admissions
+            .as_ref()
+            .expect("admissions")
+            .secondaries[0]
+            .initial_recovery
+            .as_ref()
+            .expect("attempt");
+        assert!(
+            attempt.revoked.is_cancelled(),
+            "owner revocation must not be restored"
+        );
+    }
+
+    #[tokio::test]
+    async fn pending_initial_verification_remains_eligible_until_registration_changes() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+        let manager = Arc::new(EnvironmentManager::default_for_tests());
+        manager
+            .upsert_environment(
+                "pending-worker".to_string(),
+                format!("ws://{}", listener.local_addr().expect("address")),
+                None,
+            )
+            .expect("registration");
+        let registration = manager
+            .get_environment("pending-worker")
+            .expect("registered");
+        let local = TurnEnvironmentSelection {
+            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+            cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+            workspace_roots: Vec::new(),
+            config: EnvironmentConfigState::FromThread,
+            selected_capability_roots: Default::default(),
+        };
+        let rejection = TurnEnvironmentSelection {
+            environment_id: "pending-worker".to_string(),
+            config: EnvironmentConfigState::StartupUnavailable,
+            ..local.clone()
+        };
+        let environments =
+            resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
+                .await;
+        let original = Arc::new(InitialDefaultSecondary::new(
+            rejection.clone(),
+            InitialSecondaryRegistration::Existing(Arc::downgrade(&registration)),
+            CancellationToken::new(),
+            Some(BackgroundSecondaryVerification {
+                limit: Arc::new(Semaphore::new(1)),
+                manager: Arc::downgrade(&manager),
+                pending: Mutex::new(None),
+            }),
+            None,
+        ));
+        let admissions = environments
+            .begin_default_secondary_admissions(
+                &[local, rejection],
+                &[DefaultSecondaryEnvironment::InitiallyUnavailable(original)],
+            )
+            .expect("admission");
+        let home = tempfile::tempdir().expect("codex home");
+        let config = crate::config::ConfigBuilder::default()
+            .codex_home(home.path().to_path_buf())
+            .build()
+            .await
+            .expect("config");
+        let denied = environments.snapshot_now();
+        environments
+            .verify_default_secondaries(&config, admissions, denied)
+            .await;
+        let admissions = {
+            let state = environments.state.lock().expect("state");
+            let admissions = state
+                .default_secondary_admissions
+                .as_ref()
+                .expect("admissions");
+            let admission = &admissions.secondaries[0];
+            assert!(admission.verified.is_none());
+            let attempt = admission.initial_recovery.as_ref().expect("attempt");
+            assert!(!attempt.authority.is_cancelled());
+            assert!(!attempt.revoked.is_cancelled());
+            admissions.clone()
+        };
+
+        manager
+            .upsert_environment(
+                "pending-worker".to_string(),
+                "ws://127.0.0.1:1".to_string(),
+                None,
+            )
+            .expect("replace registration");
+        let denied = environments.snapshot_now();
+        environments
+            .verify_default_secondaries(&config, admissions, denied)
+            .await;
+        let state = environments.state.lock().expect("state");
+        let admission = &state
+            .default_secondary_admissions
+            .as_ref()
+            .expect("admissions")
+            .secondaries[0];
+        let attempt = admission.initial_recovery.as_ref().expect("attempt");
+        assert!(attempt.authority.is_cancelled());
+        assert!(attempt.revoked.is_cancelled());
+    }
+
+    #[tokio::test]
     async fn failed_environment_cannot_be_inherited_by_spawn_agent() {
         let mut snapshot = super::TurnEnvironmentSnapshot {
             environments: vec![super::TurnEnvironmentState::Failed {
@@ -2576,6 +3434,7 @@ mod tests {
                 },
                 error: "environment is unavailable".to_string(),
             }],
+            ..Default::default()
         };
         let error = snapshot
             .to_spawn_selections()
@@ -2812,12 +3671,27 @@ mod tests {
                 &[DefaultSecondaryEnvironment::Ready(default_secondary)],
             )
             .expect("default secondary admission");
+        let grant = Arc::new(OnDemandGrant {
+            revoked: CancellationToken::new(),
+            state: Mutex::new(OnDemandGrantState::default()),
+        });
+        let guard = OnDemandGrant::acquire(&grant).expect("pending grant");
+        admissions.secondaries[0].on_demand_grant = Some(grant);
         admissions.secondaries[0].verified = Some(verified);
         environments
             .state
             .lock()
             .expect("environment state")
             .default_secondary_admissions = Some(admissions);
+        assert_eq!(
+            environments.snapshot_now().to_selections(),
+            vec![local.clone()]
+        );
+        assert_eq!(
+            environments.snapshot_for_on_demand(&guard).to_selections(),
+            selections
+        );
+        assert!(guard.commit(&CancellationToken::new()));
         assert_eq!(environments.snapshot_now().to_selections(), selections);
         assert!(
             environments
@@ -2885,13 +3759,16 @@ mod tests {
         };
         let environments =
             resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
-        let original = Arc::new(InitialDefaultSecondary {
-            rejection: rejection.clone(),
-            registration: InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
-            revoked: CancellationToken::new(),
-            background: None,
-        });
-        let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
+        let original = Arc::new(InitialDefaultSecondary::new(
+            rejection.clone(),
+            InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
+            CancellationToken::new(),
+            None,
+            None,
+        ));
+        let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
+            Arc::clone(&original),
+        )];
         let admissions = environments
             .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
             .expect("exact startup rejection");
@@ -2900,6 +3777,46 @@ mod tests {
             .initial_recovery
             .as_ref()
             .expect("initial attempt");
+        let inherited_snapshot = environments.snapshot_now();
+        let inherited_defaults =
+            inherited_snapshot.child_default_secondaries(&environments.environment_manager);
+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(child)] =
+            inherited_defaults.as_slice()
+        else {
+            panic!("child must inherit verification eligibility");
+        };
+        assert!(!Arc::ptr_eq(child, &original));
+        assert_eq!(
+            child.inherited_config.as_ref(),
+            match &admission.selection.config {
+                EnvironmentConfigState::Ready(config) => Some(config),
+                _ => None,
+            }
+        );
+        child.revoke();
+        assert!(
+            !original.revoked.is_cancelled(),
+            "a child cannot revoke its parent"
+        );
+        let inherited_defaults =
+            inherited_snapshot.child_default_secondaries(&environments.environment_manager);
+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(child)] =
+            inherited_defaults.as_slice()
+        else {
+            panic!("new child must inherit verification eligibility");
+        };
+        original.revoke_inherited_authority();
+        assert!(
+            child.revoked.is_cancelled(),
+            "a parent settings change revokes children"
+        );
+        assert!(
+            inherited_snapshot
+                .child_default_secondaries(&environments.environment_manager)
+                .is_empty(),
+            "a stale snapshot cannot derive new child authority after revocation"
+        );
+        assert!(!original.revoked.is_cancelled());
         let mut verified = TurnEnvironment::new(
             admission.selection.clone(),
             EnvironmentConfigOrigin::Thread,
@@ -2912,6 +3829,7 @@ mod tests {
         }));
         let inherited = TurnEnvironmentSnapshot {
             environments: vec![TurnEnvironmentState::Ready(verified)],
+            ..Default::default()
         };
         assert_eq!(
             inherited.inheritable_requests(),
@@ -2977,12 +3895,13 @@ mod tests {
         let environments =
             resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
                 .await;
-        let original = Arc::new(InitialDefaultSecondary {
-            rejection: rejection.clone(),
-            registration: InitialSecondaryRegistration::First(Arc::new(capture)),
-            revoked: CancellationToken::new(),
-            background: None,
-        });
+        let original = Arc::new(InitialDefaultSecondary::new(
+            rejection.clone(),
+            InitialSecondaryRegistration::First(Arc::new(capture)),
+            CancellationToken::new(),
+            None,
+            None,
+        ));
         let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
         let admissions = environments
             .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
@@ -3016,12 +3935,13 @@ mod tests {
         let environments =
             resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
                 .await;
-        let original = Arc::new(InitialDefaultSecondary {
-            rejection: rejection.clone(),
-            registration: InitialSecondaryRegistration::First(Arc::new(capture)),
-            revoked: CancellationToken::new(),
-            background: None,
-        });
+        let original = Arc::new(InitialDefaultSecondary::new(
+            rejection.clone(),
+            InitialSecondaryRegistration::First(Arc::new(capture)),
+            CancellationToken::new(),
+            None,
+            None,
+        ));
         let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
         assert!(
             environments
@@ -3276,6 +4196,7 @@ url = "ws://127.0.0.1:8765"
                     /*shell*/ None,
                 )),
             ],
+            ..Default::default()
         };
 
         assert!(snapshot.primary().is_none());
@@ -3945,6 +4866,7 @@ url = "ws://127.0.0.1:8765"
             ShellSnapshot::disabled(),
             TurnEnvironmentSnapshot {
                 environments: vec![TurnEnvironmentState::Ready(inherited)],
+                ..Default::default()
             },
             /*non_blocking_snapshots*/ false,
             /*executor_discovery*/ None,
@@ -4112,6 +5034,7 @@ url = "ws://127.0.0.1:8765"
                 remote_environment.clone(),
                 /*shell*/ None,
             ))],
+            ..Default::default()
         };
         let multiple = TurnEnvironmentSnapshot {
             environments: vec![
@@ -4129,6 +5052,7 @@ url = "ws://127.0.0.1:8765"
                 )),
                 TurnEnvironmentState::Ready(local.primary().expect("local environment").clone()),
             ],
+            ..Default::default()
         };
 
         assert_eq!(local.single_local_environment_cwd(), Some(cwd.clone()));
@@ -4162,6 +5086,7 @@ url = "ws://127.0.0.1:8765"
                 attachment,
                 owner_config_result: None,
             })],
+            ..Default::default()
         };
 
         assert_eq!(snapshot.local_environment_cwd(), Some(cwd));

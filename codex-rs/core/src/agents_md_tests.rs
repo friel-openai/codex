@@ -430,6 +430,7 @@ fn resolved_local_environments<const N: usize>(
                 ))
             })
             .collect(),
+        ..Default::default()
     }
 }
 
@@ -1483,6 +1484,68 @@ async fn project_doc_byte_limit_is_shared_across_environments() {
             secondary.path().display()
         )
     );
+}
+
+#[tokio::test]
+async fn verified_secondary_requires_complete_instructions_within_shared_budget() {
+    let primary = tempfile::tempdir().expect("primary tempdir");
+    let secondary = tempfile::tempdir().expect("secondary tempdir");
+    fs::write(primary.path().join("AGENTS.md"), "ABCDE").unwrap();
+    let mut config = make_config(&primary, /*limit*/ 10, /*instructions*/ None).await;
+    let mut environments = resolved_local_environments([
+        ("primary", config.cwd.clone()),
+        ("secondary", secondary.abs()),
+    ]);
+    let expected = LoadedAgentsMd {
+        entries: vec![InstructionEntry {
+            contents: "VWXYZ".to_string(),
+            provenance: project_provenance(secondary.abs().join("AGENTS.md"), secondary.abs()),
+        }],
+        ..Default::default()
+    };
+    let TurnEnvironmentState::Ready(worker) = &mut environments.environments[1] else {
+        panic!("ready secondary");
+    };
+    worker.verified_project_instructions = Some(Arc::new(expected.clone()));
+
+    let loaded = load_project_instructions(&config, &environments, &mut Vec::new())
+        .await
+        .expect("exact budget must fit");
+    assert!(loaded.includes_project_entries(&expected));
+    for limit in [5, 7] {
+        config.project_doc_max_bytes = limit;
+        let error = load_project_instructions(&config, &environments, &mut Vec::new())
+            .await
+            .expect_err("exhausted or partial budget must not admit the worker");
+        assert_eq!(
+            error
+                .get_ref()
+                .and_then(|error| error.downcast_ref::<VerifiedInstructionBudgetExceeded>())
+                .map(|error| error.environment_id.as_str()),
+            Some("secondary"),
+        );
+    }
+}
+
+#[tokio::test]
+async fn remote_verification_rejects_truncated_or_disabled_instruction_budget() {
+    let root = tempfile::tempdir().expect("tempdir");
+    fs::write(root.path().join("AGENTS.md"), "ABCDE").unwrap();
+    let mut config = make_config(&root, /*limit*/ 5, /*instructions*/ None).await;
+    let environments = resolved_local_environments([("secondary", config.cwd.clone())]);
+    let worker = environments.primary().expect("environment");
+    let loaded = verify_remote_project_instructions(&config, worker)
+        .await
+        .expect("exact budget must fit");
+    assert_eq!(loaded.text(), "ABCDE");
+    for limit in [0, 4] {
+        config.project_doc_max_bytes = limit;
+        assert!(
+            verify_remote_project_instructions(&config, worker)
+                .await
+                .is_err()
+        );
+    }
 }
 
 #[tokio::test]

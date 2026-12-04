@@ -577,6 +577,7 @@ fn failure_context_limits_total_detail_bytes_at_utf8_boundaries() {
                 error: "界".repeat(300),
             })
             .collect(),
+        ..Default::default()
     };
     let states = environment_states(&snapshot, /*per_environment*/ false);
     let details: Vec<_> = states
