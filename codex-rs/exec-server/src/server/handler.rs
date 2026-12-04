@@ -65,6 +65,9 @@ use crate::protocol::InitializeParams;
 use crate::protocol::InitializeResponse;
 use crate::protocol::ReadParams;
 use crate::protocol::ReadResponse;
+use crate::protocol::SelectedWorkerPrepareParams;
+use crate::protocol::SelectedWorkerPrepareResponse;
+use crate::protocol::SelectedWorkerStartParams;
 use crate::protocol::SignalParams;
 use crate::protocol::SignalResponse;
 use crate::protocol::TerminateParams;
@@ -211,6 +214,28 @@ impl ExecServerHandler {
                 },
             )
             .await
+    }
+
+    pub(crate) fn selected_worker_prepare(
+        &self,
+        _params: SelectedWorkerPrepareParams,
+    ) -> Result<SelectedWorkerPrepareResponse, JSONRPCErrorError> {
+        self.require_initialized_for("selected worker admission")?;
+        Err(invalid_request(
+            "selected-worker admission is not supported".to_string(),
+        ))
+    }
+
+    pub(crate) fn selected_worker_start(
+        &self,
+        params: SelectedWorkerStartParams,
+    ) -> Result<ExecResponse, JSONRPCErrorError> {
+        let session = self.require_initialized_for("selected worker admission")?;
+        let _matched = session.check_selected_worker_candidate(&params.token, &params.operation);
+        // A matching candidate is not config, MCP, approval, or process-lifetime authority.
+        Err(invalid_request(
+            "selected-worker admission is not supported".to_string(),
+        ))
     }
 
     pub(crate) fn environment_info(&self) -> Result<EnvironmentInfo, JSONRPCErrorError> {
