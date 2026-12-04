@@ -225,6 +225,50 @@ async fn next_callback_event(
 }
 
 #[tokio::test]
+async fn stdio_wait_reports_expired_completed_result() {
+    let provider = ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(
+        codex_utils_cargo_bin::cargo_bin("codex-code-mode-host").expect("host binary"),
+    );
+    let session = provider.create_session().await.expect("create session");
+    let (delegate, mut events) = CancellationDelegate::new();
+
+    // Exceed the per-session limit by one. Completion order need not match
+    // admission order, so wait for the host to identify the evicted cell.
+    for _ in 0..129 {
+        let response = execute(
+            &session,
+            execute_request("yield_control(); text('result');"),
+            delegate.clone(),
+        )
+        .await;
+        assert!(matches!(response, RuntimeResponse::Yielded { .. }));
+    }
+    let Some(CallbackEvent::CellClosed(cell_id)) = events.recv().await else {
+        panic!("expected the evicted cell to close");
+    };
+    let outcome = session
+        .wait(
+            WaitRequest {
+                cell_id: cell_id.clone(),
+                yield_time_ms: 60_000,
+                max_output_tokens: None,
+            },
+            /*preempt*/ None,
+        )
+        .await
+        .expect("wait for evicted cell");
+    assert!(matches!(
+        outcome,
+        WaitOutcome::MissingCell(RuntimeResponse::Result {
+            cell_id: expired,
+            error_text: Some(error),
+            ..
+        }) if expired == cell_id && error.contains("completed result expired due to retention limits")
+    ));
+    session.shutdown().await.expect("shutdown session");
+}
+
+#[tokio::test]
 async fn interrupt_yields_observations_without_stopping_the_cell() {
     let provider = ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(
         codex_utils_cargo_bin::cargo_bin("codex-code-mode-host").expect("host binary"),

@@ -51,7 +51,6 @@ use codex_protocol::turn_input::TurnInputMode;
 use codex_protocol::user_input::UserInput;
 use codex_thread_store::ReadThreadParams;
 use codex_user_input::ResolvedUserInput;
-use futures::StreamExt;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
