@@ -3076,6 +3076,11 @@ fn restricted_workspace_worker_profile(
     }
     let profile = live.permission_profile();
     let network = profile.network_sandbox_policy();
+    let retained_profile = retained
+        .permission_profile()
+        .clone()
+        .materialize_project_roots_with_path_uris(roots);
+    let retained_policy = retained_profile.file_system_sandbox_policy();
     if ![false, true].into_iter().any(|exclude_tmpdir| {
         [false, true].into_iter().any(|exclude_slash_tmp| {
             let template = PermissionProfile::workspace_write_with(
@@ -3092,12 +3097,21 @@ fn restricted_workspace_worker_profile(
             }
             let template_policy = template.file_system_sandbox_policy();
             let mut comparison = profile.file_system_sandbox_policy();
-            // The template already grants global reads. Extra literal read entries
-            // can only restrict writes; keep them in the actual worker policy.
+            // Ignore these entries only for template recognition; the worker keeps them.
+            // Matching the whole write entry also preserves its missing-path behavior.
             comparison.entries.retain(|entry| {
-                template_policy.entries.contains(entry)
-                    || entry.access != FileSystemAccessMode::Read
-                    || !matches!(&entry.path, FileSystemPath::Path { .. })
+                if template_policy.entries.contains(entry) {
+                    return true;
+                }
+                match (&entry.path, entry.access) {
+                    (FileSystemPath::Path { .. }, FileSystemAccessMode::Read) => false,
+                    (FileSystemPath::Path { .. }, FileSystemAccessMode::Write)
+                        if retained_policy.entries.contains(entry) =>
+                    {
+                        false
+                    }
+                    _ => true,
+                }
             });
             PermissionProfile::from_runtime_permissions(&comparison, network) == template
         })
@@ -3107,15 +3121,10 @@ fn restricted_workspace_worker_profile(
     let worker = profile
         .clone()
         .materialize_project_roots_with_path_uris(roots);
-    let retained_profile = retained
-        .permission_profile()
-        .clone()
-        .materialize_project_roots_with_path_uris(roots);
     if worker.network_sandbox_policy() != retained_profile.network_sandbox_policy() {
         return None;
     }
     let mut worker_policy = worker.file_system_sandbox_policy();
-    let retained_policy = retained_profile.file_system_sandbox_policy();
     if worker_policy.kind != retained_policy.kind
         || worker_policy.glob_scan_max_depth != retained_policy.glob_scan_max_depth
         || worker_policy
