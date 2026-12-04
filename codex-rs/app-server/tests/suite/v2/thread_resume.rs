@@ -3708,12 +3708,12 @@ async fn resume_with_equivalent_workspace_permissions_preserves_running_goal_sup
 }
 
 #[tokio::test]
-async fn resume_rejects_stricter_permissions_while_supervisor_is_running() -> Result<()> {
+async fn resume_with_stricter_permissions_preserves_running_supervisor() -> Result<()> {
     assert_resume_preserves_running_goal_supervisor(
         false,
         false,
         Some(":read-only"),
-        true,
+        false,
         false,
         None,
     )
@@ -3721,12 +3721,12 @@ async fn resume_rejects_stricter_permissions_while_supervisor_is_running() -> Re
 }
 
 #[tokio::test]
-async fn resume_rejects_changed_workspace_definition_while_supervisor_is_running() -> Result<()> {
+async fn resume_with_changed_workspace_definition_preserves_running_supervisor() -> Result<()> {
     assert_resume_preserves_running_goal_supervisor(
         false,
         false,
         Some(":workspace"),
-        true,
+        false,
         true,
         None,
     )
@@ -3734,9 +3734,16 @@ async fn resume_rejects_changed_workspace_definition_while_supervisor_is_running
 }
 
 #[tokio::test]
-async fn resume_rejects_changed_workspace_sandbox_while_supervisor_is_running() -> Result<()> {
-    assert_resume_preserves_running_goal_supervisor(false, false, None, true, true, Some("sandbox"))
-        .await
+async fn resume_with_changed_workspace_sandbox_preserves_running_supervisor() -> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(
+        false,
+        false,
+        None,
+        false,
+        true,
+        Some("sandbox"),
+    )
+    .await
 }
 
 #[tokio::test]
@@ -3780,12 +3787,12 @@ async fn resume_with_nonsecurity_config_preserves_running_supervisor() -> Result
 }
 
 #[tokio::test]
-async fn resume_rejects_changed_features_while_supervisor_is_running() -> Result<()> {
+async fn resume_with_changed_features_preserves_running_supervisor() -> Result<()> {
     assert_resume_preserves_running_goal_supervisor(
         false,
         false,
         Some(":workspace"),
-        true,
+        false,
         false,
         Some("feature_change"),
     )
@@ -3793,7 +3800,29 @@ async fn resume_rejects_changed_features_while_supervisor_is_running() -> Result
 }
 
 #[tokio::test]
-async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -> Result<()> {
+async fn subscribed_desktop_resume_with_partial_config_preserves_running_supervisor() -> Result<()>
+{
+    for config in [
+        "partial_features_dotted",
+        "partial_features_nested",
+        "pages",
+        "filtered_search",
+    ] {
+        assert_resume_preserves_running_goal_supervisor(
+            false,
+            false,
+            Some(":workspace"),
+            false,
+            false,
+            Some(config),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_reports_active_permissions_and_next_turn_applies_requested_profile() -> Result<()> {
     let (release_supervisor, supervisor_gate) = oneshot::channel();
     let (server, _) = start_streaming_sse_server(vec![
         ungated_goal_response(responses::sse_completed("user-turn")),
@@ -3810,6 +3839,7 @@ async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -
                 responses::ev_completed("supervisor"),
             ]),
         }],
+        ungated_goal_response(responses::sse_completed("restricted-turn")),
     ])
     .await;
     let codex_home = TempDir::new()?;
@@ -3913,17 +3943,33 @@ async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -
             ..Default::default()
         })
         .await?;
-    let error: JSONRPCError = timeout(
+    let warning = timeout(
         DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_error_message(RequestId::Integer(resume)),
+        mcp.read_stream_until_notification_message("warning"),
     )
     .await??;
     assert!(
-        error
-            .error
-            .message
-            .contains("requested permission or security overrides")
+        warning
+            .params
+            .expect("warning parameters")
+            .to_string()
+            .contains("requested settings could not be applied or verified")
     );
+    let rejoined: ThreadResumeResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume)).await??;
+    assert_eq!(rejoined.thread.session_id, active.thread.session_id);
+    assert_eq!(rejoined.sandbox, active.sandbox);
+    assert_eq!(
+        rejoined.active_permission_profile,
+        active.active_permission_profile
+    );
+    assert_eq!(rejoined.cwd, active.cwd);
+    assert_eq!(
+        rejoined.runtime_workspace_roots,
+        active.runtime_workspace_roots
+    );
+    assert_eq!(rejoined.approval_policy, active.approval_policy);
+    assert_eq!(rejoined.approvals_reviewer, active.approvals_reviewer);
     assert_eq!(server.requests().await.len(), 2);
     let state_db = StateRuntime::init(
         codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
@@ -3954,12 +4000,54 @@ async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -
     })
     .await??;
     assert_eq!(server.requests().await.len(), 2);
+    let turn = mcp
+        .send_turn_start_request(TurnStartParams {
+            thread_id: thread_id.clone(),
+            input: vec![UserInput::Text {
+                text: "continue with the requested profile".to_string(),
+                text_elements: Vec::new(),
+            }],
+            permissions: Some(":workspace".to_string()),
+            ..Default::default()
+        })
+        .await?;
+    let _: TurnStartResponse = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(turn)).await??;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_notification_message("turn/completed"),
+    )
+    .await??;
+    let probe = mcp
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id,
+            exclude_turns: true,
+            ..Default::default()
+        })
+        .await?;
+    let restricted: ThreadResumeResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(probe)).await??;
+    assert_ne!(
+        restricted.active_permission_profile,
+        active.active_permission_profile
+    );
+    let AppSandboxPolicy::WorkspaceWrite {
+        writable_roots,
+        network_access,
+        ..
+    } = &restricted.sandbox
+    else {
+        anyhow::bail!("expected the workspace-write policy after turn admission");
+    };
+    assert!(!network_access);
+    for root in &roots {
+        assert!(!writable_roots.contains(root));
+    }
     server.shutdown().await;
     Ok(())
 }
 
 #[tokio::test]
-async fn resume_rejects_security_configuration_while_supervisor_is_running() -> Result<()> {
+async fn resume_with_security_configuration_preserves_running_supervisor() -> Result<()> {
     for security_override in [
         "config",
         "cwd",
@@ -3971,7 +4059,7 @@ async fn resume_rejects_security_configuration_while_supervisor_is_running() -> 
             false,
             false,
             None,
-            true,
+            false,
             false,
             Some(security_override),
         )
@@ -4020,9 +4108,21 @@ async fn assert_resume_preserves_running_goal_supervisor(
     let config = mock_responses_config(server.uri())
         .with_sandbox_mode("workspace-write")
         .enable_feature(Feature::Goals)
-        .enable_feature(Feature::GoalSupervisor);
+        .enable_feature(Feature::GoalSupervisor)
+        .enable_feature(Feature::TuiExtensionsStatusLine);
     let config = if change_workspace_definition || security_override == Some("config") {
         config.with_extra_config("[sandbox_workspace_write]\nnetwork_access = true")
+    } else {
+        config
+    };
+    let config = if security_override == Some("pages") {
+        config.with_extra_config(
+            "[apps.connector_openai_pages.tools.create_presentation]\nenabled = false\n\
+             [apps.connector_openai_pages.tools.create_spreadsheet]\nenabled = false\n\
+             [apps.connector_openai_pages.tools.create_canvas]\nenabled = false\n\
+             [apps.connector_openai_pages.tools.execute_artifact_code]\nenabled = false\n\
+             [apps.connector_openai_pages.tools.inspect_artifact]\nenabled = false",
+        )
     } else {
         config
     };
@@ -4069,7 +4169,16 @@ async fn assert_resume_preserves_running_goal_supervisor(
     }
     let initial_resume = if matches!(
         security_override,
-        Some("features" | "features_stale" | "nonsecurity" | "feature_change")
+        Some(
+            "features"
+                | "features_stale"
+                | "nonsecurity"
+                | "feature_change"
+                | "partial_features_dotted"
+                | "partial_features_nested"
+                | "pages"
+                | "filtered_search"
+        )
     ) {
         let request = mcp
             .send_thread_resume_request(ThreadResumeParams {
@@ -4080,16 +4189,23 @@ async fn assert_resume_preserves_running_goal_supervisor(
             .await?;
         let response: ThreadResumeResponse =
             timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request)).await??;
-        let unsubscribe = mcp
-            .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
-                thread_id: thread_id.to_string(),
-            })
-            .await?;
-        timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_response_message(RequestId::Integer(unsubscribe)),
-        )
-        .await??;
+        if !matches!(
+            security_override,
+            Some(
+                "partial_features_dotted" | "partial_features_nested" | "pages" | "filtered_search"
+            )
+        ) {
+            let unsubscribe = mcp
+                .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
+                    thread_id: thread_id.to_string(),
+                })
+                .await?;
+            timeout(
+                DEFAULT_READ_TIMEOUT,
+                mcp.read_stream_until_response_message(RequestId::Integer(unsubscribe)),
+            )
+            .await??;
+        }
         Some(response)
     } else {
         None
@@ -4107,8 +4223,13 @@ async fn assert_resume_preserves_running_goal_supervisor(
             developer_instructions: mismatch.then(|| "different instructions".to_string()),
             permissions: permissions.map(str::to_string),
             sandbox: (security_override == Some("sandbox")).then_some(SandboxMode::WorkspaceWrite),
-            cwd: (security_override == Some("cwd"))
-                .then(|| codex_home.path().display().to_string()),
+            cwd: if security_override == Some("cwd") {
+                Some(codex_home.path().display().to_string())
+            } else {
+                initial_resume
+                    .as_ref()
+                    .map(|response| response.cwd.as_path().to_string_lossy().into_owned())
+            },
             runtime_workspace_roots: if security_override == Some("roots") {
                 Some(Vec::new())
             } else {
@@ -4139,6 +4260,44 @@ async fn assert_resume_preserves_running_goal_supervisor(
                     [("model_reasoning_effort".to_string(), json!("high"))]
                         .into_iter()
                         .collect(),
+                ),
+                Some("partial_features_dotted") => Some(
+                    [("features.goals".to_string(), json!(true))]
+                        .into_iter()
+                        .collect(),
+                ),
+                Some("partial_features_nested") => Some(
+                    [("features".to_string(), json!({"goals": true}))]
+                        .into_iter()
+                        .collect(),
+                ),
+                Some("pages") => Some(
+                    [(
+                        "apps".to_string(),
+                        json!({
+                            "connector_openai_pages": {"tools": {
+                                "create_presentation": {"enabled": false},
+                                "create_spreadsheet": {"enabled": false},
+                                "create_canvas": {"enabled": false},
+                                "execute_artifact_code": {"enabled": false},
+                                "inspect_artifact": {"enabled": false}
+                            }}
+                        }),
+                    )]
+                    .into_iter()
+                    .collect(),
+                ),
+                Some("filtered_search") => Some(
+                    [
+                        ("web_search".to_string(), json!("disabled")),
+                        (
+                            "features".to_string(),
+                            json!({"goals": true, "standalone_web_search": false}),
+                        ),
+                        ("search_service".to_string(), json!({"enabled": false})),
+                    ]
+                    .into_iter()
+                    .collect(),
                 ),
                 Some("default_permissions") => Some(
                     [("default_permissions".to_string(), json!(":read-only"))]
@@ -4176,6 +4335,20 @@ async fn assert_resume_preserves_running_goal_supervisor(
     } else {
         let resumed: ThreadResumeResponse =
             timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
+        if let Some(active) = initial_resume.as_ref() {
+            assert_eq!(resumed.sandbox, active.sandbox);
+            assert_eq!(
+                resumed.active_permission_profile,
+                active.active_permission_profile
+            );
+            assert_eq!(resumed.cwd, active.cwd);
+            assert_eq!(
+                resumed.runtime_workspace_roots,
+                active.runtime_workspace_roots
+            );
+            assert_eq!(resumed.approval_policy, active.approval_policy);
+            assert_eq!(resumed.approvals_reviewer, active.approvals_reviewer);
+        }
         Some(resumed.thread.session_id)
     };
     let rejoin_id = mcp
