@@ -13491,6 +13491,7 @@ async fn capability_roots_require_turn_environment_selection() {
     );
     let selected_environments = TurnEnvironmentSnapshot {
         environments: vec![TurnEnvironmentState::Ready(environment)],
+        ..Default::default()
     };
 
     let unselected_roots = session
@@ -13559,6 +13560,7 @@ async fn conflicting_ready_environment_root_ids_keep_first_location() {
             .into_iter()
             .map(TurnEnvironmentState::Ready)
             .collect(),
+        ..Default::default()
     };
 
     let resolved_roots = session
