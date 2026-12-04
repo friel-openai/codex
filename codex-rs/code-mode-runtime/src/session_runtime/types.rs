@@ -6,6 +6,7 @@ use std::time::Duration;
 use serde_json::Value as JsonValue;
 use tokio_util::sync::CancellationToken;
 
+use super::retention::RetentionLease;
 use crate::output::OutputCollector;
 
 /// Identifies one execution cell within a session runtime.
@@ -74,6 +75,8 @@ pub(crate) enum CellEvent {
         error_text: Option<String>,
         /// Time the completed result spent waiting for an observer.
         result_buffered_for: Duration,
+        /// Keeps a completed-result reservation alive through observation conversion.
+        retention: Option<Arc<RetentionLease>>,
     },
     Terminated {
         content_items: OutputCollector,
@@ -137,6 +140,13 @@ pub(crate) trait SessionRuntimeDelegate: Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), String>> + Send;
 
     fn cell_closed(&self, cell_id: &CellId);
+
+    /// The runtime and its callbacks have stopped; the cell route may still exist.
+    fn cell_stopped(&self, _cell_id: &CellId) {}
+
+    fn retained_result_metadata_bytes(&self, _cell_id: &CellId) -> usize {
+        0
+    }
 }
 
 /// A failure reported by a session runtime operation.
@@ -149,6 +159,7 @@ pub(crate) enum Error {
     BusyObserver(CellId),
     AlreadyTerminating(CellId),
     ClosedCell(CellId),
+    ExpiredCell(CellId),
     Runtime(String),
 }
 
@@ -172,6 +183,12 @@ impl fmt::Display for Error {
             }
             Self::ClosedCell(cell_id) => {
                 write!(formatter, "exec cell {cell_id} closed unexpectedly")
+            }
+            Self::ExpiredCell(cell_id) => {
+                write!(
+                    formatter,
+                    "exec cell {cell_id} completed result expired due to retention limits"
+                )
             }
             Self::Runtime(error_text) => formatter.write_str(error_text),
         }

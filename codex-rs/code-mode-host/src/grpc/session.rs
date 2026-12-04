@@ -17,6 +17,7 @@ use codex_code_mode_protocol::TerminateRequest;
 use codex_code_mode_protocol::WaitOutcome;
 use codex_code_mode_protocol::grpc as proto;
 use codex_code_mode_protocol::host::MAX_PENDING_DELEGATE_CALLS;
+use codex_code_mode_runtime::CompletedCellRetention;
 use codex_code_mode_runtime::InProcessCodeModeSession;
 use codex_code_mode_runtime::ToolPreload;
 use serde_json::Value as JsonValue;
@@ -42,7 +43,7 @@ use crate::OUTGOING_CHANNEL_CAPACITY;
 
 pub(super) struct GrpcHostState {
     sessions: Mutex<HashMap<Uuid, Arc<GrpcSession>>>,
-    limits: HostLimits,
+    pub(super) limits: HostLimits,
     delegate_permits: Arc<Semaphore>,
     control_permits: Arc<Semaphore>,
 }
@@ -63,6 +64,7 @@ pub(super) struct SessionState {
     pub(super) cells: HashMap<String, ExecutionState>,
     pending_executions: HashSet<String>,
     pending_closures: HashSet<String>,
+    pending_stops: HashSet<String>,
     pub(super) seen_executions: BoundedIds,
     pub(super) execution_yields: HashMap<String, CancellationToken>,
     pub(super) yielded_executions: BoundedIds,
@@ -80,7 +82,7 @@ pub(super) struct ExecutionState {
     pub(super) execution_id: String,
     pub(super) traceparent: Option<String>,
     pub(super) tool_call_sequence: u64,
-    permit: OwnedSemaphorePermit,
+    permit: Option<OwnedSemaphorePermit>,
 }
 
 pub(super) struct ToolSubscription {
@@ -127,7 +129,7 @@ impl GrpcHostState {
             Arc::clone(&self.delegate_permits),
             options,
             max_pending_delegate_calls,
-            tool_preloads,
+            Arc::clone(&self.limits.retained_results),
         );
         events
             .try_send(Ok(proto::SessionEvent {
@@ -230,7 +232,7 @@ impl GrpcSession {
         delegate_permits: Arc<Semaphore>,
         options: CodeModeSessionOptions,
         max_pending_delegate_calls: usize,
-        tool_preloads: &'static [ToolPreload],
+        retained_results: Arc<CompletedCellRetention>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|weak: &Weak<Self>| {
             let failure_session = weak.clone();
@@ -242,10 +244,10 @@ impl GrpcSession {
             });
             Self {
                 id,
-                runtime: Arc::new(InProcessCodeModeSession::with_options_and_tool_preloads(
+                runtime: Arc::new(InProcessCodeModeSession::with_options_and_retention(
                     options,
                     Some(failure_handler),
-                    tool_preloads,
+                    retained_results,
                 )),
                 closed,
                 state: Mutex::new(SessionState::default()),
@@ -331,6 +333,7 @@ impl GrpcSession {
         if !state.pending_executions.remove(&execution_id) {
             return Err(Status::cancelled("code-mode execution was abandoned"));
         }
+        let stopped = state.pending_stops.remove(&cell_id);
         let Entry::Vacant(entry) = state.cells.entry(cell_id.clone()) else {
             return Err(Status::internal(
                 "code-mode runtime reused an active cell ID",
@@ -340,7 +343,7 @@ impl GrpcSession {
             execution_id,
             traceparent,
             tool_call_sequence: 0,
-            permit,
+            permit: (!stopped).then_some(permit),
         });
         let closed = state.pending_closures.remove(&cell_id);
         let closed_execution = closed.then(|| state.cells.remove(&cell_id)).flatten();
@@ -418,6 +421,40 @@ impl GrpcSession {
         if let Some(execution) = execution {
             self.send_cell_closed(cell_id, execution);
         }
+        self.cells_changed.notify_waiters();
+    }
+
+    #[cfg(test)]
+    pub(super) fn fill_event_output(&self) {
+        self.events.fill_output();
+    }
+
+    #[cfg(test)]
+    pub(super) async fn wait_for_cell_close(&self, cell_id: &str) {
+        loop {
+            let changed = self.cells_changed.notified();
+            if !self
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .cells
+                .contains_key(cell_id)
+            {
+                return;
+            }
+            changed.await;
+        }
+    }
+
+    pub(super) fn stop_cell(&self, cell_id: &str) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(execution) = state.cells.get_mut(cell_id) {
+            execution.permit.take();
+        } else if state.pending_stops.len() < MAX_ACTIVE_CELLS {
+            state.pending_stops.insert(cell_id.to_string());
+        } else {
+            self.closed.cancel();
+        }
     }
 
     fn send_cell_closed(&self, cell_id: &str, execution: ExecutionState) {
@@ -427,7 +464,7 @@ impl GrpcSession {
                 cell_id: cell_id.to_string(),
                 final_tool_call_sequence: execution.tool_call_sequence,
             }),
-            Some(execution.permit),
+            execution.permit,
         );
     }
 
