@@ -10,6 +10,102 @@ use pretty_assertions::assert_eq;
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::Notify;
 
+#[test]
+fn published_executor_config_requires_the_same_selection_and_environment() {
+    use codex_protocol::protocol::EnvironmentConfigState;
+    use codex_protocol::protocol::TurnEnvironmentSelection;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use codex_utils_path_uri::PathUri;
+
+    let cwd = AbsolutePathBuf::current_dir().expect("cwd");
+    let selection = TurnEnvironmentSelection {
+        environment_id: "other-worker".to_string(),
+        cwd: PathUri::from_abs_path(&cwd),
+        workspace_roots: Vec::new(),
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let environment = Arc::new(Environment::default_for_tests());
+    let mut config = crate::mcp::tests::test_mcp_config(cwd.to_path_buf());
+    let mut catalog = crate::ResolvedMcpCatalog::builder();
+    let mut executor: codex_config::McpServerConfig = serde_json::from_value(serde_json::json!({
+        "url": "http://127.0.0.1:9", "environment_id": "other-worker"
+    }))
+    .expect("executor config");
+    executor.enabled = false;
+    let executor_registration =
+        crate::McpServerRegistration::from_executor_config("docs".into(), executor);
+    catalog.register(executor_registration.clone());
+    let host: codex_config::McpServerConfig = serde_json::from_value(serde_json::json!({
+        "url": "http://127.0.0.1:10"
+    }))
+    .expect("host config");
+    catalog.register(crate::McpServerRegistration::from_config(
+        "docs".into(),
+        host,
+    ));
+    config.mcp_server_catalog = catalog.build();
+    let runtime = McpRuntime::empty(/*prefix_mcp_tool_names*/ true);
+    runtime.current.store(Arc::new(PublishedMcpRuntime {
+        connections: Arc::new(McpConnectionSet::empty(true)),
+        config: Some(Arc::new(config)),
+        auth: None,
+        auth_manager: None,
+        auth_token: None,
+        auth_owner: None,
+        auth_generation: Arc::new(()),
+        plugins_available: false,
+        ready_selected_capability_roots: Vec::new(),
+        environment_selections: vec![selection.clone()].into(),
+        ready_environments: HashMap::from([("other-worker".into(), Arc::clone(&environment))]),
+        resolved_environment_selections: HashMap::from([(
+            "other-worker".into(),
+            selection.clone(),
+        )]),
+        empty_executor_configs: HashMap::new(),
+        executor_configs: HashMap::from([(
+            "other-worker".into(),
+            (Arc::clone(&environment), vec![executor_registration]),
+        )]),
+        shutting_down: AtomicBool::new(false),
+        cached_binding: Mutex::new(None),
+    }));
+    assert!(
+        runtime
+            .published_empty_executor_config(&selection, &environment)
+            .is_none()
+    );
+    assert!(
+        runtime
+            .published_executor_config(&selection, &environment)
+            .is_none(),
+        "a local environment cannot supply remote evidence"
+    );
+    let replacement = Arc::new(Environment::default_for_tests());
+    assert!(
+        runtime
+            .published_empty_executor_config(&selection, &replacement)
+            .is_none()
+    );
+    assert!(
+        runtime
+            .published_executor_config(&selection, &replacement)
+            .is_none()
+    );
+    let mut changed = selection.clone();
+    changed.cwd = changed.cwd.join("other").expect("other cwd");
+    assert!(
+        runtime
+            .published_empty_executor_config(&changed, &environment)
+            .is_none()
+    );
+    assert!(
+        runtime
+            .published_executor_config(&changed, &environment)
+            .is_none()
+    );
+}
+
 fn publication_pause(runtime: &McpRuntime, submit_id: &str) -> Arc<RuntimePublicationPause> {
     let pause = Arc::new(RuntimePublicationPause {
         arrived: Notify::new(),
@@ -40,6 +136,16 @@ fn runtime_input(
         "startup_timeout_sec": 30,
     }))
     .unwrap();
+    runtime_input_for_config(home, pool, submit_id, context, server_config)
+}
+
+fn runtime_input_for_config(
+    home: &std::path::Path,
+    pool: McpConnectionPool,
+    submit_id: &str,
+    context: &McpRuntimeContext,
+    server_config: codex_config::McpServerConfig,
+) -> McpRuntimeInput {
     let mut catalog = crate::ResolvedMcpCatalog::builder();
     catalog.register(crate::McpServerRegistration::from_config(
         "test_server".to_owned(),
@@ -195,6 +301,187 @@ async fn concurrent_first_publications_converge_within_root_and_isolate_other_ro
     drop((first_binding, second_binding, other_binding));
     shutdown_bounded(&first).await;
     shutdown_bounded(&second).await;
+    shutdown_bounded(&other).await;
+}
+
+#[tokio::test]
+async fn invalidation_after_publication_gate_prevents_remote_mcp_start() {
+    let home = tempfile::tempdir().unwrap();
+    let (url, starts, server) = codex_exec_server_test_support::counting_executor()
+        .await
+        .unwrap();
+    let manager =
+        Arc::new(codex_exec_server_test_support::environment_manager_without_environments());
+    manager
+        .upsert_environment("worker".into(), url, None)
+        .unwrap();
+    let environment = manager.get_environment("worker").unwrap();
+    tokio::time::timeout(Duration::from_secs(5), environment.wait_until_ready())
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), environment.info())
+        .await
+        .unwrap()
+        .unwrap();
+    let bound = Arc::new(
+        environment
+            .connected_registry_view(CancellationToken::new())
+            .unwrap(),
+    );
+    let runtime = McpRuntime::empty(true);
+    let reservation = runtime.reserve_publication_if(|| true).unwrap();
+    let guarded = Arc::new(
+        bound
+            .with_dispatch_admission(reservation.dispatch_admission())
+            .unwrap(),
+    );
+    let status_context = McpRuntimeContext::new(manager, home.path().to_path_buf())
+        .with_selected_environments(Arc::default(), HashMap::from([("worker".into(), bound)]))
+        .with_blocked_executor_environments(HashSet::from(["worker".into()]));
+    let context = status_context
+        .clone()
+        .with_guarded_executor_environments(HashMap::from([("worker".into(), guarded)]));
+    let server_config: codex_config::McpServerConfig = serde_json::from_value(serde_json::json!({
+        "command": "synthetic-optional-server", "environment_id": "worker", "cwd": home.path()
+    }))
+    .unwrap();
+    let http_config: codex_config::McpServerConfig = serde_json::from_value(serde_json::json!({
+        "url": "http://127.0.0.1:9/mcp", "environment_id": "worker"
+    }))
+    .unwrap();
+    assert!(
+        status_context
+            .resolve_http_client("test_server", &http_config)
+            .is_err()
+    );
+    let mut input = runtime_input_for_config(
+        home.path(),
+        McpConnectionPool::default(),
+        "held-after-publication",
+        &context,
+        server_config.clone(),
+    );
+    let key = McpServerKey::in_environment("worker", "test_server");
+    let mut catalog = crate::ResolvedMcpCatalog::builder();
+    catalog.register(crate::McpServerRegistration::from_executor_config(
+        "test_server".into(),
+        server_config.clone(),
+    ));
+    let config = Arc::make_mut(&mut input.config);
+    config.mcp_server_catalog = catalog.build();
+    config.server_permissions.clear();
+    config
+        .server_permissions
+        .insert(key.clone(), crate::McpServerPermissions::Thread);
+    input.mcp_servers = HashMap::from([(
+        key.clone(),
+        crate::server::EffectiveMcpServer::from_config_with_policy(
+            server_config,
+            crate::server::McpCredentialPolicy::ExecutorOnly,
+        ),
+    )]);
+    let status_config = Arc::clone(&input.config);
+    let status_servers = input.mcp_servers.clone();
+    let pause = Arc::new(RuntimePublicationPause {
+        arrived: Notify::new(),
+        release: Notify::new(),
+    });
+    runtime
+        .startup_pauses
+        .lock()
+        .unwrap()
+        .insert("held-after-publication".into(), Arc::clone(&pause));
+
+    assert!(runtime.replace_reserved(input, reservation).await);
+    wait_arrived(&pause).await;
+    runtime.invalidate_apps_tool_refresh();
+    let status = tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::collect_mcp_server_status_snapshot_with_detail(
+            &status_config,
+            None,
+            None,
+            None,
+            status_context,
+            ConnectorRuntimeManager::default(),
+            McpToolCatalogCache::default(),
+            crate::McpSnapshotDetail::ToolsAndAuthOnly,
+            status_servers,
+        ),
+    )
+    .await
+    .expect("status must not wait for the invalidated executor");
+    assert!(status.server_keys.contains(&key));
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    pause.release.notify_one();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        runtime.wait_for_server_startup(&key),
+    )
+    .await
+    .unwrap();
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    shutdown_bounded(&runtime).await;
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn reserved_publication_rejects_stale_inputs_and_other_runtimes() {
+    let home = tempfile::tempdir().unwrap();
+    let runtime = McpRuntime::empty(true);
+    let other = McpRuntime::empty(true);
+    let context = fixture::context();
+    let pool = McpConnectionPool::default();
+    assert!(runtime.reserve_publication_if(|| false).is_none());
+
+    let stale = runtime.reserve_publication_if(|| true).unwrap();
+    runtime.invalidate_apps_tool_refresh();
+    assert!(
+        !runtime
+            .replace_reserved(
+                runtime_input(home.path(), pool.clone(), "stale", &context),
+                stale
+            )
+            .await
+    );
+    assert!(runtime.current.load().config.is_none());
+
+    let wrong_runtime = runtime.reserve_publication_if(|| true).unwrap();
+    assert!(
+        !other
+            .replace_reserved(
+                runtime_input(home.path(), pool, "wrong", &context),
+                wrong_runtime
+            )
+            .await
+    );
+    assert!(other.current.load().config.is_none());
+
+    std::fs::write(home.path().join("allow-initialize"), b"ready").unwrap();
+    let reservation = runtime.reserve_publication_if(|| true).unwrap();
+    let dispatch = reservation.dispatch_admission();
+    assert!(
+        runtime
+            .replace_reserved(
+                runtime_input(
+                    home.path(),
+                    McpConnectionPool::default(),
+                    "current",
+                    &context
+                ),
+                reservation.clone(),
+            )
+            .await
+    );
+    let binding = runtime.current_binding().await.expect("current binding");
+    assert!(runtime.with_reserved_binding(&reservation, &binding, || true));
+    assert!(!dispatch.is_revoked());
+    runtime.invalidate_apps_tool_refresh_with(|| {});
+    assert!(dispatch.is_revoked());
+    assert!(!runtime.with_reserved_binding(&reservation, &binding, || true));
+    shutdown_bounded(&runtime).await;
     shutdown_bounded(&other).await;
 }
 
@@ -397,6 +684,8 @@ async fn forced_refresh_replaces_pending_connection_without_interrupting_other_c
         ready_selected_capability_roots: Vec::new(),
         environment_selections: Arc::default(),
         ready_environments: HashMap::new(),
+        resolved_environment_selections: HashMap::new(),
+        empty_executor_configs: HashMap::new(),
         shutting_down: AtomicBool::new(false),
         cached_binding: Mutex::new(None),
     }));

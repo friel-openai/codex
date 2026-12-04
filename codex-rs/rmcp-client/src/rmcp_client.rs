@@ -162,6 +162,8 @@ pub enum StreamableHttpBearerToken {
     Resolved(String),
     /// The HTTP client attaches credentials when it sends each request.
     ProvidedByHttpClient,
+    /// The selected executor supplies any credentials; never consult host OAuth state.
+    NoHostFallback,
 }
 
 #[derive(Clone)]

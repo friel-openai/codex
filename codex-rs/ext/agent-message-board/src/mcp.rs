@@ -35,6 +35,37 @@ pub struct McpBoards {
 struct Binding(Arc<OnceCell<LocalServer>>);
 struct PendingMcpRefresh;
 
+fn board_server_config(server: &LocalServer) -> Option<McpServerConfig> {
+    let authorization = server.authorization().to_str().ok()?;
+    Some(McpServerConfig {
+        transport: McpServerTransportConfig::StreamableHttp {
+            url: server.url().into(),
+            bearer_token_env_var: None,
+            http_headers: Some([("Authorization".into(), authorization.into())].into()),
+            env_http_headers: None,
+            http_headers_helper: None,
+        },
+        auth: Default::default(),
+        environment_id: DEFAULT_MCP_SERVER_ENVIRONMENT_ID.into(),
+        enabled: true,
+        required: true,
+        startup_readiness: Default::default(),
+        supports_parallel_tool_calls: false,
+        tool_input_schema_max_bytes: None,
+        omit_tools_from: None,
+        disabled_reason: None,
+        startup_timeout_sec: None,
+        tool_timeout_sec: None,
+        default_tools_approval_mode: Some(AppToolApproval::Approve),
+        enabled_tools: None,
+        disabled_tools: None,
+        scopes: None,
+        oauth: None,
+        oauth_resource: None,
+        tools: HashMap::new(),
+    })
+}
+
 impl McpBoards {
     pub async fn open(
         &self,
@@ -93,6 +124,29 @@ impl<C: Sync> McpServerContributor<C> for McpBoards {
         "agent_message_board_mcp"
     }
 
+    fn unchanged_by_rootless_executor(
+        &self,
+        thread_store: &ExtensionData,
+        current_config: &codex_mcp::McpConfig,
+    ) -> bool {
+        if thread_store.get::<PendingMcpRefresh>().is_some() {
+            return false;
+        }
+        let binding = thread_store.get::<Binding>();
+        let configured = current_config
+            .mcp_server_catalog
+            .server_by_name("codex_message_board");
+        match (binding, configured) {
+            (None, None) => true,
+            (Some(binding), Some(configured)) => binding.0.get().is_some_and(|server| {
+                matches!(configured.source(), codex_mcp::McpServerSource::Extension { id, .. }
+                    if id == "agent_message_board_mcp")
+                    && board_server_config(server).as_ref() == Some(configured.config())
+            }),
+            _ => false,
+        }
+    }
+
     fn contribute<'a>(
         &'a self,
         context: McpServerContributionContext<'a, C>,
@@ -107,38 +161,12 @@ impl<C: Sync> McpServerContributor<C> for McpBoards {
             let Some(server) = binding.0.get() else {
                 return Vec::new();
             };
-            let Ok(authorization) = server.authorization().to_str() else {
+            let Some(config) = board_server_config(server) else {
                 return Vec::new();
             };
             vec![McpServerContribution::Set {
                 name: "codex_message_board".into(),
-                config: Box::new(McpServerConfig {
-                    transport: McpServerTransportConfig::StreamableHttp {
-                        url: server.url().into(),
-                        bearer_token_env_var: None,
-                        http_headers: Some([("Authorization".into(), authorization.into())].into()),
-                        env_http_headers: None,
-                        http_headers_helper: None,
-                    },
-                    auth: Default::default(),
-                    environment_id: DEFAULT_MCP_SERVER_ENVIRONMENT_ID.into(),
-                    enabled: true,
-                    required: true,
-                    startup_readiness: Default::default(),
-                    supports_parallel_tool_calls: false,
-                    tool_input_schema_max_bytes: None,
-                    omit_tools_from: None,
-                    disabled_reason: None,
-                    startup_timeout_sec: None,
-                    tool_timeout_sec: None,
-                    default_tools_approval_mode: Some(AppToolApproval::Approve),
-                    enabled_tools: None,
-                    disabled_tools: None,
-                    scopes: None,
-                    oauth: None,
-                    oauth_resource: None,
-                    tools: HashMap::new(),
-                }),
+                config: Box::new(config),
             }]
         })
     }
