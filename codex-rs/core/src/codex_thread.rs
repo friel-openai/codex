@@ -1647,6 +1647,15 @@ impl CodexThread {
         self.session.reproject_mcp_on_next_turn();
     }
 
+    /// Reattach the session-local Desktop server after loading its current policy.
+    pub async fn reattach_desktop_mcp(
+        &self,
+        update: &crate::config::DesktopMcpUpdate,
+        resolved: &crate::config::Config,
+    ) -> Result<(), &'static str> {
+        self.session.reattach_desktop_mcp(update, resolved).await
+    }
+
     /// Observes this thread's published MCP connections that match the requested config.
     pub async fn mcp_connection_statuses(
         &self,
