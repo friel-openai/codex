@@ -4326,18 +4326,19 @@ async fn resume_reports_active_permissions_and_next_turn_applies_requested_profi
             ..Default::default()
         })
         .await?;
-    let warning = timeout(
+    timeout(
         DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("warning"),
+        mcp.read_stream_until_matching_notification("resume settings warning", |notification| {
+            notification.method == "warning"
+                && notification.params.as_ref().is_some_and(|params| {
+                    params["threadId"].as_str() == Some(thread_id.as_str())
+                        && params["message"].as_str().is_some_and(|message| {
+                            message.contains("requested settings could not be applied or verified")
+                        })
+                })
+        }),
     )
     .await??;
-    assert!(
-        warning
-            .params
-            .expect("warning parameters")
-            .to_string()
-            .contains("requested settings could not be applied or verified")
-    );
     let rejoined: ThreadResumeResponse =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume)).await??;
     assert_eq!(rejoined.thread.session_id, active.thread.session_id);
