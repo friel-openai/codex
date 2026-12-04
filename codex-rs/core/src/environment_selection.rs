@@ -3076,6 +3076,11 @@ fn restricted_workspace_worker_profile(
     }
     let profile = live.permission_profile();
     let network = profile.network_sandbox_policy();
+    let retained_profile = retained
+        .permission_profile()
+        .clone()
+        .materialize_project_roots_with_path_uris(roots);
+    let retained_policy = retained_profile.file_system_sandbox_policy();
     if ![false, true].into_iter().any(|exclude_tmpdir| {
         [false, true].into_iter().any(|exclude_slash_tmp| {
             let template = PermissionProfile::workspace_write_with(
@@ -3092,12 +3097,21 @@ fn restricted_workspace_worker_profile(
             }
             let template_policy = template.file_system_sandbox_policy();
             let mut comparison = profile.file_system_sandbox_policy();
-            // The template already grants global reads. Extra literal read entries
-            // can only restrict writes; keep them in the actual worker policy.
+            // Ignore these entries only for template recognition; the worker keeps them.
+            // Matching the whole write entry also preserves its missing-path behavior.
             comparison.entries.retain(|entry| {
-                template_policy.entries.contains(entry)
-                    || entry.access != FileSystemAccessMode::Read
-                    || !matches!(&entry.path, FileSystemPath::Path { .. })
+                if template_policy.entries.contains(entry) {
+                    return true;
+                }
+                match (&entry.path, entry.access) {
+                    (FileSystemPath::Path { .. }, FileSystemAccessMode::Read) => false,
+                    (FileSystemPath::Path { .. }, FileSystemAccessMode::Write)
+                        if retained_policy.entries.contains(entry) =>
+                    {
+                        false
+                    }
+                    _ => true,
+                }
             });
             PermissionProfile::from_runtime_permissions(&comparison, network) == template
         })
@@ -3107,15 +3121,10 @@ fn restricted_workspace_worker_profile(
     let worker = profile
         .clone()
         .materialize_project_roots_with_path_uris(roots);
-    let retained_profile = retained
-        .permission_profile()
-        .clone()
-        .materialize_project_roots_with_path_uris(roots);
     if worker.network_sandbox_policy() != retained_profile.network_sandbox_policy() {
         return None;
     }
     let mut worker_policy = worker.file_system_sandbox_policy();
-    let retained_policy = retained_profile.file_system_sandbox_policy();
     if worker_policy.kind != retained_policy.kind
         || worker_policy.glob_scan_max_depth != retained_policy.glob_scan_max_depth
         || worker_policy
@@ -4695,7 +4704,16 @@ mod tests {
                 &explicit_retained,
                 std::slice::from_ref(&worker)
             )
-            .is_none()
+            .is_some()
+        );
+        assert!(
+            restricted_workspace_worker_profile(
+                &explicit,
+                &retained,
+                std::slice::from_ref(&worker)
+            )
+            .is_none(),
+            "a fixed write absent from retained permissions must remain denied"
         );
         assert!(
             restricted_workspace_worker_profile(&live, &retained, &[path("/disjoint-worker")])
@@ -4768,6 +4786,396 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    // The target remains an eligibility record; this does not grant execution.
+    #[test_case::test_case(&[], false, false; "no_fixed_restricted")]
+    #[test_case::test_case(&["/tmp"], false, false; "fixed_tmp_restricted")]
+    #[test_case::test_case(&["/synthetic-mac-home", "/synthetic-mac-temp/T"], false, false; "fixed_absent_roots_restricted")]
+    #[test_case::test_case(&["/tmp", "/synthetic-mac-home", "/synthetic-mac-temp/T"], true, true; "fixed_roots_network_enabled_20_entries")]
+    #[tokio::test]
+    async fn saved_legacy_child_retains_only_identical_fixed_worker_grants(
+        fixed: &[&str],
+        network_enabled: bool,
+        tmp_metadata: bool,
+    ) {
+        use codex_protocol::permissions::FileSystemSandboxEntry;
+        use codex_protocol::permissions::NetworkSandboxPolicy;
+
+        let path = |value: &str| {
+            PathUri::from_abs_path(
+                &AbsolutePathBuf::from_absolute_path(value).expect("synthetic absolute path"),
+            )
+        };
+        let worker = path("/synthetic-cwd");
+        let visualization = path("/synthetic-visualization");
+        let network = if network_enabled {
+            NetworkSandboxPolicy::Enabled
+        } else {
+            NetworkSandboxPolicy::Restricted
+        };
+        let template = PermissionProfile::workspace_write_with(&[], network, false, false);
+        let mut policy = template.file_system_sandbox_policy();
+        for root in fixed {
+            policy.entries.push(FileSystemSandboxEntry::new(
+                path(root).into(),
+                FileSystemAccessMode::Write,
+            ));
+        }
+        if tmp_metadata {
+            for name in [".git", ".agents", ".codex", ".aws"] {
+                policy
+                    .entries
+                    .push(FileSystemSandboxEntry::skip_missing_path(
+                        path(&format!("/tmp/{name}")).into(),
+                        FileSystemAccessMode::Read,
+                    ));
+            }
+        }
+        let live = PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+            &policy, network,
+        ));
+        let retained = PermissionProfileSnapshot::legacy(
+            live.permission_profile()
+                .clone()
+                .materialize_project_roots_with_path_uris(&[worker.clone(), visualization.clone()]),
+        );
+        if tmp_metadata {
+            assert_eq!(
+                retained
+                    .permission_profile()
+                    .file_system_sandbox_policy()
+                    .entries
+                    .len(),
+                20
+            );
+        }
+        let mut config = test_environment_config();
+        config.permission_profile = live.clone();
+        let mut rejection = TurnEnvironmentSelection {
+            environment_id: "synthetic-target".to_string(),
+            cwd: worker.clone(),
+            workspace_roots: vec![worker.clone()],
+            config: EnvironmentConfigState::StartupUnavailable,
+            selected_capability_roots: Default::default(),
+        };
+        let original = Arc::new(InitialDefaultSecondary::new(
+            rejection.clone(),
+            InitialSecondaryRegistration::Existing(Weak::new()),
+            CancellationToken::new(),
+            None,
+            None,
+        ));
+        rejection.config = EnvironmentConfigState::Ready(config);
+        let snapshot = TurnEnvironmentSnapshot {
+            environments: Vec::new(),
+            inherited_default_secondaries: vec![InheritedDefaultSecondary::capture(
+                original, rejection,
+            )],
+        };
+        let manager = Arc::new(EnvironmentManager::default_for_tests());
+        assert_eq!(
+            snapshot.child_default_secondaries(&manager).len(),
+            1,
+            "fresh child eligibility"
+        );
+        let mut saved = snapshot;
+        saved.rebind_inherited_secondary_permission_profile(&live, &retained);
+        let children = saved.child_default_secondaries(&manager);
+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(child)] = children.as_slice() else {
+            panic!("matching saved-child worker eligibility was discarded");
+        };
+        let narrowed = child
+            .worker_permission_profile
+            .as_ref()
+            .expect("narrowed worker policy");
+        assert_eq!(
+            narrowed.permission_profile().network_sandbox_policy(),
+            network
+        );
+        let narrowed_policy = narrowed.permission_profile().file_system_sandbox_policy();
+        let live_worker_policy = live
+            .permission_profile()
+            .clone()
+            .materialize_project_roots_with_path_uris(std::slice::from_ref(&worker))
+            .file_system_sandbox_policy();
+        let retained_policy = retained.permission_profile().file_system_sandbox_policy();
+        for entry in narrowed_policy
+            .entries
+            .iter()
+            .filter(|entry| entry.access == FileSystemAccessMode::Write)
+        {
+            assert!(live_worker_policy.entries.contains(entry));
+            assert!(retained_policy.entries.contains(entry));
+        }
+        let context = FileSystemSandboxPolicyContext {
+            cwd: &worker,
+            workspace_roots: std::slice::from_ref(&worker),
+            user_home_dir: None,
+            temporary_directories: None,
+        };
+        assert!(narrowed_policy.can_write_path(&path("/synthetic-cwd/file"), &context));
+        assert!(!narrowed_policy.can_write_path(&path("/synthetic-visualization/file"), &context));
+        assert!(!narrowed_policy.can_write_path(&path("/synthetic-unrelated/file"), &context));
+        for root in fixed {
+            assert!(narrowed_policy.can_write_path(&path(&format!("{root}/file")), &context));
+        }
+        for name in [".git", ".agents", ".codex", ".aws"] {
+            assert!(
+                !narrowed_policy
+                    .can_write_path(&path(&format!("/synthetic-cwd/{name}/file")), &context)
+            );
+            if tmp_metadata {
+                let expected = FileSystemSandboxEntry::skip_missing_path(
+                    path(&format!("/tmp/{name}")).into(),
+                    FileSystemAccessMode::Read,
+                );
+                assert!(narrowed_policy.entries.contains(&expected));
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_fixed_worker_grants_do_not_expand_retained_authority() {
+        use codex_protocol::permissions::FileSystemSandboxEntry;
+        use codex_protocol::permissions::NetworkSandboxPolicy;
+
+        let path = |value: &str| {
+            PathUri::from_abs_path(
+                &AbsolutePathBuf::from_absolute_path(value).expect("synthetic absolute path"),
+            )
+        };
+        let worker = path("/synthetic-cwd");
+        let roots = [worker.clone(), path("/synthetic-visualization")];
+        let network = NetworkSandboxPolicy::Enabled;
+        let template = PermissionProfile::workspace_write_with(&[], network, false, false);
+        let mut fixed = template.file_system_sandbox_policy();
+        let extra = FileSystemSandboxEntry::new(
+            path("/synthetic-mac-home").into(),
+            FileSystemAccessMode::Write,
+        );
+        fixed.entries.push(extra);
+        let live = PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+            &fixed, network,
+        ));
+        let retained_without_extra = PermissionProfileSnapshot::legacy(
+            template
+                .clone()
+                .materialize_project_roots_with_path_uris(&roots),
+        );
+        assert!(
+            restricted_workspace_worker_profile(
+                &live,
+                &retained_without_extra,
+                std::slice::from_ref(&worker),
+            )
+            .is_none()
+        );
+
+        let retained = PermissionProfileSnapshot::legacy(
+            live.permission_profile()
+                .clone()
+                .materialize_project_roots_with_path_uris(&roots),
+        );
+        let mut removed_metadata = retained.permission_profile().file_system_sandbox_policy();
+        let protected = path("/synthetic-cwd/.git");
+        let before = removed_metadata.entries.len();
+        removed_metadata
+            .entries
+            .retain(|entry| entry.path != FileSystemPath::from(protected.clone()));
+        assert!(removed_metadata.entries.len() < before);
+        let removed_metadata = PermissionProfileSnapshot::legacy(
+            PermissionProfile::from_runtime_permissions(&removed_metadata, network),
+        );
+        assert!(
+            restricted_workspace_worker_profile(
+                &live,
+                &removed_metadata,
+                std::slice::from_ref(&worker),
+            )
+            .is_none()
+        );
+        let mut changed_metadata = retained.permission_profile().file_system_sandbox_policy();
+        let original = changed_metadata
+            .entries
+            .iter_mut()
+            .find(|entry| entry.path == FileSystemPath::from(protected.clone()))
+            .expect("worker metadata restriction");
+        assert!(original.skips_missing_path());
+        *original = FileSystemSandboxEntry::new(protected.into(), FileSystemAccessMode::Read);
+        let changed_metadata = PermissionProfileSnapshot::legacy(
+            PermissionProfile::from_runtime_permissions(&changed_metadata, network),
+        );
+        assert!(
+            restricted_workspace_worker_profile(
+                &live,
+                &changed_metadata,
+                std::slice::from_ref(&worker),
+            )
+            .is_none()
+        );
+        let changed_network =
+            PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+                &retained.permission_profile().file_system_sandbox_policy(),
+                NetworkSandboxPolicy::Restricted,
+            ));
+        assert!(
+            restricted_workspace_worker_profile(
+                &live,
+                &changed_network,
+                std::slice::from_ref(&worker),
+            )
+            .is_none()
+        );
+        assert!(
+            restricted_workspace_worker_profile(&live, &retained, &[path("/synthetic-unrelated")],)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn fixed_write_matching_preserves_overlap_and_rejects_changed_entries() {
+        use codex_protocol::permissions::FileSystemSandboxEntry;
+        use codex_protocol::permissions::NetworkSandboxPolicy;
+
+        let path = |value: &str| {
+            PathUri::from_abs_path(
+                &AbsolutePathBuf::from_absolute_path(value).expect("synthetic absolute path"),
+            )
+        };
+        let worker = path("/synthetic-cwd");
+        let roots = [worker.clone(), path("/synthetic-visualization")];
+        let network = NetworkSandboxPolicy::Enabled;
+        let mut policy = PermissionProfile::workspace_write_with(&[], network, false, false)
+            .file_system_sandbox_policy();
+        let overlap = FileSystemSandboxEntry::new(
+            path("/synthetic-cwd/shared").into(),
+            FileSystemAccessMode::Write,
+        );
+        let protected = FileSystemSandboxEntry::skip_missing_path(
+            path("/synthetic-cwd/shared/private").into(),
+            FileSystemAccessMode::Read,
+        );
+        policy.entries.push(overlap.clone());
+        policy.entries.push(protected.clone());
+        let live = PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+            &policy, network,
+        ));
+        let retained_profile = live
+            .permission_profile()
+            .clone()
+            .materialize_project_roots_with_path_uris(&roots);
+        let retained = PermissionProfileSnapshot::legacy(retained_profile.clone());
+        let narrowed =
+            restricted_workspace_worker_profile(&live, &retained, std::slice::from_ref(&worker))
+                .expect("identical fixed write");
+        let narrowed_policy = narrowed.permission_profile().file_system_sandbox_policy();
+        assert!(narrowed_policy.entries.contains(&overlap));
+        assert!(narrowed_policy.entries.contains(&protected));
+        let context = FileSystemSandboxPolicyContext {
+            cwd: &worker,
+            workspace_roots: std::slice::from_ref(&worker),
+            user_home_dir: None,
+            temporary_directories: None,
+        };
+        assert!(narrowed_policy.can_write_path(&path("/synthetic-cwd/shared/file"), &context));
+        assert!(
+            !narrowed_policy.can_write_path(&path("/synthetic-cwd/shared/private/file"), &context)
+        );
+
+        for replacement in [
+            None,
+            Some(FileSystemSandboxEntry::new(
+                path("/synthetic-cwd/changed").into(),
+                FileSystemAccessMode::Write,
+            )),
+            Some(FileSystemSandboxEntry::skip_missing_path(
+                path("/synthetic-cwd/shared").into(),
+                FileSystemAccessMode::Write,
+            )),
+        ] {
+            let mut changed = retained_profile.file_system_sandbox_policy();
+            changed.entries.retain(|entry| entry != &overlap);
+            if let Some(replacement) = replacement {
+                changed.entries.push(replacement);
+            }
+            let changed = PermissionProfileSnapshot::legacy(
+                PermissionProfile::from_runtime_permissions(&changed, network),
+            );
+            assert!(restricted_workspace_worker_profile(
+                &live, &changed, std::slice::from_ref(&worker),
+            ).is_none());
+        }
+
+        let no_extra = PermissionProfileSnapshot::legacy(PermissionProfile::workspace_write_with(
+            &[],
+            network,
+            false,
+            false,
+        ));
+        let mut retained_only = no_extra
+            .permission_profile()
+            .clone()
+            .materialize_project_roots_with_path_uris(&roots)
+            .file_system_sandbox_policy();
+        let unapproved = FileSystemSandboxEntry::new(
+            path("/synthetic-retained-only").into(),
+            FileSystemAccessMode::Write,
+        );
+        retained_only.entries.push(unapproved.clone());
+        let retained_only = PermissionProfileSnapshot::legacy(
+            PermissionProfile::from_runtime_permissions(&retained_only, network),
+        );
+        let narrowed = restricted_workspace_worker_profile(
+            &no_extra,
+            &retained_only,
+            std::slice::from_ref(&worker),
+        )
+        .expect("without adopting the retained-only grant");
+        let narrowed = narrowed.permission_profile().file_system_sandbox_policy();
+        assert!(!narrowed.entries.contains(&unapproved));
+        assert!(!narrowed.can_write_path(&path("/synthetic-retained-only/file"), &context));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fixed_write_matching_does_not_treat_symlink_alias_as_the_same_entry() {
+        use codex_protocol::permissions::FileSystemSandboxEntry;
+        use codex_protocol::permissions::NetworkSandboxPolicy;
+
+        let temp = tempfile::tempdir().expect("synthetic directory");
+        let real = temp.path().join("real");
+        let alias = temp.path().join("alias");
+        std::fs::create_dir(&real).expect("real directory");
+        std::os::unix::fs::symlink(&real, &alias).expect("symlink alias");
+        let real = PathUri::from_abs_path(&AbsolutePathBuf::from_absolute_path(real).unwrap());
+        let alias = PathUri::from_abs_path(&AbsolutePathBuf::from_absolute_path(alias).unwrap());
+        assert_ne!(real, alias);
+        let worker =
+            PathUri::from_abs_path(&AbsolutePathBuf::from_absolute_path("/synthetic-cwd").unwrap());
+        let roots = [worker.clone()];
+        let network = NetworkSandboxPolicy::Restricted;
+        let mut policy = PermissionProfile::workspace_write_with(&[], network, false, false)
+            .file_system_sandbox_policy();
+        let real_write = FileSystemSandboxEntry::new(real.into(), FileSystemAccessMode::Write);
+        policy.entries.push(real_write.clone());
+        let live = PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+            &policy, network,
+        ));
+        let mut retained = live
+            .permission_profile()
+            .clone()
+            .materialize_project_roots_with_path_uris(&roots)
+            .file_system_sandbox_policy();
+        retained.entries.retain(|entry| entry != &real_write);
+        retained.entries.push(FileSystemSandboxEntry::new(
+            alias.into(),
+            FileSystemAccessMode::Write,
+        ));
+        let retained = PermissionProfileSnapshot::legacy(
+            PermissionProfile::from_runtime_permissions(&retained, network),
+        );
+        assert!(restricted_workspace_worker_profile(&live, &retained, &roots).is_none());
     }
 
     #[test]
@@ -5611,6 +6019,215 @@ mod tests {
                 EnvironmentConfigState::StartupUnavailable
             );
         }
+    }
+
+    #[test_case::test_case(false, false, false; "legacy_absent_target_no_owner")]
+    #[test_case::test_case(false, true, false; "legacy_present_target_no_owner")]
+    #[test_case::test_case(false, false, true; "legacy_absent_target_with_owner")]
+    #[test_case::test_case(false, true, true; "legacy_present_target_with_owner")]
+    #[test_case::test_case(true, false, true; "implicit_absent_target_with_owner")]
+    #[test_case::test_case(true, true, true; "implicit_present_target_with_owner")]
+    #[tokio::test]
+    async fn mixed_cold_resume_tracks_target_registration_at_capture(
+        implicit: bool,
+        registered_before_capture: bool,
+        unavailable_owner: bool,
+    ) {
+        let manager = Arc::new(EnvironmentManager::default_for_tests());
+        if registered_before_capture {
+            manager
+                .upsert_environment("synthetic-target".into(), "ws://127.0.0.1:1".into(), None)
+                .expect("present registration");
+        }
+        let config = crate::config::test_config().await;
+        let root = PathUri::from_abs_path(&config.cwd);
+        let visualization = root.join("synthetic-visualization").expect("root");
+        let selection = |id: String, state, roots| TurnEnvironmentSelection {
+            environment_id: id,
+            cwd: root.clone(),
+            workspace_roots: roots,
+            config: state,
+            selected_capability_roots: Default::default(),
+        };
+        let mut selections = vec![selection(
+            LOCAL_ENVIRONMENT_ID.to_string(),
+            EnvironmentConfigState::FromThread,
+            vec![root.clone(), visualization],
+        )];
+        selections.push(selection(
+            "synthetic-target".into(),
+            EnvironmentConfigState::FromThread,
+            vec![root.clone()],
+        ));
+        selections.push(selection(
+            "synthetic-owner".into(),
+            if unavailable_owner {
+                EnvironmentConfigState::StartupUnavailable
+            } else {
+                EnvironmentConfigState::FromThread
+            },
+            vec![root.clone()],
+        ));
+        for index in 0..36 {
+            selections.push(selection(
+                format!("synthetic-unrelated-{index:02}"),
+                EnvironmentConfigState::FromThread,
+                vec![root.clone()],
+            ));
+        }
+        let expected = selections.clone();
+        let startup = StartupEnvironmentDiscovery {
+            implicit_selection: implicit,
+            cold_resume: true,
+            defer_registry_secondaries: true,
+            capture_missing_secondaries: true,
+            require_late_worker_admission: true,
+            optional_on_resume: Arc::default(),
+            default_registrations: HashMap::new(),
+            secondary_capture_pause: None,
+        };
+        let admission = ThreadEnvironments::admit_startup_remotes(
+            Arc::clone(&manager),
+            crate::shell::default_user_shell(),
+            ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
+            &config,
+            &mut selections,
+            &startup,
+        )
+        .await
+        .expect("startup")
+        .expect("deferred secondaries");
+        if !registered_before_capture {
+            manager
+                .upsert_environment("synthetic-target".into(), "ws://127.0.0.1:1".into(), None)
+                .expect("first later registration");
+        }
+        let target = admission
+            .initially_unavailable
+            .iter()
+            .find_map(|entry| match entry {
+                DefaultSecondaryEnvironment::InitiallyUnavailable(original)
+                    if original.rejection.environment_id == "synthetic-target" =>
+                {
+                    Some(original)
+                }
+                _ => None,
+            })
+            .expect("target eligibility");
+        assert_eq!(target.permits_execution(), registered_before_capture);
+        assert_eq!(
+            target.selected_worker_admission.is_some(),
+            !registered_before_capture
+        );
+        assert!(Arc::ptr_eq(
+            &target.registration.get().expect("captured registration"),
+            &manager
+                .get_environment("synthetic-target")
+                .expect("current registration"),
+        ));
+        assert!(
+            admission
+                .environments
+                .turn_environments()
+                .all(|environment| !environment.environment().is_remote())
+        );
+        assert_eq!(selections.len(), 39);
+        for (actual, original) in selections.iter().zip(&expected) {
+            assert_eq!(actual.environment_id, original.environment_id);
+            assert_eq!(actual.cwd, original.cwd);
+            assert_eq!(actual.workspace_roots, original.workspace_roots);
+            if actual.environment_id == "synthetic-owner" && unavailable_owner {
+                assert_eq!(actual.config, EnvironmentConfigState::StartupUnavailable);
+                assert!(
+                    admission
+                        .initially_unavailable
+                        .iter()
+                        .all(|entry| match entry {
+                            DefaultSecondaryEnvironment::InitiallyUnavailable(original) =>
+                                original.rejection.environment_id != "synthetic-owner",
+                            DefaultSecondaryEnvironment::Ready(_) => true,
+                        })
+                );
+            } else if actual.environment_id != LOCAL_ENVIRONMENT_ID {
+                assert_eq!(actual.config, EnvironmentConfigState::StartupUnavailable);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant() {
+        // This executor responds to metadata reads with an invalid empty object.
+        let (url, process_starts, server) = codex_exec_server_test_support::counting_executor()
+            .await
+            .expect("synthetic executor");
+        let manager = Arc::new(EnvironmentManager::default_for_tests());
+        manager
+            .upsert_environment("synthetic-target".into(), url, None)
+            .expect("registration");
+        let registration = manager
+            .get_environment("synthetic-target")
+            .expect("registered target");
+        timeout(Duration::from_secs(5), registration.wait_until_ready())
+            .await
+            .expect("connection timeout")
+            .expect("connection");
+        let config = Arc::new(crate::config::test_config().await);
+        let root = PathUri::from_abs_path(&config.cwd);
+        let selection = |id: &str| TurnEnvironmentSelection {
+            environment_id: id.to_string(),
+            cwd: root.clone(),
+            workspace_roots: vec![root.clone()],
+            config: EnvironmentConfigState::FromThread,
+            selected_capability_roots: Default::default(),
+        };
+        let mut selections = vec![
+            selection(LOCAL_ENVIRONMENT_ID),
+            selection("synthetic-target"),
+        ];
+        let startup = StartupEnvironmentDiscovery {
+            implicit_selection: false,
+            cold_resume: true,
+            defer_registry_secondaries: true,
+            capture_missing_secondaries: true,
+            require_late_worker_admission: true,
+            optional_on_resume: Arc::default(),
+            default_registrations: HashMap::new(),
+            secondary_capture_pause: None,
+        };
+        let admission = ThreadEnvironments::admit_startup_remotes(
+            Arc::clone(&manager),
+            crate::shell::default_user_shell(),
+            ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
+            &config,
+            &mut selections,
+            &startup,
+        )
+        .await
+        .expect("startup")
+        .expect("deferred target");
+        let environments = resolve_turn_environments(Arc::clone(&manager), &selections).await;
+        environments.update_configured_selections(&selections);
+        environments
+            .begin_default_secondary_admissions(&selections, &admission.initially_unavailable)
+            .expect("target eligibility");
+        let result = timeout(
+            ON_DEMAND_SECONDARY_DISCOVERY_BUDGET + Duration::from_secs(5),
+            environments.verify_requested_default_secondary(
+                &config,
+                &selections[1],
+                "test-turn",
+                &CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("verification deadline");
+        assert!(
+            result.is_none(),
+            "unreadable AGENTS.md must not grant execution"
+        );
+        assert_eq!(process_starts.load(Ordering::SeqCst), 0);
+        server.abort();
+        let _ = server.await;
     }
 
     #[tokio::test]
