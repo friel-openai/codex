@@ -2313,11 +2313,16 @@ pub(super) async fn discover_cached(
                 .iter()
                 .map(RolloutLineageSegment::rollout_id)
                 .collect();
-            let Ok(current) =
-                codex_rollout::snapshot_rollout_paths_by_rollout_id(&store.config.codex_home, &ids)
-                    .await
-            else {
-                return Ok(None);
+            let current = match codex_rollout::snapshot_rollout_paths_by_rollout_id(
+                &store.config.codex_home,
+                &ids,
+            )
+            .await
+            {
+                Ok(current) => current,
+                // An unrelated directory entry can invalidate the optimization.
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => None,
+                Err(_) => return Ok(None),
             };
             *snapshot = current.map(Arc::new);
             snapshot.clone()
@@ -2331,20 +2336,10 @@ pub(super) async fn discover_cached(
         }) {
             return Ok(None);
         }
-    } else if !cached.subagent || !cached.ancestors.is_empty() {
-        // Fall back when directory identities cannot establish a stable snapshot.
-        let Ok(paths) =
-            codex_rollout::index_rollout_paths_by_rollout_id(&store.config.codex_home).await
-        else {
-            return Ok(None);
-        };
-        if cached.ancestors.iter().any(|segment| {
-            paths
-                .get(&segment.rollout_id())
-                .is_none_or(|path| path != segment.rollout_path())
-        }) {
-            return Ok(None);
-        }
+    } else if (!cached.subagent || !cached.ancestors.is_empty())
+        && !predecessor_paths_match(store, cached).await
+    {
+        return Ok(None);
     }
     if !source_identities_unchanged(&cached.ancestors, &cached.identities).await
         || !walk.selected_is_current().await?
@@ -2401,7 +2396,16 @@ pub(super) async fn discover_cached(
         if let Some(snapshot) = &path_snapshot
             && !snapshot.is_current().await
         {
-            return Ok(None);
+            // Only changes to the chosen lineage should invalidate the read.
+            if !predecessor_paths_match(store, cached).await
+                || !source_identities_unchanged(&cached.ancestors, &cached.identities).await
+                || !walk.selected_is_current().await?
+            {
+                return Ok(None);
+            }
+            if leaf_identity(walk.root_path()).await.as_ref() != Some(&identity) {
+                continue;
+            }
         }
         if cached.subagent
             && (!source_identities_unchanged(&cached.ancestors, &cached.identities).await
@@ -2432,6 +2436,19 @@ pub(super) async fn discover_cached(
         }));
     }
     Ok(None)
+}
+
+async fn predecessor_paths_match(store: &LocalThreadStore, cached: &UncertifiedItemScan) -> bool {
+    let Ok(paths) =
+        codex_rollout::index_rollout_paths_by_rollout_id(&store.config.codex_home).await
+    else {
+        return false;
+    };
+    cached.ancestors.iter().all(|segment| {
+        paths
+            .get(&segment.rollout_id())
+            .is_some_and(|path| path == segment.rollout_path())
+    })
 }
 
 async fn identities_unchanged(graph: &DiscoveredLineage) -> bool {
@@ -2760,6 +2777,13 @@ fn scan_source(
         stop: stop.clone(),
     });
     let boundary = segment.end_ordinal().zip(segment.jsonl_end_byte_offset());
+    // Frozen snapshots have their own rollout ID and may preserve forward ordinal gaps.
+    // Live rollouts and native rotation segments still require contiguous ordinals.
+    let frozen_snapshot = root_guard.is_none()
+        && segment.segment_id.is_none()
+        && segment.rollout_id() != segment.thread_id()
+        && segment.byte_boundary_recorded
+        && boundary.is_some();
     if requested_turn.is_none()
         && boundary.is_none()
         && !(source_guard.is_some() && segment.end_ordinal().is_some())
@@ -2905,7 +2929,9 @@ fn scan_source(
             io::copy(&mut reader, &mut io::sink())?;
             break;
         }
-        if previous.is_some_and(|value: u64| value.checked_add(1) != Some(ordinal)) {
+        if previous.is_some_and(|value: u64| {
+            ordinal <= value || (!frozen_snapshot && value.checked_add(1) != Some(ordinal))
+        }) {
             return Ok(None);
         }
         pending_malformed_retry = false;
@@ -3702,6 +3728,63 @@ mod tests {
             truncated_record_ordinal(b"{\"ordinal\":7,\"ordinal\":8,\"payload\":\"partial\n"),
             None
         );
+    }
+
+    #[test]
+    fn bounded_frozen_snapshot_preserves_forward_ordinal_gaps() {
+        use super::RolloutLineageSegment;
+        use super::scan_source;
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+
+        let home = tempfile::tempdir().expect("temporary history");
+        let path = home.path().join("snapshot.jsonl");
+        let thread_id = codex_protocol::ThreadId::new();
+        let snapshot_id = codex_protocol::ThreadId::new();
+        let stop = Arc::new(AtomicBool::new(false));
+
+        for (rollout_id, ordinals, trim_bytes, expected) in [
+            (snapshot_id, [0, 2, 3], 0, true),
+            (thread_id, [0, 2, 3], 0, false),
+            (snapshot_id, [0, 2, 2], 0, false),
+            (snapshot_id, [0, 2, 1], 0, false),
+            (snapshot_id, [0, 2, 3], 1, false),
+        ] {
+            let contents: String = ordinals
+                .into_iter()
+                .map(|ordinal| {
+                    format!(
+                        "{{\"ordinal\":{ordinal},\"timestamp\":\"2025-01-01T00:00:00Z\",\"type\":\"session_meta\",\"payload\":{{}}}}\n"
+                    )
+                })
+                .collect();
+            std::fs::write(&path, &contents).expect("write snapshot");
+            let size = contents.len() as u64;
+            let boundary = size - trim_bytes;
+            let segment = RolloutLineageSegment {
+                thread_id,
+                rollout_id,
+                segment_id: None,
+                rollout_path: path.clone(),
+                start_ordinal: 0,
+                physical_start_ordinal: 0,
+                history_page_visible: true,
+                history_page_start: None,
+                end_ordinal_exclusive: Some(4),
+                end_byte_offset: Some(boundary),
+                jsonl_end_byte_offset: Some(boundary),
+                byte_boundary_recorded: true,
+                physical_size: Some(size),
+                filter_texts: Vec::new(),
+                goal_supervisor_provenance: Default::default(),
+                uses_history_base: false,
+                uses_fork_boundary: false,
+            };
+            let scan =
+                scan_source(&segment, None, true, None, true, &stop, None, None, false)
+                    .expect("scan snapshot");
+            assert_eq!(scan.is_some(), expected, "{ordinals:?}, trim={trim_bytes}");
+        }
     }
 
     #[cfg(unix)]
