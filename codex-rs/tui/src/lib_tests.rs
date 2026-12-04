@@ -903,6 +903,7 @@ fn explicit_cloud_launch_skips_the_available_local_daemon() -> color_eyre::Resul
         /*can_reuse_implicit_local_daemon*/ true,
         /*workload_identity_selected*/ false,
         /*exec_server_url*/ None,
+        /*force_embedded*/ false,
     )?;
     assert_eq!(target, AppServerTarget::Cloud);
     Ok(())
@@ -994,6 +995,7 @@ fn internal_side_launch_forces_embedded_app_server() -> color_eyre::Result<()> {
         socket_path: AbsolutePathBuf::relative_to_current_dir("explicit.sock")?,
     };
     let target = app_server_target_for_launch(
+        /*cloud*/ false,
         Some(explicit_endpoint),
         Some(AbsolutePathBuf::relative_to_current_dir("default.sock")?),
         /*can_reuse_implicit_local_daemon*/ true,

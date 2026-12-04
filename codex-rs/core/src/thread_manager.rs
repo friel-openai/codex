@@ -179,9 +179,10 @@ fn persisted_thread_environment_requests(
         .iter()
         .rev()
         .find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                Some(&event.thread_settings)
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } => Some(&event.thread_settings),
             _ => None,
         })
         .and_then(|settings| settings.environments.clone())
@@ -203,9 +204,10 @@ fn persisted_root_environment_requests(
         .iter()
         .rev()
         .find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                Some(event.thread_settings.active_permission_profile.is_some())
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } => Some(event.thread_settings.active_permission_profile.is_some()),
             _ => None,
         })
         .unwrap_or(false);
@@ -451,7 +453,10 @@ pub(crate) enum FullHistoryLogicalMaterialization {
 
 fn last_turn_completed_at(items: &[RolloutItem]) -> Option<i64> {
     items.iter().rev().find_map(|item| match item {
-        RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => event.completed_at,
+        RolloutItem::EventMsg {
+            event: EventMsg::TurnComplete(event),
+            ..
+        } => event.completed_at,
         _ => None,
     })
 }
@@ -2943,7 +2948,10 @@ impl ThreadManager {
             .iter()
             .rev()
             .find_map(|item| match item {
-                RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => Some(
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadSettingsApplied(event),
+                    ..
+                } => Some(
                     event
                         .thread_settings
                         .environments
