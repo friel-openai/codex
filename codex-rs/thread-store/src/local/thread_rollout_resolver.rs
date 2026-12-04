@@ -78,6 +78,20 @@ pub(super) async fn resolve_for_session_meta(
     resolve(store, params.thread_id, scope, ReadRepair::Disabled).await
 }
 
+/// Resolves a snapshot selection without repairing the source's SQLite rollout path.
+pub(super) async fn resolve_current_including_archived_read_only(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> ThreadStoreResult<Option<ResolvedThreadRollout>> {
+    resolve(
+        store,
+        thread_id,
+        LookupScope::IncludeArchived,
+        ReadRepair::Disabled,
+    )
+    .await
+}
+
 #[derive(Clone, Copy)]
 enum LookupScope {
     ExcludeArchived,
@@ -207,22 +221,17 @@ async fn resolve_path_in_scope(
     let rollout_id = match codex_rollout::rollout_id_from_path(path.as_path()) {
         Some(rollout_id) => rollout_id,
         None => {
-            let history_mode = match &session_meta {
-                Some(meta) => meta.history_mode,
-                None => {
-                    codex_rollout::read_session_meta_line(&path)
-                        .await
-                        .map_err(|err| ThreadStoreError::Internal {
-                            message: format!(
-                                "failed to read session metadata {}: {err}",
-                                path.display()
-                            ),
-                        })?
-                        .meta
-                        .history_mode
-                }
+            let metadata_thread_id = match &session_meta {
+                Some(meta) => meta.id,
+                None => codex_rollout::read_session_meta_line(&path)
+                    .await
+                    .map_err(|err| ThreadStoreError::Internal {
+                        message: format!("failed to read session metadata {}: {err}", path.display()),
+                    })?
+                    .meta
+                    .id,
             };
-            rollout_id_from_path_or_legacy_thread_id(path.as_path(), thread_id, history_mode)?
+            rollout_id_from_path_or_authenticated_thread_id(path.as_path(), thread_id, metadata_thread_id)?
         }
     };
     Ok(Some(ResolvedThreadRollout {
@@ -240,6 +249,30 @@ fn location_for_path(store: &LocalThreadStore, path: &std::path::Path) -> Rollou
     } else {
         RolloutLocation::Unarchived
     }
+}
+
+/// Returns the physical rollout ID for a canonical filename or the authenticated stable thread
+/// ID for a legacy noncanonical filename.
+///
+/// The metadata identity check is what makes the noncanonical fallback safe for paginated files:
+/// callers cannot select an arbitrary path and cause another thread's projection to be used.
+pub(super) fn rollout_id_from_path_or_authenticated_thread_id(
+    path: &std::path::Path,
+    thread_id: ThreadId,
+    metadata_thread_id: ThreadId,
+) -> ThreadStoreResult<ThreadId> {
+    if let Some(rollout_id) = codex_rollout::rollout_id_from_path(path) {
+        return Ok(rollout_id);
+    }
+    if metadata_thread_id != thread_id {
+        return Err(ThreadStoreError::InvalidRequest {
+            message: format!(
+                "rollout path `{}` belongs to thread {metadata_thread_id}, not {thread_id}",
+                path.display()
+            ),
+        });
+    }
+    Ok(thread_id)
 }
 
 /// Returns the immutable rollout ID for a path while preserving legacy noncanonical filenames.

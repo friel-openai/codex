@@ -1618,6 +1618,7 @@ async fn fork_preserves_thread_instructions(
                     codex_thread_store::InheritedHistoryVisibility::Full,
                 )
                 .await?
+                .0
         }
     };
     submit_thread_turn(&fork.thread, "continue with inherited instructions").await?;
