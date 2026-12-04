@@ -447,6 +447,56 @@ pub enum RolloutItem {
     RealtimeItem(RealtimeItem),
 }
 
+impl RolloutItem {
+    /// Returns the handoff ID only when the rollout item is a valid acceptance receipt.
+    pub fn realtime_handoff_id(&self) -> Option<&str> {
+        match self {
+            Self::RealtimeItem(RealtimeItem {
+                content: RealtimeItemContent::TurnInputAccepted { handoff_id, .. },
+                ..
+            }) => Some(handoff_id),
+            Self::ResponseItem(envelope) => envelope
+                .validated_realtime_handoff()
+                .map(|(metadata, _)| metadata.handoff_id.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Returns the canonical realtime observation time without constructing a projection.
+    pub fn realtime_observed_at_ms(&self) -> Option<i64> {
+        match self {
+            Self::RealtimeItem(item) => item.observed_at_ms,
+            Self::ResponseItem(envelope) => envelope
+                .metadata
+                .as_ref()?
+                .realtime_handoff
+                .as_ref()
+                .map(|metadata| metadata.observed_at_ms)
+                .or_else(|| {
+                    envelope
+                        .metadata
+                        .as_ref()?
+                        .realtime_session_input
+                        .as_ref()
+                        .map(|metadata| metadata.observed_at_ms)
+                }),
+            _ => None,
+        }
+    }
+
+    /// Returns the realtime presentation of this canonical rollout item, if any.
+    pub fn realtime_item(&self) -> Option<Cow<'_, RealtimeItem>> {
+        match self {
+            Self::RealtimeItem(item) => Some(Cow::Borrowed(item)),
+            Self::ResponseItem(envelope) => envelope
+                .realtime_handoff_item()
+                .or_else(|| envelope.realtime_session_input_item())
+                .map(Cow::Owned),
+            _ => None,
+        }
+    }
+}
+
 /// Projects foreign-owner goal-supervisor history without changing its model payloads.
 /// Callers must establish the destination policy and physical ownership before flattening.
 pub fn retain_inherited_supervisor_rollout_item(
@@ -454,14 +504,17 @@ pub fn retain_inherited_supervisor_rollout_item(
     multi_agent_version: Option<MultiAgentVersion>,
 ) -> bool {
     match item {
-        RolloutItem::ResponseItem(item) => mark_supervisor_item_inherited(item),
+        RolloutItem::ResponseItem(item) => return retain_supervisor_item(item),
         RolloutItem::InterAgentCommunication(communication) => {
             let mut envelope = ResponseItemEnvelope::from(communication.to_model_input_item());
-            mark_supervisor_item_inherited(&mut envelope);
+            let retain = retain_supervisor_item(&mut envelope);
             *item = RolloutItem::ResponseItem(envelope);
+            return retain;
         }
         RolloutItem::Compacted(compacted) => {
             compacted.guardian_history = None;
+            // Replay would otherwise restore the parent's review evidence over the empty context.
+            compacted.retained_context_replay = None;
             compacted.retained_context = (multi_agent_version == Some(MultiAgentVersion::V2)
                 && compacted.retained_context.as_ref().is_some_and(|context| {
                     context.user_messages_complete() && context.verified_answers_complete()
@@ -475,9 +528,7 @@ pub fn retain_inherited_supervisor_rollout_item(
                 metadata.turn_attribution = None;
             }
             if let Some(items) = compacted.replacement_history.as_mut() {
-                for item in items {
-                    mark_supervisor_item_inherited(item);
-                }
+                items.retain_mut(retain_supervisor_item);
             }
         }
         RolloutItem::TokenUsageRecord(_)
@@ -496,7 +547,10 @@ pub fn retain_inherited_supervisor_rollout_item(
     true
 }
 
-fn mark_supervisor_item_inherited(item: &mut ResponseItemEnvelope) {
+fn retain_supervisor_item(item: &mut ResponseItemEnvelope) -> bool {
+    if item.child_retention() == Some(false) {
+        return false;
+    }
     let metadata = item
         .metadata
         .get_or_insert_with(CodexHarnessMetadata::default);
@@ -506,9 +560,11 @@ fn mark_supervisor_item_inherited(item: &mut ResponseItemEnvelope) {
     metadata.guardian_retained_omissions = None;
     metadata.retained_source = None;
     metadata.delivered_assistant_message = None;
+    metadata.delivered_assistant_message_incomplete = false;
     metadata.sender_user_messages = None;
     metadata.user_input_order = None;
     metadata.inherited_user_message = true;
+    true
 }
 
 impl Serialize for RolloutItem {

@@ -181,10 +181,6 @@ use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
 use codex_protocol::items::HookPromptFragment;
 use codex_protocol::items::build_hook_prompt_message;
-use codex_protocol::mcp::McpAttribution;
-use codex_protocol::mcp::McpAttributionErrorReason;
-use codex_protocol::mcp::McpAttributionSource;
-use codex_protocol::mcp::McpAttributionStatus;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
@@ -5105,7 +5101,7 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
                 phase: None,
             },
             codex_history::RetainedInputSource::Local(Some(3)),
-            &source.item_id_generator,
+            &source.context_ids,
         );
         retained_context.record(
             &codex_history::RetainedContextEvent::VerifiedAnswer {
@@ -5119,7 +5115,7 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
                 },
                 acceptance_order: Some(4),
             },
-            &source.item_id_generator,
+            &source.context_ids,
         );
     } else {
         retained_context.mark_user_messages_incomplete();
@@ -5127,30 +5123,12 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
 
     let source_turn = Arc::new(source_turn);
     let world_state = build_world_state_from_turn_context(&source, &source_turn).await;
-    let authoritative_attribution = McpAttribution {
-        status: McpAttributionStatus::Complete,
-        error_reason: None,
-        sources: vec![McpAttributionSource {
-            connector_id: None,
-            plugin_id: None,
-            server_name: "parent-server".to_owned(),
-            tool_name: "search".to_owned(),
-            first_turn_id: "parent-tool-turn".to_owned(),
-        }],
-    };
-    source
-        .services
-        .executed_tool_calls
-        .restore_mcp_attribution_from_snapshot(&authoritative_attribution);
-    child
-        .services
-        .executed_tool_calls
-        .restore_mcp_attribution_from_rollout_items(&[]);
     let source_response_items = Arc::new(vec![ResponseItemEnvelope {
         item: user_message("authoritative parent message"),
         metadata: Some(CodexHarnessMetadata {
+            history_sequence: Some(1),
+            sampled_through_sequence: Some(0),
             client_authored: true,
-            mcp_attribution: Some(McpAttribution::default()),
             ..Default::default()
         }),
     }]);
@@ -5262,8 +5240,10 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
         state.history = ContextManager::for_session(
             source_turn.root_capabilities_restricted,
             &source_turn.config.features,
+            source_turn.config.guardian_reuses_parent_compaction(),
             source_turn.config.guardian_context_budgeting(),
-            Arc::clone(&source.item_id_generator),
+            source.context_ids.clone(),
+            /*retention*/ None,
         );
         state.replace_shared_history(
             Arc::clone(&source_response_items),
@@ -5340,21 +5320,6 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
         )
         .await?;
 
-    assert_eq!(
-        child
-            .services
-            .executed_tool_calls
-            .mcp_attribution_snapshot(),
-        authoritative_attribution
-    );
-    assert_eq!(
-        source_response_items[0]
-            .metadata
-            .as_ref()
-            .and_then(|metadata| metadata.mcp_attribution.as_ref()),
-        Some(&McpAttribution::default()),
-        "checkpoint publication must not mutate the shared parent envelopes"
-    );
     {
         let child_state = child.state.lock().await;
         assert!(Arc::ptr_eq(
@@ -5420,13 +5385,8 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
         .0;
     let checkpoint = assert_contains_certified_segment_state_checkpoint(&child_rollout_items);
     assert_eq!(
-        checkpoint
-            .replacement_history
-            .as_ref()
-            .and_then(|items| items.last())
-            .and_then(|item| item.metadata.as_ref())
-            .and_then(|metadata| metadata.mcp_attribution.as_ref()),
-        Some(&authoritative_attribution)
+        checkpoint.replacement_history.as_ref(),
+        Some(source_response_items.as_ref())
     );
     let resume_metadata = checkpoint
         .resume_metadata
@@ -5472,10 +5432,6 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
         ..authoritative_turn_attribution.clone()
     });
     cold_child
-        .services
-        .executed_tool_calls
-        .restore_mcp_attribution_from_rollout_items(&[]);
-    cold_child
         .record_initial_history(InitialHistory::Resumed(ResumedHistory {
             history_revision: None,
             conversation_id: child.thread_id(),
@@ -5484,118 +5440,10 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
         }))
         .await?;
     assert_eq!(
-        cold_child
-            .services
-            .executed_tool_calls
-            .mcp_attribution_snapshot(),
-        authoritative_attribution
-    );
-    assert_eq!(
         cold_child.state.lock().await.turn_attribution,
         Some(authoritative_turn_attribution)
     );
 
-    Ok(())
-}
-
-#[test_case(None; "missing checkpoint")]
-#[test_case(Some(McpAttributionStatus::None); "explicit empty checkpoint")]
-#[test_case(Some(McpAttributionStatus::Complete); "complete attribution")]
-#[test_case(Some(McpAttributionStatus::AttributionError); "source attribution error")]
-#[tokio::test]
-async fn prepared_fork_restores_attribution_from_selected_shared_responses(
-    checkpoint_status: Option<McpAttributionStatus>,
-) -> anyhow::Result<()> {
-    let (mut child, _) = make_session_and_context().await;
-    attach_thread_persistence(&mut child).await;
-    let checkpoint = checkpoint_status.map(|status| McpAttribution {
-        error_reason: (status == McpAttributionStatus::AttributionError)
-            .then_some(McpAttributionErrorReason::SourceInvalid),
-        sources: if status == McpAttributionStatus::None {
-            Vec::new()
-        } else {
-            vec![McpAttributionSource {
-                connector_id: None,
-                plugin_id: None,
-                server_name: "selected-parent-server".to_owned(),
-                tool_name: "search".to_owned(),
-                first_turn_id: "selected-parent-turn".to_owned(),
-            }]
-        },
-        status,
-    });
-    let expected = checkpoint.clone().unwrap_or(McpAttribution {
-        status: McpAttributionStatus::AttributionError,
-        error_reason: Some(McpAttributionErrorReason::HistoryMissingCheckpoint),
-        sources: Vec::new(),
-    });
-    let shared_responses = Arc::new(vec![
-        ResponseItemEnvelope::new(user_message("selected parent question")),
-        ResponseItemEnvelope {
-            item: assistant_message("selected parent answer"),
-            metadata: checkpoint.map(|mcp_attribution| CodexHarnessMetadata {
-                mcp_attribution: Some(mcp_attribution),
-                ..Default::default()
-            }),
-        },
-    ]);
-    let sparse_metadata = vec![RolloutItem::ResponseItem(ResponseItemEnvelope {
-        item: user_message("selected parent question"),
-        metadata: Some(CodexHarnessMetadata {
-            mcp_attribution: Some(McpAttribution::default()),
-            ..Default::default()
-        }),
-    })];
-    child
-        .services
-        .executed_tool_calls
-        .restore_mcp_attribution_from_rollout_items(&[]);
-    child
-        .record_initial_history_with_fork_startup_items(
-            InitialHistory::Forked(Vec::new()),
-            ForkStartupItems::with_model_history_override(
-                sparse_metadata,
-                Some(Arc::clone(&shared_responses)),
-                /*shared_model_state*/ None,
-            ),
-        )
-        .await?;
-    assert_eq!(
-        child
-            .services
-            .executed_tool_calls
-            .mcp_attribution_snapshot(),
-        expected
-    );
-    child.flush_rollout().await?;
-    let rollout_path = child.current_rollout_path().await?.expect("child rollout");
-    let (rollout_items, _, _) = RolloutRecorder::load_rollout_items(&rollout_path).await?;
-    let checkpoint = assert_contains_certified_segment_state_checkpoint(&rollout_items);
-    assert_eq!(
-        checkpoint
-            .replacement_history
-            .as_ref()
-            .and_then(|items| items.last())
-            .and_then(|item| item.metadata.as_ref())
-            .and_then(|metadata| metadata.mcp_attribution.as_ref()),
-        Some(&expected)
-    );
-    let (cold_child, _) = make_session_and_context().await;
-    cold_child
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: child.thread_id(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(rollout_path),
-        }))
-        .await?;
-    assert_eq!(
-        cold_child
-            .services
-            .executed_tool_calls
-            .mcp_attribution_snapshot(),
-        expected
-    );
     Ok(())
 }
 
@@ -5755,7 +5603,11 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren
         Some(reference_context_item.clone())
     );
     let (child, response_history) = manager
-        .fork_prepared_thread(crate::StartThreadOptions::new(config), prepared)
+        .fork_prepared_thread(
+            crate::StartThreadOptions::new(config),
+            prepared,
+            InheritedHistoryVisibility::Full,
+        )
         .await?;
     let crate::thread_manager::PreparedForkResponseHistory::Captured(response_history) =
         response_history
@@ -5911,6 +5763,7 @@ async fn assert_prepared_paginated_fork_preserves_parent_model_messages(
             multi_agent_version: None,
             history_mode: ThreadHistoryMode::Paginated,
             history_base: None,
+            inherited_history_visibility: InheritedHistoryVisibility::Full,
             subagent_history_start_ordinal: None,
             persistence_mode: Default::default(),
             initial_rollout_ordinal: 0,
@@ -5931,7 +5784,17 @@ async fn assert_prepared_paginated_fork_preserves_parent_model_messages(
     for index in 0..6 {
         let turn_id = format!("paginated-parent-turn-{index}");
         let message = format!("paginated-parent-message-{index}");
-        source_model_history.push(user_message(&message));
+        // Live model history already has sequences. Restoring legacy items without
+        // them would copy the shared Arc to assign them before the fork assertion.
+        let item = ResponseItemEnvelope {
+            item: user_message(&message),
+            metadata: Some(CodexHarnessMetadata {
+                history_sequence: Some(u64::try_from(index)? + 1),
+                sampled_through_sequence: Some(0),
+                ..Default::default()
+            }),
+        };
+        source_model_history.push(item.clone());
         source_store
             .append_items(codex_thread_store::AppendThreadItemsParams {
                 thread_id: source_thread_id,
@@ -5960,7 +5823,7 @@ async fn assert_prepared_paginated_fork_preserves_parent_model_messages(
                         started_at_ms: Some(index * 1_000),
                         completed_at_ms: index * 1_000 + 1,
                     })),
-                    RolloutItem::ResponseItem(user_message(&message).into()),
+                    RolloutItem::ResponseItem(item),
                     RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
                         turn_id,
                         root_turn_id: None,
@@ -5988,12 +5851,7 @@ async fn assert_prepared_paginated_fork_preserves_parent_model_messages(
         thread_id: source_thread_id,
         boundary: codex_thread_store::ForkBoundary::Latest,
     };
-    let shared_model_history = Arc::new(
-        source_model_history
-            .into_iter()
-            .map(Into::into)
-            .collect::<Vec<ResponseItemEnvelope>>(),
-    );
+    let shared_model_history = Arc::new(source_model_history);
     let prepared = if use_shared_model_history {
         source_store.flush_thread(source_thread_id).await?;
         let active_rollout_path = source_store.live_rollout_path(source_thread_id).await?;
@@ -6068,6 +5926,7 @@ async fn assert_prepared_paginated_fork_preserves_parent_model_messages(
         .fork_prepared_thread(
             core_test_support::test_codex::StartThreadOptions::new(test.config.clone()),
             prepared,
+            InheritedHistoryVisibility::Full,
         )
         .await?;
     if use_shared_model_history {
@@ -6637,71 +6496,7 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
 
 #[tokio::test]
 async fn set_rate_limits_retains_previous_credits() {
-    let codex_home = tempfile::tempdir().expect("create temp dir");
-    let config = build_test_config(codex_home.path()).await;
-    let config = Arc::new(config);
-    let model = get_model_offline_for_tests(config.model.as_deref());
-    let model_info =
-        construct_model_info_offline_for_tests(model.as_str(), &config.to_models_manager_config());
-    let reasoning_effort = config.model_reasoning_effort.clone();
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort,
-            developer_instructions: None,
-        },
-    };
-    let session_configuration = SessionConfiguration {
-        turn_extension_init: Default::default(),
-        provider: create_model_provider(config.model_provider.clone(), /*auth_manager*/ None),
-        environments: Vec::new(),
-        implicit_environment_selection: false,
-        resume_optional_environment_ids: Default::default(),
-        default_secondary_environments: Vec::new(),
-        step_settings: Arc::new(StepSettings {
-            request_country: RequestCountry::default(),
-            collaboration_mode,
-            reasoning_summary: config.model_reasoning_summary,
-            service_tier: None,
-            personality: config.personality,
-            approval_policy: config.permissions.approval_policy.clone(),
-            approvals_reviewer: config.approvals_reviewer,
-        }),
-        model_info_overrides: config.to_models_manager_config().into(),
-        developer_instructions: config.developer_instructions.clone(),
-        base_instructions: config
-            .base_instructions
-            .clone()
-            .unwrap_or_else(|| render_model_instructions(&model_info)),
-        permission_profile_state: config.permissions.permission_profile_state().clone(),
-        allow_login_shell: config.permissions.allow_login_shell,
-        shell_environment_policy: config.permissions.shell_environment_policy.clone(),
-        windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
-        windows_sandbox_type: config.permissions.windows_sandbox_type,
-        use_legacy_landlock: config.features.use_legacy_landlock(),
-        legacy_fallback_cwd: config.cwd.clone(),
-        runtime_workspace_roots: config.workspace_roots.clone(),
-        codex_home: config.codex_home.clone(),
-        thread_name: None,
-        disabled_plugin_ids: Vec::new(),
-        original_config_do_not_use: Arc::clone(&config),
-        metrics_service_name: None,
-        app_server_client_name: None,
-        app_server_client_version: None,
-        trusted_guardian_reviewer: false,
-        session_source: SessionSource::Exec,
-        root_capabilities_restricted: false,
-        history_mode: Default::default(),
-        forked_from_thread_id: None,
-        parent_thread_id: None,
-        thread_source: None,
-        originator: "test_originator".to_string(),
-        dynamic_tools: Arc::default(),
-        user_shell_override: None,
-    };
-
-    let mut state = SessionState::new(session_configuration);
+    let mut state = SessionState::new(make_session_configuration_for_tests().await);
     let initial = RateLimitSnapshot {
         limit_id: None,
         limit_name: None,
@@ -6765,71 +6560,7 @@ async fn set_rate_limits_retains_previous_credits() {
 
 #[tokio::test]
 async fn set_rate_limits_updates_plan_type_when_present() {
-    let codex_home = tempfile::tempdir().expect("create temp dir");
-    let config = build_test_config(codex_home.path()).await;
-    let config = Arc::new(config);
-    let model = get_model_offline_for_tests(config.model.as_deref());
-    let model_info =
-        construct_model_info_offline_for_tests(model.as_str(), &config.to_models_manager_config());
-    let reasoning_effort = config.model_reasoning_effort.clone();
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort,
-            developer_instructions: None,
-        },
-    };
-    let session_configuration = SessionConfiguration {
-        turn_extension_init: Default::default(),
-        provider: create_model_provider(config.model_provider.clone(), /*auth_manager*/ None),
-        environments: Vec::new(),
-        implicit_environment_selection: false,
-        resume_optional_environment_ids: Default::default(),
-        default_secondary_environments: Vec::new(),
-        step_settings: Arc::new(StepSettings {
-            request_country: RequestCountry::default(),
-            collaboration_mode,
-            reasoning_summary: config.model_reasoning_summary,
-            service_tier: None,
-            personality: config.personality,
-            approval_policy: config.permissions.approval_policy.clone(),
-            approvals_reviewer: config.approvals_reviewer,
-        }),
-        model_info_overrides: config.to_models_manager_config().into(),
-        developer_instructions: config.developer_instructions.clone(),
-        base_instructions: config
-            .base_instructions
-            .clone()
-            .unwrap_or_else(|| render_model_instructions(&model_info)),
-        permission_profile_state: config.permissions.permission_profile_state().clone(),
-        allow_login_shell: config.permissions.allow_login_shell,
-        shell_environment_policy: config.permissions.shell_environment_policy.clone(),
-        windows_sandbox_level: WindowsSandboxLevel::from_config(&config),
-        windows_sandbox_type: config.permissions.windows_sandbox_type,
-        use_legacy_landlock: config.features.use_legacy_landlock(),
-        legacy_fallback_cwd: config.cwd.clone(),
-        runtime_workspace_roots: config.workspace_roots.clone(),
-        codex_home: config.codex_home.clone(),
-        thread_name: None,
-        disabled_plugin_ids: Vec::new(),
-        original_config_do_not_use: Arc::clone(&config),
-        metrics_service_name: None,
-        app_server_client_name: None,
-        app_server_client_version: None,
-        trusted_guardian_reviewer: false,
-        session_source: SessionSource::Exec,
-        root_capabilities_restricted: false,
-        history_mode: Default::default(),
-        forked_from_thread_id: None,
-        parent_thread_id: None,
-        thread_source: None,
-        originator: "test_originator".to_string(),
-        dynamic_tools: Arc::default(),
-        user_shell_override: None,
-    };
-
-    let mut state = SessionState::new(session_configuration);
+    let mut state = SessionState::new(make_session_configuration_for_tests().await);
     let initial = RateLimitSnapshot {
         limit_id: None,
         limit_name: None,
@@ -7277,7 +7008,7 @@ async fn assert_compacted_history_freezes_the_previous_rollout_segment(
     let mut assistant_item = assistant_message("before compaction answer");
     assistant_item.set_id(Some(assistant_item_id.clone()));
     let mut expected_retained_context = codex_history::RetainedContext::default();
-    expected_retained_context.record(&retained_answer, &session.item_id_generator);
+    expected_retained_context.record(&retained_answer, &session.context_ids);
     expected_retained_context.record_user_message(
         codex_history::RetainedUserMessage {
             turn_id: turn_context.sub_id.clone(),
@@ -7288,7 +7019,7 @@ async fn assert_compacted_history_freezes_the_previous_rollout_segment(
             phase: None,
         },
         codex_history::RetainedInputSource::Local(Some(2)),
-        &session.item_id_generator,
+        &session.context_ids,
     );
     expected_retained_context.record_assistant_message(
         codex_history::RetainedUserMessage {
@@ -7300,7 +7031,7 @@ async fn assert_compacted_history_freezes_the_previous_rollout_segment(
             phase: None,
         },
         codex_history::RetainedInputSource::Local(Some(3)),
-        &session.item_id_generator,
+        &session.context_ids,
     );
     session
         .record_conversation_items(
@@ -7462,7 +7193,7 @@ async fn assert_compacted_history_freezes_the_previous_rollout_segment(
             item,
             RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(settings))
                 if settings.thread_settings.environments.is_some()
-                    && settings.thread_settings.workspace_roots.is_some()
+                    && settings.thread_settings.runtime_workspace_roots.is_some()
                     && settings.thread_settings.profile_workspace_roots.is_some()
                     && settings.thread_settings.windows_sandbox_level.is_some()
         )
@@ -9095,107 +8826,6 @@ async fn compaction_checkpoint_waits_for_accepted_settings_persistence() {
             (Some(session.thread_id), restored),
         ]
     );
-}
-
-#[tokio::test]
-async fn mcp_attribution_checkpoints_cover_batch_prefixes_compaction_and_restore() {
-    let (mut session, turn_context) = make_session_and_context().await;
-    let turn_context = Arc::new(turn_context);
-    session.services.executed_tool_calls =
-        crate::state::ExecutedToolCalls::new(&turn_context.config.features, &InitialHistory::New);
-    let rollout_path = attach_thread_persistence(&mut session).await;
-    let source = McpAttributionSource {
-        connector_id: None,
-        plugin_id: None,
-        server_name: "example".to_string(),
-        tool_name: "search".to_string(),
-        first_turn_id: "turn_1".to_string(),
-    };
-    session
-        .services
-        .executed_tool_calls
-        .record_mcp_source(source.clone());
-    let expected = McpAttribution {
-        status: McpAttributionStatus::Complete,
-        error_reason: None,
-        sources: vec![source],
-    };
-    session
-        .record_annotated_conversation_items(
-            &turn_context,
-            turn_context.model_info(),
-            vec![
-                ResponseItemEnvelope::new(ResponseItem::FunctionCallOutput {
-                    id: None,
-                    call_id: Some("call_1".to_string()),
-                    name: None,
-                    namespace: None,
-                    output: FunctionCallOutputPayload::from_text("result".to_string()),
-                    internal_chat_message_metadata_passthrough: None,
-                }),
-                ResponseItemEnvelope::new(user_message("next turn")),
-            ],
-        )
-        .await;
-    let checkpoints = session
-        .clone_history()
-        .await
-        .annotated_items()
-        .iter()
-        .map(|envelope| {
-            envelope
-                .metadata
-                .as_ref()
-                .and_then(|metadata| metadata.mcp_attribution.clone())
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        checkpoints,
-        vec![Some(expected.clone()), Some(expected.clone())]
-    );
-
-    let prepared_window_advance = session.prepare_auto_compact_window_advance().await;
-    session
-        .replace_compacted_history(
-            &turn_context,
-            vec![ResponseItemEnvelope::new(user_message("compacted history"))],
-            turn_context.to_turn_context_item(),
-            WorldStateSnapshot::default(),
-            /*rejected_audio_file_ids*/ Default::default(),
-            CompactedHistoryMetadata {
-                input_goal_ids: Default::default(),
-                message: "summary".to_string(),
-                prepared_window_advance,
-                compaction_response_id: None,
-                compaction_model_hash: None,
-                reviewer_compaction_hash: None,
-            },
-        )
-        .await
-        .expect("persist compacted attribution");
-    session
-        .flush_rollout()
-        .await
-        .expect("flush compacted history");
-
-    let (items, _, _) = RolloutRecorder::load_rollout_items(&rollout_path)
-        .await
-        .expect("read compacted history");
-    let checkpoint = items.iter().rev().find_map(|item| match item {
-        RolloutItem::Compacted(compacted) => compacted
-            .replacement_history
-            .as_ref()?
-            .iter()
-            .rev()
-            .find_map(|envelope| envelope.metadata.as_ref()?.mcp_attribution.as_ref()),
-        _ => None,
-    });
-    assert_eq!(checkpoint, Some(&expected));
-    let restored = crate::state::ExecutedToolCalls::new(
-        &turn_context.config.features,
-        &InitialHistory::Forked(items),
-    );
-    assert_eq!(restored.mcp_attribution_snapshot(), expected);
 }
 
 #[test_case(None; "idle")]

@@ -253,6 +253,40 @@ fn settings_applied_during_turn_wins_over_stale_compaction_context() {
 }
 
 #[test]
+fn stale_turn_context_preserves_only_unattributed_read_only_settings() {
+    let thread_id = ThreadId::new();
+    for (owner, expected_profile) in [
+        (None, Some(PermissionProfile::read_only())),
+        (Some(ThreadId::new()), None),
+    ] {
+        let history = [
+            turn_started_item("turn-1"),
+            settings_item(
+                owner,
+                AskForApproval::OnRequest,
+                ApprovalsReviewer::User,
+                /*active_permission_profile*/ None,
+            ),
+            turn_context_item(
+                "turn-1",
+                AskForApproval::Never,
+                Some(ApprovalsReviewer::AutoReview),
+                Some(ActivePermissionProfile::new(":workspace")),
+            ),
+        ];
+        assert_eq!(
+            PersistedResumeSettings::from_history(&history, thread_id),
+            Some(PersistedResumeSettings {
+                approval_policy: AskForApproval::OnRequest,
+                approvals_reviewer: Some(ApprovalsReviewer::User),
+                active_permission_profile: None,
+                unnamed_permission_profile: expected_profile,
+            })
+        );
+    }
+}
+
+#[test]
 fn older_reviewer_is_used_when_latest_turn_context_omits_it() {
     let history = vec![
         turn_context_item(

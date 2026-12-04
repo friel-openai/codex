@@ -645,15 +645,8 @@ impl Session {
                 required_plugins,
             )
             .await
-        {
-            binding
-        } else {
-            let config = Arc::new(self.runtime_mcp_config(&turn_context.config).await);
-            Arc::new(codex_mcp::McpBinding::empty(config))
-        };
-        // A fork inherits the exact parent catalog so the shared prompt prefix remains stable.
-        // Automatic Reuse publications may finish while the child is starting; only an explicit
-        // replacement may discard the inherited catalog.
+            .ok_or(CodexErr::TurnAborted)?;
+        // Preserve the parent's prompt prefix without inheriting its connection authority.
         let inherited_tools = self
             .services
             .mcp_tool_snapshot

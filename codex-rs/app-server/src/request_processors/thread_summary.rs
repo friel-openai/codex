@@ -6,6 +6,7 @@ use chrono::Utc;
 use codex_protocol::config_types::MultiAgentMode;
 #[cfg(test)]
 use codex_protocol::protocol::strip_user_message_prefix;
+use codex_utils_path_uri::LegacyAppPathString;
 
 #[cfg(test)]
 pub(crate) async fn read_summary_from_rollout(

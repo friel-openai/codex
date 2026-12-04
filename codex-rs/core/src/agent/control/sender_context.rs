@@ -92,27 +92,10 @@ impl LocalAgentRuntime {
                         }),
                     )
                     .await;
-                    match stored {
-                        Ok(Ok(stored)) if stored.thread_id == source_thread_id => {
-                            let meta = stored.items.iter().find_map(|item| match item {
-                                RolloutItem::SessionMeta(meta) => Some(&meta.meta),
-                                _ => None,
-                            });
-                            meta.filter(|meta| {
-                                meta.id == source_thread_id && !meta.source.is_internal()
-                            })
-                            .map(|meta| {
-                                fragment.from_storage = true;
-                                ContextManager::reconstruct_rollout(
-                                    &stored.items,
-                                    &meta.source,
-                                    ContextManager::new(Session::new_item_id_generator()),
-                                    // Tool bodies are not sender authorization evidence.
-                                    TruncationPolicy::Bytes(0),
-                                    /*restore_review_input*/ false,
-                                )
-                                .retained_context
-                            })
+                    let capture = || {
+                        let stored = stored.ok()?.ok()?;
+                        if stored.thread_id != source_thread_id {
+                            return None;
                         }
                         let RolloutItem::SessionMeta(meta) = stored.items.first()? else {
                             return None;
@@ -120,12 +103,12 @@ impl LocalAgentRuntime {
                         if meta.meta.id != source_thread_id || meta.meta.source.is_internal() {
                             return None;
                         }
-                        let history_mode = meta.meta.history_mode;
+                        let source = meta.meta.source.clone();
                         let referenced_agent_fork = meta.meta.history_base.is_some()
                             && meta.meta.session_id != SessionId::from(source_thread_id)
                             && meta.meta.subagent_history_start_ordinal.is_none();
                         let version = if referenced_agent_fork {
-                            if history_mode != ThreadHistoryMode::Paginated
+                            if meta.meta.history_mode != ThreadHistoryMode::Paginated
                                 || meta.meta.forked_from_id.is_none()
                             {
                                 return None;
@@ -147,10 +130,11 @@ impl LocalAgentRuntime {
                             codex_history::MessageRetention::saved(&history, source_thread_id);
                         let context = ContextManager::reconstruct_rollout(
                             &history,
-                            history_mode,
+                            &source,
                             |ids| ContextManager::new(ids, retention),
                             // Tool bodies are not sender authorization evidence.
                             TruncationPolicy::Bytes(0),
+                            /*restore_review_input*/ false,
                         )
                         .retained_context;
                         fragment.from_storage = true;
