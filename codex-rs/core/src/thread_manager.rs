@@ -2663,6 +2663,7 @@ impl ThreadManager {
             InitialHistory::Forked(prepared_response_history)
         };
         let synthesized_suffix = &snapshot_response_history.get_rollout_items()[prepared_items..];
+        let mut native_persistence = None;
         let mut history = if let Some(copied_history) = copied_history {
             let copied_history = Arc::unwrap_or_clone(Arc::clone(copied_history));
             if interrupt_if_open {
@@ -2675,7 +2676,26 @@ impl ThreadManager {
                 InitialHistory::Forked(copied_history)
             }
         } else if let Some(frozen_segment) = prepared.frozen_segment.clone() {
-            full_history_from_frozen_segment(frozen_segment)
+            let history_base = frozen_segment.history_base;
+            let history = full_history_from_frozen_segment(frozen_segment);
+            // An ordinary thread/fork can be labelled Subagent without being a spawned
+            // child. Preserve its explicit visibility instead of inferring a hidden prefix
+            // from that label. Only the interruption appended below belongs to the child.
+            if matches!(options.thread_source, Some(ThreadSource::Subagent))
+                && !options.attached_thread
+                && options
+                    .thread_extension_init
+                    .get::<InheritedSessionId>()
+                    .is_none()
+                && let Some(history_base) = history_base
+            {
+                native_persistence = Some(ForkPersistence::Referenced {
+                    history_base: Some(history_base),
+                    inherited_item_count: history.get_rollout_items().len(),
+                    inherited_history_visibility,
+                });
+            }
+            history
         } else if options.config.ephemeral {
             snapshot_response_history.clone()
         } else {
@@ -2751,7 +2771,7 @@ impl ThreadManager {
                 ForkHistory {
                     snapshot: None,
                     initial_history: history,
-                    native_persistence: None,
+                    native_persistence,
                     forked_from_ordinal_exclusive,
                     model_history_override: Some(model_history_override),
                     settings_history_override: Some(Arc::clone(&prepared.latest_model_context)),
