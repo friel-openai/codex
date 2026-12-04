@@ -10,7 +10,9 @@ use codex_app_server_protocol::Turn;
 use codex_protocol::ThreadId;
 use codex_protocol::items::TurnItem as CoreTurnItem;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::RolloutReferenceItem;
+use codex_protocol::protocol::SessionMetaLine;
 use codex_rollout::RolloutItem;
 use codex_rollout::RolloutRecorder;
 
@@ -48,27 +50,66 @@ impl SubagentHistoryProjection {
             .map(|thread_id| thread_id.to_string())
             .collect::<HashSet<_>>();
         let mut rollout_path = active_rollout_path.to_path_buf();
+        let mut cutoff = None;
         let mut visited_paths = HashSet::new();
 
         for segment_index in 0..UNFILTERED_SEGMENT_COUNT {
             if !visited_paths.insert(rollout_path.clone()) {
                 return Err(invalid_data("same-thread rollout reference cycle"));
             }
-            let predecessor =
-                scan_segment(rollout_path.as_path(), thread_id, &mut retained_thread_ids).await?;
-            let Some(predecessor) = predecessor else {
-                return Ok(None);
-            };
-            if segment_index + 1 == UNFILTERED_SEGMENT_COUNT {
-                return Ok(Some(Self {
-                    retained_thread_ids,
-                }));
+            let (metadata, reference) =
+                scan_segment(&rollout_path, cutoff, thread_id, &mut retained_thread_ids).await?;
+            let last = segment_index + 1 == UNFILTERED_SEGMENT_COUNT;
+            match (metadata.meta.history_base, reference) {
+                (Some(_), None) => {
+                    // At the boundary we need only the predecessor's owner, not its events.
+                    let Some((path, position)) = codex_rollout::same_thread_history_base(
+                        codex_home,
+                        &rollout_path,
+                        &metadata.meta,
+                    )
+                    .await?
+                    else {
+                        return Ok(None);
+                    };
+                    if visited_paths.contains(&path) {
+                        return Err(invalid_data("same-thread rollout reference cycle"));
+                    }
+                    rollout_path = path;
+                    cutoff = Some(position);
+                }
+                (None, Some(reference)) => {
+                    if !last {
+                        rollout_path =
+                            codex_rollout::resolve_rollout_reference_path(codex_home, &reference)
+                                .await?;
+                        cutoff = None;
+                    }
+                }
+                (None, None) => return Ok(None),
+                (Some(_), Some(_)) => {
+                    return Err(invalid_data("multiple same-thread predecessors"));
+                }
             }
-            rollout_path =
-                codex_rollout::resolve_rollout_reference_path(codex_home, &predecessor).await?;
         }
 
-        Ok(None)
+        Ok(Some(Self {
+            retained_thread_ids,
+        }))
+    }
+
+    /// Avoid opening predecessor segments for pages that cannot change under this projection.
+    pub(super) fn applies_to(turns: &[Turn]) -> bool {
+        turns.iter().flat_map(|turn| &turn.items).any(|item| {
+            matches!(
+                item.payload,
+                ThreadItemPayload::SubAgentActivity { .. }
+                    | ThreadItemPayload::CollabAgentToolCall {
+                        tool: CollabAgentTool::SpawnAgent,
+                        ..
+                    }
+            )
+        })
     }
 
     /// Removes membership-producing history for subagents outside the retained identity set.
@@ -108,35 +149,22 @@ impl SubagentHistoryProjection {
 
 async fn scan_segment(
     rollout_path: &Path,
+    cutoff: Option<HistoryPosition>,
     expected_thread_id: ThreadId,
     retained_thread_ids: &mut HashSet<String>,
-) -> io::Result<Option<RolloutReferenceItem>> {
-    let mut reader = codex_rollout::open_rollout_line_reader(rollout_path).await?;
-    let mut saw_session_meta = false;
+) -> io::Result<(Box<SessionMetaLine>, Option<RolloutReferenceItem>)> {
+    let mut metadata = None;
     let mut predecessor = None;
-    while let Some(line) = reader.next_line().await? {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let Some(line) =
-            RolloutRecorder::parse_rollout_line_bytes(line.as_bytes()).map_err(|error| {
-                invalid_data(format!(
-                    "failed to decode rollout {}: {error}",
-                    rollout_path.display()
-                ))
-            })?
-        else {
-            continue;
-        };
-        match line.item {
+    let mut visit = |item: RolloutItem| -> io::Result<()> {
+        match item {
             RolloutItem::SessionMeta(session_meta) => {
-                if saw_session_meta || session_meta.meta.id != expected_thread_id {
+                if metadata.is_some() || session_meta.meta.id != expected_thread_id {
                     return Err(invalid_data(format!(
                         "rollout {} has unexpected session metadata",
                         rollout_path.display()
                     )));
                 }
-                saw_session_meta = true;
+                metadata = Some(session_meta);
             }
             RolloutItem::RolloutReference(reference)
                 if reference.nth_user_message.is_none()
@@ -163,14 +191,37 @@ async fn scan_segment(
             | RolloutItem::SecurityRiskScore(_)
             | RolloutItem::WorldState(_) => {}
         }
+        Ok(())
+    };
+    if let Some(cutoff) = cutoff {
+        for line in codex_rollout::read_history_base_prefix(rollout_path, cutoff).await? {
+            visit(line.item)?;
+        }
+    } else {
+        let mut reader = codex_rollout::open_rollout_line_reader(rollout_path).await?;
+        while let Some(line) = reader.next_line().await? {
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Some(line) =
+                RolloutRecorder::parse_rollout_line_bytes(line.as_bytes()).map_err(|error| {
+                    invalid_data(format!(
+                        "failed to decode rollout {}: {error}",
+                        rollout_path.display()
+                    ))
+                })?
+            {
+                visit(line.item)?;
+            }
+        }
     }
-    if !saw_session_meta {
-        return Err(invalid_data(format!(
+    let metadata = metadata.ok_or_else(|| {
+        invalid_data(format!(
             "rollout {} has no session metadata",
             rollout_path.display()
-        )));
-    }
-    Ok(predecessor)
+        ))
+    })?;
+    Ok((metadata, predecessor))
 }
 
 fn collect_event_thread_ids(event: &EventMsg, retained_thread_ids: &mut HashSet<String>) {
