@@ -75,6 +75,8 @@ use codex_core_plugins::PluginCommandAttribution;
 use codex_core_plugins::PluginMetricsSidecar;
 use codex_core_plugins::strip_output_env;
 use codex_exec_server::ExecStartOptions;
+use codex_network_proxy::EnvironmentProxyLease;
+use codex_network_proxy::NetworkPolicyDecider;
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::error::CodexErr;
@@ -542,6 +544,7 @@ impl UnifiedExecProcessManager {
             process,
             mut metrics_sidecar,
             permissions,
+            environment_proxy_lease,
         } = attempt;
         let process = Arc::new(process);
         if let Some(completion) = completion.as_ref() {
@@ -682,6 +685,7 @@ impl UnifiedExecProcessManager {
                     .metrics_sidecar
                     .take()
                     .filter(|_| !stopped),
+                environment_proxy_lease,
                 Arc::clone(&output_buffer),
                 Arc::clone(&initial_exec_command_active),
             );
@@ -1301,6 +1305,7 @@ impl UnifiedExecProcessManager {
         network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
         publication: Option<TaskTrackerToken>,
         metrics_sidecar: Option<PluginMetricsSidecar>,
+        environment_proxy_lease: Option<EnvironmentProxyLease>,
         output_buffer: Arc<tokio::sync::Mutex<OutputBuffers>>,
         initial_exec_command_active: Arc<AtomicBool>,
     ) {
@@ -1340,6 +1345,7 @@ impl UnifiedExecProcessManager {
             network_denial_monitor,
             publication,
             plugin_metrics_sidecar,
+            environment_proxy_lease,
         );
         if stopped {
             let session = Arc::clone(&context.session);
