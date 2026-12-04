@@ -72,8 +72,7 @@ pub(crate) fn exec_environment_for_input(
             invocation.session.verify_requested_default_secondary(
                 &invocation.turn,
                 rejection,
-                &invocation.step_context.environments,
-                invocation.step_context.loaded_agents_md.as_ref(),
+                &invocation.step_context,
                 &invocation.cancellation_token,
             ),
         )
