@@ -5004,7 +5004,8 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
         config.model_provider = model_provider;
         set_test_compact_prompt(config);
     });
-    let codex = builder.build(&server).await.unwrap().codex;
+    let test = builder.build(&server).await.unwrap();
+    let codex = test.codex.clone();
 
     codex
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
@@ -5020,8 +5021,10 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
         "author": "/root/worker", "recipient": "/root",
         "content": [{"type": "input_text", "text": "Message Type: FINAL_ANSWER\nThe worker found a release blocker."}],
     });
+    // Queued mail could reach the next turn without ever entering the compactor's input.
+    let item: ResponseItem = serde_json::from_value(mail.clone()).unwrap();
     codex
-        .inject_response_items(vec![serde_json::from_value(mail.clone()).unwrap()])
+        .inject_response_items_with_retention(vec![item])
         .await
         .unwrap();
 
@@ -5051,15 +5054,17 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
 
     let requests = responses_mock.requests();
     assert_eq!(
-        responses::strip_metadata_from_json(json!(requests[2].inputs_of_type("agent_message"))),
-        json!([mail]),
-    );
-    assert!(requests[4].inputs_of_type("agent_message").is_empty());
-    assert_eq!(
         requests.len(),
         5,
         "expected exactly 5 requests (user turn, compact, user turn, compact, final turn)"
     );
+    for request in [&requests[1], &requests[2]] {
+        assert_eq!(
+            responses::strip_metadata_from_json(json!(request.inputs_of_type("agent_message"))),
+            json!([mail]),
+        );
+    }
+    assert!(requests[4].inputs_of_type("agent_message").is_empty());
     let contains_user_text = |request: &core_test_support::responses::ResponsesRequest,
                               expected: &str| {
         request
