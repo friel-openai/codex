@@ -94,6 +94,7 @@ use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::Instant;
 pub use token_usage::TokenUsage;
@@ -165,6 +166,7 @@ mod external_agent_config_migration;
 mod external_editor;
 mod file_search;
 mod get_git_diff;
+mod ghostty_fork;
 mod git_action_directives;
 mod goal_display;
 mod goal_files;
@@ -247,6 +249,7 @@ mod terminal_capabilities;
 pub use terminal_capabilities::interactive_terminal_warning;
 pub use terminal_capabilities::stdout_supports_color;
 mod terminal_hyperlinks;
+mod terminal_multiplexer;
 mod terminal_palette;
 use terminal_capabilities::terminal_probe;
 mod terminal_size_telemetry;
@@ -379,14 +382,8 @@ impl AppServerTarget {
     }
 
     fn uses_embedded_network_policy(&self) -> bool {
-        matches!(
-            self,
-            Self::Embedded
-                | Self::LocalDaemon {
-                    allow_embedded_fallback: true,
-                    ..
-                }
-        )
+        // Even a required automatic daemon can fail the final release-identity check.
+        matches!(self, Self::Embedded | Self::LocalDaemon { .. })
     }
 
     fn environment_http_client_factory(
@@ -512,7 +509,7 @@ async fn maybe_probe_default_daemon_socket(codex_home: &Path) -> Option<Absolute
 async fn start_app_server(
     target: &mut AppServerTarget,
     arg0_paths: Arg0DispatchPaths,
-    config: Config,
+    mut config: Config,
     cli_kv_overrides: Vec<(String, toml::Value)>,
     loader_overrides: LoaderOverrides,
     strict_config: bool,
@@ -547,10 +544,14 @@ async fn start_app_server(
                         allow_embedded_fallback: true,
                         ..
                     }
-                ) =>
+                ) || matches!(target, AppServerTarget::LocalDaemon { .. })
+                    && err
+                        .downcast_ref::<app_server_connection::LocalDaemonVersionMismatch>()
+                        .is_some() =>
             {
                 tracing::debug!(%err, "local daemon connection failed; starting embedded app server");
                 *target = AppServerTarget::Embedded;
+                embedded_network_policy.activate(&mut config);
                 *state_db = init_state_db_for_app_server_target(&config, target).await?;
             }
             Err(err) if matches!(target, AppServerTarget::LocalDaemon { .. }) => {
@@ -1010,12 +1011,24 @@ async fn resolve_startup_resume_or_fork_cwd(
         resume_picker::SessionSelection::Fork(target_session) => {
             Some((CwdPromptAction::Fork, target_session))
         }
+        resume_picker::SessionSelection::Side(target_session) => {
+            Some((CwdPromptAction::Fork, target_session))
+        }
         _ => None,
     }) else {
         return Ok(ResolveCwdOutcome::Continue(None));
     };
     target_session.ensure_backend(backend_id)?;
-    let resume_cwd_mode = effective_resume_cwd_mode(local_settings.tui.resume_cwd, cwd_override);
+    let allow_prompt = allow_interactive_session_cwd_prompt(
+        uses_remote_workspace,
+        cwd_override.is_some(),
+        session_selection,
+    );
+    let mut resume_cwd_mode =
+        effective_resume_cwd_mode(local_settings.tui.resume_cwd, cwd_override);
+    if !allow_prompt && resume_cwd_mode.is_none() {
+        resume_cwd_mode = Some(ResumeCwdMode::Session);
+    }
     if requires_remote_cwd_override
         && cwd_override.is_none()
         && matches!(resume_cwd_mode, Some(ResumeCwdMode::Current))
@@ -1083,6 +1096,7 @@ fn app_server_target_for_launch(
     can_reuse_implicit_local_daemon: bool,
     workload_identity_selected: bool,
     exec_server_url: Option<&std::ffi::OsStr>,
+    force_embedded: bool,
 ) -> std::io::Result<AppServerTarget> {
     if cloud {
         if explicit_remote_endpoint.is_some() || workload_identity_selected {
@@ -1099,6 +1113,9 @@ fn app_server_target_for_launch(
                 "workload identity must be configured on the remote app-server host",
             ));
         }
+        return Ok(AppServerTarget::Embedded);
+    }
+    if force_embedded {
         return Ok(AppServerTarget::Embedded);
     }
     Ok(match explicit_remote_endpoint {
@@ -1122,6 +1139,16 @@ fn app_server_target_for_launch(
         }
         None => AppServerTarget::Embedded,
     })
+}
+
+fn allow_interactive_session_cwd_prompt(
+    uses_remote_workspace: bool,
+    cli_cwd_is_set: bool,
+    session_selection: &resume_picker::SessionSelection,
+) -> bool {
+    !uses_remote_workspace
+        && !cli_cwd_is_set
+        && !matches!(session_selection, resume_picker::SessionSelection::Side(_))
 }
 
 async fn cloud_config_bundle_for_app_server_target(
@@ -1190,6 +1217,14 @@ pub async fn run_main(
     loader_overrides: LoaderOverrides,
     explicit_remote_endpoint: Option<RemoteAppServerEndpoint>,
 ) -> std::io::Result<AppExitInfo> {
+    // Daemon compatibility checks can handle an eyre Report before run_ratatui_app.
+    // Install before startup creates any reports, and retain the result for database recovery retries.
+    static COLOR_EYRE: OnceLock<Result<(), String>> = OnceLock::new();
+    COLOR_EYRE
+        .get_or_init(|| color_eyre::install().map_err(|err| err.to_string()))
+        .as_ref()
+        .map_err(|err| std::io::Error::other(err.clone()))?;
+
     system_motion::initialize().await;
     startup_recovery::scope(async move {
         // Startup retains a large future for the whole session. Keep it off callers' stacks,
@@ -1217,6 +1252,25 @@ pub async fn run_main(
         }
     })
     .await
+}
+
+fn missing_session_message(id_str: &str, picker_action: Option<&str>) -> String {
+    match picker_action {
+        Some(action) => format!(
+            "No saved session found with ID {id_str}. Run `codex {action}` without an ID to choose from existing sessions."
+        ),
+        None => format!(
+            "No saved session found with ID {id_str}. Return to the original conversation and retry `/side`."
+        ),
+    }
+}
+
+fn format_error_chain(error: &color_eyre::Report) -> String {
+    error
+        .chain()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1261,7 +1315,6 @@ async fn run_ratatui_app(
     let backend_id = crate::backend_id::BackendId::new();
     let uses_remote_workspace = app_server_target.uses_remote_workspace();
     let workload_identity_selected = is_workload_identity_selected();
-    color_eyre::install()?;
 
     tooltips::announcement::prewarm(initial_config.http_client_factory());
 
@@ -1614,16 +1667,14 @@ async fn run_ratatui_app(
 
     let missing_session_exit =
         |id_str: &str,
-         action: &str,
+         picker_action: Option<&str>,
          tui: &mut Tui,
          terminal_restore_guard: &mut TerminalRestoreGuard| {
             error!("Error finding conversation path: {id_str}");
             terminal_restore_guard.restore_silently();
             session_log::log_session_end();
             let _ = tui.terminal.clear();
-            Ok(AppExitInfo::fatal(format!(
-                "No saved session found with ID {id_str}. Run `codex {action}` without an ID to choose from existing sessions."
-            )))
+            Ok(AppExitInfo::fatal(missing_session_message(id_str, picker_action)))
         };
 
     crate::markdown_render::preferences::init(local_settings.tui.rendering);
@@ -1640,6 +1691,29 @@ async fn run_ratatui_app(
     let use_fork = cli.fork_picker || cli.fork_last || cli.fork_session_id.is_some();
     let mut session_selection = if cli.agents_overview {
         resume_picker::SessionSelection::AgentsOverview
+    } else if let Some(id_str) = cli.side_session_id.as_deref() {
+        let Some(startup_app_server) = app_server.as_mut() else {
+            unreachable!("app server should be initialized for an internal side session");
+        };
+        match lookup_session_target_with_app_server(
+            resume_picker::SessionPickerAction::Fork,
+            startup_app_server,
+            &config,
+            id_str,
+        )
+        .await?
+        {
+            Some(target_session) => resume_picker::SessionSelection::Side(target_session),
+            None => {
+                shutdown_app_server_if_present(app_server.take()).await;
+                return missing_session_exit(
+                    id_str,
+                    /*picker_action*/ None,
+                    &mut tui,
+                    &mut terminal_restore_guard,
+                );
+            }
+        }
     } else if use_fork {
         if let Some(id_str) = cli.fork_session_id.as_deref() {
             let Some(startup_app_server) = app_server.as_mut() else {
@@ -1669,7 +1743,7 @@ async fn run_ratatui_app(
                     shutdown_app_server_if_present(app_server.take()).await;
                     return missing_session_exit(
                         id_str,
-                        "fork",
+                        Some("fork"),
                         &mut tui,
                         &mut terminal_restore_guard,
                     );
@@ -1760,7 +1834,7 @@ async fn run_ratatui_app(
                 shutdown_app_server_if_present(app_server.take()).await;
                 return missing_session_exit(
                     id_str,
-                    "resume",
+                    Some("resume"),
                     &mut tui,
                     &mut terminal_restore_guard,
                 );
@@ -1837,7 +1911,9 @@ async fn run_ratatui_app(
 
     if matches!(
         &session_selection,
-        resume_picker::SessionSelection::Resume(_) | resume_picker::SessionSelection::Fork(_)
+        resume_picker::SessionSelection::Resume(_)
+            | resume_picker::SessionSelection::Fork(_)
+            | resume_picker::SessionSelection::Side(_)
     ) && let Err(err) = startup_draft.flush_pending_events(&mut tui).await
     {
         shutdown_startup_session(app_server.take(), &mut terminal_restore_guard).await;
@@ -1885,7 +1961,9 @@ async fn run_ratatui_app(
     }
 
     let reload = match &session_selection {
-        resume_picker::SessionSelection::Resume(_) | resume_picker::SessionSelection::Fork(_) => {
+        resume_picker::SessionSelection::Resume(_)
+        | resume_picker::SessionSelection::Fork(_)
+        | resume_picker::SessionSelection::Side(_) => {
             Some((fallback_cwd, managed_worktree.as_ref()))
         }
         resume_picker::SessionSelection::StartFresh if cli.resume_picker || cli.fork_picker => {
@@ -2732,3 +2810,11 @@ pub(crate) mod tests;
 pub(crate) use tests::test_backend;
 #[cfg(test)]
 pub(crate) use tests::test_support;
+
+#[cfg(test)]
+#[path = "daemon_identity_tests.rs"]
+mod daemon_identity_tests;
+
+#[cfg(test)]
+#[path = "startup_error_hook_tests.rs"]
+mod startup_error_hook_tests;
