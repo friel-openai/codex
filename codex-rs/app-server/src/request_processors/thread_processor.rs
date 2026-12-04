@@ -6041,6 +6041,7 @@ impl ThreadRequestProcessor {
                         stored_thread,
                         prepared_model_context,
                         include_turns,
+                        /*prepare_resume_cursors*/ true,
                     ),
                 )
                 .await?;
@@ -7431,6 +7432,7 @@ impl ThreadRequestProcessor {
             stored_thread,
             prepared_model_context,
             /*include_turns*/ true,
+            /*prepare_resume_cursors*/ false,
         )
         .await
     }
@@ -7440,8 +7442,22 @@ impl ThreadRequestProcessor {
         stored_thread: StoredThread,
         prepared_model_context: Option<ResumedHistory>,
         include_turns: bool,
+        prepare_resume_cursors: bool,
     ) -> Result<(InitialHistory, StoredThread), JSONRPCErrorError> {
         self.ensure_selected_rollout(&stored_thread).await?;
+        if prepare_resume_cursors
+            && prepared_model_context.is_none()
+            && matches!(stored_thread.history_mode, ThreadHistoryMode::Paginated)
+            && let Some(store) = self
+                .thread_store
+                .as_any()
+                .downcast_ref::<codex_thread_store::LocalThreadStore>()
+        {
+            store
+                .prepare_paginated_resume_history(stored_thread.thread_id)
+                .await
+                .map_err(thread_store_resume_read_error)?;
+        }
         let indexed_legacy_resume = !include_turns
             && matches!(stored_thread.history_mode, ThreadHistoryMode::Legacy)
             && if let Some(store) = self
