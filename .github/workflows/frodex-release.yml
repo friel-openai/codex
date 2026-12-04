@@ -257,6 +257,17 @@ jobs:
         shell: bash
         run: rustup target add ${{ matrix.target }}
 
+      - name: Link Linux ARM binaries with LLD
+        if: ${{ matrix.target == 'aarch64-unknown-linux-gnu' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The optimized CLI exceeds the range of some AArch64 CALL26
+          # relocations. LLD inserts nearby thunks for those calls.
+          sudo apt-get install -y --no-install-recommends lld
+          cc -fuse-ld=lld -Wl,--version | grep 'LLD'
+          echo 'CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+
       - name: Validate Frodex tag and Codex base
         shell: bash
         run: |
@@ -395,24 +406,19 @@ jobs:
 
       - name: Verify packaged code-mode host executes JavaScript
         shell: bash
+        env:
+          CARGO_PROFILE_CI_TEST_DEBUG: "0"
         run: |
           set -euo pipefail
-          # Cargo can relink the host with test dependencies. Stage the release
-          # first and run the test against that exact copy, not Cargo's copy.
-          profile=release
-          if [[ "${{ matrix.target }}" == aarch64-unknown-linux-gnu ]]; then
-            # Only the test driver needs another build of codex-core. Do not
-            # keep two optimized dependency graphs on the ARM runner.
-            build_dir="${GITHUB_WORKSPACE}/codex-rs/target"
-            if [[ ! -L "$build_dir" && -f "$build_dir/CACHEDIR.TAG" ]]; then
-              cargo clean --target-dir "$build_dir"
-            fi
-            df -h .
-            free -h
-            profile=ci-test
-            export CARGO_PROFILE_CI_TEST_DEBUG=0
+          # The archive and the staged host are outside Cargo's build directory.
+          # Only the test driver needs another copy of Core with test dependencies.
+          host="${RUNNER_TEMP}/frodex-package/bin/codex-code-mode-host"
+          test -x "$host"
+          build_dir="${GITHUB_WORKSPACE}/codex-rs/target"
+          if [[ ! -L "$build_dir" && -f "$build_dir/CACHEDIR.TAG" ]]; then
+            cargo clean --target-dir "$build_dir"
           fi
-          cargo test --locked --jobs 2 --target ${{ matrix.target }} --profile "$profile" \
+          cargo test --locked --jobs 2 --target ${{ matrix.target }} --profile ci-test \
             -p codex-code-mode-host --test stdio --no-run \
             --message-format=json-render-diagnostics > "${RUNNER_TEMP}/stdio.jsonl"
           test_binary=$(jq -ers '
@@ -420,7 +426,6 @@ jobs:
               and .target.kind == ["test"] and .executable != null) | .executable]
             | if length == 1 then .[0] else error("expected one stdio test binary") end
           ' "${RUNNER_TEMP}/stdio.jsonl")
-          host="${RUNNER_TEMP}/frodex-package/bin/codex-code-mode-host"
           env "CARGO_BIN_EXE_codex-code-mode-host=$host" CARGO_BIN_EXE_codex_code_mode_host="$host" \
             "$test_binary" --exact remote_session_persists_values_forwards_delegates_and_controls_cells \
             | tee "${RUNNER_TEMP}/stdio-result"
