@@ -437,7 +437,8 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: frodex-${{ matrix.target }}
-          path: dist/${{ matrix.target }}/*
+          path: dist/${{ matrix.target }}/frodex-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
 
   release:
     needs:
@@ -461,6 +462,7 @@ jobs:
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
+          pattern: frodex-*
           path: dist
           merge-multiple: true
 
@@ -491,5 +493,6 @@ jobs:
         with:
           tag_name: ${{ needs.materialize.outputs.release_tag }}
           body_path: ${{ steps.provenance.outputs.body_path }}
-          files: dist/**
+          files: dist/frodex-*.tar.gz
+          fail_on_unmatched_files: true
           prerelease: true
