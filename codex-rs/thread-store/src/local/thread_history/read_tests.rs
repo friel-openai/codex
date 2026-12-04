@@ -14261,6 +14261,427 @@ async fn source_history_preserves_attached_visibility() {
     }
 }
 
+/// Three same-owner physical rollouts with two turns spanning both rotation boundaries.
+struct ChildLookupFixture {
+    home: TempDir,
+    store: LocalThreadStore,
+    child: ThreadId,
+    parent: ThreadId,
+    oldest: std::path::PathBuf,
+    middle: std::path::PathBuf,
+    middle_id: ThreadId,
+    root: std::path::PathBuf,
+    unrelated_dir: std::path::PathBuf,
+}
+
+async fn child_lookup_fixture() -> ChildLookupFixture {
+    let (home, store, child) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let parent = ThreadId::new();
+    let oldest_id = ThreadId::new();
+    let middle_id = ThreadId::new();
+    let oldest = selected_rollout_path(home.path(), child, oldest_id);
+    write_rollout(&oldest, child, None);
+    update_test_rollout_meta(&oldest, |meta| {
+        meta.forked_from_id = Some(parent);
+        meta.subagent_history_start_ordinal = Some(3);
+    })
+    .await;
+    let start = |id: &str| {
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: id.to_string(),
+            root_turn_id: None,
+            turn_attribution: None,
+            trace_id: None,
+            started_at: Some(10),
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        }))
+    };
+    let complete = |id: &str| {
+        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            turn_id: id.to_string(),
+            root_turn_id: None,
+            last_agent_message: None,
+            error: None,
+            started_at: Some(10),
+            completed_at: Some(20),
+            duration_ms: Some(10_000),
+            time_to_first_token_ms: None,
+        }))
+    };
+    append_timeline_record(&oldest, 1, start("inherited"));
+    append_timeline_record(
+        &oldest,
+        2,
+        timeline_user_item(child, "inherited", "inherited-item", "inherited"),
+    );
+    append_timeline_record(&oldest, 3, start("split"));
+    append_timeline_record(
+        &oldest,
+        4,
+        timeline_user_item(child, "split", "first-item", "first"),
+    );
+    let middle = selected_rollout_path(home.path(), child, middle_id);
+    write_rollout(
+        &middle,
+        child,
+        Some(history_position(&oldest, oldest_id, 5)),
+    );
+    update_test_rollout_meta(&middle, |meta| {
+        meta.forked_from_id = Some(parent);
+        meta.subagent_history_start_ordinal = Some(3);
+    })
+    .await;
+    append_timeline_record(
+        &middle,
+        6,
+        timeline_user_item(child, "split", "middle-item", "middle"),
+    );
+    append_timeline_record(&middle, 7, complete("split"));
+    append_timeline_record(&middle, 8, start("latest"));
+    append_timeline_record(
+        &middle,
+        9,
+        timeline_user_item(child, "latest", "latest-item", "latest"),
+    );
+    let root = rollout_path(home.path(), child);
+    write_rollout(&root, child, Some(history_position(&middle, middle_id, 10)));
+    update_test_rollout_meta(&root, |meta| {
+        meta.forked_from_id = Some(parent);
+        meta.subagent_history_start_ordinal = Some(3);
+    })
+    .await;
+    append_timeline_record(&root, 11, complete("latest"));
+    let unrelated_dir = home.path().join("sessions/2024/01/01");
+    fs::create_dir_all(&unrelated_dir).unwrap();
+    ChildLookupFixture {
+        home,
+        store,
+        child,
+        parent,
+        oldest,
+        middle,
+        middle_id,
+        root,
+        unrelated_dir,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn child_source_snapshot_reuses_directory_selection_until_rename_or_replacement() {
+    use std::io::Read;
+
+    let fixture = child_lookup_fixture().await;
+    let mut watch = watch_history_file_opens(&fixture.unrelated_dir);
+    let turns = turn_params(
+        fixture.child,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let first = fixture.store.list_turns(turns.clone()).await.unwrap();
+    assert_eq!(turn_ids(&first), ["latest", "split"]);
+    let persisted: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM frodex_source_scan_cache WHERE root_id = ?")
+            .bind(fixture.child.to_string())
+            .fetch_one(history_db(&fixture.store).await)
+            .await
+            .unwrap();
+    assert_eq!(persisted, 0);
+    let mut events = [0_u8; 4096];
+    assert!(watch.read(&mut events).unwrap() > 0);
+    let warm = fixture.store.list_turns(turns.clone()).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&warm).unwrap(),
+        serde_json::to_value(&first).unwrap()
+    );
+    let items = fixture
+        .store
+        .list_items(item_params(
+            fixture.child,
+            None,
+            None,
+            10,
+            SortDirection::Desc,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        item_ids(&items),
+        ["latest-item", "middle-item", "first-item"]
+    );
+    assert_eq!(
+        watch.read(&mut events).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+
+    let held = fixture.home.path().join("held-middle.jsonl");
+    fs::rename(&fixture.middle, &held).unwrap();
+    assert!(fixture.store.list_turns(turns.clone()).await.is_err());
+    let renamed_dir = fixture.home.path().join("sessions/2027/01/01");
+    fs::create_dir_all(&renamed_dir).unwrap();
+    let renamed = renamed_dir.join(fixture.middle.file_name().unwrap());
+    fs::rename(&held, &renamed).unwrap();
+    let recovered = fixture.store.list_turns(turns.clone()).await.unwrap();
+    assert_eq!(turn_ids(&recovered), ["latest", "split"]);
+    assert!(watch.read(&mut events).unwrap() > 0);
+    let warm = fixture.store.list_turns(turns).await.unwrap();
+    assert_eq!(turn_ids(&warm), ["latest", "split"]);
+    assert_eq!(
+        watch.read(&mut events).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+
+    let bytes = fs::read_to_string(&renamed).unwrap();
+    let replacement = renamed.with_extension("replacement");
+    let changed = bytes.replace("middle-item", "reword-item");
+    assert_eq!(changed.len(), bytes.len());
+    fs::write(&replacement, changed).unwrap();
+    fs::rename(&replacement, &renamed).unwrap();
+    let items = fixture
+        .store
+        .list_items(item_params(
+            fixture.child,
+            None,
+            None,
+            10,
+            SortDirection::Desc,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        item_ids(&items),
+        ["latest-item", "reword-item", "first-item"]
+    );
+    assert_eq!(
+        fs::read_to_string(&fixture.oldest).unwrap().lines().count(),
+        5
+    );
+}
+
+#[tokio::test]
+async fn child_source_snapshot_revalidates_cutoff_and_selected_root() {
+    let fixture = child_lookup_fixture().await;
+    let turns = turn_params(
+        fixture.child,
+        None,
+        1,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let first = fixture.store.list_turns(turns).await.unwrap();
+    let old_cursor = first.next_cursor.unwrap();
+    let cutoff = history_position(&fixture.middle, fixture.middle_id, 7);
+    let original = fs::read_to_string(&fixture.root).unwrap();
+    let (_, continuation) = original.split_once('\n').unwrap();
+    let mut header: RolloutLine = serde_json::from_str(original.lines().next().unwrap()).unwrap();
+    header.ordinal = Some(7);
+    let RolloutItem::SessionMeta(meta) = &mut header.item else {
+        panic!("expected session metadata");
+    };
+    meta.meta.history_base = Some(cutoff);
+    let mut rewritten = Vec::new();
+    serde_json::to_writer(&mut rewritten, &header).unwrap();
+    rewritten.push(b'\n');
+    for ordinal in 8..11 {
+        serde_json::to_writer(
+            &mut rewritten,
+            &RolloutLine {
+                timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+                ordinal: Some(ordinal),
+                item: RolloutItem::EventMsg(EventMsg::ShutdownComplete),
+            },
+        )
+        .unwrap();
+        rewritten.push(b'\n');
+    }
+    rewritten.extend_from_slice(continuation.as_bytes());
+    fs::write(&fixture.root, rewritten).unwrap();
+    let items = fixture
+        .store
+        .list_items(item_params(
+            fixture.child,
+            None,
+            None,
+            10,
+            SortDirection::Desc,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(item_ids(&items), ["middle-item", "first-item"]);
+    let replacement_id = ThreadId::new();
+    let replacement = selected_rollout_path(fixture.home.path(), fixture.child, replacement_id);
+    write_rollout_with_end(&replacement, fixture.child, None, 3);
+    update_test_rollout_meta(&replacement, |meta| {
+        meta.forked_from_id = Some(fixture.parent);
+        meta.subagent_history_start_ordinal = Some(3);
+    })
+    .await;
+    append_timeline_record(
+        &replacement,
+        3,
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: "replacement".to_string(),
+            root_turn_id: None,
+            turn_attribution: None,
+            trace_id: None,
+            started_at: Some(10),
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        })),
+    );
+    select_rollout_path(&fixture.store, fixture.child, replacement).await;
+    let page = fixture
+        .store
+        .list_turns(turn_params(
+            fixture.child,
+            None,
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(turn_ids(&page), ["replacement"]);
+    let stale = fixture
+        .store
+        .list_turns(turn_params(
+            fixture.child,
+            Some(old_cursor),
+            1,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await;
+    assert!(matches!(
+        stale,
+        Err(ThreadStoreError::InvalidRequest { .. })
+    ));
+}
+
+#[tokio::test]
+async fn canceling_child_source_page_releases_cached_scan() {
+    let fixture = child_lookup_fixture().await;
+    let params = turn_params(
+        fixture.child,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    fixture.store.list_turns(params.clone()).await.unwrap();
+    let pause = uncertified_items::inject_root_scan_pause(fixture.child);
+    let worker = fixture.store.clone();
+    let task_params = params.clone();
+    let task = tokio::spawn(async move { worker.list_turns(task_params).await });
+    tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
+        .await
+        .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    let page = tokio::time::timeout(Duration::from_secs(10), fixture.store.list_turns(params))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(turn_ids(&page), ["latest", "split"]);
+}
+
+#[tokio::test]
+async fn child_source_snapshot_rechecks_external_replacement_during_validation() {
+    for in_place in [false, true] {
+        let fixture = child_lookup_fixture().await;
+        let params = item_params(fixture.child, None, None, 10, SortDirection::Desc);
+        let before = fixture.store.list_items(params.clone()).await.unwrap();
+        assert_eq!(
+            item_ids(&before),
+            ["latest-item", "middle-item", "first-item"]
+        );
+        let pause = uncertified_items::inject_index_pause(fixture.child);
+        let worker = fixture.store.clone();
+        let task = tokio::spawn(async move { worker.list_items(params).await });
+        tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
+            .await
+            .unwrap();
+        let old = fs::read_to_string(&fixture.middle).unwrap();
+        let changed = old.replace("middle-item", "reword-item");
+        assert_eq!(old.len(), changed.len());
+        if in_place {
+            fs::write(&fixture.middle, changed).unwrap();
+        } else {
+            let replacement = fixture.middle.with_extension("replacement");
+            fs::write(&replacement, changed).unwrap();
+            fs::rename(&replacement, &fixture.middle).unwrap();
+        }
+        pause.release.notify_one();
+        let result = task.await.unwrap();
+        match result {
+            Ok(page) => assert_eq!(
+                item_ids(&page),
+                ["latest-item", "reword-item", "first-item"]
+            ),
+            Err(ThreadStoreError::Conflict { .. }) => {}
+            Err(error) => panic!("unexpected error after replacement: {error}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn child_source_snapshot_preserves_pages_with_automatic_migration() {
+    let fixture = child_lookup_fixture().await;
+    let turns = turn_params(
+        fixture.child,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let before = fixture.store.list_turns(turns.clone()).await.unwrap();
+    let items = item_params(fixture.child, None, None, 10, SortDirection::Desc);
+    let before_items = fixture.store.list_items(items.clone()).await.unwrap();
+    fixture.store.start_automatic_rollout_migration();
+    let after = fixture.store.list_turns(turns).await.unwrap();
+    let after_items = fixture.store.list_items(items).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(after).unwrap(),
+        serde_json::to_value(before).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(after_items).unwrap(),
+        serde_json::to_value(before_items).unwrap()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn child_source_snapshot_falls_back_for_symlinked_storage() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = child_lookup_fixture().await;
+    let sessions = fixture.home.path().join("sessions");
+    let target = fixture.home.path().join("sessions-real");
+    fs::rename(&sessions, &target).unwrap();
+    symlink(&target, &sessions).unwrap();
+    let params = item_params(fixture.child, None, None, 10, SortDirection::Desc);
+    let first = fixture.store.list_items(params.clone()).await.unwrap();
+    assert_eq!(
+        item_ids(&first),
+        ["latest-item", "middle-item", "first-item"]
+    );
+    let old = fs::read_to_string(&fixture.middle).unwrap();
+    let changed = old.replace("middle-item", "reword-item");
+    assert_eq!(old.len(), changed.len());
+    let replacement = fixture.middle.with_extension("replacement");
+    fs::write(&replacement, changed).unwrap();
+    fs::rename(&replacement, &fixture.middle).unwrap();
+    let next = fixture.store.list_items(params).await.unwrap();
+    assert_eq!(
+        item_ids(&next),
+        ["latest-item", "reword-item", "first-item"]
+    );
+}
+
 async fn update_test_rollout_meta(path: &std::path::Path, update: impl FnOnce(&mut SessionMeta)) {
     let mut lines = codex_rollout::RolloutRecorder::load_rollout_lines(path)
         .await
