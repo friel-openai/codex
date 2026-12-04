@@ -10217,6 +10217,234 @@ async fn goal_supervisor_waits_for_parent_turn_to_finish_inner() {
 }
 
 #[test]
+fn goal_supervisor_idle_shutdown_fence_defers_and_retries_checkin() -> anyhow::Result<()> {
+    run_goal_supervisor_test(
+        "goal_supervisor_idle_shutdown_fence_defers_and_retries_checkin",
+        goal_supervisor_idle_shutdown_fence_defers_and_retries_checkin_inner(),
+    )
+}
+
+async fn goal_supervisor_idle_shutdown_fence_defers_and_retries_checkin_inner() -> anyhow::Result<()>
+{
+    let server = start_mock_server().await;
+    let request_log = mount_response_sequence(
+        &server,
+        vec![
+            sse_response(sse(vec![
+                ev_response_created("fenced-supervisor"),
+                ev_completed("fenced-supervisor"),
+            ]))
+            .set_delay(Duration::from_secs(30)),
+        ],
+    )
+    .await;
+    let (home, mut config) = test_config().await;
+    let _ = config.features.enable(Feature::Goals);
+    let _ = config.features.enable(Feature::GoalSupervisor);
+    let _ = config.features.enable(Feature::MultiAgentV2);
+    let _ = config.features.enable(Feature::Sqlite);
+    config.model_provider.base_url = Some(format!("{}/v1", server.uri()));
+    config.model_provider.supports_websockets = false;
+    let harness = AgentControlHarness::new_with_config(home, config).await;
+    let (thread_id, thread) = harness.start_thread().await;
+    thread.ensure_rollout_materialized().await;
+    thread.flush_rollout().await?;
+    let db = harness.state_db.as_ref().expect("state db");
+    let (goal_id, goal) =
+        create_active_thread_goal_for_test(db, thread_id, &thread.session, "Retry check-in")
+            .await?;
+    let before = harness.manager.list_thread_ids().await;
+    let fence = thread
+        .try_fence_goal_supervisor_for_idle_shutdown()
+        .await
+        .expect("idle session should allow a shutdown fence");
+    assert!(
+        thread
+            .try_fence_goal_supervisor_for_idle_shutdown()
+            .await
+            .is_none(),
+        "two idle replacements must not own the same session"
+    );
+    crate::goal_supervisor::maybe_start_supervisor_checkin(&thread.session, &goal_id, &goal)
+        .await?;
+    assert_eq!(harness.manager.list_thread_ids().await, before);
+    // Dropping the fence models cancellation or a failed shutdown submission.
+    drop(fence);
+    // This harness has no GoalExtension, so invoke its idle admission explicitly.
+    crate::goal_supervisor::maybe_start_supervisor_checkin(&thread.session, &goal_id, &goal)
+        .await?;
+    timeout(Duration::from_secs(5), async {
+        while request_log.requests().is_empty() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    let helper_id = spawned_thread_id_after(&harness.manager, &before).await;
+    assert!(
+        thread
+            .try_fence_goal_supervisor_for_idle_shutdown()
+            .await
+            .is_none(),
+        "an owned supervisor must prevent replacement of its parent"
+    );
+    assert_eq!(
+        crate::goal_supervisor::snooze_supervisor_helper(
+            &thread.session,
+            ThreadId::new(),
+            60,
+            None,
+        )
+        .await?,
+        None,
+        "a different helper must not snooze the current goal"
+    );
+    assert_eq!(
+        crate::goal_supervisor::snooze_supervisor_helper(&thread.session, helper_id, 60, None)
+            .await?,
+        Some(60)
+    );
+    assert!(
+        db.thread_goals()
+            .get_thread_goal_supervisor_snoozed_until_ms(thread_id, &goal_id)
+            .await?
+            .is_some_and(|deadline| deadline > chrono::Utc::now().timestamp_millis())
+    );
+    let _ = harness
+        .manager
+        .shutdown_all_threads_bounded(Duration::from_secs(5))
+        .await;
+    Ok(())
+}
+
+#[test]
+fn goal_supervisor_deferred_checkin_observes_stop_pause_and_clear() -> anyhow::Result<()> {
+    run_goal_supervisor_test(
+        "goal_supervisor_deferred_checkin_observes_stop_pause_and_clear",
+        goal_supervisor_deferred_checkin_observes_stop_pause_and_clear_inner(),
+    )
+}
+
+async fn goal_supervisor_deferred_checkin_observes_stop_pause_and_clear_inner() -> anyhow::Result<()>
+{
+    for status in [
+        Some(codex_state::ThreadGoalStatus::Paused),
+        Some(codex_state::ThreadGoalStatus::Complete),
+        None,
+    ] {
+        let (home, mut config) = test_config().await;
+        let _ = config.features.enable(Feature::Goals);
+        let _ = config.features.enable(Feature::GoalSupervisor);
+        let _ = config.features.enable(Feature::MultiAgentV2);
+        let _ = config.features.enable(Feature::Sqlite);
+        let harness = AgentControlHarness::new_with_config(home, config).await;
+        let (thread_id, thread) = harness.start_thread().await;
+        thread.ensure_rollout_materialized().await;
+        thread.flush_rollout().await?;
+        let db = harness.state_db.as_ref().expect("state db");
+        let (goal_id, goal) =
+            create_active_thread_goal_for_test(db, thread_id, &thread.session, "Stop check-in")
+                .await?;
+        let before = harness.manager.list_thread_ids().await;
+        let fence = thread
+            .try_fence_goal_supervisor_for_idle_shutdown()
+            .await
+            .expect("idle session should allow a shutdown fence");
+        crate::goal_supervisor::maybe_start_supervisor_checkin(&thread.session, &goal_id, &goal)
+            .await?;
+        if let Some(status) = status {
+            db.thread_goals()
+                .update_thread_goal(
+                    thread_id,
+                    codex_state::GoalUpdate {
+                        objective: None,
+                        status: Some(status),
+                        token_budget: None,
+                        expected_goal_id: Some(goal_id),
+                    },
+                )
+                .await?;
+        } else {
+            db.thread_goals().delete_thread_goal(thread_id).await?;
+        }
+        drop(fence);
+        assert!(
+            timeout(Duration::from_millis(500), async {
+                loop {
+                    if harness
+                        .manager
+                        .list_thread_ids()
+                        .await
+                        .iter()
+                        .any(|id| !before.contains(id))
+                    {
+                        break;
+                    }
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .is_err(),
+            "a deferred check-in must not revive a stopped, paused, or cleared goal"
+        );
+        let _ = thread.submit(Op::Shutdown {}).await;
+    }
+    Ok(())
+}
+
+#[test]
+fn goal_supervisor_deferred_checkin_does_not_revive_shutdown_session() -> anyhow::Result<()> {
+    run_goal_supervisor_test(
+        "goal_supervisor_deferred_checkin_does_not_revive_shutdown_session",
+        goal_supervisor_deferred_checkin_does_not_revive_shutdown_session_inner(),
+    )
+}
+
+async fn goal_supervisor_deferred_checkin_does_not_revive_shutdown_session_inner()
+-> anyhow::Result<()> {
+    let (home, mut config) = test_config().await;
+    let _ = config.features.enable(Feature::Goals);
+    let _ = config.features.enable(Feature::GoalSupervisor);
+    let _ = config.features.enable(Feature::MultiAgentV2);
+    let _ = config.features.enable(Feature::Sqlite);
+    let harness = AgentControlHarness::new_with_config(home, config).await;
+    let (thread_id, thread) = harness.start_thread().await;
+    thread.ensure_rollout_materialized().await;
+    thread.flush_rollout().await?;
+    let db = harness.state_db.as_ref().expect("state db");
+    let (goal_id, goal) =
+        create_active_thread_goal_for_test(db, thread_id, &thread.session, "Do not revive").await?;
+    let before = harness.manager.list_thread_ids().await;
+    let fence = thread
+        .try_fence_goal_supervisor_for_idle_shutdown()
+        .await
+        .expect("idle session should allow a shutdown fence");
+    crate::goal_supervisor::maybe_start_supervisor_checkin(&thread.session, &goal_id, &goal)
+        .await?;
+    thread.shutdown_and_wait().await?;
+    drop(fence);
+    assert!(
+        timeout(Duration::from_millis(500), async {
+            loop {
+                if harness
+                    .manager
+                    .list_thread_ids()
+                    .await
+                    .iter()
+                    .any(|id| !before.contains(id))
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_err(),
+        "a deferred check-in must not start on a shut down session"
+    );
+    Ok(())
+}
+
+#[test]
 fn goal_supervisor_finish_serializes_with_the_next_start() -> anyhow::Result<()> {
     run_goal_supervisor_test(
         "goal_supervisor_finish_serializes_with_the_next_start",

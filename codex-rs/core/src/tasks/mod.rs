@@ -91,12 +91,13 @@ pub(crate) const GRACEFULL_INTERRUPTION_TIMEOUT_MS: u64 = 100;
 const TASK_COMPACT_METRIC: &str = "codex.task.compact";
 static ACTIVE_TURNS: Gauge = Gauge::new("core.turns.active");
 
-fn allow_triggered_child_default_recovery(triggered: bool, source: &SessionSource) -> bool {
+fn allow_triggered_default_recovery(triggered: bool, source: &SessionSource) -> bool {
     triggered
-        && matches!(
-            source,
-            SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
-        )
+        && (!source.is_non_root_agent()
+            || matches!(
+                source,
+                SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
+            ))
 }
 
 pub(crate) type SessionTaskResult = CodexResult<Option<regular::RegularTaskOutput>>;
@@ -696,11 +697,10 @@ impl Session {
         let wake_options = self.input_queue.pending_wake_options().await;
         let triggered = wake_options.is_some();
         let start_options = wake_options.unwrap_or(previous_options);
-        // Triggered native child turns must independently verify inherited default
-        // secondaries, just like explicit user turns. Other automatic wakes cannot
-        // grant a previously unavailable executor.
+        // Triggered root and native child turns independently verify saved default
+        // secondaries. Other automatic wakes cannot grant an unavailable executor.
         let allow_initial_default_recovery =
-            allow_triggered_child_default_recovery(triggered, &self.session_source().await);
+            allow_triggered_default_recovery(triggered, &self.session_source().await);
         let options = NewTurnContextOptions {
             direct_only_tool_namespaces: start_options.direct_only_tool_namespaces,
             final_output_json_schema: start_options.final_output_json_schema,
