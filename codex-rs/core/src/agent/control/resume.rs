@@ -13,20 +13,272 @@ use crate::agents_md_manager::SessionInstructions;
 use crate::codex_thread::ThreadConfigSnapshot;
 use crate::config::Config;
 use crate::thread_manager::LoadedSuspendedAgent;
+use codex_history::RolloutItem;
 use codex_protocol::ThreadId;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
+use codex_protocol::models::ActivePermissionProfile;
+use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
+use codex_protocol::models::PermissionProfile;
+use codex_protocol::models::PermissionProfileSnapshot;
+use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
+use codex_protocol::protocol::ThreadSettingsSnapshot;
 use codex_thread_store::ReadThreadParams;
 use codex_thread_store::StoredThread;
 use codex_thread_store::ThreadMetadataPatch;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+/// Restores a child's recorded profile without replacing its concrete permissions.
+fn saved_child_permission_profile(
+    stored: &PermissionProfile,
+    settings: &ThreadSettingsSnapshot,
+) -> Option<PermissionProfileSnapshot> {
+    if settings.permission_profile != *stored {
+        return None;
+    }
+    let profile_roots: Vec<_> = settings
+        .profile_workspace_roots
+        .as_ref()?
+        .iter()
+        .cloned()
+        .map(codex_utils_path_uri::PathUri::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?
+        .into_iter()
+        .map(codex_protocol::models::ProfileWorkspaceRoot::from)
+        .collect();
+    // Keep materialized permissions so a later workspace change cannot widen the child.
+    Some(match &settings.active_permission_profile {
+        Some(active) => PermissionProfileSnapshot::active_with_profile_workspace_roots(
+            stored.clone(),
+            active.clone(),
+            profile_roots,
+        ),
+        None => {
+            if !profile_roots.is_empty() {
+                return None;
+            }
+            PermissionProfileSnapshot::legacy(stored.clone())
+        }
+    })
+}
+
+/// Reuse live eligibility only when current and recorded permissions and roots match.
+fn matching_live_child_permission_profile(
+    live: &PermissionProfileSnapshot,
+    stored: &PermissionProfile,
+    settings: &ThreadSettingsSnapshot,
+) -> Option<PermissionProfileSnapshot> {
+    let retained = saved_child_permission_profile(stored, settings)?;
+    if live.active_permission_profile() != retained.active_permission_profile()
+        || live
+            .permission_profile()
+            .clone()
+            .materialize_project_roots_with_workspace_roots(settings.workspace_roots.as_ref()?)
+            != *stored
+    {
+        return None;
+    }
+    if !live
+        .profile_workspace_roots()
+        .iter()
+        .eq(retained.profile_workspace_roots().iter())
+    {
+        return None;
+    }
+    Some(retained)
+}
+
+/// A named workspace parent may inherit an identical unnamed child's concrete policy.
+fn matching_inherited_child_permission_profile(
+    live: &PermissionProfileSnapshot,
+    stored: &PermissionProfile,
+    child_settings: &ThreadSettingsSnapshot,
+    parent_settings: &ThreadSettingsSnapshot,
+    config: &Config,
+) -> Option<PermissionProfileSnapshot> {
+    if let Some(retained) = matching_live_child_permission_profile(live, stored, child_settings) {
+        return Some(retained);
+    }
+    let active = live.active_permission_profile()?;
+    if active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
+        || active.extends.is_some()
+        || child_settings.active_permission_profile.is_some()
+        || !live.profile_workspace_roots().is_empty()
+        || child_settings.cwd != parent_settings.cwd
+        || child_settings.approval_policy != parent_settings.approval_policy
+        || child_settings.approvals_reviewer != parent_settings.approvals_reviewer
+        || child_settings.workspace_roots.is_none()
+        || child_settings.workspace_roots != parent_settings.workspace_roots
+        || child_settings.runtime_workspace_roots.is_none()
+        || child_settings.runtime_workspace_roots != parent_settings.runtime_workspace_roots
+        || child_settings.profile_workspace_roots.is_none()
+        || child_settings.profile_workspace_roots != parent_settings.profile_workspace_roots
+        || !config.is_permission_profile_allowed(&active.id, stored)
+    {
+        return None;
+    }
+    let retained = saved_child_permission_profile(stored, child_settings)?;
+    if !retained.profile_workspace_roots().is_empty()
+        || live
+            .permission_profile()
+            .clone()
+            .materialize_project_roots_with_workspace_roots(
+                child_settings.workspace_roots.as_ref()?,
+            )
+            != *stored
+    {
+        return None;
+    }
+    Some(retained)
+}
+
+/// Checks current and recorded inheritance without assuming a missing profile's provenance.
+fn profile_uses_managed_requirement(config: &Config, active: &ActivePermissionProfile) -> bool {
+    let Some(managed) = config
+        .config_layer_stack
+        .requirements_toml()
+        .permissions
+        .as_ref()
+    else {
+        return false;
+    };
+    let mut pending = vec![active.id.clone()];
+    pending.extend(active.extends.iter().cloned());
+    let mut seen = HashSet::new();
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        if managed.profiles.contains_key(&name) {
+            return true;
+        }
+        if let Ok(profile) = config.resolve_permission_profile(&name)
+            && let Some(parent) = profile.extends
+        {
+            pending.push(parent);
+        }
+    }
+    false
+}
+
+fn validate_owner_resume_version(
+    version: MultiAgentVersion,
+    thread_id: ThreadId,
+) -> CodexResult<()> {
+    if version != MultiAgentVersion::V2 {
+        return Err(CodexErr::InvalidRequest(format!(
+            "cannot resume multi-agent v2 child {thread_id}: multi-agent v2 is not enabled"
+        )));
+    }
+    Ok(())
+}
+
 impl LocalAgentControl {
+    async fn validate_resume_owner(
+        &self,
+        state: &Arc<ThreadManagerState>,
+        owner: &Arc<CodexThread>,
+        thread_id: ThreadId,
+    ) -> CodexResult<()> {
+        let registered_owner = state.get_thread(owner.session.thread_id).await.ok();
+        if !registered_owner
+            .as_ref()
+            .is_some_and(|registered| Arc::ptr_eq(registered, owner))
+            || !owner.is_running()
+            || owner.multi_agent_version() != Some(MultiAgentVersion::V2)
+            || !Arc::ptr_eq(
+                &self.runtime.registry,
+                &owner.session.services.local_agent_runtime.registry,
+            )
+        {
+            return Err(CodexErr::InvalidRequest(format!(
+                "cannot resume multi-agent v2 child {thread_id}: parent ownership is unavailable; resume the parent first"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Rechecks a direct-resumed child's eligibility only during its parent's triggering turn.
+    pub(super) async fn restore_deferred_owner_secondaries(
+        &self,
+        state: &Arc<ThreadManagerState>,
+        child: &Arc<CodexThread>,
+        owner_id: ThreadId,
+        owner_config: &Config,
+    ) -> bool {
+        let Ok(owner) = state.get_thread(owner_id).await else {
+            return false;
+        };
+        if self
+            .validate_resume_owner(state, &owner, child.session.thread_id)
+            .await
+            .is_err()
+            || self.validate_loaded_v2_child(child, owner_id).is_err()
+        {
+            return false;
+        }
+        let live = owner_config
+            .permissions
+            .permission_profile_state()
+            .snapshot();
+        let (mut bindings, owner_settings) = owner
+            .session
+            .inherited_environment_snapshot_and_settings()
+            .await;
+        let child_settings = child.session.thread_settings_snapshot().await;
+        let child_config = child.session.get_config().await;
+        if !crate::exec_policy::child_uses_parent_exec_policy(owner_config, &child_config) {
+            return false;
+        }
+        if matching_live_child_permission_profile(
+            &live,
+            &owner_settings.permission_profile,
+            &owner_settings,
+        )
+        .is_none()
+        {
+            return false;
+        }
+        let Some(retained) = matching_inherited_child_permission_profile(
+            &live,
+            &child_settings.permission_profile,
+            &child_settings,
+            &owner_settings,
+            owner_config,
+        ) else {
+            return false;
+        };
+        if let Some(active) = retained.active_permission_profile() {
+            if !owner_config
+                .is_permission_profile_allowed(&active.id, retained.permission_profile())
+            {
+                return false;
+            }
+        } else if owner_config
+            .config_layer_stack
+            .requirements_toml()
+            .allowed_permission_profiles
+            .is_some()
+            && !live.active_permission_profile().is_some_and(|active| {
+                owner_config
+                    .is_permission_profile_allowed(&active.id, retained.permission_profile())
+            })
+        {
+            return false;
+        }
+        bindings.rebind_inherited_secondary_permission_profile(&live, &retained);
+        child
+            .session
+            .install_deferred_owner_secondaries(&child_settings, &bindings)
+            .await
+    }
+
     /// Load ancestors first so each child inherits its actual parent's runtime and permissions.
     pub(crate) async fn load_suspended_child(
         &self,
@@ -188,7 +440,10 @@ impl LocalAgentControl {
             .ok_or(CodexErr::ThreadNotFound(thread_id))?;
         let _transition = lifecycle.lock_transition().await;
         let (_, residency_pin) =
-            Box::pin(self.ensure_agent_loaded_locked(&state, config, thread_id)).await?;
+            Box::pin(self.ensure_agent_loaded_locked(
+                &state, config, thread_id, /*validated_owner*/ None,
+            ))
+            .await?;
         Ok(residency_pin)
     }
 
@@ -197,12 +452,19 @@ impl LocalAgentControl {
         state: &Arc<ThreadManagerState>,
         config: Config,
         thread_id: ThreadId,
+        validated_owner: Option<&Arc<CodexThread>>,
     ) -> CodexResult<(
         MultiAgentVersion,
         Option<tokio::sync::OwnedRwLockReadGuard<()>>,
     )> {
         let membership = self.runtime.admit_start()?;
+        if let Some(owner) = validated_owner {
+            self.validate_resume_owner(state, owner, thread_id).await?;
+        }
         if let Ok(thread) = state.get_thread(thread_id).await {
+            if let Some(owner) = validated_owner {
+                self.validate_loaded_v2_child(&thread, owner.session.thread_id)?;
+            }
             self.runtime.registry.clear_evicted_instructions(thread_id);
             let residency_pin = self.runtime.pin_v2_residency(&thread).await?;
             return Ok((
@@ -281,8 +543,12 @@ impl LocalAgentControl {
                 &config,
             )
             .await;
+        if validated_owner.is_some() {
+            validate_owner_resume_version(multi_agent_version, thread_id)?;
+        }
         let evicted_environments = self.runtime.registry.evicted_environments(thread_id);
         let mut config = config;
+        let runtime_approval_policy = config.permissions.approval_policy.value();
         let runtime_approvals_reviewer = config.approvals_reviewer;
         if let Some(role) = stored_thread
             .agent_role
@@ -316,6 +582,9 @@ impl LocalAgentControl {
             config.model = Some(model.clone());
         }
         config.model_reasoning_effort = stored_thread.reasoning_effort.clone();
+        let mut inherited_profile_rebinding = None;
+        let mut captured_parent_environments = None;
+        let mut deny_inherited_authority = false;
         if multi_agent_version == MultiAgentVersion::V2
             && let Some(evicted) = &evicted_environments
         {
@@ -323,22 +592,152 @@ impl LocalAgentControl {
             config.approvals_reviewer = evicted.config.approvals_reviewer;
             config.requested_approvals_reviewer = evicted.config.requested_approvals_reviewer;
         } else {
+            // A direct owner resume keeps the parent's current approval policy; a
+            // sender-triggered resume keeps the child's recorded policy.
             config
                 .permissions
                 .approval_policy
-                .set(stored_thread.approval_mode)
+                .set(if validated_owner.is_some() {
+                    runtime_approval_policy
+                } else {
+                    stored_thread.approval_mode
+                })
                 .map_err(|err| {
                     CodexErr::InvalidRequest(format!(
-                        "cannot restore the stored agent approval policy: {err}"
+                        "cannot restore the agent approval policy: {err}"
                     ))
                 })?;
+            let mut permission_profile =
+                PermissionProfileSnapshot::legacy(stored_thread.permission_profile.clone());
+            let mut recorded_profile_checked = false;
+            if multi_agent_version == MultiAgentVersion::V2
+                && let Some(parent_id) = session_source.parent_thread_id()
+                && stored_parent_thread_id.is_none_or(|stored| stored == parent_id)
+                && initial_history
+                    .get_resumed_parent_thread_id()
+                    .is_none_or(|recorded| recorded == parent_id)
+                && let Ok(parent) = state.get_thread(parent_id).await
+            {
+                let live = config.permissions.permission_profile_state().snapshot();
+                if let Some(settings) =
+                    initial_history
+                        .get_rollout_items()
+                        .iter()
+                        .rev()
+                        .find_map(|item| match item {
+                            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
+                                if event.thread_id == Some(thread_id) =>
+                            {
+                                Some(&event.thread_settings)
+                            }
+                            _ => None,
+                        })
+                {
+                    recorded_profile_checked = true;
+                    let (bindings, parent_settings) = parent
+                        .session
+                        .inherited_environment_snapshot_and_settings()
+                        .await;
+                    captured_parent_environments = Some(bindings);
+                    match saved_child_permission_profile(
+                        &stored_thread.permission_profile,
+                        settings,
+                    ) {
+                        Some(saved) => {
+                            // The stored child policy remains subject to current managed constraints below.
+                            if let Some(active) = saved.active_permission_profile()
+                                && !config.is_permission_profile_allowed(
+                                    &active.id,
+                                    saved.permission_profile(),
+                                )
+                            {
+                                return Err(CodexErr::InvalidRequest(format!(
+                                    "cannot restore agent {thread_id}: its recorded permission profile is not allowed by current requirements"
+                                )));
+                            }
+                            permission_profile = saved;
+                        }
+                        None if settings.active_permission_profile.is_some() => {
+                            return Err(CodexErr::InvalidRequest(format!(
+                                "cannot restore agent {thread_id}: its recorded permission profile is incomplete or inconsistent"
+                            )));
+                        }
+                        None => {}
+                    }
+                    let parent_matches = matching_live_child_permission_profile(
+                        &live,
+                        &parent_settings.permission_profile,
+                        &parent_settings,
+                    )
+                    .is_some();
+                    let matching = matching_inherited_child_permission_profile(
+                        &live,
+                        &stored_thread.permission_profile,
+                        settings,
+                        &parent_settings,
+                        &config,
+                    );
+                    if settings.active_permission_profile.is_none()
+                        && config
+                            .config_layer_stack
+                            .requirements_toml()
+                            .allowed_permission_profiles
+                            .is_some()
+                    {
+                        let permitted = parent_matches
+                            && live.active_permission_profile().is_some_and(|active| {
+                                config.is_permission_profile_allowed(
+                                    &active.id,
+                                    &stored_thread.permission_profile,
+                                )
+                            })
+                            && settings.workspace_roots.as_ref().is_some_and(|roots| {
+                                live.permission_profile()
+                                    .clone()
+                                    .materialize_project_roots_with_workspace_roots(roots)
+                                    == stored_thread.permission_profile
+                            });
+                        if !permitted {
+                            return Err(CodexErr::InvalidRequest(format!(
+                                "cannot restore agent {thread_id}: its recorded permissions cannot be verified against the current allowed profiles"
+                            )));
+                        }
+                    }
+                    let managed_profile = settings
+                        .active_permission_profile
+                        .as_ref()
+                        .is_some_and(|active| profile_uses_managed_requirement(&config, active));
+                    if managed_profile && (!parent_matches || matching.is_none()) {
+                        return Err(CodexErr::InvalidRequest(format!(
+                            "cannot restore agent {thread_id}: its current managed permission profile differs from the recorded permissions"
+                        )));
+                    }
+                    if parent_matches && let Some(matching) = matching {
+                        inherited_profile_rebinding = Some((live, matching));
+                    } else {
+                        deny_inherited_authority = true;
+                    }
+                } else {
+                    deny_inherited_authority = true;
+                }
+            } else if multi_agent_version == MultiAgentVersion::V2 {
+                deny_inherited_authority = true;
+            }
+            if multi_agent_version == MultiAgentVersion::V2
+                && !recorded_profile_checked
+                && config
+                    .config_layer_stack
+                    .requirements_toml()
+                    .allowed_permission_profiles
+                    .is_some()
+            {
+                return Err(CodexErr::InvalidRequest(format!(
+                    "cannot restore agent {thread_id}: its recorded permissions cannot be verified against the current allowed profiles"
+                )));
+            }
             config
                 .permissions
-                .set_permission_profile_from_session_snapshot(
-                    crate::config::PermissionProfileSnapshot::legacy(
-                        stored_thread.permission_profile.clone(),
-                    ),
-                )
+                .set_permission_profile_from_session_snapshot(permission_profile)
                 .map_err(|err| {
                     CodexErr::InvalidRequest(format!(
                         "cannot restore the stored agent permission profile: {err}"
@@ -387,15 +786,35 @@ impl LocalAgentControl {
         let environment_selections = evicted_environments
             .as_ref()
             .map(|environments| environments.selections.clone());
-        let inherited_environments = match evicted_environments {
+        let mut inherited_environments = match evicted_environments {
             Some(environments) => Some(environments.bindings),
+            None if captured_parent_environments.is_some() => captured_parent_environments,
             None => {
                 self.inherited_environments_for_source(state, Some(&session_source))
                     .await
             }
         };
+        let deferred_owner_secondary_eligibility = validated_owner.is_some()
+            && !deny_inherited_authority
+            && inherited_profile_rebinding.is_some();
+        if let (Some(environments), Some((live, retained))) =
+            (&mut inherited_environments, inherited_profile_rebinding)
+        {
+            environments.rebind_inherited_secondary_permission_profile(&live, &retained);
+        }
+        if deny_inherited_authority && let Some(environments) = &mut inherited_environments {
+            environments.discard_inherited_environment_authority();
+        }
         let inherited_exec_policy =
             inherited_exec_policy_for_source(state, Some(&session_source), &config).await;
+        if let Some(owner) = validated_owner {
+            self.validate_resume_owner(state, owner, thread_id).await?;
+            if inherited_exec_policy.is_none() {
+                return Err(CodexErr::InvalidRequest(format!(
+                    "cannot resume multi-agent v2 child {thread_id}: parent execution policy has changed; retry through the parent"
+                )));
+            }
+        }
         let residency_slot = if is_resident_session_source(&session_source) {
             Some(
                 self.reserve_agent_residency_slot(
@@ -437,6 +856,9 @@ impl LocalAgentControl {
                     let residency_pin = runtime.pin_v2_residency(&reloaded_thread.thread).await?;
                     runtime.registry.clear_evicted_runtime_settings(thread_id);
                     runtime.registry.clear_evicted_instructions(thread_id);
+                    lifecycle.set_deferred_owner_secondary_eligibility(
+                        deferred_owner_secondary_eligibility,
+                    );
                     lifecycle.clear_cold_terminal_status();
                     if let Some(residency_slot) = residency_slot {
                         residency_slot.commit(reloaded_thread.thread_id);
@@ -774,5 +1196,45 @@ impl LocalAgentControl {
             .clear_evicted_instructions(resumed_thread.thread_id);
 
         Ok((resumed_thread.thread_id, multi_agent_version))
+    }
+}
+
+#[cfg(test)]
+mod owner_resume_version_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn owner_resume_rejects_disabled_override() {
+        use codex_features::Feature;
+        use codex_protocol::protocol::SessionMeta;
+        use codex_protocol::protocol::SessionMetaLine;
+
+        let thread_id = ThreadId::new();
+        let mut config = crate::config::test_config().await;
+        let _ = config.features.disable(Feature::MultiAgentV2);
+        config.agents_enabled = false;
+        let history = InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: thread_id,
+            history: Arc::new(vec![RolloutItem::SessionMeta(Box::new(SessionMetaLine {
+                meta: SessionMeta {
+                    session_id: thread_id.into(),
+                    id: thread_id,
+                    multi_agent_version: Some(MultiAgentVersion::V2),
+                    ..Default::default()
+                },
+                git: None,
+            }))]),
+            rollout_path: None,
+        });
+        let effective = crate::session::configured_or_persisted_multi_agent_version(
+            &history,
+            config.multi_agent_version_override(),
+        )
+        .expect("configured version");
+        assert_eq!(effective, MultiAgentVersion::Disabled);
+        assert!(validate_owner_resume_version(effective, thread_id).is_err());
+        assert!(validate_owner_resume_version(MultiAgentVersion::V2, thread_id).is_ok());
+        assert!(validate_owner_resume_version(MultiAgentVersion::V1, thread_id).is_err());
     }
 }
