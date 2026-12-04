@@ -3828,11 +3828,11 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_turn() 
         json!({"features.goals": true}),
         json!({"features": {"goals": true}}),
         json!({"apps": {"connector_openai_pages": {"tools": {
-            "create_presentation": {"enabled": false},
-            "create_spreadsheet": {"enabled": false},
-            "create_canvas": {"enabled": false},
-            "execute_artifact_code": {"enabled": false},
-            "inspect_artifact": {"enabled": false}
+            "chatgpt_space.create_presentation": {"enabled": false},
+            "chatgpt_space.create_spreadsheet": {"enabled": false},
+            "chatgpt_space.create_canvas": {"enabled": false},
+            "chatgpt_space.execute_artifact_code": {"enabled": false},
+            "chatgpt_space.inspect_artifact": {"enabled": false}
         }}}}),
     ] {
         let (release_turn, turn_gate) = oneshot::channel();
@@ -3856,11 +3856,11 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_turn() 
             .enable_feature(Feature::Goals)
             .enable_feature(Feature::TuiExtensionsStatusLine)
             .with_extra_config(
-                "[apps.connector_openai_pages.tools.create_presentation]\nenabled = false\n\
-                 [apps.connector_openai_pages.tools.create_spreadsheet]\nenabled = false\n\
-                 [apps.connector_openai_pages.tools.create_canvas]\nenabled = false\n\
-                 [apps.connector_openai_pages.tools.execute_artifact_code]\nenabled = false\n\
-                 [apps.connector_openai_pages.tools.inspect_artifact]\nenabled = false",
+                "[apps.connector_openai_pages.tools.\"chatgpt_space.create_presentation\"]\nenabled = false\n\
+                 [apps.connector_openai_pages.tools.\"chatgpt_space.create_spreadsheet\"]\nenabled = false\n\
+                 [apps.connector_openai_pages.tools.\"chatgpt_space.create_canvas\"]\nenabled = false\n\
+                 [apps.connector_openai_pages.tools.\"chatgpt_space.execute_artifact_code\"]\nenabled = false\n\
+                 [apps.connector_openai_pages.tools.\"chatgpt_space.inspect_artifact\"]\nenabled = false",
             )
             .write(codex_home.path())?;
         let mut mcp = TestAppServer::builder()
@@ -4235,11 +4235,11 @@ async fn assert_resume_preserves_running_goal_supervisor(
     };
     let config = if security_override == Some("pages") {
         config.with_extra_config(
-            "[apps.connector_openai_pages.tools.create_presentation]\nenabled = false\n\
-             [apps.connector_openai_pages.tools.create_spreadsheet]\nenabled = false\n\
-             [apps.connector_openai_pages.tools.create_canvas]\nenabled = false\n\
-             [apps.connector_openai_pages.tools.execute_artifact_code]\nenabled = false\n\
-             [apps.connector_openai_pages.tools.inspect_artifact]\nenabled = false",
+            "[apps.connector_openai_pages.tools.\"chatgpt_space.create_presentation\"]\nenabled = false\n\
+             [apps.connector_openai_pages.tools.\"chatgpt_space.create_spreadsheet\"]\nenabled = false\n\
+             [apps.connector_openai_pages.tools.\"chatgpt_space.create_canvas\"]\nenabled = false\n\
+             [apps.connector_openai_pages.tools.\"chatgpt_space.execute_artifact_code\"]\nenabled = false\n\
+             [apps.connector_openai_pages.tools.\"chatgpt_space.inspect_artifact\"]\nenabled = false",
         )
     } else {
         config
@@ -4394,11 +4394,11 @@ async fn assert_resume_preserves_running_goal_supervisor(
                         "apps".to_string(),
                         json!({
                             "connector_openai_pages": {"tools": {
-                                "create_presentation": {"enabled": false},
-                                "create_spreadsheet": {"enabled": false},
-                                "create_canvas": {"enabled": false},
-                                "execute_artifact_code": {"enabled": false},
-                                "inspect_artifact": {"enabled": false}
+                                "chatgpt_space.create_presentation": {"enabled": false},
+                                "chatgpt_space.create_spreadsheet": {"enabled": false},
+                                "chatgpt_space.create_canvas": {"enabled": false},
+                                "chatgpt_space.execute_artifact_code": {"enabled": false},
+                                "chatgpt_space.inspect_artifact": {"enabled": false}
                             }}
                         }),
                     )]
