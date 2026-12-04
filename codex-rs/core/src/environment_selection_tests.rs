@@ -691,6 +691,7 @@ async fn snapshot_refreshes_readiness_in_selection_order(
             temporary_directories: Some(expected_temporary_directories.as_slice()),
         }
     );
+    assert_eq!(attached.all_selections(), attached.to_selections());
     assert_eq!(
         next_starting
             .refresh_readiness()
