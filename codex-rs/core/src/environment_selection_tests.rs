@@ -327,7 +327,7 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
         resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
     let original = Arc::new(InitialDefaultSecondary {
         rejection: rejection.clone(),
-        registration: Arc::downgrade(&remote),
+        registration: InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
         revoked: CancellationToken::new(),
         background: None,
     });
@@ -375,6 +375,99 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
     let state = environments.state.lock().expect("state");
     assert!(!admission.matches_initial_rejection(&state));
     drop(state);
+    assert_eq!(
+        environments.snapshot_now().all_selections(),
+        [local, rejection]
+    );
+}
+
+#[tokio::test]
+async fn captured_first_registration_stays_bound_and_cancellation_revokes_attempt() {
+    let manager = Arc::new(EnvironmentManager::default_for_tests());
+    let capture = manager.capture_first_environment_registration(REMOTE_ENVIRONMENT_ID);
+    manager
+        .upsert_environment(
+            REMOTE_ENVIRONMENT_ID.to_string(),
+            "ws://127.0.0.1:1".to_string(),
+            None,
+        )
+        .expect("first registration");
+    let first = manager
+        .get_environment(REMOTE_ENVIRONMENT_ID)
+        .expect("first");
+    manager
+        .upsert_environment(
+            REMOTE_ENVIRONMENT_ID.to_string(),
+            "ws://127.0.0.1:2".to_string(),
+            None,
+        )
+        .expect("replacement registration");
+    let local = TurnEnvironmentSelection {
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+        workspace_roots: Vec::new(),
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let rejection = TurnEnvironmentSelection {
+        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+        config: EnvironmentConfigState::StartupUnavailable,
+        ..local.clone()
+    };
+    let environments =
+        resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
+            .await;
+    let original = Arc::new(InitialDefaultSecondary {
+        rejection: rejection.clone(),
+        registration: InitialSecondaryRegistration::First(capture),
+        revoked: CancellationToken::new(),
+        background: None,
+    });
+    let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
+    let admissions = environments
+        .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
+        .expect("captured first registration");
+    let admission = &admissions.secondaries[0];
+    assert!(Arc::ptr_eq(&admission.registration, &first));
+    assert!(!environments.is_current_registration(admission));
+    let attempt = admission.initial_recovery.as_ref().expect("attempt");
+    environments.update_selections(std::slice::from_ref(&local));
+    assert!(attempt.revoked.is_cancelled());
+    assert_eq!(environments.snapshot_now().all_selections(), [local]);
+}
+
+#[tokio::test]
+async fn captured_non_remote_registration_cannot_be_admitted_as_a_secondary() {
+    let manager = Arc::new(EnvironmentManager::default_for_tests());
+    // Use the real local registration as a synthetic wrong-kind capture.
+    let capture = manager.capture_first_environment_registration(LOCAL_ENVIRONMENT_ID);
+    let local = TurnEnvironmentSelection {
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+        workspace_roots: Vec::new(),
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let rejection = TurnEnvironmentSelection {
+        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+        config: EnvironmentConfigState::StartupUnavailable,
+        ..local.clone()
+    };
+    let environments =
+        resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
+            .await;
+    let original = Arc::new(InitialDefaultSecondary {
+        rejection: rejection.clone(),
+        registration: InitialSecondaryRegistration::First(capture),
+        revoked: CancellationToken::new(),
+        background: None,
+    });
+    let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
+    assert!(
+        environments
+            .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
+            .is_none()
+    );
     assert_eq!(
         environments.snapshot_now().all_selections(),
         [local, rejection]
