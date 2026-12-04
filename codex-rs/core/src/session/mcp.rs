@@ -343,6 +343,7 @@ impl Session {
                 Some(self.mcp_elicitation_reviewer()),
             )
             .await;
+            *self.services.mcp_tool_snapshot.lock().await = None;
             refresh_invalidation.published = true;
         }
     }
@@ -581,7 +582,8 @@ impl Session {
             .map_err(|_| CodexErr::TurnAborted)?;
         self.reconcile_mcp_runtime(captured_executor_discovery_v2)
             .await;
-        self.services
+        let binding = self
+            .services
             .mcp_runtime
             .current_binding_with_requirements(
                 required_servers,
@@ -589,7 +591,17 @@ impl Session {
                 required_plugins,
             )
             .await
-            .ok_or(CodexErr::TurnAborted)
+            .ok_or(CodexErr::TurnAborted)?;
+        let inherited_tools = self
+            .services
+            .mcp_tool_snapshot
+            .lock()
+            .await
+            .as_ref()
+            .map(|snapshot| snapshot.tools.clone());
+        Ok(inherited_tools
+            .map(|tools| Arc::new(binding.with_tool_catalog(tools)))
+            .unwrap_or(binding))
     }
 
     pub(super) fn discovery_sandbox(
@@ -991,6 +1003,7 @@ impl Session {
             elicitation_reviewer,
         )
         .await;
+        *self.services.mcp_tool_snapshot.lock().await = None;
         refresh_invalidation.published = true;
     }
 
