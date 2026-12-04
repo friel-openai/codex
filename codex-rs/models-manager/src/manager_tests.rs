@@ -914,6 +914,7 @@ async fn custom_model_alias_uses_backing_model_metadata_and_request_model() {
             routing_profile: None,
             model_context_window: Some(123_456),
             model_auto_compact_token_limit: Some(100_000),
+            trust_candidate_constraints: false,
         },
     );
     let mut remote = remote_model("gpt-real", "Real", /*priority*/ 0);
@@ -964,6 +965,7 @@ async fn custom_model_alias_uses_backing_model_metadata_and_request_model() {
                 routing_profile: None,
                 model_context_window: Some(64_000),
                 model_auto_compact_token_limit: Some(48_000),
+                trust_candidate_constraints: false,
             },
         )]),
         model_context_window: Some(32_000),
@@ -981,6 +983,38 @@ async fn custom_model_alias_uses_backing_model_metadata_and_request_model() {
     assert_eq!(overridden.auto_compact_token_limit, Some(48_000));
     assert!(overridden.include_skills_usage_instructions);
     assert_eq!(overridden.origin, ModelOrigin::ExplicitConfig);
+
+    let override_config = ModelsManagerConfig {
+        custom_models: HashMap::from([(
+            "frontier-local".to_string(),
+            CustomModelConfig {
+                model: "gpt-real-config".to_string(),
+                routing_profile: None,
+                model_context_window: Some(64_000),
+                model_auto_compact_token_limit: Some(48_000),
+                trust_candidate_constraints: false,
+            },
+        )]),
+        ..ModelsManagerConfig::default()
+    };
+    assert_eq!(
+        manager
+            .get_model_info("frontier-local", &override_config)
+            .await,
+        CatalogModel {
+            model: Arc::new(ModelInfo {
+                request_model: Some("gpt-real-config".to_string()),
+                context_window: Some(64_000),
+                auto_compact_token_limit: Some(48_000),
+                ..model_info.model.as_ref().clone()
+            }),
+            origin: ModelOrigin::ExplicitConfig,
+        }
+    );
+    assert_eq!(
+        manager.get_model_info("frontier-local", &config).await,
+        model_info
+    );
 }
 
 #[tokio::test]
@@ -1052,6 +1086,7 @@ async fn custom_model_overrides_survive_manager_cache_modes() {
             routing_profile: None,
             model_context_window: Some(64_000),
             model_auto_compact_token_limit: Some(48_000),
+            trust_candidate_constraints: false,
         },
     )]);
     let managers = [
@@ -1115,6 +1150,7 @@ async fn upstream_model_presets_exclude_custom_aliases_and_preserve_slug_collisi
                 routing_profile: None,
                 model_context_window: None,
                 model_auto_compact_token_limit: None,
+                trust_candidate_constraints: false,
             },
         ),
         (
@@ -1124,6 +1160,7 @@ async fn upstream_model_presets_exclude_custom_aliases_and_preserve_slug_collisi
                 routing_profile: None,
                 model_context_window: None,
                 model_auto_compact_token_limit: None,
+                trust_candidate_constraints: false,
             },
         ),
     ]);
@@ -1132,6 +1169,7 @@ async fn upstream_model_presets_exclude_custom_aliases_and_preserve_slug_collisi
         ModelsResponse {
             models: vec![remote],
         },
+        ModelOrigin::ExplicitConfig,
         custom_models,
     );
 
@@ -1183,6 +1221,7 @@ async fn replacing_custom_models_updates_picker_and_fallback_lookup() {
             routing_profile: None,
             model_context_window: Some(64_000),
             model_auto_compact_token_limit: None,
+            trust_candidate_constraints: false,
         },
     )]);
 
@@ -1254,7 +1293,7 @@ async fn replacing_custom_models_preserves_authenticated_remote_catalog() {
     assert_eq!(
         original_catalog,
         vec![crate::CatalogModel {
-            model: remote.clone(),
+            model: remote.clone().into(),
             origin: ModelOrigin::Provider,
         }]
     );
@@ -1265,6 +1304,7 @@ async fn replacing_custom_models_preserves_authenticated_remote_catalog() {
             routing_profile: None,
             model_context_window: None,
             model_auto_compact_token_limit: None,
+            trust_candidate_constraints: false,
         },
     )]);
     manager.replace_custom_models(replacement.clone());
@@ -1275,7 +1315,7 @@ async fn replacing_custom_models_preserves_authenticated_remote_catalog() {
         construct_model_info_for_custom_alias(
             "profile-added",
             &replacement["profile-added"],
-            std::slice::from_ref(&remote),
+            Some(remote.clone()),
         )
         .into(),
     );
@@ -1331,6 +1371,7 @@ fn try_list_models_reads_complete_snapshots_during_custom_model_replacement() {
         routing_profile: None,
         model_context_window: None,
         model_auto_compact_token_limit: None,
+        trust_candidate_constraints: false,
     };
     let manager = Arc::new(StaticModelsManager::new_with_custom_models(
         /*auth_manager*/ None,
@@ -1784,7 +1825,7 @@ async fn originator_catalogs_share_alias_updates_but_keep_remote_metadata_separa
             .model_catalog_with_origins(RefreshStrategy::InMemory, DEFAULT_HTTP_CLIENT_FACTORY)
             .await,
         vec![crate::CatalogModel {
-            model: root_model.clone(),
+            model: root_model.clone().into(),
             origin: ModelOrigin::Provider,
         }]
     );
@@ -1793,7 +1834,7 @@ async fn originator_catalogs_share_alias_updates_but_keep_remote_metadata_separa
             .model_catalog_with_origins(RefreshStrategy::InMemory, DEFAULT_HTTP_CLIENT_FACTORY)
             .await,
         vec![crate::CatalogModel {
-            model: child_model.clone(),
+            model: child_model.clone().into(),
             origin: ModelOrigin::Provider,
         }]
     );

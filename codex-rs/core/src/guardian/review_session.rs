@@ -600,26 +600,53 @@ async fn run_review_on_session(
         &params.spawn_config,
         review_model,
         items,
-        params.schema.clone(),
-    );
-    let result = review_session
-        .run_sync_verdict(
-            &params.parent_context,
-            PreparedVerdictTurn {
-                request,
-                evidence: PendingReviewContext {
-                    context: prompt_items.context,
-                    elastic: params.spawn_config.guardian_sync_elastic_budget.clone(),
-                },
-                node_repl_evidence_sequence: node_repl_evidence_admission,
-            },
-            deadline,
-            params.external_cancel.as_ref(),
-            &mut analytics_result,
-        )
-        .await;
-    let (turn_result, transcript_admitted) = match result {
-        Ok(completed) => completed,
+        environments: codex_protocol::protocol::TurnEnvironmentSelections::new(
+            parent_turn_legacy_fallback_cwd,
+            parent_turn_environments,
+        ),
+        permission_profile: params.spawn_config.permissions.permission_profile().clone(),
+        reasoning_summary: params.reasoning_summary,
+        personality: params.personality,
+        // Per-review settings must preserve the routing alias selected at session creation.
+        model: params
+            .spawn_config
+            .model
+            .clone()
+            .unwrap_or_else(|| review_model.model.clone()),
+        reasoning_effort: review_model.reasoning_effort.clone(),
+        cyber_access_program: parent_turn.cyber_access_program.filter(|_| {
+            crate::RequiredCyberAccessPrograms::for_thread(
+                &params.parent_session.services.thread_extension_data,
+            )
+            .is_none()
+        }),
+        parent_response_id: params
+            .parent_context
+            .parent_response
+            .as_ref()
+            .map(|parent| parent.id.clone()),
+        schema: params.schema.clone(),
+        parent_turn_id: parent_turn.sub_id.clone(),
+        root_turn_id: parent_turn.turn_metadata_state.root_turn_id(),
+    }
+    .into_request();
+    let store = &review_session.session.services.thread_extension_data;
+    if params
+        .spawn_config
+        .features
+        .enabled(Feature::GuardianDenialReconsideration)
+    {
+        store.insert(codex_guardian_reviewer::DenialResample::default());
+    }
+    let child_turn_id = match codex_guardian_reviewer::start_review_turn(
+        review_session,
+        request,
+        deadline,
+        params.external_cancel.as_ref(),
+    )
+    .await
+    {
+        Ok(turn_id) => turn_id,
         Err(outcome) => {
             return ReviewSessionResult {
                 outcome,
