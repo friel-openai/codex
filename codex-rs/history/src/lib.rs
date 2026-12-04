@@ -445,54 +445,68 @@ pub enum RolloutItem {
     RealtimeItem(RealtimeItem),
 }
 
-impl RolloutItem {
-    /// Returns the handoff ID only when the rollout item is a valid acceptance receipt.
-    pub fn realtime_handoff_id(&self) -> Option<&str> {
-        match self {
-            Self::RealtimeItem(RealtimeItem {
-                content: RealtimeItemContent::TurnInputAccepted { handoff_id, .. },
-                ..
-            }) => Some(handoff_id),
-            Self::ResponseItem(envelope) => envelope
-                .validated_realtime_handoff()
-                .map(|(metadata, _)| metadata.handoff_id.as_str()),
-            _ => None,
+/// Projects foreign-owner goal-supervisor history without changing its model payloads.
+/// Callers must establish the destination policy and physical ownership before flattening.
+pub fn retain_inherited_supervisor_rollout_item(
+    item: &mut RolloutItem,
+    multi_agent_version: Option<MultiAgentVersion>,
+) -> bool {
+    match item {
+        RolloutItem::ResponseItem(item) => mark_supervisor_item_inherited(item),
+        RolloutItem::InterAgentCommunication(communication) => {
+            let mut envelope = ResponseItemEnvelope::from(communication.to_model_input_item());
+            mark_supervisor_item_inherited(&mut envelope);
+            *item = RolloutItem::ResponseItem(envelope);
         }
+        RolloutItem::Compacted(compacted) => {
+            compacted.guardian_history = None;
+            compacted.retained_context = (multi_agent_version == Some(MultiAgentVersion::V2)
+                && compacted.retained_context.as_ref().is_some_and(|context| {
+                    context.user_messages_complete() && context.verified_answers_complete()
+                }))
+            .then(RetainedContext::default);
+            compacted.latest_token_usage_record = None;
+            if let Some(metadata) = compacted.resume_metadata.as_mut() {
+                if multi_agent_version.is_some() {
+                    metadata.multi_agent_version = multi_agent_version;
+                }
+                metadata.turn_attribution = None;
+            }
+            if let Some(items) = compacted.replacement_history.as_mut() {
+                for item in items {
+                    mark_supervisor_item_inherited(item);
+                }
+            }
+        }
+        RolloutItem::TokenUsageRecord(_)
+        | RolloutItem::RetainedContext(_)
+        | RolloutItem::SecurityRiskScore(_)
+        | RolloutItem::EventMsg(EventMsg::TokenCount(_)) => return false,
+        RolloutItem::SessionMeta(_)
+        | RolloutItem::DynamicToolsUpdated { .. }
+        | RolloutItem::RolloutReference(_)
+        | RolloutItem::InterAgentCommunicationMetadata { .. }
+        | RolloutItem::TurnContext(_)
+        | RolloutItem::WorldState(_)
+        | RolloutItem::EventMsg(_)
+        | RolloutItem::RealtimeItem(_) => {}
     }
+    true
+}
 
-    /// Returns the canonical realtime observation time without constructing a projection.
-    pub fn realtime_observed_at_ms(&self) -> Option<i64> {
-        match self {
-            Self::RealtimeItem(item) => item.observed_at_ms,
-            Self::ResponseItem(envelope) => envelope
-                .metadata
-                .as_ref()?
-                .realtime_handoff
-                .as_ref()
-                .map(|metadata| metadata.observed_at_ms)
-                .or_else(|| {
-                    envelope
-                        .metadata
-                        .as_ref()?
-                        .realtime_session_input
-                        .as_ref()
-                        .map(|metadata| metadata.observed_at_ms)
-                }),
-            _ => None,
-        }
-    }
-
-    /// Returns the realtime presentation of this canonical rollout item, if any.
-    pub fn realtime_item(&self) -> Option<Cow<'_, RealtimeItem>> {
-        match self {
-            Self::RealtimeItem(item) => Some(Cow::Borrowed(item)),
-            Self::ResponseItem(envelope) => envelope
-                .realtime_handoff_item()
-                .or_else(|| envelope.realtime_session_input_item())
-                .map(Cow::Owned),
-            _ => None,
-        }
-    }
+fn mark_supervisor_item_inherited(item: &mut ResponseItemEnvelope) {
+    let metadata = item
+        .metadata
+        .get_or_insert_with(CodexHarnessMetadata::default);
+    metadata.guardian_sources.clear();
+    metadata.guardian_review_ids.clear();
+    metadata.guardian_source_order_guidance = false;
+    metadata.guardian_retained_omissions = None;
+    metadata.retained_source = None;
+    metadata.delivered_assistant_message = None;
+    metadata.sender_user_messages = None;
+    metadata.user_input_order = None;
+    metadata.inherited_user_message = true;
 }
 
 impl Serialize for RolloutItem {
