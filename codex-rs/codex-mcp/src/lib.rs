@@ -30,6 +30,7 @@ pub use resource_client::McpResourceReadResult;
 pub use resource_client::McpResourceServerCacheKey;
 pub use rmcp::model::ReadResourceRequestParams;
 pub use rmcp_client::MCP_NETWORK_POLICY_META_CAPABILITY;
+pub use runtime::McpPublicationReservation;
 pub use runtime::McpRuntime;
 pub use runtime::McpRuntimeContext;
 pub use runtime::McpRuntimeInput;

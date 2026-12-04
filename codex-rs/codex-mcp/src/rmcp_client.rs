@@ -1596,19 +1596,11 @@ pub(crate) async fn make_rmcp_client(
     let server_name = server_key.name();
     let config = server.config().clone();
     if server.credential_policy() == McpCredentialPolicy::ExecutorOnly {
-        // Executor HTTP declarations cannot acquire host header helpers through
-        // cached registration materialization.
-        let valid_transport = matches!(
-            &config.transport,
-            McpServerTransportConfig::StreamableHttp {
-                env_http_headers,
-                http_headers_helper: None,
-                ..
-            } if env_http_headers.as_ref().is_none_or(HashMap::is_empty)
-        );
-        if config.is_local_environment() || !valid_transport {
+        if !executor_owned_transport_is_safe(&config)
+            || matches!(config.auth, McpServerAuth::EmaAuth | McpServerAuth::ChatGpt)
+        {
             return Err(StartupOutcomeError::from(anyhow!(
-                "executor-discovered MCP server '{server_name}' requires a remote HTTP transport without host environment headers or helpers"
+                "executor-discovered MCP server '{server_name}' requires a remote transport without host environment access or header helpers"
             )));
         }
     }
@@ -1697,6 +1689,12 @@ pub(crate) async fn make_rmcp_client(
             bearer_token_env_var,
             http_headers_helper: _,
         } => {
+            let runtime_auth_provider =
+                if server.credential_policy() == McpCredentialPolicy::ExecutorOnly {
+                    None
+                } else {
+                    runtime_auth_provider
+                };
             let (runtime_auth_provider, runtime_context) = match runtime_auth_provider {
                 Some(provider) => {
                     let (provider, context) = provider.resolve(runtime_context, &url).await?;
@@ -1742,7 +1740,11 @@ pub(crate) async fn make_rmcp_client(
                     server.credential_policy(),
                 )
                 .map_err(StartupOutcomeError::from)?
-                .map(StreamableHttpBearerToken::Resolved);
+                .map(StreamableHttpBearerToken::Resolved)
+                .or_else(|| {
+                    (server.credential_policy() == McpCredentialPolicy::ExecutorOnly)
+                        .then_some(StreamableHttpBearerToken::NoHostFallback)
+                });
                 (http_client, token)
             };
             let redirect_mode = if server.is_agent_plugin() {
@@ -1768,6 +1770,24 @@ pub(crate) async fn make_rmcp_client(
             .await
             .map_err(StartupOutcomeError::from)
         }
+    }
+}
+
+/// Executor declarations must not resolve environment variables or header helpers on the host.
+fn executor_owned_transport_is_safe(config: &McpServerConfig) -> bool {
+    if config.is_local_environment() {
+        return false;
+    }
+    match &config.transport {
+        McpServerTransportConfig::Stdio { env_vars, .. } => env_vars
+            .iter()
+            .all(codex_config::McpServerEnvVar::is_remote_source),
+        McpServerTransportConfig::StreamableHttp {
+            env_http_headers,
+            http_headers_helper: None,
+            ..
+        } => env_http_headers.as_ref().is_none_or(HashMap::is_empty),
+        McpServerTransportConfig::StreamableHttp { .. } => false,
     }
 }
 
