@@ -1,0 +1,3 @@
+Update exec-server and rollout tests for Codex 0.174.0
+
+Pass default ExecStartOptions in the process recovery tests. Match the event field of RolloutItem::EventMsg when checking reconstructed model context.
