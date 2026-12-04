@@ -145,7 +145,11 @@ impl LocalAgentControl {
                 };
                 (receiver.unwrap_or_default(), submission_id)
             }
-            AgentInput::Message { message, mode } => {
+            AgentInput::Message {
+                message,
+                mode,
+                source_tool_call_id,
+            } => {
                 let registered_receiver = match self.get_agent_metadata(target) {
                     Some(receiver) => Some(receiver),
                     None if supervisor_parent => None,
@@ -195,7 +199,11 @@ impl LocalAgentControl {
                     }
                     MessageDeliveryMode::TriggerTurn => AgentCommunicationKind::Followup,
                 };
-                let context = AgentCommunicationContext::new(kind, caller);
+                let context = AgentCommunicationContext {
+                    kind,
+                    sender_thread_id: caller,
+                    source_tool_call_id,
+                };
                 let submission_id = if receiver_is_registered {
                     self.deliver_inter_agent_communication_to_agent(
                         resume_config,

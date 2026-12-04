@@ -59,7 +59,7 @@ impl ManagedClient {
         }
     }
 
-    pub(crate) async fn with_lease_request<T>(
+    async fn with_lease_request<T>(
         &self,
         lease: Option<crate::connection_pool::ServerLease>,
         operation: impl Future<Output = Result<T>>,

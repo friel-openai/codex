@@ -54,10 +54,10 @@ impl SessionTask for OrderingTask {
             .await;
         assert_eq!(input.len(), 1);
         assert!(
-            matches!(&input[0], TurnInput::UserInput { content, .. }
+            matches!(&input[0].input, TurnInput::UserInput { content, .. }
             if matches!(content.as_slice(), [ResolvedUserInput::Text { text, .. }]
                 if text == "late steer before supervisor"))
-                || matches!(&input[0], TurnInput::InterAgentCommunication(mail)
+                || matches!(&input[0].input, TurnInput::InterAgentCommunication(mail)
                 if mail.content == "late mailbox update")
         );
         {

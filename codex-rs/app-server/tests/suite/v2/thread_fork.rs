@@ -2661,6 +2661,7 @@ pub(super) fn certified_indexed_fork_checkpoint(
         ThreadSettingsAppliedEvent {
             thread_id: None,
             thread_settings: ThreadSettingsSnapshot {
+                guardian_retention: None,
                 model: "mock-model".to_string(),
                 model_provider_id: "mock_provider".to_string(),
                 service_tier: None,
@@ -2964,6 +2965,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
         multi_agent_version: None,
         history_mode: codex_protocol::protocol::ThreadHistoryMode::Paginated,
         history_base: None,
+        inherited_history_visibility: Default::default(),
         subagent_history_start_ordinal: None,
         persistence_mode: Default::default(),
         initial_rollout_ordinal: 0,
