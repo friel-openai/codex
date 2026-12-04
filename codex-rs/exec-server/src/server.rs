@@ -6,6 +6,7 @@ mod processor;
 mod registry;
 mod release_version;
 mod request_dispatcher;
+mod selected_worker_admission;
 mod session_registry;
 mod transport;
 
