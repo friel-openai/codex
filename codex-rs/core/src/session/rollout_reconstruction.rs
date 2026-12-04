@@ -866,10 +866,11 @@ impl ContextManager {
                     history.restore_replayed_guardian_history(review_history);
                 }
             } else {
-                history.restore_review_context(
+                history.restore_review_context_from_items(
                     checkpoint.compacted.retained_context.as_ref(),
                     checkpoint.compacted.guardian_history.as_ref(),
                     /*reviewer_compaction_hash*/ None,
+                    items,
                 );
             }
         }

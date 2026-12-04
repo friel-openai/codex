@@ -443,6 +443,22 @@ impl ContextManager {
         checkpoint: Option<&GuardianHistoryCheckpoint>,
         reviewer_compaction_hash: Option<&str>,
     ) {
+        let items = Arc::clone(&self.items);
+        self.restore_review_context_from_items(
+            retained_context,
+            checkpoint,
+            reviewer_compaction_hash,
+            &items,
+        );
+    }
+
+    pub(crate) fn restore_review_context_from_items(
+        &mut self,
+        retained_context: Option<&RetainedContext>,
+        checkpoint: Option<&GuardianHistoryCheckpoint>,
+        reviewer_compaction_hash: Option<&str>,
+        original_items: &[ResponseItemEnvelope],
+    ) {
         // A previously promoted checkpoint may have discarded the only complete transcript.
         // Unless independent review was explicitly selected, keep requiring parent context;
         // a compatibility failure must not turn
@@ -506,11 +522,10 @@ impl ContextManager {
         if let Some(checkpoint) = checkpoint {
             history.reset(checkpoint.0.iter());
         } else {
-            // Old checkpoints may predate independent capture. Start with the surviving
-            // raw window; retained instructions/answers still report their own omissions.
-            // Subsequent checkpoints persist this bounded transcript across compaction.
+            // Migration budgets the persisted envelopes. Sampling IDs assigned only
+            // during model replay must not evict different Guardian evidence here.
             history.reset(
-                self.annotated_items()
+                original_items
                     .iter()
                     .filter(|entry| !is_guardian_context_message(&entry.item)),
             );
@@ -794,12 +809,13 @@ impl ContextManager {
             item: Self::process_response_item_for_history(item, metadata, policy),
             metadata: metadata.cloned(),
         };
-        self.sampling.record(&mut processed);
         if let Some(review_history) = &mut self.review_history
             && !is_guardian_context_message(item)
         {
+            // ReviewInputRecord preserves the original metadata, not replay-generated IDs.
             review_history.record(&processed);
         }
+        self.sampling.record(&mut processed);
         if let Some(metadata) = metadata
             && Arc::make_mut(&mut self.retained_context).record_sender_user_messages(metadata)
         {
