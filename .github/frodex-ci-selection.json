@@ -234,6 +234,7 @@
         "suite::v2::thread_resume_desktop_mcp::desktop_replaces_failed_endpoint_and_credentials",
         "suite::v2::thread_resume_desktop_mcp::desktop_retries_identical_failed_registration",
         "suite::v2::thread_resume_desktop_mcp::desktop_rotates_a_still_connected_endpoint_and_credentials",
+        "suite::v2::thread_resume_desktop_mcp::desktop_rotates_to_an_authenticated_socket_and_honors_disable",
         "suite::v2::thread_resume_desktop_mcp::desktop_rotation_invalidates_an_outstanding_tool_approval",
         "suite::v2::thread_sample::sample_from_large_certified_history_does_not_materialize_parent_turns",
         "suite::v2::thread_sample::short_paginated_sample_returns_text",

@@ -1,0 +1,9 @@
+Reattach authenticated Desktop MCP sockets on Unix
+
+On Unix, accept codex-desktop://<uuid> when Desktop resumes a loaded
+thread. Use the existing UUID-to-socket transport. Do not accept a
+caller-supplied socket path, command, or credentials helper.
+
+Require the same bearer header, tool list and prompt approvals as for
+loopback HTTP. Keep non-Unix clients on loopback HTTP. Test rotating
+a live registration to a socket and then disabling it.
