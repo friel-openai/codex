@@ -40,11 +40,47 @@ use tracing_test::internal::MockWriter;
 
 use super::*;
 
+#[test]
+fn late_grant_requires_empty_mcp_and_rejects_cancelled_validation() {
+    let grant = Arc::new(OnDemandGrant {
+        revoked: CancellationToken::new(),
+        requires_empty_mcp: true,
+        state: Mutex::new(OnDemandGrantState::default()),
+    });
+    let guard = OnDemandGrant::acquire(&grant).expect("requester");
+    assert!(!guard.commit(&CancellationToken::new()));
+    assert!(!grant.committed());
+
+    let grant = Arc::new(OnDemandGrant {
+        revoked: CancellationToken::new(),
+        requires_empty_mcp: true,
+        state: Mutex::new(OnDemandGrantState::default()),
+    });
+    let guard = OnDemandGrant::acquire(&grant).expect("requester");
+    let cancelled = CancellationToken::new();
+    assert!(guard.mark_empty_mcp_verified(&cancelled));
+    cancelled.cancel();
+    assert!(!guard.commit(&cancelled));
+    assert!(!grant.committed());
+
+    let grant = Arc::new(OnDemandGrant {
+        revoked: CancellationToken::new(),
+        requires_empty_mcp: true,
+        state: Mutex::new(OnDemandGrantState::default()),
+    });
+    let guard = OnDemandGrant::acquire(&grant).expect("requester");
+    let cancelled = CancellationToken::new();
+    assert!(guard.mark_empty_mcp_verified(&cancelled));
+    assert!(guard.commit(&cancelled));
+    assert!(grant.committed());
+}
+
 #[tokio::test]
 async fn on_demand_grant_rolls_back_cancelled_request_without_revoking_a_successful_waiter() {
     let revoked = CancellationToken::new();
     let grant = Arc::new(OnDemandGrant {
         revoked: revoked.clone(),
+        requires_empty_mcp: false,
         state: Mutex::new(OnDemandGrantState::default()),
     });
     let first = OnDemandGrant::acquire(&grant).expect("first requester");
@@ -70,6 +106,7 @@ async fn on_demand_grant_rolls_back_cancelled_request_without_revoking_a_success
     let revoked = CancellationToken::new();
     let grant = Arc::new(OnDemandGrant {
         revoked: revoked.clone(),
+        requires_empty_mcp: false,
         state: Mutex::new(OnDemandGrantState::default()),
     });
     let guard = OnDemandGrant::acquire(&grant).expect("requester");
@@ -90,6 +127,7 @@ async fn on_demand_grant_rolls_back_cancelled_request_without_revoking_a_success
     let revoked = CancellationToken::new();
     let grant = Arc::new(OnDemandGrant {
         revoked: revoked.clone(),
+        requires_empty_mcp: false,
         state: Mutex::new(OnDemandGrantState::default()),
     });
     let guard = OnDemandGrant::acquire(&grant).expect("requester");
@@ -147,6 +185,7 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
     let attempt = admission.initial_recovery.as_ref().expect("attempt");
     let grant = Arc::new(OnDemandGrant {
         revoked: attempt.revoked.clone(),
+        requires_empty_mcp: false,
         state: Mutex::new(OnDemandGrantState::default()),
     });
     let guard = OnDemandGrant::acquire(&grant).expect("grant");
@@ -167,6 +206,7 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
 
     let grant = Arc::new(OnDemandGrant {
         revoked: attempt.revoked.clone(),
+        requires_empty_mcp: false,
         state: Mutex::new(OnDemandGrantState::default()),
     });
     let guard = OnDemandGrant::acquire(&grant).expect("grant");
@@ -794,6 +834,351 @@ fn recovered_workspace_worker_is_bounded_by_both_profiles() {
     }
 }
 
+#[test]
+fn legacy_workspace_template_rebind_preserves_worker_restrictions() {
+    use codex_protocol::permissions::FileSystemSandboxPolicyContext;
+
+    let path = |value: &str| {
+        PathUri::from_abs_path(
+            &AbsolutePathBuf::from_absolute_path(value).expect("absolute test path"),
+        )
+    };
+    let worker = path("/legacy-worker");
+    let nested = path("/legacy-worker/nested");
+    let other = path("/legacy-other");
+    let context = FileSystemSandboxPolicyContext {
+        cwd: &worker,
+        workspace_roots: std::slice::from_ref(&worker),
+        user_home_dir: None,
+        temporary_directories: None,
+    };
+    for exclude_tmpdir in [false, true] {
+        for exclude_slash_tmp in [false, true] {
+            let live =
+                PermissionProfileSnapshot::legacy(PermissionProfile::workspace_write_with(
+                    &[],
+                    codex_protocol::permissions::NetworkSandboxPolicy::Restricted,
+                    exclude_tmpdir,
+                    exclude_slash_tmp,
+                ));
+            for roots in [
+                vec![worker.clone()],
+                vec![worker.clone(), nested.clone(), other.clone()],
+            ] {
+                let retained = PermissionProfileSnapshot::legacy(
+                    live.permission_profile()
+                        .clone()
+                        .materialize_project_roots_with_path_uris(&roots),
+                );
+                let mut config = test_environment_config();
+                config.permission_profile = live.clone();
+                let selection = TurnEnvironmentSelection {
+                    environment_id: "legacy-worker".to_string(),
+                    cwd: worker.clone(),
+                    workspace_roots: vec![worker.clone()],
+                    config: EnvironmentConfigState::Ready(config),
+                    selected_capability_roots: Default::default(),
+                };
+                let original = Arc::new(InitialDefaultSecondary::new(
+                    selection.clone(),
+                    InitialSecondaryRegistration::Existing(Weak::new()),
+                    CancellationToken::new(),
+                    None,
+                    None,
+                ));
+                let mut snapshot = TurnEnvironmentSnapshot {
+                    environments: Vec::new(),
+                    inherited_default_secondaries: vec![InheritedDefaultSecondary::capture(
+                        original, selection,
+                    )],
+                };
+                snapshot.rebind_inherited_secondary_permission_profile(&live, &retained);
+                let [inherited] = snapshot.inherited_default_secondaries.as_slice() else {
+                    panic!("matching legacy template must remain eligible");
+                };
+                let EnvironmentConfigState::Ready(config) = &inherited.selection.config else {
+                    panic!("retained selection must stay ready");
+                };
+                assert_eq!(config.permission_profile, retained);
+                if roots.len() == 1 {
+                    assert!(inherited.worker_permission_profile.is_none());
+                } else {
+                    let profile = inherited
+                        .worker_permission_profile
+                        .as_ref()
+                        .expect("narrowed worker profile");
+                    assert!(profile.active_permission_profile().is_none());
+                    assert!(profile.profile_workspace_roots().is_empty());
+                    let policy = profile.permission_profile().file_system_sandbox_policy();
+                    assert!(policy.can_write_path(&path("/legacy-worker/file"), &context));
+                    assert!(!policy.can_write_path(&path("/legacy-other/file"), &context));
+                    for name in [".git", ".agents", ".codex", ".aws"] {
+                        assert!(!policy.can_write_path(
+                            &path(&format!("/legacy-worker/nested/{name}/config")),
+                            &context,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_workspace_template_rebind_rejects_unverified_authority() {
+    use codex_protocol::permissions::NetworkSandboxPolicy;
+
+    let path = |value: &str| {
+        PathUri::from_abs_path(
+            &AbsolutePathBuf::from_absolute_path(value).expect("absolute test path"),
+        )
+    };
+    let worker = path("/legacy-worker");
+    let roots = vec![worker.clone(), path("/legacy-other")];
+    let live = PermissionProfileSnapshot::legacy(PermissionProfile::workspace_write());
+    let retained = PermissionProfileSnapshot::legacy(
+        live.permission_profile()
+            .clone()
+            .materialize_project_roots_with_path_uris(&roots),
+    );
+    let explicit = PermissionProfileSnapshot::legacy(PermissionProfile::workspace_write_with(
+        &[AbsolutePathBuf::from_absolute_path("/approved-extra").expect("absolute")],
+        NetworkSandboxPolicy::Restricted,
+        false,
+        false,
+    ));
+    let explicit_retained = PermissionProfileSnapshot::legacy(
+        explicit
+            .permission_profile()
+            .clone()
+            .materialize_project_roots_with_path_uris(&roots),
+    );
+    assert!(
+        restricted_workspace_worker_profile(
+            &explicit,
+            &explicit_retained,
+            std::slice::from_ref(&worker)
+        )
+        .is_none()
+    );
+    assert!(
+        restricted_workspace_worker_profile(&live, &retained, &[path("/disjoint-worker")])
+            .is_none()
+    );
+    let different_network = PermissionProfileSnapshot::legacy(
+        PermissionProfile::workspace_write_with(
+            &[],
+            NetworkSandboxPolicy::Enabled,
+            false,
+            false,
+        )
+        .materialize_project_roots_with_path_uris(&roots),
+    );
+    assert!(
+        restricted_workspace_worker_profile(
+            &live,
+            &different_network,
+            std::slice::from_ref(&worker)
+        )
+        .is_none()
+    );
+    let mut denied = retained.permission_profile().file_system_sandbox_policy();
+    denied
+        .entries
+        .push(codex_protocol::permissions::FileSystemSandboxEntry::new(
+            path("/legacy-worker/secret").into(),
+            FileSystemAccessMode::Deny,
+        ));
+    let denied = PermissionProfileSnapshot::legacy(
+        PermissionProfile::from_runtime_permissions(&denied, NetworkSandboxPolicy::Restricted),
+    );
+    assert!(
+        restricted_workspace_worker_profile(&live, &denied, std::slice::from_ref(&worker))
+            .is_none()
+    );
+    let named = PermissionProfileSnapshot::active(
+        retained.permission_profile().clone(),
+        codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+    );
+    assert!(
+        restricted_workspace_worker_profile(&live, &named, std::slice::from_ref(&worker))
+            .is_none()
+    );
+    let mut unsupported = live.permission_profile().file_system_sandbox_policy();
+    unsupported
+        .entries
+        .push(codex_protocol::permissions::FileSystemSandboxEntry::new(
+            codex_protocol::permissions::FileSystemPath::Special {
+                value: codex_protocol::permissions::FileSystemSpecialPath::SlashTmp,
+            },
+            FileSystemAccessMode::Read,
+        ));
+    let unsupported =
+        PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+            &unsupported,
+            NetworkSandboxPolicy::Restricted,
+        ));
+    let unsupported_retained = PermissionProfileSnapshot::legacy(
+        unsupported
+            .permission_profile()
+            .clone()
+            .materialize_project_roots_with_path_uris(&roots),
+    );
+    assert!(
+        restricted_workspace_worker_profile(
+            &unsupported,
+            &unsupported_retained,
+            std::slice::from_ref(&worker)
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn legacy_workspace_rebind_preserves_extra_literal_read_restrictions() {
+    use codex_protocol::permissions::FileSystemSandboxEntry;
+    use codex_protocol::permissions::FileSystemSandboxPolicyContext;
+    use codex_protocol::permissions::NetworkSandboxPolicy;
+
+    let path = |value: &str| {
+        PathUri::from_abs_path(
+            &AbsolutePathBuf::from_absolute_path(value).expect("absolute test path"),
+        )
+    };
+    let worker = path("/legacy-worker");
+    let nested = path("/legacy-worker/nested");
+    let outside = path("/legacy-other");
+    let reads = [
+        FileSystemSandboxEntry::new(
+            path("/legacy-worker/private").into(),
+            FileSystemAccessMode::Read,
+        ),
+        FileSystemSandboxEntry::skip_missing_path(
+            path("/legacy-worker/private/inner").into(),
+            FileSystemAccessMode::Read,
+        ),
+        FileSystemSandboxEntry::skip_missing_path(
+            path("/legacy-worker/nested/missing").into(),
+            FileSystemAccessMode::Read,
+        ),
+        FileSystemSandboxEntry::skip_missing_path(
+            path("/legacy-other/missing").into(),
+            FileSystemAccessMode::Read,
+        ),
+    ];
+    let mut policy = PermissionProfile::workspace_write().file_system_sandbox_policy();
+    policy.entries.extend(reads.iter().cloned());
+    policy.entries.push(reads[0].clone());
+    let live = PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+        &policy,
+        NetworkSandboxPolicy::Restricted,
+    ));
+    let context = FileSystemSandboxPolicyContext {
+        cwd: &worker,
+        workspace_roots: std::slice::from_ref(&worker),
+        user_home_dir: None,
+        temporary_directories: None,
+    };
+    for roots in [
+        vec![worker.clone()],
+        vec![worker.clone(), nested.clone(), outside.clone()],
+    ] {
+        let retained = PermissionProfileSnapshot::legacy(
+            live.permission_profile()
+                .clone()
+                .materialize_project_roots_with_path_uris(&roots),
+        );
+        let restricted = restricted_workspace_worker_profile(
+            &live,
+            &retained,
+            std::slice::from_ref(&worker),
+        )
+        .expect("extra read restrictions do not add worker authority");
+        assert!(restricted.active_permission_profile().is_none());
+        let worker_policy = restricted.permission_profile().file_system_sandbox_policy();
+        for entry in &reads {
+            assert!(
+                worker_policy.entries.contains(entry),
+                "lost read restriction"
+            );
+        }
+        assert_eq!(
+            worker_policy
+                .entries
+                .iter()
+                .filter(|entry| *entry == &reads[0])
+                .count(),
+            2,
+            "duplicate live read entries must remain present"
+        );
+        assert!(worker_policy.can_write_path(&path("/legacy-worker/file"), &context));
+        assert!(!worker_policy.can_write_path(&path("/legacy-worker/private/file"), &context));
+        assert!(
+            !worker_policy.can_write_path(&path("/legacy-worker/private/inner/file"), &context)
+        );
+        assert!(
+            !worker_policy
+                .can_write_path(&path("/legacy-worker/nested/missing/file"), &context)
+        );
+        assert!(!worker_policy.can_write_path(&path("/legacy-other/file"), &context));
+    }
+    let named_live = PermissionProfileSnapshot::active(
+        live.permission_profile().clone(),
+        codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+    );
+    let named_retained = PermissionProfileSnapshot::active(
+        live.permission_profile()
+            .clone()
+            .materialize_project_roots_with_path_uris(&[worker.clone(), nested, outside]),
+        codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+    );
+    assert!(
+        restricted_workspace_worker_profile(
+            &named_live,
+            &named_retained,
+            std::slice::from_ref(&worker)
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn legacy_cwd_metadata_restriction_can_be_rebound_without_expansion() {
+    use codex_protocol::protocol::SandboxPolicy;
+
+    let root = tempfile::tempdir().expect("workspace");
+    let cwd = root.path().join("task");
+    std::fs::create_dir(&cwd).expect("task directory");
+    let cwd = AbsolutePathBuf::from_absolute_path(cwd).expect("absolute cwd");
+    let parent = PathUri::from_abs_path(
+        &AbsolutePathBuf::from_absolute_path(root.path()).expect("absolute parent"),
+    );
+    let cwd_uri = PathUri::from_abs_path(&cwd);
+    let live = PermissionProfileSnapshot::legacy(
+        PermissionProfile::from_legacy_sandbox_policy_for_cwd(
+            &SandboxPolicy::new_workspace_write_policy(),
+            cwd.as_path(),
+        ),
+    );
+    assert_ne!(
+        *live.permission_profile(),
+        PermissionProfile::workspace_write()
+    );
+    let retained = PermissionProfileSnapshot::legacy(
+        live.permission_profile()
+            .clone()
+            .materialize_project_roots_with_path_uris(&[parent.clone(), cwd_uri.clone()]),
+    );
+    let restricted = restricted_workspace_worker_profile(&live, &retained, &[parent])
+        .expect("cwd metadata protection must remain eligible");
+    let policy = restricted.permission_profile().file_system_sandbox_policy();
+    let entry = codex_protocol::permissions::FileSystemSandboxEntry::skip_missing_path(
+        cwd_uri.join(".codex").expect("metadata path").into(),
+        FileSystemAccessMode::Read,
+    );
+    assert!(policy.entries.contains(&entry));
+}
+
 #[tokio::test]
 async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -850,6 +1235,7 @@ async fn verified_default_secondary_cannot_be_reused_after_owner_configuration()
         .expect("default secondary admission");
     let grant = Arc::new(OnDemandGrant {
         revoked: CancellationToken::new(),
+        requires_empty_mcp: false,
         state: Mutex::new(OnDemandGrantState::default()),
     });
     let guard = OnDemandGrant::acquire(&grant).expect("pending grant");
@@ -916,6 +1302,147 @@ async fn verified_default_secondary_cannot_be_reused_after_owner_configuration()
 }
 
 #[tokio::test]
+async fn workspace_root_settings_revoke_captured_worker_profiles() {
+    use crate::session::SessionSettingsUpdate;
+    use crate::session::tests::install_initial_secondary_for_test;
+    use crate::session::tests::make_session_and_context;
+    use codex_protocol::protocol::TurnEnvironmentSelections;
+
+    for change_primary in [false, true] {
+        for bound_profile in [false, true] {
+            let (session, _) = make_session_and_context().await;
+            let environments = &session.services.turn_environments;
+            let mut local = session.configured_environment_selections().await.remove(0);
+            let root = local.cwd.clone();
+            let roots = vec![
+                root.clone(),
+                root.join("nested").expect("nested root"),
+                root.join("other").expect("other root"),
+            ];
+            local.workspace_roots = roots.clone();
+            let rejection = TurnEnvironmentSelection {
+                environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+                workspace_roots: vec![root.clone()],
+                config: EnvironmentConfigState::StartupUnavailable,
+                ..local.clone()
+            };
+            let selections = vec![local.clone(), rejection.clone()];
+            let remote = Arc::new(
+                Environment::create_for_tests(Some("ws://127.0.0.1:1".to_string()))
+                    .expect("unattached test registration"),
+            );
+            let policy = CancellationToken::new();
+            let mut original = InitialDefaultSecondary::new(
+                rejection.clone(),
+                InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
+                policy.child_token(),
+                None,
+                None,
+            );
+            original.eviction_authority = Some(policy);
+            if bound_profile {
+                original.worker_permission_profile = Some(PermissionProfileSnapshot::legacy(
+                    PermissionProfile::read_only(),
+                ));
+            }
+            let original = Arc::new(original);
+            let defaults = vec![DefaultSecondaryEnvironment::InitiallyUnavailable(
+                Arc::clone(&original),
+            )];
+            let absolute_roots = roots
+                .iter()
+                .map(|root| root.to_abs_path().expect("native root"))
+                .collect::<Vec<_>>();
+            install_initial_secondary_for_test(
+                &session,
+                selections.clone(),
+                defaults.clone(),
+                absolute_roots.clone(),
+            )
+            .await;
+            environments.snapshot().await;
+            environments
+                .begin_default_secondary_admissions(&selections, &defaults)
+                .expect("initial admission");
+            let captured = environments.snapshot_now();
+            let captured_eviction = environments.snapshot_for_eviction(&defaults);
+            let children =
+                captured.child_default_secondaries(&environments.environment_manager);
+            let [DefaultSecondaryEnvironment::InitiallyUnavailable(child)] =
+                children.as_slice()
+            else {
+                panic!("initial child must retain the worker");
+            };
+            assert_eq!(child.worker_permission_profile.is_some(), bound_profile);
+
+            session
+                .update_settings(SessionSettingsUpdate {
+                    runtime_workspace_roots: Some(absolute_roots.clone()),
+                    ..Default::default()
+                })
+                .await
+                .expect("unchanged roots");
+            assert!(!child.revoked.is_cancelled());
+            assert!(!original.revoked.is_cancelled());
+            assert_eq!(
+                captured
+                    .child_default_secondaries(&environments.environment_manager)
+                    .len(),
+                1,
+                "unchanged three roots retain later child eligibility"
+            );
+
+            let update = if change_primary {
+                let mut changed = local.clone();
+                changed.workspace_roots.pop();
+                SessionSettingsUpdate {
+                    environments: Some(TurnEnvironmentSelections::new(
+                        root.to_abs_path().expect("native cwd"),
+                        vec![changed, rejection.clone()],
+                    )),
+                    retain_default_secondaries: true,
+                    ..Default::default()
+                }
+            } else {
+                SessionSettingsUpdate {
+                    runtime_workspace_roots: Some(absolute_roots[..2].to_vec()),
+                    ..Default::default()
+                }
+            };
+            session
+                .update_settings(update)
+                .await
+                .expect("changed roots");
+            assert!(
+                child.revoked.is_cancelled(),
+                "the existing child must lose authority"
+            );
+            assert!(
+                captured
+                    .child_default_secondaries(&environments.environment_manager)
+                    .is_empty(),
+                "a snapshot captured before the root change cannot create a later child"
+            );
+            assert_eq!(original.revoked.is_cancelled(), bound_profile);
+            if bound_profile {
+                assert!(
+                    captured_eviction
+                        .child_default_secondaries(&environments.environment_manager)
+                        .is_empty(),
+                    "an evicted owner cannot restore its old worker profile"
+                );
+                assert!(
+                    environments
+                        .begin_default_secondary_admissions(&selections, &defaults)
+                        .is_none(),
+                    "a later turn cannot verify the old worker profile"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active_reselection() {
     let manager = Arc::new(EnvironmentManager::default_for_tests());
     let remote = Arc::new(
@@ -938,9 +1465,11 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
         resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
     environments.update_configured_selections(&[local.clone(), rejection.clone()]);
     let root = local.cwd.clone();
-    let live = PermissionProfileSnapshot::active(
-        PermissionProfile::workspace_write(),
-        codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+    let live = PermissionProfileSnapshot::legacy(
+        PermissionProfile::from_legacy_sandbox_policy_for_cwd(
+            &codex_protocol::protocol::SandboxPolicy::new_workspace_write_policy(),
+            root.to_abs_path().expect("native cwd").as_path(),
+        ),
     );
     let retained_profile = PermissionProfileSnapshot::legacy(
         live.permission_profile()
@@ -1128,6 +1657,8 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
     verified.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
         rejection: rejection.clone(),
         revoked: attempt.revoked.clone(),
+        requires_empty_mcp: false,
+        reuse_unrelated_mcp_pending: AtomicBool::new(false),
     }));
     let inherited = TurnEnvironmentSnapshot {
         environments: vec![TurnEnvironmentState::Ready(verified)],
@@ -1218,6 +1749,235 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
 }
 
 #[tokio::test]
+async fn cold_resume_captures_registration_during_and_after_startup() {
+    use crate::thread_manager::SecondaryCapturePause;
+
+    for register_during_startup in [true, false] {
+        let manager = Arc::new(EnvironmentManager::default_for_tests());
+        let config = crate::config::test_config().await;
+        let root = PathUri::from_abs_path(&config.cwd);
+        let selection = |id: &str| TurnEnvironmentSelection {
+            environment_id: id.to_string(),
+            cwd: root.clone(),
+            workspace_roots: vec![root.clone()],
+            config: EnvironmentConfigState::FromThread,
+            selected_capability_roots: Default::default(),
+        };
+        let mut selections = vec![
+            selection(LOCAL_ENVIRONMENT_ID),
+            selection(REMOTE_ENVIRONMENT_ID),
+        ];
+        let pause = Arc::new(SecondaryCapturePause::default());
+        let startup = StartupEnvironmentDiscovery {
+            implicit_selection: false,
+            cold_resume: true,
+            defer_registry_secondaries: true,
+            capture_missing_secondaries: true,
+            require_late_worker_admission: true,
+            optional_on_resume: Arc::default(),
+            default_registrations: HashMap::new(),
+            secondary_capture_pause: Some(Arc::clone(&pause)),
+        };
+        let admission = {
+            let admission = ThreadEnvironments::admit_startup_remotes(
+                Arc::clone(&manager),
+                crate::shell::default_user_shell(),
+                ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
+                &config,
+                &mut selections,
+                &startup,
+            );
+            tokio::pin!(admission);
+            tokio::select! {
+                result = &mut admission => panic!("startup completed before capture barrier: {}", result.is_ok()),
+                result = tokio::time::timeout(Duration::from_secs(5), pause.reached.notified()) => {
+                    result.expect("startup did not capture the saved worker");
+                }
+            }
+            if register_during_startup {
+                manager
+                    .upsert_environment(
+                        REMOTE_ENVIRONMENT_ID.to_string(),
+                        "ws://127.0.0.1:1".to_string(),
+                        None,
+                    )
+                    .unwrap();
+            }
+            pause.release.notify_one();
+            admission.await.unwrap().expect("deferred worker")
+        };
+        if !register_during_startup {
+            manager
+                .upsert_environment(
+                    REMOTE_ENVIRONMENT_ID.to_string(),
+                    "ws://127.0.0.1:1".to_string(),
+                    None,
+                )
+                .unwrap();
+        }
+        let first = manager.get_environment(REMOTE_ENVIRONMENT_ID).unwrap();
+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(original)] =
+            admission.initially_unavailable.as_slice()
+        else {
+            panic!("the saved worker did not retain first-registration eligibility");
+        };
+        assert!(Arc::ptr_eq(&original.registration.get().unwrap(), &first));
+        assert!(!original.permits_execution());
+        let environments = resolve_turn_environments(Arc::clone(&manager), &selections).await;
+        environments.update_configured_selections(&selections);
+        let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
+            Arc::clone(original),
+        )];
+        let admissions = environments
+            .begin_default_secondary_admissions(&selections, &defaults)
+            .expect("saved worker eligibility");
+        let denied = environments
+            .verify_default_secondaries(&config, admissions, environments.snapshot_now())
+            .await;
+        assert!(
+            denied
+                .turn_environments()
+                .all(|environment| !environment.environment().is_remote())
+        );
+        assert!(
+            environments
+                .verify_requested_default_secondary(
+                    &Arc::new(config.clone()),
+                    &selections[1],
+                    "test-turn",
+                    &CancellationToken::new(),
+                )
+                .await
+                .is_none()
+        );
+        let inherited = environments.inherited_snapshot_now();
+        assert_eq!(inherited.inherited_default_secondary_count(), 1);
+        let children = inherited.child_default_secondaries(&manager);
+        let [DefaultSecondaryEnvironment::InitiallyUnavailable(child)] = children.as_slice()
+        else {
+            panic!("child did not retain the saved worker eligibility");
+        };
+        assert!(!child.permits_execution());
+        assert!(Arc::ptr_eq(&child.registration.get().unwrap(), &first));
+        manager
+            .upsert_environment(
+                REMOTE_ENVIRONMENT_ID.to_string(),
+                "ws://127.0.0.1:2".to_string(),
+                None,
+            )
+            .unwrap();
+        assert!(!Arc::ptr_eq(
+            &original.registration.get().unwrap(),
+            &manager.get_environment(REMOTE_ENVIRONMENT_ID).unwrap()
+        ));
+        assert_eq!(
+            selections[1].config,
+            EnvironmentConfigState::StartupUnavailable
+        );
+    }
+}
+
+#[tokio::test]
+async fn cold_resume_preserves_existing_registration_admission() {
+    let manager = Arc::new(EnvironmentManager::default_for_tests());
+    manager
+        .upsert_environment(
+            REMOTE_ENVIRONMENT_ID.to_string(),
+            "ws://127.0.0.1:1".to_string(),
+            None,
+        )
+        .unwrap();
+    let config = crate::config::test_config().await;
+    let root = PathUri::from_abs_path(&config.cwd);
+    let selection = |id: &str| TurnEnvironmentSelection {
+        environment_id: id.to_string(),
+        cwd: root.clone(),
+        workspace_roots: vec![root.clone()],
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let mut selections = vec![
+        selection(LOCAL_ENVIRONMENT_ID),
+        selection(REMOTE_ENVIRONMENT_ID),
+    ];
+    let startup = StartupEnvironmentDiscovery {
+        implicit_selection: false,
+        cold_resume: true,
+        defer_registry_secondaries: true,
+        capture_missing_secondaries: true,
+        require_late_worker_admission: true,
+        optional_on_resume: Arc::default(),
+        default_registrations: HashMap::new(),
+        secondary_capture_pause: None,
+    };
+    let admission = ThreadEnvironments::admit_startup_remotes(
+        Arc::clone(&manager),
+        crate::shell::default_user_shell(),
+        ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
+        &config,
+        &mut selections,
+        &startup,
+    )
+    .await
+    .unwrap()
+    .expect("deferred worker");
+    let [DefaultSecondaryEnvironment::InitiallyUnavailable(original)] =
+        admission.initially_unavailable.as_slice()
+    else {
+        panic!("existing registration was not retained");
+    };
+    assert!(original.permits_execution());
+    assert!(Arc::ptr_eq(
+        &original.registration.get().unwrap(),
+        &manager.get_environment(REMOTE_ENVIRONMENT_ID).unwrap()
+    ));
+}
+
+#[tokio::test]
+async fn cold_resume_does_not_capture_an_unavailable_owner_selection() {
+    let manager = Arc::new(EnvironmentManager::default_for_tests());
+    let config = crate::config::test_config().await;
+    let root = PathUri::from_abs_path(&config.cwd);
+    let local = TurnEnvironmentSelection {
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: root.clone(),
+        workspace_roots: vec![root],
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let remote = TurnEnvironmentSelection {
+        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+        config: EnvironmentConfigState::StartupUnavailable,
+        ..local.clone()
+    };
+    let mut selections = vec![local, remote.clone()];
+    let startup = StartupEnvironmentDiscovery {
+        implicit_selection: false,
+        cold_resume: true,
+        defer_registry_secondaries: true,
+        capture_missing_secondaries: true,
+        require_late_worker_admission: true,
+        optional_on_resume: Arc::default(),
+        default_registrations: HashMap::new(),
+        secondary_capture_pause: None,
+    };
+    assert!(
+        ThreadEnvironments::admit_startup_remotes(
+            manager,
+            crate::shell::default_user_shell(),
+            ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
+            &config,
+            &mut selections,
+            &startup,
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(selections[1], remote);
+}
+
+#[tokio::test]
 async fn restricted_worker_profile_cannot_use_replaced_registration() {
     let manager = Arc::new(EnvironmentManager::default_for_tests());
     let capture = manager.capture_first_environment_registration(REMOTE_ENVIRONMENT_ID);
@@ -1251,9 +2011,11 @@ async fn restricted_worker_profile_cannot_use_replaced_registration() {
         config: EnvironmentConfigState::StartupUnavailable,
         ..local.clone()
     };
-    let live = PermissionProfileSnapshot::active(
-        PermissionProfile::workspace_write(),
-        codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+    let live = PermissionProfileSnapshot::legacy(
+        PermissionProfile::from_legacy_sandbox_policy_for_cwd(
+            &codex_protocol::protocol::SandboxPolicy::new_workspace_write_policy(),
+            root.to_abs_path().expect("native cwd").as_path(),
+        ),
     );
     let retained = PermissionProfileSnapshot::legacy(
         live.permission_profile()
