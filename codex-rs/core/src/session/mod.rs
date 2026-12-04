@@ -3381,6 +3381,26 @@ impl Session {
         snapshot.await.without_initial_recovery()
     }
 
+    /// Captures child bindings and their owner settings under the same session lock.
+    pub(crate) async fn inherited_environment_snapshot_and_settings(
+        &self,
+    ) -> (TurnEnvironmentSnapshot, ThreadSettingsSnapshot) {
+        let (snapshot, settings) = {
+            let state = self.state.lock().await;
+            let settings = state
+                .session_configuration
+                .thread_settings_snapshot(&state.session_configuration.environments);
+            if self.features.enabled(Feature::SubagentThreadEnvironments) {
+                return (
+                    self.services.turn_environments.inherited_snapshot_now(),
+                    settings,
+                );
+            }
+            (self.services.turn_environments.snapshot(), settings)
+        };
+        (snapshot.await.without_initial_recovery(), settings)
+    }
+
     /// Captures settings and verifier eligibility together before an eviction shuts down the session.
     pub(crate) async fn eviction_environment_snapshot(
         &self,
