@@ -467,7 +467,7 @@ async fn source_backed_turns(
         return Ok(None);
     }
     let (initial, _) = reduce_aggregate_sources(events.clone())?;
-    if initial.is_empty() && !scan.attached {
+    if initial.is_empty() && !scan.attached && !scan.subagent {
         if graph.lineage.segments().len() > 900 {
             return Ok(None);
         }
@@ -781,7 +781,7 @@ async fn source_resume_cursors(
             .or_insert(anchor.ordinal);
     }
     let newest_item = creations.values().copied().max();
-    if newest_turn.is_none() && newest_item.is_none() && !scan.attached {
+    if newest_turn.is_none() && newest_item.is_none() && !scan.attached && !scan.subagent {
         return Ok(None);
     }
     let turn_cursor = newest_turn
@@ -1065,11 +1065,44 @@ async fn source_backed_items_for_turns(
         return Ok(None);
     }
     let turn_id = params.turn_id.as_deref();
-    if params.sort_key != crate::ItemSortKey::CreatedAtOrdinal
+    let update_query = params.sort_key != crate::ItemSortKey::CreatedAtOrdinal
         || params.after_updated_at_ordinal.is_some()
-        || params.before_updated_at_ordinal.is_some()
-    {
-        return Ok(None);
+        || params.before_updated_at_ordinal.is_some();
+    if update_query {
+        if !uncertified_items::selected_has_subagent_boundary(store, params.thread_id).await? {
+            return Ok(None);
+        }
+        if params.after_updated_at_ordinal.is_some() && params.before_updated_at_ordinal.is_some() {
+            return Err(ThreadStoreError::InvalidRequest {
+                message: "after and before update ordinals are mutually exclusive".to_string(),
+            });
+        }
+        if params.sort_key == crate::ItemSortKey::UpdatedAtOrdinal
+            && params.after_updated_at_ordinal.is_none()
+            && params.before_updated_at_ordinal.is_none()
+        {
+            return Err(ThreadStoreError::InvalidRequest {
+                message: "update-ordinal item sorting requires an update boundary".to_string(),
+            });
+        }
+        if matches!(
+            params.position.as_ref(),
+            Some(ListItemsPosition::ItemAnchor { .. })
+        ) {
+            return Err(ThreadStoreError::InvalidRequest {
+                message: "item anchors require creation-order paging without an update boundary"
+                    .to_string(),
+            });
+        }
+        for ordinal in [
+            params.after_updated_at_ordinal,
+            params.before_updated_at_ordinal,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            sqlite_integer(ordinal, "update ordinal")?;
+        }
     }
     if let Some(ListItemsPosition::ItemAnchor { item_id }) = params.position.as_ref()
         && (turn_id.is_none_or(str::is_empty) || item_id.is_empty())
@@ -1082,6 +1115,16 @@ async fn source_backed_items_for_turns(
     else {
         return Ok(None);
     };
+    if update_query && !graph.subagent {
+        return Err(ThreadStoreError::Conflict {
+            message: "selected subagent rollout changed".to_string(),
+        });
+    }
+    let scope = if params.sort_key == crate::ItemSortKey::UpdatedAtOrdinal {
+        CursorScope::ItemsByUpdatedAtOrdinal
+    } else {
+        CursorScope::ItemsByCreatedAtOrdinal
+    };
     let cursor_text = match params.position.as_ref() {
         Some(ListItemsPosition::Cursor(cursor)) => Some(cursor.as_str()),
         _ => None,
@@ -1090,7 +1133,7 @@ async fn source_backed_items_for_turns(
         cursor_text,
         params.thread_id,
         graph.lineage.root_rollout_id(),
-        CursorScope::ItemsByCreatedAtOrdinal,
+        scope.clone(),
     )?;
     if cursor.as_ref().is_some_and(|cursor| {
         graph
@@ -1109,6 +1152,12 @@ async fn source_backed_items_for_turns(
         turns.clone()
     } else if let Some(turn) = turn_id {
         [turn.to_string()].into_iter().collect()
+    } else if update_query {
+        scan.anchors
+            .iter()
+            .chain(root.anchors.iter())
+            .map(|anchor| anchor.turn_id.clone())
+            .collect()
     } else {
         let mut first: HashMap<(ThreadId, &str, &str), u64> = HashMap::new();
         for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
@@ -1141,7 +1190,7 @@ async fn source_backed_items_for_turns(
             .collect()
     };
     if selected_turns.is_empty() {
-        if scan.anchors.is_empty() && root.anchors.is_empty() && !scan.attached {
+        if scan.anchors.is_empty() && root.anchors.is_empty() && !scan.attached && !scan.subagent {
             return Ok(None);
         }
         if !uncertified_items::sources_still_current(
@@ -1200,7 +1249,7 @@ async fn source_backed_items_for_turns(
             return Ok(None);
         }
     }
-    if all.is_empty() && !scan.attached {
+    if all.is_empty() && !scan.attached && !scan.subagent {
         // Only an active root-only turn with no SQLite items can be answered
         // from an empty source scan; other empty scans may hide legacy rows.
         if let Some(turn_id) = turn_id
@@ -1308,6 +1357,11 @@ async fn source_backed_items_for_turns(
         .saturating_add(selected_turns.len())
         > 900
     {
+        if graph.subagent {
+            return Err(ThreadStoreError::Internal {
+                message: "subagent history exceeds the SQLite comparison limit".to_string(),
+            });
+        }
         if requested_turns.is_some() || params.item_ids.is_some() || anchor_ordinal.is_some() {
             return Ok(None);
         }
@@ -1377,6 +1431,15 @@ async fn source_backed_items_for_turns(
         .into_iter()
         .filter(|item| {
             if params
+                .after_updated_at_ordinal
+                .is_some_and(|ordinal| item.item.updated_at_ordinal <= ordinal)
+                || params
+                    .before_updated_at_ordinal
+                    .is_some_and(|ordinal| item.item.updated_at_ordinal >= ordinal)
+            {
+                return false;
+            }
+            if params
                 .item_ids
                 .as_ref()
                 .is_some_and(|ids| !ids.contains(&item.item.item_id))
@@ -1389,17 +1452,37 @@ async fn source_backed_items_for_turns(
                     crate::SortDirection::Desc => item.ordinal < anchor,
                 };
             }
+            let ordinal = if params.sort_key == crate::ItemSortKey::UpdatedAtOrdinal {
+                item.item.updated_at_ordinal
+            } else {
+                item.ordinal
+            };
             cursor.as_ref().is_none_or(|cursor| {
                 match (params.sort_direction, cursor.include_anchor) {
-                    (crate::SortDirection::Asc, true) => item.ordinal >= cursor.rollout_ordinal,
-                    (crate::SortDirection::Asc, false) => item.ordinal > cursor.rollout_ordinal,
-                    (crate::SortDirection::Desc, true) => item.ordinal <= cursor.rollout_ordinal,
-                    (crate::SortDirection::Desc, false) => item.ordinal < cursor.rollout_ordinal,
+                    (crate::SortDirection::Asc, true) => ordinal >= cursor.rollout_ordinal,
+                    (crate::SortDirection::Asc, false) => ordinal > cursor.rollout_ordinal,
+                    (crate::SortDirection::Desc, true) => ordinal <= cursor.rollout_ordinal,
+                    (crate::SortDirection::Desc, false) => ordinal < cursor.rollout_ordinal,
                 }
             })
         })
         .collect::<Vec<_>>();
-    selected.sort_by_key(|item| item.ordinal);
+    let page_ordinal = |item: &AggregateItem| {
+        if params.sort_key == crate::ItemSortKey::UpdatedAtOrdinal {
+            item.item.updated_at_ordinal
+        } else {
+            item.ordinal
+        }
+    };
+    selected.sort_by_key(|item| page_ordinal(item));
+    if selected
+        .windows(2)
+        .any(|pair| page_ordinal(&pair[0]) == page_ordinal(&pair[1]))
+    {
+        return Err(ThreadStoreError::Conflict {
+            message: "ambiguous source item positions".to_string(),
+        });
+    }
     if params.sort_direction == crate::SortDirection::Desc {
         selected.reverse();
     }
@@ -1411,8 +1494,8 @@ async fn source_backed_items_for_turns(
             serialize_cursor(
                 params.thread_id,
                 graph.lineage.root_rollout_id(),
-                CursorScope::ItemsByCreatedAtOrdinal,
-                sqlite_integer(item.ordinal, "rollout ordinal")?,
+                scope.clone(),
+                sqlite_integer(page_ordinal(item), "rollout ordinal")?,
                 true,
             )
         })
@@ -1424,8 +1507,8 @@ async fn source_backed_items_for_turns(
                 serialize_cursor(
                     params.thread_id,
                     graph.lineage.root_rollout_id(),
-                    CursorScope::ItemsByCreatedAtOrdinal,
-                    sqlite_integer(item.ordinal, "rollout ordinal")?,
+                    scope.clone(),
+                    sqlite_integer(page_ordinal(item), "rollout ordinal")?,
                     false,
                 )
             })
