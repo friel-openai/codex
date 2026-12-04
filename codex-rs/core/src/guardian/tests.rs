@@ -807,6 +807,7 @@ async fn guardian_mcp_uses_thread_permissions_for_an_unavailable_captured_enviro
             selection,
             error: "offline".into(),
         }],
+        ..Default::default()
     };
     let turn = Arc::new(turn);
     let context = GuardianReviewContext::from_resolved_settings(
