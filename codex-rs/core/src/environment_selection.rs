@@ -24,8 +24,10 @@ use codex_protocol::capabilities::EnvironmentCapabilityRoots;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
+use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::PermissionProfileSnapshot;
+use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
@@ -509,6 +511,8 @@ pub(crate) struct InitialDefaultSecondary {
     // A reloaded session owns the authority transferred from its evicted predecessor.
     eviction_owner: Option<Arc<EvictionAuthorityOwner>>,
     inherited_config: Option<EnvironmentConfig>,
+    // Applied only to this worker after its inherited configuration is rechecked.
+    worker_permission_profile: Option<PermissionProfileSnapshot>,
     owns_registration_capture: bool,
 }
 
@@ -541,6 +545,7 @@ impl InitialDefaultSecondary {
             eviction_transfers: AtomicUsize::new(0),
             eviction_owner: None,
             inherited_config,
+            worker_permission_profile: None,
             owns_registration_capture: true,
         }
     }
@@ -2778,6 +2783,8 @@ pub(crate) struct InheritedDefaultSecondary {
     selection: TurnEnvironmentSelection,
     authority: CancellationToken,
     eviction_transfer: Option<Arc<EvictionAuthorityTransfer>>,
+    // Retain the worker restriction across descendant and eviction snapshots.
+    worker_permission_profile: Option<PermissionProfileSnapshot>,
 }
 
 /// Keeps a policy authority alive only while an eviction snapshot owns it.
@@ -2830,6 +2837,7 @@ impl InheritedDefaultSecondary {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         Self {
+            worker_permission_profile: original.worker_permission_profile.clone(),
             original,
             selection,
             authority,
@@ -2858,12 +2866,84 @@ impl InheritedDefaultSecondary {
             owner,
         });
         Some(Self {
+            worker_permission_profile: original.worker_permission_profile.clone(),
             original,
             selection,
             authority,
             eviction_transfer: Some(transfer),
         })
     }
+}
+
+/// Restricts a built-in workspace profile to the grants present in both snapshots.
+fn restricted_workspace_worker_profile(
+    live: &PermissionProfileSnapshot,
+    retained: &PermissionProfileSnapshot,
+    roots: &[PathUri],
+) -> Option<PermissionProfileSnapshot> {
+    let active = live.active_permission_profile()?;
+    if active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
+        || active.extends.is_some()
+        || !live.profile_workspace_roots().is_empty()
+    {
+        return None;
+    }
+    let profile = live.permission_profile();
+    let network = profile.network_sandbox_policy();
+    if ![false, true].into_iter().any(|exclude_tmpdir| {
+        [false, true].into_iter().any(|exclude_slash_tmp| {
+            *profile
+                == PermissionProfile::workspace_write_with(
+                    &[],
+                    network,
+                    exclude_tmpdir,
+                    exclude_slash_tmp,
+                )
+        })
+    }) {
+        return None;
+    }
+    let worker = profile
+        .clone()
+        .materialize_project_roots_with_path_uris(roots);
+    let retained_profile = retained
+        .permission_profile()
+        .clone()
+        .materialize_project_roots_with_path_uris(roots);
+    if worker.network_sandbox_policy() != retained_profile.network_sandbox_policy() {
+        return None;
+    }
+    let mut worker_policy = worker.file_system_sandbox_policy();
+    let retained_policy = retained_profile.file_system_sandbox_policy();
+    if worker_policy.kind != retained_policy.kind
+        || worker_policy.glob_scan_max_depth != retained_policy.glob_scan_max_depth
+        || worker_policy
+            .entries
+            .iter()
+            .any(|entry| !retained_policy.entries.contains(entry))
+        || retained_policy
+            .entries
+            .iter()
+            .any(|entry| entry.access == FileSystemAccessMode::Deny)
+    {
+        return None;
+    }
+    // The built-in workspace profile grants global reads. Retain all recorded
+    // read-only carveouts when a dropped workspace overlaps a worker root.
+    for entry in retained_policy.entries {
+        if entry.access == FileSystemAccessMode::Read && !worker_policy.entries.contains(&entry) {
+            worker_policy.entries.push(entry);
+        }
+    }
+    let profile = PermissionProfile::from_runtime_permissions(&worker_policy, network);
+    Some(match retained.active_permission_profile() {
+        Some(active) => PermissionProfileSnapshot::active_with_profile_workspace_roots(
+            profile,
+            active,
+            retained.profile_workspace_roots().to_vec(),
+        ),
+        None => PermissionProfileSnapshot::legacy(profile),
+    })
 }
 
 impl TurnEnvironmentSnapshot {
@@ -2893,10 +2973,11 @@ impl TurnEnvironmentSnapshot {
         retained: &PermissionProfileSnapshot,
     ) {
         self.inherited_default_secondaries.retain_mut(|inherited| {
-            // The parent's symbolic roots must grant exactly the child's permissions on this worker.
+            // Otherwise derive a restriction that grants no more than either profile.
             if let EnvironmentConfigState::Ready(config) = &mut inherited.selection.config
                 && (config.permission_profile == *live || config.permission_profile == *retained)
-                && live
+            {
+                let same_worker_permissions = live
                     .permission_profile()
                     .clone()
                     .materialize_project_roots_with_path_uris(&inherited.selection.workspace_roots)
@@ -2905,8 +2986,24 @@ impl TurnEnvironmentSnapshot {
                         .clone()
                         .materialize_project_roots_with_path_uris(
                             &inherited.selection.workspace_roots,
-                        )
-            {
+                        );
+                if !same_worker_permissions {
+                    let Some(restricted) = restricted_workspace_worker_profile(
+                        live,
+                        retained,
+                        &inherited.selection.workspace_roots,
+                    ) else {
+                        return false;
+                    };
+                    if inherited
+                        .worker_permission_profile
+                        .as_ref()
+                        .is_some_and(|previous| *previous != restricted)
+                    {
+                        return false;
+                    }
+                    inherited.worker_permission_profile = Some(restricted);
+                }
                 config.permission_profile = retained.clone();
                 true
             } else {
@@ -2992,6 +3089,7 @@ impl TurnEnvironmentSnapshot {
                     }),
                     Some(config.clone()),
                 );
+                child.worker_permission_profile = inherited.worker_permission_profile.clone();
                 child.inherited_authority = if same_thread {
                     Arc::clone(&original.inherited_authority)
                 } else {
@@ -4073,6 +4171,132 @@ mod tests {
         assert_eq!(existing.len(), 1);
     }
 
+    #[test]
+    fn recovered_workspace_worker_is_bounded_by_both_profiles() {
+        use codex_protocol::permissions::FileSystemSandboxPolicyContext;
+
+        let path = |value: &str| {
+            PathUri::from_abs_path(
+                &AbsolutePathBuf::from_absolute_path(value).expect("absolute test path"),
+            )
+        };
+        let worker = path("/frodex-workspace");
+        let nested = path("/frodex-workspace/nested");
+        let other = path("/frodex-other");
+        let roots = vec![worker.clone(), nested.clone(), other.clone()];
+        let live = PermissionProfileSnapshot::active(
+            PermissionProfile::workspace_write(),
+            codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+        );
+        for named in [false, true] {
+            let concrete = live
+                .permission_profile()
+                .clone()
+                .materialize_project_roots_with_path_uris(&roots);
+            let retained = if named {
+                PermissionProfileSnapshot::active(
+                    concrete,
+                    codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+                )
+            } else {
+                PermissionProfileSnapshot::legacy(concrete)
+            };
+            let narrowed = restricted_workspace_worker_profile(
+                &live,
+                &retained,
+                std::slice::from_ref(&worker),
+            )
+            .expect("matching worker root");
+            assert_eq!(
+                narrowed.active_permission_profile(),
+                retained.active_permission_profile()
+            );
+            let policy = narrowed.permission_profile().file_system_sandbox_policy();
+            let context = FileSystemSandboxPolicyContext {
+                cwd: &worker,
+                workspace_roots: std::slice::from_ref(&worker),
+                user_home_dir: None,
+                temporary_directories: None,
+            };
+            assert!(policy.can_write_path(&path("/frodex-workspace/file"), &context));
+            assert!(!policy.can_write_path(&path("/frodex-other/file"), &context));
+            for name in [".git", ".agents", ".codex", ".aws"] {
+                assert!(!policy.can_write_path(
+                    &path(&format!("/frodex-workspace/nested/{name}/config")),
+                    &context,
+                ));
+            }
+            assert!(
+                restricted_workspace_worker_profile(&live, &retained, &[path("/different")])
+                    .is_none(),
+                "a worker root absent from the retained grants must remain denied"
+            );
+            assert!(
+                restricted_workspace_worker_profile(
+                    &live,
+                    &retained,
+                    &[path("/frodex-workspace/unrecorded")],
+                )
+                .is_none(),
+                "an unrecorded nested worker root must remain denied"
+            );
+            let changed = PermissionProfileSnapshot::legacy(PermissionProfile::read_only());
+            assert!(
+                restricted_workspace_worker_profile(&live, &changed, std::slice::from_ref(&worker))
+                    .is_none(),
+                "a changed concrete policy must not recover the worker"
+            );
+            let changed_live = PermissionProfileSnapshot::active(
+                PermissionProfile::read_only(),
+                codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+            );
+            assert!(
+                restricted_workspace_worker_profile(
+                    &changed_live,
+                    &retained,
+                    std::slice::from_ref(&worker),
+                )
+                .is_none(),
+                "a profile name must not substitute for the live concrete policy"
+            );
+            let mut denied = retained.permission_profile().file_system_sandbox_policy();
+            denied
+                .entries
+                .push(codex_protocol::permissions::FileSystemSandboxEntry::new(
+                    path("/frodex-workspace/secret").into(),
+                    FileSystemAccessMode::Deny,
+                ));
+            let denied =
+                PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+                    &denied,
+                    codex_protocol::permissions::NetworkSandboxPolicy::Restricted,
+                ));
+            assert!(
+                restricted_workspace_worker_profile(&live, &denied, std::slice::from_ref(&worker))
+                    .is_none(),
+                "an explicit denial must not be dropped"
+            );
+            let different_network = PermissionProfileSnapshot::legacy(
+                PermissionProfile::workspace_write_with(
+                    &[],
+                    codex_protocol::permissions::NetworkSandboxPolicy::Enabled,
+                    false,
+                    false,
+                )
+                .materialize_project_roots_with_path_uris(&roots),
+            );
+            assert!(
+                restricted_workspace_worker_profile(
+                    &live,
+                    &different_network,
+                    std::slice::from_ref(&worker),
+                )
+                .is_none(),
+                "different network authority must not recover the worker"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -4216,13 +4440,34 @@ mod tests {
         let environments =
             resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
         environments.update_configured_selections(&[local.clone(), rejection.clone()]);
-        let original = Arc::new(InitialDefaultSecondary::new(
+        let root = local.cwd.clone();
+        let live = PermissionProfileSnapshot::active(
+            PermissionProfile::workspace_write(),
+            codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+        );
+        let retained_profile = PermissionProfileSnapshot::legacy(
+            live.permission_profile()
+                .clone()
+                .materialize_project_roots_with_path_uris(&[
+                    root.clone(),
+                    root.join("nested").expect("nested root"),
+                ]),
+        );
+        let worker_profile = restricted_workspace_worker_profile(
+            &live,
+            &retained_profile,
+            std::slice::from_ref(&root),
+        )
+        .expect("derived worker profile");
+        let mut original = InitialDefaultSecondary::new(
             rejection.clone(),
             InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
             CancellationToken::new(),
             None,
             None,
-        ));
+        );
+        original.worker_permission_profile = Some(worker_profile.clone());
+        let original = Arc::new(original);
         let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
             Arc::clone(&original),
         )];
@@ -4243,6 +4488,10 @@ mod tests {
             panic!("child must inherit verification eligibility");
         };
         assert!(!Arc::ptr_eq(child, &original));
+        assert_eq!(
+            child.worker_permission_profile.as_ref(),
+            Some(&worker_profile)
+        );
         assert_eq!(
             child.inherited_config.as_ref(),
             match &admission.selection.config {
@@ -4285,6 +4534,10 @@ mod tests {
         else {
             panic!("grandchild must inherit eligibility");
         };
+        assert_eq!(
+            grandchild.worker_permission_profile.as_ref(),
+            Some(&worker_profile)
+        );
         child_environments.update_selections(&[local.clone()]);
         let evicted = child_environments.snapshot_for_eviction(&child_defaults);
         assert_eq!(evicted.all_selections(), [local.clone(), rejection.clone()]);
@@ -4307,6 +4560,10 @@ mod tests {
         else {
             panic!("eviction must retain eligibility after the turn grant ends");
         };
+        assert_eq!(
+            retained.worker_permission_profile.as_ref(),
+            Some(&worker_profile)
+        );
         assert!(
             !retained.revoked.is_cancelled(),
             "the resumed verifier must have fresh authority"
@@ -4461,6 +4718,117 @@ mod tests {
         environments.update_selections(std::slice::from_ref(&local));
         assert!(attempt.revoked.is_cancelled());
         assert_eq!(environments.snapshot_now().all_selections(), [local]);
+    }
+
+    #[tokio::test]
+    async fn restricted_worker_profile_cannot_use_replaced_registration() {
+        let manager = Arc::new(EnvironmentManager::default_for_tests());
+        let capture = manager.capture_first_environment_registration(REMOTE_ENVIRONMENT_ID);
+        manager
+            .upsert_environment(
+                REMOTE_ENVIRONMENT_ID.to_string(),
+                "ws://127.0.0.1:1".to_string(),
+                None,
+            )
+            .expect("first registration");
+        let first = manager
+            .get_environment(REMOTE_ENVIRONMENT_ID)
+            .expect("first");
+        manager
+            .upsert_environment(
+                REMOTE_ENVIRONMENT_ID.to_string(),
+                "ws://127.0.0.1:2".to_string(),
+                None,
+            )
+            .expect("replacement registration");
+        let root = PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd"));
+        let local = TurnEnvironmentSelection {
+            environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+            cwd: root.clone(),
+            workspace_roots: vec![root.clone()],
+            config: EnvironmentConfigState::FromThread,
+            selected_capability_roots: Default::default(),
+        };
+        let rejection = TurnEnvironmentSelection {
+            environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+            config: EnvironmentConfigState::StartupUnavailable,
+            ..local.clone()
+        };
+        let live = PermissionProfileSnapshot::active(
+            PermissionProfile::workspace_write(),
+            codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+        );
+        let retained = PermissionProfileSnapshot::legacy(
+            live.permission_profile()
+                .clone()
+                .materialize_project_roots_with_path_uris(&[
+                    root.clone(),
+                    root.join("nested").expect("nested root"),
+                ]),
+        );
+        let profile = restricted_workspace_worker_profile(&live, &retained, &[root])
+            .expect("derived worker profile");
+        let mut original = InitialDefaultSecondary::new(
+            rejection.clone(),
+            InitialSecondaryRegistration::First(Arc::new(capture)),
+            CancellationToken::new(),
+            Some(BackgroundSecondaryVerification {
+                limit: Arc::new(Semaphore::new(1)),
+                manager: Arc::downgrade(&manager),
+                pending: Mutex::new(None),
+            }),
+            None,
+        );
+        original.worker_permission_profile = Some(profile);
+        let original = Arc::new(original);
+        let environments =
+            resolve_turn_environments(Arc::clone(&manager), &[local.clone(), rejection.clone()])
+                .await;
+        let admissions = environments
+            .begin_default_secondary_admissions(
+                &[local.clone(), rejection.clone()],
+                &[DefaultSecondaryEnvironment::InitiallyUnavailable(
+                    Arc::clone(&original),
+                )],
+            )
+            .expect("captured first registration");
+        let admission = &admissions.secondaries[0];
+        assert!(Arc::ptr_eq(&admission.registration, &first));
+        assert!(!environments.is_current_registration(admission));
+        let home = tempfile::tempdir().expect("codex home");
+        let config = Arc::new(
+            crate::config::ConfigBuilder::default()
+                .codex_home(home.path().to_path_buf())
+                .build()
+                .await
+                .expect("config"),
+        );
+        assert!(
+            environments
+                .verify_requested_default_secondary(
+                    &config,
+                    &rejection,
+                    "test-turn",
+                    &CancellationToken::new(),
+                )
+                .await
+                .is_none(),
+            "a replacement registration must not receive the derived profile"
+        );
+        assert!(
+            original
+                .background
+                .as_ref()
+                .expect("background verifier")
+                .pending
+                .lock()
+                .unwrap()
+                .is_none(),
+            "the verifier must not start for the replacement"
+        );
+        let attempt = admission.initial_recovery.as_ref().expect("attempt");
+        environments.update_selections(&[local]);
+        assert!(attempt.revoked.is_cancelled());
     }
 
     #[tokio::test]
