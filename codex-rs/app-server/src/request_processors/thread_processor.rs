@@ -7,6 +7,7 @@ mod daemon_snapshot;
 #[path = "realtime_history.rs"]
 mod realtime_history;
 
+mod desktop_mcp;
 mod resume_permit;
 mod workspace_switching;
 use resume_permit::ResumePermit;
@@ -401,6 +402,7 @@ struct ResumeConfigState {
 struct ResumeRetryState<'a> {
     prepared_config: Option<PreparedResumeConfig>,
     rejoin_permissions: Option<PreparedRejoinPermissions>,
+    desktop_mcp: Option<Box<desktop_mcp::Prepared>>,
     force_exclusive: bool,
     held_permit: Option<ResumePermit<'a>>,
 }
@@ -420,7 +422,7 @@ struct PreparedRejoinPermissions {
 }
 
 impl PreparedRejoinPermissions {
-    fn matches(
+    fn matches_policy(
         &self,
         thread: &Arc<CodexThread>,
         snapshot: &ThreadConfigSnapshot,
@@ -436,7 +438,6 @@ impl PreparedRejoinPermissions {
             && self.active_config.permissions.network == config.permissions.network
             && self.active_config.features == config.features
             && self.network_unchanged
-            && self.features_unchanged
     }
 }
 
@@ -1049,6 +1050,14 @@ impl ThreadRequestProcessor {
             let current_config = thread.effective_config().await;
             let cwd = snapshot.cwd().as_path().to_path_buf();
             let roots = snapshot.workspace_roots.clone();
+            if !desktop_mcp::parent_owned(&thread, &snapshot) {
+                retry.desktop_mcp =
+                    Box::pin(self.prepare_desktop_mcp(&params, &thread, &cwd)).await?;
+            }
+            let params = retry
+                .desktop_mcp
+                .as_ref()
+                .map_or(&params, |desktop| &desktop.remaining);
             let config_has = |key: &str| {
                 params
                     .config
@@ -6144,6 +6153,7 @@ impl ThreadRequestProcessor {
                     app_server_client_version.clone(),
                     /*cold_resume_history*/ None,
                     retry.rejoin_permissions.as_ref(),
+                    retry.desktop_mcp.as_deref(),
                     timings,
                 )
                 .await?
@@ -6488,6 +6498,10 @@ impl ThreadRequestProcessor {
                 })?;
 
             let cold_resume_history = paginated_resume.then(|| thread_history.get_rollout_items());
+            if desktop_mcp::requested(params) {
+                self.warn_parent_owned_desktop_mcp(request_id, child_thread_id)
+                    .await;
+            }
             // Attach to the resolved child with only the caller's history-paging preferences.
             let attach_params = ThreadResumeParams {
                 thread_id: child_thread_id.to_string(),
@@ -6504,6 +6518,7 @@ impl ThreadRequestProcessor {
                     app_server_client_version,
                     cold_resume_history,
                     /*rejoin_permissions*/ None,
+                    /*desktop_mcp*/ None,
                     timings,
                 )
                 .await?
@@ -7105,6 +7120,7 @@ impl ThreadRequestProcessor {
         app_server_client_version: Option<String>,
         cold_resume_history: Option<&[RolloutItem]>,
         rejoin_permissions: Option<&PreparedRejoinPermissions>,
+        desktop_mcp: Option<&desktop_mcp::Prepared>,
         timings: &mut crate::thread_state::ThreadResumeTimings,
     ) -> Result<RunningThreadResumeResult, JSONRPCErrorError> {
         let running_thread = if params.history.is_some() {
@@ -7220,14 +7236,36 @@ impl ThreadRequestProcessor {
             {
                 return Ok(RunningThreadResumeResult::NeedsExclusive);
             }
-            let equivalent_permissions = if let Some(prepared) = rejoin_permissions {
+            let equivalent_policy = if let Some(prepared) = rejoin_permissions {
                 let current_config = existing_thread.effective_config().await;
-                prepared.matches(&existing_thread, &config_snapshot, &current_config)
+                prepared.matches_policy(&existing_thread, &config_snapshot, &current_config)
             } else {
                 false
             };
+            let equivalent_permissions = equivalent_policy
+                && rejoin_permissions.is_some_and(|prepared| prepared.features_unchanged);
+            let desktop_requested = desktop_mcp::requested(params);
+            let desktop = if desktop_requested
+                && desktop_mcp::parent_owned(&existing_thread, &config_snapshot)
+            {
+                self.warn_parent_owned_desktop_mcp(request_id, existing_thread_id)
+                    .await;
+                None
+            } else if desktop_requested {
+                let prepared = desktop_mcp
+                    .filter(|prepared| Arc::ptr_eq(&prepared.thread, &existing_thread))
+                    .ok_or_else(|| {
+                        invalid_request(
+                            "could not verify the loaded thread for Desktop MCP; retry resume",
+                        )
+                    })?;
+                Some(prepared)
+            } else {
+                None
+            };
+            let overrides = desktop.map_or(params, |prepared| &prepared.remaining);
             let mismatch_details = collect_resume_override_mismatches(
-                params,
+                overrides,
                 &config_snapshot,
                 selected_service_tier.as_deref(),
                 equivalent_permissions,
@@ -7247,10 +7285,21 @@ impl ThreadRequestProcessor {
 
                 // Parent-owned V2 children must not be rebuilt from public resume overrides.
                 // A recovery turn can already own the core slot before either status changes.
-                if can_accept_direct_input(
-                    existing_thread.multi_agent_version(),
-                    &config_snapshot.session_source,
-                ) && !has_subscribers
+                let allow_cold_resume = !desktop_requested
+                    || desktop.is_some_and(|desktop| {
+                        !desktop.partial
+                            && rejoin_has_unapplied_security_override(
+                                overrides,
+                                &config_snapshot,
+                                equivalent_policy,
+                            )
+                    });
+                if allow_cold_resume
+                    && can_accept_direct_input(
+                        existing_thread.multi_agent_version(),
+                        &config_snapshot.session_source,
+                    )
+                    && !has_subscribers
                     && matches!(loaded_status, ThreadStatus::Idle)
                     && !is_running
                     && !existing_thread.has_active_turn().await
@@ -7311,7 +7360,7 @@ impl ThreadRequestProcessor {
                 }
 
                 if rejoin_has_unapplied_security_override(
-                    params,
+                    overrides,
                     &config_snapshot,
                     equivalent_permissions,
                 ) {
@@ -7350,6 +7399,11 @@ impl ThreadRequestProcessor {
             )
             .await
             .map_err(|err| config_load_error(&err))?;
+            if let Some(desktop) = desktop {
+                Box::pin(existing_thread.reattach_desktop_mcp(&desktop.update, &desktop.resolved))
+                    .await
+                    .map_err(invalid_request)?;
+            }
             let redact_resume_payloads =
                 should_redact_thread_resume_payloads(app_server_client_name.as_deref());
             let include_turns = !params.exclude_turns;
