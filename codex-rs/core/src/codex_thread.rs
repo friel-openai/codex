@@ -1022,6 +1022,13 @@ impl CodexThread {
         crate::goal_supervisor::has_running_supervisor_helper(&self.session).await
     }
 
+    /// Fences supervisor admission if this session has no owned helper.
+    pub async fn try_fence_goal_supervisor_for_idle_shutdown(
+        &self,
+    ) -> Option<crate::GoalSupervisorIdleShutdownGuard> {
+        crate::goal_supervisor::try_fence_idle_shutdown(&self.session).await
+    }
+
     pub async fn set_app_server_client_info(
         &self,
         app_server_client_name: Option<String>,
@@ -1610,6 +1617,11 @@ impl CodexThread {
 
     pub async fn config(&self) -> Arc<crate::config::Config> {
         self.session.get_config().await
+    }
+
+    /// Returns the current session settings rather than the startup config.
+    pub async fn effective_config(&self) -> crate::config::Config {
+        self.session.effective_session_config().await
     }
 
     /// List the thread's current hook declarations, including its selected, ready environments.
