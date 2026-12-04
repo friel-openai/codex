@@ -1,0 +1,65 @@
+diff --git a/codex-rs/ext/goal/tests/goal_extension_backend.rs b/codex-rs/ext/goal/tests/goal_extension_backend.rs
+index b526633370d45a9ac65646aeed839a41c2b5d0f8..5a2d4a69c0355c57946482f13cc6ce0bb399ca6e 100644
+--- a/codex-rs/ext/goal/tests/goal_extension_backend.rs
++++ b/codex-rs/ext/goal/tests/goal_extension_backend.rs
+@@ -135,7 +135,7 @@ async fn installed_goal_tools_accept_full_sixteen_thousand_character_objective()
+         json!({ "objective": objective.clone() }),
+     );
+     let output = create_tool.handle(invocation.clone()).await?;
+-    let result = output.code_mode_result(&invocation.payload);
++    let result = output.code_mode_result(&invocation.payload).into_json();
+     assert_eq!(result["goal"]["objective"], objective);
+     assert_eq!(
+         result["goal"]["objective"]
+@@ -165,7 +165,7 @@ async fn installed_goal_tools_ignore_legacy_maximum_token_budget() -> anyhow::Re
+     );
+
+     let output = create_tool.handle(invocation.clone()).await?;
+-    let result = output.code_mode_result(&invocation.payload);
++    let result = output.code_mode_result(&invocation.payload).into_json();
+     assert_eq!(None, result["goal"].get("tokenBudget"));
+     assert_eq!(None, result.get("remainingTokens"));
+     assert_eq!(
+@@ -246,7 +246,7 @@ async fn installed_get_goal_reads_legacy_budget() -> anyhow::Result<()> {
+     let invocation = tool_call("get_goal", "call-get-goal", json!({}));
+
+     let output = get_tool.handle(invocation.clone()).await?;
+-    let result = output.code_mode_result(&invocation.payload);
++    let result = output.code_mode_result(&invocation.payload).into_json();
+     assert_eq!(
+         result,
+         json!({
+@@ -288,7 +288,7 @@ async fn completed_unbudgeted_goal_omits_budget_output_fields() -> anyhow::Resul
+     );
+
+     let output = update_tool.handle(invocation.clone()).await?;
+-    let result = output.code_mode_result(&invocation.payload);
++    let result = output.code_mode_result(&invocation.payload).into_json();
+     assert_eq!(
+         result,
+         json!({
+diff --git a/codex-rs/ext/goal/tests/goal_extension_backend/goal_resume_tests.rs b/codex-rs/ext/goal/tests/goal_extension_backend/goal_resume_tests.rs
+index 8ea4b1c6251a4f6dc91b9b753b8e758eb5754f6d..4712107374716a8cdbf47058ac1611fcc1fad325 100644
+--- a/codex-rs/ext/goal/tests/goal_extension_backend/goal_resume_tests.rs
++++ b/codex-rs/ext/goal/tests/goal_extension_backend/goal_resume_tests.rs
+@@ -1,9 +1,7 @@
+ use super::*;
+ use pretty_assertions::assert_eq;
+
+-fn resume_tool(
+-    tools: &[Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>],
+-) -> &Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>> {
++fn resume_tool(tools: &[Arc<dyn ToolExecutor>]) -> &Arc<dyn ToolExecutor> {
+     tools
+         .iter()
+         .find(|tool| {
+@@ -51,7 +49,8 @@ async fn resume_goal_tool_preserves_goal_and_emits_update() -> anyhow::Result<()
+         let result = resume_tool(&tools)
+             .handle(invocation.clone())
+             .await?
+-            .code_mode_result(&invocation.payload);
++            .code_mode_result(&invocation.payload)
++            .into_json();
+         let resumed = runtime
+             .thread_goals()
+             .get_thread_goal(thread_id)
