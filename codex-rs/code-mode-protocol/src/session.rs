@@ -147,6 +147,14 @@ pub trait CodeModeSessionDelegate: Send + Sync {
 
     /// Releases delegate state associated with a cell after it reaches a terminal state.
     fn cell_closed(&self, cell_id: &CellId);
+
+    /// Called once execution and callbacks stop, before the cell route closes.
+    fn cell_stopped(&self, _cell_id: &CellId) {}
+
+    /// Bytes of host-owned per-cell metadata retained after execution finishes.
+    fn retained_result_metadata_bytes(&self, _cell_id: &CellId) -> usize {
+        0
+    }
 }
 
 /// A session delegate for clients that do not expose nested tools or notifications.
@@ -200,6 +208,9 @@ pub trait CodeModeSession: Send + Sync {
 
     /// Waits for a cell, yielding the observation if `preempt` is signaled while the cell continues.
     /// Server mode applies the request's output limit; Client mode ignores it.
+    /// A host can evict an uncollected completed result under retention pressure.
+    /// Recent evictions return a `MissingCell` outcome with an explicit expiry error;
+    /// older evictions may return the ordinary not-found error after their IDs expire.
     fn wait<'a>(
         &'a self,
         request: WaitRequest,
