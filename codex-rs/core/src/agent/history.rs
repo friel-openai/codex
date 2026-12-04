@@ -1,6 +1,7 @@
 //! Loads stored agent context and prepares the history a child inherits when it forks.
 
 use crate::agent::control::LocalAgentRuntime;
+use crate::agent::types::SpawnAgentForkMode;
 use crate::agent::types::SpawnAgentOptions;
 use crate::compact_remote_v2::retained_client_items;
 use crate::config::Config;
@@ -17,9 +18,11 @@ use crate::context::MultiAgentRoleInstructions;
 use crate::context::MultiAgentUsageHint;
 use crate::context::world_state::IncrementalToolsUpdate;
 use crate::context::world_state::PersistentModeState;
+use crate::session::ForkStartupItems;
 use crate::session::multi_agents::resolve_usage_hints;
 use crate::tasks::InterruptedTurnHistoryMarker;
 use crate::thread_manager::ForkSnapshot;
+use crate::thread_manager::SharedFullHistorySourceReservation;
 use crate::thread_manager::ThreadManagerState;
 use crate::thread_manager::fork_history_from_snapshot;
 use codex_context_fragments::set_annotated_content;
@@ -42,156 +45,14 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_thread_store::LoadThreadHistoryParams;
+use codex_thread_store::ReadThreadParams;
 use std::sync::Arc;
 
-fn sanitize_forked_rollout_item(
-    item: &mut RolloutItem,
-    version: MultiAgentVersion,
-    preserve_context_baselines: bool,
-    preserve_fork_prefix: bool,
-    history_mode: ThreadHistoryMode,
-    mut retain_response: impl FnMut(&mut ResponseItemEnvelope) -> bool,
-) -> bool {
-    if !((preserve_fork_prefix && matches!(item, RolloutItem::ResponseItem(_)))
-        || keep_forked_rollout_item(item, preserve_context_baselines))
-        || history_mode == ThreadHistoryMode::Paginated
-            && matches!(
-                item,
-                RolloutItem::EventMsg(
-                    EventMsg::ItemCompleted(_)
-                        | EventMsg::TokenCount(_)
-                        | EventMsg::ThreadGoalUpdated(_)
-                        | EventMsg::ThreadSettingsApplied(_)
-                )
-            )
-    {
-        return false;
-    }
-    let mut retain_envelope = |envelope: &mut ResponseItemEnvelope| {
-        let child_retention = envelope.child_retention();
-        if child_retention == Some(false) {
-            return false;
-        }
-        let explicitly_retained = child_retention == Some(true);
-        if preserve_fork_prefix
-            || explicitly_retained
-            || (version == MultiAgentVersion::V2
-                && matches!(&envelope.item, ResponseItem::Message { role, .. } if role == "user" || role == "assistant"))
-        {
-            envelope
-                .metadata
-                .get_or_insert_default()
-                .inherited_user_message = true;
-        }
-        if let Some(metadata) = &mut envelope.metadata
-            && (metadata.sender_user_messages.take().is_some()
-                || !matches!(&envelope.item, ResponseItem::Message { role, .. } if role == "user"))
-        {
-            metadata.user_input_order = None;
-        }
-        preserve_fork_prefix || explicitly_retained || retain_response(envelope)
-    };
-    match item {
-        RolloutItem::ResponseItem(envelope) => retain_envelope(envelope),
-        RolloutItem::Compacted(compacted) => {
-            compacted.latest_token_usage_record = None;
-            if let Some(metadata) = &mut compacted.resume_metadata {
-                metadata.multi_agent_version = Some(version);
-                metadata.turn_attribution = None;
-                if !preserve_context_baselines {
-                    metadata.previous_turn_settings = None;
-                }
-            }
-            compacted.guardian_history = None;
-            compacted.retained_context =
-                (version == MultiAgentVersion::V2).then(codex_history::RetainedContext::default);
-            if let Some(history) = &mut compacted.replacement_history {
-                history.retain_mut(&mut retain_envelope);
-            }
-            true
-        }
-        RolloutItem::WorldState(world_state)
-            if version == MultiAgentVersion::V2 || preserve_fork_prefix =>
-        {
-            world_state.state.remove("multi_agent_usage_hint");
-            true
-        }
-        _ => true,
-    }
-}
-
-/// Project an ancestor prefix as agent context without changing referenced source history.
-pub(crate) fn sanitize_agent_fork_prefix(
-    items: &mut Vec<RolloutItem>,
-    prefix_len: usize,
-    version: MultiAgentVersion,
-) -> usize {
-    let prefix_len = prefix_len.min(items.len());
-    let removed = items
-        .extract_if(..prefix_len, |item| {
-            !sanitize_forked_rollout_item(
-                item,
-                version,
-                /*preserve_context_baselines*/ true,
-                /*preserve_fork_prefix*/ true,
-                ThreadHistoryMode::Paginated,
-                |_| true,
-            )
-        })
-        .count();
-    prefix_len - removed
-}
-
-/// Project immutable ancestor ranges when reading a referenced agent fork.
-pub(crate) fn sanitize_referenced_agent_fork(
-    thread_id: ThreadId,
-    history: &mut Arc<Vec<RolloutItem>>,
-    version: MultiAgentVersion,
-) -> CodexResult<()> {
-    let Some(RolloutItem::SessionMeta(meta)) = history.first() else {
-        return Ok(());
-    };
-    let Some(history_base) = meta.meta.history_base else {
-        return Ok(());
-    };
-    if meta.meta.id != thread_id
-        || meta.meta.forked_from_id.is_none()
-        || meta.meta.subagent_history_start_ordinal.is_some()
-        || meta.meta.session_id == SessionId::from(thread_id)
-    {
-        return Ok(());
-    }
-    let boundary = history
-        .iter()
-        .position(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                event.thread_id == Some(thread_id)
-            }
-            // A bounded context scan can begin at a child-owned compaction, omitting
-            // the original startup event. Its catalog snapshot identifies its owner.
-            RolloutItem::Compacted(checkpoint) => checkpoint
-                .resume_metadata
-                .as_ref()
-                .and_then(|metadata| metadata.dynamic_tools.as_ref())
-                .is_some_and(|snapshot| snapshot.thread_id == thread_id),
-            _ => false,
-        })
-        .or_else(|| {
-            // Revert can truncate before the child's startup event. If the
-            // physical base ends inside the logical parent prefix, all surviving
-            // context is inherited.
-            meta.meta
-                .forked_from_ordinal_exclusive
-                .filter(|cutoff| history_base.end_ordinal_exclusive <= *cutoff)
-                .map(|_| history.len())
-        })
-        .ok_or_else(|| {
-            CodexErr::InvalidRequest(
-                "referenced agent fork history is missing its child boundary".to_string(),
-            )
-        })?;
-    sanitize_agent_fork_prefix(Arc::make_mut(history), boundary, version);
-    Ok(())
+pub(super) struct PreparedForkHistory {
+    pub(super) history: InitialHistory,
+    pub(super) history_mode: Option<ThreadHistoryMode>,
+    pub(super) startup_items: ForkStartupItems,
+    pub(super) source_reservation: Option<SharedFullHistorySourceReservation>,
 }
 
 impl LocalAgentRuntime {
@@ -282,6 +143,7 @@ fn keep_forked_rollout_item(item: &RolloutItem, preserve_context_baselines: bool
         // Child threads inherit model context, not the parent's cumulative usage state.
         RolloutItem::TokenUsageRecord(_) => false,
         RolloutItem::DynamicToolsUpdated { .. }
+        | RolloutItem::RolloutReference(_)
         | RolloutItem::Compacted(_)
         | RolloutItem::EventMsg(_)
         | RolloutItem::SessionMeta(_) => true,
@@ -342,24 +204,25 @@ pub(super) async fn load_agent_model_context(
     }
 }
 
-/// Prepare copied history while leaving startup settings and timing with the caller.
+/// Prepare fork history while leaving startup settings and timing with the caller.
 pub(super) async fn prepare_forked_history(
     state: &ThreadManagerState,
     session_source: &SessionSource,
     options: &SpawnAgentOptions,
     config: &Config,
     multi_agent_version: MultiAgentVersion,
-) -> CodexResult<(InitialHistory, Option<ThreadHistoryMode>)> {
+    allow_rollout_references: bool,
+) -> CodexResult<PreparedForkHistory> {
     if options.fork_parent_spawn_call_id.is_none() {
         return Err(CodexErr::Fatal(
             "spawn_agent fork requires a parent spawn call id".to_string(),
         ));
     }
-    if options.fork_mode.is_none() {
+    let Some(fork_mode) = options.fork_mode.as_ref() else {
         return Err(CodexErr::Fatal(
             "spawn_agent fork requires a fork mode".to_string(),
         ));
-    }
+    };
     let SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id, ..
     }) = session_source
@@ -408,10 +271,44 @@ pub(super) async fn prepare_forked_history(
 
     let destination_history_mode = matches!(parent_history_mode, ThreadHistoryMode::Paginated)
         .then_some(ThreadHistoryMode::Paginated);
-    let mut forked_rollout_items =
-        load_agent_model_context(state, parent_thread_id, parent_history_mode)
-            .await?
-            .items;
+    let (
+        mut forked_rollout_items,
+        reference_rollout_items,
+        source_reservation,
+        forked_from_ordinal_exclusive,
+    ) = match fork_mode {
+        SpawnAgentForkMode::FullHistory
+            if allow_rollout_references
+                && parent_thread
+                    .session
+                    .services
+                    .thread_store
+                    .as_any()
+                    .is::<codex_thread_store::LocalThreadStore>() =>
+        {
+            let (reference_history, logical_history, reservation, end_ordinal) = state
+                .reference_backed_full_history(parent_thread_id, config.codex_home.as_path())
+                .await?;
+            (
+                logical_history,
+                Some(reference_history.get_rollout_items().to_vec()),
+                Some(Arc::new(std::sync::Mutex::new(reservation))),
+                end_ordinal,
+            )
+        }
+        SpawnAgentForkMode::FullHistory => {
+            let history = load_agent_model_context(state, parent_thread_id, parent_history_mode)
+                .await?
+                .items;
+            (history, None, None, None)
+        }
+    };
+    let dynamic_tools =
+        codex_history::latest_dynamic_tools(&forked_rollout_items).map(<[_]>::to_vec);
+    let unsanitized_parent_history = reference_rollout_items
+        .as_ref()
+        .map(|_| serde_json::to_value(&forked_rollout_items))
+        .transpose()?;
 
     let multi_agent_v2_usage_hint_texts_to_filter: Vec<String> =
         if multi_agent_version == MultiAgentVersion::V2 {
@@ -521,9 +418,74 @@ pub(super) async fn prepare_forked_history(
         true
     };
     forked_rollout_items.retain_mut(|item| {
-        if matches!(item, RolloutItem::Compacted(checkpoint) if checkpoint.replacement_history.is_some()) {
-            // Matches before this checkpoint cannot survive its replacement history.
-            replaced_parent_developer_instructions = false;
+        let keep = (preserve_fork_prefix && matches!(item, RolloutItem::ResponseItem(_)))
+            || keep_forked_rollout_item(item, preserve_context_baselines);
+        if !keep
+            || destination_history_mode == Some(ThreadHistoryMode::Paginated)
+                && matches!(
+                    &*item,
+                    RolloutItem::EventMsg(
+                        EventMsg::ItemCompleted(_)
+                            | EventMsg::TokenCount(_)
+                            | EventMsg::ThreadGoalUpdated(_)
+                            | EventMsg::ThreadSettingsApplied(_),
+                    )
+                )
+        {
+            return false;
+        }
+
+        match item {
+            RolloutItem::ResponseItem(response_item) => {
+                retain_forked_item(response_item, &mut replaced_parent_developer_instructions)
+            }
+            RolloutItem::Compacted(compacted) => {
+                // This compaction becomes part of the subagent's initial history. Rewrite its
+                // metadata to describe the child rather than the parent.
+                compacted.latest_token_usage_record = None;
+                if let Some(resume_metadata) = &mut compacted.resume_metadata {
+                    resume_metadata.multi_agent_version = Some(multi_agent_version);
+                    resume_metadata.turn_attribution = None;
+                    if !preserve_context_baselines {
+                        resume_metadata.previous_turn_settings = None;
+                    }
+                }
+                // Parent-local review evidence must not become the child's authorization.
+                // Root user authorization is collected separately by the host.
+                compacted.guardian_history = None;
+                // Only V2 fetches root authorization live. Its local scope starts known-empty;
+                // V1 must remain incomplete when inherited authorization has been stripped.
+                compacted.retained_context = (multi_agent_version == MultiAgentVersion::V2)
+                    .then(codex_history::RetainedContext::default);
+                if let Some(replacement_history) = compacted.replacement_history.as_mut() {
+                    // Matches before this checkpoint cannot survive its replacement history.
+                    replaced_parent_developer_instructions = false;
+                    replacement_history.retain_mut(|response_item| {
+                        retain_forked_item(
+                            response_item,
+                            &mut replaced_parent_developer_instructions,
+                        )
+                    });
+                }
+                true
+            }
+            RolloutItem::WorldState(world_state) => {
+                if multi_agent_version == MultiAgentVersion::V2 {
+                    world_state.state.remove("multi_agent_usage_hint");
+                }
+                true
+            }
+            RolloutItem::RealtimeItem(_) => false,
+            RolloutItem::DynamicToolsUpdated { .. }
+            | RolloutItem::RolloutReference(_)
+            | RolloutItem::EventMsg(_)
+            | RolloutItem::SessionMeta(_)
+            | RolloutItem::TurnContext(_)
+            | RolloutItem::InterAgentCommunication(_)
+            | RolloutItem::InterAgentCommunicationMetadata { .. } => true,
+            RolloutItem::RetainedContext(_)
+            | RolloutItem::TokenUsageRecord(_)
+            | RolloutItem::SecurityRiskScore(_) => false,
         }
         sanitize_forked_rollout_item(
             item,
@@ -540,6 +502,12 @@ pub(super) async fn prepare_forked_history(
                 "You are now a newly spawned child agent. The preceding conversation is inherited parent context. Follow your own role, identity, and task below; earlier identities, tasks, and action-specific approvals belong to your ancestors. Inherited tool calls are historical records; live tool sessions and process handles are not inherited. Report your result to your parent.",
             )).into(),
         ));
+    }
+    if let (Some(reference_rollout_items), Some(unsanitized_parent_history)) =
+        (reference_rollout_items, unsanitized_parent_history)
+        && serde_json::to_value(&forked_rollout_items)? == unsanitized_parent_history
+    {
+        forked_rollout_items = reference_rollout_items;
     }
     // Full forks reuse the parent's reference context instead of rebuilding it. If that
     // context omitted the parent's developer fragment, append the child's override so its
@@ -579,8 +547,12 @@ pub(super) async fn prepare_forked_history(
             subagent_usage_hint_message.into(),
         ));
     }
-    Ok((
-        InitialHistory::Forked(forked_rollout_items),
-        destination_history_mode,
-    ))
+    Ok(PreparedForkHistory {
+        history: InitialHistory::Forked(forked_rollout_items),
+        history_mode: destination_history_mode,
+        startup_items: ForkStartupItems::default()
+            .with_dynamic_tools(dynamic_tools)
+            .with_forked_from_ordinal_exclusive(forked_from_ordinal_exclusive),
+        source_reservation,
+    })
 }
