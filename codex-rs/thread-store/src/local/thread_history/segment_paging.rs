@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use codex_protocol::RolloutId;
 use codex_protocol::ThreadId;
 use sqlx::FromRow;
@@ -25,6 +27,7 @@ use crate::ItemSortKey;
 use crate::ListItemsParams;
 use crate::ListItemsPosition;
 use crate::SortDirection;
+use crate::StoredThreadItem;
 use crate::StoredTurnItemsView;
 use crate::StoredTurnStatus;
 use crate::ThreadStoreError;
@@ -170,6 +173,54 @@ pub(super) async fn page_certified_single_owner_turn_rows(
     }
     transaction.commit().await.map_err(thread_history_error)?;
     Ok(Some(LazyPage::Page(page, lineage)))
+}
+
+/// Read all requested turns in one SQLite snapshot so a full thread read verifies
+/// the source files once, not once per turn. Cross-owner items still need the
+/// per-row source checks in `page_certified_item_rows`.
+pub(super) async fn certified_full_turn_items(
+    store: &super::super::LocalThreadStore,
+    mut params: ListItemsParams,
+    turn_ids: &[String],
+) -> ThreadStoreResult<Option<HashMap<String, Vec<StoredThreadItem>>>> {
+    let walk = HistoryPageWalk::new(store, params.thread_id).await?;
+    let pool = store.thread_history_db().await?;
+    let mut transaction = pool.begin().await.map_err(thread_history_error)?;
+    let Some(proof) = certified_item_lower_bound(
+        &mut transaction,
+        walk.root_rollout_id(),
+        walk.root_path(),
+        "",
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    if !proof.is_single_owner(params.thread_id) {
+        return Ok(None);
+    }
+    let lineage = certified_root_lineage(&walk, params.thread_id);
+    let mut items = HashMap::with_capacity(turn_ids.len());
+    for turn_id in turn_ids {
+        if params.page_size == 0 {
+            return Ok(None);
+        }
+        params.turn_id = Some(turn_id.clone());
+        let page = page_item_rows_with_connection(&mut transaction, &lineage, &params).await?;
+        if page.next_cursor.is_some() || page.rows.is_empty() {
+            return Ok(None);
+        }
+        params.page_size -= page.rows.len();
+        items.insert(
+            turn_id.clone(),
+            page.rows.into_iter().map(|row| row.item).collect(),
+        );
+    }
+    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
+        return Ok(None);
+    }
+    transaction.commit().await.map_err(thread_history_error)?;
+    Ok(Some(items))
 }
 
 /// Pages a root projection whose certificate authenticates all contributing sources.
