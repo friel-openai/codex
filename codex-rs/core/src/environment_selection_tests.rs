@@ -444,6 +444,231 @@ async fn serve_environment_info(listener: TcpListener) -> WebSocketStream<TcpStr
 }
 
 #[tokio::test]
+async fn mismatched_child_profile_drops_ready_starting_and_failed_owner_authority() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let manager = Arc::new(
+        EnvironmentManager::create_for_tests_with_local(
+            Some(format!("ws://{}", listener.local_addr().expect("address"))),
+            test_runtime_paths(),
+        )
+        .await,
+    );
+    let local = TurnEnvironmentSelection {
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+        workspace_roots: Vec::new(),
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let ready_worker = TurnEnvironmentSelection {
+        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+        ..local.clone()
+    };
+    let rejected_worker = TurnEnvironmentSelection {
+        environment_id: "rejected-worker".to_string(),
+        config: EnvironmentConfigState::StartupUnavailable,
+        ..local.clone()
+    };
+    let failed_owner_worker = TurnEnvironmentSelection {
+        environment_id: "failed-owner-worker".to_string(),
+        config: EnvironmentConfigState::Ready(test_environment_config()),
+        ..local.clone()
+    };
+    let environments = ThreadEnvironments::new(
+        manager,
+        crate::shell::default_user_shell(),
+        ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
+        ShellSnapshot::disabled(),
+        TurnEnvironmentSnapshot::default(),
+        /*non_blocking_snapshots*/ false,
+    );
+    environments.update_selections(&[local, ready_worker.clone()]);
+    let starting = environments.snapshot_now();
+    assert!(starting.environments.iter().any(|environment| matches!(
+        environment,
+        TurnEnvironmentState::Starting(starting)
+            if starting.selection.environment_id == REMOTE_ENVIRONMENT_ID
+    )));
+    let server = tokio::spawn(serve_environment_info(listener));
+    let ready = timeout(Duration::from_secs(5), environments.snapshot())
+        .await
+        .expect("executor starts");
+    let _socket = server.await.expect("keep the transport connected");
+    assert!(
+        ready
+            .turn_environments()
+            .any(|environment| environment.environment().is_remote())
+    );
+
+    for mut snapshot in [starting, ready] {
+        snapshot.environments.push(TurnEnvironmentState::Failed {
+            selection: rejected_worker.clone(),
+            required_skills: Vec::new(),
+            error: "startup unavailable".to_string(),
+        });
+        snapshot.environments.push(TurnEnvironmentState::Failed {
+            selection: failed_owner_worker.clone(),
+            required_skills: Vec::new(),
+            error: "owner attachment failed".to_string(),
+        });
+        assert!(snapshot.all_selections().contains(&failed_owner_worker));
+        snapshot.discard_inherited_environment_authority();
+        let selections = snapshot.all_selections();
+        assert_eq!(selections, vec![rejected_worker.clone()]);
+    }
+}
+
+#[test]
+fn deferred_secondary_merge_keeps_ready_worker_and_is_idempotent() {
+    let local = TurnEnvironmentSelection {
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+        workspace_roots: Vec::new(),
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let ready = TurnEnvironmentSelection {
+        environment_id: "ready-worker".to_string(),
+        ..local.clone()
+    };
+    let rejected = TurnEnvironmentSelection {
+        environment_id: "deferred-worker".to_string(),
+        config: EnvironmentConfigState::StartupUnavailable,
+        ..local.clone()
+    };
+    let later_rejected = TurnEnvironmentSelection {
+        environment_id: "later-worker".to_string(),
+        ..rejected.clone()
+    };
+    let make_candidate = |rejection: &TurnEnvironmentSelection| {
+        DefaultSecondaryEnvironment::InitiallyUnavailable(Arc::new(
+            InitialDefaultSecondary::new(
+                rejection.clone(),
+                InitialSecondaryRegistration::Existing(Weak::new()),
+                CancellationToken::new(),
+                None,
+                None,
+            ),
+        ))
+    };
+    let selections = vec![
+        local,
+        ready.clone(),
+        rejected.clone(),
+        later_rejected.clone(),
+    ];
+    let mut existing = vec![DefaultSecondaryEnvironment::Ready(ready.clone())];
+    assert!(!merge_deferred_default_secondaries(
+        &mut existing,
+        &selections,
+        Vec::new(),
+    ));
+    assert!(!merge_deferred_default_secondaries(
+        &mut existing,
+        &selections,
+        vec![make_candidate(&rejected)],
+    ));
+    assert_eq!(existing.len(), 2);
+    assert!(existing[0].matches_saved_selection(&ready));
+    assert!(existing[1].matches_saved_selection(&rejected));
+    assert!(!merge_deferred_default_secondaries(
+        &mut existing,
+        &selections,
+        vec![make_candidate(&rejected)],
+    ));
+    assert_eq!(existing.len(), 2);
+    assert!(merge_deferred_default_secondaries(
+        &mut existing,
+        &selections,
+        vec![make_candidate(&later_rejected)],
+    ));
+    assert_eq!(existing.len(), 3);
+    assert!(existing[2].matches_saved_selection(&later_rejected));
+    assert!(merge_deferred_default_secondaries(
+        &mut existing,
+        &selections,
+        vec![make_candidate(&rejected), make_candidate(&later_rejected)],
+    ));
+    assert_eq!(existing.len(), 3);
+}
+
+#[tokio::test]
+async fn deferred_secondary_retries_after_worker_root_mismatch() {
+    let child_root = tempfile::tempdir().expect("child root");
+    let worker_root = tempfile::tempdir().expect("worker root");
+    let child_root = AbsolutePathBuf::from_absolute_path(child_root.path()).expect("absolute");
+    let worker_root =
+        AbsolutePathBuf::from_absolute_path(worker_root.path()).expect("absolute");
+    let local = TurnEnvironmentSelection {
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: PathUri::from_abs_path(&child_root),
+        workspace_roots: vec![PathUri::from_abs_path(&child_root)],
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let rejection = TurnEnvironmentSelection {
+        environment_id: "deferred-worker".to_string(),
+        cwd: PathUri::from_abs_path(&worker_root),
+        workspace_roots: vec![PathUri::from_abs_path(&worker_root)],
+        config: EnvironmentConfigState::StartupUnavailable,
+        selected_capability_roots: Default::default(),
+    };
+    let original = Arc::new(InitialDefaultSecondary::new(
+        rejection.clone(),
+        InitialSecondaryRegistration::Existing(Weak::new()),
+        CancellationToken::new(),
+        None,
+        None,
+    ));
+    let live = PermissionProfileSnapshot::active(
+        PermissionProfile::workspace_write(),
+        codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+    );
+    let retained = PermissionProfileSnapshot::legacy(
+        live.permission_profile()
+            .clone()
+            .materialize_project_roots_with_workspace_roots(&[child_root]),
+    );
+    let snapshot = |profile: &PermissionProfileSnapshot| {
+        let mut config = test_environment_config();
+        config.permission_profile = profile.clone();
+        let mut selection = rejection.clone();
+        selection.config = EnvironmentConfigState::Ready(config);
+        TurnEnvironmentSnapshot {
+            environments: Vec::new(),
+            inherited_default_secondaries: vec![InheritedDefaultSecondary::capture(
+                Arc::clone(&original),
+                selection,
+            )],
+        }
+    };
+    let manager = Arc::new(EnvironmentManager::default_for_tests());
+    let mut existing = Vec::new();
+    let selections = vec![local, rejection.clone()];
+    let mut mismatch = snapshot(&live);
+    mismatch.rebind_inherited_secondary_permission_profile(&live, &retained);
+    assert!(!merge_deferred_default_secondaries(
+        &mut existing,
+        &selections,
+        mismatch.child_default_secondaries(&manager),
+    ));
+    assert!(existing.is_empty());
+
+    let matching_live = PermissionProfileSnapshot::active(
+        retained.permission_profile().clone(),
+        codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+    );
+    let mut matching = snapshot(&matching_live);
+    matching.rebind_inherited_secondary_permission_profile(&matching_live, &retained);
+    assert!(merge_deferred_default_secondaries(
+        &mut existing,
+        &selections,
+        matching.child_default_secondaries(&manager),
+    ));
+    assert_eq!(existing.len(), 1);
+}
+
+#[tokio::test]
 async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let manager = Arc::new(
