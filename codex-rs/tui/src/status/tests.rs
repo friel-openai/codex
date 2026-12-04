@@ -176,12 +176,22 @@ fn render_lines(lines: &[Line<'static>]) -> Vec<String> {
     lines
         .iter()
         .map(|line| {
-            line.spans
+            let rendered = line
+                .spans
                 .iter()
                 .map(|span| span.content.as_ref())
-                .collect::<String>()
+                .collect::<String>();
+            normalize_version(&rendered)
         })
         .collect()
+}
+
+fn normalize_version(rendered: &str) -> String {
+    let version = format!("(v{})", crate::version::CODEX_CLI_VERSION);
+    rendered.replace(
+        &version,
+        &format!("(v0.0.0){}", " ".repeat(version.len().saturating_sub(8))),
+    )
 }
 
 fn sanitize_directory(lines: Vec<String>) -> Vec<String> {
