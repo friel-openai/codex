@@ -59,6 +59,7 @@ use tracing::warn;
 
 use crate::McpConfig;
 use crate::McpServerKey;
+use crate::McpServerRegistration;
 use crate::binding::McpBinding;
 use crate::binding::PreparedMcpCall;
 use crate::client_tool_catalog::CodexAppsToolSnapshot;
@@ -151,6 +152,8 @@ pub struct McpRuntime {
     current: ArcSwap<PublishedMcpRuntime>,
     // This mutex is held only through synchronous publication, never network I/O or call drain.
     catalog_publication: Mutex<u64>,
+    publication_identity: Arc<()>,
+    publication_dispatch: Mutex<Option<Arc<codex_exec_server::DispatchAdmission>>>,
     // Old bindings keep leases alive after publication; cancellation alone does not release them.
     superseded_connections: Mutex<Vec<Weak<McpConnectionSet>>>,
     event_stream_cancellation: Mutex<EventStreamCancellation>,
@@ -162,6 +165,8 @@ pub struct McpRuntime {
     session_routes: Mutex<McpRuntimeRouteRegistry>,
     #[cfg(test)]
     publication_pauses: Mutex<HashMap<String, Arc<RuntimePublicationPause>>>,
+    #[cfg(test)]
+    startup_pauses: Mutex<HashMap<String, Arc<RuntimePublicationPause>>>,
 }
 
 /// Holds a test publication after candidate construction and before its atomic commit.
@@ -230,6 +235,9 @@ struct PublishedMcpRuntime {
     ready_selected_capability_roots: Vec<SelectedCapabilityRoot>,
     environment_selections: Arc<[TurnEnvironmentSelection]>,
     ready_environments: HashMap<String, Arc<Environment>>,
+    resolved_environment_selections: HashMap<String, TurnEnvironmentSelection>,
+    empty_executor_configs: HashMap<String, Arc<Environment>>,
+    executor_configs: HashMap<String, (Arc<Environment>, Vec<McpServerRegistration>)>,
     /// Prevents shutdown from racing with runtime-owned binding cache updates.
     shutting_down: AtomicBool,
     cached_binding: Mutex<Option<CachedMcpBinding>>,
@@ -325,6 +333,23 @@ impl Drop for McpReconnectGuard<'_> {
 #[derive(Clone)]
 pub(crate) struct McpPublicationGate {
     published: Option<watch::Receiver<bool>>,
+    #[cfg(test)]
+    startup_pause: Option<Arc<RuntimePublicationPause>>,
+}
+
+/// A publication generation reserved before asynchronous configuration discovery.
+#[derive(Clone)]
+pub struct McpPublicationReservation {
+    generation: u64,
+    runtime_identity: Arc<()>,
+    dispatch: Arc<codex_exec_server::DispatchAdmission>,
+}
+
+impl McpPublicationReservation {
+    /// Restricts executor MCP requests to this publication's lifetime.
+    pub fn dispatch_admission(&self) -> Arc<codex_exec_server::DispatchAdmission> {
+        Arc::clone(&self.dispatch)
+    }
 }
 
 impl McpPublicationGate {
@@ -334,12 +359,18 @@ impl McpPublicationGate {
             publish,
             Self {
                 published: Some(published),
+                #[cfg(test)]
+                startup_pause: None,
             },
         )
     }
 
     pub(crate) fn already_published() -> Self {
-        Self { published: None }
+        Self {
+            published: None,
+            #[cfg(test)]
+            startup_pause: None,
+        }
     }
 
     pub(crate) async fn wait(mut self) -> bool {
@@ -348,23 +379,92 @@ impl McpPublicationGate {
         };
         loop {
             if *published.borrow() {
-                return true;
+                break;
             }
             if published.changed().await.is_err() {
                 return false;
             }
         }
+        #[cfg(test)]
+        if let Some(pause) = self.startup_pause {
+            pause.arrived.notify_one();
+            pause.release.notified().await;
+        }
+        true
     }
 }
 
 impl McpRuntime {
     /// Supersede pending fetches as soon as Core requests a configuration change.
     pub fn invalidate_apps_tool_refresh(&self) {
+        self.invalidate_apps_tool_refresh_with(|| {});
+    }
+
+    /// Orders a Core invalidation with publication reservations and commits.
+    /// The callback runs under the publication lock and must not re-enter this runtime.
+    pub fn invalidate_apps_tool_refresh_with(&self, invalidate: impl FnOnce()) {
         let mut generation = self
             .catalog_publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *generation = generation.wrapping_add(1);
+        if let Some(dispatch) = self
+            .publication_dispatch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            dispatch.revoke();
+        }
+        invalidate();
+    }
+
+    /// Reserves the current generation only when the caller's inputs are still current.
+    /// The callback runs under the publication lock and must not re-enter this runtime.
+    pub fn reserve_publication_if(
+        &self,
+        inputs_are_current: impl FnOnce() -> bool,
+    ) -> Option<McpPublicationReservation> {
+        let mut generation = self
+            .catalog_publication
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !inputs_are_current() {
+            return None;
+        }
+        *generation = generation.wrapping_add(1);
+        let dispatch = Arc::new(codex_exec_server::DispatchAdmission::new());
+        if let Some(previous) = self
+            .publication_dispatch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(Arc::clone(&dispatch))
+        {
+            previous.revoke();
+        }
+        Some(McpPublicationReservation {
+            generation: *generation,
+            runtime_identity: Arc::clone(&self.publication_identity),
+            dispatch,
+        })
+    }
+
+    /// Completes admission only while the reserved publication and binding remain current.
+    /// The callback runs under the publication lock and must not re-enter this runtime.
+    pub fn with_reserved_binding(
+        &self,
+        reservation: &McpPublicationReservation,
+        binding: &McpBinding,
+        complete: impl FnOnce() -> bool,
+    ) -> bool {
+        let generation = self
+            .catalog_publication
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::ptr_eq(&self.publication_identity, &reservation.runtime_identity)
+            && *generation == reservation.generation
+            && self.is_current_binding(binding)
+            && complete()
     }
 
     /// Creates a runtime with no configured servers.
@@ -387,10 +487,15 @@ impl McpRuntime {
                 ready_selected_capability_roots: Vec::new(),
                 environment_selections: Arc::default(),
                 ready_environments: HashMap::new(),
+                resolved_environment_selections: HashMap::new(),
+                empty_executor_configs: HashMap::new(),
+                executor_configs: HashMap::new(),
                 shutting_down: AtomicBool::new(false),
                 cached_binding: Mutex::new(None),
             }),
             catalog_publication: Mutex::new(0),
+            publication_identity: Arc::new(()),
+            publication_dispatch: Mutex::new(None),
             superseded_connections: Mutex::default(),
             event_stream_cancellation: Mutex::new(EventStreamCancellation {
                 event_server_available: false,
@@ -404,6 +509,8 @@ impl McpRuntime {
             ema_auth: Arc::new(OnceLock::new()),
             #[cfg(test)]
             publication_pauses: Mutex::default(),
+            #[cfg(test)]
+            startup_pauses: Mutex::default(),
             session_routes: Mutex::new(McpRuntimeRouteRegistry::new(&session_route)),
         }
     }
@@ -468,7 +575,25 @@ impl McpRuntime {
     }
 
     /// Reconciles configured servers and publishes their immutable runtime snapshot.
-    pub async fn replace(&self, mut input: McpRuntimeInput) {
+    pub async fn replace(&self, input: McpRuntimeInput) -> bool {
+        self.replace_with_reservation(input, None).await
+    }
+
+    /// Publishes only if no later invalidation superseded the reserved inputs.
+    pub async fn replace_reserved(
+        &self,
+        input: McpRuntimeInput,
+        reservation: McpPublicationReservation,
+    ) -> bool {
+        self.replace_with_reservation(input, Some(reservation))
+            .await
+    }
+
+    async fn replace_with_reservation(
+        &self,
+        mut input: McpRuntimeInput,
+        reservation: Option<McpPublicationReservation>,
+    ) -> bool {
         let mut reconnect = McpReconnectGuard {
             pending: &self.reconnect_pending,
             claimed: self.reconnect_pending.swap(false, Ordering::AcqRel),
@@ -476,12 +601,17 @@ impl McpRuntime {
         if reconnect.claimed {
             input.connection_pool_mode = McpConnectionPoolMode::Replace;
         }
-        if self
-            .publish(input, /*reuse_previous*/ !reconnect.claimed)
-            .await
-        {
+        let published = match reservation {
+            Some(reservation) => {
+                self.publish_reserved(input, !reconnect.claimed, reservation)
+                    .await
+            }
+            None => self.publish(input, !reconnect.claimed).await,
+        };
+        if published {
             reconnect.claimed = false;
         }
+        published
     }
 
     /// Starts fresh connections and returns their complete, refreshed Apps catalog.
@@ -510,15 +640,23 @@ impl McpRuntime {
     }
 
     async fn publish(&self, input: McpRuntimeInput, reuse_previous: bool) -> bool {
-        // A later configuration change supersedes this asynchronous startup.
-        let generation = {
-            let mut generation = self
-                .catalog_publication
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *generation = generation.wrapping_add(1);
-            *generation
-        };
+        let reservation = self
+            .reserve_publication_if(|| true)
+            .expect("unconditional reservation");
+        self.publish_reserved(input, reuse_previous, reservation)
+            .await
+    }
+
+    async fn publish_reserved(
+        &self,
+        input: McpRuntimeInput,
+        reuse_previous: bool,
+        reservation: McpPublicationReservation,
+    ) -> bool {
+        if !Arc::ptr_eq(&self.publication_identity, &reservation.runtime_identity) {
+            return false;
+        }
+        let generation = reservation.generation;
         loop {
             if input.startup_cancellation_token.is_cancelled() {
                 return false;
@@ -577,6 +715,13 @@ impl McpRuntime {
             });
         }
         let (publish, publication_gate) = McpPublicationGate::pending();
+        #[cfg(test)]
+        let publication_gate = {
+            let mut publication_gate = publication_gate;
+            publication_gate.startup_pause =
+                self.startup_pauses.lock().unwrap().remove(&input.submit_id);
+            publication_gate
+        };
         let startup_cancellation_token = input.startup_cancellation_token.clone();
         #[cfg(test)]
         let test_submit_id = input.submit_id.clone();
@@ -607,6 +752,12 @@ impl McpRuntime {
         let ready_selected_capability_roots = input.ready_selected_capability_roots.clone();
         let environment_selections = Arc::clone(&input.runtime_context.environment_selections);
         let ready_environments = input.runtime_context.ready_environments.clone();
+        let resolved_environment_selections = input
+            .runtime_context
+            .resolved_environment_selections
+            .clone();
+        let empty_executor_configs = input.runtime_context.empty_executor_configs.clone();
+        let executor_configs = input.runtime_context.executor_configs.clone();
         // Keep MCP startup state out of the caller's nested session-initialization future.
         let connections = Arc::new(
             Box::pin(McpConnectionSet::new(
@@ -643,6 +794,9 @@ impl McpRuntime {
             ready_selected_capability_roots,
             environment_selections,
             ready_environments,
+            resolved_environment_selections,
+            empty_executor_configs,
+            executor_configs,
             shutting_down: AtomicBool::new(false),
             cached_binding: Mutex::new(None),
         });
@@ -860,6 +1014,13 @@ impl McpRuntime {
         current.auth_matches(auth) && !current.connections.needs_request_auth_refresh()
     }
 
+    /// Checks the exact published connection set and configuration of a model binding.
+    pub fn is_current_binding(&self, binding: &McpBinding) -> bool {
+        let current = self.current.load();
+        !current.shutting_down.load(Ordering::Acquire)
+            && binding.matches_publication(&current.connections, current.config.as_ref())
+    }
+
     pub(crate) fn auth_cache_key_for_server(
         &self,
         server: &str,
@@ -964,6 +1125,64 @@ impl McpRuntime {
     /// Returns the latest published configuration without waiting for clients.
     pub fn current_config(&self) -> Option<Arc<McpConfig>> {
         self.current.load().config.clone()
+    }
+
+    /// Reuses a publication-time empty read only for the same selection and transport.
+    /// Executor configuration can change after that read, as with ordinary published bindings.
+    pub fn published_empty_executor_config(
+        &self,
+        selection: &TurnEnvironmentSelection,
+        environment: &Arc<Environment>,
+    ) -> Option<Arc<Environment>> {
+        let current = self.current.load_full();
+        let id = &selection.environment_id;
+        if current.resolved_environment_selections.get(id) != Some(selection)
+            || !current
+                .ready_environments
+                .get(id)
+                .is_some_and(|previous| Arc::ptr_eq(previous, environment))
+        {
+            return None;
+        }
+        let evidence = current.empty_executor_configs.get(id)?;
+        if !environment.is_remote()
+            || !evidence.is_remote()
+            || evidence.check_connected_view().is_err()
+            || current
+                .config
+                .as_ref()?
+                .mcp_server_catalog
+                .has_executor_config_registration(id)
+        {
+            return None;
+        }
+        Some(Arc::clone(evidence))
+    }
+
+    /// Reuses a published executor config only for the same selection and bound transport.
+    pub fn published_executor_config(
+        &self,
+        selection: &TurnEnvironmentSelection,
+        environment: &Arc<Environment>,
+    ) -> Option<(Arc<Environment>, Vec<McpServerRegistration>)> {
+        let current = self.current.load_full();
+        let id = &selection.environment_id;
+        if current.resolved_environment_selections.get(id) != Some(selection)
+            || !current
+                .ready_environments
+                .get(id)
+                .is_some_and(|previous| Arc::ptr_eq(previous, environment))
+        {
+            return None;
+        }
+        let (evidence, registrations) = current.executor_configs.get(id)?;
+        if !environment.is_remote()
+            || !evidence.is_remote()
+            || evidence.check_connected_view().is_err()
+        {
+            return None;
+        }
+        Some((Arc::clone(evidence), registrations.clone()))
     }
 
     pub fn current_ready_selected_capability_roots(&self) -> Vec<SelectedCapabilityRoot> {
@@ -1374,6 +1593,7 @@ impl McpRuntime {
     }
 
     pub async fn shutdown(&self) {
+        self.invalidate_apps_tool_refresh();
         let (current, session_routes, superseded) = {
             let mut registry = self
                 .session_routes
@@ -1427,6 +1647,11 @@ pub struct McpRuntimeContext {
     environment_manager: Arc<EnvironmentManager>,
     environment_selections: Arc<[TurnEnvironmentSelection]>,
     ready_environments: HashMap<String, Arc<Environment>>,
+    guarded_executor_environments: HashMap<String, Arc<Environment>>,
+    blocked_executor_environments: HashSet<String>,
+    resolved_environment_selections: HashMap<String, TurnEnvironmentSelection>,
+    empty_executor_configs: HashMap<String, Arc<Environment>>,
+    executor_configs: HashMap<String, (Arc<Environment>, Vec<McpServerRegistration>)>,
     local_process_cwd: PathBuf,
     local_http_client: Arc<dyn HttpClient>,
 }
@@ -1485,6 +1710,11 @@ impl McpRuntimeContext {
             environment_manager,
             environment_selections: Arc::default(),
             ready_environments: HashMap::new(),
+            guarded_executor_environments: HashMap::new(),
+            blocked_executor_environments: HashSet::new(),
+            resolved_environment_selections: HashMap::new(),
+            empty_executor_configs: HashMap::new(),
+            executor_configs: HashMap::new(),
             local_process_cwd,
             local_http_client,
         }
@@ -1504,6 +1734,41 @@ impl McpRuntimeContext {
     ) -> Self {
         self.environment_selections = environment_selections;
         self.ready_environments = ready_environments;
+        self
+    }
+
+    /// Uses guarded executor views for MCP requests without changing selection evidence.
+    pub fn with_guarded_executor_environments(
+        mut self,
+        environments: HashMap<String, Arc<Environment>>,
+    ) -> Self {
+        self.guarded_executor_environments = environments;
+        self
+    }
+
+    /// Prevents independent status and login clients from using unvalidated worker views.
+    pub fn with_blocked_executor_environments(mut self, environments: HashSet<String>) -> Self {
+        self.blocked_executor_environments = environments;
+        self
+    }
+
+    /// Stores successful empty reads on their bound transports with resolved selections.
+    pub fn with_empty_executor_configs(
+        mut self,
+        selections: HashMap<String, TurnEnvironmentSelection>,
+        empty_executor_configs: HashMap<String, Arc<Environment>>,
+    ) -> Self {
+        self.resolved_environment_selections = selections;
+        self.empty_executor_configs = empty_executor_configs;
+        self
+    }
+
+    /// Stores publication-time executor configurations with their bound transports.
+    pub fn with_executor_configs(
+        mut self,
+        executor_configs: HashMap<String, (Arc<Environment>, Vec<McpServerRegistration>)>,
+    ) -> Self {
+        self.executor_configs = executor_configs;
         self
     }
 
@@ -1541,13 +1806,25 @@ impl McpRuntimeContext {
         server_name: &str,
         config: &codex_config::McpServerConfig,
     ) -> Result<Option<Arc<Environment>>, String> {
+        if self
+            .blocked_executor_environments
+            .contains(&config.environment_id)
+            && !self
+                .guarded_executor_environments
+                .contains_key(&config.environment_id)
+        {
+            return Err(format!(
+                "MCP server `{server_name}` requires the validated executor publication"
+            ));
+        }
         // Resolve `"local"` through the shared registry when available. Local
         // HTTP is the one current exception: it can use the ambient HTTP client
         // even when no local Environment is configured.
         if let Some(environment) = self
-            .ready_environments
+            .guarded_executor_environments
             .get(&config.environment_id)
             .cloned()
+            .or_else(|| self.ready_environments.get(&config.environment_id).cloned())
             .or_else(|| {
                 self.environment_manager
                     .get_environment(&config.environment_id)
@@ -1752,6 +2029,9 @@ mod tests {
             ready_selected_capability_roots: Vec::new(),
             environment_selections: Arc::default(),
             ready_environments: HashMap::new(),
+            resolved_environment_selections: HashMap::new(),
+            empty_executor_configs: HashMap::new(),
+            executor_configs: HashMap::new(),
             shutting_down: AtomicBool::new(false),
             cached_binding: Mutex::new(None),
         });
@@ -1844,6 +2124,9 @@ mod tests {
             ready_selected_capability_roots: Vec::new(),
             environment_selections: Arc::default(),
             ready_environments: HashMap::new(),
+            resolved_environment_selections: HashMap::new(),
+            empty_executor_configs: HashMap::new(),
+            executor_configs: HashMap::new(),
             shutting_down: AtomicBool::new(false),
             cached_binding: Mutex::new(None),
         });
@@ -1895,6 +2178,9 @@ mod tests {
             ready_selected_capability_roots: Vec::new(),
             environment_selections: Arc::default(),
             ready_environments: HashMap::new(),
+            resolved_environment_selections: HashMap::new(),
+            empty_executor_configs: HashMap::new(),
+            executor_configs: HashMap::new(),
             shutting_down: AtomicBool::new(false),
             cached_binding: Mutex::new(None),
         });
@@ -1947,6 +2233,9 @@ mod tests {
             ready_selected_capability_roots: Vec::new(),
             environment_selections: Arc::default(),
             ready_environments: HashMap::new(),
+            resolved_environment_selections: HashMap::new(),
+            empty_executor_configs: HashMap::new(),
+            executor_configs: HashMap::new(),
             shutting_down: AtomicBool::new(false),
             cached_binding: Mutex::new(None),
         });

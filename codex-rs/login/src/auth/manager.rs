@@ -2641,6 +2641,12 @@ impl AuthManager {
             .and_then(|cached| cached.auth.clone())
     }
 
+    /// Holds the cached-auth read lock through a nonblocking admission callback.
+    pub fn with_cached_auth<T>(&self, callback: impl FnOnce(Option<&CodexAuth>) -> T) -> Option<T> {
+        let cached = self.inner.try_read().ok()?;
+        Some(callback(cached.auth.as_ref()))
+    }
+
     /// Current revisions if the selected credential still belongs to this manager's source.
     pub fn auth_change_state_for(&self, expected: &CodexAuth) -> Option<AuthChangeState> {
         let cached = self.inner.read().ok()?;
