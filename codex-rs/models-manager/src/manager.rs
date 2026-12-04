@@ -265,7 +265,7 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
         http_client_factory: HttpClientFactory,
     ) -> ModelsManagerFuture<'_, Vec<CatalogModel>>;
 
-    /// Best-effort refresh when the in-memory catalog belongs to different credentials.
+    /// Best-effort refresh after a credential change or failed first-party discovery.
     /// Static catalogs need no refresh. Failures follow the catalog's fallback policy.
     fn refresh_after_auth_change(
         &self,
@@ -629,6 +629,8 @@ impl ModelCatalogSettings {
 pub struct OpenAiModelsManager {
     originator_managers: std::sync::Mutex<HashMap<ModelCatalogOriginator, SharedModelsManager>>,
     remote_models: RwLock<CatalogState>,
+    // Concurrent turn and child starts share one retry without blocking reads of known models.
+    first_party_recovery: Mutex<()>,
     catalog_updates: watch::Sender<Option<Arc<RefreshedModelCatalog>>>,
     settings: ModelCatalogSettings,
     // Alias refreshes apply to every originator partition of this provider.
@@ -739,6 +741,7 @@ impl OpenAiModelsManager {
     ) -> Self {
         Self {
             originator_managers: std::sync::Mutex::new(HashMap::new()),
+            first_party_recovery: Mutex::new(()),
             catalog_updates: watch::Sender::new(None),
             remote_models: RwLock::new(CatalogState::bundled(ModelsCacheEntry {
                 fetched_at: Utc::now(),
@@ -940,9 +943,7 @@ impl ModelsManager for OpenAiModelsManager {
                 if !self.should_refresh_models().await {
                     return Ok(());
                 }
-                let identity = self.endpoint_client.identity();
-                if identity.is_some() && self.remote_models.read().await.entry.identity == identity
-                {
+                if self.can_reuse_without_refresh(&*self.remote_models.read().await) {
                     return Ok(());
                 }
                 self.refresh_available_models(
@@ -956,7 +957,7 @@ impl ModelsManager for OpenAiModelsManager {
                 tokio::time::timeout(Duration::from_secs(/*secs*/ 5), refresh).await,
                 Ok(Ok(()))
             ) {
-                tracing::warn!("model catalog refresh after auth change failed or timed out");
+                tracing::warn!("model catalog refresh before turn failed or timed out");
             }
         })
     }
@@ -1110,9 +1111,15 @@ impl ModelsManager for OpenAiModelsManager {
 
 impl OpenAiModelsManager {
     fn catalog_is_initialized(&self, catalog: &CatalogState) -> bool {
-        catalog.initialized
-            && catalog.entry.identity.is_some()
+        catalog.initialized && self.can_reuse_without_refresh(catalog)
+    }
+
+    fn can_reuse_without_refresh(&self, catalog: &CatalogState) -> bool {
+        catalog.entry.identity.is_some()
             && catalog.entry.identity == self.endpoint_client.identity()
+            && !catalog
+                .failed_first_party_identities
+                .contains(&catalog.entry.identity)
     }
 
     /// Selects the catalog available under the current provider and auth identity.
@@ -1211,6 +1218,21 @@ impl OpenAiModelsManager {
                 if self.try_load_cache(mode).await {
                     return Ok(());
                 }
+                let identity = self.endpoint_client.identity();
+                if self
+                    .remote_models
+                    .read()
+                    .await
+                    .failed_first_party_identities
+                    .contains(&identity)
+                {
+                    return tokio::time::timeout(
+                        Duration::from_secs(5),
+                        self.retry_failed_catalog(identity, mode, http_client_factory),
+                    )
+                    .await
+                    .map_err(|_| codex_protocol::error::CodexErr::RequestTimeout)?;
+                }
                 self.fetch_and_update_models(http_client_factory, mode)
                     .await
             }
@@ -1219,6 +1241,34 @@ impl OpenAiModelsManager {
                     .await
             }
         }
+    }
+
+    /// A retained provider snapshot can still serve known models, but only a successful
+    /// request for the failed identity can establish that its missing models are unknown.
+    async fn retry_failed_catalog(
+        &self,
+        identity: Option<String>,
+        mode: CatalogLoadMode,
+        http_client_factory: &HttpClientFactory,
+    ) -> CoreResult<()> {
+        let Ok(_retry) = self.first_party_recovery.try_lock() else {
+            // The caller resolves model metadata again after the in-flight attempt finishes.
+            drop(self.first_party_recovery.lock().await);
+            return Ok(());
+        };
+        if self.endpoint_client.identity() != identity
+            || self.api_key_discovery_disabled()
+            || !self
+                .remote_models
+                .read()
+                .await
+                .failed_first_party_identities
+                .contains(&identity)
+        {
+            return Ok(());
+        }
+        self.fetch_and_update_models(http_client_factory, mode)
+            .await
     }
 
     async fn fetch_and_update_models(
@@ -1442,14 +1492,15 @@ impl OpenAiModelsManager {
             codex_otel::start_global_timer("codex.remote_models.load_cache.duration_ms", &[]);
         let client_version = crate::client_version_to_whole();
         info!(client_version, "models cache: evaluating cache eligibility");
-        let Some(identity) = self.endpoint_client.identity() else {
-            return false;
-        };
+        let identity = self.endpoint_client.identity();
         {
             let current = self.remote_models.read().await;
+            if identity.is_none() || current.failed_first_party_identities.contains(&identity) {
+                return false;
+            }
             // An access rejection must not be replaced by stale cache data if invalidation failed.
             if current.entry.fetched_at == DateTime::<Utc>::MIN_UTC
-                && current.entry.identity.as_ref() == Some(&identity)
+                && current.entry.identity == identity
             {
                 return false;
             }
@@ -1476,13 +1527,19 @@ impl OpenAiModelsManager {
             );
             return false;
         }
-        if cache_entry.identity.as_ref() != Some(&identity)
-            || self.endpoint_client.identity().as_ref() != Some(&identity)
-        {
+        if cache_entry.identity != identity || self.endpoint_client.identity() != identity {
             info!("models cache: provider or auth identity mismatch");
             return false;
         }
         let mut current = self.remote_models.write().await;
+        // Even a matching, unexpired disk entry can predate a failed online refresh.
+        // Recheck under the publication lock in case discovery failed during cache I/O.
+        if current
+            .failed_first_party_identities
+            .contains(&cache_entry.identity)
+        {
+            return false;
+        }
         (mode == CatalogLoadMode::Initialize && self.catalog_is_initialized(&current))
             || self.apply_remote_models(&mut current, cache_entry, mode)
     }

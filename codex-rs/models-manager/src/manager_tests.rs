@@ -153,6 +153,142 @@ async fn catalog_safety_failure_marks_fallback_and_retains_provider_snapshot() {
 }
 
 #[tokio::test]
+async fn catalog_safety_expired_cache_retries_on_the_next_turn_with_unchanged_auth() {
+    let home = tempdir().unwrap();
+    let mut discovered = remote_model("new-model", "New", 0);
+    discovered.supports_search_tool = true;
+    let endpoint = Arc::new(TestModelsEndpoint {
+        uses_codex_backend: true,
+        requires_first_party_catalog: true,
+        responses: Mutex::new(
+            vec![
+                Ok(vec![remote_model("known", "Known", 0)]),
+                Err(CodexErr::RequestTimeout),
+                Err(CodexErr::RequestTimeout),
+                Ok(vec![discovered]),
+            ]
+            .into(),
+        ),
+        ..TestModelsEndpoint::default()
+    });
+    let manager = openai_manager_for_tests(home.path().to_path_buf(), endpoint.clone());
+    let config = ModelsManagerConfig::default();
+    manager
+        .ensure_initialized(DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    mutate_file_cache_for_test(home.path(), |entry| {
+        entry.fetched_at = Utc::now() - chrono::Duration::seconds(301);
+    })
+    .await;
+    manager
+        .list_models(
+            RefreshStrategy::OnlineIfUncached,
+            DEFAULT_HTTP_CLIENT_FACTORY,
+        )
+        .await;
+    assert_eq!(endpoint.fetch_count(), 2);
+    let refused = manager.get_model_info("new-model", &config).await;
+    assert_eq!(refused.origin, ModelOrigin::SyntheticAfterCatalogFailure);
+    assert_eq!(
+        manager.get_model_info("known", &config).await.origin,
+        ModelOrigin::Provider
+    );
+    manager
+        .refresh_after_auth_change(DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    assert_eq!(endpoint.fetch_count(), 3);
+    assert_eq!(manager.get_model_info("new-model", &config).await, refused);
+    manager
+        .refresh_after_auth_change(DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    let recovered = manager.get_model_info("new-model", &config).await;
+    assert_eq!(recovered.origin, ModelOrigin::Provider);
+    assert!(recovered.supports_search_tool);
+    assert!(manager.fallback_snapshot_requires_refresh(&refused).await);
+    assert!(!manager.fallback_snapshot_requires_refresh(&recovered).await);
+    manager
+        .refresh_after_auth_change(DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    assert_eq!(endpoint.fetch_count(), 4, "healthy turns reuse the catalog");
+}
+
+#[tokio::test]
+async fn catalog_safety_cached_data_cannot_clear_failure_and_starts_share_one_retry() {
+    let cache = TestModelsCache::with_entry(ModelsCacheEntry {
+        fetched_at: Utc::now(),
+        etag: None,
+        client_version: Some(crate::client_version_to_whole()),
+        identity: Some("test-provider".to_string()),
+        models: vec![remote_model("known", "Known", 0)],
+    });
+    let release = Arc::new(tokio::sync::Notify::new());
+    let endpoint = Arc::new(TestModelsEndpoint {
+        uses_codex_backend: true,
+        requires_first_party_catalog: true,
+        list_started: Some(Arc::new(tokio::sync::Notify::new())),
+        list_release: Some(Arc::clone(&release)),
+        responses: Mutex::new(
+            vec![
+                Err(CodexErr::RequestTimeout),
+                Err(CodexErr::RequestTimeout),
+                Ok(vec![remote_model("new-model", "New", 0)]),
+            ]
+            .into(),
+        ),
+        ..TestModelsEndpoint::default()
+    });
+    let manager = OpenAiModelsManager::new_with_cache(cache, endpoint.clone(), None);
+    let config = ModelsManagerConfig::default();
+    manager
+        .ensure_initialized(DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    release.notify_one();
+    manager
+        .list_models(RefreshStrategy::Online, DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    manager
+        .list_models(RefreshStrategy::Offline, DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    assert_eq!(endpoint.fetch_count(), 1);
+    assert!(
+        manager
+            .get_model_info("new-model", &config)
+            .await
+            .origin
+            .catalog_refresh_failed()
+    );
+
+    // Poll both callers before releasing the endpoint. A queued caller must not launch
+    // another request even if the shared retry fails.
+    tokio::join!(
+        biased;
+        manager.refresh_after_auth_change(DEFAULT_HTTP_CLIENT_FACTORY),
+        manager.ensure_initialized(DEFAULT_HTTP_CLIENT_FACTORY),
+        async {
+            assert_eq!(endpoint.fetch_count(), 2);
+            release.notify_one();
+        }
+    );
+    assert_eq!(endpoint.fetch_count(), 2);
+    assert!(
+        manager
+            .get_model_info("new-model", &config)
+            .await
+            .origin
+            .catalog_refresh_failed()
+    );
+    release.notify_one();
+    manager
+        .ensure_initialized(DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    assert_eq!(endpoint.fetch_count(), 3);
+    assert_eq!(
+        manager.get_model_info("new-model", &config).await.origin,
+        ModelOrigin::Provider
+    );
+}
+
+#[tokio::test]
 async fn catalog_safety_explicit_provider_and_unattempted_catalog_keep_unknown_model_behavior() {
     let endpoint = Arc::new(TestModelsEndpoint {
         uses_codex_backend: true,
