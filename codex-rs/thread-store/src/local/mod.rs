@@ -222,6 +222,9 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
 
 type WriterLockGuard = Arc<codex_rollout::WriterLockGuard>;
 
+/// Identifies one local writer across segment rotations without keeping it open.
+pub(crate) type LocalWriterId = std::sync::Weak<codex_rollout::WriterLockGuard>;
+
 fn writer_lock_error(error: std::io::Error) -> ThreadStoreError {
     if error.kind() == std::io::ErrorKind::WouldBlock {
         ThreadStoreError::Conflict {
@@ -1313,6 +1316,37 @@ impl LocalThreadStore {
         Ok((lifecycle, reader))
     }
 
+    pub(crate) async fn create_live_thread(
+        &self,
+        params: CreateThreadParams,
+    ) -> ThreadStoreResult<(Option<chrono::DateTime<chrono::Utc>>, LocalWriterId)> {
+        let thread_id = params.thread_id;
+        let writer = live_writer::create_thread(self, params).await?;
+        let created_at = self
+            .live_creation_timestamp(thread_id)
+            .await
+            .as_deref()
+            .and_then(crate::thread_metadata_sync::parse_session_timestamp);
+        Ok((created_at, writer))
+    }
+
+    pub(crate) async fn resume_live_thread(
+        &self,
+        params: ResumeThreadParams,
+    ) -> ThreadStoreResult<(Arc<Vec<RolloutItem>>, LocalWriterId)> {
+        self.await_automatic_rollout_migration(params.thread_id)
+            .await?;
+        live_writer::resume_thread(self, params).await
+    }
+
+    pub(crate) async fn append_live_items(
+        &self,
+        params: AppendThreadItemsParams,
+        writer: &LocalWriterId,
+    ) -> ThreadStoreResult<()> {
+        live_writer::append_items(self, params, Some(writer)).await
+    }
+
     pub(crate) async fn live_persistence_mode(
         &self,
         thread_id: ThreadId,
@@ -1723,22 +1757,14 @@ impl ThreadStore for LocalThreadStore {
     }
 
     fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
-        Box::pin(async move { live_writer::create_thread(self, params).await })
+        Box::pin(async move { live_writer::create_thread(self, params).await.map(|_| ()) })
     }
 
     fn create_thread_with_created_at(
         &self,
         params: CreateThreadParams,
     ) -> ThreadStoreFuture<'_, Option<chrono::DateTime<chrono::Utc>>> {
-        Box::pin(async move {
-            let thread_id = params.thread_id;
-            live_writer::create_thread(self, params).await?;
-            Ok(self
-                .live_creation_timestamp(thread_id)
-                .await
-                .as_deref()
-                .and_then(crate::thread_metadata_sync::parse_session_timestamp))
-        })
+        Box::pin(async move { self.create_live_thread(params).await.map(|(time, _)| time) })
     }
 
     fn stage_pending_thread_metadata(
@@ -1786,14 +1812,14 @@ impl ThreadStore for LocalThreadStore {
         params: ResumeThreadParams,
     ) -> ThreadStoreFuture<'_, Arc<Vec<RolloutItem>>> {
         Box::pin(async move {
-            self.await_automatic_rollout_migration(params.thread_id)
-                .await?;
-            live_writer::resume_thread(self, params).await
+            self.resume_live_thread(params)
+                .await
+                .map(|(history, _)| history)
         })
     }
 
     fn append_items(&self, params: AppendThreadItemsParams) -> ThreadStoreFuture<'_, ()> {
-        Box::pin(async move { live_writer::append_items(self, params).await })
+        Box::pin(async move { live_writer::append_items(self, params, None).await })
     }
 
     fn persist_segment_checkpoint(
