@@ -642,6 +642,24 @@ pub(super) async fn publish_staged_projection(
             message: "staged history projection reuses the selected rollout identity".to_string(),
         });
     }
+    let preservation = if let Some(permit) = uncertified_items::try_reserve_projection_swap() {
+        let captured = tokio::time::timeout(std::time::Duration::from_millis(250), async {
+            let scan = uncertified_items::scan_for_projection_swap(store, thread_id).await?;
+            let rowid = scan.rowid_before(store).await?;
+            Some((scan, rowid))
+        })
+        .await
+        .ok()
+        .flatten();
+        drop(permit);
+        captured
+    } else {
+        None
+    };
+    #[cfg(test)]
+    if preservation.is_some() {
+        uncertified_items::pause_after_swap_capture(thread_id).await;
+    }
     let pool = store.thread_history_db().await?;
     let mut transaction = pool
         .begin_with("BEGIN IMMEDIATE")
@@ -712,6 +730,23 @@ pub(super) async fn publish_staged_projection(
     transaction.commit().await.map_err(thread_history_error)?;
     #[cfg(test)]
     super::projection_rebuild::crash_at_boundary(selected_thread_id, "after_projection_commit");
+    if let Some((scan, rowid)) = preservation
+        && let Some(permit) = uncertified_items::try_reserve_projection_swap()
+    {
+        let restore_store = store.clone();
+        let restore = tokio::spawn(async move {
+            let _permit = permit;
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                uncertified_items::restore_projection_swap_scan(&restore_store, scan, rowid),
+            )
+            .await;
+            #[cfg(test)]
+            uncertified_items::notify_swap_completion(selected_thread_id);
+        });
+        // The optional cache write cannot change the already committed projection result.
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(50), restore).await;
+    }
     Ok(())
 }
 
