@@ -583,6 +583,7 @@ fn failure_context_limits_total_detail_bytes_at_utf8_boundaries() {
                 error: error.to_owned(),
             })
             .collect(),
+        ..Default::default()
     };
     let states = environment_states(
         &snapshot,
