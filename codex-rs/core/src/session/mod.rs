@@ -1274,7 +1274,9 @@ impl Session {
             resolve_multi_agent_version(&conversation_history, inherited_multi_agent_version);
         // The feature selects the shared runtime. A fresh root's first turn selects
         // its tool version, which may differ from the startup model's preference.
-        let multi_agent_version = if inherited.is_none()
+        let multi_agent_version = if inherited_multi_agent_version == Some(MultiAgentVersion::Disabled) {
+            Some(MultiAgentVersion::Disabled)
+        } else if inherited.is_none()
             && !session_source.is_non_root_agent()
             && config.features.enabled(Feature::MultiAgentV2)
         {
