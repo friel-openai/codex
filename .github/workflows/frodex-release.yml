@@ -243,6 +243,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The release archive and the daemon's test installation coexist.
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet
+          df -h .
           sudo apt-get update -y
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends pkg-config libcap-dev libasound2-dev
 
@@ -324,13 +327,6 @@ jobs:
           path: codex-rs/target/**/cargo-timings/cargo-timing.html
           if-no-files-found: warn
 
-      - name: Build code-mode host JavaScript test
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --target ${{ matrix.target }} --release \
-            -p codex-code-mode-host --test stdio --no-run
-
       - name: Verify Frodex version
         shell: bash
         run: |
@@ -401,20 +397,34 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test_binary=""
-          for candidate in target/${{ matrix.target }}/release/deps/stdio-*; do
-            if [[ -f "$candidate" && -x "$candidate" ]]; then
-              test_binary="$candidate"
-              break
+          # Cargo can relink the host with test dependencies. Stage the release
+          # first and run the test against that exact copy, not Cargo's copy.
+          profile=release
+          if [[ "${{ matrix.target }}" == aarch64-unknown-linux-gnu ]]; then
+            # Only the test driver needs another build of codex-core. Do not
+            # keep two optimized dependency graphs on the ARM runner.
+            build_dir="${GITHUB_WORKSPACE}/codex-rs/target"
+            if [[ ! -L "$build_dir" && -f "$build_dir/CACHEDIR.TAG" ]]; then
+              cargo clean --target-dir "$build_dir"
             fi
-          done
-          [[ -n "$test_binary" ]] || {
-            echo "code-mode host integration test executable not found" >&2
-            exit 1
-          }
-          CARGO_BIN_EXE_codex_code_mode_host="${RUNNER_TEMP}/frodex-package/bin/codex-code-mode-host" \
-            "$test_binary" \
-            remote_session_persists_values_forwards_delegates_and_controls_cells --exact
+            df -h .
+            free -h
+            profile=ci-test
+            export CARGO_PROFILE_CI_TEST_DEBUG=0
+          fi
+          cargo test --locked --jobs 2 --target ${{ matrix.target }} --profile "$profile" \
+            -p codex-code-mode-host --test stdio --no-run \
+            --message-format=json-render-diagnostics > "${RUNNER_TEMP}/stdio.jsonl"
+          test_binary=$(jq -ers '
+            [.[] | select(.reason == "compiler-artifact" and .target.name == "stdio"
+              and .target.kind == ["test"] and .executable != null) | .executable]
+            | if length == 1 then .[0] else error("expected one stdio test binary") end
+          ' "${RUNNER_TEMP}/stdio.jsonl")
+          host="${RUNNER_TEMP}/frodex-package/bin/codex-code-mode-host"
+          env "CARGO_BIN_EXE_codex-code-mode-host=$host" CARGO_BIN_EXE_codex_code_mode_host="$host" \
+            "$test_binary" --exact remote_session_persists_values_forwards_delegates_and_controls_cells \
+            | tee "${RUNNER_TEMP}/stdio-result"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "${RUNNER_TEMP}/stdio-result"
 
       - name: Verify packaged daemon installs and stops without credentials
         shell: bash
