@@ -8,8 +8,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: frodex-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A release can still need the checks for an earlier main commit.
+  group: frodex-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
