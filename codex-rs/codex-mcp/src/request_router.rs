@@ -291,7 +291,7 @@ impl McpConnectionRequestRouter {
     }
 
     /// Reports connection-level recovery to every session that currently uses the connection.
-    pub(crate) async fn emit_startup_ready(&self, server_key: McpServerKey) {
+    pub(crate) async fn emit_startup_ready(&self, server_key: McpServerKey, duration_ms: u64) {
         for route in self.live_routes() {
             let event = Event {
                 id: route.submit_id.clone(),
@@ -299,6 +299,7 @@ impl McpConnectionRequestRouter {
                     server: server_key.name().to_owned(),
                     environment_id: server_key.scoped_environment_id().map(str::to_owned),
                     status: McpStartupStatus::Ready,
+                    duration_ms: Some(duration_ms),
                 }),
             };
             let _ = self.dispatch_event(&route, event);

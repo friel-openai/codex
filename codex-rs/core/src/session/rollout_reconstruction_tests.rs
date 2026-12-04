@@ -605,6 +605,7 @@ fn complete_thread_settings() -> ThreadSettingsAppliedEvent {
     ThreadSettingsAppliedEvent {
         thread_id: None,
         thread_settings: ThreadSettingsSnapshot {
+            spawn_service_tier_override: None,
             model: "test-model".to_string(),
             model_provider_id: "test-provider".to_string(),
             service_tier: None,
@@ -1292,7 +1293,10 @@ async fn invalid_segment_state_checkpoint_keeps_older_started_turn_id(modern: bo
     .into_items();
     assert!(matches!(
         checkpoint_items.pop(),
-        Some(RolloutItem::EventMsg(EventMsg::TokenCount(_)))
+        Some(RolloutItem::EventMsg {
+            event: EventMsg::TokenCount(_),
+            ..
+        })
     ));
     let RolloutItem::Compacted(compacted) = &checkpoint_items[0] else {
         panic!("checkpoint must start with compaction");
@@ -2702,6 +2706,7 @@ async fn bounded_replay_matches_full_replay_after_empty_turn_compactions(
     };
     let usage_record =
         |response_id: &str, total_tokens| codex_protocol::protocol::TokenUsageRecord {
+            model: None,
             thread_id: session_meta.meta.id,
             session_id: session_meta.meta.id.into(),
             turn_id: response_id.to_string(),
@@ -2887,7 +2892,10 @@ async fn bounded_replay_matches_full_replay_after_empty_turn_compactions(
         );
         assert_eq!(
             items.iter().rev().find_map(|item| match item {
-                RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => Some(event),
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadSettingsApplied(event),
+                    ..
+                } => Some(event),
                 _ => None,
             }),
             Some(&settings)
@@ -3179,18 +3187,30 @@ async fn late_completion_restores_settings_at_explicit_turn_start() {
     unfinished_context.model = "unfinished-model".to_string();
     unfinished_context.comp_hash = Some("unfinished-hash".to_string());
     let mut completed = completed_user_turn_rollout(completed_context.clone(), Vec::new());
-    let RolloutItem::EventMsg(EventMsg::TurnStarted(start)) = &mut completed[0] else {
+    let RolloutItem::EventMsg {
+        event: EventMsg::TurnStarted(start),
+        ..
+    } = &mut completed[0]
+    else {
         panic!("expected completed turn start");
     };
     start.turn_attribution = Some(completed_attribution.clone());
     start.root_turn_id = completed_attribution.root_turn_id.clone();
     let mut late_completion = completed.pop().expect("completed turn terminal");
-    let RolloutItem::EventMsg(EventMsg::TurnComplete(completion)) = &mut late_completion else {
+    let RolloutItem::EventMsg {
+        event: EventMsg::TurnComplete(completion),
+        ..
+    } = &mut late_completion
+    else {
         panic!("expected completed turn terminal");
     };
     completion.root_turn_id = completed_attribution.root_turn_id.clone();
     let mut unfinished = completed_user_turn_rollout(unfinished_context.clone(), Vec::new());
-    let RolloutItem::EventMsg(EventMsg::TurnStarted(start)) = &mut unfinished[0] else {
+    let RolloutItem::EventMsg {
+        event: EventMsg::TurnStarted(start),
+        ..
+    } = &mut unfinished[0]
+    else {
         panic!("expected unfinished turn start");
     };
     start.turn_attribution = Some(unfinished_attribution.clone());
@@ -5055,6 +5075,7 @@ async fn assert_migration_checkpoint_reconstruction_after_rollback(
     checkpoint.previous_window_id = Some(previous_window_id.clone());
     checkpoint.window_id = Some(checkpoint_window_id.clone());
     let mut usage = codex_protocol::protocol::TokenUsageRecord {
+        model: None,
         thread_id,
         session_id: thread_id.into(),
         turn_id: "B".to_string(),
@@ -5218,7 +5239,10 @@ async fn assert_migration_checkpoint_reconstruction_after_rollback(
     );
     assert_eq!(
         items.iter().rev().find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(value)) => Some(value),
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(value),
+                ..
+            } => Some(value),
             _ => None,
         }),
         Some(&settings)
@@ -5276,7 +5300,14 @@ async fn assert_migration_checkpoint_reconstruction_after_rollback(
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
-            matches!(item, RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_))).then_some(index)
+            matches!(
+                item,
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadRolledBack(_),
+                    ..
+                }
+            )
+            .then_some(index)
         })
         .collect::<Vec<_>>();
     let checkpoint_indices = full
@@ -5355,7 +5386,10 @@ async fn assert_migration_checkpoint_reconstruction_after_rollback(
         );
         assert_eq!(
             migrated.iter().rev().find_map(|item| match item {
-                RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(value)) => Some(value),
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadSettingsApplied(value),
+                    ..
+                } => Some(value),
                 _ => None,
             }),
             Some(&settings),

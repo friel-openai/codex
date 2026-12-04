@@ -15,10 +15,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
         create_supervisor_tools_namespace(vec![create_supervisor_compact_parent_context_tool()])
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             handle_compact_parent_context(invocation)
                 .await
@@ -118,7 +115,7 @@ impl ToolOutput for CompactParentContextResult {
         tool_output_response_item(call_id, payload, self, Some(true), "compact_parent_context")
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
         tool_output_code_mode_result(self, "compact_parent_context")
     }
 }

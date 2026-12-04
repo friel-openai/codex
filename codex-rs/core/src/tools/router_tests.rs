@@ -115,7 +115,7 @@ fn tool_log_payload_redacts_plaintext_multi_agent_messages() {
 fn ownership_message_tool_uses_plaintext_source() {
     let call = ToolCall {
         tool_name: ToolName::namespaced("frodex", "adopt_agent"),
-        call_id: "call-frodex-adopt-agent".to_string(),
+        call_id: "call-frodex-adopt-agent".into(),
         payload: ToolPayload::Function {
             arguments: "{}".to_string(),
         },
@@ -136,7 +136,7 @@ fn supervisor_followup_uses_plaintext_source() {
     for encrypted_function_args in [None, Some(Vec::new())] {
         let call = ToolCall {
             tool_name: ToolName::namespaced("supervisor", "followup_parent"),
-            call_id: "call-supervisor-followup-parent".to_string(),
+            call_id: "call-supervisor-followup-parent".into(),
             payload: ToolPayload::Function {
                 arguments: "{}".to_string(),
             },

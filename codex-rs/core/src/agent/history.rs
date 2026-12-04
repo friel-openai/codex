@@ -589,7 +589,10 @@ pub(super) async fn prepare_forked_history(
             if is_goal_supervisor_helper {
                 supervisor_last_parent_message_at =
                     history.iter().rev().find_map(|item| match item {
-                        RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => event.completed_at,
+                        RolloutItem::EventMsg {
+                            event: EventMsg::TurnComplete(event),
+                            ..
+                        } => event.completed_at,
                         _ => None,
                     });
             }

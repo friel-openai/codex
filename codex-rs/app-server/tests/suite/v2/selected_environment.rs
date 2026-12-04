@@ -189,9 +189,10 @@ async fn saved_restart_worker(
         .iter()
         .rev()
         .find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                Some(&event.thread_settings)
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } => Some(&event.thread_settings),
             _ => None,
         })
         .context("saved thread settings")?;
@@ -227,9 +228,10 @@ async fn saved_restart_settings(path: &Path) -> Result<ThreadSettingsSnapshot> {
         .iter()
         .rev()
         .find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                Some(event.thread_settings.clone())
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } => Some(event.thread_settings.clone()),
             _ => None,
         })
         .context("saved child settings")
@@ -7024,11 +7026,10 @@ async fn latest_owned_settings(path: &Path, thread_id: ThreadId) -> Result<Threa
         .into_iter()
         .rev()
         .find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
-                if event.thread_id == Some(thread_id) =>
-            {
-                Some(event.thread_settings)
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } if event.thread_id == Some(thread_id) => Some(event.thread_settings),
             _ => None,
         })
         .context("missing owned settings checkpoint")
