@@ -66,6 +66,7 @@ use codex_rollout::RolloutConfig;
 use codex_rollout::RolloutItem;
 use codex_rollout::RolloutLine;
 use codex_rollout::RolloutRecorder;
+use codex_thread_context_ids_test_support::thread_context_ids;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -9653,6 +9654,49 @@ fn native_rollback_matches_idless_guardian_boundary_after_item_completed_pairing
 }
 
 #[tokio::test]
+async fn migration_preserves_original_when_rollback_needs_elastic_retention() {
+    let home = TempDir::new().expect("create Codex home");
+    let thread_id = ThreadId::new();
+    let RolloutItem::Compacted(mut checkpoint) = compacted(vec![]) else {
+        unreachable!()
+    };
+    checkpoint.retained_context = Some(codex_history::RetainedContext::new(Some(
+        codex_history::MessageRetention {
+            thread_id,
+            policy: codex_protocol::protocol::GuardianRetentionPolicy {
+                assistant_record_bytes: Some(32_000),
+                user_record_bytes: Some(32_000),
+            },
+        },
+    )));
+    let items = vec![
+        RolloutItem::Compacted(checkpoint),
+        rollout_response_item(input_response_message("user", "temporary instruction")),
+        RolloutItem::EventMsg(EventMsg::ThreadRolledBack(ThreadRolledBackEvent {
+            num_turns: 1,
+        })),
+    ];
+    let path = write_rollout(home.path(), thread_id, SessionSource::Cli, items);
+    let original = fs::read(&path).expect("read original");
+    let report = indexed_store(home.path())
+        .await
+        .migrate_rollouts(apply_options())
+        .await
+        .expect("report unsupported rollback");
+    assert_eq!(report.outcomes.len(), 1);
+    assert_eq!(report.outcomes[0].status, RolloutMigrationStatus::Failed);
+    assert!(
+        report.outcomes[0]
+            .message
+            .as_deref()
+            .is_some_and(|message| {
+                message.contains("rollback history with Elastic Guardian retention")
+            })
+    );
+    assert_eq!(fs::read(path).expect("read unmigrated history"), original);
+}
+
+#[tokio::test]
 async fn migration_preserves_answers_before_a_rolled_back_steer() {
     let home = TempDir::new().expect("create Codex home");
     let thread_id = ThreadId::new();
@@ -10745,7 +10789,7 @@ async fn migration_selects_current_source_retained_context_for_older_readers() {
                 &inherited.item,
                 inherited.metadata.as_ref(),
                 codex_rollout::UserMessageSource::Checkpoint,
-                &uuid_v7_item_id_generator_for_test(),
+                &thread_context_ids(),
             );
         }
         codex_rollout::record_user_authorization(
@@ -10753,7 +10797,7 @@ async fn migration_selects_current_source_retained_context_for_older_readers() {
             &temporary.item,
             temporary.metadata.as_ref(),
             codex_rollout::UserMessageSource::Original,
-            &uuid_v7_item_id_generator_for_test(),
+            &thread_context_ids(),
         );
         expected.rollback(
             &["temporary-turn"],
@@ -10947,7 +10991,7 @@ async fn migration_preserves_post_completion_compaction_turn_after_rollback() {
                 &inherited.item,
                 inherited.metadata.as_ref(),
                 codex_rollout::UserMessageSource::Checkpoint,
-                &uuid_v7_item_id_generator_for_test(),
+                &thread_context_ids(),
             );
         }
         codex_rollout::record_user_authorization(
@@ -10955,7 +10999,7 @@ async fn migration_preserves_post_completion_compaction_turn_after_rollback() {
             &temporary.item,
             temporary.metadata.as_ref(),
             codex_rollout::UserMessageSource::Original,
-            &uuid_v7_item_id_generator_for_test(),
+            &thread_context_ids(),
         );
         expected.rollback(
             &["temporary-turn"],

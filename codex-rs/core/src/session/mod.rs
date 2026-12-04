@@ -54,7 +54,6 @@ use crate::exec_policy::default_policy_path;
 use crate::image_preparation::ImagePreparationMode;
 use crate::image_preparation::ImageResizeNoticeMode;
 use crate::image_preparation::prepare_response_items as prepare_image_response_items;
-use crate::image_preparation::unified_image_budget_enabled;
 use crate::inherited_thread_state::InheritedThreadState;
 use crate::parse_turn_item;
 use crate::realtime_conversation::RealtimeConversationManager;
@@ -140,7 +139,6 @@ use codex_protocol::items::EnteredReviewModeItem;
 use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::UserMessageItem;
-use codex_protocol::mcp::McpAttribution;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::models::BaseInstructions;
@@ -198,7 +196,6 @@ use codex_rollout::RolloutRecorder;
 use codex_rollout::materialize_model_context_rollout_items_from;
 use codex_rollout::materialize_recent_rollout_lines_from;
 use codex_rollout::resolve_rollout_reference_path;
-use codex_rollout::should_persist_response_item;
 use codex_rollout::state_db;
 use codex_rollout::validated_segment_state_checkpoint;
 use codex_rollout_trace::CompactionTraceContext;
@@ -211,6 +208,7 @@ use codex_shell_command::parse_command::parse_command;
 use codex_terminal_detection::user_agent;
 use codex_thread_store::CreateThreadParams;
 use codex_thread_store::FreezeRolloutSegmentParams;
+use codex_thread_store::InheritedHistoryVisibility;
 use codex_thread_store::LiveThread;
 use codex_thread_store::LiveThreadInitGuard;
 use codex_thread_store::LocalThreadStore;
@@ -681,7 +679,6 @@ pub(crate) struct ForkModelState {
     /// Copy-on-write transcript plus its token, reference-context, and world-state baselines.
     history: ContextManager,
     /// Cumulative tool attribution can be newer than the last response-envelope checkpoint.
-    mcp_attribution: McpAttribution,
     /// Settings used for normal turn-to-turn model updates.
     previous_turn_settings: Option<PreviousTurnSettings>,
     /// Latest started turn associated with the same captured parent history.
@@ -1439,6 +1436,15 @@ impl Session {
             );
         // Replace any inherited context before startup hooks see this thread's effective auth.
         thread_extension_init.insert(provider_auth.clone());
+        if config.guardian_model_provider.is_some()
+            && thread_extension_init
+                .get::<crate::guardian::GuardianInferenceContext>()
+                .is_none()
+        {
+            return Err(CodexErr::InvalidRequest(
+                "host-selected Guardian inference context is not initialized".to_string(),
+            ));
+        }
         let startup_environment_discovery =
             thread_extension_init.remove::<crate::thread_manager::StartupEnvironmentDiscovery>();
         let mut session_configuration = SessionConfiguration {
@@ -2349,11 +2355,6 @@ impl Session {
                         ForkedHistoryMaterialization::Recent,
                     )
                     .await?;
-                // References are resolved here; the provisional recorder could only see the
-                // physical rollout and may have classified its checkpoint as missing.
-                self.services
-                    .executed_tool_calls
-                    .restore_mcp_attribution_from_rollout_items(&logical_rollout_items);
                 self.state.lock().await.set_next_turn_is_first(
                     !initial_history_has_prior_user_turns(&InitialHistory::Forked(
                         logical_rollout_items.clone(),
@@ -2474,22 +2475,6 @@ impl Session {
                 let mut shared_model_response_items =
                     fork_startup_items.shared_model_response_items.take();
                 let mut shared_model_state = fork_startup_items.shared_model_state.take();
-                // Optimized forks carry sparse rollout metadata alongside complete shared
-                // responses. The loaded parent's recorder is authoritative when available.
-                match (&shared_model_state, &shared_model_response_items) {
-                    (Some(state), _) => self
-                        .services
-                        .executed_tool_calls
-                        .restore_mcp_attribution_from_snapshot(&state.mcp_attribution),
-                    (None, Some(items)) => self
-                        .services
-                        .executed_tool_calls
-                        .restore_mcp_attribution_from_response_items(items),
-                    (None, None) => self
-                        .services
-                        .executed_tool_calls
-                        .restore_mcp_attribution_from_rollout_items(&logical_rollout_items),
-                }
                 if is_goal_supervisor_helper {
                     // A new fork can still carry parent SessionMeta, so use destination policy.
                     logical_rollout_items.retain_mut(|item| {
@@ -3033,17 +3018,10 @@ impl Session {
     ) -> CertifiedSegmentStateCheckpoint {
         let (info, rate_limits) = state.token_info_and_rate_limits();
         let window_ids = state.auto_compact_window_ids();
-        let mut replacement_history = state.clone_history().annotated_items().to_vec();
-        if let Some(last) = replacement_history.last_mut() {
-            // A cached fork can inherit recorder state newer than its response metadata.
-            // Construction does not acknowledge persistence; append may still fail.
-            last.metadata.get_or_insert_default().mcp_attribution =
-                Some(self.services.executed_tool_calls.mcp_attribution_snapshot());
-        }
         CertifiedSegmentStateCheckpoint::new(
             CompactedItem {
                 message: String::new(),
-                replacement_history: Some(replacement_history),
+                replacement_history: Some(state.history.annotated_items().to_vec()),
                 retained_context: Some(state.history.retained_context().clone()),
                 retained_context_replay: None,
                 guardian_history: state.history.guardian_history_checkpoint(),
@@ -3498,12 +3476,15 @@ impl Session {
         app_server_client_version: Option<String>,
         mcp_elicitations_auto_deny: bool,
     ) -> ConstraintResult<()> {
-        self.update_settings(SessionSettingsUpdate {
-            app_server_client_name,
-            app_server_client_version,
-            ..Default::default()
-        })
-        .await?;
+        // A new turn may supply a valid replacement for a model blocked by policy.
+        // Recording its client identity must not validate the old model first.
+        let configuration = &mut self.state.lock().await.session_configuration;
+        if let Some(name) = app_server_client_name {
+            configuration.app_server_client_name = Some(name);
+        }
+        if let Some(version) = app_server_client_version {
+            configuration.app_server_client_version = Some(version);
+        }
         self.services
             .mcp_runtime
             .set_elicitations_auto_deny(mcp_elicitations_auto_deny);
@@ -5222,20 +5203,18 @@ impl Session {
         let has_user_turn_boundary = items
             .iter()
             .any(|envelope| crate::context_manager::is_user_turn_boundary(&envelope.item));
-        // Thread settings precede the first accepted input. Keep the persistence lock
-        // through its seal, and clear the pending flag only after the seal succeeds.
-        let realtime_settings_guard = if realtime.is_some()
-            && has_user_turn_boundary
-            && self.reference_context_item().await.is_none()
-        {
-            Some(thread_settings::acquire_persistence_lock(self).await)
-        } else {
-            None
-        };
-        let realtime_initial_settings = realtime_settings_guard.is_some()
+        // Match persistence repair's lock order: settings, state, then persistence.
+        // Keep settings ordered before the first input, including a durable realtime seal.
+        let settings_guard =
+            if has_user_turn_boundary && self.reference_context_item().await.is_none() {
+                Some(thread_settings::acquire_persistence_lock(self).await)
+            } else {
+                None
+            };
+        let record_initial_settings = settings_guard.is_some()
             && self.reference_context_item().await.is_none()
             && self.state.lock().await.initial_settings_pending();
-        let realtime_settings_event = if realtime_initial_settings {
+        let mut initial_settings = if record_initial_settings {
             Some(thread_settings::applied_event(self).await)
         } else {
             None
@@ -5244,27 +5223,9 @@ impl Session {
             .iter()
             .map(|envelope| envelope.item.clone())
             .collect::<Vec<_>>();
-        // Match persistence repair's settings -> state -> persistence lock order.
-        let settings_guard =
-            if force_mcp_checkpoint && self.reference_context_item().await.is_none() {
-                Some(thread_settings::acquire_persistence_lock(self).await)
-            } else {
-                None
-            };
-        let initial_settings = if settings_guard.is_some()
-            && self.reference_context_item().await.is_none()
-            && self.state.lock().await.take_initial_settings_pending()
-        {
-            Some(thread_settings::applied_event(self).await)
-        } else {
-            None
-        };
         let persistence = {
             let mut state = self.state.lock().await;
             let persistence = self.persistence_repair_lock.lock().await;
-            state
-                .current_time_reminder
-                .note_recorded_items(&response_items);
             let pending_orders = turn_context
                 .extension_data
                 .get::<retained_context::PendingAssistantMessageOrders>();
@@ -5315,13 +5276,10 @@ impl Session {
                         &turn_context.sub_id,
                         envelope,
                         prepared,
-                        realtime_settings_event,
+                        initial_settings.take(),
                         policy,
                     )
                     .await?;
-                if realtime_initial_settings {
-                    state.take_initial_settings_pending();
-                }
                 response_items = vec![envelope.item.clone()];
                 items = vec![envelope];
             } else if matches!(&realtime, Some(RealtimeRecord::Chunk)) {
@@ -5334,13 +5292,10 @@ impl Session {
                     .record_realtime_chunk_input(
                         &mut state,
                         envelope.clone(),
-                        realtime_settings_event,
+                        initial_settings.take(),
                         policy,
                     )
                     .await?;
-                if realtime_initial_settings {
-                    state.take_initial_settings_pending();
-                }
                 response_items = vec![envelope.item];
             } else {
                 state
@@ -5348,13 +5303,16 @@ impl Session {
                     .extend(file_audio::file_ids(&items).cloned());
                 state.history.record_annotated_items(&mut items, policy);
             }
+            // Failed realtime seals return above and must leave settings pending.
+            if record_initial_settings {
+                state.take_initial_settings_pending();
+            }
             state
-                .pending_audio_duration_ids
-                .extend(file_audio::file_ids(&items).cloned());
-            state
-                .history
-                .record_annotated_items(&mut items, model_info.truncation_policy.into());
-            persistence
+                .current_time_reminder
+                .note_recorded_items(&response_items);
+            // Realtime input was persisted under the state lock. Ordinary input still
+            // needs its append before repair can attach a writer and snapshot history.
+            realtime.is_none().then_some(persistence)
         };
         for image in image_preparations {
             self.services
@@ -5364,16 +5322,15 @@ impl Session {
                     metadata: image,
                 });
         }
-        let rollout_items = initial_settings
-            .into_iter()
-            .map(RolloutItem::EventMsg)
-            .chain(items.into_iter().map(RolloutItem::ResponseItem))
-            .collect::<Vec<_>>();
-        let persisted = self.persist_rollout_items_locked(&rollout_items).await;
-        if persisted && let Some(revision) = mcp_revision {
-            self.services
-                .executed_tool_calls
-                .mark_mcp_attribution_persisted(revision);
+        if let Some(RealtimeRecord::Handoff(prepared)) = &realtime {
+            self.finish_realtime_handoff(prepared, &items[0]).await;
+        } else if !matches!(&realtime, Some(RealtimeRecord::Chunk)) {
+            let rollout_items = initial_settings
+                .into_iter()
+                .map(RolloutItem::EventMsg)
+                .chain(items.into_iter().map(RolloutItem::ResponseItem))
+                .collect::<Vec<_>>();
+            self.persist_rollout_items_locked(&rollout_items).await;
         }
         drop(persistence);
         drop(settings_guard);
@@ -5960,12 +5917,20 @@ impl Session {
                 std::slice::from_mut(&mut response_item),
                 model_info.truncation_policy.into(),
             );
+            // Record the item and its sender at the history write, before shutdown can cancel persistence.
+            self.services
+                .rollout_thread_trace
+                .record_history_item_accepted(
+                    &turn_context.sub_id,
+                    &response_item.item,
+                    communication
+                        .delivery
+                        .as_ref()
+                        .and_then(|d| d.source_tool_call_id.as_deref()),
+                );
             persistence
         };
-        let result_write = communication
-            .delivery
-            .as_ref()
-            .and_then(|delivery| delivery.consumed(self.thread_id));
+        let result_write = communication.consumed(self.thread_id);
         let saved = self
             .persist_rollout_items_locked(&[
                 RolloutItem::InterAgentCommunicationMetadata {
@@ -6143,6 +6108,17 @@ impl Session {
             metadata,
             started_item,
         } = replacement;
+        // History assigns sequences on append and on legacy replay. Only newly
+        // rendered context in this replacement should receive a prefix ID.
+        let fresh = items.iter_mut().filter(|entry| {
+            entry
+                .metadata
+                .as_ref()
+                .and_then(|m| m.history_sequence)
+                .is_none()
+        });
+        self.context_ids
+            .assign_prefix_ids(fresh.map(|entry| &mut entry.item));
         for envelope in &mut items {
             self.assign_missing_response_item_id(&mut envelope.item);
         }
@@ -6168,9 +6144,6 @@ impl Session {
             );
         }
         state.history.checkpoint_sampling(&mut items);
-        if let Some((trace, input)) = trace {
-            trace.record_local_install(input.raw_items(), items.iter().map(|entry| &entry.item));
-        }
         let CompactedHistoryMetadata {
             input_goal_ids: _,
             message,
@@ -6279,54 +6252,45 @@ impl Session {
                 )));
             }
         };
-        let replacement_items = checkpoint.items().to_vec();
-        let checkpoint_outcome = if let Some(live_thread) = self.live_thread() {
-            Some(
-                live_thread
-                    .persist_segment_checkpoint(FreezeRolloutSegmentParams::rotate_checkpoint(
-                        checkpoint,
-                    ))
-                    .await,
-            )
-        } else {
-            None
-        };
-        let persisted_checkpoint = checkpoint_outcome.is_some();
-        let persisted = match checkpoint_outcome {
-            Some(SegmentCheckpointPersistenceOutcome::Committed) => true,
-            Some(SegmentCheckpointPersistenceOutcome::NotCommitted { error }) => {
-                state.restore_checkpoint_mutation(prior_state);
-                self.persistence_restart_required
-                    .store(false, Ordering::Release);
-                warn!(%error, "failed to persist compacted history without changing durable history");
-                return Err(CodexErr::Fatal(format!(
-                    "failed to persist compacted history without changing durable history: {error}"
-                )));
+        if let Some(live_thread) = self.live_thread() {
+            match live_thread
+                .persist_segment_checkpoint(FreezeRolloutSegmentParams::rotate_checkpoint(
+                    checkpoint,
+                ))
+                .await
+            {
+                SegmentCheckpointPersistenceOutcome::Committed => {}
+                SegmentCheckpointPersistenceOutcome::NotCommitted { error } => {
+                    state.restore_checkpoint_mutation(prior_state);
+                    self.persistence_restart_required
+                        .store(false, Ordering::Release);
+                    warn!(%error, "failed to persist compacted history without changing durable history");
+                    return Err(CodexErr::Fatal(format!(
+                        "failed to persist compacted history without changing durable history: {error}"
+                    )));
+                }
+                SegmentCheckpointPersistenceOutcome::Indeterminate { error } => {
+                    self.require_restart_after_checkpoint_failure();
+                    warn!(%error, "compacted-history persistence is indeterminate; restart is required before later persistence");
+                    return Err(CodexErr::Fatal(format!(
+                        "compacted-history persistence is indeterminate; restart the thread before continuing: {error}"
+                    )));
+                }
             }
-            Some(SegmentCheckpointPersistenceOutcome::Indeterminate { error }) => {
-                self.require_restart_after_checkpoint_failure();
-                warn!(%error, "compacted-history persistence is indeterminate; restart is required before later persistence");
-                return Err(CodexErr::Fatal(format!(
-                    "compacted-history persistence is indeterminate; restart the thread before continuing: {error}"
-                )));
-            }
-            None => self.persist_rollout_items(&replacement_items).await,
-        };
-        if persisted && let Some(revision) = mcp_revision {
-            self.services
-                .executed_tool_calls
-                .mark_mcp_attribution_persisted(revision);
         }
         if invalidate_reviews {
             std::mem::take(&mut state.history_reset).cancel();
         }
         state.reasoning_effort_pin = ReasoningEffortPin::Compacted;
         state.queue_pending_session_start_source(codex_hooks::SessionStartSource::Compact);
-        if persisted_checkpoint {
+        if has_durable_writer {
             // A settings update queued behind `state` must not observe the restart fence after
             // checkpoint publication has committed. Clear the fence before releasing `state`.
             self.persistence_restart_required
                 .store(false, Ordering::Release);
+        }
+        if let Some((trace, input)) = trace {
+            trace.record_local_install(input.raw_items(), state.history.raw_items());
         }
         drop(state);
         if let Some((turn_context, item)) = started_item {
@@ -6921,7 +6885,6 @@ impl Session {
             }
             ForkModelState {
                 history,
-                mcp_attribution: self.services.executed_tool_calls.mcp_attribution_snapshot(),
                 previous_turn_settings: state.previous_turn_settings(),
                 last_started_turn_id: state.last_started_turn_id.clone(),
                 turn_attribution: state.turn_attribution.clone(),
@@ -6937,8 +6900,6 @@ impl Session {
         let state = self.state.lock().await;
         let current_history = state.clone_history();
         if !current_history.has_same_fork_metadata(&source_model_state.history)
-            || self.services.executed_tool_calls.mcp_attribution_snapshot()
-                != source_model_state.mcp_attribution
             || state.previous_turn_settings() != source_model_state.previous_turn_settings
             || state.last_started_turn_id != source_model_state.last_started_turn_id
             || state.turn_attribution != source_model_state.turn_attribution
@@ -7009,12 +6970,8 @@ impl Session {
         let retained_client_items = crate::compact_remote_v2::retained_client_items(
             history.annotated_items(),
             &history.file_audio_durations,
-            |item| {
-                crate::compact_remote_v2::should_retain_client_item(
-                    item,
-                    &step_context.turn.config.features,
-                )
-            },
+            ResponseItemEnvelope::is_always_retained,
+            Some(&step_context.turn.config.features),
         );
         let (context_updates, world_state_snapshot, mut prepared_window_advance) = self
             .build_initial_context_with_new_auto_compact_window(step_context, world_state.as_ref())

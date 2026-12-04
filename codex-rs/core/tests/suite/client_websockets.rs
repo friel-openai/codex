@@ -1176,8 +1176,9 @@ async fn fork_reconnect_preserves_inherited_parent_input() {
     let (child, _) = test
         .thread_manager
         .fork_prepared_thread(
-            codex_core::StartThreadOptions::new(test.config.clone()),
+            test.start_thread_options().await,
             prepared,
+            codex_thread_store::InheritedHistoryVisibility::Full,
         )
         .await
         .expect("fork with inherited context");

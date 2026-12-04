@@ -149,7 +149,18 @@ pub(super) async fn guardian_review_session_config(
         .get::<codex_guardian_reviewer::ReviewerConfig<crate::config::Config>>()
         .ok_or_else(|| anyhow::anyhow!("Guardian reviewer configuration is not installed"))?;
     let model_messages = ResolvedModelMessages::from_model(&guardian_model_info);
-    let use_ultrafast = turn.config.auto_review_use_ultrafast;
+    let mut reviewer_config = (reviewer_config.0)(turn.config.as_ref())?;
+    let inference = super::GuardianInferenceContext::for_config(
+        &turn.config,
+        &session.services.thread_extension_data,
+    )?;
+    let use_ultrafast = inference.is_none() && turn.config.auto_review_use_ultrafast;
+    let (reasoning_summary, personality) = if let Some(inference) = inference {
+        inference.configure_reviewer(&mut reviewer_config);
+        (Default::default(), None)
+    } else {
+        (context.reasoning_summary, context.personality)
+    };
     let mut spawn_config = build_guardian_review_session_config(
         reviewer_config,
         live_network_config,

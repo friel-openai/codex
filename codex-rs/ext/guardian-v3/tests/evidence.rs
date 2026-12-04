@@ -68,6 +68,7 @@ async fn unresolved_reference_stops_capture_without_advancing_cursor() -> anyhow
             multi_agent_version: None,
             history_mode: ThreadHistoryMode::Paginated,
             history_base: None,
+            inherited_history_visibility: codex_thread_store::InheritedHistoryVisibility::Full,
             subagent_history_start_ordinal: None,
             persistence_mode: ThreadPersistenceMode::Durable,
             initial_rollout_ordinal: 0,

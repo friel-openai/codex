@@ -686,6 +686,7 @@ async fn forced_refresh_replaces_pending_connection_without_interrupting_other_c
         ready_environments: HashMap::new(),
         resolved_environment_selections: HashMap::new(),
         empty_executor_configs: HashMap::new(),
+        executor_configs: HashMap::new(),
         shutting_down: AtomicBool::new(false),
         cached_binding: Mutex::new(None),
     }));

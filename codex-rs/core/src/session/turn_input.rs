@@ -940,6 +940,18 @@ impl Session {
             tracing::debug!(%error, "rollout budget stopped a pending-work wake");
             return None;
         }
+        // Explicit follow-ups and native child results finish already-admitted work.
+        // Injected mail has no terminal-result receipt and still respects drain.
+        let admission = if has_trigger_turn
+            || self
+                .input_queue
+                .has_mailbox_items_matching(crate::PendingAgentMessage::is_terminal_result)
+                .await
+        {
+            None
+        } else {
+            Some(self.services.extensions.admit_turn_start()?)
+        };
         let state = self.state.lock().await;
         // Shutdown aborts with Interrupted, which normally checks for queued work.
         // Preserve the queue without starting another turn on the closing session.
