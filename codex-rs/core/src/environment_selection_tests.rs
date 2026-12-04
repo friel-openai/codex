@@ -585,6 +585,7 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
     };
     let environments =
         resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
+    environments.update_configured_selections(&[local.clone(), rejection.clone()]);
     let original = Arc::new(InitialDefaultSecondary::new(
         rejection.clone(),
         InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
@@ -631,10 +632,101 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
     else {
         panic!("new child must inherit verification eligibility");
     };
+    let child_environments = resolve_turn_environments(
+        Arc::clone(&environments.environment_manager),
+        &[local.clone(), rejection.clone()],
+    )
+    .await;
+    child_environments.update_configured_selections(&[local.clone(), rejection.clone()]);
+    let child_defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
+        Arc::clone(child),
+    )];
+    child_environments
+        .begin_default_secondary_admissions(
+            &[local.clone(), rejection.clone()],
+            &child_defaults,
+        )
+        .expect("child admission");
+    let grandchild_defaults = child_environments
+        .snapshot_now()
+        .child_default_secondaries(&environments.environment_manager);
+    let [DefaultSecondaryEnvironment::InitiallyUnavailable(grandchild)] =
+        grandchild_defaults.as_slice()
+    else {
+        panic!("grandchild must inherit eligibility");
+    };
+    child_environments.update_selections(&[local.clone()]);
+    let evicted = child_environments.snapshot_for_eviction(&child_defaults);
+    assert_eq!(evicted.all_selections(), [local.clone(), rejection.clone()]);
+    assert!(
+        evicted
+            .turn_environments()
+            .all(|environment| !environment.environment().is_remote())
+    );
+    child.shutdown();
+    assert!(
+        child.revoked.is_cancelled(),
+        "shutdown must stop the old verifier"
+    );
+    assert!(
+        !grandchild.revoked.is_cancelled(),
+        "eviction must not revoke descendants"
+    );
+    let retained = evicted.child_default_secondaries(&environments.environment_manager);
+    let [DefaultSecondaryEnvironment::InitiallyUnavailable(retained)] = retained.as_slice()
+    else {
+        panic!("eviction must retain eligibility after the turn grant ends");
+    };
+    assert!(
+        !retained.revoked.is_cancelled(),
+        "the resumed verifier must have fresh authority"
+    );
+    retained.revoke_inherited_authority();
+    assert!(
+        grandchild.revoked.is_cancelled(),
+        "a resumed owner's settings change must revoke existing descendants"
+    );
+    let changed_defaults =
+        inherited_snapshot.child_default_secondaries(&environments.environment_manager);
+    let [DefaultSecondaryEnvironment::InitiallyUnavailable(changed)] =
+        changed_defaults.as_slice()
+    else {
+        panic!("second child must inherit eligibility");
+    };
+    let pending = child_environments.snapshot_for_eviction(&changed_defaults);
+    changed.revoke();
+    assert!(
+        pending
+            .child_default_secondaries(&environments.environment_manager)
+            .is_empty(),
+        "an owner decision after capture must revoke pending eviction authority"
+    );
+    let abandoned_defaults =
+        inherited_snapshot.child_default_secondaries(&environments.environment_manager);
+    let [DefaultSecondaryEnvironment::InitiallyUnavailable(abandoned)] =
+        abandoned_defaults.as_slice()
+    else {
+        panic!("third child must inherit eligibility");
+    };
+    let abandoned_snapshot = child_environments.snapshot_for_eviction(&abandoned_defaults);
+    abandoned.shutdown();
+    drop(abandoned_snapshot);
+    assert!(
+        abandoned
+            .eviction_authority
+            .as_ref()
+            .unwrap()
+            .is_cancelled(),
+        "a stopped session's abandoned eviction must revoke its policy authority"
+    );
     original.revoke_inherited_authority();
     assert!(
         child.revoked.is_cancelled(),
         "a parent settings change revokes children"
+    );
+    assert!(
+        retained.revoked.is_cancelled(),
+        "evicted eligibility must follow owner revocation"
     );
     assert!(
         inherited_snapshot
