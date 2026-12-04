@@ -38,9 +38,9 @@ use tracing_test::internal::MockWriter;
 
 use super::*;
 
-#[test]
-fn failed_environment_cannot_be_inherited_by_spawn_agent() {
-    let snapshot = super::TurnEnvironmentSnapshot {
+#[tokio::test]
+async fn failed_environment_cannot_be_inherited_by_spawn_agent() {
+    let mut snapshot = super::TurnEnvironmentSnapshot {
         environments: vec![super::TurnEnvironmentState::Failed {
             required_skills: Vec::new(),
             selection: TurnEnvironmentSelection {
@@ -61,6 +61,33 @@ fn failed_environment_cannot_be_inherited_by_spawn_agent() {
             .to_string()
             .contains("cannot inherit a failed environment")
     );
+    let super::TurnEnvironmentState::Failed { selection, .. } = &mut snapshot.environments[0]
+    else {
+        panic!("expected unavailable environment");
+    };
+    selection.config = EnvironmentConfigState::StartupUnavailable;
+    let selection = selection.clone();
+    assert_eq!(
+        snapshot.to_spawn_selections().expect("startup rejection"),
+        vec![selection.clone()],
+    );
+    assert_eq!(
+        snapshot.inheritable_requests(),
+        vec![selection.clone().into_request()]
+    );
+    let manager = Arc::new(environment_manager_without_environments());
+    assert!(manager.get_environment(&selection.environment_id).is_none());
+    let environments =
+        resolve_turn_environments(manager, std::slice::from_ref(&selection)).await;
+    environments.update_configured_selections(std::slice::from_ref(&selection));
+    assert_eq!(environments.selections(), vec![selection.clone()]);
+    assert_eq!(
+        environments.configured_snapshot_now().all_selections(),
+        vec![selection.clone()],
+    );
+    let snapshot = environments.snapshot().await;
+    assert_eq!(snapshot.all_selections(), vec![selection]);
+    assert!(snapshot.primary().is_none());
 }
 
 pub(super) fn test_environment_config() -> EnvironmentConfig {
