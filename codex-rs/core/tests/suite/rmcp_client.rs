@@ -113,6 +113,7 @@ use core_test_support::skip_if_wine_exec;
 use core_test_support::stdio_server_bin;
 use core_test_support::submit_thread_settings;
 use core_test_support::test_codex::TestCodex;
+use core_test_support::test_codex::TestCodexBuilder;
 use core_test_support::test_codex::test_codex;
 use core_test_support::test_codex::test_env;
 use core_test_support::test_codex::turn_permission_fields;
@@ -226,6 +227,18 @@ enum McpCallEvent {
 }
 
 const REMOTE_MCP_ENVIRONMENT: &str = "remote";
+
+pub(super) fn test_codex_with_mcp_sharing(enabled: bool) -> TestCodexBuilder {
+    // The first turn reloads mcp_connection_sharing from config.toml. An in-memory
+    // override alone can switch protocols between startup and the first tool call.
+    test_codex().with_pre_build_hook(move |home| {
+        fs::write(
+            home.join("config.toml"),
+            format!("[features]\nmcp_connection_sharing = {enabled}\n"),
+        )
+        .expect("configure stdio protocol discovery for the test");
+    })
+}
 
 pub(super) fn remote_aware_environment_id() -> String {
     if is_remote_test_environment() {
