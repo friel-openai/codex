@@ -6,6 +6,7 @@ use codex_code_mode_runtime::ToolPreload;
 use futures::FutureExt;
 use futures::StreamExt;
 use pretty_assertions::assert_eq;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::sleep;
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -303,6 +304,178 @@ async fn execute_stream_starts_immediately_and_wait_preserves_missing_cells() {
         missing.state,
         Some(proto::wait_response::State::MissingCell(_))
     ));
+}
+
+#[tokio::test]
+async fn completed_uncollected_cell_releases_capacity_for_another_session() {
+    let host = GrpcCodeModeHost::new();
+    let all_but_one = Arc::clone(&host.state.limits.active_cell_permits)
+        .acquire_many_owned((crate::MAX_ACTIVE_CELLS - 1) as u32)
+        .await
+        .unwrap();
+    let (a, _a_events) = open_session(&host).await;
+    let (b, _b_events) = open_session(&host).await;
+    let mut request = execute_request(&a, "a-exec", r#"yield_control(); text("after");"#);
+    request.yield_time_ms = Some(60_000);
+    let (cell_id, mut a_execution) = execute_events(&host, request).await;
+    assert!(matches!(
+        a_execution.next().await.unwrap().unwrap().event,
+        Some(proto::execute_event::Event::Outcome(
+            proto::ExecutionOutcome {
+                outcome: Some(proto::execution_outcome::Outcome::Yielded(_)),
+                ..
+            }
+        ))
+    ));
+
+    // This acquisition completes only when the first cell has stopped and released its permit.
+    let available = Arc::clone(&host.state.limits.active_cell_permits)
+        .acquire_owned()
+        .await
+        .unwrap();
+    drop(available);
+    let mut b_request = execute_request(&b, "b-exec", r#"text("other");"#);
+    b_request.yield_time_ms = Some(60_000);
+    let (_, mut b_execution) = execute_events(&host, b_request).await;
+    let outcome = b_execution.next().await.unwrap().unwrap();
+    assert!(matches!(
+        outcome.event,
+        Some(proto::execute_event::Event::Outcome(
+            proto::ExecutionOutcome {
+                outcome: Some(proto::execution_outcome::Outcome::Completed(_)),
+                ..
+            }
+        ))
+    ));
+    let result = host
+        .wait(Request::new(proto::WaitRequest {
+            session_id: a,
+            cell_id,
+            wait_id: "collect-a".into(),
+            yield_time_ms: 60_000,
+            max_output_tokens: None,
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(proto::wait_response::State::LiveCell(outcome)) = result.state else {
+        panic!("expected retained result")
+    };
+    assert_eq!(only_text(&outcome.content_items), "after");
+    assert!(matches!(
+        outcome.outcome,
+        Some(proto::execution_outcome::Outcome::Completed(_))
+    ));
+    drop(all_but_one);
+}
+
+#[tokio::test]
+async fn yielded_running_cell_still_holds_capacity_for_other_sessions() {
+    let host = GrpcCodeModeHost::new();
+    let all_but_one = Arc::clone(&host.state.limits.active_cell_permits)
+        .acquire_many_owned((crate::MAX_ACTIVE_CELLS - 1) as u32)
+        .await
+        .unwrap();
+    let (a, _a_events) = open_session(&host).await;
+    let (b, _b_events) = open_session(&host).await;
+    let mut request = execute_request(
+        &a,
+        "a-exec",
+        "yield_control(); await new Promise(() => {});",
+    );
+    request.yield_time_ms = Some(60_000);
+    let (cell_id, mut execution) = execute_events(&host, request).await;
+    assert!(matches!(
+        execution.next().await.unwrap().unwrap().event,
+        Some(proto::execute_event::Event::Outcome(
+            proto::ExecutionOutcome {
+                outcome: Some(proto::execution_outcome::Outcome::Yielded(_)),
+                ..
+            }
+        ))
+    ));
+    let error = host
+        .execute(Request::new(execute_request(&b, "b-exec", "text('b');")))
+        .await
+        .err()
+        .expect("running cell holds the last permit");
+    assert_eq!(error.code(), Code::ResourceExhausted);
+    host.terminate(Request::new(proto::TerminateRequest {
+        session_id: a,
+        cell_id,
+        max_output_tokens: None,
+    }))
+    .await
+    .unwrap();
+    let available = Arc::clone(&host.state.limits.active_cell_permits)
+        .acquire_owned()
+        .await
+        .unwrap();
+    drop(available);
+    let (_, mut b_execution) =
+        execute_events(&host, execute_request(&b, "b-retry", "text('b');")).await;
+    assert!(b_execution.next().await.unwrap().is_ok());
+    drop(all_but_one);
+}
+
+#[tokio::test]
+async fn evicted_completed_result_is_reported_as_expired() {
+    let host = GrpcCodeModeHost::new();
+    let all_but_one = Arc::clone(&host.state.limits.active_cell_permits)
+        .acquire_many_owned((crate::MAX_ACTIVE_CELLS - 1) as u32)
+        .await
+        .unwrap();
+    let (session_id, _events) = open_session(&host).await;
+    let mut first_cell = None;
+    for i in 0..129 {
+        let mut request = execute_request(
+            &session_id,
+            &format!("execution-{i}"),
+            "yield_control(); text('result');",
+        );
+        request.yield_time_ms = Some(60_000);
+        let (cell_id, mut execution) = execute_events(&host, request).await;
+        first_cell.get_or_insert(cell_id);
+        assert!(matches!(
+            execution.next().await.unwrap().unwrap().event,
+            Some(proto::execute_event::Event::Outcome(
+                proto::ExecutionOutcome {
+                    outcome: Some(proto::execution_outcome::Outcome::Yielded(_)),
+                    ..
+                }
+            ))
+        ));
+        drop(
+            Arc::clone(&host.state.limits.active_cell_permits)
+                .acquire_owned()
+                .await
+                .unwrap(),
+        );
+    }
+    let outcome = host
+        .wait(Request::new(proto::WaitRequest {
+            session_id,
+            cell_id: first_cell.unwrap(),
+            wait_id: "collect-expired".into(),
+            yield_time_ms: 60_000,
+            max_output_tokens: None,
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let Some(proto::wait_response::State::MissingCell(outcome)) = outcome.state else {
+        panic!("expected expired cell")
+    };
+    let Some(proto::execution_outcome::Outcome::Completed(completed)) = outcome.outcome else {
+        panic!("expected error result")
+    };
+    assert!(
+        completed
+            .error_text
+            .unwrap()
+            .contains("completed result expired due to retention limits")
+    );
+    drop(all_but_one);
 }
 
 /// Missing, empty, and explicit default namespaces identify the same subscribed tool.

@@ -30,6 +30,19 @@ pub(crate) enum OutputCollector {
 }
 
 impl OutputCollector {
+    /// Heap capacity owned by this collector, excluding fixed actor metadata.
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        match self {
+            Self::Client(items) => items.iter().fold(
+                items
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<OutputItem>()),
+                |total, item| total.saturating_add(item_allocated_bytes(item)),
+            ),
+            Self::Server(Some(output)) => output.allocated_bytes(),
+            Self::Server(None) => 0,
+        }
+    }
     pub(crate) fn new(mode: CodeModeOutputTruncation) -> Self {
         match mode {
             CodeModeOutputTruncation::Client => Self::Client(Vec::new()),
@@ -85,6 +98,14 @@ impl OutputCollector {
             Self::Server(Some(output)) => output.into_collected_output(),
             Self::Server(None) => CollectedOutput::default(),
         }
+    }
+}
+
+fn item_allocated_bytes(item: &OutputItem) -> usize {
+    match item {
+        OutputItem::InputText { text } => text.capacity(),
+        OutputItem::InputImage { image_url, .. } => image_url.capacity(),
+        OutputItem::InputAudio { audio_url } => audio_url.capacity(),
     }
 }
 
