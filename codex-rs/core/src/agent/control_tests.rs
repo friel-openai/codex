@@ -221,6 +221,11 @@ async fn test_config_with_cli_overrides(
         "model".to_string(),
         TomlValue::String("gpt-5.5".to_string()),
     ));
+    // These fixtures use a dummy API key and the bundled catalog, not a discovery endpoint.
+    cli_overrides.push((
+        "features.api_key_model_discovery".to_string(),
+        TomlValue::Boolean(false),
+    ));
     let config = ConfigBuilder::without_managed_config_for_tests()
         .codex_home(home.path().to_path_buf())
         .cli_overrides(cli_overrides)
@@ -4916,20 +4921,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
             &[spawn_agent_call(&parent_spawn_call_id)],
         )
         .await;
+    let mut inherited_context = ResponseItem::Message {
+        status: None,
+        encrypted_content: None,
+        id: None,
+        role: "developer".to_string(),
+        content: vec![ContentItem::InputText {
+            text: "id-less inherited context".to_string(),
+        }],
+        phase: None,
+        internal_chat_message_metadata_passthrough: None,
+    };
     parent_thread
         .session
         .persist_rollout_items(&[
-            rollout_response_item(ResponseItem::Message {
-                status: None,
-                encrypted_content: None,
-                id: None,
-                role: "developer".to_string(),
-                content: vec![ContentItem::InputText {
-                    text: "id-less inherited context".to_string(),
-                }],
-                phase: None,
-                internal_chat_message_metadata_passthrough: None,
-            }),
+            rollout_response_item(inherited_context.clone()),
             RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
                 content_token_count: None,
                 thread_id: parent_thread_id,
@@ -5048,11 +5054,26 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
         copied_idless_context.id().is_some_and(|id| !id.is_empty()),
         "copied model context should receive response item ids before persistence"
     );
-    assert!(
+    inherited_context.set_id(copied_idless_context.id().cloned());
+    assert_eq!(copied_idless_context.item, inherited_context);
+    // Replay classifies unannotated legacy content without rewriting the copied record.
+    let ResponseItem::Message {
+        internal_chat_message_metadata_passthrough,
+        ..
+    } = &mut inherited_context
+    else {
+        unreachable!("inherited context is a message");
+    };
+    *internal_chat_message_metadata_passthrough = Some(InternalChatMessageMetadataPassthrough {
+        content_item_kinds: Some(vec![ContentItemKind("unknown".to_string())]),
+        ..Default::default()
+    });
+    assert_eq!(
         child_history
             .raw_items()
-            .any(|item| item == &copied_idless_context.item),
-        "the child should see the same backfilled item that was persisted"
+            .find(|item| item.id() == copied_idless_context.id()),
+        Some(&inherited_context),
+        "the child should see the backfilled item with its replay annotations"
     );
     let copied_parent_context_count = lines
         .iter()
@@ -5094,12 +5115,17 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
         .get_thread(resumed_thread_id)
         .await
         .expect("resumed copied-prefix child should be registered");
+    let resumed_history = resumed_thread.session.clone_history().await;
     assert!(
-        history_contains_text(
-            resumed_thread.session.clone_history().await.raw_items(),
-            "paginated parent context",
-        ),
+        history_contains_text(resumed_history.raw_items(), "paginated parent context"),
         "resumed copied-prefix child should reconstruct inherited model context"
+    );
+    assert_eq!(
+        resumed_history
+            .raw_items()
+            .find(|item| item.id() == copied_idless_context.id()),
+        Some(&inherited_context),
+        "cold resume should preserve the backfilled ID and replay annotations"
     );
 
     let _ = harness
@@ -5842,6 +5868,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool) 
         .cloned()
         .collect::<Vec<_>>();
     assert_eq!(recorded_parent_items.len(), items.len());
+    for (index, expected) in items.iter_mut().enumerate() {
+        let metadata = expected.metadata.as_mut().expect("source metadata");
+        metadata.history_sequence = Some(index as u64 + 1);
+        metadata.sampled_through_sequence = Some(0);
+    }
     if !compacted {
         for (expected, recorded) in items.iter_mut().zip(&recorded_parent_items) {
             let source = recorded
