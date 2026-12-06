@@ -1,0 +1,7 @@
+Keep unrelated executor discovery out of Guardian review deadlines
+
+An isolated Guardian reviewer inherited every selected executor and waited for plugin and skill inventories before sending its first model request. One unresponsive executor could exhaust the review deadline even for a local action.
+
+Skip inventory prewarm, V1 root resolution and V2 discovery only when the isolated reviewer does not use skills, plugins or hooks. Keep the issuing step's environments, instructions, target permissions and authorization checks.
+
+Hold each discovery RPC on a connected secondary. Verify the parent still requests discovery, the reviewer handles an MCP approval and a remote denial on the same thread, and a missing target is refused before inference.

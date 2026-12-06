@@ -410,6 +410,8 @@
         "guardian::tests::guardian_ultrafast_usage_limit_falls_back_and_reuses_fast_during_cooldown",
         "guardian::tests::guardian_ultrafast_uses_bundled_reviewer_effort::default_excludes_bundled_reviewer",
         "guardian::tests::guardian_ultrafast_uses_bundled_reviewer_effort::ultrafast_uses_bundled_sol_low",
+        "guardian::tests::isolated_review_does_not_wait_for_executor_inventory::executor_inventory",
+        "guardian::tests::isolated_review_does_not_wait_for_executor_inventory::selected_root",
         "independent_thread::fork::section::tests::duplicate_names_are_reported_without_mutation",
         "independent_thread::fork::section::tests::explicit_existing_section_overrides_inheritance::inherit_disabled",
         "independent_thread::fork::section::tests::explicit_existing_section_overrides_inheritance::inherit_enabled",
