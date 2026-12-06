@@ -1,0 +1,521 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index 5c75713b784ac5e838275653391f9603b10edb51..f1d79884fbc2f098667d8b1920586380505fc65d 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -5833,8 +5833,8 @@ impl ThreadRequestProcessor {
+         // Resume already tolerates rejected ordinary records in the mutable root. History pages
+         // must use the same records rather than failing while constructing resume cursors.
+         // Reference expansion still validates ancestors; publication readers remain strict.
+-        let (active_lines, _, _) =
+-            codex_rollout::RolloutRecorder::load_rollout_lines(rollout_path).await?;
++        let active_lines =
++            codex_thread_store::LocalThreadStore::load_history_window_lines(rollout_path).await?;
+         let cross_thread_history_base = active_lines.first().is_some_and(|line| {
+             matches!(&line.item, RolloutItem::SessionMeta(meta)
+                 if meta.meta.forked_from_id.is_some()
+diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
+index 615b48f4c5454710d053a8d2c32c8090bf696724..2cbb6bb741672932ad2c3871f4955bfeb22ca65e 100644
+--- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
++++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
+@@ -613,6 +613,90 @@ async fn paginated_stored_thread_reads_unprojected_turns_through_read_apis() ->
+     Ok(())
+ }
+
++#[tokio::test]
++async fn unprojected_pages_refuse_unverified_zero_bytes() -> Result<()> {
++    let server = create_mock_responses_server_repeating_assistant("Done").await;
++    let home = TempDir::new()?;
++    MockResponsesConfig::new(&server.uri())
++        .disable_feature(Feature::BackgroundPaginatedRolloutMigration)
++        .write(home.path())?;
++    let mut mcp = TestAppServer::builder()
++        .with_codex_home(home.path())
++        .without_auto_env()
++        .build_initialized()
++        .await?;
++    for (stamp, aligned) in [
++        ("2025-01-05T12-00-00", true),
++        ("2025-01-05T12-00-01", false),
++    ] {
++        let id = create_fake_paginated_rollout(
++            home.path(),
++            stamp,
++            "2025-01-05T12:00:00Z",
++            "saved",
++            Some("mock_provider"),
++            None,
++        )?;
++        let root = rollout_path(home.path(), stamp, &id);
++        let mut bytes = std::fs::read(&root)?;
++        app_test_support::append_fake_paginated_user_message(&root, &id, "after").await?;
++        let later = std::fs::read(&root)?.split_off(bytes.len());
++        let start = bytes.len();
++        let end = (start + 1).next_multiple_of(4096) + usize::from(!aligned);
++        bytes.resize(end, 0);
++        for appended in [false, true] {
++            if appended {
++                bytes.push(b'\n');
++                bytes.extend_from_slice(&later);
++            }
++            std::fs::write(&root, &bytes)?;
++            if appended && aligned {
++                let page = read_turns_page(
++                    &mut mcp,
++                    codex_protocol::ThreadId::from_string(&id)?,
++                    None,
++                    Some(10),
++                    SortDirection::Asc,
++                    Some(TurnItemsView::Full),
++                )
++                .await?;
++                assert_eq!(turn_user_texts(&page.data), vec!["after"]);
++            } else {
++                let cursor =
++                    serde_json::json!({"turnId":"saved-turn","includeAnchor":true}).to_string();
++                for (direction, cursor) in [
++                    (SortDirection::Asc, None),
++                    (SortDirection::Desc, None),
++                    (SortDirection::Asc, Some(cursor)),
++                ] {
++                    let request = mcp
++                        .send_thread_turns_list_request(ThreadTurnsListParams {
++                            thread_id: id.clone(),
++                            cursor,
++                            limit: Some(10),
++                            sort_direction: Some(direction),
++                            items_view: Some(TurnItemsView::NotLoaded),
++                        })
++                        .await?;
++                    let error = timeout(
++                        DEFAULT_READ_TIMEOUT,
++                        mcp.read_stream_until_error_message(RequestId::Integer(request)),
++                    )
++                    .await??
++                    .error;
++                    assert_eq!(error.code, -32603);
++                    assert!(
++                        error.message.contains(&format!("JSONL byte {start}")),
++                        "{error:?}"
++                    );
++                }
++            }
++            assert_eq!(std::fs::read(&root)?, bytes);
++        }
++    }
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn direct_items_page_reads_compressed_leaf_at_recorded_plain_path() -> Result<()> {
+     let server = create_mock_responses_server_repeating_assistant("Done").await;
+diff --git a/codex-rs/rollout/src/session_index_tests.rs b/codex-rs/rollout/src/session_index_tests.rs
+index acd801d332b332e06dbc5523afd681f1c8ff8806..f92c3d0786e86f6adc74ddf0287937d800fdee16 100644
+--- a/codex-rs/rollout/src/session_index_tests.rs
++++ b/codex-rs/rollout/src/session_index_tests.rs
+@@ -447,15 +447,17 @@ async fn find_thread_names_by_ids_skips_unusable_names_and_reads_across_chunks()
+     let temp = TempDir::new()?;
+     let path = session_index_path(temp.path());
+     let renamed = ThreadId::new();
++    let cleared = ThreadId::new();
+     let older = ThreadId::new();
+     let missing = ThreadId::new();
+     let mut contents = String::new();
+     for (id, thread_name) in [
+         (renamed, "original".to_string()),
++        (cleared, "previous name".to_string()),
+         (older, "  older name  ".to_string()),
+         (ThreadId::new(), "unrelated".repeat(/*n*/ 10_000)),
+         (renamed, "  最新 café  ".to_string()),
+-        (renamed, " \t ".to_string()),
++        (cleared, " \t ".to_string()),
+     ] {
+         let entry = SessionIndexEntry {
+             id,
+@@ -470,6 +472,8 @@ async fn find_thread_names_by_ids_skips_unusable_names_and_reads_across_chunks()
+     std::fs::write(path, contents)?;
+
+     for (ids, expected) in [
++        // A complete blank entry clears the name. Malformed records do not.
++        (HashSet::from([cleared]), HashMap::new()),
+         (
+             HashSet::from([renamed]),
+             HashMap::from([(renamed, "最新 café".to_string())]),
+@@ -482,7 +486,7 @@ async fn find_thread_names_by_ids_skips_unusable_names_and_reads_across_chunks()
+             ]),
+         ),
+         (
+-            HashSet::from([renamed, older, missing]),
++            HashSet::from([renamed, older, cleared, missing]),
+             HashMap::from([
+                 (renamed, "最新 café".to_string()),
+                 (older, "older name".to_string()),
+diff --git a/codex-rs/rollout/src/tests.rs b/codex-rs/rollout/src/tests.rs
+index aa4be0a246a446b14f48903b3ba6e652bbd55c82..fc6d9c1e650ee2377a48e440b6b4ae5d70f6e74d 100644
+--- a/codex-rs/rollout/src/tests.rs
++++ b/codex-rs/rollout/src/tests.rs
+@@ -2711,13 +2711,20 @@ async fn assert_filesystem_listing_pages(
+                 .collect::<Vec<_>>(),
+             "first page for {layout:?}, {sort_key:?}",
+         );
+-        let cursor = first.next_cursor.expect("third matching thread exists");
++        let token = serde_json::to_value(first.next_cursor.expect("third matching thread exists"))?;
+         if sort_key == ThreadSortKey::RecencyAt {
+-            assert!(
+-                !serde_json::to_string(&cursor)?.contains('|'),
+-                "filesystem recency cursors retain their timestamp-only representation",
++            let timestamp = first.items[1]
++                .recency_at
++                .as_deref()
++                .expect("recency timestamp");
++            let id = Uuid::from_u128(expected[1]);
++            assert_eq!(
++                token,
++                serde_json::Value::String(format!("{timestamp}|{id}")),
++                "recency cursors need the last row's ID to resume within a timestamp tie",
+             );
+         }
++        let cursor: Cursor = serde_json::from_value(token)?;
+
+         let second = get_threads_in_root(
+             root.to_path_buf(),
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index 50e79a17430d9951368422909fcd20340444512e..2a6089e8517d4fcc3ddfd2141db5eafa45d48db7 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -2853,6 +2853,233 @@ fn warn_verified_padding(rollout_id: ThreadId, count: usize, last: (u64, u64)) {
+     );
+ }
+
++fn aligned_zero_padding(body: &[u8], newline: u64) -> bool {
++    !body.is_empty()
++        && body.len() < 4096
++        && newline.is_multiple_of(4096)
++        && body.iter().all(|b| *b == 0)
++}
++
++fn unterminated_zeros(end: u64) -> String {
++    format!(
++        "unterminated zero bytes through exclusive offset {end}; no complete next ordinal to verify. Preserve the rollout and check for an interrupted write"
++    )
++}
++
++impl LocalThreadStore {
++    /// Load the active root for compatibility pages. The reverse reader also falls
++    /// back here on a rejected record. Never apply this to an ancestor: only its
++    /// selected prefix is visible, and the reference reader enforces that cutoff.
++    pub async fn load_history_window_lines(
++        path: &Path,
++    ) -> io::Result<Vec<codex_rollout::RolloutLine>> {
++        let before = HistoryWindowRoot::capture(path).await;
++        match load_selected_window(path, before).await {
++            // Compression can replace the plain name between selection and open.
++            Err(error) if error.kind() == io::ErrorKind::NotFound => {
++                load_selected_window(path, HistoryWindowRoot::capture(path).await).await
++            }
++            result => result,
++        }
++    }
++}
++
++async fn load_selected_window(
++    path: &Path,
++    before: Option<HistoryWindowRoot>,
++) -> io::Result<Vec<codex_rollout::RolloutLine>> {
++    let (lines, _, rejected) = match &before {
++        Some(root) => codex_rollout::RolloutRecorder::load_rollout_lines_exact(&root.path).await?,
++        None => codex_rollout::RolloutRecorder::load_rollout_lines(path).await?,
++    };
++    if rejected == 0 {
++        return Ok(lines);
++    }
++    let Some(codex_rollout::RolloutItem::SessionMeta(meta)) = lines.first().map(|line| &line.item)
++    else {
++        return Ok(lines);
++    };
++    if meta.meta.history_mode != ThreadHistoryMode::Paginated {
++        return Ok(lines);
++    }
++
++    // Only rejected roots need a second read. The compatibility decoder does
++    // not retain physical offsets, duplicate fields or the presence of a LF.
++    let changed =
++        || io::Error::other("selected rollout changed during history verification; retry");
++    let before = before.ok_or_else(changed)?;
++    let physical = before.clone();
++    let rollout_id = codex_rollout::rollout_id_from_path(&physical.path).unwrap_or(meta.meta.id);
++    let contiguous = lines.windows(2).all(|pair| {
++        pair[1].ordinal.is_some()
++            && pair[0].ordinal.and_then(|n| n.checked_add(1)) == pair[1].ordinal
++    });
++    let cancel = ScanCancellation::default();
++    let stop = cancel.0.clone();
++    let padding = tokio::task::spawn_blocking(move || {
++        let file = std::fs::File::open(&physical.path)?;
++        if HistoryWindowRoot::from_metadata(physical.path.clone(), &file.metadata()?).as_ref()
++            != Some(&physical)
++        {
++            return Err(changed());
++        }
++        let file = file.take(physical.size);
++        let source: Box<dyn Read> = if physical.path.extension().is_some_and(|ext| ext == "zst") {
++            Box::new(zstd::stream::read::Decoder::new(ScanReader {
++                inner: file,
++                stop: stop.clone(),
++            })?)
++        } else {
++            Box::new(file)
++        };
++        let reader = io::BufReader::new(ScanReader {
++            inner: source,
++            stop: stop.clone(),
++        });
++        verify_root_zeros(reader, rollout_id, contiguous, rejected, &stop)
++    })
++    .await
++    .map_err(io::Error::other)??;
++    if HistoryWindowRoot::capture(path).await.as_ref() != Some(&before) {
++        return Err(changed());
++    }
++    if let Some(last) = padding {
++        if before.identity.is_none() {
++            return Err(io::Error::other(
++                "cannot verify zero padding without a stable rollout file identity",
++            ));
++        }
++        warn_verified_padding(rollout_id, rejected, last);
++    }
++    Ok(lines)
++}
++
++/// Bind the compatibility decoder and the physical record check to the same root.
++#[derive(Clone, PartialEq, Eq)]
++struct HistoryWindowRoot {
++    path: PathBuf,
++    size: u64,
++    modified: std::time::SystemTime,
++    // FileIdentity also checks the device, inode and change time on Unix.
++    identity: Option<FileIdentity>,
++}
++
++impl HistoryWindowRoot {
++    async fn capture(path: &Path) -> Option<Self> {
++        let plain = codex_rollout::plain_rollout_path(path);
++        if let Ok(meta) = tokio::fs::symlink_metadata(&plain).await {
++            return Self::from_metadata(plain, &meta);
++        }
++        let path = codex_rollout::existing_rollout_path(path).await?;
++        let meta = tokio::fs::symlink_metadata(&path).await.ok()?;
++        Self::from_metadata(path, &meta)
++    }
++
++    fn from_metadata(path: PathBuf, meta: &std::fs::Metadata) -> Option<Self> {
++        meta.is_file().then_some(Self {
++            path,
++            size: meta.len(),
++            modified: meta.modified().ok()?,
++            identity: file_identity(meta),
++        })
++    }
++}
++
++fn verify_root_zeros(
++    mut reader: impl BufRead,
++    rollout_id: ThreadId,
++    contiguous: bool,
++    rejected: usize,
++    stop: &AtomicBool,
++) -> io::Result<Option<(u64, u64)>> {
++    let conflict = |offset: u64, reason: &str| {
++        io::Error::new(
++            io::ErrorKind::InvalidData,
++            format!(
++                "could not read the selected rollout: rollout {rollout_id} at JSONL byte {offset}: {reason}"
++            ),
++        )
++    };
++    let mut offset = 0_u64;
++    let mut bytes = Vec::new();
++    let mut count = 0;
++    let mut last = None;
++    let mut pending = None;
++    let mut oversized = false;
++    loop {
++        let preceding = if !oversized && reader.fill_buf()?.first() == Some(&0) {
++            std::mem::take(&mut bytes)
++        } else {
++            Vec::new()
++        };
++        bytes.clear();
++        let len = reader
++            .by_ref()
++            .take((MAX_SCAN_RECORD_BYTES + 1) as u64)
++            .read_until(b'\n', &mut bytes)?;
++        if let Some((start, expected)) = pending.take()
++            && padding_neighbor_ordinal(&bytes, stop)? != Some(expected)
++        {
++            return Err(conflict(
++                start,
++                "padding must precede a complete, unambiguous record with the next ordinal",
++            ));
++        }
++        if len == 0 {
++            break;
++        }
++        let next = offset
++            .checked_add(len as u64)
++            .ok_or_else(|| io::Error::other("history offset overflow"))?;
++        if bytes.contains(&0) {
++            check_scan_cancelled(stop)?;
++            let Some(body) = bytes.strip_suffix(b"\n") else {
++                if !oversized && len <= MAX_SCAN_RECORD_BYTES && bytes.iter().all(|byte| *byte == 0)
++                {
++                    return Err(conflict(offset, &unterminated_zeros(next)));
++                }
++                return Err(conflict(offset, "invalid zero bytes in a partial record"));
++            };
++            if oversized || !aligned_zero_padding(body, next - 1) {
++                return Err(conflict(offset, "not a blank line or aligned zero padding"));
++            }
++            let Some(expected) =
++                padding_neighbor_ordinal(&preceding, stop)?.and_then(|n| n.checked_add(1))
++            else {
++                return Err(conflict(
++                    offset,
++                    "padding requires a complete numbered predecessor",
++                ));
++            };
++            if !contiguous {
++                return Err(conflict(
++                    offset,
++                    "padding requires consecutive recorded ordinals",
++                ));
++            }
++            pending = Some((offset, expected));
++            count += 1;
++            last = Some((offset, next));
++        }
++        let continued = oversized;
++        oversized = bytes.last() != Some(&b'\n');
++        if continued {
++            // A final chunk of an oversized record is not a complete predecessor.
++            bytes.clear();
++        }
++        offset = next;
++    }
++    if let Some(last) = last
++        && count != rejected
++    {
++        return Err(conflict(
++            last.0,
++            "additional rejected records prevent padding verification",
++        ));
++    }
++    Ok(last)
++}
++
+ /// Streams the exact selected prefix and validates both recorded boundary coordinates.
+ fn scan_source(
+     segment: &RolloutLineageSegment,
+@@ -3044,12 +3271,7 @@ fn scan_source(
+         if bytes.last() != Some(&b'\n') {
+             if padding_cutoff == Some(next) && bytes.iter().all(|byte| *byte == 0) {
+                 check_scan_cancelled(stop)?;
+-                return Err(padding_conflict(
+-                    offset,
+-                    &format!(
+-                        "unterminated zero bytes through exclusive offset {next}; no complete next ordinal to verify. Preserve the rollout and check for an interrupted write"
+-                    ),
+-                ));
++                return Err(padding_conflict(offset, &unterminated_zeros(next)));
+             }
+             return Ok(None);
+         }
+@@ -3085,11 +3307,7 @@ fn scan_source(
+                     // An interrupted append can leave zeros up to the next 4 KiB
+                     // boundary, then the writer's separating LF. Never strip bytes
+                     // from a partial JSON object or infer a missing ordinal.
+-                    if contains_zero
+-                        && (body.len() >= 4096
+-                            || !(next - 1).is_multiple_of(4096)
+-                            || !body.iter().all(|b| *b == 0))
+-                    {
++                    if contains_zero && !aligned_zero_padding(body, next - 1) {
+                         return Err(padding_conflict(
+                             offset,
+                             "not a blank line or aligned zero padding",
+@@ -3474,6 +3692,75 @@ mod tests {
+     use super::has_canonical_compacted_header;
+     use super::truncated_record_header;
+
++    #[tokio::test]
++    async fn history_window_decodes_the_selected_physical_root() {
++        use codex_protocol::protocol::SessionMeta;
++        use codex_protocol::protocol::SessionMetaLine;
++        use codex_protocol::protocol::ThreadHistoryMode;
++        use codex_rollout::RolloutItem;
++        use codex_rollout::RolloutLine;
++
++        let home = tempfile::tempdir().unwrap();
++        let plain = home.path().join("selected.jsonl");
++        let compressed = plain.with_extension("jsonl.zst");
++        let mut clean = serde_json::to_vec(&RolloutLine {
++            timestamp: "2026-07-16T00:00:00Z".to_string(),
++            ordinal: Some(0),
++            item: RolloutItem::SessionMeta(Box::new(SessionMetaLine {
++                meta: SessionMeta {
++                    id: codex_protocol::ThreadId::new(),
++                    history_mode: ThreadHistoryMode::Paginated,
++                    ..Default::default()
++                },
++                git: None,
++            })),
++        })
++        .unwrap();
++        clean.push(b'\n');
++        let damaged = [clean.as_slice(), &[0; 17]].concat();
++        std::fs::write(
++            &compressed,
++            zstd::stream::encode_all(damaged.as_slice(), 1).unwrap(),
++        )
++        .unwrap();
++        let captured = super::HistoryWindowRoot::capture(&plain).await.unwrap();
++        assert_eq!(captured.path, compressed);
++        // A plain sibling appearing after selection must not supply clean decoded
++        // lines while the physical verification is bound to the compressed file.
++        std::fs::write(&plain, &clean).unwrap();
++        let Err(error) = super::load_selected_window(&plain, Some(captured)).await else {
++            panic!("the plain sibling must not hide a damaged selected archive");
++        };
++        assert!(
++            error.to_string().contains("unterminated zero bytes"),
++            "{error}"
++        );
++        let lines = super::LocalThreadStore::load_history_window_lines(&plain)
++            .await
++            .unwrap();
++        assert_eq!(lines.len(), 1);
++        std::fs::remove_file(&plain).unwrap();
++        std::fs::write(
++            &compressed,
++            zstd::stream::encode_all(clean.as_slice(), 1).unwrap(),
++        )
++        .unwrap();
++        assert_eq!(
++            super::LocalThreadStore::load_history_window_lines(&plain)
++                .await
++                .unwrap()
++                .len(),
++            1
++        );
++        assert!(!plain.exists());
++        std::fs::remove_file(&compressed).unwrap();
++        assert!(
++            super::LocalThreadStore::load_history_window_lines(&plain)
++                .await
++                .is_err()
++        );
++    }
++
+     #[test]
+     fn compacted_ancestor_record_limits_preserve_validation_and_cutoffs() {
+         use codex_protocol::ThreadId;

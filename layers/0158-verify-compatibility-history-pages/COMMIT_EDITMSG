@@ -1,0 +1,3 @@
+Verify rejected zero records before returning compatibility history pages
+
+Check the selected physical root and consecutive ordinals before accepting interrupted padding. Report unresolved byte ranges without rewriting the source. Cover compressed replacement and refresh the cursor and cleared-name assertions.
