@@ -554,6 +554,7 @@ impl LocalAgentControl {
         let mut config = config;
         let runtime_approval_policy = config.permissions.approval_policy.value();
         let runtime_approvals_reviewer = config.approvals_reviewer;
+        config.model_reasoning_effort = stored_thread.reasoning_effort.clone();
         if let Some(role) = stored_thread
             .agent_role
             .as_deref()
@@ -562,13 +563,17 @@ impl LocalAgentControl {
             crate::agent::role::apply_role_to_config(&mut config, Some(role))
                 .await
                 .map_err(CodexErr::InvalidRequest)?;
+            // Only an owner reopening a cold child reapplies the current role's effort.
+            // Message delivery and eviction restore the child's saved choice.
+            if validated_owner.is_none() || evicted_environments.is_some() {
+                config.model_reasoning_effort = stored_thread.reasoning_effort.clone();
+            }
         }
         config.approvals_reviewer = runtime_approvals_reviewer;
         // Agent delivery inherits the sender's config, not the target's persistence policy.
         // Retain the target's own setting across eviction, including debug-materialized helpers.
         config.ephemeral = self.resumed_agent_is_ephemeral(&stored_thread);
-        // Role configuration supplies the agent-specific defaults. Persisted execution settings
-        // remain authoritative when a cold agent is loaded into a later root session.
+        // Keep the saved model and provider even if the role has changed.
         if config.model_provider_id != stored_thread.model_provider {
             config.model_provider = config
                 .model_providers
@@ -585,7 +590,6 @@ impl LocalAgentControl {
         if let Some(model) = &stored_thread.model {
             config.model = Some(model.clone());
         }
-        config.model_reasoning_effort = stored_thread.reasoning_effort.clone();
         let mut inherited_profile_rebinding = None;
         let mut captured_parent_environments = None;
         let mut deny_inherited_authority = false;
