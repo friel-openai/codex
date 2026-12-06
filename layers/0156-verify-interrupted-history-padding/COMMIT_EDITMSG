@@ -1,0 +1,7 @@
+Read verified history across blank lines and aligned zero padding
+
+An interrupted append can leave an empty line or zeros up to a 4 KiB boundary. Rejecting every such line makes an otherwise readable indexed thread fail to resume or list turns.
+
+In scan_source, require complete records with unique fields and consecutive explicit ordinals on both sides. Count the padding in JSONL offsets and the mutable root digest, not in ordinals. Keep predecessor cutoffs, source identity checks and append retries. Reject ambiguous gaps with a rollout ID and byte offset, without logging record contents or rewriting history.
+
+Exercise projected root pagination, cached predecessor reads, rewrite detection, compressed cutoffs, oversized records and cancellation.
