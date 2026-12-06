@@ -293,9 +293,32 @@ impl LocalAgentControl {
                     .await;
             }
 
-            let (multi_agent_version, _residency_pin) =
-                Box::pin(self.ensure_agent_loaded_locked(&state, config.clone(), agent_id)).await?;
+            let (multi_agent_version, _residency_pin) = Box::pin(self.ensure_agent_loaded_locked(
+                &state,
+                config.clone(),
+                agent_id,
+                /*validated_owner*/ None,
+            ))
+            .await?;
             let thread = state.get_thread(agent_id).await?;
+            if let AgentDeliveryInput::InterAgentCommunication {
+                communication,
+                context,
+            } = &input
+                && communication.trigger_turn
+                && thread.session_source.parent_thread_id() == Some(context.sender_thread_id)
+            {
+                lifecycle
+                    .complete_deferred_owner_secondary_eligibility(
+                        self.restore_deferred_owner_secondaries(
+                            &state,
+                            &thread,
+                            context.sender_thread_id,
+                            &config,
+                        ),
+                    )
+                    .await;
+            }
             if input.starts_turn() {
                 thread
                     .ensure_execution_capacity_for_turn_start(self)
