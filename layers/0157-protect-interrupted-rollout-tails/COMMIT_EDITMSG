@@ -1,0 +1,3 @@
+Protect interrupted rollout tails and sync history on shutdown
+
+Refuse to add a separator after terminal NUL bytes or replace a damaged compressed source. Report the byte range when the indexed reader rejects an unfinished tail or verifies padding. Sync materialized files and pending directory entries before acknowledging shutdown; leave ordinary flush and deferred creation unchanged.
