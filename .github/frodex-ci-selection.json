@@ -1348,6 +1348,7 @@
         "local::thread_history::read::tests::independent_store_rejects_stale_scan_after_publisher_process_death",
         "local::thread_history::read::tests::timed_out_scan_save_leaves_readable_history_and_rebuilds_after_restart",
         "local::thread_history::read::tests::scan_save_timeout_before_commit_does_not_publish_a_row",
+        "local::thread_history::read::tests::scan_save_reports_only_committed_inserts_and_keeps_the_previous_row",
         "local::thread_history::read::tests::timed_out_stale_scan_cleanup_errors_and_observer_revalidates",
         "local::thread_history::read::tests::first_fork_scan_does_not_replace_projection_readiness",
         "local::thread_history::read::tests::first_fork_scan_does_not_publish_with_a_missing_source",
