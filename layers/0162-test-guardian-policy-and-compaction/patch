@@ -1,0 +1,80 @@
+diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
+index cb893b867dcfa76e1a922b06183a995ecfff8791..940835226a68bb2a1dafd02283da2b0c248f24dd 100644
+--- a/codex-rs/core/src/guardian/tests.rs
++++ b/codex-rs/core/src/guardian/tests.rs
+@@ -2379,7 +2379,10 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
+     )
+     .await;
+
+-    let (mut session, mut turn) = guardian_test_session_and_turn(&server).await;
++    // A new durable reviewer persists the parent checkpoint before its first model request.
++    let codex_home = TempDir::new()?;
++    let (mut session, mut turn) =
++        guardian_test_session_and_turn_with_persistence(&server.uri(), Some(&codex_home)).await;
+     let mut reviewer_model = session
+         .services
+         .models_manager
+@@ -4577,10 +4580,7 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
+     .expect("guardian config");
+
+     assert_eq!(guardian_config.developer_instructions, None);
+-    assert_eq!(
+-        guardian_config.guardian_extra_policy.as_deref(),
+-        Some("Use the workspace-managed additional policy.")
+-    );
++    assert_eq!(guardian_config.guardian_extra_policy.as_deref(), extra);
+     assert_eq!(
+         guardian_config.base_instructions,
+         Some(
+@@ -4599,6 +4599,51 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
+             .expect_text()
+         )
+     );
++
++    skip_if_no_network!();
++    let server = start_mock_server().await;
++    let responses = mount_sse_once(
++        &server,
++        sse(vec![
++            ev_response_created("review"),
++            ev_assistant_message("assessment", r#"{"outcome":"deny"}"#),
++            ev_completed("review"),
++        ]),
++    )
++    .await;
++    let (mut session, mut turn) = guardian_test_session_and_turn(&server).await;
++    parent_config.model_provider = turn.config.model_provider.clone();
++    Arc::get_mut(&mut turn).expect("unshared turn").config = Arc::new(parent_config);
++    Arc::get_mut(&mut session)
++        .expect("unshared session")
++        .services
++        .models_manager = Arc::new(StaticModelsManager::new(
++        /*auth_manager*/ None,
++        ModelsResponse { models: vec![] },
++        codex_models_manager::ModelOrigin::ExplicitConfig,
++    ));
++    seed_guardian_parent_history(&session, &turn).await;
++    let mut context = GuardianReviewContext::from(&turn);
++    Arc::make_mut(&mut context.model_info).model = Arc::new(model);
++    let (outcome, _) = run_guardian_review_session_for_test(
++        session,
++        context,
++        guardian_exec_command_request("managed-policy"),
++        ApprovalRequestReasons::default(),
++        /*external_cancel*/ None,
++        /*max_attempts*/ 1,
++    )
++    .await;
++    assert!(
++        matches!(outcome, GuardianReviewOutcome::Completed(_)),
++        "{outcome:?}"
++    );
++    let instructions = responses.single_request().instructions_text();
++    assert!(instructions.contains(tenant.unwrap_or(CATALOG_POLICY)));
++    if let Some(extra) = extra {
++        assert!(instructions.contains(extra));
++    }
++    assert_eq!(Some(instructions), guardian_config.base_instructions);
+ }
+
+ // Keep the existing reviewer tests on the production decision path.

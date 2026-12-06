@@ -1,0 +1,3 @@
+Check managed Guardian instructions and persist the compaction fixture
+
+Compare each request with its expected tenant and extra policy. Give the durable reviewer a temporary SQLite store so the compaction test reaches the model after importing its checkpoint.
