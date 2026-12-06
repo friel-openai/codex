@@ -1,0 +1,3 @@
+Reuse verified same-owner predecessor scans during cold turn-page migration
+
+Prepare the scan when the local turn-page request first reads metadata. Reuse the existing migration reservations and revalidation before publishing it. Keep ordinary migration for unsupported owners, references and cutoffs short of decoded EOF. Leave current certificates and cached scans on the existing read route.

@@ -1,0 +1,572 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index f1d79884fbc2f098667d8b1920586380505fc65d..7f62d2e9f2975661b40a1ff69ca0bd417e51c848 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -4246,15 +4246,22 @@ impl ThreadRequestProcessor {
+             .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
+         let loaded_thread =
+             get_loaded_thread_for_persistence(&self.thread_manager, thread_uuid).await?;
+-        let legacy_rollout_path = match self
++        let metadata = if let Some(store) = self
+             .thread_store
+-            .read_thread(StoreReadThreadParams {
+-                thread_id: thread_uuid,
+-                include_archived: true,
+-                include_history: false,
+-            })
+-            .await
++            .as_any()
++            .downcast_ref::<codex_thread_store::LocalThreadStore>()
+         {
++            store.read_thread_metadata_for_turn_page(thread_uuid).await
++        } else {
++            self.thread_store
++                .read_thread(StoreReadThreadParams {
++                    thread_id: thread_uuid,
++                    include_archived: true,
++                    include_history: false,
++                })
++                .await
++        };
++        let legacy_rollout_path = match metadata {
+             Ok(thread) if thread.history_mode == ThreadHistoryMode::Paginated => {
+                 return self
+                     .paginated_thread_turns_list_response(
+diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
+index 68ccf8c8f7e3e4181f3758014338810d6acc4401..1368cf31671995ed2b9afb0ad9944fc2a9a01eb7 100644
+--- a/codex-rs/thread-store/src/local/mod.rs
++++ b/codex-rs/thread-store/src/local/mod.rs
+@@ -1637,6 +1637,27 @@ impl LocalThreadStore {
+         thread_history::resume_backwards_cursors(self, thread_id).await
+     }
+
++    /// The app-server checks the history mode before listing turns. Let this first
++    /// migration decision prepare the same verified scan the page will need.
++    pub async fn read_thread_metadata_for_turn_page(
++        &self,
++        thread_id: ThreadId,
++    ) -> ThreadStoreResult<StoredThread> {
++        let params = ReadThreadParams {
++            thread_id,
++            include_archived: true,
++            include_history: false,
++        };
++        if let Some(thread) =
++            rollout_migration::try_read_paginated_fork_metadata(self, &params).await
++        {
++            return Ok(thread);
++        }
++        self.await_automatic_rollout_migration_for_history_page(thread_id)
++            .await?;
++        read_thread::read_thread(self, params).await
++    }
++
+     /// Lists projection-backed turns without enabling app-server routing yet.
+     pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
+         self.await_automatic_rollout_migration_for_history_page(params.thread_id)
+diff --git a/codex-rs/thread-store/src/local/rollout_migration/startup.rs b/codex-rs/thread-store/src/local/rollout_migration/startup.rs
+index 1fd5f4955f25517b490ac829ed7811d1a633d044..d5d09f0066a97a25fba23bfb8d6c1dc24307ee20 100644
+--- a/codex-rs/thread-store/src/local/rollout_migration/startup.rs
++++ b/codex-rs/thread-store/src/local/rollout_migration/startup.rs
+@@ -419,17 +419,17 @@ struct PreparedNativeLineage {
+     path: PathBuf,
+ }
+
+-enum NativeForkPreparation {
++enum NativeHistoryPreparation {
+     Ready(PreparedNativeLineage),
+     Pending(Vec<ThreadId>),
+     Failed(ThreadStoreError),
+ }
+
+-/// Prepares the source index only for fork pages that would otherwise build it after migration.
+-async fn prepare_native_fork_history(
++/// Shares a page's verified predecessor scan with the migration decision.
++async fn prepare_native_history_page(
+     store: &LocalThreadStore,
+     thread_id: ThreadId,
+-) -> Option<NativeForkPreparation> {
++) -> Option<NativeHistoryPreparation> {
+     if !store
+         .rollout_migration_coordinator
+         .enabled
+@@ -452,13 +452,33 @@ async fn prepare_native_fork_history(
+     if metadata.id != thread_id
+         || metadata.history_mode != ThreadHistoryMode::Paginated
+         || metadata.history_base.is_none()
+-        || metadata.forked_from_id.is_none()
+         || metadata.attached_thread
+         || metadata.subagent_history_start_ordinal.is_some()
+         || resolved.path.extension().and_then(|value| value.to_str()) != Some("jsonl")
+     {
+         return None;
+     }
++    let single_owner_miss = metadata.forked_from_id.is_none();
++    // Do not parse a potentially large first local record just to republish an
++    // existing scan. The ordinary decision rechecks the certificate or scan.
++    if single_owner_miss
++        && (crate::local::thread_history::has_complete_root_projection_for_resolved(
++            store,
++            thread_id,
++            resolved.clone(),
++        )
++        .await
++        .ok()?
++            || crate::local::thread_history::has_current_cached_native_lineage(
++                store,
++                thread_id,
++                resolved.rollout_id,
++                &resolved.path,
++            )
++            .await)
++    {
++        return None;
++    }
+     // A converter may have reserved the root without having created its journal yet.
+     let ids = [thread_id, resolved.rollout_id];
+     let root_guard = codex_rollout::try_acquire_rollout_migration_dependency_lock(
+@@ -491,6 +511,7 @@ async fn prepare_native_fork_history(
+         thread_id,
+         resolved.rollout_id,
+         &resolved.path,
++        single_owner_miss,
+     )
+     .await?;
+     // Reserve every discovered owner and physical rollout before relying on the scan. A converter
+@@ -516,8 +537,10 @@ async fn prepare_native_fork_history(
+     )
+     .ok()??;
+     match super::archive_gate::pending_for_history(store, thread_id, &scan.paths).await {
+-        Ok(pending) if !pending.is_empty() => return Some(NativeForkPreparation::Pending(pending)),
+-        Err(error) => return Some(NativeForkPreparation::Failed(error)),
++        Ok(pending) if !pending.is_empty() => {
++            return Some(NativeHistoryPreparation::Pending(pending));
++        }
++        Err(error) => return Some(NativeHistoryPreparation::Failed(error)),
+         Ok(_) => {}
+     }
+     if !crate::local::thread_history::prepared_native_lineage_is_current(
+@@ -558,11 +581,13 @@ async fn prepare_native_fork_history(
+         return None;
+     }
+     match super::archive_gate::pending_for_history(store, thread_id, &scan.paths).await {
+-        Ok(pending) if !pending.is_empty() => return Some(NativeForkPreparation::Pending(pending)),
+-        Err(error) => return Some(NativeForkPreparation::Failed(error)),
++        Ok(pending) if !pending.is_empty() => {
++            return Some(NativeHistoryPreparation::Pending(pending));
++        }
++        Err(error) => return Some(NativeHistoryPreparation::Failed(error)),
+         Ok(_) => {}
+     }
+-    Some(NativeForkPreparation::Ready(PreparedNativeLineage {
++    Some(NativeHistoryPreparation::Ready(PreparedNativeLineage {
+         _guard: guard,
+         scan,
+         ids,
+@@ -577,8 +602,8 @@ pub(in crate::local) async fn can_prepare_native_fork_history(
+     thread_id: ThreadId,
+ ) -> bool {
+     matches!(
+-        prepare_native_fork_history(store, thread_id).await,
+-        Some(NativeForkPreparation::Ready(_))
++        prepare_native_history_page(store, thread_id).await,
++        Some(NativeHistoryPreparation::Ready(_))
+     )
+ }
+
+@@ -594,13 +619,13 @@ pub(super) async fn await_thread_migration_for_history_page(
+     thread_id: ThreadId,
+ ) -> ThreadStoreResult<()> {
+     for _ in 0..4 {
+-        let prepared = match prepare_native_fork_history(store, thread_id).await {
+-            Some(NativeForkPreparation::Ready(prepared)) => Some(prepared),
+-            Some(NativeForkPreparation::Pending(pending)) => {
++        let prepared = match prepare_native_history_page(store, thread_id).await {
++            Some(NativeHistoryPreparation::Ready(prepared)) => Some(prepared),
++            Some(NativeHistoryPreparation::Pending(pending)) => {
+                 recover_history_migrations(store, &pending).await?;
+                 continue;
+             }
+-            Some(NativeForkPreparation::Failed(error)) => return Err(error),
++            Some(NativeHistoryPreparation::Failed(error)) => return Err(error),
+             None => None,
+         };
+         #[cfg(test)]
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index 8b31b4909b9468a66a4b4e8335b9b4950ad8872f..b94c94eef4bdd023724ee2c3360489f1604dd713 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -1118,22 +1118,27 @@ async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
+     ));
+ }
+
++fn padded_predecessor(path: &std::path::Path, padding: &[u8]) -> (Vec<u8>, usize) {
++    let original = fs::read(path).unwrap();
++    let mut lines = original.split_inclusive(|byte| *byte == b'\n');
++    let mut bytes = lines.next().unwrap().to_vec();
++    bytes.extend_from_slice(lines.next().unwrap().strip_suffix(b"\n").unwrap());
++    bytes.resize(4096 - 915 - 1, b' ');
++    bytes.push(b'\n');
++    let padding_offset = bytes.len();
++    bytes.extend_from_slice(padding);
++    bytes.push(b'\n');
++    bytes.extend_from_slice(lines.next().unwrap());
++    assert!(lines.next().is_none());
++    (bytes, padding_offset)
++}
++
+ #[tokio::test]
+ async fn rotated_history_keeps_item_ordinals_across_verified_padding() {
+     for padding in [vec![0; 915], b" \t\r".to_vec(), Vec::new()] {
+         let (_home, store, id, predecessor, root, mut base) =
+             missing_predecessor_item_fixture().await;
+-        let original = fs::read(&predecessor).unwrap();
+-        let mut lines = original.split_inclusive(|byte| *byte == b'\n');
+-        let mut bytes = lines.next().unwrap().to_vec();
+-        bytes.extend_from_slice(lines.next().unwrap().strip_suffix(b"\n").unwrap());
+-        bytes.resize(4096 - 915 - 1, b' ');
+-        bytes.push(b'\n');
+-        let padding_offset = bytes.len();
+-        bytes.extend_from_slice(&padding);
+-        bytes.push(b'\n');
+-        bytes.extend_from_slice(lines.next().unwrap());
+-        assert!(lines.next().is_none());
++        let (mut bytes, padding_offset) = padded_predecessor(&predecessor, &padding);
+         fs::write(&predecessor, &bytes).unwrap();
+         base.end_byte_offset = bytes.len() as u64;
+         write_rollout(&root, id, Some(base));
+@@ -1463,6 +1468,21 @@ async fn persistent_source_scan_fixture_with_segments(
+     ThreadId,
+     std::path::PathBuf,
+     Vec<std::path::PathBuf>,
++) {
++    source_scan_fixture(count, count / 2, root_segment, first_ancestor_segment).await
++}
++
++async fn source_scan_fixture(
++    count: usize,
++    inherited_count: usize,
++    root_segment: Option<SegmentId>,
++    first_ancestor_segment: Option<SegmentId>,
++) -> (
++    TempDir,
++    LocalThreadStore,
++    ThreadId,
++    std::path::PathBuf,
++    Vec<std::path::PathBuf>,
+ ) {
+     let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
+     let inherited_owner = ThreadId::new();
+@@ -1480,7 +1500,7 @@ async fn persistent_source_scan_fixture_with_segments(
+     let mut base: Option<HistoryPosition> = None;
+     let mut ancestors = Vec::new();
+     for index in 0..count {
+-        let owner = if index < count / 2 {
++        let owner = if index < inherited_count {
+             inherited_owner
+         } else {
+             thread_id
+@@ -2693,6 +2713,171 @@ async fn full_fork_pages_match_independent_reads_and_reject_replaced_ancestor()
+     ));
+ }
+
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn same_owner_history_page_checks_padding_again_after_a_source_change() {
++    use crate::local::thread_history::test_observation;
++
++    let (_home, store, id, predecessor, root, mut base) = missing_predecessor_item_fixture().await;
++    let (mut bytes, offset) = padded_predecessor(&predecessor, &[0; 915]);
++    fs::write(&predecessor, &bytes).unwrap();
++    base.end_byte_offset = bytes.len() as u64;
++    write_rollout(&root, id, Some(base));
++    append_timeline_record(&root, 4, timeline_user_item(id, "turn", "middle", "middle"));
++    sqlx::query(
++        "INSERT INTO thread_history_projection_state \
++         (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, ?, 5)",
++    )
++    .bind(id.to_string())
++    .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
++    .execute(history_db(&store).await)
++    .await
++    .unwrap();
++    let params = turn_params(
++        id,
++        None,
++        5,
++        SortDirection::Desc,
++        StoredTurnItemsView::NotLoaded,
++    );
++    let paths = std::slice::from_ref(&predecessor);
++    store.start_automatic_rollout_migration();
++    test_observation::watch(id, paths);
++    store.read_thread_metadata_for_turn_page(id).await.unwrap();
++    let page = store.list_turns(params.clone()).await.unwrap();
++    assert_eq!(turn_ids(&page), ["turn"]);
++    assert_eq!(
++        test_observation::take(id, paths).0,
++        test_observation::Stages::default()
++    );
++    assert_eq!(fs::read(&predecessor).unwrap(), bytes);
++
++    bytes[offset] = b'x';
++    fs::write(&predecessor, &bytes).unwrap();
++    let error = store.list_turns(params).await.unwrap_err();
++    assert!(matches!(error, ThreadStoreError::Conflict { .. }));
++    assert_eq!(fs::read(&predecessor).unwrap(), bytes);
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn same_owner_history_page_leaves_visible_prefix_validation_to_migration() {
++    use crate::local::thread_history::test_observation;
++
++    let (_home, store, id, _, ancestors) = source_scan_fixture(4, 0, None, None).await;
++    append_timeline_record(
++        &ancestors[0],
++        3,
++        timeline_user_item(id, "turn-0", "hidden", "hidden"),
++    );
++    store.start_automatic_rollout_migration();
++    test_observation::watch(id, &ancestors);
++    store
++        .list_turns(turn_params(
++            id,
++            None,
++            5,
++            SortDirection::Desc,
++            StoredTurnItemsView::NotLoaded,
++        ))
++        .await
++        .unwrap();
++    let (stages, _) = test_observation::take(id, &ancestors);
++    assert_eq!(stages.inspections, 1);
++    assert_eq!(stages.projection_resolutions, 1);
++    let items = store
++        .list_items(item_params(id, Some("turn-0"), None, 5, SortDirection::Asc))
++        .await
++        .unwrap();
++    assert_eq!(item_ids(&items), ["item-0"]);
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn same_owner_history_page_shares_one_cold_scan_and_preserves_warm_rows() {
++    use crate::local::thread_history::test_observation;
++
++    let (home, store, id, _, mut ancestors) =
++        source_scan_fixture(12, 0, Some(SegmentId::new()), Some(SegmentId::new())).await;
++    let compressed = ancestors[1].with_extension("jsonl.zst");
++    fs::write(
++        &compressed,
++        zstd::encode_all(fs::read(&ancestors[1]).unwrap().as_slice(), 0).unwrap(),
++    )
++    .unwrap();
++    fs::remove_file(&ancestors[1]).unwrap();
++    ancestors[1] = compressed;
++    let params = turn_params(
++        id,
++        None,
++        5,
++        SortDirection::Desc,
++        StoredTurnItemsView::NotLoaded,
++    );
++    test_observation::watch(id, &ancestors);
++    let expected = store.list_turns(params.clone()).await.unwrap();
++    let (off_stages, off_opens) = test_observation::take(id, &ancestors);
++    assert_eq!(off_stages, test_observation::Stages::default());
++    assert!(off_opens.iter().all(|count| *count > 0));
++    store.uncertified_item_scans.lock().await.clear();
++    sqlx::query("DELETE FROM frodex_source_scan_cache")
++        .execute(history_db(&store).await)
++        .await
++        .unwrap();
++
++    store.start_automatic_rollout_migration();
++    test_observation::watch(id, &ancestors);
++    let metadata = store.read_thread_metadata_for_turn_page(id).await.unwrap();
++    assert_eq!(metadata.history_mode, ThreadHistoryMode::Paginated);
++    let original = saved_row(&store).await;
++    let first = store.list_turns(params.clone()).await.unwrap();
++    let (stages, opens) = test_observation::take(id, &ancestors);
++    assert_eq!(stages, off_stages);
++    assert_eq!(opens, off_opens);
++    let expected = serde_json::to_value(expected).unwrap();
++    assert_eq!(serde_json::to_value(first).unwrap(), expected);
++    async fn saved_row(store: &LocalThreadStore) -> i64 {
++        sqlx::query_scalar("SELECT rowid FROM frodex_source_scan_cache")
++            .fetch_one(history_db(store).await)
++            .await
++            .unwrap()
++    }
++    assert_eq!(saved_row(&store).await, original);
++    store.read_thread_metadata_for_turn_page(id).await.unwrap();
++    store.list_turns(params.clone()).await.unwrap();
++    assert_eq!(saved_row(&store).await, original);
++    drop(store);
++
++    let restarted = reopen_history_store(home.path()).await;
++    restarted.start_automatic_rollout_migration();
++    test_observation::watch(id, &ancestors);
++    restarted
++        .read_thread_metadata_for_turn_page(id)
++        .await
++        .unwrap();
++    let restored = restarted.list_turns(params).await.unwrap();
++    let (stages, opens) = test_observation::take(id, &ancestors);
++    assert_eq!(stages, off_stages);
++    assert!(opens.iter().all(|count| *count == 0));
++    assert_eq!(serde_json::to_value(restored).unwrap(), expected);
++    assert_eq!(saved_row(&restarted).await, original);
++
++    rewrite_first_ancestor_in_place(&ancestors[0]);
++    let changed = restarted
++        .list_turns(turn_params(
++            id,
++            None,
++            5,
++            SortDirection::Asc,
++            StoredTurnItemsView::NotLoaded,
++        ))
++        .await
++        .unwrap();
++    assert!(turn_ids(&changed).contains(&"turn-x"));
++    assert!(!turn_ids(&changed).contains(&"turn-0"));
++    assert_ne!(saved_row(&restarted).await, original);
++}
++
+ #[cfg(target_os = "linux")]
+ #[tokio::test]
+ async fn first_fork_history_page_reuses_its_scan_for_migration_and_restart() {
+@@ -2872,10 +3057,15 @@ async fn prepared_fork_scan_remains_unpublished_until_native_decision() {
+ async fn prepared_fork_scan_revalidates_the_complete_dependency_ids() {
+     let (_home, store, thread_id, physical_root_id, root, ancestors, _) =
+         compressed_fork_fixture(4).await;
+-    let mut scan =
+-        super::super::prepare_native_lineage_scan(&store, thread_id, physical_root_id, &root)
+-            .await
+-            .unwrap();
++    let mut scan = super::super::prepare_native_lineage_scan(
++        &store,
++        thread_id,
++        physical_root_id,
++        &root,
++        /*single_owner_miss*/ false,
++    )
++    .await
++    .unwrap();
+     assert!(
+         super::super::prepared_native_lineage_is_current(
+             &store,
+@@ -9998,6 +10188,11 @@ async fn certified_same_thread_rotations_use_complete_root_projection() {
+         store.resume_backwards_cursors(thread_id).await.unwrap(),
+         (last_turn.backwards_cursor, last_item.backwards_cursor)
+     );
++    store.start_automatic_rollout_migration();
++    store
++        .read_thread_metadata_for_turn_page(thread_id)
++        .await
++        .unwrap();
+     let mut events = [0; 256];
+     assert_eq!(
+         watch.read(&mut events).unwrap_err().kind(),
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index 13f2b3510b85ebce397df1ea39d33e34c4a074a4..7ac7f57aa528956c479ee07d760d8510a80c7897 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -1030,19 +1030,35 @@ pub(in crate::local) async fn prepare_native_lineage_scan(
+     id: ThreadId,
+     root_rollout_id: ThreadId,
+     root_path: &Path,
++    single_owner_miss: bool,
+ ) -> Option<PreparedNativeLineageScan> {
+     let (graph, scan) = if let Some(existing) =
+         current_cached_native_lineage(store, id, root_rollout_id, root_path).await
+     {
++        // Another page may have published a valid scan since the initial check.
++        if single_owner_miss {
++            return None;
++        }
+         existing
+     } else {
+         let graph = discover(store, id).await.ok()??;
+         // A page may read a RolloutReference directly, but that does not make the
+         // referenced history native or exempt it from automatic migration.
+-        if graph.reference_backed {
++        if graph.reference_backed
++            || (single_owner_miss
++                && graph
++                    .lineage
++                    .segments()
++                    .iter()
++                    .any(|segment| segment.thread_id() != id))
++        {
+             return None;
+         }
+-        let scan = Arc::new(scan_ancestors(&graph).await.ok()??);
++        let scan = Arc::new(
++            scan_ancestors_with_prefix(&graph, None, single_owner_miss)
++                .await
++                .ok()??,
++        );
+         let current = discover_cached_after_scan(store, id, &scan, &graph)
+             .await
+             .ok()??;
+@@ -1411,7 +1427,10 @@ async fn extend_rotated_scan(
+         if !supported_owner_order(&graph) {
+             return Ok(None);
+         }
+-        let Some(scan) = scan_ancestors_with_prefix(&graph, Some(cached)).await? else {
++        let Some(scan) =
++            scan_ancestors_with_prefix(&graph, Some(cached), /*require_sealed_cutoffs*/ false)
++                .await?
++        else {
+             return Ok(None);
+         };
+         let scan = Arc::new(scan);
+@@ -2568,12 +2587,13 @@ async fn ancestor_identities_unchanged(graph: &DiscoveredLineage) -> bool {
+ pub(super) async fn scan_ancestors(
+     graph: &DiscoveredLineage,
+ ) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
+-    scan_ancestors_with_prefix(graph, None).await
++    scan_ancestors_with_prefix(graph, None, /*require_sealed_cutoffs*/ false).await
+ }
+
+ async fn scan_ancestors_with_prefix(
+     graph: &DiscoveredLineage,
+     prefix: Option<&UncertifiedItemScan>,
++    require_sealed_cutoffs: bool,
+ ) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
+     let segments = graph.lineage.segments();
+     let root = segments.last().expect("discover requires a root").clone();
+@@ -2653,6 +2673,9 @@ async fn scan_ancestors_with_prefix(
+                 return Ok(None);
+             }
+         };
++        if require_sealed_cutoffs && !scan.ends_at_recorded_cutoff {
++            return Ok(None);
++        }
+         for turn in &scan.turn_ids {
+             if turn_ids.insert(turn.clone()) {
+                 turn_bytes = turn_bytes.saturating_add(turn.len());
+@@ -2780,6 +2803,10 @@ impl SourceTurnEvent {
+
+ #[derive(Default)]
+ pub(super) struct SourceScan {
++    // A selected prefix can be readable without proving that the recorded byte
++    // and ordinal cutoffs end exactly at decoded EOF. Leave those migrations to
++    // the full resolver, which also checks the excluded suffix.
++    ends_at_recorded_cutoff: bool,
+     turn_ids: HashSet<String>,
+     turn_bytes: usize,
+     items: Vec<(i64, StoredThreadItem)>,
+@@ -3233,6 +3260,9 @@ fn scan_source(
+             {
+                 return Ok(None);
+             }
++            result.ends_at_recorded_cutoff = segment.byte_boundary_recorded
++                && boundary
++                    .is_some_and(|(end, _)| previous.and_then(|n| n.checked_add(1)) == Some(end));
+             break;
+         }
+         let large_compacted = bytes.len() > MAX_SCAN_RECORD_BYTES
