@@ -253,8 +253,7 @@ impl Session {
         &self,
         turn: &Arc<TurnContext>,
         rejection: &TurnEnvironmentSelection,
-        previous_environments: &TurnEnvironmentSnapshot,
-        prior_instructions: Option<&Arc<crate::agents_md::LoadedAgentsMd>>,
+        step: &Arc<crate::session::step_context::StepContext>,
         cancelled: &CancellationToken,
     ) -> Result<bool, String> {
         let current = || async {
@@ -273,6 +272,7 @@ impl Session {
         let Some(guard) = guard else {
             return Ok(false);
         };
+        let prior_instructions = step.loaded_agents_md.as_ref();
         let snapshot = self
             .services
             .turn_environments
@@ -300,7 +300,7 @@ impl Session {
             .agents_md_manager
             .prime_verified_secondary(
                 &turn.config,
-                previous_environments,
+                &step.environments,
                 prior_instructions,
                 &snapshot,
                 &rejection.environment_id,
@@ -322,10 +322,122 @@ impl Session {
         {
             return Ok(false);
         }
+        if !guard.requires_empty_mcp() {
+            if !current().await || cancelled.is_cancelled() || !guard.commit(cancelled) {
+                return Ok(false);
+            }
+            self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
+            return Ok(true);
+        }
+        let Some(selected) = snapshot
+            .turn_environments()
+            .find(|environment| environment.selection.environment_id == rejection.environment_id)
+        else {
+            return Ok(false);
+        };
+        let selected_environment = Arc::clone(selected.environment());
+        {
+            if turn
+                .config
+                .features
+                .enabled(Feature::ExecutorCapabilityDiscoveryV2)
+                || self.isolation == codex_extension_api::SessionIsolation::Isolated
+                || self
+                    .services
+                    .mcp_thread_init
+                    .get::<crate::mcp::McpServersDisabled>()
+                    .is_some()
+                || !self.services.mcp_manager.unchanged_by_rootless_executor(
+                    &self.services.thread_extension_data,
+                    step.mcp.config(),
+                )
+                || !selected.environment().has_static_empty_capability_roots()
+                || !selected.config().selected_capability_roots.is_empty()
+                || !snapshot.selected_capability_roots().is_empty()
+                || snapshot.turn_environments().any(|environment| {
+                    !environment
+                        .config_origin
+                        .selected_capability_roots(environment.environment(), environment.config())
+                        .is_empty()
+                })
+            {
+                return Ok(false);
+            }
+            let deadline = tokio::time::Instant::now()
+                + crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
+            if crate::environment_selection::read_optional_mcp_retaining_permit(
+                Arc::clone(&selected_environment),
+                selected.cwd().clone(),
+                cancelled,
+                deadline,
+            )
+            .await
+            .is_none()
+            {
+                return Ok(false);
+            }
+            let required = step.mcp.validate_empty_target_recovery(
+                &rejection.environment_id,
+                &step.required_mcp_servers,
+                !step.required_mcp_plugins.is_empty(),
+            );
+            let valid = tokio::select! {
+                _ = cancelled.cancelled() => false,
+                result = tokio::time::timeout_at(deadline, required) => {
+                    result.is_ok_and(|result| result.is_ok())
+                }
+            };
+            if !valid || !guard.mark_empty_mcp_verified(cancelled) {
+                return Ok(false);
+            }
+        }
+        if !self
+            .services
+            .turn_environments
+            .snapshot_for_on_demand(&guard)
+            .turn_environments()
+            .any(|environment| {
+                environment.selection.environment_id == rejection.environment_id
+                    && environment.environment().check_connected_view().is_ok()
+            })
+        {
+            return Ok(false);
+        }
         if !current().await || cancelled.is_cancelled() {
             return Ok(false);
         }
-        if !guard.commit(cancelled) {
+        let active = self.active_turn.lock().await;
+        let state = self.state.lock().await;
+        if !active
+            .as_ref()
+            .and_then(|active| active.task.as_ref())
+            .is_some_and(|task| {
+                Arc::ptr_eq(&task.turn_context, turn) && !task.cancellation_token.is_cancelled()
+            })
+            || state.shutting_down
+            || cancelled.is_cancelled()
+        {
+            return Ok(false);
+        }
+        let Some(_refresh) = self.mcp_refresh.try_acquire() else {
+            return Ok(false);
+        };
+        let committed = self.services.auth_manager.with_cached_auth(|auth| {
+            !self.mcp_refresh.is_pending()
+                && self.services.mcp_manager.unchanged_by_rootless_executor(
+                    &self.services.thread_extension_data,
+                    step.mcp.config(),
+                )
+                && self.services.mcp_runtime.current_auth_matches(auth)
+                && self.services.mcp_runtime.is_current_binding(&step.mcp)
+                && self.services.turn_environments.commit_on_demand(
+                    guard,
+                    &turn.sub_id,
+                    &selected_environment,
+                    cancelled,
+                )
+        });
+        if committed != Some(true) {
             return Ok(false);
         }
         self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);

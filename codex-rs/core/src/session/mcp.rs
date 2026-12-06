@@ -1,4 +1,5 @@
 use super::mcp_refresh::McpRefreshPermit;
+use super::mcp_runtime::McpPublishOutcome;
 use super::*;
 use crate::McpRefreshReason;
 use crate::environment_selection::TurnEnvironmentSnapshot;
@@ -89,8 +90,10 @@ impl Session {
         config: &Config,
     ) -> (McpConfig, McpRuntimeContext) {
         let environments = self.services.turn_environments.snapshot().await;
-        self.project_mcp_config_and_context(config, &environments)
-            .await
+        let (config, context, _) = self
+            .project_mcp_config_and_context(config, &environments)
+            .await;
+        (config, context)
     }
 
     /// Compares status requests against the permission and environment inputs used at publication.
@@ -99,7 +102,7 @@ impl Session {
         config: &Config,
     ) -> (McpConfig, McpRuntimeContext) {
         let environments = self.services.turn_environments.snapshot().await;
-        let (mut mcp_config, context) = self
+        let (mut mcp_config, context, environments) = self
             .project_mcp_config_and_context(config, &environments)
             .await;
         // Runtime publication uses the per-turn config, whose cwd follows the local selection.
@@ -119,7 +122,7 @@ impl Session {
         &self,
         config: &Config,
         environments: &TurnEnvironmentSnapshot,
-    ) -> (McpConfig, McpRuntimeContext) {
+    ) -> (McpConfig, McpRuntimeContext, TurnEnvironmentSnapshot) {
         let originator = self.originator().await;
         let (session_source, host_fallback_cwd, disabled_plugin_ids) = {
             let state = self.state.lock().await;
@@ -178,12 +181,17 @@ impl Session {
                     executor_capability_discovery_v2.as_deref(),
                 )
                 .await;
-        let mcp_config = self
+        let Some(projection) = self
             .project_selected_environment_mcp_servers(config, environments, mcp_projection)
             .await
-            .config;
+        else {
+            self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
+            let refreshed = self.services.turn_environments.snapshot_now();
+            return Box::pin(self.project_mcp_config_and_context(config, &refreshed)).await;
+        };
+        let mcp_config = projection.config;
         let runtime_context = self.mcp_runtime_context(environments, &host_fallback_cwd);
-        (mcp_config, runtime_context)
+        (mcp_config, runtime_context, environments.clone())
     }
 
     pub(crate) async fn current_mcp_runtime_context(&self) -> McpRuntimeContext {
@@ -214,6 +222,18 @@ impl Session {
         .with_selected_environments(
             environments.all_selections().into(),
             environments.ready_environment_handles(),
+        )
+        .with_blocked_executor_environments(
+            environments
+                .turn_environments()
+                .filter(|selected| {
+                    selected
+                        .initial_recovery
+                        .as_ref()
+                        .is_some_and(|recovery| recovery.requires_empty_mcp())
+                })
+                .map(|selected| selected.selection.environment_id.clone())
+                .collect(),
         )
     }
 
@@ -341,15 +361,20 @@ impl Session {
                     executor_capability_discovery_v2,
                 )
                 .await;
-            self.publish_mcp_runtime(
-                &desired,
-                mcp_projection,
-                &ready_selected_capability_roots,
-                Some(self.mcp_elicitation_reviewer()),
-                codex_mcp::McpConnectionPoolMode::Reuse,
-            )
-            .await;
-            refresh_invalidation.published = true;
+            let outcome = self
+                .publish_mcp_runtime(
+                    &desired,
+                    mcp_projection,
+                    &ready_selected_capability_roots,
+                    Some(self.mcp_elicitation_reviewer()),
+                    codex_mcp::McpConnectionPoolMode::Reuse,
+                )
+                .await;
+            match outcome {
+                McpPublishOutcome::Published => refresh_invalidation.published = true,
+                McpPublishOutcome::Revoked => {}
+                McpPublishOutcome::NotPublished => return,
+            }
         }
     }
 
@@ -468,7 +493,24 @@ impl Session {
                 &desired.environments,
                 mcp_projection,
             )
-            .await;
+            .await
+            .ok_or_else(|| anyhow::anyhow!("selected worker was revoked during MCP refresh"))?;
+        let pending = desired
+            .environments
+            .turn_environments()
+            .filter_map(|selected| {
+                selected
+                    .initial_recovery
+                    .as_ref()
+                    .filter(|recovery| recovery.reuse_unrelated_mcp_pending())
+            })
+            .collect::<Vec<_>>();
+        if !pending.is_empty() {
+            for recovery in pending {
+                recovery.revoke();
+            }
+            anyhow::bail!("selected worker was revoked during forced MCP refresh");
+        }
         let selected_plugins = mcp_projection.selected_plugins.clone();
         let input = self.build_mcp_runtime_input(
             &desired,
@@ -496,8 +538,9 @@ impl Session {
     }
 
     pub(super) fn mark_mcp_runtime_dirty(&self, reason: McpRefreshReason) {
-        self.mcp_refresh.invalidate(reason);
-        self.services.mcp_runtime.invalidate_apps_tool_refresh();
+        self.services
+            .mcp_runtime
+            .invalidate_apps_tool_refresh_with(|| self.mcp_refresh.invalidate(reason));
     }
 
     pub(super) async fn clear_inherited_mcp_tool_snapshot(&self) {
@@ -594,7 +637,7 @@ impl Session {
             .map_err(|_| CodexErr::TurnAborted)?;
         self.reconcile_mcp_runtime(captured_executor_discovery_v2)
             .await;
-        let binding = self
+        let binding = if let Some(binding) = self
             .services
             .mcp_runtime
             .current_binding_with_requirements(
@@ -955,84 +998,94 @@ impl Session {
             }
             state.session_configuration.original_config_do_not_use = Arc::new(config);
         }
-        // Claim after config mutation, before capturing the state this forced refresh handles.
-        let mut refresh_invalidation = self
-            .mcp_refresh
-            .claim_forced(self.thread_id, McpRefreshReason::SkillMcpDependenciesAdded);
-        let auth = self.services.auth_manager.auth().await;
-        let ready_selected_capability_roots = self
-            .services
-            .mcp_runtime
-            .current_ready_selected_capability_roots();
-        let environments = self.services.turn_environments.snapshot().await;
-        // Adding MCP dependencies preserves the published root selection.
-        let mut captured_environments = environments.captured_environments();
-        for root in &ready_selected_capability_roots {
-            let CapabilityRootLocation::Environment { environment_id, .. } = &root.location;
-            // A previously published root must not reconnect an environment absent from this capture.
-            captured_environments
-                .entry(environment_id.clone())
-                .or_insert(None);
+        loop {
+            // Claim after config mutation, before capturing the state this forced refresh handles.
+            let mut refresh_invalidation = self
+                .mcp_refresh
+                .claim_forced(self.thread_id, McpRefreshReason::SkillMcpDependenciesAdded);
+            let auth = self.services.auth_manager.auth().await;
+            let ready_selected_capability_roots = self
+                .services
+                .mcp_runtime
+                .current_ready_selected_capability_roots();
+            let environments = self.services.turn_environments.snapshot().await;
+            // Adding MCP dependencies preserves the published root selection.
+            let mut captured_environments = environments.captured_environments();
+            for root in &ready_selected_capability_roots {
+                let CapabilityRootLocation::Environment { environment_id, .. } = &root.location;
+                // A previously published root must not reconnect an environment absent from this capture.
+                captured_environments
+                    .entry(environment_id.clone())
+                    .or_insert(None);
+            }
+            let selected_capability_roots = self
+                .services
+                .turn_environments
+                .environment_manager()
+                .resolve_selected_capability_roots(
+                    &ready_selected_capability_roots,
+                    &captured_environments,
+                )
+                .await;
+            let environment_selections = environments.all_selections();
+            let desired = self.latest_mcp_desired_state(auth, environments).await;
+            let (executor_capability_discovery_v2, _) = self
+                .executor_capability_discovery_for_step_v2(
+                    &desired.config,
+                    &desired.environments,
+                    /*skill_turn*/ None,
+                )
+                .await;
+            let (executor_capability_discovery, _) = self
+                .executor_capability_discovery_for_step(
+                    &desired.config,
+                    &selected_capability_roots,
+                    &desired.environments,
+                    executor_capability_discovery_v2.as_deref(),
+                    /*skill_turn*/ None,
+                )
+                .await;
+            let mcp_projection = self
+                .services
+                .mcp_manager
+                .runtime_config_for_step(
+                    &desired.config,
+                    &self.services.mcp_thread_init,
+                    &self.services.thread_extension_data,
+                    McpThreadIdentity {
+                        auth_changed: !self
+                            .services
+                            .mcp_runtime
+                            .current_auth_matches(desired.auth.as_ref()),
+                        session_source: &desired.session_source,
+                        originator: &desired.originator,
+                        disabled_plugin_ids: &desired.disabled_plugin_ids,
+                        environments: McpEnvironmentScope::Selected(&environment_selections),
+                    },
+                    &ready_selected_capability_roots,
+                    executor_capability_discovery.as_deref(),
+                    executor_capability_discovery_v2.as_deref(),
+                )
+                .await;
+            let outcome = self
+                .publish_mcp_runtime(
+                    &desired,
+                    mcp_projection,
+                    &ready_selected_capability_roots,
+                    elicitation_reviewer.clone(),
+                    codex_mcp::McpConnectionPoolMode::Replace,
+                )
+                .await;
+            match outcome {
+                McpPublishOutcome::Published => {
+                    self.clear_inherited_mcp_tool_snapshot().await;
+                    refresh_invalidation.published = true;
+                    break;
+                }
+                McpPublishOutcome::Revoked => {}
+                McpPublishOutcome::NotPublished => return,
+            }
         }
-        let selected_capability_roots = self
-            .services
-            .turn_environments
-            .environment_manager()
-            .resolve_selected_capability_roots(
-                &ready_selected_capability_roots,
-                &captured_environments,
-            )
-            .await;
-        let environment_selections = environments.all_selections();
-        let desired = self.latest_mcp_desired_state(auth, environments).await;
-        let (executor_capability_discovery_v2, _) = self
-            .executor_capability_discovery_for_step_v2(
-                &desired.config,
-                &desired.environments,
-                /*skill_turn*/ None,
-            )
-            .await;
-        let (executor_capability_discovery, _) = self
-            .executor_capability_discovery_for_step(
-                &desired.config,
-                &selected_capability_roots,
-                &desired.environments,
-                executor_capability_discovery_v2.as_deref(),
-                /*skill_turn*/ None,
-            )
-            .await;
-        let mcp_projection = self
-            .services
-            .mcp_manager
-            .runtime_config_for_step(
-                &desired.config,
-                &self.services.mcp_thread_init,
-                &self.services.thread_extension_data,
-                McpThreadIdentity {
-                    auth_changed: !self
-                        .services
-                        .mcp_runtime
-                        .current_auth_matches(desired.auth.as_ref()),
-                    session_source: &desired.session_source,
-                    originator: &desired.originator,
-                    disabled_plugin_ids: &desired.disabled_plugin_ids,
-                    environments: McpEnvironmentScope::Selected(&environment_selections),
-                },
-                &ready_selected_capability_roots,
-                executor_capability_discovery.as_deref(),
-                executor_capability_discovery_v2.as_deref(),
-            )
-            .await;
-        self.publish_mcp_runtime(
-            &desired,
-            mcp_projection,
-            &ready_selected_capability_roots,
-            elicitation_reviewer,
-            codex_mcp::McpConnectionPoolMode::Replace,
-        )
-        .await;
-        self.clear_inherited_mcp_tool_snapshot().await;
-        refresh_invalidation.published = true;
     }
 
     pub(crate) fn ready_selected_capability_roots(

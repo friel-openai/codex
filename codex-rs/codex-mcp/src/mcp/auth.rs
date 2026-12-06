@@ -28,6 +28,7 @@ use tracing::warn;
 use crate::McpServerKey;
 use crate::runtime::McpRuntimeContext;
 use crate::server::EffectiveMcpServer;
+use crate::server::McpCredentialPolicy;
 use crate::server::has_explicit_http_authorization;
 
 #[derive(Debug, Clone)]
@@ -222,35 +223,32 @@ where
         };
         let config = server.config().clone();
         let has_request_auth_provider = server.request_auth_provider().is_some();
+        let executor_owned = server.credential_policy() == McpCredentialPolicy::ExecutorOnly;
         let runtime_context = runtime_context.clone();
         async move {
-            if has_request_auth_provider {
-                return (
-                    name,
-                    McpAuthStatusEntry {
-                        config: Some(config),
-                        auth_state: McpAuthState::Unsupported,
-                    },
-                );
-            }
-            let auth_state = match compute_auth_status(
-                name.name(),
-                &config,
-                store_mode,
-                keyring_backend_kind,
-                auth,
-                auth_manager,
-                account_grant,
-                ema_state,
-                &runtime_context,
-                redirect_mode,
-            )
-            .await
-            {
-                Ok(status) => status,
-                Err(error) => {
-                    warn!("failed to determine auth status for MCP server `{name}`: {error:?}");
-                    McpAuthState::Unknown
+            // Executor-owned authentication must not inspect the host credential store.
+            let auth_state = if executor_owned || has_request_auth_provider {
+                McpAuthState::Unsupported
+            } else {
+                match compute_auth_status(
+                    name.name(),
+                    &config,
+                    store_mode,
+                    keyring_backend_kind,
+                    auth,
+                    auth_manager,
+                    account_grant,
+                    ema_state,
+                    &runtime_context,
+                    redirect_mode,
+                )
+                .await
+                {
+                    Ok(status) => status,
+                    Err(error) => {
+                        warn!("failed to determine auth status for MCP server `{name}`: {error:?}");
+                        McpAuthState::Unknown
+                    }
                 }
             };
             let entry = McpAuthStatusEntry {
