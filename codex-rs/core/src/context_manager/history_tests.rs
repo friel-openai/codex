@@ -43,7 +43,7 @@ use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::PLUGINS_INSTRUCTIONS_OPEN_TAG;
 use codex_protocol::protocol::TurnContextItem;
 use codex_protocol_test_support::ContentItemTestExt;
-use codex_protocol_test_support::uuid_v7_item_id_generator_for_test;
+use codex_thread_context_ids_test_support::thread_context_ids;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::truncate_text;
@@ -450,8 +450,10 @@ fn replayed_guardian_history_preserves_independent_review(restore_transcript: bo
     let mut history = ContextManager::for_session(
         /*root_capabilities_restricted*/ false,
         &ManagedFeatures::from(features),
+        /*reuse_parent_compaction*/ false,
         codex_guardian_context::ContextBudgeting::Fixed,
-        uuid_v7_item_id_generator_for_test(),
+        thread_context_ids(),
+        /*retention*/ None,
     );
     let parent_items = vec![
         assistant_msg("Stale parent evidence."),
@@ -504,6 +506,8 @@ fn replayed_guardian_history_preserves_independent_review(restore_transcript: bo
         item: assistant_msg("New assistant evidence."),
         metadata: Some(CodexHarnessMetadata {
             user_input_order: Some(8),
+            history_sequence: Some(3),
+            sampled_through_sequence: Some(0),
             ..Default::default()
         }),
     };
@@ -513,6 +517,27 @@ fn replayed_guardian_history_preserves_independent_review(restore_transcript: bo
         history.guardian_history_checkpoint(),
         Some(GuardianHistoryCheckpoint(expected)),
     );
+}
+
+#[test]
+fn missing_review_replay_keeps_elastic_limits_for_new_items() {
+    let mut history = ContextManager::for_session(
+        /*root_capabilities_restricted*/ false,
+        &ManagedFeatures::from(codex_features::Features::with_defaults()),
+        /*reuse_parent_compaction*/ false,
+        ContextBudgeting::Elastic,
+        thread_context_ids(),
+        /*retention*/ None,
+    );
+    history.restore_replayed_guardian_history(None);
+    // Fixed review history evicts entries after 128 messages of the same kind.
+    for index in 0..129 {
+        history.record_items(
+            [&assistant_msg(&index.to_string())],
+            TruncationPolicy::Tokens(100),
+        );
+    }
+    assert_eq!(history.guardian_history_items().unwrap().count(), 129);
 }
 
 #[test_case(None; "no retained checkpoint")]
@@ -1302,11 +1327,11 @@ fn fork_copy_on_write_preserves_harness_metadata() {
             ..Default::default()
         }),
     };
-    let mut parent = ContextManager::new(uuid_v7_item_id_generator_for_test());
+    let mut parent = ContextManager::default();
     parent.replace_annotated(vec![inherited.clone()]);
     let inherited = parent.annotated_items()[0].clone();
     let shared = parent.shared_annotated_items();
-    let mut child = ContextManager::new(uuid_v7_item_id_generator_for_test());
+    let mut child = ContextManager::default();
     child.replace_shared_annotated(Arc::clone(&shared));
 
     assert!(Arc::ptr_eq(&shared, &child.shared_annotated_items()));
@@ -1328,7 +1353,7 @@ fn fork_copy_on_write_preserves_harness_metadata() {
 #[test]
 fn shared_legacy_fork_history_assigns_sequences_without_mutating_parent() {
     let parent = Arc::new(vec![ResponseItemEnvelope::new(assistant_msg("legacy"))]);
-    let mut child = ContextManager::new(uuid_v7_item_id_generator_for_test());
+    let mut child = ContextManager::default();
     child.replace_shared_annotated(Arc::clone(&parent));
 
     assert!(!Arc::ptr_eq(&parent, &child.shared_annotated_items()));
@@ -1343,13 +1368,49 @@ fn shared_legacy_fork_history_assigns_sequences_without_mutating_parent() {
 }
 
 #[test]
+fn fork_snapshot_uses_child_retention_without_changing_parent() {
+    let retention = |limit| MessageRetention {
+        thread_id: codex_protocol::ThreadId::new(),
+        policy: codex_protocol::protocol::GuardianRetentionPolicy {
+            assistant_record_bytes: Some(limit),
+            user_record_bytes: Some(limit),
+        },
+    };
+    let parent_policy = retention(16_384);
+    let child_policy = retention(256);
+    let mut parent = ContextManager::new(thread_context_ids(), Some(parent_policy));
+    parent.record_items(
+        [&user_input_text_msg(&"a".repeat(1_024))],
+        TruncationPolicy::Tokens(2_000),
+    );
+    let mut child = ContextManager::new(thread_context_ids(), Some(child_policy));
+    child.replace_shared_snapshot(&parent);
+    assert_eq!(
+        child.retained_context().message_retention(),
+        Some(child_policy)
+    );
+    assert_eq!(
+        parent.retained_context().message_retention(),
+        Some(parent_policy)
+    );
+    for (history, expected_len) in [(&parent, 1_024), (&child, 0)] {
+        let (_, RetainedContextEntry::UserMessage(message)) =
+            history.retained_context().ordered_entries().next().unwrap()
+        else {
+            panic!("expected retained instruction");
+        };
+        assert_eq!(message.text.len(), expected_len);
+    }
+}
+
+#[test]
 fn fork_snapshot_reset_identity_does_not_collide_with_the_next_child_reset() {
-    let mut parent = ContextManager::new(uuid_v7_item_id_generator_for_test());
+    let mut parent = ContextManager::default();
     parent.replace(vec![assistant_msg("first parent window")]);
     parent.replace(vec![assistant_msg("second parent window")]);
     assert_eq!(parent.reset_version, 2);
 
-    let mut child = ContextManager::new(uuid_v7_item_id_generator_for_test());
+    let mut child = ContextManager::default();
     child.replace_shared_snapshot(&parent);
     let captured = child.clone();
     assert_eq!(captured.history_version(), 1);
@@ -1370,7 +1431,7 @@ fn fork_snapshot_reset_identity_does_not_collide_with_the_next_child_reset() {
 
 #[test]
 fn fork_snapshot_detects_context_changes_without_response_item_changes() {
-    let mut original = ContextManager::new(uuid_v7_item_id_generator_for_test());
+    let mut original = ContextManager::default();
     original.replace_annotated(vec![ResponseItemEnvelope::new(assistant_msg("parent"))]);
     let mut review_history =
         TranscriptHistory::new(1, codex_guardian_context::ContextBudgeting::Fixed);
@@ -2945,6 +3006,20 @@ fn record_items_truncates_function_call_output_content() {
         other => panic!("unexpected history item: {other:?}"),
     }
     assert_eq!(history.items[0].turn_id(), Some("turn-1"));
+}
+
+#[test]
+fn replay_does_not_truncate_tool_output_already_budgeted_for_audio() {
+    let envelope = ResponseItemEnvelope {
+        item: custom_tool_call_output("call", "already budgeted output"),
+        metadata: Some(CodexHarnessMetadata {
+            tool_audio_budget_applied: true,
+            ..Default::default()
+        }),
+    };
+    let mut history = ContextManager::default();
+    history.replay_annotated_item(&envelope, TruncationPolicy::Tokens(1));
+    assert_eq!(history.annotated_items()[0].item, envelope.item);
 }
 
 #[test]
