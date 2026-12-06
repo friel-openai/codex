@@ -547,6 +547,123 @@ impl Session {
         *self.services.mcp_tool_snapshot.lock().await = None;
     }
 
+    pub(crate) async fn reattach_desktop_mcp(
+        self: &Arc<Self>,
+        update: &crate::config::DesktopMcpUpdate,
+        resolved: &Config,
+    ) -> Result<(), &'static str> {
+        use crate::config::DesktopMcpUpdate;
+        use codex_protocol::mcp::McpServerConnectionStatus;
+
+        const STALE: &str = "thread or policy changed during Desktop MCP attach; retry resume";
+        const UNAVAILABLE: &str =
+            "Desktop MCP server could not be attached; check the local endpoint and retry resume";
+        update.validate_reload(resolved)?;
+        let name = DesktopMcpUpdate::SERVER;
+        let key = codex_mcp::McpServerKey::unscoped(name);
+        let desired = update.next.mcp_servers.get().get(name);
+        let enabled = desired.is_some_and(|server| server.enabled);
+        let _refresh = self.mcp_refresh.acquire().await.map_err(|_| STALE)?;
+        let runtime = &self.services.mcp_runtime;
+        let published = runtime.current_config();
+        let previous = published
+            .as_ref()
+            .and_then(|config| config.mcp_server_catalog.server_by_name(name));
+        if previous.is_some_and(|server| {
+            server.key() != &key || !matches!(server.source(), codex_mcp::McpServerSource::Config)
+        }) {
+            return Err("Desktop MCP name is owned by another registration");
+        }
+        let unchanged = update.owner.mcp_servers.get().get(name) == desired;
+        let ready = if enabled
+            && unchanged
+            && previous.is_some_and(|server| Some(server.config()) == desired)
+            && let Some(config) = &published
+        {
+            runtime.connection_statuses(config).await.get(&key)
+                == Some(&McpServerConnectionStatus::Connected)
+        } else {
+            !enabled && unchanged && previous.is_none_or(|server| !server.config().enabled)
+        };
+        {
+            if self.services.mcp_tool_snapshot.lock().await.is_some() {
+                return Err("Desktop MCP cannot replace an inherited tool catalog");
+            }
+            let mut state = self.state.lock().await;
+            let current = &state.session_configuration;
+            if current.parent_thread_id.is_some() {
+                return Err("Desktop MCP must be configured on the owning thread");
+            }
+            if state.shutting_down
+                || !Arc::ptr_eq(&current.original_config_do_not_use, &update.owner)
+                || current.thread_settings_snapshot(&current.environments) != update.settings
+            {
+                return Err(STALE);
+            }
+            let active_policy = update.owner.config_layer_stack.cloud_config_binding();
+            let latest_policy = resolved.config_layer_stack.cloud_config_binding();
+            // The two bindings can share a lock. Hold only the fresh policy through publication.
+            if active_policy.is_some_and(|policy| {
+                policy.read().status != codex_config::CloudConfigBundleBindingStatus::Current
+            }) {
+                return Err(STALE);
+            }
+            let latest_guard = latest_policy.map(codex_config::CloudConfigBundleBinding::read);
+            if latest_guard.as_ref().is_some_and(|guard| {
+                guard.status != codex_config::CloudConfigBundleBindingStatus::Current
+            }) {
+                return Err(STALE);
+            }
+            if ready && !self.mcp_refresh.is_pending() {
+                return Ok(());
+            }
+            if !unchanged {
+                // Do not restore an older, more permissive registration if startup fails.
+                state.session_configuration.original_config_do_not_use = Arc::clone(&update.next);
+                state.guardian_config_snapshots.clear();
+                runtime.invalidate_resource_caches();
+            }
+            // Reuse healthy connections. A failed ordinary HTTP startup is not reusable,
+            // even when Desktop reconnects with the same URL and credentials.
+            self.mark_mcp_runtime_dirty(McpRefreshReason::McpConfigReloaded);
+        }
+        self.reconcile_mcp_runtime(/*captured_executor_discovery_v2*/ None)
+            .await;
+        let published = runtime.current_config().ok_or(UNAVAILABLE)?;
+        let registration = published.mcp_server_catalog.server_by_name(name);
+        if enabled {
+            if !registration.is_some_and(|server| {
+                server.key() == &key
+                    && matches!(server.source(), codex_mcp::McpServerSource::Config)
+                    && Some(server.config()) == desired
+            }) {
+                return Err(UNAVAILABLE);
+            }
+            tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                runtime.wait_for_server_startup(&key),
+            )
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+            if runtime.connection_statuses(&published).await.get(&key)
+                != Some(&McpServerConnectionStatus::Connected)
+            {
+                return Err(UNAVAILABLE);
+            }
+        } else if registration.is_some_and(|server| server.config().enabled) {
+            return Err(UNAVAILABLE);
+        }
+        let owner = if unchanged {
+            &update.owner
+        } else {
+            &update.next
+        };
+        if !Arc::ptr_eq(&self.get_config().await, owner) {
+            return Err(STALE);
+        }
+        Ok(())
+    }
+
     #[tracing::instrument(
         name = "mcp.runtime.resolve_for_step",
         skip_all,
