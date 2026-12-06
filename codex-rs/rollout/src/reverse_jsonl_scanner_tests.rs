@@ -211,7 +211,10 @@ fn scans_rollout_line_with_arbitrary_precision_decimal_payload() -> std::io::Res
     assert_eq!(line.ordinal, Some(7));
     assert!(matches!(
         line.item,
-        crate::RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TokenCount(_))
+        crate::RolloutItem::EventMsg {
+            event: codex_protocol::protocol::EventMsg::TokenCount(_),
+            ..
+        }
     ));
     Ok(())
 }

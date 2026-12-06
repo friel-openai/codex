@@ -320,10 +320,16 @@ impl RollbackPlanner {
 
     fn observe_inner(&mut self, line: &RolloutLine, native: bool) -> ThreadStoreResult<()> {
         match &line.item {
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadRolledBack(event),
+                ..
+            } => {
                 self.saw_rollback |= event.num_turns != 0;
             }
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } => {
                 self.saw_elastic_retention |= event.thread_settings.guardian_retention.is_some();
             }
             RolloutItem::Compacted(checkpoint) => {
@@ -357,8 +363,14 @@ impl RollbackPlanner {
         if matches!(
             &line.item,
             RolloutItem::TokenUsageRecord(_)
-                | RolloutItem::EventMsg(EventMsg::TokenCount(_))
-                | RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_))
+                | RolloutItem::EventMsg {
+                    event: EventMsg::TokenCount(_),
+                    ..
+                }
+                | RolloutItem::EventMsg {
+                    event: EventMsg::ThreadSettingsApplied(_),
+                    ..
+                }
         ) {
             self.sticky_record_indices.push(index);
         }
@@ -376,24 +388,30 @@ impl RollbackPlanner {
         self.record_boundaries
             .push(self.boundary_stack.last().copied());
         let paired_user_boundary = match (&self.pending_user_response, &line.item) {
-            (Some(pending), RolloutItem::EventMsg(EventMsg::UserMessage(event)))
-                if user_response_matches_event(&pending.content, event) =>
-            {
-                Some(pending.boundary)
-            }
-            (Some(pending), RolloutItem::EventMsg(EventMsg::ItemCompleted(event))) => {
-                match &event.item {
-                    TurnItem::UserMessage(user) => match user.as_legacy_event() {
-                        EventMsg::UserMessage(event)
-                            if user_response_matches_event(&pending.content, &event) =>
-                        {
-                            Some(pending.boundary)
-                        }
-                        _ => None,
-                    },
+            (
+                Some(pending),
+                RolloutItem::EventMsg {
+                    event: EventMsg::UserMessage(event),
+                    ..
+                },
+            ) if user_response_matches_event(&pending.content, event) => Some(pending.boundary),
+            (
+                Some(pending),
+                RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(event),
+                    ..
+                },
+            ) => match &event.item {
+                TurnItem::UserMessage(user) => match user.as_legacy_event() {
+                    EventMsg::UserMessage(event)
+                        if user_response_matches_event(&pending.content, &event) =>
+                    {
+                        Some(pending.boundary)
+                    }
                     _ => None,
-                }
-            }
+                },
+                _ => None,
+            },
             _ => None,
         };
         let paired_delivery_boundary = match (&self.pending_delivery_boundary, &line.item) {
@@ -523,7 +541,10 @@ impl RollbackPlanner {
                 let boundary = paired_user_boundary.unwrap_or_else(|| self.start_boundary(index));
                 self.record_boundaries[index] = Some(boundary);
             }
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } => {
                 if let TurnItem::UserMessage(user) = &event.item
                     && native
                 {

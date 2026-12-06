@@ -1727,9 +1727,10 @@ async fn try_prepare_indexed_latest_fork(
             matches!(
                 line.item,
                 RolloutItem::Compacted(_)
-                    | RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::ThreadRolledBack(
-                        _
-                    ))
+                    | RolloutItem::EventMsg {
+                        event: codex_protocol::protocol::EventMsg::ThreadRolledBack(_),
+                        ..
+                    }
             )
         }) {
             fallback!("supplied_context_conflicts_with_active_history");
@@ -2139,9 +2140,9 @@ async fn scan_plain_active_authoritative_suffix(path: &Path) -> io::Result<Activ
             let previous_turn_complete = saw_latest_user
                 && matches!(
                     line.item,
-                    RolloutItem::EventMsg(
+                    RolloutItem::EventMsg { event:
                         codex_protocol::protocol::EventMsg::TurnComplete(_)
-                    )
+                    , .. }
                 );
             if previous_turn_complete {
                 break;
@@ -2188,12 +2189,12 @@ fn authoritative_model_metadata(
         }
         RolloutItem::TurnContext(_)
         | RolloutItem::WorldState(_)
-        | RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TokenCount(_))
-        | RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::UserMessage(_))
-        | RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TurnStarted(_))
-        | RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TurnComplete(_))
-        | RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::ItemCompleted(_))
-        | RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::ThreadSettingsApplied(_)) => {
+        | RolloutItem::EventMsg { event: codex_protocol::protocol::EventMsg::TokenCount(_), .. }
+        | RolloutItem::EventMsg { event: codex_protocol::protocol::EventMsg::UserMessage(_), .. }
+        | RolloutItem::EventMsg { event: codex_protocol::protocol::EventMsg::TurnStarted(_), .. }
+        | RolloutItem::EventMsg { event: codex_protocol::protocol::EventMsg::TurnComplete(_), .. }
+        | RolloutItem::EventMsg { event: codex_protocol::protocol::EventMsg::ItemCompleted(_), .. }
+        | RolloutItem::EventMsg { event: codex_protocol::protocol::EventMsg::ThreadSettingsApplied(_), .. } => {
             Some(line.item.clone())
         }
         _ => None,

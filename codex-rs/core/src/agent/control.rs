@@ -602,7 +602,7 @@ impl LocalAgentControl {
             return String::new();
         }
 
-        if multi_agent_version == MultiAgentVersion::V2 {
+        if multi_agent_version.uses_v2_runtime() {
             let mut agent_paths = direct_members
                 .iter()
                 .filter_map(|member| member.agent_path.clone())

@@ -212,7 +212,10 @@ async fn mcp_app_ui_survives_tool_events_and_resume(
         .items
         .into_iter()
         .filter_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => Some(event),
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } => Some(event),
             _ => None,
         })
         // Paginated history stores canonical items rather than legacy tool events.

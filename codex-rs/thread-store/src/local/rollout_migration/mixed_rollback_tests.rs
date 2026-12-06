@@ -846,14 +846,16 @@ async fn migration_keeps_native_checkpoint_before_frozen_cutoff_despite_parent_r
         );
         assert!(!items.iter().any(|item| matches!(
             item,
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event))
+            RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. }
                 if event.turn_id == "outside-frozen-prefix"
         )));
-        assert!(
-            !items
-                .iter()
-                .any(|item| matches!(item, RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_))))
-        );
+        assert!(!items.iter().any(|item| matches!(
+            item,
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadRolledBack(_),
+                ..
+            }
+        )));
     }
     for (path, bytes) in preserved {
         assert_eq!(fs::read(path).expect("unchanged source bytes"), bytes);
