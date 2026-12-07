@@ -1,0 +1,3 @@
+Preserve the selected worker when naming a thread before its first turn
+
+Write the initial thread settings before acknowledging a name on a new thread. Leave the first-turn checkpoint pending. On resume the saved selection still uses the current permission profile and workspace roots.
