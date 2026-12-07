@@ -1,0 +1,3 @@
+Report instruction discovery failures when a selected worker cannot run a command
+
+Return the I/O category from the requested verification without exposing the executor error text. Keep the existing denial when registration or authority is missing. Failed discovery must never grant execution.

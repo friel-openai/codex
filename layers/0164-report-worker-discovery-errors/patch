@@ -1,0 +1,394 @@
+diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+index 2724c88ad5b1a741f22e8582658a6efb38bd2b7d..88894a0eb77f266b550cf1f2186d0ddfa122a99c 100644
+--- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
++++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+@@ -1039,8 +1039,9 @@ async fn thread_start_keeps_healthy_defaults_when_secondary_instruction_discover
+     assert_ne!(success, Some(true));
+     assert_eq!(
+         output,
+-        "No usable execution environment is available. Wait for an environment to become available before using this tool.",
++        "Environment `healthy` was not admitted; the command was not run: project instruction discovery or read failed due to an I/O error",
+     );
++    assert!(!output.contains("test executor cannot read AGENTS.override.md metadata"));
+     let request_id = app_server
+         .send_thread_read_request(ThreadReadParams {
+             thread_id,
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index 8304d01ac311e42cdba9e29a80fdacc21f50b2f4..5ae3660117b240b2b47b0d8db5ab08ce3aa8b4b4 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -612,12 +612,22 @@ impl InitialSecondaryRegistration {
+     }
+ }
+
++// Only the I/O category may be reported; backend error text can contain private paths.
++enum SecondaryVerificationFailure {
++    InstructionIo(std::io::ErrorKind),
++    Unavailable,
++}
++
+ async fn verify_secondary_instructions(
+     config: &Config,
+     environment: &mut TurnEnvironment,
+-) -> Option<()> {
++) -> Result<(), SecondaryVerificationFailure> {
+     // HOME, temporary directories, and shell must describe the checked attachment.
+-    let info = environment.environment().info().await.ok()?;
++    let info = environment
++        .environment()
++        .info()
++        .await
++        .map_err(|_| SecondaryVerificationFailure::Unavailable)?;
+     environment.user_home_dir = info.user_home_dir;
+     environment.temporary_directories = info.temporary_directories;
+     environment.executor_platform_os = info.platform_os;
+@@ -625,10 +635,13 @@ async fn verify_secondary_instructions(
+     environment.shell_snapshot_v2_supported = info.capabilities.shell_snapshot_v2;
+     let docs = verify_remote_project_instructions(config, environment)
+         .await
+-        .ok()?;
+-    environment.environment().check_connected_view().ok()?;
++        .map_err(|error| SecondaryVerificationFailure::InstructionIo(error.kind()))?;
++    environment
++        .environment()
++        .check_connected_view()
++        .map_err(|_| SecondaryVerificationFailure::Unavailable)?;
+     environment.verified_project_instructions = Some(Arc::new(docs));
+-    Some(())
++    Ok(())
+ }
+
+ /// The current turn's verification may be revoked independently of future eligibility.
+@@ -2249,6 +2262,30 @@ impl ThreadEnvironments {
+         rejection: &TurnEnvironmentSelection,
+         turn_id: &str,
+         cancelled: &CancellationToken,
++    ) -> Result<Option<OnDemandGrantGuard>, std::io::ErrorKind> {
++        let mut instruction_failure = None;
++        let guard = self
++            .verify_requested_default_secondary_inner(
++                config,
++                rejection,
++                turn_id,
++                cancelled,
++                &mut instruction_failure,
++            )
++            .await;
++        match instruction_failure {
++            Some(error) => Err(error),
++            None => Ok(guard),
++        }
++    }
++
++    async fn verify_requested_default_secondary_inner(
++        &self,
++        config: &Arc<Config>,
++        rejection: &TurnEnvironmentSelection,
++        turn_id: &str,
++        cancelled: &CancellationToken,
++        instruction_failure: &mut Option<std::io::ErrorKind>,
+     ) -> Option<OnDemandGrantGuard> {
+         let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
+         let candidate = {
+@@ -2371,9 +2408,17 @@ impl ThreadEnvironments {
+                 .and_then(OnDemandGrant::acquire);
+         }
+         let verified = if original.background.is_some() {
+-            original
++            match original
+                 .verify_on_demand(config, &admission.selection, cancelled, deadline)
+                 .await
++            {
++                Some(Ok(verified)) => Some(verified),
++                Some(Err(error)) => {
++                    *instruction_failure = Some(error);
++                    None
++                }
++                None => None,
++            }
+         } else {
+             let attempt = admission
+                 .initial_recovery
+@@ -2398,13 +2443,27 @@ impl ThreadEnvironments {
+                         Arc::new(bound),
+                         /*shell*/ None,
+                     );
+-                    verify_secondary_instructions(config, &mut environment).await?;
+-                    Some(environment)
++                    match verify_secondary_instructions(config, &mut environment).await {
++                        Ok(()) => Some(Ok(environment)),
++                        Err(SecondaryVerificationFailure::InstructionIo(error)) => Some(Err(error)),
++                        Err(SecondaryVerificationFailure::Unavailable) => None,
++                    }
+                 },
+             )
+             .await
+             .flatten();
+-            verified.map(|environment| (environment, attempt.revoked.clone()))
++            match verified {
++                Some(Ok(environment)) => Some((environment, attempt.revoked.clone())),
++                Some(Err(error))
++                    if !cancelled.is_cancelled()
++                        && self.is_current_registration(&admission)
++                        && !attempt.authority.is_cancelled() =>
++                {
++                    *instruction_failure = Some(error);
++                    None
++                }
++                _ => None,
++            }
+         };
+         let Some((mut environment, revoked)) = verified else {
+             return None;
+@@ -2607,7 +2666,7 @@ impl ThreadEnvironments {
+                             environment.attachment.bind_environment(Arc::new(bound));
+                         environment
+                     };
+-                    let Ok(Some(())) = tokio::time::timeout_at(
++                    let Ok(Ok(())) = tokio::time::timeout_at(
+                         deadline,
+                         verify_secondary_instructions(config, &mut environment),
+                     )
+diff --git a/codex-rs/core/src/environment_selection/secondary_verifier.rs b/codex-rs/core/src/environment_selection/secondary_verifier.rs
+index be93a7136f631a4d79ae094b06f88b8261453784..de4c912d54ee5895a199bad3589a168f4594c088 100644
+--- a/codex-rs/core/src/environment_selection/secondary_verifier.rs
++++ b/codex-rs/core/src/environment_selection/secondary_verifier.rs
+@@ -15,6 +15,7 @@ use super::Notify;
+ use super::OPTIONAL_SECONDARY_VERIFICATION_LIMIT;
+ use super::PoisonError;
+ use super::REMOTE_AGENTS_MD_DISCOVERY_BUDGET;
++use super::SecondaryVerificationFailure;
+ use super::Semaphore;
+ use super::TurnEnvironment;
+ use super::TurnEnvironmentSelection;
+@@ -165,6 +166,7 @@ type PrioritySlot = Arc<Mutex<Option<Arc<PriorityDemand>>>>;
+ struct PriorityDemand {
+     cancelled: CancellationToken,
+     completed: AtomicBool,
++    instruction_failure: Mutex<Option<std::io::ErrorKind>>,
+     _permit: OwnedSemaphorePermit,
+ }
+
+@@ -179,6 +181,7 @@ impl PriorityRequest {
+         let demand = Arc::new(PriorityDemand {
+             cancelled: CancellationToken::new(),
+             completed: AtomicBool::new(false),
++            instruction_failure: Mutex::new(None),
+             _permit: permit,
+         });
+         if let Some(previous) = slot
+@@ -386,7 +389,7 @@ impl InitialDefaultSecondary {
+         selection: &TurnEnvironmentSelection,
+         cancelled: &CancellationToken,
+         deadline: Instant,
+-    ) -> Option<(TurnEnvironment, CancellationToken)> {
++    ) -> Option<Result<(TurnEnvironment, CancellationToken), std::io::ErrorKind>> {
+         let background = self.background.as_ref()?;
+         if let Some((_, revoked)) = self.take_verified_or_start(config, selection, None) {
+             // A cached result may predate this request and a change to AGENTS.md.
+@@ -425,7 +428,23 @@ impl InitialDefaultSecondary {
+                 return None;
+             }
+             if request.demand.completed.load(Ordering::Acquire) {
+-                return self.take_verified_or_start(config, selection, None);
++                let error = *request
++                    .demand
++                    .instruction_failure
++                    .lock()
++                    .unwrap_or_else(PoisonError::into_inner);
++                if let Some(error) = error
++                    && self.registration.get().is_some_and(|registration| {
++                        background
++                            .manager
++                            .upgrade()
++                            .and_then(|manager| manager.get_environment(&selection.environment_id))
++                            .is_some_and(|current| Arc::ptr_eq(&current, &registration))
++                    })
++                {
++                    return Some(Err(error));
++                }
++                return self.take_verified_or_start(config, selection, None).map(Ok);
+             }
+             tokio::select! {
+                 _ = cancelled.cancelled() => return None,
+@@ -526,7 +545,19 @@ impl SecondaryVerifier {
+                         Arc::new(bound),
+                         /*shell*/ None,
+                     );
+-                    verify_secondary_instructions(&self.config, &mut environment).await?;
++                    match verify_secondary_instructions(&self.config, &mut environment).await {
++                        Ok(()) => {}
++                        Err(SecondaryVerificationFailure::InstructionIo(error)) => {
++                            if let Some(demand) = &demand {
++                                *demand
++                                    .instruction_failure
++                                    .lock()
++                                    .unwrap_or_else(PoisonError::into_inner) = Some(error);
++                            }
++                            return None;
++                        }
++                        Err(SecondaryVerificationFailure::Unavailable) => return None,
++                    }
+                     (self.is_current(&registration)
+                         && environment.environment().check_connected_view().is_ok())
+                     .then_some(environment)
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index bc548ca7b99d7468880cf7a9cc531d00dfa13c06..ca7a40dfb5117ec61176c6f11d05e1aea856be04 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -2260,6 +2260,7 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
+                     &CancellationToken::new(),
+                 )
+                 .await
++                .expect("no discovery error")
+                 .is_none()
+         );
+         let inherited = environments.inherited_snapshot_now();
+@@ -2422,12 +2423,16 @@ async fn mixed_cold_resume_tracks_target_registration_at_capture(
+     }
+ }
+
++#[test_case::test_case(false; "malformed_metadata")]
++#[test_case::test_case(true; "metadata_rpc_io_error")]
+ #[tokio::test]
+-async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant() {
+-    // This executor responds to metadata reads with an invalid empty object.
+-    let (url, process_starts, server) = codex_exec_server_test_support::counting_executor()
+-        .await
+-        .expect("synthetic executor");
++async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant(metadata_error: bool) {
++    let (url, process_starts, server) = if metadata_error {
++        codex_exec_server_test_support::counting_executor_with_metadata_error().await
++    } else {
++        codex_exec_server_test_support::counting_executor().await
++    }
++    .expect("synthetic executor");
+     let manager = Arc::new(EnvironmentManager::default_for_tests());
+     manager
+         .upsert_environment("synthetic-target".into(), url, None)
+@@ -2490,9 +2495,12 @@ async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant() {
+     .await
+     .expect("verification deadline");
+     assert!(
+-        result.is_none(),
+-        "unreadable AGENTS.md must not grant execution"
++        result.is_err(),
++        "unreadable AGENTS.md must report an I/O failure"
+     );
++    if metadata_error {
++        assert!(matches!(result, Err(std::io::ErrorKind::Other)));
++    }
+     assert_eq!(process_starts.load(Ordering::SeqCst), 0);
+     server.abort();
+     let _ = server.await;
+@@ -2692,6 +2700,7 @@ async fn restricted_worker_profile_cannot_use_replaced_registration() {
+                 &CancellationToken::new(),
+             )
+             .await
++            .expect("no discovery error")
+             .is_none(),
+         "a replacement registration must not receive the derived profile"
+     );
+diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
+index 384b7c836c198ba15a16804d44bcfcc9066f36cd..6a6a714c650ce478df6b408c8ab8a0d3faff106a 100644
+--- a/codex-rs/core/src/session/environment.rs
++++ b/codex-rs/core/src/session/environment.rs
+@@ -44,6 +44,40 @@ pub(crate) struct ThreadEnvironmentDefaults {
+     local_windows_sandbox_type: SandboxType,
+ }
+
++// Never forward executor error text: it may contain workspace paths or file contents.
++fn secondary_instruction_failure_message(kind: std::io::ErrorKind) -> &'static str {
++    match kind {
++        std::io::ErrorKind::PermissionDenied => "project instruction discovery or read was denied",
++        std::io::ErrorKind::NotFound => {
++            "project instruction discovery or read reported a missing path"
++        }
++        std::io::ErrorKind::TimedOut => "project instruction discovery or read timed out",
++        _ => "project instruction discovery or read failed due to an I/O error",
++    }
++}
++
++#[cfg(test)]
++mod secondary_instruction_failure_tests {
++    use super::secondary_instruction_failure_message;
++    use std::io::ErrorKind;
++
++    #[test]
++    fn reports_discovery_error_categories_without_backend_text() {
++        assert_eq!(
++            secondary_instruction_failure_message(ErrorKind::PermissionDenied),
++            "project instruction discovery or read was denied"
++        );
++        assert_eq!(
++            secondary_instruction_failure_message(ErrorKind::NotFound),
++            "project instruction discovery or read reported a missing path"
++        );
++        assert_eq!(
++            secondary_instruction_failure_message(ErrorKind::Other),
++            "project instruction discovery or read failed due to an I/O error"
++        );
++    }
++}
++
+ impl ThreadEnvironmentDefaults {
+     pub(crate) fn new(common: EnvironmentConfig, local_windows_sandbox_type: SandboxType) -> Self {
+         Self {
+@@ -269,6 +303,13 @@ impl Session {
+             .turn_environments
+             .verify_requested_default_secondary(&turn.config, rejection, &turn.sub_id, cancelled)
+             .await;
++        let guard = match guard {
++            Ok(guard) => guard,
++            Err(error) if current().await && !cancelled.is_cancelled() => {
++                return Err(secondary_instruction_failure_message(error).to_string());
++            }
++            Err(_) => return Ok(false),
++        };
+         let Some(guard) = guard else {
+             return Ok(false);
+         };
+diff --git a/codex-rs/exec-server/tests/support/lib.rs b/codex-rs/exec-server/tests/support/lib.rs
+index 3846db3493159badcf610429b14ea4d1ed72e030..0afdadb0190948df16f19b7a716ab36c07a4b7e8 100644
+--- a/codex-rs/exec-server/tests/support/lib.rs
++++ b/codex-rs/exec-server/tests/support/lib.rs
+@@ -21,6 +21,18 @@ pub fn environment_manager_without_environments() -> EnvironmentManager {
+
+ /// A local executor fixture that records process starts after the initialize handshake.
+ pub async fn counting_executor() -> anyhow::Result<(String, Arc<AtomicUsize>, JoinHandle<()>)> {
++    counting_executor_inner(false).await
++}
++
++/// Returns a synthetic executor whose metadata RPC reports an I/O failure.
++pub async fn counting_executor_with_metadata_error()
++-> anyhow::Result<(String, Arc<AtomicUsize>, JoinHandle<()>)> {
++    counting_executor_inner(true).await
++}
++
++async fn counting_executor_inner(
++    metadata_error: bool,
++) -> anyhow::Result<(String, Arc<AtomicUsize>, JoinHandle<()>)> {
+     let listener = TcpListener::bind("127.0.0.1:0").await?;
+     let url = format!("ws://{}", listener.local_addr()?);
+     let starts = Arc::new(AtomicUsize::new(0));
+@@ -39,6 +51,20 @@ pub async fn counting_executor() -> anyhow::Result<(String, Arc<AtomicUsize>, Jo
+             let Some(id) = request.get("id") else {
+                 continue;
+             };
++            if metadata_error && request["method"] == "fs/getMetadata" {
++                let response = serde_json::json!({
++                    "id": id,
++                    "error": {"code": -32000, "message": "synthetic I/O failure: /private/file"},
++                });
++                if websocket
++                    .send(Message::Text(response.to_string().into()))
++                    .await
++                    .is_err()
++                {
++                    break;
++                }
++                continue;
++            }
+             let result = match request["method"].as_str() {
+                 Some("initialize") => serde_json::json!({"sessionId": "counting-executor"}),
+                 Some("environment/info") => {
