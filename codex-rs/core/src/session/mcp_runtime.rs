@@ -129,6 +129,7 @@ impl Session {
             &desired,
             std::future::ready(mcp_projection).boxed(),
             Some(self.mcp_elicitation_reviewer()),
+            codex_mcp::McpConnectionPoolMode::Reuse,
         )
         .instrument(info_span!(
             "session_init.mcp_manager_init",
@@ -297,6 +298,7 @@ impl Session {
         desired: &McpDesiredState,
         projection_future: BoxFuture<'_, McpRuntimeProjection>,
         elicitation_reviewer: Option<ElicitationReviewerHandle>,
+        connection_pool_mode: codex_mcp::McpConnectionPoolMode,
     ) {
         let mcp_projection = self
             .project_selected_environment_mcp_servers(
@@ -306,7 +308,12 @@ impl Session {
             )
             .await;
         let selected_plugins = mcp_projection.selected_plugins.clone();
-        let input = self.build_mcp_runtime_input(desired, mcp_projection, elicitation_reviewer);
+        let input = self.build_mcp_runtime_input(
+            desired,
+            mcp_projection,
+            elicitation_reviewer,
+            connection_pool_mode,
+        );
         AuthStorageOriginator::from_client_name(&desired.originator)
             .scope(self.services.mcp_runtime.replace(input))
             .await;
@@ -376,6 +383,7 @@ impl Session {
         desired: &McpDesiredState,
         mcp_projection: McpRuntimeProjection,
         elicitation_reviewer: Option<ElicitationReviewerHandle>,
+        connection_pool_mode: codex_mcp::McpConnectionPoolMode,
     ) -> McpRuntimeInput {
         let auth = desired.auth.clone();
         let McpRuntimeProjection {
@@ -424,6 +432,12 @@ impl Session {
             submit_id: desired.submit_id.clone(),
             tx_event: Some(self.get_tx_event()),
             startup_cancellation_token: CancellationToken::new(),
+            connection_pool: self
+                .services
+                .local_agent_runtime
+                .mcp_connection_pool()
+                .clone(),
+            connection_pool_mode,
             runtime_context,
             codex_apps_tools_cache: self.services.mcp_manager.codex_apps_tools_cache(),
             tool_catalog_cache: self.services.mcp_manager.tool_catalog_cache(),
