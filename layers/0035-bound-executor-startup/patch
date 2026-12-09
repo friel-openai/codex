@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index c18f20d4175d4302aad87d74dfffd57d1698a517..270c83c892177813da14af8297aa83141e8a7457 100644
+index f8d727be6a316627121256af768a68c23fef62d1..ccdf897bc53659bb1073f72cdfbc14e9cef5a57d 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -1967,6 +1967,7 @@ impl ThreadRequestProcessor {
+@@ -1970,6 +1970,7 @@ impl ThreadRequestProcessor {
              }
          }
 
@@ -10,7 +10,7 @@ index c18f20d4175d4302aad87d74dfffd57d1698a517..270c83c892177813da14af8297aa8314
          let environment_requests = environment_requests.unwrap_or_else(|| {
              listener_task_context
                  .thread_manager
-@@ -1996,6 +1997,8 @@ impl ThreadRequestProcessor {
+@@ -1999,6 +2000,8 @@ impl ThreadRequestProcessor {
              thread_extension_init.insert(selected_capability_roots);
          }
          let mut start_options = StartThreadOptions::new(config);
@@ -19,7 +19,7 @@ index c18f20d4175d4302aad87d74dfffd57d1698a517..270c83c892177813da14af8297aa8314
          let reserved_thread_id = if start_options.config.ephemeral {
              None
          } else {
-@@ -2037,9 +2040,6 @@ impl ThreadRequestProcessor {
+@@ -2040,9 +2043,6 @@ impl ThreadRequestProcessor {
                  metrics_service_name: service_name,
                  parent_trace: request_trace,
                  environments: Some(environment_requests),
@@ -30,7 +30,7 @@ index c18f20d4175d4302aad87d74dfffd57d1698a517..270c83c892177813da14af8297aa8314
                  ..start_options
              })
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index a4a79f370c444222cbec854a906933401fdf60c2..6817d19221ca48f3d5c7ae5b1ea388fb2e4f11c9 100644
+index 3da939035a1e3e2bd1ff3d150173fea95e7af914..6ee9f898cf2c184aa0e71f03bc098a830527952f 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
 @@ -17,6 +17,8 @@ use codex_protocol::models::FunctionCallOutputBody;
@@ -313,10 +313,10 @@ index c6ce9b7f3bf103ee1b89a4f9d5979da52c09c94e..0d6a8b4a21adf75861b9dbcc1147cdb9
  async fn turn_model_context_uses_selected_environment() -> Result<()> {
      let server = responses::start_mock_server().await;
 diff --git a/codex-rs/core/src/agent/control/spawn.rs b/codex-rs/core/src/agent/control/spawn.rs
-index 92edc5219d91684e23f055de796eb7e4fe54172e..241851c908043353e60878ebda0c906ae4f89315 100644
+index f07dc5b8cf2a6da8f4a7da86756f6f516717479b..a7e9b612557f8a8de21f44b2f7f3df625614de4d 100644
 --- a/codex-rs/core/src/agent/control/spawn.rs
 +++ b/codex-rs/core/src/agent/control/spawn.rs
-@@ -397,7 +397,9 @@ impl LocalAgentControl {
+@@ -398,7 +398,9 @@ impl LocalAgentControl {
                              continue;
                          }
                          EnvironmentConfigState::Ready(config) => config,
@@ -460,7 +460,7 @@ index 570260be03792d8d0e3a3e764851b94954620df5..d14c96160512eee7df0acc04a463efb9
  ///
  /// On success returns `Ok(Some(loaded))` where `loaded` contains every
 diff --git a/codex-rs/core/src/agents_md_tests.rs b/codex-rs/core/src/agents_md_tests.rs
-index d256f4f22c01cf2dbe9652e212806a98ef965755..09591744f14794ff8c5f62d67f9ed885a733d65d 100644
+index 7622b231922bdd6edcde977c6f997014a1a0c322..bf3c3435160ce67631c0bcc49cfd8459f1ded732 100644
 --- a/codex-rs/core/src/agents_md_tests.rs
 +++ b/codex-rs/core/src/agents_md_tests.rs
 @@ -1,4 +1,6 @@
@@ -644,10 +644,10 @@ index d256f4f22c01cf2dbe9652e212806a98ef965755..09591744f14794ff8c5f62d67f9ed885
  async fn multiple_environment_docs_use_labeled_layout_and_preserve_source_order() {
      let primary = tempfile::tempdir().expect("primary tempdir");
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bdefd469611 100644
+index 8576d0d5a8c737d5b4f7fba35e4b35f32ef1579a..25290286ed84dfc9101bb3dd9ff5d2437d5a3adb 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -35,13 +35,16 @@ use futures::future::BoxFuture;
+@@ -38,13 +38,16 @@ use futures::future::BoxFuture;
  use futures::future::Shared;
  use futures::stream::BoxStream;
  use tokio::sync::watch;
@@ -665,7 +665,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
  use crate::session::ThreadEnvironmentDefaults;
  use crate::session::turn_context::ShellSnapshotCache;
  use crate::session::turn_context::ShellSnapshotTask;
-@@ -263,7 +266,8 @@ fn resolve_selection_config(
+@@ -266,7 +269,8 @@ fn resolve_selection_config(
          ),
          config @ (EnvironmentConfigState::Ready(_)
          | EnvironmentConfigState::Pending
@@ -675,7 +675,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
      };
      selection.config = config;
      (selection, origin)
-@@ -351,6 +355,7 @@ struct ThreadEnvironmentsState {
+@@ -354,6 +358,7 @@ struct ThreadEnvironmentsState {
      thread_defaults: ThreadEnvironmentDefaults,
      environments: Vec<SelectedTurnEnvironment>,
      connection_events: Option<ConnectionEventStreams>,
@@ -683,7 +683,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
  }
 
  /// Forwards the active attachments' streams to their thread's event channel.
-@@ -396,10 +401,7 @@ enum StartupRetry<'a> {
+@@ -399,10 +404,7 @@ enum StartupRetry<'a> {
 
  impl StartupRetry<'_> {
      fn should_restart(self, environment: &SelectedTurnEnvironment) -> bool {
@@ -695,7 +695,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
              return matches!(self, Self::AfterSelectionUpdate);
          }
          // Avoid cloning a resolved environment on every healthy turn.
-@@ -422,6 +424,101 @@ impl StartupRetry<'_> {
+@@ -425,6 +427,101 @@ impl StartupRetry<'_> {
  }
 
  impl ThreadEnvironments {
@@ -797,7 +797,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
      pub(crate) fn new(
          environment_manager: Arc<EnvironmentManager>,
          local_shell: Shell,
-@@ -528,11 +625,13 @@ impl ThreadEnvironments {
+@@ -531,11 +628,13 @@ impl ThreadEnvironments {
                  thread_defaults: thread_defaults.clone(),
                  environments: Vec::new(),
                  connection_events: None,
@@ -811,7 +811,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
              }),
          }
      }
-@@ -564,6 +663,9 @@ impl ThreadEnvironments {
+@@ -567,6 +666,9 @@ impl ThreadEnvironments {
                  )
              })
              .collect();
@@ -821,7 +821,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
          state.connection_events = Some(connection_events);
      }
 
-@@ -672,10 +774,12 @@ impl ThreadEnvironments {
+@@ -675,10 +777,12 @@ impl ThreadEnvironments {
              thread_defaults,
              environments: current,
              connection_events,
@@ -835,7 +835,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
          let mut pending_completions = Vec::new();
          // Workspace and configuration changes preserve the attachment to the same executor.
          let attachment_for =
-@@ -707,6 +811,11 @@ impl ThreadEnvironments {
+@@ -710,6 +814,11 @@ impl ThreadEnvironments {
              if !seen_environment_ids.insert(selected_environment.environment_id.as_str()) {
                  continue;
              }
@@ -847,7 +847,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
              let current_environment = current.iter().find(|environment| {
                  environment
                      .selection
-@@ -751,8 +860,10 @@ impl ThreadEnvironments {
+@@ -754,8 +863,10 @@ impl ThreadEnvironments {
                          EnvironmentConfigState::Ready(config) => {
                              pending_completions.push((completion, Ok(config.clone())));
                          }
@@ -860,7 +860,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
                          }
                          EnvironmentConfigState::FromThread | EnvironmentConfigState::Pending => {
                              environment.pending_completion = Some(completion);
-@@ -806,6 +917,7 @@ impl ThreadEnvironments {
+@@ -809,6 +920,7 @@ impl ThreadEnvironments {
          }
          // Install the new selection before dropping the guards for removed attachments.
          drop(std::mem::replace(current, next));
@@ -868,7 +868,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
 
          // Publish after installing the new list, including pending bindings replaced by retries.
          for (completion, result) in pending_completions {
-@@ -885,9 +997,8 @@ impl ThreadEnvironments {
+@@ -888,9 +1000,8 @@ impl ThreadEnvironments {
 
      /// Projects canonical selections back to caller input form without losing config ownership.
      pub(crate) fn selections(&self) -> Vec<TurnEnvironmentSelection> {
@@ -880,7 +880,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
              .environments
              .iter()
              .map(|environment| {
-@@ -895,7 +1006,11 @@ impl ThreadEnvironments {
+@@ -898,7 +1009,11 @@ impl ThreadEnvironments {
                      .config_origin
                      .into_input_selection(environment.selection.clone())
              })
@@ -893,7 +893,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
      }
 
      /// Returns installed owner configuration without treating pending attachments as ready.
-@@ -906,7 +1021,8 @@ impl ThreadEnvironments {
+@@ -912,7 +1027,8 @@ impl ThreadEnvironments {
              EnvironmentConfigState::Ready(config) => Some(config),
              EnvironmentConfigState::FromThread
              | EnvironmentConfigState::Pending
@@ -903,7 +903,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
          }
      }
 
-@@ -1045,12 +1161,16 @@ impl ThreadEnvironments {
+@@ -1049,12 +1165,16 @@ impl ThreadEnvironments {
              .inspect_selected_capability_roots(&selected_capability_roots);
          status.ready_roots.retain(|root| {
              let CapabilityRootLocation::Environment { environment_id, .. } = &root.location;
@@ -925,7 +925,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
          });
          status
      }
-@@ -1072,8 +1192,8 @@ impl ThreadEnvironments {
+@@ -1076,8 +1196,8 @@ impl ThreadEnvironments {
          configuration_ready: Option<PendingConfiguration>,
      ) -> TurnEnvironmentResult {
          let environment_id = &selection.environment_id;
@@ -936,7 +936,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
          }
 
          // Wait for the shared executor connection.
-@@ -1183,9 +1303,8 @@ impl ThreadEnvironments {
+@@ -1187,9 +1307,8 @@ impl ThreadEnvironments {
 
      fn snapshot_state(state: &Mutex<ThreadEnvironmentsState>) -> TurnEnvironmentSnapshot {
          // Keep the startup results, but not the senders that would keep removed Pending work alive.
@@ -948,7 +948,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
              .environments
              .iter()
              .map(|environment| {
-@@ -1203,6 +1322,20 @@ impl ThreadEnvironments {
+@@ -1207,6 +1326,20 @@ impl ThreadEnvironments {
                  })
              })
              .collect();
@@ -969,7 +969,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
          TurnEnvironmentSnapshot { environments }
      }
 
-@@ -1256,9 +1389,14 @@ impl TurnEnvironmentState {
+@@ -1280,9 +1413,14 @@ impl TurnEnvironmentState {
          starting: StartingTurnEnvironment,
          resolved: Option<TurnEnvironmentResult>,
      ) -> Self {
@@ -987,7 +987,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
              return Self::Failed {
                  required_skills,
                  selection: starting
-@@ -1515,6 +1653,11 @@ impl TurnEnvironmentSnapshot {
+@@ -1571,6 +1709,11 @@ impl TurnEnvironmentSnapshot {
                          .config_origin
                          .into_input_selection(environment.selection.clone()),
                  ),
@@ -999,7 +999,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
                  TurnEnvironmentState::Failed { .. } => None,
              })
              .map(TurnEnvironmentSelection::into_request)
-@@ -1535,8 +1678,8 @@ impl TurnEnvironmentSnapshot {
+@@ -1591,8 +1734,8 @@ impl TurnEnvironmentSnapshot {
              .collect()
      }
 
@@ -1010,7 +1010,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
      pub(crate) fn to_spawn_selections(
          &self,
      ) -> codex_protocol::error::Result<Vec<TurnEnvironmentSelection>> {
-@@ -1549,6 +1692,11 @@ impl TurnEnvironmentSnapshot {
+@@ -1605,6 +1748,11 @@ impl TurnEnvironmentSnapshot {
                          .config_origin
                          .into_input_selection(environment.selection.clone()),
                  ),
@@ -1022,7 +1022,7 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
                  TurnEnvironmentState::Failed { .. } => Err(codex_protocol::error::CodexErr::Fatal(
                      "cannot inherit a failed environment when spawning an agent; reconnect the environment before retrying".to_string(),
                  )),
-@@ -1558,7 +1706,7 @@ impl TurnEnvironmentSnapshot {
+@@ -1614,7 +1762,7 @@ impl TurnEnvironmentSnapshot {
 
      pub(crate) fn primary_filesystem(&self) -> Option<Arc<dyn ExecutorFileSystem>> {
          self.primary()
@@ -1032,10 +1032,10 @@ index b92bdf447b8c9655ad6328b5287f59e62a28e295..67191250fe9d2d06cd7b13f862fe9bde
 
      pub(crate) fn single_local_environment(&self) -> Option<&TurnEnvironment> {
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 7fb42c9880a0ff39fa44569189ada43f061069b5..46e0fda86f29b126f4cd5accc43839de6d35c7b1 100644
+index 18bcb67444a96923fffb04f9b9f49f50c91d9b3c..2e1bb4bae094e12e4219ce85b1ca99e856d0bc33 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -38,9 +38,9 @@ use tracing_test::internal::MockWriter;
+@@ -39,9 +39,9 @@ use tracing_test::internal::MockWriter;
 
  use super::*;
 
@@ -1048,7 +1048,7 @@ index 7fb42c9880a0ff39fa44569189ada43f061069b5..46e0fda86f29b126f4cd5accc43839de
          environments: vec![super::TurnEnvironmentState::Failed {
              required_skills: Vec::new(),
              selection: TurnEnvironmentSelection {
-@@ -61,6 +61,33 @@ fn failed_environment_cannot_be_inherited_by_spawn_agent() {
+@@ -62,6 +62,33 @@ fn failed_environment_cannot_be_inherited_by_spawn_agent() {
              .to_string()
              .contains("cannot inherit a failed environment")
      );
@@ -1083,10 +1083,10 @@ index 7fb42c9880a0ff39fa44569189ada43f061069b5..46e0fda86f29b126f4cd5accc43839de
 
  pub(super) fn test_environment_config() -> EnvironmentConfig {
 diff --git a/codex-rs/core/src/mcp.rs b/codex-rs/core/src/mcp.rs
-index 32d1003117c8c0553116016e8f3ec6b1cbb1f3b8..f614fc5e1e38738fd0c3952364df6424544d52d9 100644
+index a4fbf6f33636b590e1e82f3ce8d85bbb520c5790..01934f3b46e132e755b1ccb1cb2c82418cfff910 100644
 --- a/codex-rs/core/src/mcp.rs
 +++ b/codex-rs/core/src/mcp.rs
-@@ -81,9 +81,9 @@ impl<'a> McpEnvironmentScope<'a> {
+@@ -82,9 +82,9 @@ impl<'a> McpEnvironmentScope<'a> {
          };
          match &selection.config {
              EnvironmentConfigState::FromThread => McpEnvironmentAuthority::Unrestricted,
@@ -1100,10 +1100,19 @@ index 32d1003117c8c0553116016e8f3ec6b1cbb1f3b8..f614fc5e1e38738fd0c3952364df6424
                  .mcp_policy
                  .as_ref()
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 8fe221ec265b40ec9f6af6d38f8d32d5aea0bb64..d6f08e5bc0f3739bd4734a54f1d1bab625ad9976 100644
+index d6dee2e60c73e6415ea7f0f3047d873aca563991..3f83db7e8dc527b560c150dfbf4122a2dbe7f568 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
-@@ -65,7 +65,8 @@ pub(super) fn validate_environment_configs(
+@@ -68,7 +68,7 @@ pub(super) fn environment_has_full_disk_write(
+             config.permission_profile.permission_profile(),
+             &config.workspace_roots,
+         ),
+-        EnvironmentConfigState::Pending | EnvironmentConfigState::Failed(_) => return None,
++        EnvironmentConfigState::Pending | EnvironmentConfigState::Failed(_) | EnvironmentConfigState::StartupUnavailable => return None,
+     };
+     Some(
+         profile
+@@ -87,7 +87,8 @@ pub(super) fn validate_environment_configs(
          match &selection.config {
              EnvironmentConfigState::FromThread
              | EnvironmentConfigState::Pending
@@ -1114,7 +1123,7 @@ index 8fe221ec265b40ec9f6af6d38f8d32d5aea0bb64..d6f08e5bc0f3739bd4734a54f1d1bab6
                  validate_environment_config(selection, config, features).map_err(|error| {
                      ConstraintError::InvalidValue {
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 6736fedae311284d570c069662716bb5c3600238..4bc6ba636ff6e9a5a977a0ec35888b15c6d60530 100644
+index 8a5d85706642aae4b514fddafe5dcda7dfab8d93..770bda0d2a1c2083d9b3ac8e7edc3c2d492fa163 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
 @@ -43,6 +43,7 @@ use crate::context::world_state::WorldStateSnapshot;
@@ -1125,16 +1134,16 @@ index 6736fedae311284d570c069662716bb5c3600238..4bc6ba636ff6e9a5a977a0ec35888b15
  use crate::environment_selection::TurnEnvironmentSnapshot;
  use crate::exec_policy::BANNED_PREFIX_SUGGESTIONS;
  use crate::exec_policy::ExecPolicyManager;
-@@ -1157,7 +1158,7 @@ impl Session {
+@@ -1164,7 +1165,7 @@ impl Session {
                      roots
                  }
              };
--        let environment_selections = environment_requests
-+        let mut environment_selections = environment_requests
-             .into_iter()
-             .map(|request| TurnEnvironmentSelection::new(request, &selected_capability_roots))
-             .collect::<Vec<_>>();
-@@ -1453,16 +1454,7 @@ impl Session {
+-        let environment_selections =
++        let mut environment_selections =
+             TurnEnvironmentSelection::select_all(environment_requests, &selected_capability_roots);
+         // Enforce snapshot-only instructions for both managed and inline isolated sessions.
+         let instructions = if isolation == codex_extension_api::SessionIsolation::Isolated {
+@@ -1458,16 +1459,7 @@ impl Session {
              );
          // Replace any inherited context before startup hooks see this thread's effective auth.
          thread_extension_init.insert(provider_auth.clone());
@@ -1152,7 +1161,7 @@ index 6736fedae311284d570c069662716bb5c3600238..4bc6ba636ff6e9a5a977a0ec35888b15
              turn_extension_init,
              provider: provider_auth.model_provider(config.model_provider.clone()),
              step_settings: Arc::new(StepSettings {
-@@ -1509,6 +1501,34 @@ impl Session {
+@@ -1514,6 +1506,34 @@ impl Session {
          session_configuration
              .validate(&environment_selections)
              .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
@@ -1187,26 +1196,11 @@ index 6736fedae311284d570c069662716bb5c3600238..4bc6ba636ff6e9a5a977a0ec35888b15
          crate::windows_sandbox::log_windows_sandbox_startup(&config);
 
          // Generate a unique ID for the lifetime of this session.
-diff --git a/codex-rs/core/src/session/step_activation.rs b/codex-rs/core/src/session/step_activation.rs
-index 76d81174771a869b6b6f34c9b968c798d53f366a..83191c918734cd10a4ba138bf16d49bc397fe508 100644
---- a/codex-rs/core/src/session/step_activation.rs
-+++ b/codex-rs/core/src/session/step_activation.rs
-@@ -582,7 +582,9 @@ fn any_environment_has_full_disk_write(
-                 config.permission_profile.permission_profile(),
-                 &config.workspace_roots,
-             ),
--            EnvironmentConfigState::Pending | EnvironmentConfigState::Failed(_) => return None,
-+            EnvironmentConfigState::Pending
-+            | EnvironmentConfigState::Failed(_)
-+            | EnvironmentConfigState::StartupUnavailable => return None,
-         };
-         Some(
-             profile
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index 5738ba83113e789b17ec04bfeea4e3ea88df2015..a935cdc93db6f630c3cbd0eeb72ce2b645b56cad 100644
+index 711a01aeb0439384bdc81cdc159ecdf0a5c2e2be..1868109fa6a5e70aa4ed1788a424fdf8f9c3e4bf 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
-@@ -1321,7 +1321,7 @@ impl Session {
+@@ -1336,7 +1336,7 @@ impl Session {
                  .iter()
                  .find(|environment| {
                      environment.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
@@ -1216,10 +1210,10 @@ index 5738ba83113e789b17ec04bfeea4e3ea88df2015..a935cdc93db6f630c3cbd0eeb72ce2b6
          );
          config.model = Some(
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index d00fad44c9b4145a64bd345d92eaead805307778..80fdeb6344a1a95ab232ca45827f2a874031a545 100644
+index 01e0c0a3bddeaa05a6aafa449741c553d4e835fb..7c5e13fd0cd4f022925d596790d2205171120d62 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -610,6 +610,11 @@ pub struct StartThreadOptions {
+@@ -660,6 +660,11 @@ pub struct StartThreadOptions {
      pub disabled_plugin_ids: Option<Vec<String>>,
  }
 
@@ -1231,7 +1225,7 @@ index d00fad44c9b4145a64bd345d92eaead805307778..80fdeb6344a1a95ab232ca45827f2a87
  /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
  struct InheritedThreadInstructions(Instructions);
 
-@@ -639,6 +644,12 @@ impl StartThreadOptions {
+@@ -689,6 +694,12 @@ impl StartThreadOptions {
          )
      }
 
@@ -1245,7 +1239,7 @@ index d00fad44c9b4145a64bd345d92eaead805307778..80fdeb6344a1a95ab232ca45827f2a87
      /// An empty text clears the thread contribution. Supply it again on cold resume.
      pub fn set_inherited_thread_instructions(&mut self, instructions: Instructions) {
 diff --git a/codex-rs/protocol/src/environment.rs b/codex-rs/protocol/src/environment.rs
-index 216797ccde19f147cb2324a9ebab1c6e8c7e2a2c..6c9725d912ec83b28cc234a58f8e505eafc390e3 100644
+index 97e2f9a07c1278620853aa4499cd1e628a9d21c2..e833476def0bacb7188c7dcc3f017d896796203f 100644
 --- a/codex-rs/protocol/src/environment.rs
 +++ b/codex-rs/protocol/src/environment.rs
 @@ -44,6 +44,9 @@ pub struct PersistedEnvironmentSelection {
@@ -1282,7 +1276,7 @@ index 216797ccde19f147cb2324a9ebab1c6e8c7e2a2c..6c9725d912ec83b28cc234a58f8e505e
                  PersistedEnvironmentConfigSource::Owner => EnvironmentConfigState::Pending,
              },
          }
-@@ -239,6 +249,20 @@ pub enum EnvironmentConfigState {
+@@ -248,6 +258,20 @@ pub enum EnvironmentConfigState {
      Ready(EnvironmentConfig),
      /// The owner could not supply configuration for this environment attachment.
      Failed(String),
@@ -1303,7 +1297,7 @@ index 216797ccde19f147cb2324a9ebab1c6e8c7e2a2c..6c9725d912ec83b28cc234a58f8e505e
  }
 
  /// Full Access requires no approvals and unrestricted permissions everywhere selected.
-@@ -264,7 +288,9 @@ pub fn has_full_access<'a>(
+@@ -273,7 +297,9 @@ pub fn has_full_access<'a>(
                          PermissionProfile::Disabled
                      )
                  }
@@ -1315,10 +1309,10 @@ index 216797ccde19f147cb2324a9ebab1c6e8c7e2a2c..6c9725d912ec83b28cc234a58f8e505e
          }
  }
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
-index 6f8d8d54a9a5aff27bee4e0a4e51b3995efd3298..a0df7716bf288f07c587a5d9cdd6cb114a9f1c58 100644
+index 5c20f166ac4f645d9679edd0bba2530feed6ad8e..4fb261298f46df21a2ac0f8752a8e1f7c9d81270 100644
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
-@@ -5376,6 +5376,11 @@ mod tests {
+@@ -5406,6 +5406,11 @@ mod tests {
                  "owner",
                  EnvironmentConfigState::Pending,
              ),
@@ -1330,7 +1324,7 @@ index 6f8d8d54a9a5aff27bee4e0a4e51b3995efd3298..a0df7716bf288f07c587a5d9cdd6cb11
          ] {
              let selection = TurnEnvironmentSelection {
                  environment_id: "selected-environment".to_string(),
-@@ -5388,18 +5393,19 @@ mod tests {
+@@ -5418,18 +5423,19 @@ mod tests {
              snapshot.environments =
                  Some(TurnEnvironmentSelections::new(cwd.clone(), vec![selection.clone()]).into());
              let encoded = serde_json::to_value(&snapshot)?;

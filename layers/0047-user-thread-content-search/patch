@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index 5af2149378591ae5e9759790b6024bfbc8ba7c81..745d55c954927497971004dad53fabd14ff4a534 100644
+index 06e5b2391bd625ce32afd5e56816242847471ac2..420c21e88220cdf4fc0296d881357063bc792659 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
 @@ -32,6 +32,10 @@ unreadable, or blank. It never falls back to the other memory version.

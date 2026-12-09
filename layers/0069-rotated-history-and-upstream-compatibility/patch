@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index af07b2d4fb216dae2ff616400a221b70200fcd0c..4049962fec87d5d08da55ace3286926cae3b953f 100644
+index 46fba79bc703203b015cff5214a88097ebe3d37d..32037f3aa80d7ca7a05f0af9fc3b85bb4f8ad61f 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2666,9 +2666,9 @@ impl ThreadRequestProcessor {
+@@ -2669,9 +2669,9 @@ impl ThreadRequestProcessor {
          )?;
          if let Ok(loaded_thread) = self.thread_manager.get_thread(thread_uuid).await {
              thread.session_id = loaded_thread.startup_metadata().session_id.to_string();
@@ -14,7 +14,7 @@ index af07b2d4fb216dae2ff616400a221b70200fcd0c..4049962fec87d5d08da55ace3286926c
          }
          self.attach_thread_name(thread_uuid, &mut thread).await;
          thread.status = resolve_thread_status(
-@@ -3258,7 +3258,7 @@ impl ThreadRequestProcessor {
+@@ -3261,7 +3261,7 @@ impl ThreadRequestProcessor {
          let included_thread_ids = included_thread_ids
              .map(|ids| parse_thread_list_ids(ids, "included"))
              .transpose()?;
@@ -23,7 +23,7 @@ index af07b2d4fb216dae2ff616400a221b70200fcd0c..4049962fec87d5d08da55ace3286926c
              parse_thread_list_ids(excluded_thread_ids.unwrap_or_default(), "excluded")?;
          if originators
              .as_ref()
-@@ -4339,7 +4339,9 @@ impl ThreadRequestProcessor {
+@@ -4342,7 +4342,9 @@ impl ThreadRequestProcessor {
                      .lock()
                      .await
                      .contains(&thread_id)
@@ -34,7 +34,7 @@ index af07b2d4fb216dae2ff616400a221b70200fcd0c..4049962fec87d5d08da55ace3286926c
              }
          };
          if use_unprojected_history
-@@ -4430,6 +4432,44 @@ impl ThreadRequestProcessor {
+@@ -4433,6 +4435,44 @@ impl ThreadRequestProcessor {
              })
      }
 
@@ -79,7 +79,7 @@ index af07b2d4fb216dae2ff616400a221b70200fcd0c..4049962fec87d5d08da55ace3286926c
      async fn unprojected_paginated_thread_turns_list_response(
          &self,
          thread_id: ThreadId,
-@@ -5132,18 +5172,61 @@ impl ThreadRequestProcessor {
+@@ -5135,18 +5175,61 @@ impl ThreadRequestProcessor {
              .unwrap_or(THREAD_ITEMS_DEFAULT_LIMIT)
              .clamp(1, THREAD_ITEMS_MAX_LIMIT);
          let sort_direction = sort_direction.unwrap_or(SortDirection::Asc);
@@ -150,7 +150,7 @@ index af07b2d4fb216dae2ff616400a221b70200fcd0c..4049962fec87d5d08da55ace3286926c
          if use_unprojected_history
              && let Some(response) = self
                  .unprojected_paginated_thread_items_list_response(
-@@ -5157,37 +5240,26 @@ impl ThreadRequestProcessor {
+@@ -5160,37 +5243,26 @@ impl ThreadRequestProcessor {
          {
              return Ok(response);
          }
@@ -208,7 +208,7 @@ index af07b2d4fb216dae2ff616400a221b70200fcd0c..4049962fec87d5d08da55ace3286926c
          let mut data = Vec::with_capacity(page.items.len());
          for stored_item in page.items {
              let mut entry = stored_thread_item_to_entry(stored_item)?;
-@@ -6033,7 +6105,15 @@ impl ThreadRequestProcessor {
+@@ -6036,7 +6108,15 @@ impl ThreadRequestProcessor {
          };
          let needs_paginated_projection = paginated_resume && include_turns;
          let paginated_projection_was_missing = if let Some(thread_id) = paginated_thread_id {
@@ -764,7 +764,7 @@ index 396cc60efe21095cf9b0549a5c08c726846eea64..d0ee2bb82aebbd95d819fd583fce41e9
              let (tools, meta) = list.await?;
              (tools.into(), meta)
 diff --git a/codex-rs/codex-mcp/src/rmcp_client/apps_startup_tests.rs b/codex-rs/codex-mcp/src/rmcp_client/apps_startup_tests.rs
-index 6a0268d6f1843a95bcd5e0073e9809869177a77f..97b4ad8d9b7b71c80609632d02c27c1ae4e0a18a 100644
+index 04d2b5340f6c098319aec14388a7a416014487be..700defd61a8f41f7a14476365ab087a8efea3b7f 100644
 --- a/codex-rs/codex-mcp/src/rmcp_client/apps_startup_tests.rs
 +++ b/codex-rs/codex-mcp/src/rmcp_client/apps_startup_tests.rs
 @@ -5,6 +5,7 @@ use super::*;
@@ -840,7 +840,7 @@ index 6a0268d6f1843a95bcd5e0073e9809869177a77f..97b4ad8d9b7b71c80609632d02c27c1a
      first.release_list.notify_one();
      second.release_list.notify_one();
      let first_client = first.task.await??;
-@@ -131,7 +144,7 @@ async fn overlapping_apps_startups_share_tools_and_keep_their_own_connections()
+@@ -132,7 +145,7 @@ async fn overlapping_apps_startups_share_tools_and_keep_their_own_connections()
  async fn waiting_for_apps_tools_uses_the_configured_startup_timeout() -> anyhow::Result<()> {
      let home = tempfile::tempdir()?;
      let (first, second) =
@@ -849,7 +849,7 @@ index 6a0268d6f1843a95bcd5e0073e9809869177a77f..97b4ad8d9b7b71c80609632d02c27c1a
      // The second server could reply immediately if its client issued another listing.
      second.release_list.notify_one();
      let (first_result, second_result) = tokio::try_join!(first.task, second.task)?;
-@@ -145,11 +158,34 @@ async fn waiting_for_apps_tools_uses_the_configured_startup_timeout() -> anyhow:
+@@ -146,11 +159,34 @@ async fn waiting_for_apps_tools_uses_the_configured_startup_timeout() -> anyhow:
      Ok(())
  }
 
@@ -886,10 +886,10 @@ index 6a0268d6f1843a95bcd5e0073e9809869177a77f..97b4ad8d9b7b71c80609632d02c27c1a
      tokio::select! {
          biased;
 diff --git a/codex-rs/core/src/agent/control.rs b/codex-rs/core/src/agent/control.rs
-index 5049a867b13d1cc706f01192dd5d0769ca148ea7..8b0ff5c64ac98a1d2c52b20a8d93ab3397053389 100644
+index 11b82697f929281ae3c20432443858430635a7c4..2a5dd474ead6e81781ada1a9990912b968ad3d06 100644
 --- a/codex-rs/core/src/agent/control.rs
 +++ b/codex-rs/core/src/agent/control.rs
-@@ -7,6 +7,7 @@ use crate::agent::role::resolve_role_config;
+@@ -8,6 +8,7 @@ use crate::agent::role::resolve_role_config;
  use crate::agent::types::AgentMetadata;
  use crate::agent::types::LiveAgent;
  use crate::agent_communication::AgentCommunicationContext;
@@ -897,7 +897,7 @@ index 5049a867b13d1cc706f01192dd5d0769ca148ea7..8b0ff5c64ac98a1d2c52b20a8d93ab33
  use crate::agent_communication::MessageDelivery;
  use crate::codex_thread::ThreadConfigSnapshot;
  use crate::config::Config;
-@@ -280,10 +281,14 @@ impl LocalAgentControl {
+@@ -293,10 +294,14 @@ impl LocalAgentControl {
          &self,
          agent_id: ThreadId,
          state: &Arc<ThreadManagerState>,
@@ -911,11 +911,11 @@ index 5049a867b13d1cc706f01192dd5d0769ca148ea7..8b0ff5c64ac98a1d2c52b20a8d93ab33
 +            .map(ResolvedUserInput::to_user_input)
 +            .collect::<Vec<_>>();
 +        let last_task_message = non_empty_task_message(render_input_preview(&preview));
-         let thread = state.get_thread(agent_id).await?;
+         let thread = self.owned_live_thread(agent_id).await?;
          let result = match thread
              .io
 diff --git a/codex-rs/core/src/agent/control/completion.rs b/codex-rs/core/src/agent/control/completion.rs
-index 5e6aaba7df25e492776d18cb44c30a8bb4938fca..a731362a2a1c0adcb4652031116cebcabb42be86 100644
+index b82f0168e733dd328822ca5fe6e49a5fea9819a2..cd91de55ed2a05277b93e74d85d8f15069ad901d 100644
 --- a/codex-rs/core/src/agent/control/completion.rs
 +++ b/codex-rs/core/src/agent/control/completion.rs
 @@ -29,12 +29,13 @@ use codex_protocol::protocol::AgentStatus;
@@ -933,7 +933,7 @@ index 5e6aaba7df25e492776d18cb44c30a8bb4938fca..a731362a2a1c0adcb4652031116cebca
  use std::sync::Arc;
  use tracing::debug;
 
-@@ -169,7 +170,7 @@ impl LocalAgentControl {
+@@ -172,7 +173,7 @@ impl LocalAgentControl {
 
  /// Input whose submission remains paired with any required communication telemetry context.
  enum AgentDeliveryInput {
@@ -942,7 +942,7 @@ index 5e6aaba7df25e492776d18cb44c30a8bb4938fca..a731362a2a1c0adcb4652031116cebca
      InterAgentCommunication {
          communication: Box<InterAgentCommunication>,
          context: AgentCommunicationContext,
-@@ -191,7 +192,7 @@ impl LocalAgentControl {
+@@ -194,7 +195,7 @@ impl LocalAgentControl {
          &self,
          config: Config,
          agent_id: ThreadId,
@@ -951,15 +951,6 @@ index 5e6aaba7df25e492776d18cb44c30a8bb4938fca..a731362a2a1c0adcb4652031116cebca
          delivery: AgentInputDelivery,
          start_options: TurnStartOptions,
      ) -> CodexResult<String> {
-@@ -307,7 +308,7 @@ impl LocalAgentControl {
-                     .await;
-             }
-             if delivery == AgentInputDelivery::Interrupt {
--                self.interrupt_agent(agent_id).await?;
-+                self.interrupt_agent(agent_id, Op::Interrupt).await?;
-             }
-             return match &input {
-                 AgentDeliveryInput::UserInput(input) => {
 diff --git a/codex-rs/core/src/agent/control/ownership.rs b/codex-rs/core/src/agent/control/ownership.rs
 index f78822ae553285a6c20b74d968ee6fffc891ba0a..82935ae6017792d57f12713ae6e11ae2aa6fe866 100644
 --- a/codex-rs/core/src/agent/control/ownership.rs
@@ -1156,10 +1147,10 @@ index 6be2ec874da37dd67792d1a819d6cee201fe5108..c52cced1fe43c1a76c2479acf3f477a5
                      .await?;
                  if let Some(lifecycle) = descendant
 diff --git a/codex-rs/core/src/agent/control/resume.rs b/codex-rs/core/src/agent/control/resume.rs
-index eccccae5d3e714e6dc1e6d49c3944abae019c706..64e5920a834eff87f08df1362269dfc8515448ee 100644
+index 0fbf9e750964805b20fc355537c6f38ada343f5e..49d16f484f642f56caa2e54d7d2c01a441376c21 100644
 --- a/codex-rs/core/src/agent/control/resume.rs
 +++ b/codex-rs/core/src/agent/control/resume.rs
-@@ -501,6 +501,7 @@ impl LocalAgentControl {
+@@ -512,6 +512,7 @@ impl LocalAgentControl {
              ownership,
              /*inherited_instructions*/ None,
              /*lifecycle*/ None,
@@ -1167,7 +1158,7 @@ index eccccae5d3e714e6dc1e6d49c3944abae019c706..64e5920a834eff87f08df1362269dfc8
          )
          .await
      }
-@@ -513,6 +514,7 @@ impl LocalAgentControl {
+@@ -524,6 +525,7 @@ impl LocalAgentControl {
          ownership: ResumedThreadOwnership,
          inherited_instructions: Option<SessionInstructions>,
          lifecycle: Option<Arc<AgentLifecycle>>,
@@ -1175,7 +1166,7 @@ index eccccae5d3e714e6dc1e6d49c3944abae019c706..64e5920a834eff87f08df1362269dfc8
      ) -> CodexResult<ThreadId> {
          let _membership = self.runtime.admit_start()?;
          let (resumed_thread_id, _) = Box::pin(self.resume_single_agent_from_rollout(
-@@ -522,6 +524,7 @@ impl LocalAgentControl {
+@@ -533,6 +535,7 @@ impl LocalAgentControl {
              ownership,
              inherited_instructions,
              lifecycle,
@@ -1183,7 +1174,7 @@ index eccccae5d3e714e6dc1e6d49c3944abae019c706..64e5920a834eff87f08df1362269dfc8
          ))
          .await?;
          Ok(resumed_thread_id)
-@@ -535,6 +538,7 @@ impl LocalAgentControl {
+@@ -546,6 +549,7 @@ impl LocalAgentControl {
          ownership: ResumedThreadOwnership,
          inherited_instructions: Option<SessionInstructions>,
          lifecycle: Option<Arc<AgentLifecycle>>,
@@ -1191,7 +1182,7 @@ index eccccae5d3e714e6dc1e6d49c3944abae019c706..64e5920a834eff87f08df1362269dfc8
      ) -> CodexResult<(ThreadId, MultiAgentVersion)> {
          let membership = self.runtime.admit_start()?;
          let state = self.upgrade()?;
-@@ -678,12 +682,15 @@ impl LocalAgentControl {
+@@ -695,12 +699,15 @@ impl LocalAgentControl {
          }
          let notification_source = session_source.clone();
 
@@ -1213,10 +1204,10 @@ index eccccae5d3e714e6dc1e6d49c3944abae019c706..64e5920a834eff87f08df1362269dfc8
 
          let resumed_thread = state
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index f5d11f68b048625a0b8a2c364734f135070043ef..cd466e53d43dde26af197879342b5a149111f053 100644
+index dbd7ee61fabe17046e87c5eaa61a2a1a22409f50..4cc0df2a3adc17464956f3ea2431e1fd8143c424 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -3724,6 +3724,7 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
+@@ -3739,6 +3739,7 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
                          item: TurnItem::UserMessage(message),
                          ..
                      })) if message.content == text_input("cold v1 delivery")
@@ -1224,7 +1215,7 @@ index f5d11f68b048625a0b8a2c364734f135070043ef..cd466e53d43dde26af197879342b5a14
                  )
              })
              .count();
-@@ -3749,6 +3750,157 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
+@@ -3764,6 +3765,157 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
      Ok(())
  }
 
@@ -1382,7 +1373,7 @@ index f5d11f68b048625a0b8a2c364734f135070043ef..cd466e53d43dde26af197879342b5a14
  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
  async fn cold_delivery_waits_for_completion_cleanup_before_reloading() -> anyhow::Result<()> {
      let server = start_mock_server().await;
-@@ -10545,7 +10697,12 @@ async fn goal_supervisor_new_user_turn_clears_snooze_inner() -> anyhow::Result<(
+@@ -10693,7 +10845,12 @@ async fn goal_supervisor_new_user_turn_clears_snooze_inner() -> anyhow::Result<(
          .is_some()
      );
      parent_thread
@@ -1396,7 +1387,7 @@ index f5d11f68b048625a0b8a2c364734f135070043ef..cd466e53d43dde26af197879342b5a14
          .await?;
      assert_eq!(
          None,
-@@ -11553,7 +11710,12 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
+@@ -11701,7 +11858,12 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
      let parent_thread_id = parent.thread_id;
      let parent_thread = parent.thread;
      parent_thread
@@ -1410,7 +1401,7 @@ index f5d11f68b048625a0b8a2c364734f135070043ef..cd466e53d43dde26af197879342b5a14
          .await?;
      wait_for_turn_complete(parent_thread.as_ref()).await;
      parent_thread.ensure_rollout_materialized().await;
-@@ -12078,7 +12240,12 @@ while True:
+@@ -12226,7 +12388,12 @@ while True:
          "parent MCP manager should expose live MCP tools before forking: tools={parent_mcp_tools:#?}"
      );
      parent_thread
@@ -1424,7 +1415,7 @@ index f5d11f68b048625a0b8a2c364734f135070043ef..cd466e53d43dde26af197879342b5a14
          .await?;
      wait_for_turn_complete(parent_thread.as_ref()).await;
      parent_thread
-@@ -13182,6 +13349,28 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -13448,6 +13615,28 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
                      && start_options.parent_turn_id.as_deref() == Some("adoption-parent-turn")
                      && start_options.root_turn_id.as_deref() == Some("adoption-root-turn"))
      }));
@@ -1492,10 +1483,10 @@ index fa4f5bce4da92738c6af1eb94b3b7e014b59752f..175b482f6d94b7d51161315ed3c156af
                                      );
                                      Ok(())
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index f633eff97c1c0748023a36a14fc4dd2016e894c7..078ac8a52940376666a46cb990b8280a573e80b4 100644
+index 7beb97a05a950c0cb8e373e486f3b3b5a2e3d6f7..bc0cc8986c8b925c6091ebf6594511e0b36905e5 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3099,11 +3099,15 @@ impl Session {
+@@ -3126,11 +3126,15 @@ impl Session {
          .expect("live session state constructs a complete segment-state checkpoint")
      }
 
@@ -1514,7 +1505,7 @@ index f633eff97c1c0748023a36a14fc4dd2016e894c7..078ac8a52940376666a46cb990b8280a
          let state = self.state.lock().await;
          self.segment_state_checkpoint_from_state(&state, observation_clock_floor_ms)
      }
-@@ -6192,10 +6196,7 @@ impl Session {
+@@ -6261,10 +6265,7 @@ impl Session {
          let has_durable_writer = self.live_thread().is_some();
          // Keep the settings snapshot ordered after accepted settings writes.
          let _settings_guard = thread_settings::acquire_persistence_lock(self).await;
@@ -1601,10 +1592,10 @@ index 421146bccebe064d8494daba895bcdde4aae2980..aaebc0b72cb1bbbfd1dc248f3aa21018
  fn recovery_presentation_preserves_distinct_user_ids_and_assistant_revisions() {
      let user = ResponseItem::Message {
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index 5ec5eb242811b8018d62866f7f7b6f5866e9f918..13138738901c4cca9725a8eaee9a83f9f90ba61b 100644
+index 18c157e6978f556920275c49fd8420bc8451f765..14f15078713d0e61ab87ffc44cfcef40ad5f0ebb 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
-@@ -1199,25 +1199,6 @@ impl TurnContext {
+@@ -1211,25 +1211,6 @@ impl TurnContext {
          Some(routed)
      }
 
@@ -1676,7 +1667,7 @@ index 29f40e0a69a0c3c5855bf124912f785db79c8954..0413dbbe139db6c53d8b7fbb66b52f1a
      observed.observe_input_order(RetainedInputSource::Local(Some(u64::MAX)));
      assert_eq!(observed.reserve_order(), u64::MAX);
 diff --git a/codex-rs/history/src/tests.rs b/codex-rs/history/src/tests.rs
-index 6f8c1bc5bbbfc30cd1fd8cb977fafec7bff805fb..4344e7f1fb28c796d1ba1ab2b473a189b99e6829 100644
+index 607a8d7cc7eed0e0195b415daffdcc7cd8c16e89..73616f38370095a452ed1c7fe0478821ff1c84de 100644
 --- a/codex-rs/history/src/tests.rs
 +++ b/codex-rs/history/src/tests.rs
 @@ -164,7 +164,22 @@ fn thread_settings_snapshot(disabled_plugin_ids: Vec<String>) -> Result<ThreadSe
@@ -1703,7 +1694,7 @@ index 6f8c1bc5bbbfc30cd1fd8cb977fafec7bff805fb..4344e7f1fb28c796d1ba1ab2b473a189
      let thread_id = ThreadId::new();
      let ancestor_id = ThreadId::new();
      let mut selected = thread_settings_snapshot(vec!["example@marketplace".to_string()])?;
-@@ -1403,6 +1418,7 @@ fn migration_retained_context_override_round_trips_without_changing_older_checkp
+@@ -1407,6 +1422,7 @@ fn migration_retained_context_override_round_trips_without_changing_older_checkp
              phase: None,
          },
          crate::RetainedInputSource::Local(None),
@@ -1789,7 +1780,7 @@ index 352bd9da078b2ea211430cd49edd3ff72f5ebb5f..428ced6b01a0e6610e0dd6e69f9a486b
          .await
          .expect("select first");
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index abeb0545af9d19a57182782b2f317ea8c621e7e4..74b0f1bb1137c1e79fecd1e2e80bd55754016dff 100644
+index b99b04aac2d7d7a8894cb57a6518a480718bc81a..57749c95ed4df9a1eb7d740d31ea312c600ed680 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -12,8 +12,8 @@ mod list_threads;
@@ -2262,10 +2253,10 @@ index 0954ac8e47550566f68ba02ca38a17f9a381bb2e..4e589af6e0e67f57ccfb1183a4560e5c
              recovery.select(store, thread_id).await?;
          }
 diff --git a/codex-rs/thread-store/src/local/read_thread.rs b/codex-rs/thread-store/src/local/read_thread.rs
-index fa66243f33edf8faa03a67dff697e323ec507dc6..80730d49a86ae210a3b40d5e6ad8f6f54cc44ef8 100644
+index 2fd4ca50f7e2901ab4f8845cb917cd8c9bb0f9ae..bbb460d5190a44c5a9077d172bf498b3eb3b6120 100644
 --- a/codex-rs/thread-store/src/local/read_thread.rs
 +++ b/codex-rs/thread-store/src/local/read_thread.rs
-@@ -966,9 +966,9 @@ mod tests {
+@@ -908,9 +908,9 @@ mod tests {
                      Utc::now(),
                      SessionSource::Cli,
                  );
@@ -9936,7 +9927,7 @@ index 33b83c9a0b1047ca434dd5ff6c021181009c9ed7..e5ed88d4056b076fcf4a688a23d377e8
              }
              ProjectionMessage::Complete => return Ok(()),
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8fb000bff 100644
+index ace6a43d9658efb78b08a75da1e8161f289b7336..d41276fa6b7c99f6719d18497ee654f96019e1ea 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 @@ -349,7 +349,7 @@ async fn split_homes_support_backfill_listing_and_paginated_history() {
@@ -9975,7 +9966,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
      let home = TempDir::new().expect("temp dir");
      let store = projection_store(home.path()).await;
      let thread_id = ThreadId::default();
-@@ -967,7 +967,7 @@ async fn imported_legacy_fork_validation_preserves_missing_and_stale_source_meta
+@@ -968,7 +968,7 @@ async fn imported_legacy_fork_validation_preserves_missing_and_stale_source_meta
                  Utc::now(),
                  SessionSource::Exec,
              );
@@ -9984,7 +9975,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
              state_db
                  .upsert_thread(&metadata.build("test-provider"))
                  .await
-@@ -1456,6 +1456,7 @@ async fn paginated_mcp_history_caps_large_results() {
+@@ -1457,6 +1457,7 @@ async fn paginated_mcp_history_caps_large_results() {
      let tool_call = McpToolCallItem {
          id: "mcp-1".to_string(),
          server: "test".to_string(),
@@ -9992,7 +9983,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
          tool: "large_result".to_string(),
          arguments: arguments.clone(),
          connector_id: None,
-@@ -1621,6 +1622,7 @@ async fn legacy_projection_materializes_implicit_commentary_without_a_final_answ
+@@ -1622,6 +1623,7 @@ async fn legacy_projection_materializes_implicit_commentary_without_a_final_answ
                  /*ordinal*/ None,
                  RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
                      message: "implicit commentary".to_string(),
@@ -10000,7 +9991,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                      phase: Some(MessagePhase::Commentary),
                      memory_citation: None,
                      delivery: None,
-@@ -1693,6 +1695,7 @@ async fn legacy_projection_does_not_report_commentary_as_a_final_answer() {
+@@ -1694,6 +1696,7 @@ async fn legacy_projection_does_not_report_commentary_as_a_final_answer() {
                  /*ordinal*/ None,
                  RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
                      message: "progress update".to_string(),
@@ -10008,7 +9999,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                      phase: Some(MessagePhase::Commentary),
                      memory_citation: None,
                      delivery: None,
-@@ -2162,6 +2165,7 @@ async fn paginated_live_append_materializes_turn_items_and_state() {
+@@ -2163,6 +2166,7 @@ async fn paginated_live_append_materializes_turn_items_and_state() {
                      "turn-1",
                      TurnItem::AgentMessage(AgentMessageItem {
                          id: "agent-1".to_string(),
@@ -10016,7 +10007,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                          content: vec![AgentMessageContent::Text {
                              text: "done".to_string(),
                          }],
-@@ -2296,11 +2300,13 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
+@@ -2297,11 +2301,13 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
                  RolloutItem::RealtimeItem(RealtimeItem {
                      id: "voice:started".to_string(),
                      realtime_session_id: "voice".to_string(),
@@ -10030,7 +10021,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                      content: RealtimeItemContent::TranscriptSegment {
                          role: RealtimeTranscriptRole::Assistant,
                          text: "Here is the result.".to_string(),
-@@ -2310,6 +2316,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
+@@ -2311,6 +2317,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
                  RolloutItem::RealtimeItem(RealtimeItem {
                      id: "voice:promoted:agent-1".to_string(),
                      realtime_session_id: "voice".to_string(),
@@ -10038,7 +10029,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                      content: RealtimeItemContent::BemItemPromoted {
                          turn_id: "turn-1".to_string(),
                          item_id: "agent-1".to_string(),
-@@ -2321,6 +2328,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
+@@ -2322,6 +2329,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
                      "turn-1",
                      TurnItem::AgentMessage(AgentMessageItem {
                          id: "agent-1".to_string(),
@@ -10046,7 +10037,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                          content: vec![AgentMessageContent::Text {
                              text: "Result".to_string(),
                          }],
-@@ -2333,6 +2341,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
+@@ -2334,6 +2342,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
                  RolloutItem::RealtimeItem(RealtimeItem {
                      id: "voice:closed".to_string(),
                      realtime_session_id: "voice".to_string(),
@@ -10054,7 +10045,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                      content: RealtimeItemContent::RealtimeSessionClosed {
                          outcome: RealtimeSessionOutcome::Ended,
                      },
-@@ -2476,7 +2485,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
+@@ -2477,7 +2486,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
              persistence_mode: crate::ThreadPersistenceMode::Durable,
              history_base: None,
              subagent_history_start_ordinal: None,
@@ -10063,7 +10054,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(home.path().to_path_buf()),
-@@ -2496,6 +2505,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
+@@ -2497,6 +2506,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
              items: vec![RolloutItem::RealtimeItem(RealtimeItem {
                  id: "legacy:started".to_string(),
                  realtime_session_id: "legacy".to_string(),
@@ -10071,7 +10062,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                  content: RealtimeItemContent::RealtimeSessionStarted,
              })],
          })
-@@ -2543,6 +2553,7 @@ async fn paginated_projection_streams_across_multiple_byte_batches() {
+@@ -2544,6 +2554,7 @@ async fn paginated_projection_streams_across_multiple_byte_batches() {
              "large-turn",
              TurnItem::AgentMessage(AgentMessageItem {
                  id: format!("large-agent-{index:03}"),
@@ -10079,7 +10070,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                  content: vec![AgentMessageContent::Text {
                      text: format!("{index:03}:{payload}"),
                  }],
-@@ -3915,6 +3926,7 @@ fn certified_test_checkpoint(message: &str) -> CertifiedSegmentStateCheckpoint {
+@@ -3916,6 +3927,7 @@ fn certified_test_checkpoint(message: &str) -> CertifiedSegmentStateCheckpoint {
                  service_tier: None,
                  approval_policy: AskForApproval::Never,
                  approvals_reviewer: ApprovalsReviewer::User,
@@ -10087,7 +10078,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                  permission_profile: PermissionProfile::workspace_write(),
                  active_permission_profile: None,
                  cwd: cwd.clone(),
-@@ -4509,7 +4521,7 @@ async fn history_projection_requires_visible_items_for_projected_turns() {
+@@ -4510,7 +4522,7 @@ async fn history_projection_requires_visible_items_for_projected_turns() {
          Utc::now(),
          SessionSource::Cli,
      );
@@ -10096,7 +10087,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
      runtime
          .upsert_thread(&metadata.build(config.default_model_provider_id.as_str()))
          .await
-@@ -6213,6 +6225,7 @@ async fn paused_projection_releases_writer_and_retains_progress_when_stopped() {
+@@ -6214,6 +6226,7 @@ async fn paused_projection_releases_writer_and_retains_progress_when_stopped() {
              &super::ProjectionRollout {
                  path: rollout_path.clone(),
                  reads: Default::default(),
@@ -10104,7 +10095,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
              },
              before.0 as u64,
              before.1 as u64,
-@@ -6220,12 +6233,13 @@ async fn paused_projection_releases_writer_and_retains_progress_when_stopped() {
+@@ -6221,12 +6234,13 @@ async fn paused_projection_releases_writer_and_retains_progress_when_stopped() {
              /*subagent_history_start_ordinal*/ None,
              /*end*/ None,
              || false,
@@ -10119,7 +10110,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
                          })
                          .is_ok(),
                      "queue the complete record"
-@@ -6245,6 +6259,7 @@ async fn paused_projection_releases_writer_and_retains_progress_when_stopped() {
+@@ -6246,6 +6260,7 @@ async fn paused_projection_releases_writer_and_retains_progress_when_stopped() {
                  /*initial_ordinal*/ 0,
                  receiver,
                  &super::super::rollout_lineage::AncestorReads::default(),
@@ -10127,7 +10118,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
              )
              .await
          });
-@@ -6414,6 +6429,7 @@ async fn blank_and_rejected_rollout_lines_advance_projection() {
+@@ -6415,6 +6430,7 @@ async fn blank_and_rejected_rollout_lines_advance_projection() {
              &super::ProjectionRollout {
                  path: rollout_path.clone(),
                  reads: Default::default(),
@@ -10135,7 +10126,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
              },
              /*start_offset*/ 0,
              /*expected_ordinal*/ 0,
-@@ -6421,7 +6437,7 @@ async fn blank_and_rejected_rollout_lines_advance_projection() {
+@@ -6422,7 +6438,7 @@ async fn blank_and_rejected_rollout_lines_advance_projection() {
              /*subagent_history_start_ordinal*/ None,
              /*end*/ None,
              || checks.replace(checks.get() + 1) >= 6,
@@ -10144,7 +10135,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
          )
          .is_err()
      );
-@@ -6749,7 +6765,7 @@ async fn index_paginated_source_metadata(store: &LocalThreadStore, thread_id: Th
+@@ -6750,7 +6766,7 @@ async fn index_paginated_source_metadata(store: &LocalThreadStore, thread_id: Th
          Utc::now(),
          SessionSource::Exec,
      );
@@ -10153,7 +10144,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
      state_db
          .upsert_thread(&metadata.build("test-provider"))
          .await
-@@ -6800,7 +6816,7 @@ async fn create_legacy_thread(store: &LocalThreadStore, thread_id: ThreadId) {
+@@ -6801,7 +6817,7 @@ async fn create_legacy_thread(store: &LocalThreadStore, thread_id: ThreadId) {
              subagent_history_start_ordinal: None,
              persistence_mode: crate::ThreadPersistenceMode::Durable,
              initial_rollout_ordinal: 0,
@@ -10162,7 +10153,7 @@ index 9bf62157f5db6bffe54b9a319e990e40d1b11229..b67c8e35813fabf1097d52729e67f4a8
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(std::env::current_dir().expect("cwd")),
-@@ -6931,6 +6947,7 @@ fn legacy_user_message(message: &str) -> RolloutItem {
+@@ -6933,6 +6949,7 @@ fn legacy_user_message(message: &str) -> RolloutItem {
  fn legacy_agent_message(message: &str) -> RolloutItem {
      RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
          message: message.to_string(),
@@ -10221,7 +10212,7 @@ index d1679d0178c6ad0c6567e50eb056697b5848153a..21f6d1ba1835beacd6b33fe37c01fbd3
          assert!(self.app.side_threads.is_empty());
          Ok(())
 diff --git a/codex-rs/tui/src/app/sidebar_agent_status_tests.rs b/codex-rs/tui/src/app/sidebar_agent_status_tests.rs
-index e22b3abde21ddb06061891756c187f6ce1bcddda..bde564e45ca15facb3eff639b4cdccd7930ffc68 100644
+index 482a6a2fff1c471eafd8506774c489c47e383e8b..baa2abd76fbc5506ec8d55d1b00b5734410ae712 100644
 --- a/codex-rs/tui/src/app/sidebar_agent_status_tests.rs
 +++ b/codex-rs/tui/src/app/sidebar_agent_status_tests.rs
 @@ -61,6 +61,8 @@ fn idle_preserves_explicit_outcome_until_new_work() {
@@ -10234,10 +10225,10 @@ index e22b3abde21ddb06061891756c187f6ce1bcddda..bde564e45ca15facb3eff639b4cdccd7
              model: None,
              reasoning_effort: None,
 diff --git a/codex-rs/tui/src/app/tests.rs b/codex-rs/tui/src/app/tests.rs
-index 6729f41b44b0cfda457633103ab9892d25346e42..2b2f88c77af18f1192f8911a1b16837e3ca639fd 100644
+index 4121b9ed3c768c0f9279060b5a2ce3a66475ef4e..c2446e70fb0eefcab5a9f355669fea2d49478f45 100644
 --- a/codex-rs/tui/src/app/tests.rs
 +++ b/codex-rs/tui/src/app/tests.rs
-@@ -2617,6 +2617,7 @@ async fn relation_refresh_preserves_cold_ephemeral_agent_identity() -> Result<()
+@@ -2598,6 +2598,7 @@ async fn relation_refresh_preserves_cold_ephemeral_agent_identity() -> Result<()
                  session_id: child_thread_id.to_string(),
                  forked_from_id: None,
                  parent_thread_id: Some(root_thread_id.to_string()),
@@ -10245,7 +10236,7 @@ index 6729f41b44b0cfda457633103ab9892d25346e42..2b2f88c77af18f1192f8911a1b16837e
                  preview: String::new(),
                  ephemeral: true,
                  section: None,
-@@ -3833,7 +3834,10 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
+@@ -3838,7 +3839,10 @@ async fn reopen_saved_side_chat(during: DuringOpen) -> Result<()> {
          boxed_future!(app.handle_event(
              &mut tui,
              &mut server,
@@ -10273,10 +10264,10 @@ index 8cd4e7185269a1ecc83ba64aac0b7de8b2e3e54d..8631ef42a3a9001d79de85cdc69ea27b
      )
      .await;
 diff --git a/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs b/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs
-index 50e1f036fa6fa001ab1725bac91c878b3942e701..5409bbc3573588bbe26eafe44455b75f57f4881d 100644
+index f6caa69f3aecc8f60a743b1bfa3626f1e2bf888f..3f25bdccbd508f05beb08f8dbdfc96bd387fef2c 100644
 --- a/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs
 +++ b/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs
-@@ -3227,6 +3227,7 @@ fn create_history_rollout(
+@@ -3251,6 +3251,7 @@ fn create_history_rollout(
                      text_elements: Vec::new(),
                  }],
              }),
@@ -10285,10 +10276,10 @@ index 50e1f036fa6fa001ab1725bac91c878b3942e701..5409bbc3573588bbe26eafe44455b75f
              completed_at_ms: 0,
          });
 diff --git a/codex-rs/tui/src/app_server_session.rs b/codex-rs/tui/src/app_server_session.rs
-index 71100313e277a9add29e8b07446a7e084415f75f..baf76b84899456732e388f8a0d723fc8252f7295 100644
+index 4f367ceebbd3b8351257c87692a29e3571f387e1..e9bef6075eb5ea52e20f7385e0f72946b472e753 100644
 --- a/codex-rs/tui/src/app_server_session.rs
 +++ b/codex-rs/tui/src/app_server_session.rs
-@@ -3666,6 +3666,7 @@ mod tests {
+@@ -3768,6 +3768,7 @@ mod tests {
      use codex_utils_absolute_path::test_support::PathBufExt;
      use codex_utils_absolute_path::test_support::test_path_buf;
      use codex_utils_path_uri::LegacyAppPathString;
@@ -10339,7 +10330,7 @@ index 827c0c0fb471cadc18702a602b6b5774a3b675a1..54fabf13e270f8ae49fc8d1142f1ecd6
  }
 
 diff --git a/codex-rs/tui/src/history_cell/tests.rs b/codex-rs/tui/src/history_cell/tests.rs
-index a6a8656943d3b803318b470c165faa419df2dc75..84cf4cffc517e492c49d0e5537b6bae18336f069 100644
+index 6445c6f08bca6f77ee0f57afc278d03ff366c4a2..13f3268a7c0725ab70faf7ecf422e151a01d3a07 100644
 --- a/codex-rs/tui/src/history_cell/tests.rs
 +++ b/codex-rs/tui/src/history_cell/tests.rs
 @@ -2361,7 +2361,7 @@ fn user_history_cell_alignment_preserves_logical_source_coordinates() {

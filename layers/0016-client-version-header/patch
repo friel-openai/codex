@@ -1,5 +1,5 @@
 diff --git a/codex-rs/model-provider-info/src/lib.rs b/codex-rs/model-provider-info/src/lib.rs
-index 5e66b1a5daf519717fd1cda9408b879bbe61f0ff..361c5a56efee044212f517c25f6d83f2724213c5 100644
+index 110c42ab84206b3ee495d70fbcddc1d4d30d8216..223218ac9217674cadec742e34f5173016f84dd5 100644
 --- a/codex-rs/model-provider-info/src/lib.rs
 +++ b/codex-rs/model-provider-info/src/lib.rs
 @@ -114,6 +114,18 @@ const CHAT_WIRE_API_REMOVED_ERROR: &str = "`wire_api = \"chat\"` is no longer su
@@ -21,7 +21,7 @@ index 5e66b1a5daf519717fd1cda9408b879bbe61f0ff..361c5a56efee044212f517c25f6d83f2
  /// Wire protocol that the provider speaks.
  #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, JsonSchema)]
  #[serde(rename_all = "lowercase")]
-@@ -585,9 +597,14 @@ other non-default provider fields are not supported"
+@@ -602,9 +614,14 @@ other non-default provider fields are not supported"
              wire_api: WireApi::Responses,
              query_params: None,
              http_headers: Some(
@@ -40,10 +40,10 @@ index 5e66b1a5daf519717fd1cda9408b879bbe61f0ff..361c5a56efee044212f517c25f6d83f2
              env_http_headers: Some(
                  [
 diff --git a/codex-rs/model-provider-info/src/model_provider_info_tests.rs b/codex-rs/model-provider-info/src/model_provider_info_tests.rs
-index 68b48aadc58475a4fa8c15a04aa651947f87648a..0d35c61a9d9076c1fe63a0b3f374f006c2ad56d8 100644
+index 85965b60f084a9e0081cbe811db52fb9bb9cf1aa..b82c80e5ff617827e2bb7d2f29a4d7e7bdc72565 100644
 --- a/codex-rs/model-provider-info/src/model_provider_info_tests.rs
 +++ b/codex-rs/model-provider-info/src/model_provider_info_tests.rs
-@@ -254,6 +254,37 @@ fn codex_backend_routes_require_codex_base_url() {
+@@ -257,6 +257,37 @@ fn codex_backend_routes_require_codex_base_url() {
      }
  }
 

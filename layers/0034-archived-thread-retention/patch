@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index e6064153a2b9f59205449ca54c6fa696c5b0e19f..517539c4c88dc499b3b924f5a2b634642aeaac83 100644
+index c12610aa105dc74d25f3a5dfeb4b89ceb7a5b7b6..f01f28d3e09ac2524f4c85f574396a42586d290a 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -2649,6 +2649,7 @@ dependencies = [
+@@ -2648,6 +2648,7 @@ dependencies = [
   "chrono",
   "clap",
   "clap_complete",
@@ -10,7 +10,7 @@ index e6064153a2b9f59205449ca54c6fa696c5b0e19f..517539c4c88dc499b3b924f5a2b63464
   "codex-api",
   "codex-app-server",
   "codex-app-server-client",
-@@ -2678,6 +2679,7 @@ dependencies = [
+@@ -2675,6 +2676,7 @@ dependencies = [
   "codex-login",
   "codex-mcp",
   "codex-memories-write",
@@ -19,7 +19,7 @@ index e6064153a2b9f59205449ca54c6fa696c5b0e19f..517539c4c88dc499b3b924f5a2b63464
   "codex-models-manager",
   "codex-multi-env-copy-file",
 diff --git a/codex-rs/cli/Cargo.toml b/codex-rs/cli/Cargo.toml
-index 0a90b46866eddc8895c3381d622f592dbe7d6e57..d07c44521877d90331d2b7b1144c0facab3b62d6 100644
+index 7f208bd133a876092cb653b086c1318d2e03f1fd..765b92a687cc78c5461d2dce5cf6bdc0c6236a33 100644
 --- a/codex-rs/cli/Cargo.toml
 +++ b/codex-rs/cli/Cargo.toml
 @@ -33,6 +33,7 @@ anyhow = { workspace = true }
@@ -30,7 +30,7 @@ index 0a90b46866eddc8895c3381d622f592dbe7d6e57..d07c44521877d90331d2b7b1144c0fac
  codex-app-server = { workspace = true }
  codex-app-server-daemon = { workspace = true }
  codex-app-server-protocol = { workspace = true }
-@@ -62,6 +63,7 @@ codex-git-utils = { workspace = true }
+@@ -60,6 +61,7 @@ codex-git-utils = { workspace = true }
  codex-install-context = { workspace = true }
  codex-login = { workspace = true }
  codex-memories-write = { workspace = true }
@@ -39,10 +39,10 @@ index 0a90b46866eddc8895c3381d622f592dbe7d6e57..d07c44521877d90331d2b7b1144c0fac
  codex-model-provider = { workspace = true }
  codex-models-manager = { workspace = true }
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index befae23b6465bec7c5f9f41faf260f64fc242bc9..fe1a2b10726cef624f4a6541073d8b2a4431aee7 100644
+index b6e94a8d65a1d1f7df5437b5b1db70213283671c..eb7e3943ce78223be86ef066502a6d2c50bfcd71 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
-@@ -75,6 +75,7 @@ mod mcp_login;
+@@ -72,6 +72,7 @@ mod mcp_login;
  mod migrate_nfs_db;
  mod migrate_rollouts;
  mod plugin_cmd;
@@ -50,7 +50,7 @@ index befae23b6465bec7c5f9f41faf260f64fc242bc9..fe1a2b10726cef624f4a6541073d8b2a
  mod queue_cmd;
  mod remote_control_cmd;
  #[cfg(target_os = "windows")]
-@@ -228,6 +229,9 @@ enum Subcommand {
+@@ -221,6 +222,9 @@ enum Subcommand {
      /// [experimental] Migrate configured SQLite databases to DELETE mode in place.
      MigrateNfsDb(migrate_nfs_db::MigrateNfsDbCommand),
 
@@ -60,7 +60,7 @@ index befae23b6465bec7c5f9f41faf260f64fc242bc9..fe1a2b10726cef624f4a6541073d8b2a
      /// Unarchive a saved session by id or session name.
      Unarchive(SessionArchiveCommand),
 
-@@ -1687,6 +1691,14 @@ async fn dispatch_cli(
+@@ -1693,6 +1697,14 @@ async fn dispatch_cli(
              )
              .await?;
          }
@@ -75,7 +75,7 @@ index befae23b6465bec7c5f9f41faf260f64fc242bc9..fe1a2b10726cef624f4a6541073d8b2a
          Some(Subcommand::Unarchive(cmd)) => {
              let output = run_session_archive_cli_command(
                  codex_tui::SessionArchiveAction::Unarchive,
-@@ -2458,6 +2470,7 @@ fn unsupported_subcommand_name_for_strict_config(
+@@ -2439,6 +2451,7 @@ fn unsupported_subcommand_name_for_strict_config(
          Some(Subcommand::Plugin(_)) => Some("plugin"),
          Some(Subcommand::MigrateRollouts(_)) => Some("migrate-rollouts"),
          Some(Subcommand::MigrateNfsDb(_)) => Some("migrate-nfs-db"),
@@ -83,7 +83,7 @@ index befae23b6465bec7c5f9f41faf260f64fc242bc9..fe1a2b10726cef624f4a6541073d8b2a
          #[cfg(any(target_os = "macos", target_os = "windows"))]
          Some(Subcommand::App(_)) => Some("app"),
          Some(Subcommand::Login(_)) => Some("login"),
-@@ -4477,6 +4490,55 @@ enabled = true
+@@ -4453,6 +4466,55 @@ enabled = true
          );
      }
 
@@ -317,7 +317,7 @@ index 0000000000000000000000000000000000000000..1048e404e595fc4c8f2b62bce2b4d9a1
 +    }
 +}
 diff --git a/codex-rs/thread-store/src/lib.rs b/codex-rs/thread-store/src/lib.rs
-index 838ec196fa7eeba00c043e02aa444e841c0ab14c..193dd2ff57422036ff1efdfb0bfcd28e77fec43d 100644
+index d3e28f2eed207243beb2e8ca012cfde24f0f5f6d..5d772f46c661e599041ea64b084ededf8cde2435 100644
 --- a/codex-rs/thread-store/src/lib.rs
 +++ b/codex-rs/thread-store/src/lib.rs
 @@ -36,6 +36,7 @@ pub use in_memory::InMemoryThreadStore;
@@ -375,7 +375,7 @@ index 633c0b82ce5d129158c3a2a86884e379fc5281f6..9bda7910d36e4278e9a093e116afd037
 
  impl DeleteThreadFailure {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index e67e76d5948750bf9813e8bca548924ae269ba67..2590ba2c74b257b2b6c1f00fc460f3b02337bf68 100644
+index b6b93f0705fe1f69d62f9283e59b14894d8c0f98..a9ca130a13dd039f153f44eda15fe06749c9a63e 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -18,6 +18,7 @@ mod paginated_fork;

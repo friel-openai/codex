@@ -80,10 +80,10 @@ index 6bbad6589f9b894d421ba06d1e50b102b7a8ba0d..2a830d9cfa54acf9fe2333aa6928ffea
      history_mode: ThreadHistoryMode,
  ) -> Result<()> {
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index f70bf75e80dd1a633356e8d242e195ab7e9113a9..4f5dcdb44786a3d94d1b52bb0053ca1c27539a87 100644
+index fafbfcc6673b9853127f02ee49da882977a45edf..61dc25bf7ad82a6808152de4753588f1b9baff7e 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -2503,8 +2503,11 @@ impl Session {
+@@ -2578,8 +2578,11 @@ impl Session {
                      initial_auto_compact_window_ids,
                  );
              }

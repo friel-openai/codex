@@ -370,7 +370,7 @@ index 004f7eacf91aab4a9adbc254bf46317211c9c9ea..6be6ea3b255ddbd1fe9baffd39efdded
      assert_eq!(command["params"]["metadata"]["threadId"], thread_id);
      assert_eq!(command["params"]["metadata"]["toolCallId"], LATER_CALL);
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 0520efa48920544b660c67b92ca019a01b6e1c9d..5a571ced3825013ef93ed940c0fef16513ebcc8d 100644
+index 24c033bf34cbcacb34c56eaa06c74000744892eb..29fd8b903e65e3bb2d12a4267d67a397928bdc70 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -6,6 +6,7 @@ use std::sync::Arc;
@@ -381,7 +381,7 @@ index 0520efa48920544b660c67b92ca019a01b6e1c9d..5a571ced3825013ef93ed940c0fef165
 
  use async_channel::Receiver;
  use async_channel::Sender;
-@@ -36,8 +37,8 @@ use futures::StreamExt;
+@@ -39,8 +40,8 @@ use futures::StreamExt;
  use futures::future::BoxFuture;
  use futures::future::Shared;
  use futures::stream::BoxStream;
@@ -391,7 +391,7 @@ index 0520efa48920544b660c67b92ca019a01b6e1c9d..5a571ced3825013ef93ed940c0fef165
  use tokio::sync::watch;
  use tokio::time::Instant;
  use tokio_util::sync::CancellationToken;
-@@ -61,11 +62,16 @@ use crate::shell_snapshot::SnapshotCredentialBrokerState;
+@@ -64,11 +65,16 @@ use crate::shell_snapshot::SnapshotCredentialBrokerState;
  use crate::thread_manager::StartupEnvironmentDiscovery;
 
  mod attachment;
@@ -408,7 +408,7 @@ index 0520efa48920544b660c67b92ca019a01b6e1c9d..5a571ced3825013ef93ed940c0fef165
  /// Records whether a normalized config should follow later thread setting updates.
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
  pub(crate) enum EnvironmentConfigOrigin {
-@@ -441,9 +447,10 @@ pub(crate) struct InitialDefaultSecondary {
+@@ -444,9 +450,10 @@ pub(crate) struct InitialDefaultSecondary {
  }
 
  /// The registration present at startup, or the first registration captured while it was absent.
@@ -420,7 +420,7 @@ index 0520efa48920544b660c67b92ca019a01b6e1c9d..5a571ced3825013ef93ed940c0fef165
  }
 
  impl InitialSecondaryRegistration {
-@@ -453,111 +460,12 @@ impl InitialSecondaryRegistration {
+@@ -456,111 +463,12 @@ impl InitialSecondaryRegistration {
              Self::First(capture) => capture.get(),
          }
      }
@@ -536,7 +536,7 @@ index 0520efa48920544b660c67b92ca019a01b6e1c9d..5a571ced3825013ef93ed940c0fef165
      }
  }
 
-@@ -791,7 +699,8 @@ impl ThreadEnvironments {
+@@ -794,7 +702,8 @@ impl ThreadEnvironments {
                      Some(registration) => Some(InitialSecondaryRegistration::Existing(
                          Arc::downgrade(registration),
                      )),
@@ -546,7 +546,7 @@ index 0520efa48920544b660c67b92ca019a01b6e1c9d..5a571ced3825013ef93ed940c0fef165
                  };
                  if let Some(recovery_registration) = recovery_registration {
                      let original = Arc::new(InitialDefaultSecondary {
-@@ -800,13 +709,11 @@ impl ThreadEnvironments {
+@@ -803,13 +712,11 @@ impl ThreadEnvironments {
                          revoked: CancellationToken::new(),
                          background: Some(BackgroundSecondaryVerification {
                              limit: Arc::clone(&limit),
@@ -562,7 +562,7 @@ index 0520efa48920544b660c67b92ca019a01b6e1c9d..5a571ced3825013ef93ed940c0fef165
                      initially_unavailable
                          .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
                  }
-@@ -1903,12 +1810,8 @@ impl ThreadEnvironments {
+@@ -1907,12 +1814,8 @@ impl ThreadEnvironments {
                          if attempt.original.background.is_some() {
                              let original = Arc::clone(&attempt.original);
                              if let Some(config) = background_config
@@ -827,10 +827,10 @@ index 0000000000000000000000000000000000000000..58b60059f2b43a5e71be0f9d6a2fef10
 +    }
 +}
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 871f265a9b6c782c65650f0fc8ce2a1794c6c71e..916ef711147874403495512f819bb258f334789b 100644
+index c757db9187f0d82378556e7527a660e61e579ab3..12be9f1bd57be0efb58233f40041ff992462ecd5 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -419,7 +419,7 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
+@@ -420,7 +420,7 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
              .await;
      let original = Arc::new(InitialDefaultSecondary {
          rejection: rejection.clone(),
@@ -839,7 +839,7 @@ index 871f265a9b6c782c65650f0fc8ce2a1794c6c71e..916ef711147874403495512f819bb258
          revoked: CancellationToken::new(),
          background: None,
      });
-@@ -458,7 +458,7 @@ async fn captured_non_remote_registration_cannot_be_admitted_as_a_secondary() {
+@@ -459,7 +459,7 @@ async fn captured_non_remote_registration_cannot_be_admitted_as_a_secondary() {
              .await;
      let original = Arc::new(InitialDefaultSecondary {
          rejection: rejection.clone(),
@@ -849,10 +849,10 @@ index 871f265a9b6c782c65650f0fc8ce2a1794c6c71e..916ef711147874403495512f819bb258
          background: None,
      });
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index 8bd81f69ba0931c61d71d7ac7283c79847f326ae..bff392ef9b6612be0538775cb6fb276d6a1b560c 100644
+index 82f2b1c6f858ea5f036ee83fbc1ed97dfcca882b..39b84e24d185a526e728032c71ed8439fd64e86d 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
-@@ -16,6 +16,7 @@ use tracing::debug_span;
+@@ -17,6 +17,7 @@ use tracing::debug_span;
  use tracing::info_span;
 
  use crate::session::session::Session;
@@ -860,7 +860,7 @@ index 8bd81f69ba0931c61d71d7ac7283c79847f326ae..bff392ef9b6612be0538775cb6fb276d
  use crate::session::thread_settings;
  use crate::session::turn_input;
 
-@@ -490,6 +491,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -491,6 +492,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
          let mut state = sess.state.lock().await;
          // Stop admission and take the current warmup together so resume cannot replace it.
          state.shutting_down = true;
@@ -873,10 +873,10 @@ index 8bd81f69ba0931c61d71d7ac7283c79847f326ae..bff392ef9b6612be0538775cb6fb276d
      };
      if let Some(startup_prewarm) = startup_prewarm {
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index f047259871160cc612c7f2c85f9328c6ad23b289..6ae96042cbb3b129bb88c38a249ca4d4ddd485a3 100644
+index d6e11fb9181d49fff474747415f9accda8a7e2fd..ab7bd9b2d2ff601d26bbefd46d950b8f0090cde3 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -502,7 +502,7 @@ impl SessionConfiguration {
+@@ -505,7 +505,7 @@ impl SessionConfiguration {
                          if Arc::ptr_eq(previous, current))
                  })
              {

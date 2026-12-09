@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index f0ec3e23684fcabef11a33938c86a7cf8545db1a..c18f20d4175d4302aad87d74dfffd57d1698a517 100644
+index 8a15ea4a95f3fd2e9e1b024068e9c6e490ba4de8..f8d727be6a316627121256af768a68c23fef62d1 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2362,7 +2362,7 @@ impl ThreadRequestProcessor {
+@@ -2365,7 +2365,7 @@ impl ThreadRequestProcessor {
                          "archive failed for thread {thread_id}; prior archived identities were retired, but runtime shutdown reported an error: {cleanup_err}"
                      );
                  }
@@ -11,7 +11,7 @@ index f0ec3e23684fcabef11a33938c86a7cf8545db1a..c18f20d4175d4302aad87d74dfffd57d
              }
          };
          let mut current_agent_ids_to_evict = already_archived_thread_ids;
-@@ -7208,6 +7208,28 @@ impl ThreadRequestProcessor {
+@@ -7211,6 +7211,28 @@ impl ThreadRequestProcessor {
          &self,
          stored_thread: &StoredThread,
      ) -> Result<(), JSONRPCErrorError> {
@@ -53,7 +53,7 @@ index 9a60aa050247abe41af1d2a91c4cead8dbc4850a..b6abf644b1cd38c9e2e7ef7fb1184fd3
  mod thread_delete;
  mod thread_environments;
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_archive.rs b/codex-rs/app-server/tests/suite/v2/thread_archive.rs
-index c28be58304d3b0e8e0c0a9788b4b5f29109ea068..57d0753c3680e75418e26041a6973e552fc02ea1 100644
+index 842e69711a65ad772301ec730af88efd74b9bc3d..5f46d78180192766593e36777a0454751dcac2c1 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_archive.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_archive.rs
 @@ -209,6 +209,7 @@ async fn thread_archive_shuts_down_resumed_archived_descendant() -> Result<()> {
@@ -64,7 +64,7 @@ index c28be58304d3b0e8e0c0a9788b4b5f29109ea068..57d0753c3680e75418e26041a6973e55
          .write(codex_home.path())?;
      let parent_id = create_fake_paginated_rollout(
          codex_home.path(),
-@@ -237,7 +238,7 @@ async fn thread_archive_shuts_down_resumed_archived_descendant() -> Result<()> {
+@@ -244,7 +245,7 @@ async fn thread_archive_shuts_down_resumed_archived_descendant() -> Result<()> {
          .upsert_thread_spawn_edge(
              parent_thread_id,
              child_thread_id,
@@ -73,7 +73,7 @@ index c28be58304d3b0e8e0c0a9788b4b5f29109ea068..57d0753c3680e75418e26041a6973e55
          )
          .await?;
 
-@@ -570,7 +571,7 @@ async fn thread_archive_and_unarchive_spawned_descendants(fail_child_restore: bo
+@@ -577,7 +578,7 @@ async fn thread_archive_and_unarchive_spawned_descendants(fail_child_restore: bo
          .upsert_thread_spawn_edge(
              parent_thread_id,
              child_thread_id,
@@ -82,7 +82,7 @@ index c28be58304d3b0e8e0c0a9788b4b5f29109ea068..57d0753c3680e75418e26041a6973e55
          )
          .await?;
      state_db
-@@ -708,7 +709,7 @@ async fn thread_archive_succeeds_when_descendant_archive_fails() -> Result<()> {
+@@ -715,7 +716,7 @@ async fn thread_archive_succeeds_when_descendant_archive_fails() -> Result<()> {
          .upsert_thread_spawn_edge(
              parent_thread_id,
              child_thread_id,
@@ -91,7 +91,7 @@ index c28be58304d3b0e8e0c0a9788b4b5f29109ea068..57d0753c3680e75418e26041a6973e55
          )
          .await?;
      state_db
-@@ -732,6 +733,14 @@ async fn thread_archive_succeeds_when_descendant_archive_fails() -> Result<()> {
+@@ -739,6 +740,14 @@ async fn thread_archive_succeeds_when_descendant_archive_fails() -> Result<()> {
      let mut mcp = TestAppServer::builder()
          .with_codex_home(codex_home.path())
          .without_auto_env()
@@ -863,7 +863,7 @@ index 0000000000000000000000000000000000000000..5e6e812a727cbfa943a7048446599cd2
 +    assert!(!path.exists());
 +}
 diff --git a/codex-rs/thread-store/src/local/archive_thread.rs b/codex-rs/thread-store/src/local/archive_thread.rs
-index eede2ef77cd572c27e83efcb9a1263eb67562527..88a0f6ef8290ff7e3895629ee60ea8d01af732fb 100644
+index 06c5330733b15d575fc99641ebe1006844e8b1ba..247c9cf657466ffa76d41075fbacd6e21a99f028 100644
 --- a/codex-rs/thread-store/src/local/archive_thread.rs
 +++ b/codex-rs/thread-store/src/local/archive_thread.rs
 @@ -1,14 +1,16 @@
@@ -976,7 +976,7 @@ index eede2ef77cd572c27e83efcb9a1263eb67562527..88a0f6ef8290ff7e3895629ee60ea8d0
  mod tests {
      use std::time::Duration;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 6ba73b76e6531d739f6d06912ca7b390489b45f3..e67e76d5948750bf9813e8bca548924ae269ba67 100644
+index df4505ad1ddb032affe0d790671715e48414cf4d..b6b93f0705fe1f69d62f9283e59b14894d8c0f98 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -1847,8 +1847,6 @@ impl ThreadStore for LocalThreadStore {

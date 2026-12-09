@@ -1664,7 +1664,7 @@ index 72b16a17123104b8a0b7d5892a29a63f3860c841..af7543b75088918fc736b3a884f312f2
  async fn guardian_metadata_cleanup_preserves_custom_names_and_titles() {
      let sqlite_home = crate::runtime::test_support::unique_temp_dir();
 diff --git a/codex-rs/state/src/sqlite.rs b/codex-rs/state/src/sqlite.rs
-index 5e47b4c13d316baddd5e97a8e37d1d074ecdaf6f..b331eb518680c232499375696a03ff9515278813 100644
+index acf48397addcdfe28617ec3619180c067bb19a96..ebdf6e4486a087ede08a6b5e97b5c7ceb542b0c3 100644
 --- a/codex-rs/state/src/sqlite.rs
 +++ b/codex-rs/state/src/sqlite.rs
 @@ -11,7 +11,9 @@

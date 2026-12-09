@@ -2085,10 +2085,10 @@ index c6cece5b04d64c835920b1daebe341b2cf7c8648..71adb06b6cb5799e4638d67085d30db1
 
  #[tokio::test]
 diff --git a/codex-rs/thread-store/src/local/read_thread.rs b/codex-rs/thread-store/src/local/read_thread.rs
-index e9980e39b1c8f0e473cb255299fd66657a9af2a4..fa66243f33edf8faa03a67dff697e323ec507dc6 100644
+index 1ce9c2137b652ef7684a3de918582c9655965609..2fd4ca50f7e2901ab4f8845cb917cd8c9bb0f9ae 100644
 --- a/codex-rs/thread-store/src/local/read_thread.rs
 +++ b/codex-rs/thread-store/src/local/read_thread.rs
-@@ -565,15 +565,17 @@ pub(super) async fn load_history_items(
+@@ -532,15 +532,17 @@ pub(super) async fn load_history_items(
                  ),
              });
          }

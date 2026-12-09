@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 005aab2638b720e2fe8e52d8eceb7872f0664cb9..ca9d5d32fb6715b659dfd9f02beacce53bcde8ef 100644
+index 20cd1d30b0240d1d633bcb257188cceac1ebdb95..996b1978423f2f162f5dc34546ec0a47b2d44ed8 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -221,6 +221,11 @@ async fn test_config_with_cli_overrides(
+@@ -236,6 +236,11 @@ async fn test_config_with_cli_overrides(
          "model".to_string(),
          TomlValue::String("gpt-5.5".to_string()),
      ));
@@ -14,7 +14,7 @@ index 005aab2638b720e2fe8e52d8eceb7872f0664cb9..ca9d5d32fb6715b659dfd9f02beacce5
      let config = ConfigBuilder::without_managed_config_for_tests()
          .codex_home(home.path().to_path_buf())
          .cli_overrides(cli_overrides)
-@@ -4916,20 +4921,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5044,20 +5049,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
              &[spawn_agent_call(&parent_spawn_call_id)],
          )
          .await;
@@ -47,7 +47,7 @@ index 005aab2638b720e2fe8e52d8eceb7872f0664cb9..ca9d5d32fb6715b659dfd9f02beacce5
              RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
                  content_token_count: None,
                  thread_id: parent_thread_id,
-@@ -5048,11 +5054,26 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5176,11 +5182,26 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
          copied_idless_context.id().is_some_and(|id| !id.is_empty()),
          "copied model context should receive response item ids before persistence"
      );
@@ -77,7 +77,7 @@ index 005aab2638b720e2fe8e52d8eceb7872f0664cb9..ca9d5d32fb6715b659dfd9f02beacce5
      );
      let copied_parent_context_count = lines
          .iter()
-@@ -5094,13 +5115,18 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5222,13 +5243,18 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
          .get_thread(resumed_thread_id)
          .await
          .expect("resumed copied-prefix child should be registered");
@@ -100,7 +100,7 @@ index 005aab2638b720e2fe8e52d8eceb7872f0664cb9..ca9d5d32fb6715b659dfd9f02beacce5
 
      let _ = harness
          .control
-@@ -5842,6 +5868,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
+@@ -5970,6 +5996,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
          .cloned()
          .collect::<Vec<_>>();
      assert_eq!(recorded_parent_items.len(), items.len());
@@ -178,10 +178,10 @@ index 3a282ccdcbf6a1095e8bb4e5697ad83e98c5780a..c3921f113c1e084bdd5421042450da47
      let manager = ThreadManager::with_models_provider_and_home_for_tests(
          CodexAuth::from_api_key("dummy"),
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 8cbc184223b6a451e128c252e8291d61fef0bf49..bc548ca7b99d7468880cf7a9cc531d00dfa13c06 100644
+index 9c20d8ca49839d2bac1c594b4e7b55aaf11151c7..4a1e5087c803009c9e73a8a4be66e22a462d06d4 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -2146,6 +2146,17 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
+@@ -2147,6 +2147,17 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
      let attempt = admission.initial_recovery.as_ref().expect("attempt");
      environments.update_selections(std::slice::from_ref(&local));
      assert!(attempt.revoked.is_cancelled());
@@ -200,10 +200,10 @@ index 8cbc184223b6a451e128c252e8291d61fef0bf49..bc548ca7b99d7468880cf7a9cc531d00
  }
 
 diff --git a/codex-rs/core/src/session/rollout_reconstruction_tests.rs b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
-index 4bb1973823475ec11bcca78a2578dc667274836c..7c6b77cfb8fc8c47c8b94d5e2ef8116692c79170 100644
+index a397e79610b6374eedd0cee7d6d5e822751ce68d..9e59e2d476030fbaa24b6bd326769cca7ef8538b 100644
 --- a/codex-rs/core/src/session/rollout_reconstruction_tests.rs
 +++ b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
-@@ -6228,10 +6228,14 @@ async fn reconstruction_preserves_legacy_only_review_input_applicability() {
+@@ -6229,10 +6229,14 @@ async fn reconstruction_preserves_legacy_only_review_input_applicability() {
      assert_eq!(predecessor.retained_context, thread_owned);
  }
 
@@ -221,7 +221,7 @@ index 4bb1973823475ec11bcca78a2578dc667274836c..7c6b77cfb8fc8c47c8b94d5e2ef81166
      let home = tempfile::tempdir().expect("isolated CODEX_HOME");
      let (session, mut turn_context) = make_session_and_context().await;
      turn_context.history_mode = ThreadHistoryMode::Paginated;
-@@ -6253,21 +6257,28 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
+@@ -6254,21 +6258,28 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
          None,
          codex_protocol::openai_models::TruncationPolicyConfig::bytes(small_budget).into(),
      );
@@ -813,10 +813,10 @@ index b9eb689dd72f3835462bc69884527bf31556dd27..042bb9335694886d9064a73fd5f31b65
          "parameters": {
            "additionalProperties": false,
 diff --git a/codex-rs/core/tests/suite/compact.rs b/codex-rs/core/tests/suite/compact.rs
-index 2fdc9c553b3709a524905311299061631ec5d4a1..581bd164b79968b3c330d7a130da0e359c8a97e9 100644
+index 5cb507cfc86ca58249c49ed9c439b1fbf4c2345f..2312979a5bb7a344ab2fbe7c44fd91b303a2740a 100644
 --- a/codex-rs/core/tests/suite/compact.rs
 +++ b/codex-rs/core/tests/suite/compact.rs
-@@ -5133,7 +5133,8 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5222,7 +5222,8 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
          config.model_provider = model_provider;
          set_test_compact_prompt(config);
      });
@@ -826,7 +826,7 @@ index 2fdc9c553b3709a524905311299061631ec5d4a1..581bd164b79968b3c330d7a130da0e35
 
      codex
          .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-@@ -5149,8 +5150,10 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5238,8 +5239,10 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
          "author": "/root/worker", "recipient": "/root",
          "content": [{"type": "input_text", "text": "Message Type: FINAL_ANSWER\nThe worker found a release blocker."}],
      });
@@ -838,7 +838,7 @@ index 2fdc9c553b3709a524905311299061631ec5d4a1..581bd164b79968b3c330d7a130da0e35
          .await
          .unwrap();
 
-@@ -5179,16 +5182,18 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5268,16 +5271,18 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
      wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
      let requests = responses_mock.requests();
@@ -1187,7 +1187,7 @@ index fe47ac7e2393fab13a92741135a0cf65df128779..92dbab87ff324b493ea890d1177a8596
              config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
              config
 diff --git a/codex-rs/core/tests/suite/rmcp_client.rs b/codex-rs/core/tests/suite/rmcp_client.rs
-index a08d3376b7f43d11f8b70bb5dec42002bfda41fa..1ee6621512d7aa6a1613b3effa1239d9ad753d4e 100644
+index 9e80f12fbe9e3e8877617e0403592c8d42f70d6e..0c124a72d18449d0fb6cfad7e08b65b462f09dfd 100644
 --- a/codex-rs/core/tests/suite/rmcp_client.rs
 +++ b/codex-rs/core/tests/suite/rmcp_client.rs
 @@ -113,6 +113,7 @@ use core_test_support::skip_if_wine_exec;

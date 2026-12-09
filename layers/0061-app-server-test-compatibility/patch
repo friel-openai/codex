@@ -50,7 +50,7 @@ index 91c490021b1b73afd48c2f06a04c85d99e4e5193..d702636cfd496bd906f26f4516ad0a0a
          preview: "source".to_string(),
          name: None,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-index 8e5c04bc13d1615e9deed403c45a347c85f1e5bf..af94334df6dfdb64cdd57f3c0436ef7c996bf91d 100644
+index 37e39ad60f60e9ee4c997c09c1b52a241e7924eb..8af3383c3edb99a948f7e46b8b89716e0a08bbee 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 @@ -142,7 +142,6 @@ mod persisted_resume_approval_policy_tests {

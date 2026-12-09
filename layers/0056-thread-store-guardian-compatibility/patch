@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 777cdc1bb0525f8c79344eef2613c06f1a2e89d7..d1d8a70929702565e55d5f2af5abc2ecb9eb7ea1 100644
+index 434cb063fd648c856ab2f3343e1955976e6a53e9..c6ee775db574174788ad9f1a6630792cc04456e7 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4874,6 +4874,7 @@ impl ThreadRequestProcessor {
+@@ -4877,6 +4877,7 @@ impl ThreadRequestProcessor {
                      sort_direction: StoreSortDirection::Asc,
                      sort_key: StoreItemSortKey::CreatedAtOrdinal,
                      after_updated_at_ordinal: None,
@@ -10,7 +10,7 @@ index 777cdc1bb0525f8c79344eef2613c06f1a2e89d7..d1d8a70929702565e55d5f2af5abc2ec
                  })
                  .await
                  .map_err(paginated_history_list_error)?
-@@ -4929,6 +4930,7 @@ impl ThreadRequestProcessor {
+@@ -4932,6 +4933,7 @@ impl ThreadRequestProcessor {
                      sort_direction: StoreSortDirection::Asc,
                      sort_key: StoreItemSortKey::CreatedAtOrdinal,
                      after_updated_at_ordinal: None,
@@ -56,7 +56,7 @@ index d4020f6d3927fc78619129b14b0e871bd6bfab9e..d76cb4f7c548ccbbee99df90a5564764
 +    }
 +}
 diff --git a/codex-rs/ext/guardian-v3/tests/evidence.rs b/codex-rs/ext/guardian-v3/tests/evidence.rs
-index 246b894db65ddb4a939b71b8e24853209847fa47..9bb512fa9e2dd62fc0ab03c485dd12648f004213 100644
+index 02cc18566da9895c58a0e4c744245cacaf7e6fca..2aeeba4faa0c8e141288f5fbe61cab47282369c4 100644
 --- a/codex-rs/ext/guardian-v3/tests/evidence.rs
 +++ b/codex-rs/ext/guardian-v3/tests/evidence.rs
 @@ -20,6 +20,7 @@ use codex_protocol::models::ContentItemKind;

@@ -51,7 +51,7 @@ index aff0f062414699d197c2d79f7254ddc6d5737df8..c65eeae5146a94e1056f945296121a15
              .state_db_for_materialized_thread(thread_id, GoalAccess::Mutate)
              .await?;
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 270c83c892177813da14af8297aa83141e8a7457..c004749b7896b35495485d8f5671f2bee51bb377 100644
+index ccdf897bc53659bb1073f72cdfbc14e9cef5a57d..bf8950410d4188fe495f91bb3e83e44cd0a186ce 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
 @@ -87,6 +87,7 @@ pub(super) const THREAD_LIST_MAX_LIMIT: usize = 100;
@@ -62,7 +62,7 @@ index 270c83c892177813da14af8297aa83141e8a7457..c004749b7896b35495485d8f5671f2be
  const MAX_LEGACY_PAGE_DEPTH_HINTS: usize = 256;
  const MAX_LEGACY_PAGE_DEPTH_HINT_BYTES: usize = 512 * 1024;
  const MAX_LEGACY_DISPLAYED_TURNS: usize = 256;
-@@ -2795,7 +2796,7 @@ impl ThreadRequestProcessor {
+@@ -2798,7 +2799,7 @@ impl ThreadRequestProcessor {
              }
          }
          tokio::time::timeout(
@@ -71,7 +71,7 @@ index 270c83c892177813da14af8297aa83141e8a7457..c004749b7896b35495485d8f5671f2be
              shutdown_drain.wait_for(|drained| *drained),
          )
          .await
-@@ -5823,9 +5824,9 @@ impl ThreadRequestProcessor {
+@@ -5826,9 +5827,9 @@ impl ThreadRequestProcessor {
                  .thread_state(resumed.conversation_id)
                  .await;
              let drain = state.lock().await.pending_shutdown_drain();

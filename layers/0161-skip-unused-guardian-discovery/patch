@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index bc59168484b2dd661ce5182f9617016d90703386..cb893b867dcfa76e1a922b06183a995ecfff8791 100644
+index 6005d18adb14cfb60ec454d29fcbff9c0a3989be..ac3a6a090724355f0d68f56fb7481ca2cc3cdcaa 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
 @@ -260,6 +260,199 @@ async fn review_returns_assessment_for_prepared_action() -> anyhow::Result<()> {
@@ -221,10 +221,10 @@ index 6efda22f3063c5abfd8c2ef21dd9a49d901c638d..ea44f2dd2135fd80856a15b823a50aac
              return (None, false);
          }
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index dc27236710a1b393c5a7315681f65a12374a4b3a..ff418aa2aff050262d53df67db8cade5285544e8 100644
+index d94373553bbc76ec89e748ea4a18776c1b57d365..413cb361fc56b6eaf20e58ce84fa3e3494a6c444 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
-@@ -886,6 +886,9 @@ impl Session {
+@@ -880,6 +880,9 @@ impl Session {
          &self,
          environments: &TurnEnvironmentSnapshot,
      ) -> Vec<ResolvedSelectedCapabilityRoot> {
@@ -235,10 +235,10 @@ index dc27236710a1b393c5a7315681f65a12374a4b3a..ff418aa2aff050262d53df67db8cade5
          let thread_roots = environments.selected_capability_roots();
          let thread_root_count = thread_roots.len();
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 03a43db2f27ae52db5eb99c93ee7f956e4a4524b..7d460a282fd634d7270a0f7821978ae3fb3ab479 100644
+index 6ea1d772bccf391aa028a068048d57cd54d75d0c..6c1ca0510cda8ffdff1a52f5eff134477ab5a4e9 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -113,6 +113,8 @@ pub(crate) struct Session {
+@@ -115,6 +115,8 @@ pub(crate) struct Session {
      /// session.
      pub(super) features: ManagedFeatures,
      pub(super) isolation: codex_extension_api::SessionIsolation,
@@ -247,7 +247,7 @@ index 03a43db2f27ae52db5eb99c93ee7f956e4a4524b..7d460a282fd634d7270a0f7821978ae3
      pub(crate) tool_policy: Arc<codex_extension_api::ToolPolicy>,
      pub(crate) windows_sandbox_proxy_settings_mode:
          codex_sandboxing::WindowsSandboxProxySettingsMode,
-@@ -1814,6 +1816,17 @@ impl Session {
+@@ -1888,6 +1890,17 @@ impl Session {
                  ShellSnapshot::disabled()
              };
              let inherited_environments = inherited_environments.unwrap_or_default();
@@ -265,7 +265,7 @@ index 03a43db2f27ae52db5eb99c93ee7f956e4a4524b..7d460a282fd634d7270a0f7821978ae3
              let turn_environments = Arc::new(ThreadEnvironments::new(
                  environment_manager,
                  default_shell.clone(),
-@@ -1824,7 +1837,7 @@ impl Session {
+@@ -1898,7 +1911,7 @@ impl Session {
                  shell_snapshot,
                  inherited_environments.clone(),
                  config.features.enabled(Feature::DeferredExecutor),
@@ -274,7 +274,7 @@ index 03a43db2f27ae52db5eb99c93ee7f956e4a4524b..7d460a282fd634d7270a0f7821978ae3
                      thread_extension_data.get_or_init(super::ExecutorDiscovery::default)
                  }),
              ));
-@@ -2332,6 +2345,7 @@ impl Session {
+@@ -2407,6 +2420,7 @@ impl Session {
                  managed_network_proxy_refresh_lock: Semaphore::new(/*permits*/ 1),
                  features: config.features.clone(),
                  isolation,
@@ -283,10 +283,10 @@ index 03a43db2f27ae52db5eb99c93ee7f956e4a4524b..7d460a282fd634d7270a0f7821978ae3
                  windows_sandbox_proxy_settings_mode,
                  multi_agent_version,
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index c00ca68fa8005c9107f82725ceec6e066b11d2fe..1b90d75c29c6d5c314c19a3eafb077eb3fe5a9b3 100644
+index 7bcf0f3f99c691fbf956f58cb24602201204d069..005cd06d04c2aef5390acc45ca56a9c0d2180263 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -9878,6 +9878,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
+@@ -9985,6 +9985,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
          features: config.features.clone(),
 
          isolation: codex_extension_api::SessionIsolation::Inherit,
@@ -294,7 +294,7 @@ index c00ca68fa8005c9107f82725ceec6e066b11d2fe..1b90d75c29c6d5c314c19a3eafb077eb
          tool_policy: Arc::default(),
          windows_sandbox_proxy_settings_mode:
              codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
-@@ -12460,6 +12461,7 @@ where
+@@ -12523,6 +12524,7 @@ where
          features: config.features.clone(),
 
          isolation: codex_extension_api::SessionIsolation::Inherit,

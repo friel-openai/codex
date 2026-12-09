@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index ca9d5d32fb6715b659dfd9f02beacce53bcde8ef..2fc1a4663dbbbc2779f90cc5f3da2f5b18ae46e1 100644
+index 996b1978423f2f162f5dc34546ec0a47b2d44ed8..748f1d2d33f7e33bf621f011ed5e812ef946f727 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -12289,24 +12289,24 @@ async fn goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot_i
+@@ -12437,24 +12437,24 @@ async fn goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot_i
      const THREAD_MARKER: &str = "goal-supervisor-thread-provider-instructions";
      let _materialize_ephemeral_rollouts =
          EnvVarGuard::set(MATERIALIZE_EPHEMERAL_ROLLOUTS, OsStr::new("1"));
@@ -41,7 +41,7 @@ index ca9d5d32fb6715b659dfd9f02beacce53bcde8ef..2fc1a4663dbbbc2779f90cc5f3da2f5b
      let (home, mut config) = test_config().await;
      let _ = config.features.enable(Feature::AgentPromptInjection);
      let _ = config.features.enable(Feature::MultiAgentV2);
-@@ -12551,7 +12551,9 @@ while True:
+@@ -12699,7 +12699,9 @@ while True:
          "goal supervisor helper should inherit the parent MCP tool snapshot"
      );
 
@@ -52,7 +52,7 @@ index ca9d5d32fb6715b659dfd9f02beacce53bcde8ef..2fc1a4663dbbbc2779f90cc5f3da2f5b
      if history_mode == ThreadHistoryMode::Paginated {
          child_thread.session.flush_rollout().await?;
          let child_rollout_path = child_thread
-@@ -12564,6 +12566,14 @@ while True:
+@@ -12712,6 +12714,14 @@ while True:
          else {
              panic!("paginated supervisor child should load as resumed physical history");
          };
@@ -67,7 +67,7 @@ index ca9d5d32fb6715b659dfd9f02beacce53bcde8ef..2fc1a4663dbbbc2779f90cc5f3da2f5b
          assert!(
              !child_rollout.history.iter().any(|item| {
                  matches!(item, RolloutItem::RolloutReference(_))
-@@ -12576,15 +12586,17 @@ while True:
+@@ -12724,15 +12734,17 @@ while True:
          );
      }
      assert!(child_thread.config_snapshot().await.ephemeral);
@@ -88,7 +88,7 @@ index ca9d5d32fb6715b659dfd9f02beacce53bcde8ef..2fc1a4663dbbbc2779f90cc5f3da2f5b
      let parent_input = parent_body["input"]
          .as_array()
          .expect("parent input should be an array");
-@@ -12807,11 +12819,12 @@ while True:
+@@ -12955,11 +12967,12 @@ while True:
                  .await?;
          assert_ne!(repeated_id, child_thread_id);
          let repeated_thread = harness.manager.get_thread(repeated_id).await?;

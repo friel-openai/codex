@@ -70,7 +70,7 @@ index 4d4e927fb65aaa38380f63fffe24286c7c4a5df8..c34331d75f50b70067a44d1066815f99
 -<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>
 +<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Complete your assigned work directly. Spawn sub-agents only when the user, your parent, or applicable AGENTS.md/skill instructions explicitly assign scoped work requiring further delegation. General encouragement to parallelize is not permission to subdivide your assignment.</multi_agent_mode>
 diff --git a/codex-rs/core/src/session/multi_agents.rs b/codex-rs/core/src/session/multi_agents.rs
-index 0a4c9d27bba0f922c793b72d20fc90a5e5bd9f63..b10724e2f5b4eaaf925093ba5cd096832bf6cf96 100644
+index 3236e57a65f91ae2090b7529fffb14dd90ebdfe1..0098d68ab17b065a5ae247238c9de6cf3d33b1de 100644
 --- a/codex-rs/core/src/session/multi_agents.rs
 +++ b/codex-rs/core/src/session/multi_agents.rs
 @@ -94,6 +94,14 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
@@ -88,8 +88,8 @@ index 0a4c9d27bba0f922c793b72d20fc90a5e5bd9f63..b10724e2f5b4eaaf925093ba5cd09683
      let config = &turn_context.config.multi_agent_v2;
      let model_messages = if config.disable_native_tools {
          ResolvedModelMessages::bundled()
-@@ -129,8 +137,7 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
-     };
+@@ -136,8 +144,7 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
+     }
 
      match &turn_context.session_source {
 -        SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
@@ -336,7 +336,7 @@ index 0000000000000000000000000000000000000000..32aa1bafcb90060bb24a6453da18563f
 +    Ok(())
 +}
 diff --git a/codex-rs/core/tests/suite/mod.rs b/codex-rs/core/tests/suite/mod.rs
-index 9e8ce48b8854d89a018c98dc788dbf30bfe9661a..bff79bdba6e7ac3055c3dd38aa16e56e4b492fb4 100644
+index 070ffafc3c246f1f76198384663bf7758a1caa43..1a495f0978fd8867740e494a6fcf3decc699ea09 100644
 --- a/codex-rs/core/tests/suite/mod.rs
 +++ b/codex-rs/core/tests/suite/mod.rs
 @@ -107,6 +107,7 @@ mod reasoning_replay_metrics;
@@ -348,7 +348,7 @@ index 9e8ce48b8854d89a018c98dc788dbf30bfe9661a..bff79bdba6e7ac3055c3dd38aa16e56e
  mod gateway_auth;
  mod guardian_connector_trust;
 diff --git a/codex-rs/core/tests/suite/multi_agent_mode.rs b/codex-rs/core/tests/suite/multi_agent_mode.rs
-index 145737038bd858368a7746cae187f2f7ec9ef7c2..86d179ebdcef0ade492f7a8d9f21a4f252213b3f 100644
+index ebfba79d85093e6f3bdd600f8e57bf8f2f5f7059..61a98cca6f2cb7c44c1e21737be65455b07bf1c9 100644
 --- a/codex-rs/core/tests/suite/multi_agent_mode.rs
 +++ b/codex-rs/core/tests/suite/multi_agent_mode.rs
 @@ -26,7 +26,8 @@ use serde_json::Value;
@@ -1005,7 +1005,7 @@ index ce1d797d604d6e2cab5645868794e6c4ecbee18f..ee85c5c4d050143e5012b9c07def6595
      }
      if matches!(selection, FullHistoryV2ModelSelection::CurrentTimeReminders) {
 diff --git a/codex-rs/prompts/src/model_messages/multi_agent.rs b/codex-rs/prompts/src/model_messages/multi_agent.rs
-index 513649e6fae9c317017a10da99dffbbd5963aa9b..fe99a54f6a3998bffe88e052aeae6f605c028be5 100644
+index 51b552f0333771b2245d6c27323674491b8ab469..05c151510dcd0e753a37158e1223519412cb5966 100644
 --- a/codex-rs/prompts/src/model_messages/multi_agent.rs
 +++ b/codex-rs/prompts/src/model_messages/multi_agent.rs
 @@ -9,11 +9,11 @@ use codex_protocol::protocol::MultiAgentVersion;

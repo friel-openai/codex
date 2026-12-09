@@ -1,5 +1,5 @@
 diff --git a/codex-rs/ext/guardian-v3/tests/evidence.rs b/codex-rs/ext/guardian-v3/tests/evidence.rs
-index 9bb512fa9e2dd62fc0ab03c485dd12648f004213..5e187ac00e0131245e385aef7b58bc5decdd2136 100644
+index 2aeeba4faa0c8e141288f5fbe61cab47282369c4..7f8498b8f44c5b79fa116e0826cac7a9fd78d79a 100644
 --- a/codex-rs/ext/guardian-v3/tests/evidence.rs
 +++ b/codex-rs/ext/guardian-v3/tests/evidence.rs
 @@ -31,6 +31,7 @@ use codex_thread_store::LocalThreadStore;
@@ -10,8 +10,8 @@ index 9bb512fa9e2dd62fc0ab03c485dd12648f004213..5e187ac00e0131245e385aef7b58bc5d
  use codex_thread_store::ThreadStore;
  use pretty_assertions::assert_eq;
  use serde_json::json;
-@@ -104,6 +105,8 @@ async fn create_store(path: &Path, owner: ThreadId) -> anyhow::Result<LocalThrea
-             history_base: None,
+@@ -105,6 +106,8 @@ async fn create_store(path: &Path, owner: ThreadId) -> anyhow::Result<LocalThrea
+             last_inherited_turn_id: None,
              inherited_history_visibility: Default::default(),
              subagent_history_start_ordinal: None,
 +            persistence_mode: ThreadPersistenceMode::Durable,

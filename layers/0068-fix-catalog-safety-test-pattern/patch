@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index 7e41b2cb862ffc8a945c3b4f741a17f2fb6c840b..0a06d27358175d422c8e1f83b5407086360e4f69 100644
+index eb57a6a73c61db99b73836a5e182f7058f70417e..5a4a02331e2552213935001ca32f0afd20d2200b 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
 @@ -23,7 +23,6 @@ use codex_config::NetworkDomainPermissionToml;
@@ -11,10 +11,10 @@ index 7e41b2cb862ffc8a945c3b4f741a17f2fb6c840b..0a06d27358175d422c8e1f83b5407086
  use codex_config::types::McpServerConfig;
  use codex_exec_server::LOCAL_FS;
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 7dfc0e9e9077fa8ae1a4697fdc7f113d7d8694cf..5169e4fee479baeebaebe6e20122f74dc6ac3183 100644
+index eb5b9acb527f4eabf1569704e9ca6343a27ef935..807f5684854a11ea27916cf79c4574c6a40bddf7 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -5399,7 +5399,7 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
+@@ -5457,7 +5457,7 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
          "checkpoint publication must not mutate the shared parent envelopes"
      );
      {
@@ -23,7 +23,7 @@ index 7dfc0e9e9077fa8ae1a4697fdc7f113d7d8694cf..5169e4fee479baeebaebe6e20122f74d
          assert!(Arc::ptr_eq(
              &child_state.history.shared_annotated_items(),
              &source_response_items
-@@ -5846,7 +5846,7 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren
+@@ -5904,7 +5904,7 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren
          )
      }));
      {
@@ -33,10 +33,10 @@ index 7dfc0e9e9077fa8ae1a4697fdc7f113d7d8694cf..5169e4fee479baeebaebe6e20122f74d
              child_state.reference_context_item(),
              Some(reference_context_item)
 diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
-index 455fb24a0b788acb5d547bc9b7cb493818383de4..4d72b3d8d8b87d05e55d5d3ce16cbd0022a92d54 100644
+index 43a5dd231ca8b87eac71077819c22b8215ff02c6..ba82f30a68e18f47ca13fd921d1cb506625a1ed8 100644
 --- a/codex-rs/core/src/tools/spec_plan_tests.rs
 +++ b/codex-rs/core/src/tools/spec_plan_tests.rs
-@@ -689,10 +689,14 @@ async fn catalog_safety_failed_first_party_catalog_cannot_expose_fallback_tools(
+@@ -691,10 +691,14 @@ async fn catalog_safety_failed_first_party_catalog_cannot_expose_fallback_tools(
              /*tool_suggest_candidates*/ None,
              session.dynamic_tools().await.as_ref(),
          );

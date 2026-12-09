@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 8686fcc71a3728e58e7a5079517c0a2e3fb705fb..41f8e2aef4b685e09ab2ce37b10eaec143e0b5bb 100644
+index a155d62b9585c64d66be1939ac21090a0ce45dfd..33ec80a9af192a92cf40470cdbec473a1325e828 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -4776,6 +4776,140 @@ async fn explicit_fork_rejects_missing_or_replaced_checkpoint_source() {
+@@ -4777,6 +4777,140 @@ async fn explicit_fork_rejects_missing_or_replaced_checkpoint_source() {
      }
  }
 

@@ -19,7 +19,7 @@ index 8a9b09dd9a1774400ad5272a131d848893e335fa..1b2086992d13d22ec3c95ebfe77bf6b9
          questions: None,
          memory_citation: None,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index d1d8a70929702565e55d5f2af5abc2ecb9eb7ea1..af07b2d4fb216dae2ff616400a221b70200fcd0c 100644
+index c6ee775db574174788ad9f1a6630792cc04456e7..46fba79bc703203b015cff5214a88097ebe3d37d 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
 @@ -57,7 +57,6 @@ use codex_protocol::error::CodexErrorDetails;
@@ -30,7 +30,7 @@ index d1d8a70929702565e55d5f2af5abc2ecb9eb7ea1..af07b2d4fb216dae2ff616400a221b70
  use codex_protocol::protocol::SubAgentSource;
  use codex_protocol::protocol::ThreadHistoryMode;
  use codex_rollout::ReverseJsonlScanner;
-@@ -4637,6 +4636,7 @@ impl ThreadRequestProcessor {
+@@ -4640,6 +4639,7 @@ impl ThreadRequestProcessor {
                      ThreadItemEntry {
                          turn_id: turn.id.clone(),
                          item,
@@ -38,7 +38,7 @@ index d1d8a70929702565e55d5f2af5abc2ecb9eb7ea1..af07b2d4fb216dae2ff616400a221b70
                          started_at_ms: timestamps.started_at_ms,
                          completed_at_ms: timestamps.completed_at_ms,
                      }
-@@ -8311,8 +8311,10 @@ impl ThreadRequestProcessor {
+@@ -8314,8 +8314,10 @@ impl ThreadRequestProcessor {
              .and_then(|fork| fork.preview_before_compaction.take())
          {
              preview

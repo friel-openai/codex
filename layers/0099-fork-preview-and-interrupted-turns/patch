@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index da89e963f646ee1c4b075cfd614b5e732911ad58..b63ab8d0744b31118732a6e353d2ba5eeddb1203 100644
+index e827761a7d4b699c4085e1d9bb1696daab2803a5..0b6f4cfc24d444ca47f94981c239dacaf04615c0 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -8556,10 +8556,8 @@ impl ThreadRequestProcessor {
+@@ -8563,10 +8563,8 @@ impl ThreadRequestProcessor {
          )
          .await?;
          if session_configured.rollout_path.is_some() {
@@ -14,7 +14,7 @@ index da89e963f646ee1c4b075cfd614b5e732911ad58..b63ab8d0744b31118732a6e353d2ba5e
              } else {
                  preview_from_rollout_items(&response_history_items)
              };
-@@ -8670,10 +8668,8 @@ impl ThreadRequestProcessor {
+@@ -8677,10 +8675,8 @@ impl ThreadRequestProcessor {
                  &config_snapshot,
                  /*path*/ None,
              );
@@ -188,10 +188,10 @@ index 2da91082513d00f5d5f175892ee3ae90e57e529d..ebe3319f012739671ce72a1baba26227
          && lineage.segments().len() == 1
          && !lineage.segments()[0].filters_items()
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index a80d31adf589a18a3af135564bb5c2cfb838e086..8686fcc71a3728e58e7a5079517c0a2e3fb705fb 100644
+index 033a04bb97ef7e36f5ee4d11cf902cb00efa9a34..a155d62b9585c64d66be1939ac21090a0ce45dfd 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -3315,6 +3315,76 @@ async fn paginated_fork_without_response_history_reuses_bounded_model_context()
+@@ -3316,6 +3316,76 @@ async fn paginated_fork_without_response_history_reuses_bounded_model_context()
      ));
  }
 
@@ -268,7 +268,7 @@ index a80d31adf589a18a3af135564bb5c2cfb838e086..8686fcc71a3728e58e7a5079517c0a2e
  #[tokio::test]
  async fn segmented_paginated_explicit_fork_fails_closed_without_a_recent_checkpoint() {
      let home = TempDir::new().expect("temp dir");
-@@ -4654,6 +4724,58 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
+@@ -4655,6 +4725,58 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
      }
  }
 

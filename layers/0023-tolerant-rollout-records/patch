@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index e13d3982430a698031de448ed9af7e0c0cfc3124..f0ec3e23684fcabef11a33938c86a7cf8545db1a 100644
+index 6007627e8838a1868d1e6f96b39d20ec977af70f..8a15ea4a95f3fd2e9e1b024068e9c6e490ba4de8 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5389,13 +5389,21 @@ impl ThreadRequestProcessor {
+@@ -5392,13 +5392,21 @@ impl ThreadRequestProcessor {
          limit: Option<u32>,
          sort_direction: SortDirection,
      ) -> std::io::Result<LegacyHistoryWindow> {
@@ -27,7 +27,7 @@ index e13d3982430a698031de448ed9af7e0c0cfc3124..f0ec3e23684fcabef11a33938c86a7cf
                  has_older_reference: false,
              });
          }
-@@ -5442,7 +5450,10 @@ impl ThreadRequestProcessor {
+@@ -5445,7 +5453,10 @@ impl ThreadRequestProcessor {
          let mut partial_before_error = None;
          let mut last_successful_reference_limit: Option<usize> = None;
          loop {
@@ -39,7 +39,7 @@ index e13d3982430a698031de448ed9af7e0c0cfc3124..f0ec3e23684fcabef11a33938c86a7cf
                  Ok(materialized) => materialized,
                  Err(error) => {
                      if cursor.is_some()
-@@ -5454,7 +5465,10 @@ impl ThreadRequestProcessor {
+@@ -5457,7 +5468,10 @@ impl ThreadRequestProcessor {
                          let mut recovered = None;
                          while lower <= upper {
                              let reference_limit = lower + (upper - lower) / 2;
@@ -395,7 +395,7 @@ index 0000000000000000000000000000000000000000..1140693b9a925c58ca4f303a59ddf4f3
 +    Ok(())
 +}
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 2fb86690aee86437e059d08c6339a64c18ed1ae9..496f54e4150ed451fa67a2c40baa940f6a41acc3 100644
+index 935fa45b47d548689672b7277c242a93d1e37e19..c64b4009e9b3a3fcb25d888399f60b986bf5a7fd 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -98,6 +98,7 @@ use codex_protocol::protocol::EventMsg;
@@ -441,7 +441,7 @@ index 2fb86690aee86437e059d08c6339a64c18ed1ae9..496f54e4150ed451fa67a2c40baa940f
  use pretty_assertions::assert_eq;
  use serial_test::serial;
  use std::ffi::OsStr;
-@@ -11091,6 +11099,411 @@ fn paginated_goal_supervisor_helper_preserves_parent_request_prefix() -> anyhow:
+@@ -11239,6 +11247,411 @@ fn paginated_goal_supervisor_helper_preserves_parent_request_prefix() -> anyhow:
      )
  }
 

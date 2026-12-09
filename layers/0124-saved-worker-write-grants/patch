@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index d016a2805bf31ac285e4fc5f4ce7b54fec015a76..a0a0f294db475fe287a5c0cde2deeb3a7f547c3b 100644
+index cdf8851daaabf8c7709c8087feec2820bbdcb4cc..747d649c1612f23cede7de906ec48b793a5e0bd4 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -3076,6 +3076,11 @@ fn restricted_workspace_worker_profile(
+@@ -3100,6 +3100,11 @@ fn restricted_workspace_worker_profile(
      }
      let profile = live.permission_profile();
      let network = profile.network_sandbox_policy();
@@ -14,7 +14,7 @@ index d016a2805bf31ac285e4fc5f4ce7b54fec015a76..a0a0f294db475fe287a5c0cde2deeb3a
      if ![false, true].into_iter().any(|exclude_tmpdir| {
          [false, true].into_iter().any(|exclude_slash_tmp| {
              let template = PermissionProfile::workspace_write_with(
-@@ -3092,12 +3097,21 @@ fn restricted_workspace_worker_profile(
+@@ -3116,12 +3121,21 @@ fn restricted_workspace_worker_profile(
              }
              let template_policy = template.file_system_sandbox_policy();
              let mut comparison = profile.file_system_sandbox_policy();
@@ -41,7 +41,7 @@ index d016a2805bf31ac285e4fc5f4ce7b54fec015a76..a0a0f294db475fe287a5c0cde2deeb3a
              });
              PermissionProfile::from_runtime_permissions(&comparison, network) == template
          })
-@@ -3107,15 +3121,10 @@ fn restricted_workspace_worker_profile(
+@@ -3131,15 +3145,10 @@ fn restricted_workspace_worker_profile(
      let worker = profile
          .clone()
          .materialize_project_roots_with_path_uris(roots);
@@ -58,10 +58,10 @@ index d016a2805bf31ac285e4fc5f4ce7b54fec015a76..a0a0f294db475fe287a5c0cde2deeb3a
          || worker_policy.glob_scan_max_depth != retained_policy.glob_scan_max_depth
          || worker_policy
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index bae403a1efa800f306462ea2ae3f8f011ae02279..82a58d50e78ea47556df7635ae408182cc626399 100644
+index 7e80f99c99e917331a1e724b0e27c35148568c6d..d00d3d65f08414fd8ab3f8c1a8a6992cd2fb1add 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -959,7 +959,16 @@ fn legacy_workspace_template_rebind_rejects_unverified_authority() {
+@@ -960,7 +960,16 @@ fn legacy_workspace_template_rebind_rejects_unverified_authority() {
              &explicit_retained,
              std::slice::from_ref(&worker)
          )
@@ -79,7 +79,7 @@ index bae403a1efa800f306462ea2ae3f8f011ae02279..82a58d50e78ea47556df7635ae408182
      );
      assert!(
          restricted_workspace_worker_profile(&live, &retained, &[path("/disjoint-worker")])
-@@ -1034,6 +1043,396 @@ fn legacy_workspace_template_rebind_rejects_unverified_authority() {
+@@ -1035,6 +1044,396 @@ fn legacy_workspace_template_rebind_rejects_unverified_authority() {
      );
  }
 
@@ -476,7 +476,7 @@ index bae403a1efa800f306462ea2ae3f8f011ae02279..82a58d50e78ea47556df7635ae408182
  #[test]
  fn legacy_workspace_rebind_preserves_extra_literal_read_restrictions() {
      use codex_protocol::permissions::FileSystemSandboxEntry;
-@@ -1877,6 +2276,215 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
+@@ -1878,6 +2277,215 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
      }
  }
 

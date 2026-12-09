@@ -14,10 +14,10 @@ index f185a4371815992bbdf1b154a0c4509e63346c5f..b09f67f87fda05754fe26477ee9c514e
 + */
 +allowRetryableError?: boolean, };
 diff --git a/codex-rs/app-server-protocol/src/protocol/common.rs b/codex-rs/app-server-protocol/src/protocol/common.rs
-index be03d7d13cd93ff81ff0a20f6f8a9694a6460d96..fee61248b524a065168d745f6834d9128393ae3b 100644
+index c03bf8ca5eb96af63902a6943c834511aa25ed2c..8485bd6c4ccb6de1eba844cefac1bc39846859b5 100644
 --- a/codex-rs/app-server-protocol/src/protocol/common.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/common.rs
-@@ -3094,6 +3094,33 @@ mod tests {
+@@ -3096,6 +3096,33 @@ mod tests {
          Ok(())
      }
 
@@ -67,10 +67,10 @@ index cdf6ca20a48c9c23447cf17311f0762c846d9281..a361090a4f71d65360ffbd882e0835bf
 
  #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index 745d55c954927497971004dad53fabd14ff4a534..2febbb85dde1f8a30355747df3f2247257ebc434 100644
+index 420c21e88220cdf4fc0296d881357063bc792659..36f397d8c8baabfff4715fdfc083179bbeaf1a11 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
-@@ -783,6 +783,16 @@ API-key and explicitly external-auth providers bypass discovery. Custom ChatGPT-
+@@ -802,6 +802,16 @@ API-key and explicitly external-auth providers bypass discovery. Custom ChatGPT-
  require discovery before being treated as independent. Changing a workspace-bound thread's
  bootstrap origin requires a new thread.
 
@@ -108,7 +108,7 @@ index ce5e1947d2fdce7ddbe0acba5820071ed6049a99..3eecaca2ae1612a6f9531a8a1c301a89
      error(INVALID_REQUEST_ERROR_CODE, message)
  }
 diff --git a/codex-rs/app-server/src/message_processor.rs b/codex-rs/app-server/src/message_processor.rs
-index 714d97e07dfe8bbaf0b30408647c70983c04c255..192400b242f9a01dbdf64a1495f778a2d6161f73 100644
+index 52c89c0ddff47841e1d39204e741fef922caeef9..1acdbe61ce03563eeb4e9f1ae4e6c201bdc39367 100644
 --- a/codex-rs/app-server/src/message_processor.rs
 +++ b/codex-rs/app-server/src/message_processor.rs
 @@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
@@ -151,7 +151,7 @@ index 714d97e07dfe8bbaf0b30408647c70983c04c255..192400b242f9a01dbdf64a1495f778a2
 
  /// Erases a selected handler's future so the dispatcher does not retain every request variant.
  type InitializedRequestFuture = Pin<
-@@ -1128,6 +1133,21 @@ impl MessageProcessor {
+@@ -1125,6 +1130,21 @@ impl MessageProcessor {
              &codex_request,
          );
 
@@ -173,7 +173,7 @@ index 714d97e07dfe8bbaf0b30408647c70983c04c255..192400b242f9a01dbdf64a1495f778a2
          let (turn_admission, recheck_turn_admission) = match &codex_request {
              ClientRequest::ThreadStart { .. }
              | ClientRequest::ThreadFork { .. }
-@@ -1267,6 +1287,82 @@ impl MessageProcessor {
+@@ -1264,6 +1284,82 @@ impl MessageProcessor {
          }))
      }
 

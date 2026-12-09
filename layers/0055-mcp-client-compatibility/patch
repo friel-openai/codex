@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 4f8c91a6f97790a51a63c67dfd591bb8d5d2ab46..777cdc1bb0525f8c79344eef2613c06f1a2e89d7 100644
+index 8147265b7524d616226b0d81775872c8b99d0f0e..434cb063fd648c856ab2f3343e1955976e6a53e9 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -1546,8 +1546,16 @@ impl ThreadRequestProcessor {
+@@ -1549,8 +1549,16 @@ impl ThreadRequestProcessor {
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
      ) -> Result<(), JSONRPCErrorError> {
@@ -20,7 +20,7 @@ index 4f8c91a6f97790a51a63c67dfd591bb8d5d2ab46..777cdc1bb0525f8c79344eef2613c06f
              .await
              .map_err(|err| internal_error(format!("failed to set app server client info: {err}")))
      }
-@@ -8926,7 +8934,7 @@ fn legacy_page_next_turn_id(
+@@ -8933,7 +8941,7 @@ fn legacy_page_next_turn_id(
          .map(|turn| turn.id.clone())
  }
 
@@ -30,7 +30,7 @@ index 4f8c91a6f97790a51a63c67dfd591bb8d5d2ab46..777cdc1bb0525f8c79344eef2613c06f
      client_version: Option<&str>,
  ) -> bool {
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index f82c92fdb69c9cafcc6bab441ec9b5d4c4538b23..6e244b71db74429b8c93b125dbf0c9d3a68864a0 100644
+index c80b4a753c951c923b83c833201201be3b93bbaf..1d35fadc533c77ee213277c37f1278ba3e816bed 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
 @@ -1381,8 +1381,17 @@ impl TurnRequestProcessor {
@@ -53,10 +53,10 @@ index f82c92fdb69c9cafcc6bab441ec9b5d4c4538b23..6e244b71db74429b8c93b125dbf0c9d3
              .map_err(|err| internal_error(format!("failed to set app server client info: {err}")))
      }
 diff --git a/codex-rs/codex-mcp/src/elicitation.rs b/codex-rs/codex-mcp/src/elicitation.rs
-index 220122c6ea0a9b82c5f8a387a5c92cc5d80e0a2b..6e640fd43a58692309f4debe6f11a64519326af1 100644
+index f03d018d8fc783c7df0bd02c3b7a7c99e436611e..8fc0c856d3f7a68811024014d7f66ef0c50c93b2 100644
 --- a/codex-rs/codex-mcp/src/elicitation.rs
 +++ b/codex-rs/codex-mcp/src/elicitation.rs
-@@ -142,6 +142,7 @@ struct ActiveElicitation {
+@@ -144,6 +144,7 @@ struct ActiveElicitation {
  pub(crate) struct ElicitationRequestRouter {
      requests: Arc<StdMutex<PendingResponders>>,
      terminal_actions_finished: Arc<tokio::sync::Notify>,
@@ -64,7 +64,7 @@ index 220122c6ea0a9b82c5f8a387a5c92cc5d80e0a2b..6e640fd43a58692309f4debe6f11a645
      full_access_form_input_enabled: Arc<AtomicBool>,
  }
 
-@@ -281,6 +282,14 @@ impl ElicitationRequestRouter {
+@@ -283,6 +284,14 @@ impl ElicitationRequestRouter {
          }
      }
 
@@ -79,7 +79,7 @@ index 220122c6ea0a9b82c5f8a387a5c92cc5d80e0a2b..6e640fd43a58692309f4debe6f11a645
      pub(crate) fn full_access_form_input_enabled(&self) -> bool {
          self.full_access_form_input_enabled.load(Ordering::Acquire)
      }
-@@ -545,6 +554,13 @@ impl ElicitationRequestManager {
+@@ -548,6 +557,13 @@ impl ElicitationRequestManager {
                      )
                      .await;
                  }
@@ -153,7 +153,7 @@ index d7e89a2dd6181fb8272e2ef1793ae173753fd9bd..d591281fa6532e84694f7183d33cb103
  async fn user_verification_requires_the_app_even_when_policy_would_approve_or_decline() {
      for approval_policy in [AskForApproval::Never, AskForApproval::OnRequest] {
 diff --git a/codex-rs/codex-mcp/src/runtime.rs b/codex-rs/codex-mcp/src/runtime.rs
-index 3b7113ab64082cf35d8ccbcc43ec2497bb255210..d6058117d9718637374c2ffd81a7421630955f46 100644
+index df49e7e41550d0c79c3b84f02df13a25aa3414ae..164a5b53c82df839f24b2bd51a6287e6d3622c0b 100644
 --- a/codex-rs/codex-mcp/src/runtime.rs
 +++ b/codex-rs/codex-mcp/src/runtime.rs
 @@ -981,6 +981,14 @@ impl McpRuntime {
@@ -189,10 +189,10 @@ index b413fc82c688b79d4bff43f8318441da3c1d6924..65b958e5ecdc213d0992f082e586d1d9
          .expect("set parent client metadata");
 
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index ecd02293038fe0c8bd46102f29fa8af83d4400d4..2dc61e3f8e30356daff2b41f3cbc2c9fee822ba6 100644
+index 99e33e9ed092f18fafc4b17afda29074a35e4e98..756a155d6f613f9d9e13d8e02077434b641fac76 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1108,9 +1108,14 @@ impl CodexThread {
+@@ -1113,9 +1113,14 @@ impl CodexThread {
          &self,
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
@@ -209,10 +209,10 @@ index ecd02293038fe0c8bd46102f29fa8af83d4400d4..2dc61e3f8e30356daff2b41f3cbc2c9f
      }
 
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 54ed1aff6df4018da3e8b823e703f4ca22fd971e..e27abef29dbeeac41832b3d125135ddcbb6ff5d6 100644
+index 104da437bac00b49b61e142308268cb7e24f6f5f..d92a1de76b8bfdd711ae8e15ad0d760a2f493227 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
-@@ -829,6 +829,13 @@ impl Session {
+@@ -824,6 +824,13 @@ impl Session {
          request: ElicitationRequest,
      ) -> Option<ElicitationResponse> {
          let server_name = server_key.name().to_owned();
@@ -227,10 +227,10 @@ index 54ed1aff6df4018da3e8b823e703f4ca22fd971e..e27abef29dbeeac41832b3d125135ddc
          // Do not report its human wait as ordinary tool execution.
          if turn_context
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index e21244a58d072f6f62465d87a4dcec76fe1a7260..042e79e73d9fab1ef178a034f4d05689f8b9878f 100644
+index 92ae46da97cb6532e7a833bc7fff23e95f641008..c82b8a6c0f1b0a5ce96306b6fcab9d8680bc2c55 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3455,16 +3455,17 @@ impl Session {
+@@ -3482,16 +3482,17 @@ impl Session {
          &self,
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
@@ -258,11 +258,11 @@ index e21244a58d072f6f62465d87a4dcec76fe1a7260..042e79e73d9fab1ef178a034f4d05689
      }
 
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index aa1872b59355747d016836ce177f1c0ccb0201cf..352351d4a8606361ed91e016c60caf4f8ce6d996 100644
+index a62f1fdb8fd9a782448d449b5982fdfed3b9c489..f3c32094d76acc87f6dbe389dd27ba379835a98e 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -807,6 +807,37 @@ async fn request_mcp_server_elicitation_waits_for_user_response(
-     assert!(rx.try_recv().is_err());
+@@ -860,6 +860,37 @@ async fn timed_out_startup_prewarm_keeps_its_span_link() -> anyhow::Result<()> {
+     Ok(())
  }
 
 +#[tokio::test]

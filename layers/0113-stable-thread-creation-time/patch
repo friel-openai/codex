@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 78281687b81cc16964cdf4dd3a94af4f00265491..8637d2fb918cef03aaabda55ada6c59f1c2460d9 100644
+index 307aeebc442fcb798911bef0083f7c7ef022e3d0..31649e6adec93c2dcf292a6eda5d1734707645e1 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2124,7 +2124,14 @@ impl ThreadRequestProcessor {
+@@ -2127,7 +2127,14 @@ impl ThreadRequestProcessor {
                  otel.name = "app_server.thread_start.config_snapshot",
              ))
              .await;
@@ -18,7 +18,7 @@ index 78281687b81cc16964cdf4dd3a94af4f00265491..8637d2fb918cef03aaabda55ada6c59f
          thread.project_id = project_id.clone();
          thread.daybreak_enabled = daybreak_enabled;
 
-@@ -7811,8 +7818,14 @@ impl ThreadRequestProcessor {
+@@ -7814,8 +7821,14 @@ impl ThreadRequestProcessor {
                  }
              }
              InitialHistory::Forked(items) => {
@@ -35,7 +35,7 @@ index 78281687b81cc16964cdf4dd3a94af4f00265491..8637d2fb918cef03aaabda55ada6c59f
                  thread.preview = preview_from_rollout_items(items);
                  Ok(thread)
              }
-@@ -8742,6 +8755,7 @@ impl ThreadRequestProcessor {
+@@ -8749,6 +8762,7 @@ impl ThreadRequestProcessor {
                  thread_id,
                  session_configured.session_id.to_string(),
                  forked_thread.multi_agent_version(),
@@ -43,7 +43,7 @@ index 78281687b81cc16964cdf4dd3a94af4f00265491..8637d2fb918cef03aaabda55ada6c59f
                  &config_snapshot,
                  /*path*/ None,
              );
-@@ -10072,6 +10086,7 @@ fn build_thread_from_snapshot(
+@@ -10079,6 +10093,7 @@ fn build_thread_from_snapshot(
      thread_id: ThreadId,
      session_id: String,
      multi_agent_version: Option<codex_protocol::protocol::MultiAgentVersion>,
@@ -51,7 +51,7 @@ index 78281687b81cc16964cdf4dd3a94af4f00265491..8637d2fb918cef03aaabda55ada6c59f
      config_snapshot: &ThreadConfigSnapshot,
  ) -> Result<Thread, JSONRPCErrorError> {
      let now = time::OffsetDateTime::now_utc().unix_timestamp();
-@@ -10099,7 +10114,7 @@ fn build_thread_from_snapshot(
+@@ -10106,7 +10121,7 @@ fn build_thread_from_snapshot(
          model_provider: config_snapshot.model_provider_id.clone(),
          model: Some(config_snapshot.model.clone()),
          reasoning_effort: config_snapshot.reasoning_effort.clone(),
@@ -60,7 +60,7 @@ index 78281687b81cc16964cdf4dd3a94af4f00265491..8637d2fb918cef03aaabda55ada6c59f
          updated_at: now,
          recency_at: Some(now),
          status: ThreadStatus::NotLoaded,
-@@ -10164,6 +10179,7 @@ fn build_thread_from_loaded_snapshot(
+@@ -10171,6 +10186,7 @@ fn build_thread_from_loaded_snapshot(
          thread_id,
          loaded_thread.startup_metadata().session_id.to_string(),
          loaded_thread.multi_agent_version(),
@@ -69,7 +69,7 @@ index 78281687b81cc16964cdf4dd3a94af4f00265491..8637d2fb918cef03aaabda55ada6c59f
          loaded_thread.rollout_path(),
      )
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index fb5248aabc0536484494f64db529b8f9f9f9d87d..be99394ebcf2b58b7f879edf495b23e8303f680a 100644
+index 0d8331047986e907f87a3a5be0e2984b234812e7..f82941536b8083dd07118bb2224926a59c6ebf62 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
 @@ -36,6 +36,8 @@ use codex_app_server_protocol::ThreadItemsReadParams;
@@ -81,7 +81,7 @@ index fb5248aabc0536484494f64db529b8f9f9f9d87d..be99394ebcf2b58b7f879edf495b23e8
  use codex_app_server_protocol::ThreadNameUpdatedNotification;
  use codex_app_server_protocol::ThreadReadParams;
  use codex_app_server_protocol::ThreadReadResponse;
-@@ -4943,6 +4945,182 @@ async fn paginated_thread_name_set_is_reflected_in_read_list_and_metadata_resume
+@@ -4944,6 +4946,182 @@ async fn paginated_thread_name_set_is_reflected_in_read_list_and_metadata_resume
      Ok(())
  }
 
@@ -265,10 +265,10 @@ index fb5248aabc0536484494f64db529b8f9f9f9d87d..be99394ebcf2b58b7f879edf495b23e8
  async fn thread_read_include_turns_rejects_unmaterialized_loaded_thread() -> Result<()> {
      let server = create_mock_responses_server_repeating_assistant("Done").await;
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 2dc61e3f8e30356daff2b41f3cbc2c9fee822ba6..9b0c2a6deaf2226e0b20f6ee08990534655641cb 100644
+index 756a155d6f613f9d9e13d8e02077434b641fac76..c75c4cd5398a65b48ee5e42a9c0b73fc3c6d2187 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -264,6 +264,8 @@ pub struct CodexThread {
+@@ -263,6 +263,8 @@ pub struct CodexThread {
      // reviewers keep their existing subagent identity inside the session.
      pub(crate) session_source: SessionSource,
      startup_metadata: ThreadStartupMetadata,
@@ -277,7 +277,7 @@ index 2dc61e3f8e30356daff2b41f3cbc2c9fee822ba6..9b0c2a6deaf2226e0b20f6ee08990534
      /// Resumed Paginated sessions may contain only recent segments and cannot seed exact forks.
      model_history_complete: bool,
      rollout_path: Option<PathBuf>,
-@@ -344,12 +346,17 @@ impl CodexThread {
+@@ -343,12 +345,17 @@ impl CodexThread {
          session_source: SessionSource,
          model_history_complete: bool,
      ) -> Self {
@@ -295,7 +295,7 @@ index 2dc61e3f8e30356daff2b41f3cbc2c9fee822ba6..9b0c2a6deaf2226e0b20f6ee08990534
              model_history_complete,
              rollout_path,
              out_of_band_elicitations: Mutex::new(OutOfBandElicitations::default()),
-@@ -1543,11 +1550,9 @@ impl CodexThread {
+@@ -1548,11 +1555,9 @@ impl CodexThread {
          &self.startup_metadata
      }
 
@@ -352,10 +352,10 @@ index 835411588ab02e961b24a3676cd1a4b9cab13446..a40477b3e10743c9edbafbf55617854d
      ///
      /// The writer orders this read with persistence. Resumed or already materialized rollouts
 diff --git a/codex-rs/thread-store/src/in_memory.rs b/codex-rs/thread-store/src/in_memory.rs
-index 597e661e5b80aa5de1cc26a45859bb621de2daf7..24c64612817d7a8d6652076d839fa91067bdd721 100644
+index f2997077c0875bb0bb0f7ac470e2e02876b9b951..1e69174288df1a7e36511f2cb1266ac098260371 100644
 --- a/codex-rs/thread-store/src/in_memory.rs
 +++ b/codex-rs/thread-store/src/in_memory.rs
-@@ -731,6 +731,8 @@ struct InMemoryThreadStoreState {
+@@ -733,6 +733,8 @@ struct InMemoryThreadStoreState {
      segment_checkpoint_outcomes: VecDeque<SegmentCheckpointPersistenceOutcome>,
      #[cfg(test)]
      root_recency_touch_results: std::collections::VecDeque<RootRecencyTouchScript>,
@@ -364,7 +364,7 @@ index 597e661e5b80aa5de1cc26a45859bb621de2daf7..24c64612817d7a8d6652076d839fa910
  }
 
  #[cfg(test)]
-@@ -861,7 +863,24 @@ impl InMemoryThreadStore {
+@@ -873,7 +875,24 @@ impl InMemoryThreadStore {
          (started, release)
      }
 
@@ -390,7 +390,7 @@ index 597e661e5b80aa5de1cc26a45859bb621de2daf7..24c64612817d7a8d6652076d839fa910
          let mut state = self.state.lock().await;
          state.calls.create_thread += 1;
          let created_at = Utc::now();
-@@ -907,7 +926,7 @@ impl InMemoryThreadStore {
+@@ -919,7 +938,7 @@ impl InMemoryThreadStore {
              })));
          state.creation_times.insert(params.thread_id, created_at);
          state.created_threads.insert(params.thread_id, params);
@@ -399,7 +399,7 @@ index 597e661e5b80aa5de1cc26a45859bb621de2daf7..24c64612817d7a8d6652076d839fa910
      }
 
      async fn resume_thread(
-@@ -1290,7 +1309,22 @@ impl ThreadStore for InMemoryThreadStore {
+@@ -1302,7 +1321,22 @@ impl ThreadStore for InMemoryThreadStore {
      }
 
      fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
@@ -725,7 +725,7 @@ index 56c5481b6d64c2efced570f5320194d1194fd0da..ce02c47a580926869cc8d1f286d3195e
  async fn preparation_keeps_deferred_metadata_unpublished_until_standard_persist() {
      let store = Arc::new(InMemoryThreadStore::default());
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index c68ff0fac4874867f448c5a7ac1d08a84a75fb20..aaed18ffbe6a1e3b81c2c93fb94abb6efc030cc6 100644
+index 0bfebbb6e81e648efdb946f9f31ea436beebe095..c407e8f985cadfda4533d770bb6a995b7e2ed127 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -905,6 +905,17 @@ impl LocalThreadStore {
@@ -769,19 +769,18 @@ index c68ff0fac4874867f448c5a7ac1d08a84a75fb20..aaed18ffbe6a1e3b81c2c93fb94abb6e
          &self,
          thread_id: ThreadId,
 diff --git a/codex-rs/thread-store/src/local/read_thread.rs b/codex-rs/thread-store/src/local/read_thread.rs
-index 80730d49a86ae210a3b40d5e6ad8f6f54cc44ef8..530e1229efb1dfeaf3931be5d77b6d3d8d47afa5 100644
+index bbb460d5190a44c5a9077d172bf498b3eb3b6120..8e5e85e97bdf6bff1e8ebfa7f7f45569d1529fdc 100644
 --- a/codex-rs/thread-store/src/local/read_thread.rs
 +++ b/codex-rs/thread-store/src/local/read_thread.rs
-@@ -159,6 +159,8 @@ pub(super) async fn read_thread(
-             && (params.include_archived || rollout_thread.archived_at.is_none())
-             && !rollout_thread.preview.is_empty()
-         {
-+            // Keep the indexed creation time when legacy previews are read from the rollout.
-+            rollout_thread.created_at = thread.created_at;
-             rollout_thread.recency_at = thread.recency_at;
-             rollout_thread.section = thread.section;
-             rollout_thread.section_position = thread.section_position;
-@@ -301,6 +303,13 @@ pub(super) async fn read_thread_by_rollout_path(
+@@ -153,6 +153,7 @@ pub(super) async fn read_thread(
+                 && (include_archived || rollout_thread.archived_at.is_none())
+                 && !rollout_thread.preview.is_empty()
+             {
++                rollout_thread.created_at = thread.created_at;
+                 rollout_thread.recency_at = thread.recency_at;
+                 rollout_thread.section = thread.section;
+                 rollout_thread.section_position = thread.section_position;
+@@ -275,6 +276,13 @@ pub(super) async fn read_thread_by_rollout_path(
              metadata.archived_at = thread.archived_at;
              thread = stored_thread_from_sqlite_metadata(store, metadata).await?;
          } else {
@@ -795,12 +794,12 @@ index 80730d49a86ae210a3b40d5e6ad8f6f54cc44ef8..530e1229efb1dfeaf3931be5d77b6d3d
              thread.recency_at = metadata.recency_at;
              thread.section = metadata.section;
              thread.section_position = metadata.section_position;
-@@ -309,11 +318,7 @@ pub(super) async fn read_thread_by_rollout_path(
+@@ -283,11 +291,7 @@ pub(super) async fn read_thread_by_rollout_path(
              thread.daybreak_enabled = metadata.daybreak_enabled;
              thread.model = metadata.model;
              thread.reasoning_effort = metadata.reasoning_effort;
 -            if !metadata.cwd.as_os_str().is_empty()
--                && resolve_requested_rollout_path(store, metadata.rollout_path.clone())
+-                && resolve_requested_rollout_path(store, metadata.rollout_path)
 -                    .await
 -                    .is_ok_and(|metadata_rollout_path| metadata_rollout_path == path)
 -            {
@@ -1213,7 +1212,7 @@ index 56471590829e67c4c65eaab8f1b4c59bd1f1cbc6..77830c5e4136e9d98700ef9b0eea6a01
      ///
      /// The entry remains in memory until the first successful metadata update for that thread.
 diff --git a/codex-rs/thread-store/src/thread_metadata_sync.rs b/codex-rs/thread-store/src/thread_metadata_sync.rs
-index 75ba626161c3631b662756cdbcd2962ce96ed186..f2e04f35039e89de8714d025ab05bdba31048bad 100644
+index 05c1f88547fcc0789a73362f4ce42d37b167d31c..6ec52d36ea00c33ede8eb301ece89443362c6fc4 100644
 --- a/codex-rs/thread-store/src/thread_metadata_sync.rs
 +++ b/codex-rs/thread-store/src/thread_metadata_sync.rs
 @@ -108,6 +108,30 @@ impl ThreadMetadataSync {

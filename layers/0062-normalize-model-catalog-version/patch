@@ -1,8 +1,8 @@
 diff --git a/codex-rs/models-manager/src/lib.rs b/codex-rs/models-manager/src/lib.rs
-index 30fb15a752ee4841963c1396f5a8fc3b16383683..c730a506cd03dae3a8f44cf5a43a886630e939e3 100644
+index 2fa7d2a64b14add85681a71ff36da7ac5869fc1d..b87a616030ae1779fcf4e044ad75bcd81668c889 100644
 --- a/codex-rs/models-manager/src/lib.rs
 +++ b/codex-rs/models-manager/src/lib.rs
-@@ -24,12 +24,24 @@ pub fn bundled_models_response()
+@@ -26,12 +26,24 @@ pub fn bundled_models_response()
      serde_json::from_str(include_str!("../models.json"))
  }
 

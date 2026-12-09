@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index a7aa8dd950f06c490d72ab72fd2dec09c2810d22..6c5258173f0dfcac18c14a1c6cf137a0ea1f6481 100644
+index 1f61e5d952f499ef3aa7c679e5699639acde92ca..a3691ec08791e248b8544d42d4a00e2efe0aa0f0 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -5375,6 +5375,7 @@ dependencies = [
+@@ -5342,6 +5342,7 @@ dependencies = [
  name = "codex-thread-store"
  version = "0.0.0"
  dependencies = [
@@ -649,10 +649,10 @@ index ab5f95cb63a781674ebe23ca21e72f44a9f6b326..46f94e6fa996fc45ce2bf9a171264216
      Ok(())
  }
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index ec92b3be3c306b92b660b0a6529bae55e84e1949..7eb8cc806d451a6fc7c61a516c6c80ea99c43d53 100644
+index 0276f62fbcf414dcded0f7fd6422e5ad3d6e3504..bb4cdbf9d3782ea74c32bb49611dc2ebd7da781c 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -487,6 +487,7 @@ async fn goal_supervisor_helper_uses_full_history_fork_without_spawn_call_id() {
+@@ -502,6 +502,7 @@ async fn goal_supervisor_helper_uses_full_history_fork_without_spawn_call_id() {
          .get_thread(helper_thread_id)
          .await
          .expect("supervisor helper should be registered");
@@ -660,7 +660,7 @@ index ec92b3be3c306b92b660b0a6529bae55e84e1949..7eb8cc806d451a6fc7c61a516c6c80ea
      assert_eq!(
          helper_thread.session.prompt_cache_key(),
          parent.thread.session.prompt_cache_key(),
-@@ -542,31 +543,14 @@ async fn goal_supervisor_helper_uses_full_history_fork_without_spawn_call_id() {
+@@ -557,31 +558,14 @@ async fn goal_supervisor_helper_uses_full_history_fork_without_spawn_call_id() {
              if name == "list_agents" && call_id == SUPERVISOR_BOOT_LIST_AGENTS_CALL_ID
      )));
 
@@ -700,7 +700,7 @@ index ec92b3be3c306b92b660b0a6529bae55e84e1949..7eb8cc806d451a6fc7c61a516c6c80ea
  }
 
  fn spawn_agent_call(call_id: &str) -> ResponseItem {
-@@ -826,6 +810,7 @@ async fn goal_supervisor_full_history_bootstrap_survives_cold_resume_inner() {
+@@ -841,6 +825,7 @@ async fn goal_supervisor_full_history_bootstrap_survives_cold_resume_inner() {
          .get_thread(helper_thread_id)
          .await
          .expect("goal supervisor helper should be registered");
@@ -708,7 +708,7 @@ index ec92b3be3c306b92b660b0a6529bae55e84e1949..7eb8cc806d451a6fc7c61a516c6c80ea
      let helper_snapshot = helper_thread.config_snapshot().await;
      let helper_source = helper_snapshot.session_source.clone();
      let expected_path = AgentPath::root()
-@@ -856,32 +841,16 @@ async fn goal_supervisor_full_history_bootstrap_survives_cold_resume_inner() {
+@@ -871,32 +856,16 @@ async fn goal_supervisor_full_history_bootstrap_survives_cold_resume_inner() {
          &supervisor_prompt,
          GENERIC_SUBAGENT_HINT,
      );
@@ -750,7 +750,7 @@ index ec92b3be3c306b92b660b0a6529bae55e84e1949..7eb8cc806d451a6fc7c61a516c6c80ea
          "role prompt should not be duplicated in the user assignment"
      );
 
-@@ -8473,18 +8442,70 @@ async fn resume_agent_from_rollout_reads_archived_rollout_path() {
+@@ -8616,18 +8585,70 @@ async fn resume_agent_from_rollout_reads_archived_rollout_path() {
          .await
          .expect("child thread should archive");
 
@@ -822,7 +822,7 @@ index ec92b3be3c306b92b660b0a6529bae55e84e1949..7eb8cc806d451a6fc7c61a516c6c80ea
  }
 
  #[test_case::test_case(vec!["child-plugin".to_string()]; "saved disabled plugin")]
-@@ -11002,18 +11023,52 @@ while True:
+@@ -11150,18 +11171,52 @@ while True:
      );
      let parent_tool_signatures = request_tool_signatures(&parent_body);
      let child_tool_signatures = request_tool_signatures(&child_body);
@@ -877,7 +877,7 @@ index ec92b3be3c306b92b660b0a6529bae55e84e1949..7eb8cc806d451a6fc7c61a516c6c80ea
      );
      assert!(
          parent_tool_signatures.is_disjoint(&supervisor_tool_signatures),
-@@ -11024,13 +11079,8 @@ while True:
+@@ -11172,13 +11227,8 @@ while True:
          "the exact goal supervisor helper must expose the supervisor tools: tools={child_tool_signatures:#?}"
      );
      for expected_tool in [
@@ -5559,7 +5559,7 @@ index 4dce4d563a53272b8ee21f49879cda163cbe5af7..b3d6755ad92388fe21570d07f13c927c
          && let Some(entry) = store.live_recorders.lock().await.get_mut(&params.thread_id)
      {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index cd883788104b9246ec6a238d963bf6e4d848ece1..43e3e6b963452ed249acd0848455dcd883e6da67 100644
+index 6af2ec6363c053e5728b6dd07aef4f6a22e2ede0..59caa2157902e768ac588865e0b4ff0db12bf3ff 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -1,6 +1,10 @@
@@ -6523,19 +6523,22 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
          }))
      } else {
 diff --git a/codex-rs/thread-store/src/local/read_thread.rs b/codex-rs/thread-store/src/local/read_thread.rs
-index 72c6da439f2369a635b26f7a677946101e228c44..708497da95ba69f86ed765a3e7c64f377aa61a9d 100644
+index 833fa8f181ce64daec0a2d9378a4e3db586a7c56..05a55c0e3c62c28c8fd8411576807ffd974a1f00 100644
 --- a/codex-rs/thread-store/src/local/read_thread.rs
 +++ b/codex-rs/thread-store/src/local/read_thread.rs
-@@ -400,11 +400,26 @@ async fn attach_history_if_requested(
-         return Ok(());
+@@ -378,15 +378,29 @@ async fn attach_history_if_requested(
      }
+     reject_paginated_history_mode(thread.history_mode)?;
      let thread_id = thread.thread_id;
--    let Some(path) = thread.rollout_path.clone() else {
+-    let path = thread
+-        .rollout_path
+-        .as_deref()
+-        .ok_or_else(|| ThreadStoreError::Internal {
 +    let Some(mut path) = thread.rollout_path.clone() else {
-         return Err(ThreadStoreError::Internal {
++        return Err(ThreadStoreError::Internal {
              message: format!("failed to load thread history for thread {thread_id}"),
-         });
-     };
++        });
++    };
 +    let _history_access =
 +        super::goal_supervisor_runtime_repair::repair_recent_history_before_access(
 +            store,
@@ -6550,10 +6553,16 @@ index 72c6da439f2369a635b26f7a677946101e228c44..708497da95ba69f86ed765a3e7c64f37
 +                "rollout {} disappeared after history repair",
 +                path.display()
 +            ),
-+        })?;
-     let before = super::history_revision::read(&path).await;
-     let items = load_history_items(store.config.codex_home.as_path(), &path).await?;
-     let after = super::history_revision::read(&path).await;
+         })?;
+-    let before = super::history_revision::read(path).await;
+-    let items = load_history_items(store.config.codex_home.as_path(), path).await?;
+-    let after = super::history_revision::read(path).await;
++    let before = super::history_revision::read(&path).await;
++    let items = load_history_items(store.config.codex_home.as_path(), &path).await?;
++    let after = super::history_revision::read(&path).await;
+     thread.history = Some(StoredThreadHistory {
+         revision: before.filter(|revision| Some(revision) == after.as_ref()),
+         thread_id,
 diff --git a/codex-rs/thread-store/src/local/revert_thread.rs b/codex-rs/thread-store/src/local/revert_thread.rs
 index 58dbed2411a9e5ed66e0ef4d54a3fb885b70fee7..08634483789a983e48dd875cde3897eef43112b9 100644
 --- a/codex-rs/thread-store/src/local/revert_thread.rs

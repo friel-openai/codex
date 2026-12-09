@@ -39,10 +39,10 @@ index 6a5d6545e6c482357381ab29283bd2bc20220764..7e6dbb77027ac532b1adae8f188e381d
                      .await
              }
 diff --git a/codex-rs/tui/src/app_server_session.rs b/codex-rs/tui/src/app_server_session.rs
-index 1aad64fbf0596707e02cdd6d4f90840ff40e3dd5..71100313e277a9add29e8b07446a7e084415f75f 100644
+index 99a6f1804bd258fa2e968d75608da0c8148d02a2..4f367ceebbd3b8351257c87692a29e3571f387e1 100644
 --- a/codex-rs/tui/src/app_server_session.rs
 +++ b/codex-rs/tui/src/app_server_session.rs
-@@ -1689,7 +1689,7 @@ impl AppServerSession {
+@@ -1746,7 +1746,7 @@ impl AppServerSession {
                  bootstrap_request_error("thread/fork/import failed during TUI bootstrap", err)
              })?;
          let presentation = if config.ephemeral {
@@ -51,7 +51,7 @@ index 1aad64fbf0596707e02cdd6d4f90840ff40e3dd5..71100313e277a9add29e8b07446a7e08
          } else {
              ForkPresentation::Regular
          };
-@@ -1910,9 +1910,6 @@ impl AppServerSession {
+@@ -1963,9 +1963,6 @@ impl AppServerSession {
              cwd,
          )
          .await?;
@@ -62,7 +62,7 @@ index 1aad64fbf0596707e02cdd6d4f90840ff40e3dd5..71100313e277a9add29e8b07446a7e08
              started.session.daybreak_enabled = false;
          }
 diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
-index 7b77d4797ff70b16a1e9e7aed054b0e8e0e129bf..83dffdb66f60aad92b99e57aa00e3be8baa97b3f 100644
+index 5ab341ee68219d4e6a2e78aed986b9f12005bdb8..e699ed047c245c3b8b319bd3ce63f923c767c56e 100644
 --- a/codex-rs/tui/src/lib.rs
 +++ b/codex-rs/tui/src/lib.rs
 @@ -1585,7 +1585,7 @@ async fn run_ratatui_app(

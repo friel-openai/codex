@@ -11,7 +11,7 @@ index 1f5d3ce0046c776851371bfbe1bf801177ca98ed..837ebf23cf6ffd314ccad2d155b0cbbf
              let id = mcp
                  .send_raw_request(
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-index dce192c2eaf0708a05071a65e7b486caf4db5d3d..34af16bfe8aafbefd98dbebbf951ccfc55da5fe6 100644
+index 02e54c90d2e3bcf57a991cdd89d50bc7927e3953..fdd89ef49d95686b4926ee0f634386679a36c3db 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 @@ -4,17 +4,24 @@ use app_test_support::TestAppServer;
@@ -39,7 +39,7 @@ index dce192c2eaf0708a05071a65e7b486caf4db5d3d..34af16bfe8aafbefd98dbebbf951ccfc
  use codex_protocol::protocol::EventMsg;
  use codex_protocol::protocol::ItemCompletedEvent;
  use codex_protocol::protocol::SessionSource;
-@@ -390,3 +397,206 @@ async fn realtime_list_reads_only_frames_sealed_on_the_paginated_fork() -> Resul
+@@ -391,3 +398,206 @@ async fn realtime_list_reads_only_frames_sealed_on_the_paginated_fork() -> Resul
      }
      Ok(())
  }

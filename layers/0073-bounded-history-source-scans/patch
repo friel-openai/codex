@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 4049962fec87d5d08da55ace3286926cae3b953f..5d505ad1487cb8b8a638df7c34ec50f8fffce429 100644
+index 32037f3aa80d7ca7a05f0af9fc3b85bb4f8ad61f..d3d391ebfe8104d888259a806852a7dfccb44c69 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4332,6 +4332,21 @@ impl ThreadRequestProcessor {
+@@ -4335,6 +4335,21 @@ impl ThreadRequestProcessor {
              SortDirection::Asc => StoreSortDirection::Asc,
              SortDirection::Desc => StoreSortDirection::Desc,
          };
@@ -24,7 +24,7 @@ index 4049962fec87d5d08da55ace3286926cae3b953f..5d505ad1487cb8b8a638df7c34ec50f8
          let use_unprojected_history = match cursor.as_deref() {
              Some(cursor) => parse_thread_turns_cursor(cursor).is_ok(),
              None => {
-@@ -4344,8 +4359,26 @@ impl ThreadRequestProcessor {
+@@ -4347,8 +4362,26 @@ impl ThreadRequestProcessor {
                          || self.has_paginated_history_projection(thread_id).await?)
              }
          };
@@ -53,7 +53,7 @@ index 4049962fec87d5d08da55ace3286926cae3b953f..5d505ad1487cb8b8a638df7c34ec50f8
                  .unprojected_paginated_thread_turns_list_response(
                      thread_id,
                      cursor.as_deref(),
-@@ -4354,37 +4387,27 @@ impl ThreadRequestProcessor {
+@@ -4357,37 +4390,27 @@ impl ThreadRequestProcessor {
                      items_view,
                  )
                  .await?
@@ -110,7 +110,7 @@ index 4049962fec87d5d08da55ace3286926cae3b953f..5d505ad1487cb8b8a638df7c34ec50f8
          let mut turns = Vec::with_capacity(page.turns.len());
          for turn in page.turns {
              let mut turn = stored_turn_to_api_turn(turn, items_view)?;
-@@ -5066,7 +5089,18 @@ impl ThreadRequestProcessor {
+@@ -5069,7 +5092,18 @@ impl ThreadRequestProcessor {
          &self,
          thread_id: ThreadId,
      ) -> Result<(Option<String>, Option<String>), JSONRPCErrorError> {
@@ -130,7 +130,7 @@ index 4049962fec87d5d08da55ace3286926cae3b953f..5d505ad1487cb8b8a638df7c34ec50f8
              .unprojected_paginated_thread_turns_list_response(
                  thread_id,
                  /*cursor*/ None,
-@@ -5075,11 +5109,10 @@ impl ThreadRequestProcessor {
+@@ -5078,11 +5112,10 @@ impl ThreadRequestProcessor {
                  TurnItemsView::NotLoaded,
              )
              .await?
@@ -146,7 +146,7 @@ index 4049962fec87d5d08da55ace3286926cae3b953f..5d505ad1487cb8b8a638df7c34ec50f8
          let items_page = self
              .unprojected_paginated_thread_items_list_response(
                  thread_id,
-@@ -5187,25 +5220,30 @@ impl ThreadRequestProcessor {
+@@ -5190,25 +5223,30 @@ impl ThreadRequestProcessor {
              after_updated_at_ordinal: None,
              before_updated_at_ordinal: None,
          };
@@ -484,7 +484,7 @@ index 124eff3b476839dab40eb634920226f304fae1b8..ec79af6c0542db180a14f44e89628bb0
  #[test_case(Recovery::Missing; "paginated missing database")]
  #[test_case(Recovery::Corrupt; "paginated corrupt database")]
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index b18ba387949c67841e9f21b049062bf164f8ee2a..49e0af67dd6d931ecf5083d8235ad2249721a3cf 100644
+index e3aeb6b945eb79865b23b550fb6df97722ef35ee..087a00883112281db1ea240423be3009706a0f9f 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
 @@ -678,6 +678,379 @@ async fn direct_items_page_reads_compressed_leaf_at_recorded_plain_path() -> Res
@@ -1088,7 +1088,7 @@ index 63edd0f1b4e3d0d3044801860cade6f7fdacfb2c..83f25055e8bb19a1a5e75b313b07191a
      #[default]
      Untrusted,
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 74b0f1bb1137c1e79fecd1e2e80bd55754016dff..373e12f221e8303b07d4c6bf084e42432dba91cc 100644
+index 57749c95ed4df9a1eb7d740d31ea312c600ed680..6086a06deced89a7a6fdad8cbecd5018ad807cb5 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -595,14 +595,73 @@ impl LocalThreadStore {

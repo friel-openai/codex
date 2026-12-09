@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index d07085ebbff13045d0807d4ce474b178283cc27b..05332011bebd4bbf887a8ae6b2074b53d3a9ebe2 100644
+index f22a2a15b14bcba02ef8e663178c500e7b7b7d28..471ff6e9bde73600b5e6c5d268c8c2a8c0d30635 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -7195,13 +7195,14 @@ impl ThreadRequestProcessor {
+@@ -7198,13 +7198,14 @@ impl ThreadRequestProcessor {
              let active_path = existing_thread_rollout_path
                  .as_ref()
                  .or(source_thread.rollout_path.as_ref());
@@ -22,7 +22,7 @@ index d07085ebbff13045d0807d4ce474b178283cc27b..05332011bebd4bbf887a8ae6b2074b53
                  )));
              }
              permit.check_id(existing_thread_id)?;
-@@ -7315,9 +7316,18 @@ impl ThreadRequestProcessor {
+@@ -7318,9 +7319,18 @@ impl ThreadRequestProcessor {
                      &config_snapshot,
                      equivalent_permissions,
                  ) {

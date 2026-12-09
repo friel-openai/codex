@@ -508,7 +508,7 @@ index faeaf32ba00218f70d9b03228dc6abf607a8f396..0eb059090d940413c20fd7528943d6fc
  async fn cancelled_command_approval_reaches_the_current_subscriber() -> Result<()> {
      use codex_app_server_protocol::ServerRequest;
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 5d505ad1487cb8b8a638df7c34ec50f8fffce429..da89e963f646ee1c4b075cfd614b5e732911ad58 100644
+index d3d391ebfe8104d888259a806852a7dfccb44c69..e827761a7d4b699c4085e1d9bb1696daab2803a5 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
 @@ -841,6 +841,10 @@ pub(crate) struct ThreadRequestProcessor {
@@ -533,7 +533,7 @@ index 5d505ad1487cb8b8a638df7c34ec50f8fffce429..da89e963f646ee1c4b075cfd614b5e73
          }
      }
 
-@@ -5839,8 +5847,7 @@ impl ThreadRequestProcessor {
+@@ -5842,8 +5850,7 @@ impl ThreadRequestProcessor {
          let redact_resume_payloads =
              should_redact_thread_resume_payloads(app_server_client_name.as_deref());
 
@@ -543,7 +543,7 @@ index 5d505ad1487cb8b8a638df7c34ec50f8fffce429..da89e963f646ee1c4b075cfd614b5e73
          let permit_started = Instant::now();
          let permit = match retry.held_permit.take() {
              Some(permit) => Ok(permit),
-@@ -5897,6 +5904,11 @@ impl ThreadRequestProcessor {
+@@ -5900,6 +5907,11 @@ impl ThreadRequestProcessor {
                      .await?
                      .is_some()
                  {
@@ -555,7 +555,7 @@ index 5d505ad1487cb8b8a638df7c34ec50f8fffce429..da89e963f646ee1c4b075cfd614b5e73
                      if let Some(saved) = saved {
                          self.continue_daemon_turn(&params.thread_id, saved.clone())
                              .await;
-@@ -6001,14 +6013,25 @@ impl ThreadRequestProcessor {
+@@ -6004,14 +6016,25 @@ impl ThreadRequestProcessor {
                  });
                  (history, Some(stored_thread), selected_home_rollout)
              };

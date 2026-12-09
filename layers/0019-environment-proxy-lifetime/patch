@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 6c5258173f0dfcac18c14a1c6cf137a0ea1f6481..c46275da3d3612eb44e076d685e6699103bbd407 100644
+index a3691ec08791e248b8544d42d4a00e2efe0aa0f0..4e65426347528e9b6559d2c1a654c7e834412d47 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -2496,6 +2496,7 @@ dependencies = [
+@@ -2499,6 +2499,7 @@ dependencies = [
   "codex-windows-sandbox",
   "dotenvy",
   "pathdiff",
@@ -627,7 +627,7 @@ index 43689f4422e6a5d75bc22dd4a75216b1c501f59d..cb2db8b8cffa2c0704a829ef29a9a79c
          if stopped {
              let session = Arc::clone(&context.session);
 diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
-index 9997e3bcfbba9a2be5128ff105937236b4ee2565..fc6d6e70cead1ab05241c851af95e9a10ca8eb29 100644
+index d2ea39264a17fa37cbad75daa1a5f62f854b7140..f56fd296a89334cdabf60c2eb6da3f9f081ff24b 100644
 --- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
 @@ -214,9 +214,13 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {

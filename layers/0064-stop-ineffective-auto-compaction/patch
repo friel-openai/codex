@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/async_compaction.rs b/codex-rs/core/src/session/async_compaction.rs
-index f9e4f29418e3c6b093e6483cf5c50da5e85fafcc..c5261aeb6e3f76378aebc7de509e9a369aab6161 100644
+index 3a51f27645316da51b6dea49d4dfd50d0fc1a2d1..0466c38a8b67b0a547080d78d3f5cc22cd6271a8 100644
 --- a/codex-rs/core/src/session/async_compaction.rs
 +++ b/codex-rs/core/src/session/async_compaction.rs
-@@ -83,6 +83,27 @@ pub(super) async fn maybe_start(
+@@ -84,6 +84,27 @@ pub(super) async fn maybe_start(
          return;
      }
 
@@ -169,10 +169,10 @@ index 0000000000000000000000000000000000000000..01af73336a1252086ba3dacea298209b
 +    }
 +}
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index c88d13d8f3dc9b48b0f75fabb81fb0503954841b..f633eff97c1c0748023a36a14fc4dd2016e894c7 100644
+index d82b271948a51b8fe2b2a514deaf0154cfb3fcc0..7beb97a05a950c0cb8e373e486f3b3b5a2e3d6f7 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -279,6 +279,7 @@ pub(crate) mod file_audio;
+@@ -280,6 +280,7 @@ pub(crate) mod file_audio;
  pub(crate) use file_audio::FileAudioDurations;
 
  mod approved_plan;
@@ -181,10 +181,10 @@ index c88d13d8f3dc9b48b0f75fabb81fb0503954841b..f633eff97c1c0748023a36a14fc4dd20
  mod compaction_replacement;
  mod config_refresh;
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index 084993e74836eeeee3cae02cf894af18dfa21df3..8c286406fc330d9744e5877f756e53850230e1f7 100644
+index be1a8ea1907e66f9c5ea3495661a82e9ebbc3694..f3805dd3af8696d17cc5e3717980a8a7eb4accbe 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
-@@ -2439,6 +2439,44 @@ async fn run_auto_compact(
+@@ -2432,6 +2432,44 @@ async fn run_auto_compact(
      {
          return Ok(false);
      }
@@ -229,7 +229,7 @@ index 084993e74836eeeee3cae02cf894af18dfa21df3..8c286406fc330d9744e5877f756e5385
      let world_state = Arc::new(
          sess.build_world_state_for_step(&replacement_step_context, /*new_window*/ true)
              .await?,
-@@ -2459,15 +2497,29 @@ async fn run_auto_compact(
+@@ -2452,15 +2490,29 @@ async fn run_auto_compact(
          // instead of consuming a pending `new_context` tool request.
          crate::compact_token_budget::run_inline_auto_compact_task(
              Arc::clone(sess),
@@ -261,7 +261,7 @@ index 084993e74836eeeee3cae02cf894af18dfa21df3..8c286406fc330d9744e5877f756e5385
          RemoteCompactionSupport::V2 => {
              let has_candidate = candidate.is_some();
              if !has_candidate {
-@@ -2497,7 +2549,7 @@ async fn run_auto_compact(
+@@ -2490,7 +2542,7 @@ async fn run_auto_compact(
              let installed = run_inline_remote_auto_compact_task_v2(
                  Arc::clone(sess),
                  step_context,
@@ -270,7 +270,7 @@ index 084993e74836eeeee3cae02cf894af18dfa21df3..8c286406fc330d9744e5877f756e5385
                  client_session,
                  world_state,
                  reason,
-@@ -2514,7 +2566,7 @@ async fn run_auto_compact(
+@@ -2507,7 +2559,7 @@ async fn run_auto_compact(
                      /*manual*/ false,
                  );
              }
@@ -279,7 +279,7 @@ index 084993e74836eeeee3cae02cf894af18dfa21df3..8c286406fc330d9744e5877f756e5385
          }
          RemoteCompactionSupport::Unsupported => {
              emit_compact_metric(
-@@ -2525,16 +2577,103 @@ async fn run_auto_compact(
+@@ -2518,16 +2570,103 @@ async fn run_auto_compact(
              run_inline_auto_compact_task(
                  Arc::clone(sess),
                  step_context,

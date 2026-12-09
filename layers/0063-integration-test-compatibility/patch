@@ -322,7 +322,7 @@ index 34cc8108b98b41d0944c1682b46d601493e5b46e..8e703715a8c41b6704128b6cbca6a18f
                      cursor: None,
                      limit: Some(200),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index ab8afeee010a49469513a3dbda57b68e5e292336..b18ba387949c67841e9f21b049062bf164f8ee2a 100644
+index 9a90cc54f1594315ec75191b7c488927a852a145..e3aeb6b945eb79865b23b550fb6df97722ef35ee 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
 @@ -66,8 +66,8 @@ use codex_core::config::ConfigBuilder;
@@ -613,7 +613,7 @@ index ab8afeee010a49469513a3dbda57b68e5e292336..b18ba387949c67841e9f21b049062bf1
                          questions: None,
                          message: "x".repeat(1024),
                          phase: None,
-@@ -4191,6 +4211,7 @@ async fn thread_resume_initial_turns_page_matches_requested_turns_list_page() ->
+@@ -4192,6 +4212,7 @@ async fn thread_resume_initial_turns_page_matches_requested_turns_list_page() ->
              .map(|item| ThreadItemEntry {
                  turn_id: turn.id.clone(),
                  item,
@@ -621,8 +621,8 @@ index ab8afeee010a49469513a3dbda57b68e5e292336..b18ba387949c67841e9f21b049062bf1
                  started_at_ms: None,
                  completed_at_ms: None,
              })
-@@ -5901,6 +5922,8 @@ async fn create_paginated_thread(
-             history_base: None,
+@@ -5903,6 +5924,8 @@ async fn create_paginated_thread(
+             last_inherited_turn_id: None,
              inherited_history_visibility: Default::default(),
              subagent_history_start_ordinal: None,
 +            persistence_mode: Default::default(),
@@ -656,10 +656,10 @@ index 7ee3d95e063c22a75f3695ac5451c778b9bc120a..0ae4dcbe754fee5cdbcd3c5e57913786
              turn_id: "saved-turn".to_string(),
              item: CoreTurnItem::UserMessage(UserMessageItem {
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_start.rs b/codex-rs/app-server/tests/suite/v2/thread_start.rs
-index f1bfaed2c7d49293616886f03916c47b9ed82853..de7f94a34de46645df0e22a1e328338f668fd0ed 100644
+index 5af3eed6de3a697cab1af7ad40b4204767ce3bcb..48787f9dc52d15a9a619f3f29e5f52fd41131580 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_start.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_start.rs
-@@ -1378,6 +1378,8 @@ async fn thread_start_system_ephemeral_stays_unpersisted_with_debug_materializat
+@@ -1437,6 +1437,8 @@ async fn thread_start_system_ephemeral_stays_unpersisted_with_debug_materializat
      for archived in [false, true] {
          let request_id = mcp
              .send_thread_list_request(ThreadListParams {
@@ -698,10 +698,10 @@ index 119a93c9a42141cce10d1930ab3a5b1f19041568..2fc7ee5082b15c5f4daf16dc975ca37c
                      turn_id: turn_id.clone(),
                      item,
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-index 34af16bfe8aafbefd98dbebbf951ccfc55da5fe6..ae51e0c4e0d89688556a0d9231cbdb7cc0d953b8 100644
+index fdd89ef49d95686b4926ee0f634386679a36c3db..c32ba98e806a43e9c0a2bfce1900112dd8d94728 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-@@ -445,6 +445,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -446,6 +446,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
                  }],
              }),
              TurnItem::AgentMessage(AgentMessageItem {
@@ -709,7 +709,7 @@ index 34af16bfe8aafbefd98dbebbf951ccfc55da5fe6..ae51e0c4e0d89688556a0d9231cbdb7c
                  id: format!("agent-{index}"),
                  moderation: None,
                  questions: None,
-@@ -458,6 +459,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -459,6 +460,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
          ] {
              items.push(RolloutItem::EventMsg(EventMsg::ItemCompleted(
                  ItemCompletedEvent {
@@ -717,7 +717,7 @@ index 34af16bfe8aafbefd98dbebbf951ccfc55da5fe6..ae51e0c4e0d89688556a0d9231cbdb7c
                      thread_id: source_id,
                      turn_id: turn_id.clone(),
                      item,
-@@ -560,6 +562,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -561,6 +563,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
                  request_id,
                  params: ThreadItemsListParams {
                      thread_id: child_id.clone(),
@@ -726,10 +726,10 @@ index 34af16bfe8aafbefd98dbebbf951ccfc55da5fe6..ae51e0c4e0d89688556a0d9231cbdb7c
                      cursor: None,
                      limit: Some(10),
 diff --git a/codex-rs/models-manager/src/manager_tests.rs b/codex-rs/models-manager/src/manager_tests.rs
-index 9b6fc42a8c93a7aa5f9f6db8bcbd86ae1fae94a1..9b5d458a1ac38cc12f037ef534ef7e8e4d27f244 100644
+index 51964892680a38cb36c9ae4d47b213af63de40be..3c90536aaac875be5eccd8dc6335ebe9d965c892 100644
 --- a/codex-rs/models-manager/src/manager_tests.rs
 +++ b/codex-rs/models-manager/src/manager_tests.rs
-@@ -1024,6 +1024,7 @@ async fn thread_view_preserves_manager_default_selection_policy() {
+@@ -1121,6 +1121,7 @@ async fn thread_view_preserves_manager_default_selection_policy() {
          CustomModelConfig {
              model: "gpt-real".to_string(),
              routing_profile: None,

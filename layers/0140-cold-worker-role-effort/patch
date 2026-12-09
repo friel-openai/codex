@@ -32,10 +32,10 @@ index 9e6a7ba95d5b317f93dc1e9274b9a5201f98a1ca..517200dd10527a642058ec4577afc56c
          timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume)).await??;
      assert_eq!(rejoined.thread.session_id, active.thread.session_id);
 diff --git a/codex-rs/core/src/agent/control/resume.rs b/codex-rs/core/src/agent/control/resume.rs
-index 535063728be2e03dee0f4bb009d292c562ca0dc3..569f261fd6aa2857d18b996a95e5e1c782064020 100644
+index 88d31741d3cd92a1321817490fd8ca84477cecdd..dd09bb5f9ec5531311566b0d0fc52d7d97a2bfcc 100644
 --- a/codex-rs/core/src/agent/control/resume.rs
 +++ b/codex-rs/core/src/agent/control/resume.rs
-@@ -554,6 +554,7 @@ impl LocalAgentControl {
+@@ -561,6 +561,7 @@ impl LocalAgentControl {
          let mut config = config;
          let runtime_approval_policy = config.permissions.approval_policy.value();
          let runtime_approvals_reviewer = config.approvals_reviewer;
@@ -43,7 +43,7 @@ index 535063728be2e03dee0f4bb009d292c562ca0dc3..569f261fd6aa2857d18b996a95e5e1c7
          if let Some(role) = stored_thread
              .agent_role
              .as_deref()
-@@ -562,13 +563,17 @@ impl LocalAgentControl {
+@@ -569,13 +570,17 @@ impl LocalAgentControl {
              crate::agent::role::apply_role_to_config(&mut config, Some(role))
                  .await
                  .map_err(CodexErr::InvalidRequest)?;
@@ -63,7 +63,7 @@ index 535063728be2e03dee0f4bb009d292c562ca0dc3..569f261fd6aa2857d18b996a95e5e1c7
          if config.model_provider_id != stored_thread.model_provider {
              config.model_provider = config
                  .model_providers
-@@ -585,7 +590,6 @@ impl LocalAgentControl {
+@@ -592,7 +597,6 @@ impl LocalAgentControl {
          if let Some(model) = &stored_thread.model {
              config.model = Some(model.clone());
          }

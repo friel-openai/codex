@@ -442,7 +442,7 @@ index 9b71d08f340e3cc43ecd0a744d2020efa267d439..2d09e7e4ab95a9adcc643aff1a44be67
      let is_flush = matches!(&write_op, RolloutWriteOp::Flush);
      let write_op = match write_op {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 6df995df08050ad2ad9b7f032c398e0b885319dc..593e6f5d9b6a751bd4f12b32808cf884ffcbd986 100644
+index 7fc1d66d8c1d0b3bdba9a0fc1471dbb262bd089e..63ad83b18a0189743322b62e4233f051e32b9db3 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -223,6 +223,9 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>

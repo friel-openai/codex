@@ -742,7 +742,7 @@ index 35467c8fd206f2ddcaa0f61a952361a67b04ef28..20cd6bc1d568f6ed33d86341be66cd34
  mod fs;
  #[path = "gateway_oauth_tests.rs"]
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index 871e3172a51feb734eb6ace1e1ec575f176846ce..befae23b6465bec7c5f9f41faf260f64fc242bc9 100644
+index f46c9bb42b36a08402da8c1348e301ff8afd7c2b..b6e94a8d65a1d1f7df5437b5b1db70213283671c 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
 @@ -1,3 +1,6 @@
@@ -753,7 +753,7 @@ index 871e3172a51feb734eb6ace1e1ec575f176846ce..befae23b6465bec7c5f9f41faf260f64
  use clap::CommandFactory;
  use clap::Parser;
 diff --git a/codex-rs/ext/queue/src/lib.rs b/codex-rs/ext/queue/src/lib.rs
-index 47fa50459533bac84a4c17dd96fb10eb684655d5..c4f9f01bd41de334922245efa9b6b2f8c2682046 100644
+index 95260c2f0b59ffd9cce96dd327bf1e495ab8fd9c..4e9bbabf42d289fc2a8fc12318a5547c25e17c65 100644
 --- a/codex-rs/ext/queue/src/lib.rs
 +++ b/codex-rs/ext/queue/src/lib.rs
 @@ -1,5 +1,7 @@

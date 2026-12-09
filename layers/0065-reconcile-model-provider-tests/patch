@@ -1,8 +1,8 @@
 diff --git a/codex-rs/model-provider/src/provider.rs b/codex-rs/model-provider/src/provider.rs
-index 847267533186bfd995fbe98468ea6968918095ad..c5d2479b805e4a2d5e220f87886f36ddeebcd2cd 100644
+index c6e4bb7de7188088bc924e9d6dc2458357ba9914..74c2c1bc1178039916b9e745afd9e052f55258df 100644
 --- a/codex-rs/model-provider/src/provider.rs
 +++ b/codex-rs/model-provider/src/provider.rs
-@@ -792,1075 +792,6 @@ impl ModelProvider for ConfiguredModelProvider {
+@@ -809,1075 +809,6 @@ impl ModelProvider for ConfiguredModelProvider {
      }
  }
 
@@ -1079,10 +1079,10 @@ index 847267533186bfd995fbe98468ea6968918095ad..c5d2479b805e4a2d5e220f87886f36dd
      use super::*;
 
 diff --git a/codex-rs/model-provider/src/provider_tests.rs b/codex-rs/model-provider/src/provider_tests.rs
-index cc51b130f752ced036bf74333ba410cf3f348c46..d552a8357365b54ca1a4a9cb9db18936eab85079 100644
+index 90a9f224f3c8ab70e3e27242fab862b04fbfdff0..22bae8baab9c520b692f4da14d4c62471fa95e5b 100644
 --- a/codex-rs/model-provider/src/provider_tests.rs
 +++ b/codex-rs/model-provider/src/provider_tests.rs
-@@ -882,6 +882,7 @@ async fn configured_bedrock_catalog_preserves_service_tiers() {
+@@ -883,6 +883,7 @@ async fn configured_bedrock_catalog_preserves_service_tiers() {
              model_context_window: None,
              routing_profile: None,
              model_auto_compact_token_limit: None,
@@ -1090,7 +1090,7 @@ index cc51b130f752ced036bf74333ba410cf3f348c46..d552a8357365b54ca1a4a9cb9db18936
          },
      )]);
      let mut expected = configured_catalog.clone();
-@@ -898,6 +899,9 @@ async fn configured_bedrock_catalog_preserves_service_tiers() {
+@@ -899,6 +900,9 @@ async fn configured_bedrock_catalog_preserves_service_tiers() {
      ] {
          let provider = create_model_provider(provider_info, /*auth_manager*/ None);
          let cache = Arc::new(crate::test_support::UnusedModelsCache);
@@ -1100,7 +1100,7 @@ index cc51b130f752ced036bf74333ba410cf3f348c46..d552a8357365b54ca1a4a9cb9db18936
          for manager in [
              provider.models_manager(
                  test_codex_home(),
-@@ -965,6 +969,7 @@ async fn configured_catalog_preserves_origins_and_custom_aliases() {
+@@ -966,6 +970,7 @@ async fn configured_catalog_preserves_origins_and_custom_aliases() {
              model_context_window: Some(64_000),
              routing_profile: None,
              model_auto_compact_token_limit: Some(48_000),

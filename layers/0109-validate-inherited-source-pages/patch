@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index e59f48968758574fedfa28581eb9de848043e652..78281687b81cc16964cdf4dd3a94af4f00265491 100644
+index bf067d6ba6d76849c868fd491774448cc784a8f0..307aeebc442fcb798911bef0083f7c7ef022e3d0 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4635,6 +4635,18 @@ impl ThreadRequestProcessor {
+@@ -4638,6 +4638,18 @@ impl ThreadRequestProcessor {
              .await
              .map_err(thread_read_view_error)?
          };
@@ -21,7 +21,7 @@ index e59f48968758574fedfa28581eb9de848043e652..78281687b81cc16964cdf4dd3a94af4f
          let has_live_running_thread = match loaded_thread.as_ref() {
              Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
              None => false,
-@@ -5603,6 +5615,11 @@ impl ThreadRequestProcessor {
+@@ -5606,6 +5618,11 @@ impl ThreadRequestProcessor {
          // Reference expansion still validates ancestors; publication readers remain strict.
          let (active_lines, _, _) =
              codex_rollout::RolloutRecorder::load_rollout_lines(rollout_path).await?;
@@ -33,7 +33,7 @@ index e59f48968758574fedfa28581eb9de848043e652..78281687b81cc16964cdf4dd3a94af4f
          if matches!(sort_direction, SortDirection::Asc) && cursor.is_none() {
              return Ok(LegacyHistoryWindow {
                  items: codex_rollout::materialize_recent_rollout_lines_from(
-@@ -5778,7 +5795,7 @@ impl ThreadRequestProcessor {
+@@ -5781,7 +5798,7 @@ impl ThreadRequestProcessor {
              {
                  return Ok(LegacyHistoryWindow {
                      items,

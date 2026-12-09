@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54a0f49714 100644
+index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1dff6e924 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -160,6 +160,8 @@ use std::sync::atomic::Ordering;
+@@ -163,6 +163,8 @@ use std::sync::atomic::Ordering;
  use std::time::Duration;
  use tokio::sync::Mutex as AsyncMutex;
  use tokio::sync::OwnedMutexGuard;
@@ -11,7 +11,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
  use tokio::sync::RwLock;
  use tokio::sync::broadcast;
  use tokio::sync::watch;
-@@ -616,6 +618,61 @@ pub struct StartThreadOptions {
+@@ -666,6 +668,61 @@ pub struct StartThreadOptions {
      pub disabled_plugin_ids: Option<Vec<String>>,
  }
 
@@ -73,7 +73,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
  /// Startup admission policy for an app-server start or cold resume.
  pub(crate) struct StartupEnvironmentDiscovery {
      pub(crate) implicit_selection: bool,
-@@ -996,8 +1053,12 @@ pub(crate) struct ThreadManagerState {
+@@ -1053,8 +1110,12 @@ pub(crate) struct ThreadManagerState {
      /// The target's first published persistence setting survives eviction and caller-config drift.
      thread_ephemeral_intent: std::sync::Mutex<HashMap<ThreadId, bool>>,
      shared_thread_instructions: shared_instructions::SharedThreadInstructionsProviders,
@@ -88,7 +88,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
      /// Threads fenced while archive or delete commits current membership.
      temporary_membership_eviction_thread_ids: std::sync::Mutex<HashMap<ThreadId, usize>>,
      /// Root registries with cold current members but no loaded runtime carrying the control.
-@@ -1159,7 +1220,13 @@ impl ThreadManager {
+@@ -1218,7 +1279,13 @@ impl ThreadManager {
                  threads: Arc::new(RwLock::new(HashMap::new())),
                  thread_ephemeral_intent: std::sync::Mutex::new(HashMap::new()),
                  shared_thread_instructions: Default::default(),
@@ -103,7 +103,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
                  temporary_membership_eviction_thread_ids: std::sync::Mutex::new(HashMap::new()),
                  retained_agent_controls: std::sync::Mutex::new(HashMap::new()),
                  thread_created_tx,
-@@ -1385,7 +1452,13 @@ impl ThreadManager {
+@@ -1459,7 +1526,13 @@ impl ThreadManager {
                  threads: Arc::new(RwLock::new(HashMap::new())),
                  thread_ephemeral_intent: std::sync::Mutex::new(HashMap::new()),
                  shared_thread_instructions: Default::default(),
@@ -118,7 +118,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
                  temporary_membership_eviction_thread_ids: std::sync::Mutex::new(HashMap::new()),
                  retained_agent_controls: std::sync::Mutex::new(HashMap::new()),
                  thread_created_tx,
-@@ -2025,11 +2098,16 @@ impl ThreadManager {
+@@ -2100,11 +2173,16 @@ impl ThreadManager {
      ) -> CodexResult<NewThread> {
          // An explicit subagent spawn supplies its parent's MCP pool and agent registry.
          // Other startup callers retain root selection under the lifecycle mutation guard.
@@ -136,7 +136,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
                      .await?;
                  (AgentControlInit::Local(local), lifecycle_mutation)
              }
-@@ -2235,7 +2313,7 @@ impl ThreadManager {
+@@ -2310,7 +2388,7 @@ impl ThreadManager {
          let environments =
              persisted_root_environment_requests(&config, initial_history.get_rollout_items());
          let (agent_control, _lifecycle_mutation) = self
@@ -145,7 +145,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
              .await?;
          let (session_source, thread_source) = initial_history
              .get_resumed_session_sources()
-@@ -2287,7 +2365,7 @@ impl ThreadManager {
+@@ -2362,7 +2440,7 @@ impl ThreadManager {
              .legacy_initial_history_from_rollout_path(rollout_path)
              .await?;
          let (agent_control, _lifecycle_mutation) = self
@@ -154,7 +154,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
              .await?;
          let (session_source, thread_source) = initial_history
              .get_resumed_session_sources()
-@@ -2986,6 +3064,49 @@ impl ThreadManager {
+@@ -3080,6 +3158,49 @@ impl ThreadManager {
          )
      }
 
@@ -204,7 +204,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
      /// Select the retained registry when a root is resumed after partial archive or delete.
      ///
      /// Selection and root creation share `lifecycle_mutation` with membership eviction so a
-@@ -2994,7 +3115,8 @@ impl ThreadManager {
+@@ -3088,7 +3209,8 @@ impl ThreadManager {
          &self,
          config: &Config,
          initial_history: &InitialHistory,
@@ -214,7 +214,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
          let root_thread_id = match initial_history {
              InitialHistory::Resumed(resumed)
                  if initial_history.get_resumed_parent_thread_id().is_none() =>
-@@ -3007,6 +3129,39 @@ impl ThreadManager {
+@@ -3101,6 +3223,39 @@ impl ThreadManager {
          let Some(root_thread_id) = root_thread_id else {
              return Ok((self.agent_control_for_config(config), None));
          };
@@ -254,7 +254,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
          let lifecycle_mutation = self.state.lock_lifecycle_mutation().await;
          self.state
              .ensure_current_membership_mutation_allowed([root_thread_id])?;
-@@ -3014,7 +3169,13 @@ impl ThreadManager {
+@@ -3108,7 +3263,13 @@ impl ThreadManager {
              .state
              .retained_agent_control(root_thread_id)
              .unwrap_or_else(|| self.agent_control_for_config(config));
@@ -269,7 +269,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
      }
 
      #[cfg(test)]
-@@ -3094,8 +3255,31 @@ impl ThreadManagerState {
+@@ -3188,8 +3349,31 @@ impl ThreadManagerState {
              .for_root(root_thread_id, provider)
      }
 
@@ -303,7 +303,7 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
      }
 
      /// Updates metadata without requiring a public `ThreadManager` handle.
-@@ -4449,20 +4633,18 @@ impl ThreadManagerState {
+@@ -4546,20 +4730,18 @@ impl ThreadManagerState {
                  thread.session.services.mcp_runtime.revoke_ema();
              }
          }
@@ -337,10 +337,10 @@ index 2a03a1c3d569c5ced439bceb0436d22f9f271168..6c2f566e8d291d1e2f77574e63226b54
          let supplied_thread_instructions =
              thread_extension_init.remove::<InheritedThreadInstructions>();
 diff --git a/codex-rs/core/src/thread_manager_tests.rs b/codex-rs/core/src/thread_manager_tests.rs
-index 43ba64619fa3c60e789695bedbb084997b83e311..4d9b50d587762f572eea959a963dac89a7db68c7 100644
+index c1bc0ce7b846b1ecc0c1bfeb0d26899537ba47e0..074cfed208d90a423d055e1a4c7c15b995103783 100644
 --- a/codex-rs/core/src/thread_manager_tests.rs
 +++ b/codex-rs/core/src/thread_manager_tests.rs
-@@ -789,7 +789,7 @@ async fn resumed_root_reuses_retained_agent_control() {
+@@ -839,7 +839,7 @@ async fn resumed_root_reuses_retained_agent_control() {
      });
 
      let (selected, lifecycle_mutation) = manager
@@ -349,7 +349,7 @@ index 43ba64619fa3c60e789695bedbb084997b83e311..4d9b50d587762f572eea959a963dac89
          .await
          .expect("select retained root control");
 
-@@ -797,6 +797,639 @@ async fn resumed_root_reuses_retained_agent_control() {
+@@ -847,6 +847,639 @@ async fn resumed_root_reuses_retained_agent_control() {
      assert!(lifecycle_mutation.is_some());
  }
 

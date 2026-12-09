@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 50ea26db3d190604dbca8b106132a2cd076fa346..e59f48968758574fedfa28581eb9de848043e652 100644
+index 39930f3b9e5f32de3d5bd2ae64970860523b8c66..bf067d6ba6d76849c868fd491774448cc784a8f0 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -6041,6 +6041,7 @@ impl ThreadRequestProcessor {
+@@ -6044,6 +6044,7 @@ impl ThreadRequestProcessor {
                          stored_thread,
                          prepared_model_context,
                          include_turns,
@@ -10,7 +10,7 @@ index 50ea26db3d190604dbca8b106132a2cd076fa346..e59f48968758574fedfa28581eb9de84
                      ),
                  )
                  .await?;
-@@ -7431,6 +7432,7 @@ impl ThreadRequestProcessor {
+@@ -7434,6 +7435,7 @@ impl ThreadRequestProcessor {
              stored_thread,
              prepared_model_context,
              /*include_turns*/ true,
@@ -18,7 +18,7 @@ index 50ea26db3d190604dbca8b106132a2cd076fa346..e59f48968758574fedfa28581eb9de84
          )
          .await
      }
-@@ -7440,8 +7442,22 @@ impl ThreadRequestProcessor {
+@@ -7443,8 +7445,22 @@ impl ThreadRequestProcessor {
          stored_thread: StoredThread,
          prepared_model_context: Option<ResumedHistory>,
          include_turns: bool,
@@ -42,7 +42,7 @@ index 50ea26db3d190604dbca8b106132a2cd076fa346..e59f48968758574fedfa28581eb9de84
              && matches!(stored_thread.history_mode, ThreadHistoryMode::Legacy)
              && if let Some(store) = self
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index aa8804d69de0ac1e266b5270ad199cb1211537d4..c68ff0fac4874867f448c5a7ac1d08a84a75fb20 100644
+index 249199d8de7f8b041ab4b1d42636d5953084f9b1..0bfebbb6e81e648efdb946f9f31ea436beebe095 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -71,6 +71,7 @@ use std::collections::HashMap;

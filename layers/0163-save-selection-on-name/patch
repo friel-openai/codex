@@ -181,10 +181,10 @@ index 6a67c7e61f913ef72c85a0ad6c59ef0bfed5f971..2724c88ad5b1a741f22e8582658a6efb
      TurnStartParams {
          thread_id,
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index c035719fae0592e3529d209248a5eaa776e4506f..ba3e8d1ca6e2400998682f2933eaf9b1dfa03231 100644
+index 3d6199cf6fe59c94528de009327ad63a47becfff..a4d2823c508f7f907c9f9899e6f70bf0e1a23acb 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1619,6 +1619,9 @@ impl CodexThread {
+@@ -1624,6 +1624,9 @@ impl CodexThread {
          include_archived: bool,
      ) -> ThreadStoreResult<StoredThread> {
          self.ensure_saved_target_persistence().await?;
@@ -195,10 +195,10 @@ index c035719fae0592e3529d209248a5eaa776e4506f..ba3e8d1ca6e2400998682f2933eaf9b1
              .session
              .live_thread_for_persistence("update thread metadata")
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 4d7e46e7bb1ac2d523ed26b6f18c9ec027ad31c6..09715647f9ccea2611b903b53256f275e455847e 100644
+index b0c934fadf50d31cd96c35f5cbd75f1678ac0f32..b255b91d8cc90c7b64dfe5045873948b516ee853 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -2368,6 +2368,10 @@ impl Session {
+@@ -2391,6 +2391,10 @@ impl Session {
          {
              let mut state = self.state.lock().await;
              state.set_next_turn_is_first(!has_prior_user_turns);
@@ -210,10 +210,10 @@ index 4d7e46e7bb1ac2d523ed26b6f18c9ec027ad31c6..09715647f9ccea2611b903b53256f275
          let turn_context = match conversation_history {
              InitialHistory::New | InitialHistory::Cleared => {
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 1b90d75c29c6d5c314c19a3eafb077eb3fe5a9b3..27cb8e8ffb1b5a00324db3fee0a74306d81f316e 100644
+index 005cd06d04c2aef5390acc45ca56a9c0d2180263..0696441785d4e6f558e6584404069fbb54a45cf2 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -8892,6 +8892,73 @@ async fn compaction_checkpoint_waits_for_accepted_settings_persistence() {
+@@ -8994,6 +8994,73 @@ async fn compaction_checkpoint_waits_for_accepted_settings_persistence() {
      );
  }
 
@@ -318,7 +318,7 @@ index 990d88acb8253b1a949f53c383bffa7fb5e37613..179c5211304df0531e114b6b7e4c37e9
 
  /// Applies settings while the caller holds checkpoint admission and persistence through notification.
 diff --git a/codex-rs/core/src/state/session.rs b/codex-rs/core/src/state/session.rs
-index f5f81b82f1cab309b289aeebf6dc5e8d82e9c2d8..407f8d4bd2107bc9cfd1681f946122666eb75cf3 100644
+index 6aedc85c3e75365c11e66ebbb0eb8eca6279d274..6d83212c28c2941b6ec2c54e5ef7d9d081c97aae 100644
 --- a/codex-rs/core/src/state/session.rs
 +++ b/codex-rs/core/src/state/session.rs
 @@ -129,6 +129,8 @@ pub(crate) struct SessionState {

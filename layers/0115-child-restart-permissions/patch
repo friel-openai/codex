@@ -1704,10 +1704,10 @@ index 80c67513dbd6a9ecfd320151eba3c133a9e00817..3f27af10aee55ef27bd3dc4bca7a56c2
                      InstructionDiscoveryExecutor::ReadyWithAnyProcess { instructions, .. } => {
                          instructions.lock().unwrap().len()
 diff --git a/codex-rs/core/src/agent/control/completion.rs b/codex-rs/core/src/agent/control/completion.rs
-index a731362a2a1c0adcb4652031116cebcabb42be86..be87c989a1f62f1b07f6039bada31ddc53f91017 100644
+index cd91de55ed2a05277b93e74d85d8f15069ad901d..bfe8fdfc0dd6116bb94f019b43343623b3dc386e 100644
 --- a/codex-rs/core/src/agent/control/completion.rs
 +++ b/codex-rs/core/src/agent/control/completion.rs
-@@ -293,9 +293,32 @@ impl LocalAgentControl {
+@@ -296,9 +296,32 @@ impl LocalAgentControl {
                      .await;
              }
 
@@ -1720,7 +1720,7 @@ index a731362a2a1c0adcb4652031116cebcabb42be86..be87c989a1f62f1b07f6039bada31ddc
 +                /*validated_owner*/ None,
 +            ))
 +            .await?;
-             let thread = state.get_thread(agent_id).await?;
+             let thread = self.owned_live_thread(agent_id).await?;
 +            if let AgentDeliveryInput::InterAgentCommunication {
 +                communication,
 +                context,
@@ -1743,7 +1743,7 @@ index a731362a2a1c0adcb4652031116cebcabb42be86..be87c989a1f62f1b07f6039bada31ddc
                  thread
                      .ensure_execution_capacity_for_turn_start(self)
 diff --git a/codex-rs/core/src/agent/control/resume.rs b/codex-rs/core/src/agent/control/resume.rs
-index 64e5920a834eff87f08df1362269dfc8515448ee..90e622dc75ef3acc14cda07aa230b73cbb181e5d 100644
+index 49d16f484f642f56caa2e54d7d2c01a441376c21..96ef74483003daacd66d6a0dd9a0fcbde34d0ed1 100644
 --- a/codex-rs/core/src/agent/control/resume.rs
 +++ b/codex-rs/core/src/agent/control/resume.rs
 @@ -13,20 +13,272 @@ use crate::agents_md_manager::SessionInstructions;
@@ -2019,7 +2019,7 @@ index 64e5920a834eff87f08df1362269dfc8515448ee..90e622dc75ef3acc14cda07aa230b73c
      /// Load ancestors first so each child inherits its actual parent's runtime and permissions.
      pub(crate) async fn load_suspended_child(
          &self,
-@@ -192,7 +444,10 @@ impl LocalAgentControl {
+@@ -194,7 +446,10 @@ impl LocalAgentControl {
              .ok_or(CodexErr::ThreadNotFound(thread_id))?;
          let _transition = lifecycle.lock_transition().await;
          let (_, residency_pin) =
@@ -2031,7 +2031,7 @@ index 64e5920a834eff87f08df1362269dfc8515448ee..90e622dc75ef3acc14cda07aa230b73c
          Ok(residency_pin)
      }
 
-@@ -201,12 +456,19 @@ impl LocalAgentControl {
+@@ -203,15 +458,22 @@ impl LocalAgentControl {
          state: &Arc<ThreadManagerState>,
          config: Config,
          thread_id: ThreadId,
@@ -2045,13 +2045,16 @@ index 64e5920a834eff87f08df1362269dfc8515448ee..90e622dc75ef3acc14cda07aa230b73c
 +            self.validate_resume_owner(state, owner, thread_id).await?;
 +        }
          if let Ok(thread) = state.get_thread(thread_id).await {
+             if thread.session.session_id() != self.session_id() {
+                 return Err(CodexErr::ThreadNotFound(thread_id));
+             }
 +            if let Some(owner) = validated_owner {
 +                self.validate_loaded_v2_child(&thread, owner.session.thread_id)?;
 +            }
              self.runtime.registry.clear_evicted_instructions(thread_id);
              let residency_pin = self.runtime.pin_v2_residency(&thread).await?;
              return Ok((
-@@ -285,8 +547,12 @@ impl LocalAgentControl {
+@@ -292,8 +554,12 @@ impl LocalAgentControl {
                  &config,
              )
              .await;
@@ -2064,7 +2067,7 @@ index 64e5920a834eff87f08df1362269dfc8515448ee..90e622dc75ef3acc14cda07aa230b73c
          let runtime_approvals_reviewer = config.approvals_reviewer;
          if let Some(role) = stored_thread
              .agent_role
-@@ -320,6 +586,9 @@ impl LocalAgentControl {
+@@ -327,6 +593,9 @@ impl LocalAgentControl {
              config.model = Some(model.clone());
          }
          config.model_reasoning_effort = stored_thread.reasoning_effort.clone();
@@ -2074,7 +2077,7 @@ index 64e5920a834eff87f08df1362269dfc8515448ee..90e622dc75ef3acc14cda07aa230b73c
          if multi_agent_version == MultiAgentVersion::V2
              && let Some(evicted) = &evicted_environments
          {
-@@ -327,22 +596,152 @@ impl LocalAgentControl {
+@@ -334,22 +603,152 @@ impl LocalAgentControl {
              config.approvals_reviewer = evicted.config.approvals_reviewer;
              config.requested_approvals_reviewer = evicted.config.requested_approvals_reviewer;
          } else {
@@ -2234,7 +2237,7 @@ index 64e5920a834eff87f08df1362269dfc8515448ee..90e622dc75ef3acc14cda07aa230b73c
                  .map_err(|err| {
                      CodexErr::InvalidRequest(format!(
                          "cannot restore the stored agent permission profile: {err}"
-@@ -391,15 +790,35 @@ impl LocalAgentControl {
+@@ -398,15 +797,35 @@ impl LocalAgentControl {
          let environment_selections = evicted_environments
              .as_ref()
              .map(|environments| environments.selections.clone());
@@ -2271,7 +2274,7 @@ index 64e5920a834eff87f08df1362269dfc8515448ee..90e622dc75ef3acc14cda07aa230b73c
          let residency_slot = if is_resident_session_source(&session_source) {
              Some(
                  self.reserve_agent_residency_slot(
-@@ -441,6 +860,9 @@ impl LocalAgentControl {
+@@ -449,6 +868,9 @@ impl LocalAgentControl {
                      let residency_pin = runtime.pin_v2_residency(&reloaded_thread.thread).await?;
                      runtime.registry.clear_evicted_runtime_settings(thread_id);
                      runtime.registry.clear_evicted_instructions(thread_id);
@@ -2281,7 +2284,7 @@ index 64e5920a834eff87f08df1362269dfc8515448ee..90e622dc75ef3acc14cda07aa230b73c
                      lifecycle.clear_cold_terminal_status();
                      if let Some(residency_slot) = residency_slot {
                          residency_slot.commit(reloaded_thread.thread_id);
-@@ -780,3 +1202,43 @@ impl LocalAgentControl {
+@@ -798,3 +1220,43 @@ impl LocalAgentControl {
          Ok((resumed_thread.thread_id, multi_agent_version))
      }
  }
@@ -2326,10 +2329,10 @@ index 64e5920a834eff87f08df1362269dfc8515448ee..90e622dc75ef3acc14cda07aa230b73c
 +    }
 +}
 diff --git a/codex-rs/core/src/agent/control/spawn.rs b/codex-rs/core/src/agent/control/spawn.rs
-index c9e89fd36c2f8afd30494af5c0c5d6f679b10473..cf79ae59bf95ce45b45bfdc290ba76cac5bfcaef 100644
+index df0b9ad70b47274162bd2b38cc12586541cb3d5e..0d3c3d54d5b8079893e5cee713fc7f7b6671fd3d 100644
 --- a/codex-rs/core/src/agent/control/spawn.rs
 +++ b/codex-rs/core/src/agent/control/spawn.rs
-@@ -134,7 +134,7 @@ impl LocalAgentControl {
+@@ -135,7 +135,7 @@ impl LocalAgentControl {
          Ok(spawned_agent.thread_id)
      }
 
@@ -2338,7 +2341,7 @@ index c9e89fd36c2f8afd30494af5c0c5d6f679b10473..cf79ae59bf95ce45b45bfdc290ba76ca
          &self,
          thread: &CodexThread,
          parent_thread_id: ThreadId,
-@@ -291,6 +291,16 @@ impl LocalAgentControl {
+@@ -292,6 +292,16 @@ impl LocalAgentControl {
          } else {
              None
          };
@@ -2445,10 +2448,10 @@ index 5dcb3947138176e4615ebcbefe601f4ab04d68f5..c8385c51e8ffb5161a1a899dd960f6bb
  async fn completion_watcher_finish_wakes_all_waiters() {
      let lifecycle = Arc::new(AgentLifecycle::default());
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 9113836f9bf5cc7f37971e2dbb18a700d97205ed..0bf030b9bc6e6504850a3146ac5b975d83f94f86 100644
+index bb28e5014369c9d7e275313bee0519f0134d7390..4834ca775e5cd4007d730b64bf406f09d12919c5 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -25,6 +25,7 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
+@@ -27,6 +27,7 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
  use codex_protocol::error::CodexErr;
  use codex_protocol::error::Result as CodexResult;
  use codex_protocol::models::PermissionProfile;
@@ -2456,7 +2459,7 @@ index 9113836f9bf5cc7f37971e2dbb18a700d97205ed..0bf030b9bc6e6504850a3146ac5b975d
  use codex_protocol::protocol::AskForApproval;
  use codex_protocol::protocol::EnvironmentConfig;
  use codex_protocol::protocol::EnvironmentConfigState;
-@@ -441,6 +442,55 @@ impl DefaultSecondaryEnvironment {
+@@ -444,6 +445,55 @@ impl DefaultSecondaryEnvironment {
              Self::InitiallyUnavailable(original) => original.rejection == *current,
          }
      }
@@ -2512,10 +2515,10 @@ index 9113836f9bf5cc7f37971e2dbb18a700d97205ed..0bf030b9bc6e6504850a3146ac5b975d
  }
 
  /// The rejected selection and the single registration eligible for later verification.
-@@ -2817,6 +2867,54 @@ impl InheritedDefaultSecondary {
- }
+@@ -2862,6 +2912,54 @@ impl TurnEnvironmentSnapshot {
+         Ok(ids)
+     }
 
- impl TurnEnvironmentSnapshot {
 +    /// A profile mismatch must not borrow configuration from the parent.
 +    pub(crate) fn discard_inherited_environment_authority(&mut self) {
 +        self.inherited_default_secondaries.clear();
@@ -2568,10 +2571,10 @@ index 9113836f9bf5cc7f37971e2dbb18a700d97205ed..0bf030b9bc6e6504850a3146ac5b975d
          self.inherited_default_secondaries.len()
      }
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index e630d34d4bb0b2a3bb12da7a7c0d62a703876fe9..d2f49a2486cc90b75353c5f3b13adcc90c435f3e 100644
+index a611c21e80b5d464715f190a2d0f86de0fa51a3a..962a630a275f4c686688c8d8d732636838706031 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -443,6 +443,231 @@ async fn serve_environment_info(listener: TcpListener) -> WebSocketStream<TcpStr
+@@ -444,6 +444,231 @@ async fn serve_environment_info(listener: TcpListener) -> WebSocketStream<TcpStr
      websocket
  }
 
@@ -2804,7 +2807,7 @@ index e630d34d4bb0b2a3bb12da7a7c0d62a703876fe9..d2f49a2486cc90b75353c5f3b13adcc9
  async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
      let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index f63f7ec8ca83cc20de18b5a0658ad1b8d4c0fc49..d8747165b8b22dc1810b2086a8c317f56f023c57 100644
+index eac95e5af1ec071f7f51b666eff453c94247bc6e..f495504b71bcd4eadf2959a22e2bb5de384030da 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -18,6 +18,7 @@ use codex_protocol::permissions::NetworkSandboxPolicy;
@@ -2823,7 +2826,7 @@ index f63f7ec8ca83cc20de18b5a0658ad1b8d4c0fc49..d8747165b8b22dc1810b2086a8c317f5
  use crate::session::session::Session;
  use crate::session::session::SessionConfiguration;
  use crate::session::session::SessionSettingsUpdate;
-@@ -221,6 +223,31 @@ enum ConfigUpdateSource {
+@@ -243,6 +245,31 @@ enum ConfigUpdateSource {
  }
 
  impl Session {
@@ -2856,10 +2859,10 @@ index f63f7ec8ca83cc20de18b5a0658ad1b8d4c0fc49..d8747165b8b22dc1810b2086a8c317f5
      pub(crate) async fn verify_requested_default_secondary(
          &self,
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index db0c60bc79e82b3a2c8129480c3a795b464ca2ff..e408c6647fead6d49a139b491e62865df6e2ffab 100644
+index 23c95289bdc2fd00c96588819cf9e83255431c89..bf1f0193bc4cf794337ef143483e716d214688b3 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3420,6 +3420,26 @@ impl Session {
+@@ -3447,6 +3447,26 @@ impl Session {
          snapshot.await.without_initial_recovery()
      }
 

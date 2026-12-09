@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index b63ab8d0744b31118732a6e353d2ba5eeddb1203..d5aee96500b09df5aa244f542089215e8d51223c 100644
+index 0b6f4cfc24d444ca47f94981c239dacaf04615c0..e8beb1c25d13981f684d11181ac9c225df425f4c 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4416,13 +4416,50 @@ impl ThreadRequestProcessor {
+@@ -4419,13 +4419,50 @@ impl ThreadRequestProcessor {
                      err => internal_error(format!("failed to list thread history: {err}")),
                  })?
          };
@@ -57,7 +57,7 @@ index b63ab8d0744b31118732a6e353d2ba5eeddb1203..d5aee96500b09df5aa244f542089215e
              turns.push(turn);
          }
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 39e0ffd23b9a87ea1b2e1e8fbb3e0ae7a372d15b..aa8804d69de0ac1e266b5270ad199cb1211537d4 100644
+index 4b09f322063698b3f45eb0414b4a85bccfc25948..249199d8de7f8b041ab4b1d42636d5953084f9b1 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -635,6 +635,15 @@ impl LocalThreadStore {

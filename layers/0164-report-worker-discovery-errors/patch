@@ -14,10 +14,10 @@ index 2724c88ad5b1a741f22e8582658a6efb38bd2b7d..88894a0eb77f266b550cf1f2186d0ddf
          .send_thread_read_request(ThreadReadParams {
              thread_id,
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 8304d01ac311e42cdba9e29a80fdacc21f50b2f4..5ae3660117b240b2b47b0d8db5ab08ce3aa8b4b4 100644
+index 840a6af500a006b0c6b4751530b3ef4ac139c993..41b604c09e981d7e2180e4bba119bdbf3351c37c 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -612,12 +612,22 @@ impl InitialSecondaryRegistration {
+@@ -615,12 +615,22 @@ impl InitialSecondaryRegistration {
      }
  }
 
@@ -42,7 +42,7 @@ index 8304d01ac311e42cdba9e29a80fdacc21f50b2f4..5ae3660117b240b2b47b0d8db5ab08ce
      environment.user_home_dir = info.user_home_dir;
      environment.temporary_directories = info.temporary_directories;
      environment.executor_platform_os = info.platform_os;
-@@ -625,10 +635,13 @@ async fn verify_secondary_instructions(
+@@ -628,10 +638,13 @@ async fn verify_secondary_instructions(
      environment.shell_snapshot_v2_supported = info.capabilities.shell_snapshot_v2;
      let docs = verify_remote_project_instructions(config, environment)
          .await
@@ -59,7 +59,7 @@ index 8304d01ac311e42cdba9e29a80fdacc21f50b2f4..5ae3660117b240b2b47b0d8db5ab08ce
  }
 
  /// The current turn's verification may be revoked independently of future eligibility.
-@@ -2249,6 +2262,30 @@ impl ThreadEnvironments {
+@@ -2253,6 +2266,30 @@ impl ThreadEnvironments {
          rejection: &TurnEnvironmentSelection,
          turn_id: &str,
          cancelled: &CancellationToken,
@@ -90,7 +90,7 @@ index 8304d01ac311e42cdba9e29a80fdacc21f50b2f4..5ae3660117b240b2b47b0d8db5ab08ce
      ) -> Option<OnDemandGrantGuard> {
          let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
          let candidate = {
-@@ -2371,9 +2408,17 @@ impl ThreadEnvironments {
+@@ -2375,9 +2412,17 @@ impl ThreadEnvironments {
                  .and_then(OnDemandGrant::acquire);
          }
          let verified = if original.background.is_some() {
@@ -109,7 +109,7 @@ index 8304d01ac311e42cdba9e29a80fdacc21f50b2f4..5ae3660117b240b2b47b0d8db5ab08ce
          } else {
              let attempt = admission
                  .initial_recovery
-@@ -2398,13 +2443,27 @@ impl ThreadEnvironments {
+@@ -2402,13 +2447,27 @@ impl ThreadEnvironments {
                          Arc::new(bound),
                          /*shell*/ None,
                      );
@@ -140,7 +140,7 @@ index 8304d01ac311e42cdba9e29a80fdacc21f50b2f4..5ae3660117b240b2b47b0d8db5ab08ce
          };
          let Some((mut environment, revoked)) = verified else {
              return None;
-@@ -2607,7 +2666,7 @@ impl ThreadEnvironments {
+@@ -2611,7 +2670,7 @@ impl ThreadEnvironments {
                              environment.attachment.bind_environment(Arc::new(bound));
                          environment
                      };
@@ -233,10 +233,10 @@ index be93a7136f631a4d79ae094b06f88b8261453784..de4c912d54ee5895a199bad3589a168f
                          && environment.environment().check_connected_view().is_ok())
                      .then_some(environment)
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index bc548ca7b99d7468880cf7a9cc531d00dfa13c06..ca7a40dfb5117ec61176c6f11d05e1aea856be04 100644
+index 4a1e5087c803009c9e73a8a4be66e22a462d06d4..8a8156d294ec0743cdab46c89199dd840bea3fb5 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -2260,6 +2260,7 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
+@@ -2261,6 +2261,7 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
                      &CancellationToken::new(),
                  )
                  .await
@@ -244,7 +244,7 @@ index bc548ca7b99d7468880cf7a9cc531d00dfa13c06..ca7a40dfb5117ec61176c6f11d05e1ae
                  .is_none()
          );
          let inherited = environments.inherited_snapshot_now();
-@@ -2422,12 +2423,16 @@ async fn mixed_cold_resume_tracks_target_registration_at_capture(
+@@ -2423,12 +2424,16 @@ async fn mixed_cold_resume_tracks_target_registration_at_capture(
      }
  }
 
@@ -266,7 +266,7 @@ index bc548ca7b99d7468880cf7a9cc531d00dfa13c06..ca7a40dfb5117ec61176c6f11d05e1ae
      let manager = Arc::new(EnvironmentManager::default_for_tests());
      manager
          .upsert_environment("synthetic-target".into(), url, None)
-@@ -2490,9 +2495,12 @@ async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant() {
+@@ -2491,9 +2496,12 @@ async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant() {
      .await
      .expect("verification deadline");
      assert!(
@@ -281,7 +281,7 @@ index bc548ca7b99d7468880cf7a9cc531d00dfa13c06..ca7a40dfb5117ec61176c6f11d05e1ae
      assert_eq!(process_starts.load(Ordering::SeqCst), 0);
      server.abort();
      let _ = server.await;
-@@ -2692,6 +2700,7 @@ async fn restricted_worker_profile_cannot_use_replaced_registration() {
+@@ -2693,6 +2701,7 @@ async fn restricted_worker_profile_cannot_use_replaced_registration() {
                  &CancellationToken::new(),
              )
              .await
@@ -290,7 +290,7 @@ index bc548ca7b99d7468880cf7a9cc531d00dfa13c06..ca7a40dfb5117ec61176c6f11d05e1ae
          "a replacement registration must not receive the derived profile"
      );
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 384b7c836c198ba15a16804d44bcfcc9066f36cd..6a6a714c650ce478df6b408c8ab8a0d3faff106a 100644
+index dd70ce53377261cdb7bd68fbda3a743a6e7eaaa8..67c5ad4918ddda11bb2f5a509c48d86c0ce77172 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -44,6 +44,40 @@ pub(crate) struct ThreadEnvironmentDefaults {
@@ -334,7 +334,7 @@ index 384b7c836c198ba15a16804d44bcfcc9066f36cd..6a6a714c650ce478df6b408c8ab8a0d3
  impl ThreadEnvironmentDefaults {
      pub(crate) fn new(common: EnvironmentConfig, local_windows_sandbox_type: SandboxType) -> Self {
          Self {
-@@ -269,6 +303,13 @@ impl Session {
+@@ -291,6 +325,13 @@ impl Session {
              .turn_environments
              .verify_requested_default_secondary(&turn.config, rejection, &turn.sub_id, cancelled)
              .await;

@@ -11,10 +11,10 @@ index c274920dfc6dd751cb4255a77d7618ec12d98670..df7e7b9a404c3dca1daf8a34815178e6
          codex_goal_extension::install_with_backend(
              &mut builder,
 diff --git a/codex-rs/core/src/compact.rs b/codex-rs/core/src/compact.rs
-index 746f1942c4a7d3fc68e92058f29f751ede9b2d4a..04e4526af45a5d4a772a3100c25aaa2ff5f521df 100644
+index 0a37e2a6cc3667e45fc98581fbeb7f19b8c157cb..4df1736b07b5a8c1db4835d8812209b3f31fd3d2 100644
 --- a/codex-rs/core/src/compact.rs
 +++ b/codex-rs/core/src/compact.rs
-@@ -22,6 +22,8 @@ use crate::hook_runtime::PostCompactHookOutcome;
+@@ -23,6 +23,8 @@ use crate::hook_runtime::PostCompactHookOutcome;
  use crate::hook_runtime::PreCompactHookOutcome;
  use crate::hook_runtime::run_post_compact_hooks;
  use crate::hook_runtime::run_pre_compact_hooks;
@@ -23,7 +23,7 @@ index 746f1942c4a7d3fc68e92058f29f751ede9b2d4a..04e4526af45a5d4a772a3100c25aaa2f
  use crate::responses_metadata::CodexResponsesMetadata;
  use crate::responses_metadata::CompactionTurnMetadata;
  use crate::session::FileAudioDurations;
-@@ -477,6 +479,7 @@ async fn run_compact_task_inner_impl(
+@@ -478,6 +480,7 @@ async fn run_compact_task_inner_impl(
      let summary_text = format!("{SUMMARY_PREFIX}\n{summary_suffix}");
 
      let mut new_history = build_compacted_history(&history_snapshot, &summary_text);
@@ -82,7 +82,7 @@ index c1dde7d9d67c56b070e28448485c4afe392f849b..21b1bf6aa17c2403f5488872cfe493b4
  fn rewritten_output_preserves_harness_metadata() {
      let envelope = ResponseItemEnvelope {
 diff --git a/codex-rs/core/src/compact_remote_v2.rs b/codex-rs/core/src/compact_remote_v2.rs
-index fa0956e8aa3a0e91659e17867ca48c17f16a5c62..2f0b2e9bd768dbc9c37bb06a3d9e369654015369 100644
+index 73239938739079ba66cfa5bbbd7f9365e325b0e9..cfc3c8c9712fe942ded2992d9ad60a863924ad23 100644
 --- a/codex-rs/core/src/compact_remote_v2.rs
 +++ b/codex-rs/core/src/compact_remote_v2.rs
 @@ -19,6 +19,7 @@ use crate::compact::CompactionAnalyticsAttempt;
@@ -94,7 +94,7 @@ index fa0956e8aa3a0e91659e17867ca48c17f16a5c62..2f0b2e9bd768dbc9c37bb06a3d9e3696
  use crate::compact_model_fallback::record_model_fallback;
  use crate::compact_model_fallback::should_retry_with_current_model;
 diff --git a/codex-rs/core/src/compact_remote_v2_installation.rs b/codex-rs/core/src/compact_remote_v2_installation.rs
-index 91dfa3e365dde617acc0c6cf4b4714119bf05def..45cc3e7ece64834cf3f983e2e783aa0eff527f05 100644
+index 203242e3e6e1c448fbe3da27ff8a089b498435a4..56b652b496fdb91b9cbce16b5359eb9ef4fff27c 100644
 --- a/codex-rs/core/src/compact_remote_v2_installation.rs
 +++ b/codex-rs/core/src/compact_remote_v2_installation.rs
 @@ -226,18 +226,19 @@ async fn build_and_install_compaction(
@@ -1190,7 +1190,7 @@ index 0000000000000000000000000000000000000000..ec21030fe941b331d166492ba9bc1c92
 +    assert!(!is_independent_thread_message(&message.item));
 +}
 diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
-index d4b3105e2e8ce34deaf73b230276c62d902908be..d70baa47387f28ce2b4a9631ae2aa1f9b82f5505 100644
+index 5bd1f782bf17ba1634ab6e4d52edd4debdd095d9..314293617ca609aa395217252fe0a6877ea5d629 100644
 --- a/codex-rs/core/src/lib.rs
 +++ b/codex-rs/core/src/lib.rs
 @@ -101,6 +101,8 @@ pub use rollout_budget::RolloutBudget;
@@ -1203,10 +1203,10 @@ index d4b3105e2e8ce34deaf73b230276c62d902908be..d70baa47387f28ce2b4a9631ae2aa1f9
  mod code_mode_host;
  mod codex_delegate;
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index ae3a371703fa3257bd5b3220904b618f83ebefc1..6736fedae311284d570c069662716bb5c3600238 100644
+index 088755a797c5c24f45f9628e2beb656e14ba39d7..8a5d85706642aae4b514fddafe5dcda7dfab8d93 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -5829,6 +5829,7 @@ impl Session {
+@@ -5896,6 +5896,7 @@ impl Session {
              executor_hook_sources,
              mcp,
              required_mcp_servers: required_servers.to_vec(),
@@ -1215,7 +1215,7 @@ index ae3a371703fa3257bd5b3220904b618f83ebefc1..6736fedae311284d570c069662716bb5
              loaded_agents_md,
              context_transition: Default::default(),
 diff --git a/codex-rs/core/src/session/step_context.rs b/codex-rs/core/src/session/step_context.rs
-index fd7c381dd0c7863e9f6322b6be9763167fc4a2c1..be7273dd9a0318aef7efd53d55bc1015c22c0f3c 100644
+index 892de5aedfbd8544e55c776f52bc97a6ec93ce3e..7c765e23aa428352edfd65073a1521907939f867 100644
 --- a/codex-rs/core/src/session/step_context.rs
 +++ b/codex-rs/core/src/session/step_context.rs
 @@ -22,7 +22,7 @@ use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
@@ -1227,7 +1227,7 @@ index fd7c381dd0c7863e9f6322b6be9763167fc4a2c1..be7273dd9a0318aef7efd53d55bc1015
  use codex_protocol::items::ModelInvocationContext;
  use codex_protocol::protocol::TurnContextItem;
  use tokio_util::sync::CancellationToken;
-@@ -76,6 +76,8 @@ pub(crate) struct StepContext {
+@@ -78,6 +78,8 @@ pub(crate) struct StepContext {
      /// A model reroute preserves these names when it rebuilds the step so steering input does not
      /// lose a server that was not required by the original turn input.
      pub(crate) required_mcp_servers: Vec<String>,
@@ -1237,10 +1237,10 @@ index fd7c381dd0c7863e9f6322b6be9763167fc4a2c1..be7273dd9a0318aef7efd53d55bc1015
      pub(crate) tool_router: Arc<ToolRouter>,
      /// The canonical AGENTS.md value observed with this environment snapshot.
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index e30caeffdce45d6373a59f17c4c1447bf9e85332..3445442d55f7d81de956fbe1c028805bf1ea1fd6 100644
+index 4e01f52909c5449eaeb10181a21c02fb94eb0577..41d8cdb7af2f03281ac030d086969f53389d7119 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -341,6 +341,7 @@ impl StepContext {
+@@ -342,6 +342,7 @@ impl StepContext {
                  &turn.config,
              ))),
              required_mcp_servers: Vec::new(),
@@ -1249,10 +1249,10 @@ index e30caeffdce45d6373a59f17c4c1447bf9e85332..3445442d55f7d81de956fbe1c028805b
                  ToolRegistry::empty_for_test(),
                  Vec::new(),
 diff --git a/codex-rs/core/src/tools/spec_plan.rs b/codex-rs/core/src/tools/spec_plan.rs
-index 8c83929c96204e3d1051d0d293cbe80982d0b257..fb6e2fb8944a1315bd2b42d1913dafedd1c64432 100644
+index 0795df31464064627529172727a86320a8b32672..13b96cc60125c934fd327b0ddc8ec07114665d78 100644
 --- a/codex-rs/core/src/tools/spec_plan.rs
 +++ b/codex-rs/core/src/tools/spec_plan.rs
-@@ -159,6 +159,8 @@ pub(crate) fn build_tool_router(
+@@ -176,6 +176,8 @@ pub(crate) fn build_tool_router(
      let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&session.tool_policy));
      add_core_tool_sources(&context, &mut registry);
 
