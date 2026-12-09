@@ -27,6 +27,7 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::PermissionProfile;
+use codex_protocol::models::PermissionProfileSnapshot;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
@@ -444,6 +445,55 @@ impl DefaultSecondaryEnvironment {
             Self::InitiallyUnavailable(original) => original.rejection == *current,
         }
     }
+
+    fn is_revoked(&self) -> bool {
+        matches!(self, Self::InitiallyUnavailable(original) if original.revoked.is_cancelled())
+    }
+}
+
+/// Adds verified-owner eligibility without replacing unrelated child defaults.
+pub(crate) fn merge_deferred_default_secondaries(
+    existing: &mut Vec<DefaultSecondaryEnvironment>,
+    selections: &[TurnEnvironmentSelection],
+    candidates: Vec<DefaultSecondaryEnvironment>,
+) -> bool {
+    let Some((primary, secondaries)) = selections.split_first() else {
+        return false;
+    };
+    if primary.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
+        || primary.config != EnvironmentConfigState::FromThread
+    {
+        return false;
+    }
+    for candidate in candidates {
+        if candidate.is_revoked() {
+            continue;
+        }
+        let Some(selection) = secondaries
+            .iter()
+            .find(|selection| candidate.matches_saved_selection(selection))
+        else {
+            continue;
+        };
+        if !existing
+            .iter()
+            .any(|default| default.matches_saved_selection(selection) && !default.is_revoked())
+        {
+            existing.retain(|default| {
+                !default.matches_saved_selection(selection) || !default.is_revoked()
+            });
+            existing.push(candidate);
+        }
+    }
+    // A different parent turn may make another rejected worker eligible later.
+    secondaries
+        .iter()
+        .filter(|selection| selection.config == EnvironmentConfigState::StartupUnavailable)
+        .all(|selection| {
+            existing
+                .iter()
+                .any(|default| default.matches_saved_selection(selection) && !default.is_revoked())
+        })
 }
 
 /// The rejected selection and the single registration eligible for later verification.
@@ -2860,6 +2910,54 @@ impl TurnEnvironmentSnapshot {
             ids.push(id);
         }
         Ok(ids)
+    }
+
+    /// A profile mismatch must not borrow configuration from the parent.
+    pub(crate) fn discard_inherited_environment_authority(&mut self) {
+        self.inherited_default_secondaries.clear();
+        // Failed entries can also retain a Ready owner configuration. Thread-owned
+        // selections are reconstructed separately from the child's checkpoint.
+        for environment in &mut self.environments {
+            if let Some(rejection) = environment.inheritance_rejection().cloned() {
+                *environment = TurnEnvironmentState::initial_recovery_denied(rejection);
+            }
+        }
+        self.environments.retain(|environment| {
+            matches!(
+                environment,
+                TurnEnvironmentState::Failed { selection, .. }
+                    if selection.config == EnvironmentConfigState::StartupUnavailable
+            )
+        });
+    }
+
+    /// Compares inherited eligibility against the child's retained concrete permissions.
+    pub(crate) fn rebind_inherited_secondary_permission_profile(
+        &mut self,
+        live: &PermissionProfileSnapshot,
+        retained: &PermissionProfileSnapshot,
+    ) {
+        self.inherited_default_secondaries.retain_mut(|inherited| {
+            // The parent's symbolic roots must grant exactly the child's permissions on this worker.
+            if let EnvironmentConfigState::Ready(config) = &mut inherited.selection.config
+                && (config.permission_profile == *live || config.permission_profile == *retained)
+                && live
+                    .permission_profile()
+                    .clone()
+                    .materialize_project_roots_with_path_uris(&inherited.selection.workspace_roots)
+                    == retained
+                        .permission_profile()
+                        .clone()
+                        .materialize_project_roots_with_path_uris(
+                            &inherited.selection.workspace_roots,
+                        )
+            {
+                config.permission_profile = retained.clone();
+                true
+            } else {
+                false
+            }
+        });
     }
 
     pub(crate) fn inherited_default_secondary_count(&self) -> usize {
