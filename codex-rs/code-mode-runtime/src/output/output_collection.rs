@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 
 use super::CollectedOutput;
 use super::OutputOmission;
+use super::item_allocated_bytes;
 
 use codex_code_mode_protocol::FunctionCallOutputContentItem as OutputItem;
 use codex_utils_output_truncation::OutputBoundary;
@@ -27,6 +28,16 @@ enum RetainedItem {
     Gap(OutputOmission),
 }
 
+fn items_allocated_bytes<'a>(
+    capacity: usize,
+    items: impl Iterator<Item = &'a RetainedItem>,
+) -> usize {
+    items.fold(
+        capacity.saturating_mul(std::mem::size_of::<RetainedItem>()),
+        |total, item| total.saturating_add(item.allocated_bytes()),
+    )
+}
+
 /// Store a partially evicted suffix in blocks so later writes can release
 /// its oldest bytes without copying the rest. Only the first block has an offset.
 #[derive(Clone, Debug)]
@@ -40,6 +51,20 @@ struct PartialText {
 }
 
 impl RetainedItem {
+    fn allocated_bytes(&self) -> usize {
+        match self {
+            Self::Content(item) => item_allocated_bytes(item),
+            Self::Partial(text) => text.blocks.iter().fold(
+                std::mem::size_of::<PartialText>().saturating_add(
+                    text.blocks
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<String>()),
+                ),
+                |total, block| total.saturating_add(block.capacity()),
+            ),
+            Self::Gap(_) => 0,
+        }
+    }
     fn retain(mut item: OutputItem) -> Self {
         let payload = match &mut item {
             OutputItem::InputImage { image_url, .. } => image_url,
@@ -435,6 +460,19 @@ impl HeadTailOutput {
 }
 
 impl BoundedOutput {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        let retained = match &self.state {
+            Retention::Open(open) => {
+                items_allocated_bytes(open.items.capacity(), open.items.iter())
+            }
+            Retention::HeadTail(split) => {
+                items_allocated_bytes(split.head.capacity(), split.head.iter()).saturating_add(
+                    items_allocated_bytes(split.tail.capacity(), split.tail.iter()),
+                )
+            }
+        };
+        std::mem::size_of::<Self>().saturating_add(retained)
+    }
     /// A completed error is one logical text item, including its label. Do not
     /// allocate an arbitrarily large formatted copy before selecting its output.
     pub(crate) fn push_error(&mut self, error: &str) {
