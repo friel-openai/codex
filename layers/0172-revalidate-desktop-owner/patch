@@ -1,0 +1,342 @@
+diff --git a/codex-rs/config/src/cloud_config_bundle.rs b/codex-rs/config/src/cloud_config_bundle.rs
+index fa40786bbd78a0782dd31c72e5f268c7a9192832..4ade08df79d2352f52d55ff89d82d78eaec422f8 100644
+--- a/codex-rs/config/src/cloud_config_bundle.rs
++++ b/codex-rs/config/src/cloud_config_bundle.rs
+@@ -361,6 +361,13 @@ pub enum CloudConfigBundleBindingStatus {
+ }
+
+ impl CloudConfigBundleBinding {
++    /// A newer revision of the same authority, not a replacement policy source.
++    /// The caller must still hold a current read guard through publication.
++    pub fn supersedes(&self, previous: &Self) -> bool {
++        matches!((self.revision, previous.revision), (Some(next), Some(old)) if next > old)
++            && self.policy.0.same_channel(&previous.policy.0)
++    }
++
+     /// Wait until this delivered policy no longer authorizes its EMA owner.
+     pub async fn invalidated(&self) {
+         let mut changes = self.policy.0.subscribe();
+diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
+index 1a20799c18f299487c36ee9856461dc7a609af91..13cf2a66e365da624c885811a490a25860c17e8d 100644
+--- a/codex-rs/core/src/session/config_refresh.rs
++++ b/codex-rs/core/src/session/config_refresh.rs
+@@ -150,6 +150,24 @@ impl Session {
+         next_config: Config,
+         scope: RuntimeConfigRefresh,
+     ) -> ConfigRefreshOutcome {
++        match self
++            .publish_config_refresh(expected_config, next_config, scope, None)
++            .await
++        {
++            Ok(_) => ConfigRefreshOutcome::Published,
++            Err(outcome) => outcome,
++        }
++    }
++
++    /// Desktop must verify the exact owner we published, not whichever owner
++    /// is current after hook refresh and enterprise revocation have completed.
++    pub(super) async fn publish_config_refresh(
++        &self,
++        expected_config: Arc<Config>,
++        next_config: Config,
++        scope: RuntimeConfigRefresh,
++        desktop: Option<&crate::config::DesktopMcpUpdate>,
++    ) -> Result<Arc<Config>, ConfigRefreshOutcome> {
+         let (mut config, mut outcome, rejection_kind) =
+             match expected_config.resolve_runtime_refresh(&next_config, scope) {
+                 Ok(config) => (config, ConfigRefreshOutcome::Published, None),
+@@ -232,6 +250,24 @@ impl Session {
+         let (previous_config, new_config) = {
+             let mut state = self.state.lock().await;
+             let current = &state.session_configuration.original_config_do_not_use;
++            if let Some(desktop) = desktop {
++                let session = &state.session_configuration;
++                if state.shutting_down
++                    || session.parent_thread_id.is_some()
++                    || !Arc::ptr_eq(current, &desktop.owner)
++                    || session.thread_settings_snapshot(&session.environments) != desktop.settings
++                {
++                    return Err(ConfigRefreshOutcome::Stale);
++                }
++                // Reload merges retained layers. A Desktop echo must not
++                // publish a different MCP registration from that merge.
++                if outcome != ConfigRefreshOutcome::Published
++                    || config.mcp_servers.get() != current.mcp_servers.get()
++                    || desktop.validate_reload(&config).is_err()
++                {
++                    return Err(ConfigRefreshOutcome::Rejected);
++                }
++            }
+             if !Arc::ptr_eq(current, &expected_config) {
+                 let snapshots = &state.guardian_config_snapshots;
+                 if !matches!(scope, RuntimeConfigRefresh::Mcp)
+@@ -242,7 +278,7 @@ impl Session {
+                         .iter()
+                         .any(|owner| std::ptr::eq(owner.as_ptr(), Arc::as_ptr(&expected_config)))
+                 {
+-                    return ConfigRefreshOutcome::Stale;
++                    return Err(ConfigRefreshOutcome::Stale);
+                 }
+                 // All MCP inputs still belong to the captured owner. Carry forward
+                 // the Guardian policy that was published while we loaded them.
+@@ -260,7 +296,10 @@ impl Session {
+                 .unwrap_or(CloudConfigBundleBindingStatus::Current);
+             match policy_status {
+                 CloudConfigBundleBindingStatus::Current => {}
+-                CloudConfigBundleBindingStatus::Stale => return ConfigRefreshOutcome::Stale,
++                CloudConfigBundleBindingStatus::Stale => return Err(ConfigRefreshOutcome::Stale),
++                CloudConfigBundleBindingStatus::Suspended if desktop.is_some() => {
++                    return Err(ConfigRefreshOutcome::Stale);
++                }
+                 CloudConfigBundleBindingStatus::Suspended => {
+                     // Publish ordinary changes under the last valid requirements,
+                     // but revoke enterprise authority until a valid policy is loaded.
+@@ -387,7 +426,11 @@ impl Session {
+         }
+         self.emit_config_changed_contributors(previous_config.as_ref(), new_config.as_ref());
+         self.schedule_mcp_prewarm();
+-        self.refresh_hooks(config).await;
+-        outcome
++        self.refresh_hooks(Arc::clone(&config)).await;
++        if outcome == ConfigRefreshOutcome::Published {
++            Ok(config)
++        } else {
++            Err(outcome)
++        }
+     }
+ }
+diff --git a/codex-rs/core/src/session/config_refresh_tests.rs b/codex-rs/core/src/session/config_refresh_tests.rs
+index e85f6037d6f540fb917dc3d45e1a30ad717cbf50..5c168db87a51267da4faf21fa1f9fb03b16dbe67 100644
+--- a/codex-rs/core/src/session/config_refresh_tests.rs
++++ b/codex-rs/core/src/session/config_refresh_tests.rs
+@@ -11,6 +11,128 @@ use codex_config::test_support::CloudConfigBundleFixture;
+ use codex_exec_server::LOCAL_FS;
+ use pretty_assertions::assert_eq;
+
++#[tokio::test]
++async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication() {
++    use crate::config::DesktopMcpUpdate;
++    use codex_config::CloudConfigBundleBindingStatus;
++    use serde_json::json;
++    use wiremock::ResponseTemplate;
++
++    let server = wiremock::MockServer::start().await;
++    wiremock::Mock::given(wiremock::matchers::method("POST"))
++        .and(wiremock::matchers::path("/mcp"))
++        .and(wiremock::matchers::header(
++            "authorization",
++            "Bearer fixture",
++        ))
++        .respond_with(|http: &wiremock::Request| {
++            let request: serde_json::Value = http.body_json().unwrap();
++            let id = &request["id"];
++            let result = match request["method"].as_str() {
++                Some("initialize") => json!({
++                    "protocolVersion": "2025-11-25",
++                    "serverInfo": {"name": "desktop", "version": "1"},
++                    "capabilities": {"tools": {}},
++                }),
++                Some("tools/list") => json!({"tools": []}),
++                Some("server/discover") => {
++                    return ResponseTemplate::new(200).set_body_json(json!({
++                        "jsonrpc": "2.0", "id": id,
++                        "error": {"code": -32601, "message": "method not found"},
++                    }));
++                }
++                _ => return ResponseTemplate::new(202),
++            };
++            ResponseTemplate::new(200)
++                .set_body_json(json!({"jsonrpc": "2.0", "id": id, "result": result}))
++        })
++        .mount(&server)
++        .await;
++    let (session, _) = make_session_and_context().await;
++    let session = Arc::new(session);
++    let policy = CloudConfigBundlePolicy::default();
++    let mut cloud = CloudConfigBundleSnapshot {
++        bundle: Ok(None),
++        binding: None,
++        config_server: None,
++    };
++    policy.publish_snapshot(&mut cloud);
++    let mut config = session.get_config().await.as_ref().clone();
++    config.config_layer_stack = config
++        .config_layer_stack
++        .with_cloud_config_binding(cloud.binding.take());
++    session
++        .state
++        .lock()
++        .await
++        .session_configuration
++        .original_config_do_not_use = Arc::new(config);
++    let settings = session.thread_settings_snapshot().await;
++    let mut registration = toml::toml! {
++        enabled_tools = ["create_thread"]
++        default_tools_approval_mode = "prompt"
++        http_headers.Authorization = "Bearer fixture"
++    };
++    registration.insert("url".into(), format!("{}/mcp", server.uri()).into());
++    let attach = DesktopMcpUpdate::prepare(
++        session.get_config().await,
++        settings.clone(),
++        registration.clone().into(),
++    )
++    .unwrap();
++    session
++        .reattach_desktop_mcp(&attach, &attach.next)
++        .await
++        .unwrap();
++    let echo = DesktopMcpUpdate::prepare(
++        session.get_config().await,
++        settings.clone(),
++        registration.into(),
++    )
++    .unwrap();
++
++    // The original requirements return at a new revision. Neither a suspended
++    // binding nor another policy source is a valid successor.
++    let changed =
++        CloudConfigBundleFixture::enterprise_requirement("guardian_policy_config = 'next'")
++            .into_bundle();
++    policy.observe_remote_bundle(&changed).unwrap();
++    assert!(
++        session
++            .reattach_desktop_mcp(&echo, &echo.next)
++            .await
++            .is_err()
++    );
++    policy
++        .observe_remote_bundle(&codex_config::CloudConfigBundle::default())
++        .unwrap();
++    policy.publish_snapshot(&mut cloud);
++    let mut latest = echo.next.as_ref().clone();
++    let binding = cloud.binding.take();
++    CloudConfigBundlePolicy::default().publish_snapshot(&mut cloud);
++    latest.config_layer_stack = latest
++        .config_layer_stack
++        .with_cloud_config_binding(cloud.binding.take());
++    assert!(session.reattach_desktop_mcp(&echo, &latest).await.is_err());
++    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
++
++    latest.config_layer_stack = latest.config_layer_stack.with_cloud_config_binding(binding);
++    session.reattach_desktop_mcp(&echo, &latest).await.unwrap();
++    let refreshed = session.get_config().await;
++    assert!(!Arc::ptr_eq(&refreshed, &echo.owner));
++    assert_eq!(
++        refreshed
++            .config_layer_stack
++            .cloud_config_binding()
++            .unwrap()
++            .read()
++            .status,
++        CloudConfigBundleBindingStatus::Current
++    );
++    assert_eq!(session.thread_settings_snapshot().await, settings);
++    assert!(session.reattach_desktop_mcp(&echo, &latest).await.is_err());
++}
++
+ #[tokio::test]
+ async fn guardian_refresh_reports_a_suspended_live_update() -> anyhow::Result<()> {
+     struct TestPolicyLoader {
+diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
+index 413cb361fc56b6eaf20e58ce84fa3e3494a6c444..1a1284928d0c37a13c38da62d317551b421d0009 100644
+--- a/codex-rs/core/src/session/mcp.rs
++++ b/codex-rs/core/src/session/mcp.rs
+@@ -546,6 +546,7 @@ impl Session {
+         resolved: &Config,
+     ) -> Result<(), &'static str> {
+         use crate::config::DesktopMcpUpdate;
++        use codex_config::CloudConfigBundleBindingStatus;
+         use codex_protocol::mcp::McpServerConnectionStatus;
+
+         const STALE: &str = "thread or policy changed during Desktop MCP attach; retry resume";
+@@ -582,33 +583,66 @@ impl Session {
+         } else {
+             !enabled && unchanged && previous.is_none_or(|server| !server.config().enabled)
+         };
++        if self.services.mcp_tool_snapshot.lock().await.is_some() {
++            return Err("Desktop MCP cannot replace an inherited tool catalog");
++        }
++        let latest_policy = resolved.config_layer_stack.cloud_config_binding();
++        let refreshed_owner;
++        // A stale policy revision alone cannot be repaired by another resume.
++        // For an exact echo, use the normal per-thread MCP reload to install
++        // its successor. Never implicitly change requirements or registrations.
++        let can_refresh = unchanged
++            && desired.is_some()
++            && update
++                .owner
++                .config_layer_stack
++                .cloud_config_binding()
++                .is_some_and(|previous| {
++                    previous.read().status == CloudConfigBundleBindingStatus::Stale
++                        && latest_policy.is_some_and(|latest| latest.supersedes(previous))
++                })
++            && resolved.config_layer_stack.requirements()
++                == update.owner.config_layer_stack.requirements()
++            && resolved.mcp_servers.get() == update.owner.mcp_servers.get()
++            && resolved.mcp_enterprise_managed_auth == update.owner.mcp_enterprise_managed_auth;
++        let owner = if can_refresh {
++            refreshed_owner = Box::pin(self.publish_config_refresh(
++                Arc::clone(&update.owner),
++                resolved.clone(),
++                crate::config::RuntimeConfigRefresh::Mcp,
++                Some(update),
++            ))
++            .await
++            .map_err(|_| STALE)?;
++            update.validate_reload(&refreshed_owner)?;
++            &refreshed_owner
++        } else {
++            &update.owner
++        };
+         {
+-            if self.services.mcp_tool_snapshot.lock().await.is_some() {
+-                return Err("Desktop MCP cannot replace an inherited tool catalog");
+-            }
+             let mut state = self.state.lock().await;
+             let current = &state.session_configuration;
+             if current.parent_thread_id.is_some() {
+                 return Err("Desktop MCP must be configured on the owning thread");
+             }
+             if state.shutting_down
+-                || !Arc::ptr_eq(&current.original_config_do_not_use, &update.owner)
++                || !Arc::ptr_eq(&current.original_config_do_not_use, owner)
+                 || current.thread_settings_snapshot(&current.environments) != update.settings
+             {
+                 return Err(STALE);
+             }
+-            let active_policy = update.owner.config_layer_stack.cloud_config_binding();
+-            let latest_policy = resolved.config_layer_stack.cloud_config_binding();
++            let active_policy = owner.config_layer_stack.cloud_config_binding();
+             // The two bindings can share a lock. Hold only the fresh policy through publication.
+             if active_policy.is_some_and(|policy| {
+-                policy.read().status != codex_config::CloudConfigBundleBindingStatus::Current
++                policy.read().status != CloudConfigBundleBindingStatus::Current
+             }) {
+                 return Err(STALE);
+             }
+             let latest_guard = latest_policy.map(codex_config::CloudConfigBundleBinding::read);
+-            if latest_guard.as_ref().is_some_and(|guard| {
+-                guard.status != codex_config::CloudConfigBundleBindingStatus::Current
+-            }) {
++            if latest_guard
++                .as_ref()
++                .is_some_and(|guard| guard.status != CloudConfigBundleBindingStatus::Current)
++            {
+                 return Err(STALE);
+             }
+             if ready && !self.mcp_refresh.is_pending() {
+@@ -650,11 +684,7 @@ impl Session {
+         } else if registration.is_some_and(|server| server.config().enabled) {
+             return Err(UNAVAILABLE);
+         }
+-        let owner = if unchanged {
+-            &update.owner
+-        } else {
+-            &update.next
+-        };
++        let owner = if unchanged { owner } else { &update.next };
+         if !Arc::ptr_eq(&self.get_config().await, owner) {
+             return Err(STALE);
+         }
