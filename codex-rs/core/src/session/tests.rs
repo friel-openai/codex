@@ -5286,6 +5286,7 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
     };
     let authoritative_turn_id = "authoritative-parent-turn".to_string();
     let authoritative_turn_attribution = codex_history::TurnAttribution {
+        client_turn_id: None,
         turn_id: authoritative_turn_id.clone(),
         turn_trigger: Some("automation".to_owned()),
         parent_turn_id: Some("parent-request-turn".to_owned()),
@@ -5860,6 +5861,7 @@ async fn assert_prepared_paginated_fork_preserves_parent_model_messages(
     );
     source_store
         .create_thread(codex_thread_store::CreateThreadParams {
+            last_inherited_turn_id: None,
             creator_user_id: None,
             creator_account_id: None,
             session_id: source_thread_id.into(),
@@ -7423,6 +7425,7 @@ async fn failed_compaction_restores_state_and_allows_persisted_continuation(pref
     };
     let (_, history_reset) = session.history_reset().await;
     session.state.lock().await.turn_attribution = Some(codex_history::TurnAttribution {
+        client_turn_id: None,
         turn_id: turn_context.sub_id.clone(),
         turn_trigger: Some("failed-checkpoint-control".into()),
         parent_turn_id: Some("parent-before-failure".into()),

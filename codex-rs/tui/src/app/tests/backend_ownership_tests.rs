@@ -148,6 +148,7 @@ async fn startup_fallback_requires_no_established_backend() -> Result<()> {
     };
     for selection in [
         SessionSelection::Resume(selected.clone()),
+        SessionSelection::Side(selected.clone()),
         SessionSelection::Fork(selected),
         SessionSelection::StartFresh,
     ] {
@@ -271,6 +272,7 @@ async fn startup_rejects_foreign_resume_and_fork_before_requests() -> Result<()>
     for selection in [
         SessionSelection::Resume(target.clone()),
         SessionSelection::Fork(target.clone()),
+        SessionSelection::Side(target.clone()),
     ] {
         let (mut server, requests, proxy) = start_recording_app_server(
             &app.config,
