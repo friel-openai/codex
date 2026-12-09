@@ -522,6 +522,7 @@ async fn mismatched_child_profile_drops_ready_starting_and_failed_owner_authorit
         ShellSnapshot::disabled(),
         TurnEnvironmentSnapshot::default(),
         /*non_blocking_snapshots*/ false,
+        /*executor_discovery*/ None,
     );
     environments.update_selections(&[local, ready_worker.clone()]);
     let starting = environments.snapshot_now();
@@ -1609,6 +1610,7 @@ async fn verified_default_secondary_cannot_be_reused_after_owner_configuration()
         ShellSnapshot::disabled(),
         TurnEnvironmentSnapshot::default(),
         /*non_blocking_snapshots*/ false,
+        /*executor_discovery*/ None,
     );
     environments.update_configured_selections(&selections);
     environments.update_selections(&selections);

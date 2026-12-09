@@ -3,6 +3,7 @@
 use super::*;
 use crate::StartThreadOptions;
 use crate::ThreadManager;
+use crate::guardian::GuardianReviewerInference;
 use codex_config::CloudConfigBundlePolicy;
 use codex_config::CloudConfigBundleSnapshot;
 use codex_config::loader::load_guardian_policy_snapshot;
@@ -173,6 +174,53 @@ async fn runtime_servers(session: &Session) -> HashMap<String, McpServerConfig> 
             .to_mcp_config(session.services.plugins_manager.as_ref())
             .await,
     )
+}
+
+#[tokio::test]
+async fn host_selected_guardian_ignores_actor_routing_on_refresh() {
+    let (session, _) = make_session_and_context().await;
+    let turn = session.new_default_turn().await;
+    let before = session.get_config().await;
+    let inference = crate::guardian::GuardianInferenceContext::resolve(
+        &before,
+        &crate::config::GuardianInferenceProvider {
+            id: before.model_provider_id.clone(),
+            info: before.model_provider.clone(),
+        },
+        codex_model_provider::ProviderAuthContext {
+            credentials: Arc::clone(&session.services.auth_manager),
+            runtime_auth: None,
+        },
+        turn.provider.clone(),
+        Arc::clone(&session.services.models_manager),
+    );
+    session
+        .services
+        .thread_extension_data
+        .insert(GuardianReviewerInference(Arc::new(inference)));
+    let mut incoming = before.as_ref().clone();
+    incoming.auto_review_use_ultrafast = true;
+    incoming.custom_models.insert(
+        turn.model_info().slug.clone(),
+        codex_models_manager::CustomModelConfig {
+            model: "actor-only-model".to_owned(),
+            routing_profile: None,
+            model_context_window: None,
+            model_auto_compact_token_limit: None,
+            trust_candidate_constraints: false,
+        },
+    );
+    assert_eq!(
+        session.refresh_runtime_config(before, incoming).await,
+        crate::ConfigRefreshOutcome::Published
+    );
+    let refreshed = session.new_default_turn().await;
+    assert!(!refreshed.config.auto_review_use_ultrafast);
+    assert!(refreshed.config.custom_models.is_empty());
+    assert_eq!(
+        refreshed.model_info().request_model_slug(),
+        turn.model_info().request_model_slug()
+    );
 }
 
 #[tokio::test]

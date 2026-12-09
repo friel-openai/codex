@@ -1211,7 +1211,10 @@ impl TurnContext {
         Some(routed)
     }
 
-    pub(crate) fn to_turn_context_item(&self) -> TurnContextItem {
+    pub(super) fn context_item_with_mode(
+        &self,
+        collaboration_mode: Option<CollaborationMode>,
+    ) -> TurnContextItem {
         #[allow(deprecated)]
         let cwd = self.cwd.clone();
         TurnContextItem {
@@ -1981,6 +1984,7 @@ impl Session {
                         .as_ref()
                         .map(|_| current.config.code_mode.direct_only_tool_namespaces.clone()),
                     final_output_json_schema: current.final_output_json_schema.clone(),
+                    prompt_cache_ttl: current.prompt_cache_ttl,
                     allow_initial_default_recovery: false,
                     cyber_access_program: current.cyber_access_program,
                     ..Default::default()
