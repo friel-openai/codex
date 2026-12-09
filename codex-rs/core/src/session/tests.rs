@@ -957,6 +957,135 @@ async fn interrupting_regular_turn_waiting_on_startup_prewarm_emits_turn_aborted
     assert!(duration_ms.is_some());
 }
 
+#[tokio::test]
+async fn interrupting_stalled_startup_records_acknowledged_steers_in_order() {
+    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+    sess.set_session_startup_prewarm(
+        crate::session::startup_prewarm::SessionStartupPrewarmHandle::new(
+            tokio::spawn(std::future::pending()),
+            std::time::Instant::now(),
+            crate::client::WEBSOCKET_CONNECT_TIMEOUT,
+        ),
+    )
+    .await;
+    sess.spawn_task(
+        Arc::clone(&tc),
+        vec![TurnInput::UserInput {
+            metadata: Default::default(),
+            content: vec![ResolvedUserInput::text("original".to_string())],
+            client_id: None,
+        }],
+        crate::tasks::RegularTask::new(),
+    )
+    .await;
+    let first = timeout(StdDuration::from_secs(2), rx.recv())
+        .await
+        .expect("turn should start before prewarm completes")
+        .expect("channel open");
+    assert!(matches!(first.msg, EventMsg::TurnStarted(_)));
+    for text in ["first steer", "second steer"] {
+        let submission = submit_steer_only(
+            &sess,
+            vec![ResolvedUserInput::text(text.to_string())],
+            &tc.sub_id,
+        )
+        .await;
+        assert!(matches!(submission, TurnInputSubmission::Steered { .. }));
+    }
+
+    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
+    let mut completed = Vec::new();
+    loop {
+        match rx.try_recv().expect("missing TurnAborted").msg {
+            EventMsg::TurnAborted(_) => break,
+            EventMsg::ItemCompleted(ItemCompletedEvent {
+                item: TurnItem::UserMessage(UserMessageItem { content, .. }),
+                ..
+            }) => completed.push(content),
+            _ => {}
+        }
+    }
+    let expected = ["original", "first steer", "second steer"];
+    assert_eq!(
+        completed,
+        expected.map(|text| vec![UserInput::Text {
+            text: text.to_string(),
+            text_elements: Vec::new(),
+        }])
+    );
+    let history = raw_history_items(&sess.clone_history().await);
+    let recorded = history
+        .iter()
+        .filter_map(|item| match item {
+            ResponseItem::Message { role, content, .. } if role == "user" => {
+                match content.as_slice() {
+                    [ContentItem::InputText { text }] if expected.contains(&text.as_str()) => {
+                        Some(text.as_str())
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(recorded, expected);
+}
+
+#[tokio::test]
+async fn interrupt_never_replays_an_uninspected_steer_or_starts_its_hook() {
+    let (sess, rx) = make_session_with_config_and_rx(|config| {
+        config.bypass_hook_trust = true;
+        config.features.enable(Feature::CodexHooks).unwrap();
+        config.config_layer_stack = config
+            .config_layer_stack
+            .with_user_config(
+                &config.codex_home.join(CONFIG_TOML_FILE),
+                toml::from_str(
+                    r#"[[hooks.UserPromptSubmit]]
+hooks = [{ type = "command", command = "echo inspect" }]"#,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+    })
+    .await
+    .expect("configure submit hook");
+    let tc = sess.new_default_turn().await;
+    sess.spawn_task(
+        Arc::clone(&tc),
+        Vec::new(),
+        NeverEndingTask {
+            kind: TaskKind::Regular,
+            listen_to_cancellation_token: true,
+        },
+    )
+    .await;
+    let submission = submit_steer_only(
+        &sess,
+        vec![ResolvedUserInput::text("uninspected".to_string())],
+        &tc.sub_id,
+    )
+    .await;
+    assert!(matches!(submission, TurnInputSubmission::Steered { .. }));
+    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
+    let mut warned = false;
+    loop {
+        match rx.try_recv().expect("missing TurnAborted").msg {
+            EventMsg::TurnAborted(_) => break,
+            EventMsg::Warning(warning) if warning.message.contains("UserPromptSubmit") => {
+                warned = true
+            }
+            EventMsg::HookStarted(_)
+            | EventMsg::ItemCompleted(ItemCompletedEvent {
+                item: TurnItem::UserMessage(_),
+                ..
+            }) => panic!("interrupt must not submit an uninspected prompt"),
+            _ => {}
+        }
+    }
+    assert!(warned, "resubmission must be explicit");
+}
+
 fn test_model_client_session() -> crate::client::ModelClientSession {
     let thread_id = ThreadId::try_from("00000000-0000-4000-8000-000000000001")
         .expect("test thread id should be valid");
