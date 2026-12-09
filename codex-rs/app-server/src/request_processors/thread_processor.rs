@@ -1511,6 +1511,7 @@ impl ThreadRequestProcessor {
             .await;
         }
         if include_turns
+            && SubagentHistoryProjection::applies_to(&response.thread.turns)
             && let Ok(thread_id) = ThreadId::from_string(&thread_id)
             && let Some(projection) = self.subagent_history_projection(thread_id).await
         {
@@ -1527,6 +1528,7 @@ impl ThreadRequestProcessor {
         let thread_id = params.thread_id.clone();
         let mut response = self.thread_turns_list_response_inner(params).await?;
         if include_full_items
+            && SubagentHistoryProjection::applies_to(&response.data)
             && let Ok(thread_id) = ThreadId::from_string(&thread_id)
             && let Some(projection) = self.subagent_history_projection(thread_id).await
         {
@@ -6987,10 +6989,10 @@ impl ThreadRequestProcessor {
                     })
                     .filter(|turn_id| !turn_id.is_empty())
                     .filter(|_| !paginated_resume || thread.forked_from_id.is_none());
-                if (!thread.turns.is_empty()
+                if (SubagentHistoryProjection::applies_to(&thread.turns)
                     || initial_turns_page
                         .as_ref()
-                        .is_some_and(|page| !page.data.is_empty()))
+                        .is_some_and(|page| SubagentHistoryProjection::applies_to(&page.data)))
                     && let Some(projection) = self
                         .subagent_history_projection_from_rollout(thread_id, rollout_path.as_path())
                         .await
