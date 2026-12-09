@@ -609,7 +609,7 @@ impl WorldState {
             match reader.children().await {
                 Ok(children) => {
                     let roster = format_agent_paths(children.into_iter().map(|agent| agent.path));
-                    environment.subagents = (!roster.is_empty()).then_some(roster);
+                    environment.set_host_roster(roster);
                 }
                 Err(_) => tracing::warn!("failed to read host agent roster for prompt context"),
             }
