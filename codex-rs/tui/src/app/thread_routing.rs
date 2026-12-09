@@ -1290,16 +1290,12 @@ impl App {
                         })
                 })
             {
-                confirmed_profile = self
-                    .threads
-                    .pending_server_profiles
-                    .remove(&thread_id)
-                    .or_else(|| {
-                        self.threads
-                            .overview
-                            .requested_permission_profiles
-                            .remove(&thread_id)
-                    });
+                let pending = self.threads.pending_server_profiles.remove(&thread_id);
+                let requested = self
+                    .threads.overview
+                    .requested_permission_profiles
+                    .remove(&thread_id);
+                confirmed_profile = pending.or(requested);
             }
         }
         let inferred_session = if let ServerNotification::ThreadStarted(started) = &notification
