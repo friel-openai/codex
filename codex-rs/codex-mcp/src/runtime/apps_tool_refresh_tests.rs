@@ -49,6 +49,8 @@ async fn stale_apps_refresh_does_not_publish() -> anyhow::Result<()> {
         ready_selected_capability_roots: Vec::new(),
         environment_selections: Arc::default(),
         ready_environments: HashMap::new(),
+        resolved_environment_selections: HashMap::new(),
+        empty_executor_configs: HashMap::new(),
         shutting_down: AtomicBool::new(false),
         cached_binding: Mutex::new(None),
     }));

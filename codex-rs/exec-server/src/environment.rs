@@ -446,6 +446,23 @@ impl EnvironmentManager {
             .cloned()
     }
 
+    /// Holds the registration map read lock through a synchronous admission callback.
+    pub fn with_current_registration<T>(
+        &self,
+        environment_id: &str,
+        expected: &Arc<Environment>,
+        callback: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let environments = self.environments.try_read().ok()?;
+        if !environments
+            .get(environment_id)
+            .is_some_and(|current| Arc::ptr_eq(current, expected))
+        {
+            return None;
+        }
+        Some(callback())
+    }
+
     /// Atomically captures the current registration or watches for the first registration.
     /// Dropping the capture cancels an unfulfilled watch.
     pub fn capture_first_environment_registration(
@@ -768,6 +785,8 @@ pub struct Environment {
     provisioning_status_tx: Option<watch::Sender<Option<Result<(), String>>>>,
     // Dropping the environment stops unfinished background startup work.
     startup_task: Arc<Mutex<Option<AbortOnDropHandle<()>>>>,
+    // Bound views share the registration's one outstanding selected MCP read.
+    selected_mcp_read: Arc<tokio::sync::Semaphore>,
     exec_backend: Arc<dyn ExecBackend>,
     filesystem: Arc<dyn ExecutorFileSystem>,
     http_client: Arc<dyn HttpClient>,
@@ -783,6 +802,7 @@ impl Environment {
             ready_info: Arc::new(ArcSwapOption::empty()),
             provisioning_status_tx: None,
             startup_task: Arc::new(Mutex::new(None)),
+            selected_mcp_read: Arc::new(tokio::sync::Semaphore::new(1)),
             exec_backend: Arc::new(LocalProcess::default()),
             filesystem: Arc::new(LocalFileSystem::unsandboxed()),
             // Test-only construction has no application config from which to resolve proxy policy.
@@ -864,6 +884,7 @@ impl Environment {
             ready_info: Arc::new(ArcSwapOption::empty()),
             provisioning_status_tx: None,
             startup_task: Arc::new(Mutex::new(None)),
+            selected_mcp_read: Arc::new(tokio::sync::Semaphore::new(1)),
             exec_backend: Arc::new(LocalProcess::with_local_runtime_paths(
                 local_runtime_paths.clone(),
             )),
@@ -900,6 +921,7 @@ impl Environment {
             ready_info: Arc::new(ArcSwapOption::empty()),
             provisioning_status_tx: None,
             startup_task: Arc::new(Mutex::new(None)),
+            selected_mcp_read: Arc::new(tokio::sync::Semaphore::new(1)),
             exec_backend,
             filesystem,
             http_client: Arc::new(client),
@@ -910,6 +932,11 @@ impl Environment {
     /// Skill names required whenever this registration is selected by a turn.
     pub fn required_skills(&self) -> &[String] {
         &self.skills.required
+    }
+
+    /// Bounds strict MCP reads across all bound views of this registration.
+    pub fn selected_mcp_read_slot(&self) -> Arc<tokio::sync::Semaphore> {
+        Arc::clone(&self.selected_mcp_read)
     }
 
     pub fn is_remote(&self) -> bool {
@@ -986,6 +1013,12 @@ impl Environment {
             .map_or_else(Vec::new, |ready_info| {
                 ready_info.selected_capability_roots.clone()
             })
+    }
+
+    /// Ordinary registrations cannot receive provisioning reports with capability roots.
+    /// Provisioned registrations are excluded because their reports can change during admission.
+    pub fn has_static_empty_capability_roots(&self) -> bool {
+        self.provisioning_status_tx.is_none() && self.last_ready_info().is_none()
     }
 
     /// Observes initial connection attempts from the end of provisioning through client installation.
@@ -1318,6 +1351,17 @@ impl Environment {
             ExecServerError::Disconnected("no remote attachment for startup recovery".to_string())
         })?;
         Ok(self.with_bound_client(client.connected_initial_default_recovery_view(turn_revoked)?))
+    }
+
+    /// Restricts a recovered view's new remote requests to a revocable publication.
+    pub fn with_dispatch_admission(
+        &self,
+        admission: Arc<crate::DispatchAdmission>,
+    ) -> Result<Self, ExecServerError> {
+        let client = self.remote_client.as_ref().ok_or_else(|| {
+            ExecServerError::Disconnected("no remote attachment for dispatch admission".into())
+        })?;
+        Ok(self.with_bound_client(client.with_dispatch_admission(admission)?))
     }
 
     fn with_bound_client(&self, client: LazyRemoteExecServerClient) -> Self {
