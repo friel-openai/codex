@@ -1,0 +1,3 @@
+Explain worker verification refusals and recheck inherited executor readiness
+
+Report eligibility, registration changes and instruction failures for the requested worker without forwarding backend text. Poll the captured local executor before deriving child verification eligibility, and require its registration to remain current.
