@@ -3569,19 +3569,6 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
             }
         }
 
-        for predecessor in immutable_predecessors
-            .iter()
-            .take(immutable_predecessors.len() - 1)
-        {
-            fs::remove_file(predecessor).expect("remove obsolete projected immutable predecessor");
-        }
-        assert!(
-            immutable_predecessors
-                .last()
-                .expect("immediate immutable predecessor")
-                .exists()
-        );
-
         let source_context = Arc::new(source_context);
         index_paginated_source_metadata(&store, thread_id).await;
         let pool = store
@@ -3598,6 +3585,26 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
             .await
             .expect("read projected source position")
             .expect("projected source position");
+        // Shared model context does not certify the raw ancestry of a durable fork.
+        let oldest = &immutable_predecessors[0];
+        let held = home.path().join("held-predecessor");
+        fs::rename(oldest, &held).expect("hide selected predecessor");
+        let rejected = store
+            .prepare_fork_with_model_context(
+                PrepareForkParams {
+                    thread_id,
+                    boundary: ForkBoundary::Latest,
+                },
+                Arc::clone(&source_context),
+                expected_position,
+            )
+            .await
+            .expect_err("durable fork must not reference a missing selected predecessor");
+        assert!(
+            rejected.to_string().contains("missing source rollout"),
+            "{rejected}"
+        );
+        fs::rename(&held, oldest).expect("restore selected predecessor");
         let prepared = store
             .prepare_fork_with_model_context(
                 PrepareForkParams {
@@ -3608,7 +3615,7 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
                 expected_position,
             )
             .await
-            .expect("prepare indexed latest fork without reading older immutable predecessors");
+            .expect("prepare indexed latest fork with complete ancestry");
 
         assert!(matches!(
             prepared.model_context.first(),
@@ -3656,7 +3663,7 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
                 expected_position,
             )
             .await
-            .expect("prepare side without reading older immutable predecessors");
+            .expect("prepare side with shared model context");
         assert!(side.projected_response_turns.is_none());
         assert!(Arc::ptr_eq(
             side.shared_model_response_items
@@ -4678,6 +4685,19 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
         + "\n";
     fs::write(active_path.as_path(), encoded.as_bytes())
         .expect("replace source rollout with inherited user cutoff");
+    if filter_text.is_none() {
+        // This fixture deliberately replaces and renumbers the active segment.
+        // A rebuild must not infer that an ahead checkpoint is safe to discard.
+        assert!(matches!(
+            store.rebuild_history_projection(thread_id).await,
+            Err(crate::ThreadStoreError::Conflict { .. })
+        ));
+        let rollout_id =
+            codex_rollout::rollout_id_from_path(&active_path).expect("active rollout ID");
+        crate::local::thread_history::delete_thread(&store, rollout_id)
+            .await
+            .expect("retire the replaced fixture's projection");
+    }
     assert_eq!(
         store
             .rebuild_history_projection(thread_id)
@@ -6524,7 +6544,11 @@ async fn flush_projects_only_the_durable_suffix() {
         .await
         .expect("catch up synchronized rollout");
 
-    assert_eq!(projection_state(&pool, thread_id).await, before);
+    // Projecting the suffix cannot repair the sentinel edit in the prefix.
+    assert_eq!(
+        projection_state(&pool, thread_id).await,
+        (-1 - before.0, before.1)
+    );
     let status =
         sqlx::query_scalar::<_, String>("SELECT status FROM thread_turns WHERE thread_id = ?")
             .bind(thread_id.to_string())
@@ -6553,7 +6577,7 @@ async fn flush_projects_only_the_durable_suffix() {
         assert_eq!(
             projection_state(&pool, thread_id).await,
             (
-                i64::try_from(end).unwrap(),
+                -1 - i64::try_from(end).unwrap(),
                 i64::try_from(ordinal + 1).unwrap()
             )
         );
