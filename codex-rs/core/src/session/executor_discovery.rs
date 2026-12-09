@@ -96,9 +96,10 @@ impl Session {
         environments: &TurnEnvironmentSnapshot,
         skill_turn: Option<&TurnContext>,
     ) -> (Option<Vec<ExecutorCapabilityDiscoveryV2Snapshot>>, bool) {
-        if !config
-            .features
-            .enabled(Feature::ExecutorCapabilityDiscoveryV2)
+        if !self.discover_executor_capabilities
+            || !config
+                .features
+                .enabled(Feature::ExecutorCapabilityDiscoveryV2)
         {
             return (None, false);
         }
