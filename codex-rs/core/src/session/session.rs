@@ -115,6 +115,8 @@ pub(crate) struct Session {
     /// session.
     pub(super) features: ManagedFeatures,
     pub(super) isolation: codex_extension_api::SessionIsolation,
+    /// Whether startup, MCP refresh and model steps need executor plugin or skill inventories.
+    pub(super) discover_executor_capabilities: bool,
     pub(crate) tool_policy: Arc<codex_extension_api::ToolPolicy>,
     pub(crate) windows_sandbox_proxy_settings_mode:
         codex_sandboxing::WindowsSandboxProxySettingsMode,
@@ -1888,6 +1890,17 @@ impl Session {
                 ShellSnapshot::disabled()
             };
             let inherited_environments = inherited_environments.unwrap_or_default();
+            // Isolated Guardian reviewers use the issuing step's instructions and permissions,
+            // not executor plugins or skills. Waiting for an unrelated worker's inventory can
+            // consume the entire review deadline. Keep the bindings for read-only tool checks.
+            let discover_executor_capabilities =
+                isolation != codex_extension_api::SessionIsolation::Isolated
+                    || !session_configuration.trusted_guardian_reviewer
+                    || config.include_skill_instructions
+                    || config.features.enabled(Feature::Plugins)
+                    || config.features.enabled(Feature::CodexHooks);
+            let prewarm_discovery = discover_executor_capabilities
+                && config.features.enabled(Feature::ExecutorCapabilityDiscoveryV2);
             let turn_environments = Arc::new(ThreadEnvironments::new(
                 environment_manager,
                 default_shell.clone(),
@@ -1898,7 +1911,7 @@ impl Session {
                 shell_snapshot,
                 inherited_environments.clone(),
                 config.features.enabled(Feature::DeferredExecutor),
-                config.features.enabled(Feature::ExecutorCapabilityDiscoveryV2).then(|| {
+                prewarm_discovery.then(|| {
                     thread_extension_data.get_or_init(super::ExecutorDiscovery::default)
                 }),
             ));
@@ -2407,6 +2420,7 @@ impl Session {
                 managed_network_proxy_refresh_lock: Semaphore::new(/*permits*/ 1),
                 features: config.features.clone(),
                 isolation,
+                discover_executor_capabilities,
                 tool_policy,
                 windows_sandbox_proxy_settings_mode,
                 multi_agent_version,
