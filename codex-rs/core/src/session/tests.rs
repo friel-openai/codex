@@ -12828,6 +12828,134 @@ async fn refresh_mcp_servers_uses_latest_state_for_existing_turns() {
 }
 
 #[tokio::test]
+async fn desktop_mcp_replaces_only_the_session_registration_and_rejects_stale_owners() {
+    use crate::config::DesktopMcpUpdate;
+
+    let (session, _) = make_session_and_context().await;
+    let session = Arc::new(session);
+    let settings = session.thread_settings_snapshot().await;
+    let mut owner = session.get_config().await.as_ref().clone();
+    owner.config_layer_stack = owner
+        .config_layer_stack
+        .with_session_config(
+            toml::toml! {
+                mcp_servers.other.command = "other"
+            }
+            .into(),
+        )
+        .unwrap();
+    let registration = toml::toml! {
+        url = "http://127.0.0.1:8123/mcp"
+        enabled_tools = ["create_thread"]
+        default_tools_approval_mode = "prompt"
+        http_headers.Authorization = "Bearer old"
+    };
+    let initial = DesktopMcpUpdate::prepare(
+        Arc::new(owner),
+        settings.clone(),
+        registration.clone().into(),
+    )
+    .unwrap();
+    let rotated = DesktopMcpUpdate::prepare(
+        Arc::clone(&initial.next),
+        settings.clone(),
+        toml::toml! {
+            url = "http://127.0.0.1:9123/mcp"
+            enabled_tools = ["create_thread"]
+            default_tools_approval_mode = "prompt"
+            http_headers.authorization = "Bearer replacement"
+        }
+        .into(),
+    )
+    .unwrap();
+    let layers = rotated.session_layers().effective_config();
+    assert_eq!(
+        layers["mcp_servers"]["other"]["command"].as_str(),
+        Some("other")
+    );
+    let headers = layers["mcp_servers"]["codex_app"]["http_headers"]
+        .as_table()
+        .unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(
+        headers["authorization"].as_str(),
+        Some("Bearer replacement")
+    );
+    assert!(
+        session
+            .reattach_desktop_mcp(&rotated, &rotated.next)
+            .await
+            .is_err()
+    );
+    assert!(
+        !session
+            .get_config()
+            .await
+            .mcp_servers
+            .get()
+            .contains_key("codex_app")
+    );
+    let narrowed = DesktopMcpUpdate::prepare(
+        rotated.next,
+        settings.clone(),
+        toml::toml! { enabled_tools = [] }.into(),
+    )
+    .unwrap();
+    assert_eq!(
+        narrowed.next.mcp_servers.get()["codex_app"].enabled_tools,
+        Some(Vec::new())
+    );
+    assert!(
+        DesktopMcpUpdate::prepare(
+            Arc::clone(&narrowed.next),
+            settings.clone(),
+            toml::toml! { enabled_tools = ["create_thread"] }.into(),
+        )
+        .is_err()
+    );
+    let disabled = DesktopMcpUpdate::prepare(
+        narrowed.next,
+        settings.clone(),
+        toml::toml! { enabled = false }.into(),
+    )
+    .unwrap();
+    assert!(!disabled.next.mcp_servers.get()["codex_app"].enabled);
+    assert!(
+        disabled.session_layers().effective_config()["mcp_servers"]["codex_app"]
+            .get("http_headers")
+            .is_none()
+    );
+
+    let mut user_owned = initial.next.as_ref().clone();
+    user_owned.config_layer_stack = user_owned
+        .config_layer_stack
+        .with_user_config(
+            &user_owned.codex_home.join(CONFIG_TOML_FILE),
+            toml::toml! {
+                mcp_servers.codex_app.enabled = false
+            }
+            .into(),
+        )
+        .unwrap();
+    assert!(
+        DesktopMcpUpdate::prepare(
+            Arc::new(user_owned),
+            settings.clone(),
+            registration.clone().into()
+        )
+        .is_err()
+    );
+    let mut managed = initial.next.as_ref().clone();
+    managed.mcp_servers =
+        crate::config::Constrained::normalized(managed.mcp_servers.get().clone(), |mut servers| {
+            servers.get_mut("codex_app").unwrap().enabled = false;
+            servers
+        })
+        .unwrap();
+    assert!(DesktopMcpUpdate::prepare(Arc::new(managed), settings, registration.into()).is_err());
+}
+
+#[tokio::test]
 async fn mcp_publication_clears_inherited_tool_snapshot() {
     let (session, _turn_context) = make_session_and_context().await;
     *session.services.mcp_tool_snapshot.lock().await =
