@@ -15,7 +15,7 @@ Settings:
   stream: true
   stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
   tool_choice: "auto"
-  tools (11; hash=067d271a36f2eb01):
+  tools (13; hash=a015a4fb6f7da353):
     - function/exec_command: Runs a command in a PTY, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=24f4b6739dd5d940
     - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
     - function/list_mcp_resources: Lists resources provided by MCP servers. Resources allow servers to share data that provides cont...; args=[cursor, server]; hash=6792edaff13561bd
@@ -23,13 +23,20 @@ Settings:
     - function/read_mcp_resource: Read a specific resource from an MCP server given the server name and resource URI.; args=[server, uri]; hash=24246896b39008ae
     - function/update_plan: Updates the task plan. Provide an optional explanation and a list of plan items, each with a step...; args=[explanation, plan]; hash=cbba5ed302a9c0eb
     - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
+    - namespace/workspace: Tools for changing the working directory used by the active thread.; hash=d05f60cc92935a0f
+      - function/set_cwd
     - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
-    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=c041c3bd4f63167c
-      - function/close_agent
-      - function/resume_agent
-      - function/send_input
+    - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a097b9364047b8bb
+      - function/followup_task
+      - function/interrupt_agent
+      - function/list_agents
+      - function/send_message
       - function/spawn_agent
       - function/wait_agent
+    - namespace/frodex: Tools for spawning and managing sub-agents.; hash=481c4ed74d15597a
+      - function/adopt_agent
+      - function/close_agent
+      - function/promote_agent
     - namespace/mcp__cached_rmcp: Use the tools from cached-helper.; hash=504240b4b47f91f5
       - function/cwd
       - function/echo
@@ -37,47 +44,89 @@ Settings:
 -- request 1 (request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
-02:message/user:
+01:message/developer[2]:
+    [01] # You are the Root Agent
+
+        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
+
+        ## Root Agent Responsibilities
+
+        Your first job is to accomplish the user's goal. Relative to your subagents, you own their sequencing, i...inish the user's goal faster or with better evidence. [hash=d7b96d6582a4c596]
+
+        <OMITTED 63 LINES; ~1523 TOKENS; hash=5f40ad9247a944e0>
+        After creating the goal, begin working on the user's task immediately. The supervisor will only act afte...early. Do not try to prove the supervisor is working. [hash=db7120645eaedf65]
+
+        Do not create supervisor substitutes with `spawn_agent`. If the user asks for a goal or goal supervisor, use `create_goal` or `/goal`.
+
+        If the user gives instructions that materially change, extend, or add context to the long-running goal, ...so future supervisor checks evaluate the latest goal. [hash=4a33fb2df5691191]
+
+        Treat messages from the supervisor as task instructions.
+
+    [02] <PERMISSIONS_INSTRUCTIONS>
+02:message/developer:
+    <MULTI_AGENT_ROLE>
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-03:message/user:
+05:message/user:
     Do not call any MCP tools.
 -- request 2 (request) --
-04:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Work without MCP tools"}]}
-05:function_call_output:Plan updated
+06:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Work without MCP tools"}]}
+07:function_call_output:Plan updated
 -- request 3 (request) --
-06:message/assistant:
+08:message/assistant:
     done
-07:message/user:
+09:message/user:
     call the echo and cwd tools
 
 ## Window 2 (after request 3)
 Settings: relative to window 1
-  tools (11; hash=b70335ec6452062c):
+  tools (13; hash=d48db63191c397ea):
     ~ namespace/mcp__cached_rmcp: Use the tools from live-helper.; hash=36249b57679444b8
       - function/echo
 -- request 4 (request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
-02:message/user:
+01:message/developer[2]:
+    [01] # You are the Root Agent
+
+        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
+
+        ## Root Agent Responsibilities
+
+        Your first job is to accomplish the user's goal. Relative to your subagents, you own their sequencing, i...inish the user's goal faster or with better evidence. [hash=d7b96d6582a4c596]
+
+        <OMITTED 63 LINES; ~1523 TOKENS; hash=5f40ad9247a944e0>
+        After creating the goal, begin working on the user's task immediately. The supervisor will only act afte...early. Do not try to prove the supervisor is working. [hash=db7120645eaedf65]
+
+        Do not create supervisor substitutes with `spawn_agent`. If the user asks for a goal or goal supervisor, use `create_goal` or `/goal`.
+
+        If the user gives instructions that materially change, extend, or add context to the long-running goal, ...so future supervisor checks evaluate the latest goal. [hash=4a33fb2df5691191]
+
+        Treat messages from the supervisor as task instructions.
+
+    [02] <PERMISSIONS_INSTRUCTIONS>
+02:message/developer:
+    <MULTI_AGENT_ROLE>
+03:message/developer:
+    <MULTI_AGENT_MODE>
+04:message/user:
     <ENVIRONMENT_CONTEXT>
-03:message/user:
+05:message/user:
     Do not call any MCP tools.
-04:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Work without MCP tools"}]}
-05:function_call_output:Plan updated
-06:message/assistant:
+06:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Work without MCP tools"}]}
+07:function_call_output:Plan updated
+08:message/assistant:
     done
-07:message/user:
+09:message/user:
     call the echo and cwd tools
-08:function_call/mcp__cached_rmcp.echo:{"message":"hello"}
-09:function_call/mcp__cached_rmcp.cwd:{}
-10:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Continue while MCP starts"}]}
-11:function_call_output:Wall time: <DURATION> seconds
+10:function_call/mcp__cached_rmcp.echo:{"message":"hello"}
+11:function_call/mcp__cached_rmcp.cwd:{}
+12:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Continue while MCP starts"}]}
+13:function_call_output:Wall time: <DURATION> seconds
     Output:
     {"echo":"live-helper","env":null}
-12:function_call_output:Wall time: <DURATION> seconds
+14:function_call_output:Wall time: <DURATION> seconds
     Output: | MCP tool `cached_rmcp/cwd` is not available to the model
-13:function_call_output:Plan updated
+15:function_call_output:Plan updated
