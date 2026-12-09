@@ -2409,6 +2409,23 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
     let _: ThreadResumeResponse =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(initial_resume)).await??;
 
+    let direct_items = read_items_page(
+        &mut mcp,
+        thread_id,
+        Some("turn-7"),
+        /*cursor*/ None,
+        Some(20),
+        SortDirection::Asc,
+    )
+    .await?;
+    assert_eq!(direct_items.data.len(), 2);
+    assert!(
+        direct_items
+            .data
+            .iter()
+            .all(|item| item.turn_id == "turn-7")
+    );
+
     let expected_page = read_turns_page(
         &mut mcp,
         thread_id,
