@@ -1,0 +1,1 @@
+Only retry uncorrelated Desktop discovery for its exact stateful initialization response
