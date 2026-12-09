@@ -622,7 +622,7 @@ impl Session {
         };
         if let Some(admissions) = admissions {
             self.mark_mcp_runtime_dirty(crate::McpRefreshReason::CurrentEnvironmentsChanged);
-            let config = self.build_effective_session_config(configuration);
+            let config = Self::build_effective_session_config(configuration);
             let snapshot = self
                 .services
                 .turn_environments

@@ -632,6 +632,7 @@ async fn cancelled_write_after_remote_exit_preserves_output_and_normal_cleanup()
         /*network_denial_monitor*/ None,
         /*publication*/ None,
         /*metrics_sidecar*/ None,
+        /*environment_proxy_lease*/ None,
         Arc::clone(&process.output_handles().output_buffer),
         Arc::new(AtomicBool::new(false)),
     );

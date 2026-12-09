@@ -196,7 +196,7 @@ async fn assert_residency_slot_unloads_oldest_idle_agent(multi_agent_version: Mu
             let _ = config.features.enable(Feature::Collab);
             config.agent_max_threads = Some(1);
         }
-        MultiAgentVersion::V2 => {
+        MultiAgentVersion::V2 | MultiAgentVersion::V3 => {
             let _ = config.features.enable(Feature::MultiAgentV2);
             config.multi_agent_v2.max_concurrent_threads_per_session = 2;
         }
@@ -486,6 +486,7 @@ async fn pathless_v2_interrupted_watcher_does_not_block_residency_eviction() {
             Some(root.thread_id),
             /*inherited_instructions*/ None,
             /*inherited_exec_policy*/ None,
+            /*spawn_service_tier*/ None,
             Default::default(),
             Default::default(),
             /*fork_source_reservation*/ None,
