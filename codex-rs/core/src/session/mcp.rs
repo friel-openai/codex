@@ -880,6 +880,9 @@ impl Session {
         &self,
         environments: &TurnEnvironmentSnapshot,
     ) -> Vec<ResolvedSelectedCapabilityRoot> {
+        if !self.discover_executor_capabilities {
+            return Vec::new();
+        }
         let captured_environments = environments.captured_environments();
         let thread_roots = environments.selected_capability_roots();
         let thread_root_count = thread_roots.len();
