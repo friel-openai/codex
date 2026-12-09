@@ -65,6 +65,7 @@ fn thread_settings() -> ThreadSettingsAppliedEvent {
         thread_id: None,
         thread_settings: ThreadSettingsSnapshot {
             disabled_plugin_ids: Vec::new(),
+            guardian_retention: None,
             model: "gpt-test".to_string(),
             model_provider_id: "test-provider".to_string(),
             service_tier: None,
