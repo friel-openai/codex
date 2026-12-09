@@ -14,6 +14,7 @@ use codex_exec_server::Environment;
 use codex_exec_server::EnvironmentInfo;
 use codex_exec_server::EnvironmentManager;
 use codex_exec_server::ExecServerError;
+use codex_exec_server::ExecutorFileSystem;
 use codex_exec_server::SelectedCapabilityRootsStatus;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::EnvironmentCapabilityRoots;
@@ -1588,6 +1589,32 @@ impl TurnEnvironmentSnapshot {
                 TurnEnvironmentState::Failed { selection, .. } => selection.clone(),
             })
             .collect()
+    }
+
+    /// Retains Starting environments and rejects Failed environments rather than silently
+    /// dropping a selected environment that still constrains the parent's permissions.
+    pub(crate) fn to_spawn_selections(
+        &self,
+    ) -> codex_protocol::error::Result<Vec<TurnEnvironmentSelection>> {
+        self.environments
+            .iter()
+            .map(|environment| match environment {
+                TurnEnvironmentState::Ready(environment) => Ok(environment.selection()),
+                TurnEnvironmentState::Starting(environment) => Ok(
+                    environment
+                        .config_origin
+                        .into_input_selection(environment.selection.clone()),
+                ),
+                TurnEnvironmentState::Failed { .. } => Err(codex_protocol::error::CodexErr::Fatal(
+                    "cannot inherit a failed environment when spawning an agent; reconnect the environment before retrying".to_string(),
+                )),
+            })
+            .collect()
+    }
+
+    pub(crate) fn primary_filesystem(&self) -> Option<Arc<dyn ExecutorFileSystem>> {
+        self.primary()
+            .map(|environment| environment.environment.get_filesystem())
     }
 
     pub(crate) fn single_local_environment(&self) -> Option<&TurnEnvironment> {
