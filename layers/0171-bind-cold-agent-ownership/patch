@@ -1,0 +1,903 @@
+diff --git a/codex-rs/core/src/agent/control/ownership.rs b/codex-rs/core/src/agent/control/ownership.rs
+index e7da1f4c6812ede62152f9f7d6de42210cc66aa9..d26bc82c6da559c35772ca3f4980afe6b8e71e38 100644
+--- a/codex-rs/core/src/agent/control/ownership.rs
++++ b/codex-rs/core/src/agent/control/ownership.rs
+@@ -194,7 +194,9 @@ impl LocalAgentControl {
+                     Arc::downgrade(&state),
+                     self.runtime.thread_id_generator.clone(),
+                     original_config.rollout_budget.clone(),
+-                );
++                )
++                .runtime
++                .control(thread_id.into());
+                 (
+                     OriginalRoot {
+                         control: original_control,
+@@ -500,7 +502,9 @@ impl LocalAgentControl {
+             Arc::downgrade(&state),
+             self.runtime.thread_id_generator.clone(),
+             config.rollout_budget.clone(),
+-        );
++        )
++        .runtime
++        .control(thread_id.into());
+         let tree = self
+             .snapshot_idle_owned_descendants(thread_id, &original_source, &config)
+             .await?;
+diff --git a/codex-rs/core/src/agent/control/ownership_tree.rs b/codex-rs/core/src/agent/control/ownership_tree.rs
+index c52cced1fe43c1a76c2479acf3f477a5887c0fb3..ce021e4ddc45ace839c752cf549492ffce110b3c 100644
+--- a/codex-rs/core/src/agent/control/ownership_tree.rs
++++ b/codex-rs/core/src/agent/control/ownership_tree.rs
+@@ -4,8 +4,11 @@ use super::ownership::wait_for_adoptable_root;
+ use super::residency::is_unloadable;
+ use super::*;
+ use crate::agent::registry::AgentLifecycle;
++use crate::agent::registry::RolloutOwner;
++use crate::agent::registry::TransferredRollout;
+ use crate::agents_md_manager::SessionInstructions;
+ use codex_agent_graph_store::ThreadSpawnEdgeStatus;
++use codex_thread_store::LoadThreadHistoryParams;
+ use codex_thread_store::PersistContext;
+ use codex_thread_store::StoredThread;
+ use codex_thread_store::ThreadMetadataPatch;
+@@ -18,6 +21,9 @@ struct OwnedDescendant {
+     parent_thread_id: ThreadId,
+     original_source: SessionSource,
+     original_control: LocalAgentControl,
++    /// Checked against the original tree before the destination registration is reserved.
++    rollout_owner: RolloutOwner,
++    original_transfer: Option<TransferredRollout>,
+     original_config: Config,
+     /// Trusted runtime country captured before unloading a live descendant.
+     original_request_country: Option<codex_protocol::RequestCountry>,
+@@ -214,6 +220,34 @@ impl LocalAgentControl {
+                 }
+             };
+             let original_lifecycle = original_control.runtime.registry.agent_lifecycle(thread_id);
++            if original_control.session_id() != self.session_id()
++                || original_source.parent_thread_id() != Some(parent_thread_id)
++                || original_metadata.source.parent_thread_id() != Some(parent_thread_id)
++                || original_metadata
++                    .parent_thread_id
++                    .is_some_and(|parent| parent != parent_thread_id)
++            {
++                return Err(CodexErr::ThreadNotFound(thread_id));
++            }
++            // An open edge alone cannot authorize moving a foreign rollout. A previous
++            // explicit transfer may have left the immutable header in its former session.
++            let meta = state
++                .thread_store
++                .read_session_meta(LoadThreadHistoryParams {
++                    thread_id,
++                    include_archived: false,
++                })
++                .await
++                .map_err(|_| CodexErr::ThreadNotFound(thread_id))?;
++            let rollout_owner = self.rollout_owner(thread_id, &meta).await?;
++            let original_transfer = original_control.runtime.registry.check_rollout_owner(
++                thread_id,
++                RolloutOwner {
++                    session_id: self.session_id(),
++                    parent_thread_id: Some(parent_thread_id),
++                },
++                rollout_owner,
++            )?;
+             let original_visible_when_cold = original_lifecycle
+                 .as_ref()
+                 .is_some_and(|lifecycle| lifecycle.is_visible_when_cold());
+@@ -225,6 +259,8 @@ impl LocalAgentControl {
+                 parent_thread_id,
+                 original_source,
+                 original_control,
++                rollout_owner,
++                original_transfer,
+                 original_config,
+                 original_request_country: None,
+                 original_instructions,
+@@ -456,6 +492,13 @@ impl LocalAgentControl {
+
+         for (descendant, prepared_descendant) in tree.descendants.iter().zip(prepared.descendants) {
+             let lifecycle = descendant.original_lifecycle.clone().unwrap_or_default();
++            let transfer = TransferredRollout {
++                registered: RolloutOwner {
++                    session_id: self.session_id(),
++                    parent_thread_id: Some(descendant.parent_thread_id),
++                },
++                original: descendant.rollout_owner,
++            };
+             if prepared_descendant.metadata.agent_role.as_deref()
+                 != Some(crate::goal_supervisor::GOAL_SUPERVISOR_ROLE_NAME)
+             {
+@@ -468,9 +511,11 @@ impl LocalAgentControl {
+                     lifecycle.mark_visible_when_cold();
+                 }
+             }
+-            prepared_descendant
+-                .reservation
+-                .commit_with_lifecycle(prepared_descendant.metadata, lifecycle);
++            prepared_descendant.reservation.commit_with_transfer(
++                prepared_descendant.metadata,
++                lifecycle,
++                Some(transfer),
++            );
+         }
+         for descendant in &tree.descendants {
+             descendant
+@@ -623,7 +668,7 @@ impl LocalAgentControl {
+                 } else if descendant.original_visible_when_cold {
+                     lifecycle.mark_visible_when_cold();
+                 }
+-                reservation.commit_with_lifecycle(metadata, lifecycle);
++                reservation.commit_with_transfer(metadata, lifecycle, descendant.original_transfer);
+             }
+             if !descendant.was_loaded
+                 && let Some(instructions) = &descendant.original_instructions
+diff --git a/codex-rs/core/src/agent/control/resume.rs b/codex-rs/core/src/agent/control/resume.rs
+index 7bae14c4657a346d6443d3b9ca7b98a606fde133..62d8b4362292127a9cbfe521e1e988ad81730805 100644
+--- a/codex-rs/core/src/agent/control/resume.rs
++++ b/codex-rs/core/src/agent/control/resume.rs
+@@ -8,6 +8,8 @@ use super::*;
+ use crate::CodexThread;
+ pub(super) use crate::agent::history::load_agent_model_context;
+ use crate::agent::registry::AgentLifecycle;
++use crate::agent::registry::RolloutOwner;
++use crate::agent::registry::TransferredRollout;
+ use crate::agent::types::LiveAgent;
+ use crate::agents_md_manager::SessionInstructions;
+ use crate::codex_thread::ThreadConfigSnapshot;
+@@ -456,6 +458,54 @@ impl LocalAgentControl {
+         Ok(residency_pin)
+     }
+
++    /// Validate the selected history before normalizing an explicitly transferred agent.
++    /// A rotated rollout may already contain the registered session and parent.
++    pub(super) async fn registered_agent_history(
++        &self,
++        state: &Arc<ThreadManagerState>,
++        thread_id: ThreadId,
++        stored: &StoredThread,
++        agent: &AgentMetadata,
++    ) -> CodexResult<InitialHistory> {
++        let source_parent = stored.source.parent_thread_id();
++        if stored
++            .parent_thread_id
++            .zip(source_parent)
++            .is_some_and(|(stored, source)| stored != source)
++        {
++            return Err(CodexErr::ThreadNotFound(thread_id));
++        }
++        let registered = RolloutOwner {
++            session_id: self.session_id(),
++            parent_thread_id: stored.parent_thread_id.or(source_parent),
++        };
++        let mut history = load_agent_model_context(state, thread_id, stored.history_mode).await?;
++        let original = self.resume_history_owner(thread_id, &history.items).await?;
++        let transfer = self
++            .runtime
++            .registry
++            .check_rollout_owner(thread_id, registered, original)?;
++        if transfer.is_some() {
++            if source_parent.is_none() || stored.source.get_agent_path() != agent.agent_path {
++                return Err(CodexErr::ThreadNotFound(thread_id));
++            }
++            normalize_resumed_session_metadata(
++                &mut history.items,
++                thread_id,
++                &stored.source,
++                registered.parent_thread_id,
++                Some(agent),
++                registered.session_id,
++            )?;
++        }
++        Ok(InitialHistory::Resumed(ResumedHistory {
++            history_revision: history.revision,
++            conversation_id: thread_id,
++            history: Arc::new(history.items),
++            rollout_path: stored.rollout_path.clone(),
++        }))
++    }
++
+     pub(super) async fn ensure_agent_loaded_locked(
+         &self,
+         state: &Arc<ThreadManagerState>,
+@@ -506,16 +556,9 @@ impl LocalAgentControl {
+             .await?;
+         let stored_source = stored_thread.source.clone();
+         let stored_parent_thread_id = stored_thread.parent_thread_id;
+-        let history =
+-            load_agent_model_context(state, thread_id, stored_thread.history_mode).await?;
+-        self.ensure_resume_history_in_session(thread_id, &history.items, self.session_id())
++        let mut initial_history = self
++            .registered_agent_history(state, thread_id, &stored_thread, &registered_agent)
+             .await?;
+-        let mut initial_history = InitialHistory::Resumed(ResumedHistory {
+-            history_revision: history.revision,
+-            conversation_id: thread_id,
+-            history: Arc::new(history.items),
+-            rollout_path: stored_thread.rollout_path.clone(),
+-        });
+         let (mut session_source, _) = initial_history
+             .get_resumed_session_sources()
+             .unwrap_or((stored_source.clone(), None));
+@@ -984,12 +1027,17 @@ impl LocalAgentControl {
+         let resumed_agent_role = stored_thread.agent_role.clone();
+         let history =
+             load_agent_model_context(&state, thread_id, stored_thread.history_mode).await?;
+-        let required_session_id = (ownership == ResumedThreadOwnership::Preserve)
+-            .then_some(self.session_id());
++        let required_session_id =
++            (ownership == ResumedThreadOwnership::Preserve).then_some(self.session_id());
+         if let Some(session_id) = required_session_id {
+             self.ensure_resume_history_in_session(thread_id, &history.items, session_id)
+                 .await?;
+         }
++        let transferred_owner = if ownership == ResumedThreadOwnership::Transfer {
++            Some(self.resume_history_owner(thread_id, &history.items).await?)
++        } else {
++            None
++        };
+         let mut initial_history = InitialHistory::Resumed(ResumedHistory {
+             history_revision: history.revision,
+             conversation_id: thread_id,
+@@ -1167,7 +1215,20 @@ impl LocalAgentControl {
+         }
+         let mut agent_metadata = agent_metadata;
+         agent_metadata.agent_id = Some(resumed_thread.thread_id);
+-        if let Some(lifecycle) = lifecycle {
++        if let Some(original) = transferred_owner {
++            let registered = RolloutOwner {
++                session_id: self.session_id(),
++                parent_thread_id,
++            };
++            reservation.commit_with_transfer(
++                agent_metadata.clone(),
++                lifecycle.unwrap_or_default(),
++                Some(TransferredRollout {
++                    registered,
++                    original,
++                }),
++            );
++        } else if let Some(lifecycle) = lifecycle {
+             reservation.commit_with_lifecycle(agent_metadata.clone(), lifecycle);
+         } else {
+             reservation.commit(agent_metadata.clone());
+diff --git a/codex-rs/core/src/agent/control/spawn.rs b/codex-rs/core/src/agent/control/spawn.rs
+index e4c9fdf8f7b0c2d823b64f70c5d12e7b97758f31..686a0d35a38824e1924747d50e1f0b585e3ea17e 100644
+--- a/codex-rs/core/src/agent/control/spawn.rs
++++ b/codex-rs/core/src/agent/control/spawn.rs
+@@ -6,8 +6,8 @@ use super::spawn_telemetry::record_spawn_success;
+ use super::*;
+ use crate::agent::child_config::build_agent_resume_config;
+ use crate::agent::helper_daybreak;
+-use crate::agent::history::load_agent_model_context;
+ use crate::agent::history::prepare_forked_history;
++use crate::agent::registry::RolloutOwner;
+ use crate::agent::role::apply_role_to_config;
+ use crate::agent::types::AgentMetadata;
+ use crate::agent::types::LiveAgent;
+@@ -204,14 +204,11 @@ impl LocalAgentControl {
+         {
+             return self.runtime.pin_v2_residency(&thread).await;
+         }
+-        if self
++        let registered_agent = self
+             .runtime
+             .registry
+             .agent_metadata_for_thread(thread_id)
+-            .is_none()
+-        {
+-            return Err(CodexErr::ThreadNotFound(thread_id));
+-        }
++            .ok_or(CodexErr::ThreadNotFound(thread_id))?;
+         let evicted_environments = self.runtime.registry.evicted_environments(thread_id);
+         if owner_thread_id.is_none()
+             && let Some(evicted) = &evicted_environments
+@@ -243,14 +240,9 @@ impl LocalAgentControl {
+         let stored_reasoning_effort = stored_thread.reasoning_effort.clone();
+         let stored_source = stored_thread.source.clone();
+         let stored_parent_thread_id = stored_thread.parent_thread_id;
+-        let history =
+-            load_agent_model_context(&state, thread_id, stored_thread.history_mode).await?;
+-        let initial_history = InitialHistory::Resumed(ResumedHistory {
+-            history_revision: history.revision,
+-            conversation_id: thread_id,
+-            history: Arc::new(history.items),
+-            rollout_path: stored_thread.rollout_path,
+-        });
++        let initial_history = self
++            .registered_agent_history(&state, thread_id, &stored_thread, &registered_agent)
++            .await?;
+         let Some(version) = initial_history
+             .get_multi_agent_version()
+             .filter(|version| version.uses_v2_runtime())
+@@ -576,7 +568,7 @@ impl LocalAgentControl {
+                 inherited_instructions,
+                 inherited_exec_policy,
+                 client_mcp_extensions,
+-                required_session_id: None,
++                required_session_id: Some(self.session_id()),
+                 inherited_thread_state: Default::default(),
+             })
+             .await
+@@ -1130,6 +1122,22 @@ impl LocalAgentControl {
+         history: &[RolloutItem],
+         session_id: SessionId,
+     ) -> CodexResult<()> {
++        if self
++            .resume_history_owner(thread_id, history)
++            .await?
++            .session_id
++            != session_id
++        {
++            return Err(CodexErr::ThreadNotFound(thread_id));
++        }
++        Ok(())
++    }
++
++    pub(super) async fn resume_history_owner(
++        &self,
++        thread_id: ThreadId,
++        history: &[RolloutItem],
++    ) -> CodexResult<RolloutOwner> {
+         let meta = history
+             .iter()
+             .find_map(|item| match item {
+@@ -1137,11 +1145,30 @@ impl LocalAgentControl {
+                 _ => None,
+             })
+             .ok_or(CodexErr::ThreadNotFound(thread_id))?;
+-        let owner = self.resolve_agent_session_id(thread_id, Some(meta)).await?;
+-        if owner != Some(session_id) {
++        self.rollout_owner(thread_id, meta).await
++    }
++
++    pub(super) async fn rollout_owner(
++        &self,
++        thread_id: ThreadId,
++        meta: &codex_protocol::protocol::SessionMeta,
++    ) -> CodexResult<RolloutOwner> {
++        let source_parent = meta.source.parent_thread_id();
++        if meta
++            .parent_thread_id
++            .zip(source_parent)
++            .is_some_and(|(parent, source)| parent != source)
++        {
+             return Err(CodexErr::ThreadNotFound(thread_id));
+         }
+-        Ok(())
++        let session_id = self
++            .resolve_agent_session_id(thread_id, Some(meta))
++            .await?
++            .ok_or(CodexErr::ThreadNotFound(thread_id))?;
++        Ok(RolloutOwner {
++            session_id,
++            parent_thread_id: meta.parent_thread_id.or(source_parent),
++        })
+     }
+
+     pub(in crate::agent) async fn supervisor_boot_context_items(
+diff --git a/codex-rs/core/src/agent/control_lazy_target_tests.rs b/codex-rs/core/src/agent/control_lazy_target_tests.rs
+index 7c3e075b54797ff4933153dcd848043110f110a6..bb46db523eb393a8f40aac012e3f6cb1621e780f 100644
+--- a/codex-rs/core/src/agent/control_lazy_target_tests.rs
++++ b/codex-rs/core/src/agent/control_lazy_target_tests.rs
+@@ -90,17 +90,13 @@ async fn queue_only_delivery_restores_cold_indexed_recipient_without_starting_tu
+         .expect("enable SQLite");
+     let harness = AgentControlHarness::new_with_config(home, config).await;
+     let (parent_id, parent) = harness.start_thread().await;
+-    let child = spawn_v2_reload_test_child(
+-        &parent
+-            .session
+-            .services
+-            .local_agent_runtime
+-            .control(parent.session.session_id()),
+-        harness.config.clone(),
+-        &parent,
+-        "worker",
+-    )
+-    .await;
++    let control = parent
++        .session
++        .services
++        .local_agent_runtime
++        .control(parent.session.session_id());
++    let child =
++        spawn_v2_reload_test_child(&control, harness.config.clone(), &parent, "worker").await;
+     let thread = harness
+         .manager
+         .get_thread(child.thread_id)
+@@ -128,8 +124,11 @@ async fn queue_only_delivery_restores_cold_indexed_recipient_without_starting_tu
+         .await
+         .expect("persist open ownership");
+
+-    let control = harness.manager.agent_control();
+-    control.register_session_root(parent_id, /*current_parent_thread_id*/ None);
++    // Only the persisted edge should identify the recipient in the parent's session.
++    control
++        .runtime
++        .registry
++        .release_spawned_thread(child.thread_id);
+     assert!(control.get_agent_metadata(child.thread_id).is_none());
+     assert_thread_not_loaded(&harness.manager, child.thread_id).await;
+     let receipt = control
+@@ -191,21 +190,22 @@ async fn queue_only_delivery_restores_cold_indexed_recipient_without_starting_tu
+ #[tokio::test]
+ async fn loaded_unregistered_id_allows_inspection_and_user_input_but_not_agent_messages() {
+     let harness = AgentControlHarness::new().await;
+-    let (caller_id, _) = harness.start_thread().await;
++    let (caller_id, caller) = harness.start_thread().await;
+     let (target_id, target) = harness.start_thread().await;
+-    harness
+-        .control
+-        .register_session_root(caller_id, /*current_parent_thread_id*/ None);
+-    assert!(harness.control.get_agent_metadata(target_id).is_none());
++    let control = caller
++        .session
++        .services
++        .local_agent_runtime
++        .control(caller.session.session_id());
++    control.register_session_root(caller_id, /*current_parent_thread_id*/ None);
++    assert!(control.get_agent_metadata(target_id).is_none());
+
+-    let info = harness
+-        .control
++    let info = control
+         .inspect(caller_id, AgentTarget::Id(target_id))
+         .await
+         .expect("loaded thread remains inspectable by ID");
+     assert_matches!(info, AgentInfo::Loaded { agent, .. } if agent.thread_id == target_id);
+-    let err = harness
+-        .control
++    let err = control
+         .send(crate::SendRequest {
+             caller: caller_id,
+             target: AgentTarget::Id(target_id),
+@@ -222,21 +222,35 @@ async fn loaded_unregistered_id_allows_inspection_and_user_input_but_not_agent_m
+         .expect("ordinary messages require membership");
+     assert_matches!(err.details(), CodexErrorDetails::ThreadNotFound(id) if *id == target_id);
+
+-    let receipt = harness
+-        .control
+-        .send(crate::SendRequest {
+-            caller: caller_id,
+-            target: AgentTarget::Id(target_id),
+-            resume_config: harness.config.clone(),
+-            input: crate::AgentInput::UserInput(text_input("direct user input")),
+-            start_options: Default::default(),
+-        })
++    let user_input = |caller| crate::SendRequest {
++        caller,
++        target: AgentTarget::Id(target_id),
++        resume_config: harness.config.clone(),
++        input: crate::AgentInput::UserInput(text_input("direct user input")),
++        start_options: Default::default(),
++    };
++    let err = control
++        .send(user_input(caller_id))
++        .await
++        .err()
++        .expect("direct user input cannot cross sessions");
++    assert_matches!(err.details(), CodexErrorDetails::ThreadNotFound(id) if *id == target_id);
++
++    let control = target
++        .session
++        .services
++        .local_agent_runtime
++        .control(target.session.session_id());
++    control.runtime.registry.release_spawned_thread(target_id);
++    assert!(control.get_agent_metadata(target_id).is_none());
++    let receipt = control
++        .send(user_input(target_id))
+         .await
+         .expect("direct user input does not require agent registration");
+     assert_eq!(receipt.thread_id, target_id);
+     assert!(!receipt.submission_id.is_empty());
+     wait_for_recorded_user_message(&target, "direct user input").await;
+-    assert!(harness.control.get_agent_metadata(target_id).is_none());
++    assert!(control.get_agent_metadata(target_id).is_none());
+     target.shutdown_and_wait().await.expect("stop target");
+ }
+
+diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
+index 9d9fbeafffe5de6faa58d4a0e60cbb2097afd756..ef32b3549c1113853b2a81ac73b672a0404c9b6e 100644
+--- a/codex-rs/core/src/agent/control_tests.rs
++++ b/codex-rs/core/src/agent/control_tests.rs
+@@ -9396,15 +9396,10 @@ async fn resume_thread_subagent_restores_stored_metadata() {
+ #[tokio::test]
+ async fn resume_agent_from_rollout_reads_archived_rollout_path() {
+     let harness = AgentControlHarness::new().await;
++    let (parent_thread_id, _parent_thread) = harness.start_thread().await;
+     let child_thread_id = harness
+-        .control
+-        .spawn_agent(
+-            harness.config.clone(),
+-            text_input("hello"),
+-            /*session_source*/ None,
+-        )
+-        .await
+-        .expect("child spawn should succeed");
++        .spawn_anonymous_child(parent_thread_id, SpawnAgentOptions::default())
++        .await;
+
+     let child_thread = harness
+         .manager
+diff --git a/codex-rs/core/src/agent/registry.rs b/codex-rs/core/src/agent/registry.rs
+index c0d0b4043cd64c049491ba5d087a0425856ca5a5..18438bd453e3f6bc8425211a87ffae40757d4df9 100644
+--- a/codex-rs/core/src/agent/registry.rs
++++ b/codex-rs/core/src/agent/registry.rs
+@@ -3,6 +3,7 @@ use crate::agents_md_manager::SessionInstructions;
+ use crate::config::Config;
+ use crate::environment_selection::TurnEnvironmentSnapshot;
+ use codex_protocol::AgentPath;
++use codex_protocol::SessionId;
+ use codex_protocol::ThreadId;
+ use codex_protocol::error::AgentErrorContext;
+ use codex_protocol::error::CodexErr;
+@@ -58,6 +59,8 @@ pub(crate) struct EvictedEnvironments {
+ /// Runtime state that survives unloading or changing an agent's registered path.
+ struct RegisteredAgent {
+     path: String,
++    /// Transfer authority belongs to this registry, not the shared transition lock.
++    transferred_rollout: Option<TransferredRollout>,
+     /// Serializes loaded/cold transitions without exposing runtime state in public metadata.
+     lifecycle: Arc<AgentLifecycle>,
+     evicted_environments: Option<EvictedEnvironments>,
+@@ -71,6 +74,7 @@ impl RegisteredAgent {
+     fn new(path: String) -> Self {
+         Self {
+             path,
++            transferred_rollout: None,
+             lifecycle: Arc::new(AgentLifecycle::default()),
+             evicted_environments: None,
+             evicted_ephemeral: None,
+@@ -96,11 +100,53 @@ pub(crate) struct AgentLifecycle {
+     completion_watcher_finished: Notify,
+ }
+
++/// A session and immediate parent must both match before history can be normalized.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(super) struct RolloutOwner {
++    pub(super) session_id: SessionId,
++    pub(super) parent_thread_id: Option<ThreadId>,
++}
++
++/// Binds an immutable rollout owner to one transferred registration, not a stored graph edge.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(super) struct TransferredRollout {
++    pub(super) registered: RolloutOwner,
++    pub(super) original: RolloutOwner,
++}
++
+ /// Clears the active-watcher marker even when the watcher exits through an error path.
+ pub(crate) struct CompletionWatcherRegistration {
+     lifecycle: Arc<AgentLifecycle>,
+ }
+
++impl AgentRegistry {
++    pub(super) fn check_rollout_owner(
++        &self,
++        thread_id: ThreadId,
++        registered: RolloutOwner,
++        original: RolloutOwner,
++    ) -> Result<Option<TransferredRollout>> {
++        let transfer = self
++            .active_agents
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner)
++            .thread_paths
++            .get(&thread_id)
++            .and_then(|agent| agent.transferred_rollout);
++        if transfer.is_some_and(|prior| prior.registered != registered)
++            || (registered != original
++                && transfer
++                    != Some(TransferredRollout {
++                        registered,
++                        original,
++                    }))
++        {
++            return Err(CodexErr::ThreadNotFound(thread_id));
++        }
++        Ok(transfer)
++    }
++}
++
+ impl AgentLifecycle {
+     pub(crate) fn set_deferred_owner_secondary_eligibility(&self, deferred: bool) {
+         self.deferred_owner_secondary_eligibility
+@@ -526,13 +572,18 @@ impl AgentRegistry {
+     }
+
+     fn register_spawned_thread(&self, agent_metadata: AgentMetadata) {
+-        self.register_spawned_thread_with_lifecycle(agent_metadata, /*lifecycle*/ None);
++        self.register_spawned_thread_with_lifecycle(
++            agent_metadata,
++            /*lifecycle*/ None,
++            /*transfer*/ None,
++        );
+     }
+
+     fn register_spawned_thread_with_lifecycle(
+         &self,
+         agent_metadata: AgentMetadata,
+         lifecycle: Option<Arc<AgentLifecycle>>,
++        transfer: Option<TransferredRollout>,
+     ) {
+         let Some(thread_id) = agent_metadata.agent_id else {
+             return;
+@@ -553,11 +604,13 @@ impl AgentRegistry {
+             Entry::Occupied(mut entry) => {
+                 if let Some(lifecycle) = lifecycle {
+                     entry.get_mut().lifecycle = lifecycle;
++                    entry.get_mut().transferred_rollout = transfer;
+                 }
+                 Some(std::mem::replace(&mut entry.get_mut().path, key.clone()))
+             }
+             Entry::Vacant(entry) => {
+                 let mut agent = RegisteredAgent::new(key.clone());
++                agent.transferred_rollout = transfer;
+                 if let Some(lifecycle) = lifecycle {
+                     agent.lifecycle = lifecycle;
+                 }
+@@ -711,14 +764,26 @@ impl SpawnReservation {
+
+     /// Publishes transferred metadata with the original lock before other callers can find it.
+     pub(crate) fn commit_with_lifecycle(
++        self,
++        agent_metadata: AgentMetadata,
++        lifecycle: Arc<AgentLifecycle>,
++    ) {
++        self.commit_with_transfer(agent_metadata, lifecycle, /*transfer*/ None);
++    }
++
++    pub(super) fn commit_with_transfer(
+         mut self,
+         agent_metadata: AgentMetadata,
+         lifecycle: Arc<AgentLifecycle>,
++        transfer: Option<TransferredRollout>,
+     ) {
+         self.reserved_agent_nickname = None;
+         self.reserved_agent_path = None;
+-        self.state
+-            .register_spawned_thread_with_lifecycle(agent_metadata, Some(lifecycle));
++        self.state.register_spawned_thread_with_lifecycle(
++            agent_metadata,
++            Some(lifecycle),
++            transfer,
++        );
+         self.active = false;
+     }
+ }
+diff --git a/codex-rs/core/src/agent/registry_tests.rs b/codex-rs/core/src/agent/registry_tests.rs
+index c8385c51e8ffb5161a1a899dd960f6bb984e5eec..6dc760a3d14e6b89e21b95b3dc5c59bafd16252c 100644
+--- a/codex-rs/core/src/agent/registry_tests.rs
++++ b/codex-rs/core/src/agent/registry_tests.rs
+@@ -572,6 +572,73 @@ fn lifecycle_survives_reregistering_thread_identity() {
+     ));
+ }
+
++#[test]
++fn transferred_rollout_owner_requires_the_exact_live_registration() {
++    let registry = Arc::new(AgentRegistry::default());
++    let worker = ThreadId::new();
++    let owner = RolloutOwner {
++        session_id: ThreadId::new().into(),
++        parent_thread_id: Some(ThreadId::new()),
++    };
++    let former = RolloutOwner {
++        session_id: ThreadId::new().into(),
++        parent_thread_id: None,
++    };
++    let transfer = TransferredRollout {
++        registered: owner,
++        original: former,
++    };
++    let lifecycle = Arc::new(AgentLifecycle::default());
++    let register = |transfer| {
++        registry
++            .reserve_spawn_slot(/*max_threads*/ None)
++            .expect("slot available")
++            .commit_with_transfer(agent_metadata(worker), Arc::clone(&lifecycle), transfer);
++    };
++    register(Some(transfer));
++    let saved = registry.check_rollout_owner(worker, owner, former).unwrap();
++    assert_eq!(saved, Some(transfer));
++    assert!(registry.check_rollout_owner(worker, owner, owner).is_ok());
++    let changed_parent = RolloutOwner {
++        parent_thread_id: Some(ThreadId::new()),
++        ..owner
++    };
++    for (worker, registered, original) in [
++        (ThreadId::new(), owner, former),
++        (worker, changed_parent, former),
++        (worker, owner, changed_parent),
++        (worker, former, former),
++        (
++            worker,
++            owner,
++            RolloutOwner {
++                parent_thread_id: owner.parent_thread_id,
++                ..former
++            },
++        ),
++    ] {
++        assert!(
++            registry
++                .check_rollout_owner(worker, registered, original)
++                .is_err()
++        );
++    }
++    registry.release_spawned_thread(worker);
++    register(None);
++    assert!(registry.check_rollout_owner(worker, owner, former).is_err());
++    assert!(
++        registry
++            .check_rollout_owner(worker, owner, changed_parent)
++            .is_err()
++    );
++    registry.release_spawned_thread(worker);
++    register(saved);
++    assert_eq!(
++        registry.check_rollout_owner(worker, owner, former).unwrap(),
++        saved
++    );
++}
++
+ #[test]
+ fn transferred_lifecycle_preserves_completion_watcher_registration() {
+     let original_registry = Arc::new(AgentRegistry::default());
+diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
+index 13c3d1b79cfd15d54e2947619641e112c265e864..1815a65d3d798ff0c086f01d49eee9285c7e739c 100644
+--- a/codex-rs/core/src/session/session.rs
++++ b/codex-rs/core/src/session/session.rs
+@@ -290,9 +290,28 @@ impl SessionConfiguration {
+             .materialize_project_roots_with_workspace_roots(&workspace_roots)
+     }
+
++    /// A multi-executor turn has no default worker. Its thread-owned profile uses the
++    /// host roots from `build_per_turn_config`, never the union of the workers' roots.
++    fn snapshot_workspace_roots(
++        &self,
++        environments: &[TurnEnvironmentSelection],
++    ) -> Vec<AbsolutePathBuf> {
++        if environments.len() <= 1 {
++            return ThreadEnvironments::default_workspace_roots_for(environments);
++        }
++        environments
++            .iter()
++            .find(|environment| environment.environment_id == LOCAL_ENVIRONMENT_ID)
++            .map(|local| {
++                ThreadEnvironments::default_workspace_roots_for(std::slice::from_ref(local))
++            })
++            .unwrap_or_else(|| self.runtime_workspace_roots.clone())
++    }
++
+     fn effective_permission_profile(
+         &self,
+         environments: &[TurnEnvironmentSelection],
++        workspace_roots: &[AbsolutePathBuf],
+     ) -> PermissionProfile {
+         ThreadEnvironments::default_config_for(environments)
+             .map(|config| {
+@@ -302,7 +321,10 @@ impl SessionConfiguration {
+                     .clone()
+                     .materialize_project_roots_with_path_uris(&config.workspace_roots)
+             })
+-            .unwrap_or_else(|| self.materialized_permission_profile(environments))
++            .unwrap_or_else(|| {
++                self.permission_profile()
++                    .materialize_project_roots_with_workspace_roots(workspace_roots)
++            })
+     }
+
+     pub(super) fn active_permission_profile(&self) -> Option<ActivePermissionProfile> {
+@@ -337,8 +359,7 @@ impl SessionConfiguration {
+         &self,
+         environment_selections: Vec<TurnEnvironmentSelection>,
+     ) -> ThreadConfigSnapshot {
+-        let workspace_roots =
+-            ThreadEnvironments::default_workspace_roots_for(&environment_selections);
++        let workspace_roots = self.snapshot_workspace_roots(&environment_selections);
+         // TODO(anp): Render each selected environment's effective permissions in the thread summary.
+         let permission_profile = ThreadEnvironments::default_config_for(&environment_selections)
+             .map(|config| config.permission_profile.clone())
+@@ -350,7 +371,8 @@ impl SessionConfiguration {
+             service_tier: self.step_settings.service_tier.clone(),
+             approval_policy: self.step_settings.approval_policy.value(),
+             approvals_reviewer: self.step_settings.approvals_reviewer,
+-            permission_profile: self.effective_permission_profile(&environment_selections),
++            permission_profile: self
++                .effective_permission_profile(&environment_selections, &workspace_roots),
+             full_access: codex_protocol::protocol::has_full_access(
+                 self.step_settings.approval_policy.value(),
+                 &self.permission_profile(),
+@@ -406,6 +428,7 @@ impl SessionConfiguration {
+             TurnEnvironmentSelections::new(self.legacy_fallback_cwd.clone(), environments),
+         );
+         environments.implicit_selection = self.implicit_environment_selection;
++        let workspace_roots = self.snapshot_workspace_roots(environment_selections);
+         ThreadSettingsSnapshot {
+             spawn_service_tier_override: self.step_settings.spawn_service_tier_override.clone(),
+             model: self.step_settings.collaboration_mode.model().to_string(),
+@@ -416,7 +439,9 @@ impl SessionConfiguration {
+             requested_approvals_reviewer: self
+                 .original_config_do_not_use
+                 .requested_approvals_reviewer,
+-            permission_profile: self.materialized_permission_profile(environment_selections),
++            permission_profile: self
++                .permission_profile()
++                .materialize_project_roots_with_workspace_roots(&workspace_roots),
+             active_permission_profile: self.active_permission_profile(),
+             cwd: self.legacy_fallback_cwd.clone(),
+             runtime_workspace_roots: Some(self.runtime_workspace_roots.clone()),
+@@ -427,9 +452,7 @@ impl SessionConfiguration {
+             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
+             guardian_retention: self.guardian_retention,
+             environments: Some(environments),
+-            workspace_roots: Some(ThreadEnvironments::default_workspace_roots_for(
+-                environment_selections,
+-            )),
++            workspace_roots: Some(workspace_roots),
+             profile_workspace_roots: Some(
+                 self.permission_profile_state
+                     .profile_workspace_roots()
+diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
+index fb89a5a4928ded33b3ccc1e41a1b9f1ac36cb754..cc4132804ae09caa7fd207a92798200f6a35aaf9 100644
+--- a/codex-rs/core/src/session/tests.rs
++++ b/codex-rs/core/src/session/tests.rs
+@@ -8426,6 +8426,39 @@ async fn session_configuration_apply_client_metadata_preserves_permissions() {
+     );
+ }
+
++#[tokio::test]
++async fn multi_executor_snapshots_match_the_turn_host_policy() {
++    let mut config = make_session_configuration_for_tests().await;
++    config
++        .set_permission_profile_for_tests(PermissionProfile::workspace_write())
++        .expect("set workspace profile");
++    let host = local(config.cwd().join("host"));
++    let remote = TurnEnvironmentSelection {
++        environment_id: "worker".to_string(),
++        ..local(config.cwd().join("remote"))
++    };
++    let other = TurnEnvironmentSelection {
++        environment_id: "other".to_string(),
++        ..local(config.cwd().join("other"))
++    };
++    for (second, local_selection) in [(host.clone(), Some(&host)), (other, None)] {
++        let selections = vec![remote.clone(), second];
++        let turn = Session::build_per_turn_config(&config, local_selection);
++        let settings = config.thread_settings_snapshot(&selections);
++        let summary = config.thread_config_snapshot(selections);
++        assert_eq!(
++            settings.workspace_roots.as_ref(),
++            Some(&turn.workspace_roots)
++        );
++        assert_eq!(summary.workspace_roots, turn.workspace_roots);
++        assert_eq!(
++            settings.permission_profile,
++            turn.permissions.effective_permission_profile()
++        );
++        assert_eq!(summary.permission_profile, settings.permission_profile);
++    }
++}
++
+ #[tokio::test]
+ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd_only_update() {
+     let mut config = make_session_configuration_for_tests().await;
+diff --git a/codex-rs/core/src/thread_manager_tests.rs b/codex-rs/core/src/thread_manager_tests.rs
+index 0475a47e528e04bf49144cca0cc11272e763358e..60f6a9d2a02b2c82e00ade4239358aca92fb023e 100644
+--- a/codex-rs/core/src/thread_manager_tests.rs
++++ b/codex-rs/core/src/thread_manager_tests.rs
+@@ -1905,11 +1905,12 @@ async fn prepared_fork_uses_latest_checkpoint_environment_without_source_runtime
+         /*interrupt_if_open*/ false,
+         (),
+     );
+-    let manager = ThreadManager::with_models_provider_and_home_for_tests(
++    let manager = ThreadManager::with_models_provider_home_and_state_for_tests(
+         CodexAuth::from_api_key("dummy"),
+         config.model_provider.clone(),
+         config.codex_home.to_path_buf(),
+         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
++        init_state_db(&config).await,
+     );
+
+     let mut options = StartThreadOptions::new(config);
