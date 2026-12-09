@@ -6771,9 +6771,13 @@ impl ThreadRequestProcessor {
                     })
                     .filter(|turn_id| !turn_id.is_empty())
                     .filter(|_| !paginated_resume || thread.forked_from_id.is_none());
-                if let Some(projection) = self
-                    .subagent_history_projection_from_rollout(thread_id, rollout_path.as_path())
-                    .await
+                if (!thread.turns.is_empty()
+                    || initial_turns_page
+                        .as_ref()
+                        .is_some_and(|page| !page.data.is_empty()))
+                    && let Some(projection) = self
+                        .subagent_history_projection_from_rollout(thread_id, rollout_path.as_path())
+                        .await
                 {
                     projection.project_turns(&mut thread.turns);
                     if let Some(initial_turns_page) = initial_turns_page.as_mut() {
