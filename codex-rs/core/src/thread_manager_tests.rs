@@ -35,7 +35,6 @@ use codex_history::InitialHistory;
 use codex_history::ResumedHistory;
 use codex_models_manager::manager::ModelCatalogSettings;
 use codex_models_manager::manager::RefreshStrategy;
-use codex_protocol::ResponseItemId;
 use codex_protocol::SegmentId;
 use codex_protocol::approvals::ExecPolicyAmendment;
 use codex_protocol::capabilities::CapabilityRootLocation;
@@ -55,7 +54,6 @@ use codex_protocol::models::ContentItemKind;
 use codex_protocol::models::ContentItemMetadata;
 use codex_protocol::models::InternalChatMessageMetadataPassthrough;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::models::ReasoningItemReasoningSummary;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::protocol::AgentMessageEvent;
@@ -1935,7 +1933,7 @@ async fn prepared_fork_uses_latest_checkpoint_environment_without_source_runtime
         let next_turn = forked.thread.session.new_default_turn().await;
         let effective = next_turn
             .initial_environments
-            .primary()
+            .resolve_env(/*target*/ None)
             .expect("next-turn environment");
         assert_eq!(effective.cwd(), &expected_environment.cwd);
         assert_eq!(
@@ -2264,7 +2262,7 @@ async fn cold_child_resume_keeps_saved_locations_and_inherits_fresh_owner_config
         .await;
     assert_eq!(
         inherited
-            .primary()
+            .resolve_env(/*target*/ None)
             .expect("live parent environment")
             .config(),
         &fresh_owner_config
@@ -2364,6 +2362,7 @@ async fn cold_child_resume_keeps_saved_locations_and_inherits_fresh_owner_config
             inherited_instructions: None,
             inherited_exec_policy: None,
             client_mcp_extensions: Some(ClientMcpExtensions::default()),
+            required_session_id: Some(parent.thread.session.session_id()),
             inherited_thread_state: InheritedThreadState::default(),
         })
         .await
@@ -2375,7 +2374,7 @@ async fn cold_child_resume_keeps_saved_locations_and_inherits_fresh_owner_config
     let turn = resumed.thread.session.new_default_turn().await;
     let effective = turn
         .initial_environments
-        .primary()
+        .resolve_env(/*target*/ None)
         .expect("ready child environment");
     assert_eq!(effective.cwd(), &expected_child_selection.cwd);
     assert_eq!(effective.config(), &fresh_owner_config);

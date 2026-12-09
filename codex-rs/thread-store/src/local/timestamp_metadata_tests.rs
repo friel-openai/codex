@@ -79,6 +79,7 @@ fn creation_params(
     cwd: &std::path::Path,
 ) -> CreateThreadParams {
     CreateThreadParams {
+        last_inherited_turn_id: None,
         attached_thread: false,
         creator_user_id: None,
         creator_account_id: None,
