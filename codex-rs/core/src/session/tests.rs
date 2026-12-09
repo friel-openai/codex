@@ -4338,7 +4338,10 @@ async fn certified_empty_token_snapshot_matches_full_and_bounded_restore() {
         panic!("certified checkpoint begins with compaction");
     };
     compacted.latest_token_usage_record = None;
-    let Some(RolloutItem::EventMsg(EventMsg::TokenCount(token_count))) = checkpoint.last_mut()
+    let Some(RolloutItem::EventMsg {
+        event: EventMsg::TokenCount(token_count),
+        ..
+    }) = checkpoint.last_mut()
     else {
         panic!("certified checkpoint ends with its complete token snapshot");
     };
@@ -4356,6 +4359,7 @@ async fn certified_empty_token_snapshot_matches_full_and_bounded_restore() {
         ..Default::default()
     };
     let old_record = TokenUsageRecord {
+        model: None,
         thread_id: session.thread_id(),
         turn_id: "old-turn".to_string(),
         session_id: SessionId::from(session.thread_id()),
@@ -5291,6 +5295,7 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
         root_turn_id: Some("root-request-turn".to_owned()),
     };
     let authoritative_usage_record = TokenUsageRecord {
+        model: None,
         thread_id: source.thread_id(),
         turn_id: authoritative_turn_id.clone(),
         session_id: SessionId::from(source.thread_id()),
@@ -5524,10 +5529,10 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
     assert!(child_rollout_items.iter().any(|item| {
         matches!(
             item,
-            RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
+            RolloutItem::EventMsg { event: EventMsg::TokenCount(TokenCountEvent {
                 rate_limits: Some(rate_limits),
                 ..
-            })) if rate_limits == &authoritative_rate_limits
+            }), .. } if rate_limits == &authoritative_rate_limits
         )
     }));
 
@@ -5754,10 +5759,13 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren
     assert!(response_history.iter().any(|item| {
         matches!(
             item,
-            RolloutItem::EventMsg(EventMsg::TurnAborted(TurnAbortedEvent {
-                reason: TurnAbortReason::Interrupted,
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnAborted(TurnAbortedEvent {
+                    reason: TurnAbortReason::Interrupted,
+                    ..
+                }),
                 ..
-            }))
+            }
         )
     }));
     {
@@ -7324,22 +7332,27 @@ async fn assert_compacted_history_freezes_the_previous_rollout_segment(
     assert!(replacement_items.iter().any(|item| {
         matches!(
             item,
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(settings))
+            RolloutItem::EventMsg { event: EventMsg::ThreadSettingsApplied(settings), .. }
                 if settings.thread_settings.environments.is_some()
                     && settings.thread_settings.runtime_workspace_roots.is_some()
                     && settings.thread_settings.profile_workspace_roots.is_some()
                     && settings.thread_settings.windows_sandbox_level.is_some()
         )
     }));
-    assert!(
-        replacement_items
-            .iter()
-            .any(|item| { matches!(item, RolloutItem::EventMsg(EventMsg::TokenCount(_))) })
-    );
+    assert!(replacement_items.iter().any(|item| {
+        matches!(
+            item,
+            RolloutItem::EventMsg {
+                event: EventMsg::TokenCount(_),
+                ..
+            }
+        )
+    }));
     let persisted_token_state = replacement_items.iter().rev().find_map(|item| match item {
-        RolloutItem::EventMsg(EventMsg::TokenCount(event)) => {
-            Some((event.info.clone(), event.rate_limits.clone()))
-        }
+        RolloutItem::EventMsg {
+            event: EventMsg::TokenCount(event),
+            ..
+        } => Some((event.info.clone(), event.rate_limits.clone())),
         _ => None,
     });
     assert_eq!(
@@ -9200,7 +9213,10 @@ async fn compaction_persists_resume_metadata_and_companion_records(with_previous
             event: EventMsg::ThreadSettingsApplied(saved_settings),
             ..
         },
-        RolloutItem::EventMsg { event: EventMsg::TokenCount(_), .. },
+        RolloutItem::EventMsg {
+            event: EventMsg::TokenCount(_),
+            ..
+        },
     ] = compaction_items.as_slice()
     else {
         panic!("unexpected compaction records: {compaction_items:#?}");

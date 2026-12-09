@@ -124,7 +124,7 @@ impl ThreadManagerState {
             ) {
                 lifecycle.remember_cold_terminal_status(
                     status,
-                    thread.multi_agent_version() == Some(MultiAgentVersion::V2),
+                    thread.multi_agent_version().is_some_and(MultiAgentVersion::uses_v2_runtime),
                 );
             }
             let inherited_default_secondaries = environments
