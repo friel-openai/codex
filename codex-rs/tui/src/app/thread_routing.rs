@@ -844,7 +844,8 @@ impl App {
                 }
                 let request_handle = app_server.request_handle();
                 let request_ids = [app_server.next_request_id(), app_server.next_request_id()];
-                let app_event_tx = self.app_event_tx.clone();
+                // A reconnect can retain the channel but invalidate this interrupt.
+                let app_event_tx = self.backend_completion_sender(app_server.backend_id());
                 tokio::spawn(async move {
                     for (attempt, request_id) in request_ids.into_iter().enumerate() {
                         let result = request_handle
@@ -1292,7 +1293,8 @@ impl App {
             {
                 let pending = self.threads.pending_server_profiles.remove(&thread_id);
                 let requested = self
-                    .threads.overview
+                    .threads
+                    .overview
                     .requested_permission_profiles
                     .remove(&thread_id);
                 confirmed_profile = pending.or(requested);

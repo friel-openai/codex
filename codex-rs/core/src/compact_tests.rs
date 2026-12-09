@@ -696,12 +696,7 @@ fn compacted_deduplicated_user_message_preserves_content_and_identity() {
         .set_id(Some(ResponseItemId::with_suffix("msg", "duplicate")));
     let items = vec![original.clone(), duplicate];
 
-    let history = build_compacted_history_with_limit(
-        &items,
-        "summary",
-        COMPACT_USER_MESSAGE_MAX_TOKENS,
-        &FileAudioDurations::default(),
-    );
+    let history = compact_items(&items, "summary");
 
     assert_eq!(
         history,

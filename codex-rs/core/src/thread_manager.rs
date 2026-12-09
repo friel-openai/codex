@@ -124,7 +124,6 @@ use codex_rollout::state_db::StateDbHandle;
 use codex_runtime_agent_instance::RuntimeAuthManager;
 use codex_skills_extension::HostSkillsService;
 use codex_state::SessionModelIdMapping;
-use codex_thread_store::InheritedHistoryVisibility;
 use codex_thread_store::ForkBoundary;
 use codex_thread_store::FreezeRolloutSegmentParams;
 use codex_thread_store::FrozenRolloutSegment;
@@ -2780,6 +2779,7 @@ impl ThreadManager {
             {
                 native_persistence = Some(ForkPersistence::Referenced {
                     history_base: Some(history_base),
+                    last_inherited_turn_id: prepared.last_inherited_turn_id.clone(),
                     inherited_item_count: history.get_rollout_items().len(),
                     inherited_history_visibility,
                 });

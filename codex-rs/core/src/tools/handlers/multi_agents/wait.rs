@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 use crate::agent::control::StatusSubscription;
 use crate::agent::status::is_final;
 use crate::tools::handlers::multi_agents_spec::WaitAgentTimeoutOptions;
@@ -66,6 +67,7 @@ impl Handler {
             .services
             .local_agent_runtime
             .control(session.session_id());
+        let mut threads = Vec::with_capacity(receiver_thread_ids.len());
         let mut receiver_agents = Vec::with_capacity(receiver_thread_ids.len());
         let mut target_by_thread_id = HashMap::with_capacity(receiver_thread_ids.len());
         for receiver_thread_id in &receiver_thread_ids {
@@ -73,6 +75,7 @@ impl Handler {
                 .owned_live_thread(*receiver_thread_id)
                 .await;
             let authorized = thread.is_ok();
+            threads.push(thread);
             if !authorized {
                 continue;
             }
@@ -129,18 +132,27 @@ impl Handler {
         // Retrying an unloaded target must not delay another target's terminal status.
         // The same deadline covers subscription, resume races, and status updates.
         let mut futures = FuturesUnordered::new();
-        for id in &receiver_thread_ids {
+        for (id, thread) in receiver_thread_ids.iter().zip(threads) {
             let session = Arc::clone(&session);
             let turn = Arc::clone(&turn);
             let call_id = call_id.clone();
-            let receiver_agents = &receiver_agents;
+            let local_agent_control = &local_agent_control;
             futures.push(async move {
-                let local_agent_control = session
-                    .services
-                    .local_agent_runtime
-                    .control(session.session_id());
+                // Pin the runtime checked for the start event. If it was unloaded,
+                // subsequent subscription attempts must recheck session ownership.
+                let mut first = Some(thread);
                 let subscription = subscribe_status_for_wait(
-                    || local_agent_control.subscribe_status(*id),
+                    || {
+                        let first = first.take();
+                        async move {
+                            match first {
+                                Some(thread) => {
+                                    Ok(local_agent_control.subscribe_thread_status(thread?).await)
+                                }
+                                None => local_agent_control.subscribe_status(*id).await,
+                            }
+                        }
+                    },
                     || local_agent_control.get_status(*id),
                 )
                 .await;
@@ -153,32 +165,27 @@ impl Handler {
                             .ok_or_else(|| collab_agent_error(*id, CodexErr::InternalAgentDied))?
                     }
                     Err(err) => {
-                        let mut statuses = HashMap::with_capacity(1);
-                        statuses.insert(*id, local_agent_control.get_status(*id).await);
                         session
                             .emit_turn_item_completed(
                                 &turn,
                                 TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
                                     id: call_id.to_string(),
                                     tool: CollabAgentTool::Wait,
-                                    status: wait_tool_call_status(&statuses),
+                                    status: CollabAgentToolCallStatus::Failed,
                                     sender_thread_id: session.thread_id,
-                                    receiver_thread_ids: statuses.keys().copied().collect(),
-                                    receiver_agents: wait_receiver_agents(
-                                        &statuses,
-                                        receiver_agents,
-                                    ),
+                                    receiver_thread_ids: Vec::new(),
+                                    receiver_agents: Vec::new(),
                                     prompt: None,
                                     model: None,
                                     reasoning_effort: None,
-                                    agents_states: statuses,
+                                    agents_states: Default::default(),
                                 }),
                             )
                             .await;
                         return Err(collab_agent_error(*id, err));
                     }
                 };
-                wait_for_final_status(Arc::clone(&session), *id, updates).await
+                wait_for_final_status(*id, updates).await
             });
         }
 

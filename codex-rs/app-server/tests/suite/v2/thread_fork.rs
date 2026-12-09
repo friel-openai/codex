@@ -3031,6 +3031,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
         Some(state_db),
     );
     let create_params = CreateThreadParams {
+        last_inherited_turn_id: None,
         attached_thread: false,
         creator_user_id: None,
         creator_account_id: None,
