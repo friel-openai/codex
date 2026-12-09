@@ -24,6 +24,35 @@ const MAX_PERSISTED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PERSISTED_SCANS: i64 = 8;
 const WRITE_TIMEOUT: Duration = Duration::from_millis(250);
 
+#[cfg(test)]
+static BEFORE_COMMIT_PAUSES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ThreadId, Arc<super::IndexPause>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(in crate::local::thread_history) fn inject_before_commit_pause(
+    thread_id: ThreadId,
+) -> Arc<super::IndexPause> {
+    let pause = Arc::new(super::IndexPause {
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    BEFORE_COMMIT_PAUSES
+        .lock()
+        .unwrap()
+        .insert(thread_id, pause.clone());
+    pause
+}
+
+#[cfg(test)]
+async fn pause_before_commit(thread_id: ThreadId) {
+    let pause = BEFORE_COMMIT_PAUSES.lock().unwrap().remove(&thread_id);
+    if let Some(pause) = pause {
+        pause.entered.notify_one();
+        pause.release.notified().await;
+    }
+}
+
 /// The scan contains turn metadata, not the summary items read for a particular page.
 pub(super) mod turn_events {
     use codex_app_server_protocol::ThreadHistoryTurnMetadata;
@@ -333,8 +362,56 @@ pub(super) async fn save(
         .execute(&mut *transaction)
         .await
         .ok()?;
+        #[cfg(test)]
+        pause_before_commit(thread_id).await;
         transaction.commit().await.ok()?;
         Some(())
     })
     .await;
+}
+
+/// Removes only the exact scan published by a failed native decision.
+pub(super) async fn remove_if_matching(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    root_rollout_id: ThreadId,
+    scan: Arc<UncertifiedItemScan>,
+) -> bool {
+    let encoded = tokio::task::spawn_blocking(move || {
+        let mut bytes = BoundedBytes::default();
+        serde_json::to_writer(&mut bytes, &*scan).ok()?;
+        Some(bytes.0)
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(bytes) = encoded else {
+        return false;
+    };
+    tokio::time::timeout(WRITE_TIMEOUT, async {
+        let pool = store.thread_history_db().await.ok()?;
+        let exists = sqlx::query_scalar::<_, i64>(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'frodex_source_scan_cache')",
+        )
+        .fetch_one(pool)
+        .await
+        .ok()?;
+        if exists == 0 {
+            return Some(());
+        }
+        sqlx::query(
+            "DELETE FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ? AND scan = ?",
+        )
+        .bind(thread_id.to_string())
+        .bind(root_rollout_id.to_string())
+        .bind(bytes)
+        .execute(pool)
+        .await
+        .ok()?;
+        Some(())
+    })
+    .await
+    .ok()
+    .flatten()
+    .is_some()
 }
