@@ -90,17 +90,13 @@ async fn queue_only_delivery_restores_cold_indexed_recipient_without_starting_tu
         .expect("enable SQLite");
     let harness = AgentControlHarness::new_with_config(home, config).await;
     let (parent_id, parent) = harness.start_thread().await;
-    let child = spawn_v2_reload_test_child(
-        &parent
-            .session
-            .services
-            .local_agent_runtime
-            .control(parent.session.session_id()),
-        harness.config.clone(),
-        &parent,
-        "worker",
-    )
-    .await;
+    let control = parent
+        .session
+        .services
+        .local_agent_runtime
+        .control(parent.session.session_id());
+    let child =
+        spawn_v2_reload_test_child(&control, harness.config.clone(), &parent, "worker").await;
     let thread = harness
         .manager
         .get_thread(child.thread_id)
@@ -128,8 +124,11 @@ async fn queue_only_delivery_restores_cold_indexed_recipient_without_starting_tu
         .await
         .expect("persist open ownership");
 
-    let control = harness.manager.agent_control();
-    control.register_session_root(parent_id, /*current_parent_thread_id*/ None);
+    // Only the persisted edge should identify the recipient in the parent's session.
+    control
+        .runtime
+        .registry
+        .release_spawned_thread(child.thread_id);
     assert!(control.get_agent_metadata(child.thread_id).is_none());
     assert_thread_not_loaded(&harness.manager, child.thread_id).await;
     let receipt = control
@@ -191,21 +190,22 @@ async fn queue_only_delivery_restores_cold_indexed_recipient_without_starting_tu
 #[tokio::test]
 async fn loaded_unregistered_id_allows_inspection_and_user_input_but_not_agent_messages() {
     let harness = AgentControlHarness::new().await;
-    let (caller_id, _) = harness.start_thread().await;
+    let (caller_id, caller) = harness.start_thread().await;
     let (target_id, target) = harness.start_thread().await;
-    harness
-        .control
-        .register_session_root(caller_id, /*current_parent_thread_id*/ None);
-    assert!(harness.control.get_agent_metadata(target_id).is_none());
+    let control = caller
+        .session
+        .services
+        .local_agent_runtime
+        .control(caller.session.session_id());
+    control.register_session_root(caller_id, /*current_parent_thread_id*/ None);
+    assert!(control.get_agent_metadata(target_id).is_none());
 
-    let info = harness
-        .control
+    let info = control
         .inspect(caller_id, AgentTarget::Id(target_id))
         .await
         .expect("loaded thread remains inspectable by ID");
     assert_matches!(info, AgentInfo::Loaded { agent, .. } if agent.thread_id == target_id);
-    let err = harness
-        .control
+    let err = control
         .send(crate::SendRequest {
             caller: caller_id,
             target: AgentTarget::Id(target_id),
@@ -222,21 +222,35 @@ async fn loaded_unregistered_id_allows_inspection_and_user_input_but_not_agent_m
         .expect("ordinary messages require membership");
     assert_matches!(err.details(), CodexErrorDetails::ThreadNotFound(id) if *id == target_id);
 
-    let receipt = harness
-        .control
-        .send(crate::SendRequest {
-            caller: caller_id,
-            target: AgentTarget::Id(target_id),
-            resume_config: harness.config.clone(),
-            input: crate::AgentInput::UserInput(text_input("direct user input")),
-            start_options: Default::default(),
-        })
+    let user_input = |caller| crate::SendRequest {
+        caller,
+        target: AgentTarget::Id(target_id),
+        resume_config: harness.config.clone(),
+        input: crate::AgentInput::UserInput(text_input("direct user input")),
+        start_options: Default::default(),
+    };
+    let err = control
+        .send(user_input(caller_id))
+        .await
+        .err()
+        .expect("direct user input cannot cross sessions");
+    assert_matches!(err.details(), CodexErrorDetails::ThreadNotFound(id) if *id == target_id);
+
+    let control = target
+        .session
+        .services
+        .local_agent_runtime
+        .control(target.session.session_id());
+    control.runtime.registry.release_spawned_thread(target_id);
+    assert!(control.get_agent_metadata(target_id).is_none());
+    let receipt = control
+        .send(user_input(target_id))
         .await
         .expect("direct user input does not require agent registration");
     assert_eq!(receipt.thread_id, target_id);
     assert!(!receipt.submission_id.is_empty());
     wait_for_recorded_user_message(&target, "direct user input").await;
-    assert!(harness.control.get_agent_metadata(target_id).is_none());
+    assert!(control.get_agent_metadata(target_id).is_none());
     target.shutdown_and_wait().await.expect("stop target");
 }
 
