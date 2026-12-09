@@ -4619,7 +4619,12 @@ async fn goal_supervisor_wake_reverifies_saved_root_worker(
     assert_eq!(worker_requests.process_starts.load(Ordering::Relaxed), 0);
     if denied {
         if select_worker {
-            assert!(first_output.contains("No usable execution environment"));
+            let reason = if replace_registration {
+                REGISTRATION_CHANGED
+            } else {
+                VERIFICATION_INELIGIBLE
+            };
+            assert!(first_output.contains(reason), "{first_output}");
         } else {
             assert!(first_output.contains("unknown turn environment id"));
         }
@@ -5059,6 +5064,24 @@ async fn unloading_thread_stops_optional_secondary_retries() -> Result<()> {
     Ok(())
 }
 
+const VERIFICATION_INELIGIBLE: &str = "the current selection is not eligible for on-demand verification. No verification was attempted.";
+const REGISTRATION_CHANGED: &str = "the captured worker registration is no longer current. Fresh verification is required.";
+const VERIFICATION_INCOMPLETE: &[&str] = &[
+    "worker verification did not complete. Retry this worker when it is ready.",
+    "verification timed out. Retry this worker when it is ready.",
+];
+
+fn assert_worker_refusal(output: Option<&str>, worker: &str, reasons: &[&str]) {
+    let expected = format!(
+        "Environment `{worker}` was not admitted; the command was not run: No usable execution environment: "
+    );
+    let reason = output.and_then(|text| text.strip_prefix(&expected));
+    assert!(
+        reason.is_some_and(|text| reasons.contains(&text)),
+        "{output:?}"
+    );
+}
+
 async fn check_initial_default_secondary_admission(
     replace_registration: bool,
     expire_verification: bool,
@@ -5081,7 +5104,6 @@ async fn check_initial_default_secondary_admission(
     const LATER_CALL: &str = "exec-after-first-attachment";
     const LOCAL_INSTRUCTIONS: &str = "local instructions for the initial offline turn";
     const REMOTE_INSTRUCTIONS: &str = "instructions from the newly attached default executor";
-    const UNAVAILABLE: &str = "No usable execution environment is available. Wait for an environment to become available before using this tool.";
 
     let server = responses::start_mock_server().await;
     let call = |id: &str| {
@@ -5226,7 +5248,7 @@ async fn check_initial_default_secondary_admission(
         .function_call_output_content_and_success(EARLY_CALL)
         .context("denial of exec on the unattached executor")?;
     assert_ne!(success, Some(true));
-    assert_eq!(output.as_deref(), Some(UNAVAILABLE));
+    assert_worker_refusal(output.as_deref(), REMOTE_ID, VERIFICATION_INCOMPLETE);
     wait_for_optional_secondary_verification(
         &app,
         REMOTE_ID,
@@ -5436,7 +5458,12 @@ async fn check_initial_default_secondary_admission(
             .function_call_output_content_and_success(LATER_CALL)
             .context("denial of exec on the replacement registration")?;
         assert_ne!(success, Some(true));
-        assert_eq!(output.as_deref(), Some(UNAVAILABLE));
+        // A later turn may already have discarded the old registration's eligibility.
+        assert_worker_refusal(
+            output.as_deref(),
+            REMOTE_ID,
+            &[VERIFICATION_INELIGIBLE, REGISTRATION_CHANGED],
+        );
         stop.send(()).expect("replacement is still connected");
         timeout(DEFAULT_READ_TIMEOUT, remote).await???;
         assert!(
@@ -5765,7 +5792,6 @@ async fn cold_resume_and_sends_do_not_wait_for_saved_secondaries(by_path: bool) 
     const FIRST_CALL: &str = "exec-on-stalled-secondary";
     const LATER_CALL: &str = "exec-on-retired-secondary";
     const LOCAL_INSTRUCTIONS: &str = "local instructions for the resumed thread";
-    const UNAVAILABLE: &str = "No usable execution environment is available. Wait for an environment to become available before using this tool.";
 
     let server = responses::start_mock_server().await;
     let call = |id: &str, environment_id: &str| {
@@ -5938,7 +5964,12 @@ async fn cold_resume_and_sends_do_not_wait_for_saved_secondaries(by_path: bool) 
             .function_call_output_content_and_success(call_id)
             .with_context(|| format!("missing denial for {call_id}"))?;
         assert_ne!(success, Some(true));
-        assert_eq!(output.as_deref(), Some(UNAVAILABLE));
+        let worker = if call_id == FIRST_CALL {
+            STALLED
+        } else {
+            MISSING
+        };
+        assert_worker_refusal(output.as_deref(), worker, VERIFICATION_INCOMPLETE);
     }
     let mut promoted = echoed.clone();
     promoted.swap(0, 2);
@@ -6008,7 +6039,6 @@ async fn cold_resume_and_sends_do_not_wait_for_saved_secondaries(by_path: bool) 
 async fn thread_fork_defers_disconnected_implicit_secondary_but_keeps_explicit_required()
 -> Result<()> {
     const EARLY_CALL: &str = "fork-secondary-before-verification";
-    const UNAVAILABLE: &str = "No usable execution environment is available. Wait for an environment to become available before using this tool.";
     let server = create_mock_responses_server_sequence(vec![
         responses::sse(vec![
             responses::ev_response_created("early-fork-exec"),
@@ -6163,7 +6193,7 @@ async fn thread_fork_defers_disconnected_implicit_secondary_but_keeps_explicit_r
         .function_call_output_content_and_success(EARLY_CALL)
         .context("execution denial for the unverified secondary")?;
     assert_ne!(success, Some(true));
-    assert_eq!(output.as_deref(), Some(UNAVAILABLE));
+    assert_worker_refusal(output.as_deref(), "secondary", VERIFICATION_INCOMPLETE);
     recovered.store(true, Ordering::Relaxed);
     let previous_events = app.json_log_events()?;
     let primed = timeout(
@@ -6206,7 +6236,6 @@ async fn fork_with_unregistered_implicit_secondary_verifies_first_registration()
 
     const EARLY_CALL: &str = "late-secondary-before-verification";
     const LATER_CALL: &str = "late-secondary-after-verification";
-    const UNAVAILABLE: &str = "No usable execution environment is available. Wait for an environment to become available before using this tool.";
     let call = |id: &'static str| {
         responses::sse(vec![
             responses::ev_response_created(id),
@@ -6313,7 +6342,7 @@ async fn fork_with_unregistered_implicit_secondary_verifies_first_registration()
         .function_call_output_content_and_success(EARLY_CALL)
         .context("denial while AGENTS.md verification is pending")?;
     assert_ne!(success, Some(true));
-    assert_eq!(output.as_deref(), Some(UNAVAILABLE));
+    assert_worker_refusal(output.as_deref(), "late", VERIFICATION_INCOMPLETE);
     gate.add_permits(1);
     wait_for_optional_secondary_verification(&app, "late", &previous_events, true).await?;
     let resumed = timeout(
@@ -6375,7 +6404,6 @@ async fn exercise_first_registration_race(scenario: FirstRegistrationRace) -> Re
 
     const EARLY_CALL: &str = "first-registration-before-verification";
     const LATER_CALL: &str = "replacement-registration-exec";
-    const UNAVAILABLE: &str = "No usable execution environment is available. Wait for an environment to become available before using this tool.";
     let call = |id: &'static str| {
         responses::sse(vec![
             responses::ev_response_created(id),
@@ -6556,7 +6584,14 @@ async fn exercise_first_registration_race(scenario: FirstRegistrationRace) -> Re
             .function_call_output_content_and_success(call_id)
             .context("execution denial")?;
         assert_ne!(success, Some(true));
-        assert_eq!(output.as_deref(), Some(UNAVAILABLE));
+        let reasons = if call_id == EARLY_CALL
+            && scenario == FirstRegistrationRace::ReplaceDuringVerification
+        {
+            VERIFICATION_INCOMPLETE
+        } else {
+            &[VERIFICATION_INELIGIBLE, REGISTRATION_CHANGED]
+        };
+        assert_worker_refusal(output.as_deref(), "late", reasons);
     }
     assert_eq!(first_requests.process_starts.load(Ordering::Relaxed), 0);
     assert_eq!(
