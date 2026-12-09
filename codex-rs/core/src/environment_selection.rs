@@ -16,6 +16,7 @@ use codex_exec_server::EnvironmentInfo;
 use codex_exec_server::EnvironmentManager;
 use codex_exec_server::ExecServerError;
 use codex_exec_server::ExecutorFileSystem;
+use codex_exec_server::FirstEnvironmentRegistration;
 use codex_exec_server::SelectedCapabilityRootsStatus;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::EnvironmentCapabilityRoots;
@@ -434,12 +435,27 @@ impl DefaultSecondaryEnvironment {
     }
 }
 
-/// The exact optional rejection and its original registration, not an ID to resolve later.
+/// The rejected selection and the single registration eligible for later verification.
 pub(crate) struct InitialDefaultSecondary {
     pub(crate) rejection: TurnEnvironmentSelection,
-    registration: Weak<Environment>,
+    registration: InitialSecondaryRegistration,
     pub(crate) revoked: CancellationToken,
     background: Option<BackgroundSecondaryVerification>,
+}
+
+/// The registration present at startup, or the first registration captured while it was absent.
+enum InitialSecondaryRegistration {
+    Existing(Weak<Environment>),
+    First(FirstEnvironmentRegistration),
+}
+
+impl InitialSecondaryRegistration {
+    fn get(&self) -> Option<Arc<Environment>> {
+        match self {
+            Self::Existing(environment) => environment.upgrade(),
+            Self::First(capture) => capture.get(),
+        }
+    }
 }
 
 /// Optional read-only verification can prepare a later turn, but cannot change an active turn.
@@ -748,7 +764,14 @@ impl ThreadEnvironments {
                 if selection.config != EnvironmentConfigState::FromThread {
                     continue;
                 }
-                let current = environment_manager.get_environment(&selection.environment_id);
+                let first_capture = startup.capture_missing_secondaries.then(|| {
+                    environment_manager
+                        .capture_first_environment_registration(&selection.environment_id)
+                });
+                let current = match &first_capture {
+                    Some(capture) => capture.get(),
+                    None => environment_manager.get_environment(&selection.environment_id),
+                };
                 if current
                     .as_ref()
                     .is_some_and(|environment| !environment.is_remote())
@@ -767,17 +790,26 @@ impl ThreadEnvironments {
                 if startup.cold_resume {
                     deferred_on_resume.insert(selection.environment_id.clone());
                 }
-                if let Some(registration) = registration {
+                let recovery_registration = match registration.as_ref() {
+                    Some(registration) => Some(InitialSecondaryRegistration::Existing(
+                        Arc::downgrade(registration),
+                    )),
+                    None => first_capture.map(InitialSecondaryRegistration::First),
+                };
+                if let Some(recovery_registration) = recovery_registration {
                     let original = Arc::new(InitialDefaultSecondary {
                         rejection: selection.clone(),
-                        registration: Arc::downgrade(&registration),
+                        registration: recovery_registration,
                         revoked: CancellationToken::new(),
                         background: Some(BackgroundSecondaryVerification {
                             limit: Arc::clone(&limit),
                             pending: Mutex::new(None),
                         }),
                     });
-                    let _ = original.take_verified_or_start(&config, &normalized, &registration);
+                    if let Some(registration) = registration {
+                        let _ =
+                            original.take_verified_or_start(&config, &normalized, &registration);
+                    }
                     initially_unavailable
                         .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
                 }
@@ -900,7 +932,7 @@ impl ThreadEnvironments {
                 initially_unavailable.push(DefaultSecondaryEnvironment::InitiallyUnavailable(
                     Arc::new(InitialDefaultSecondary {
                         rejection: selection.clone(),
-                        registration: registration.clone(),
+                        registration: InitialSecondaryRegistration::Existing(registration.clone()),
                         revoked: CancellationToken::new(),
                         background: None,
                     }),
@@ -1798,7 +1830,10 @@ impl ThreadEnvironments {
                 let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default else {
                     return None;
                 };
-                let registration = original.registration.upgrade()?;
+                let registration = original.registration.get()?;
+                if !registration.is_remote() {
+                    return None;
+                }
                 let mut input = original.rejection.clone();
                 input.config = EnvironmentConfigState::FromThread;
                 let (selection, _) = resolve_selection_config(input, &state.thread_defaults);
