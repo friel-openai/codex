@@ -4088,6 +4088,123 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_supervi
 }
 
 #[tokio::test]
+async fn subscribed_desktop_resume_with_partial_config_preserves_running_turn() -> Result<()> {
+    for resume_config in [
+        json!({"features.goals": true}),
+        json!({"features": {"goals": true}}),
+        json!({"apps": {"connector_openai_pages": {"tools": {
+            "create_presentation": {"enabled": false},
+            "create_spreadsheet": {"enabled": false},
+            "create_canvas": {"enabled": false},
+            "execute_artifact_code": {"enabled": false},
+            "inspect_artifact": {"enabled": false}
+        }}}}),
+    ] {
+        let (release_turn, turn_gate) = oneshot::channel();
+        let (server, _) = start_streaming_sse_server(vec![vec![
+            StreamingSseChunk {
+                gate: None,
+                body: responses::sse(vec![responses::ev_response_created("active-turn")]),
+            },
+            StreamingSseChunk {
+                gate: Some(turn_gate),
+                body: responses::sse(vec![
+                    responses::ev_assistant_message("answer", "Done"),
+                    responses::ev_completed("active-turn"),
+                ]),
+            },
+        ]])
+        .await;
+        let codex_home = TempDir::new()?;
+        mock_responses_config(server.uri())
+            .with_sandbox_mode("workspace-write")
+            .enable_feature(Feature::Goals)
+            .enable_feature(Feature::TuiExtensionsStatusLine)
+            .with_extra_config(
+                "[apps.connector_openai_pages.tools.create_presentation]\nenabled = false\n\
+                 [apps.connector_openai_pages.tools.create_spreadsheet]\nenabled = false\n\
+                 [apps.connector_openai_pages.tools.create_canvas]\nenabled = false\n\
+                 [apps.connector_openai_pages.tools.execute_artifact_code]\nenabled = false\n\
+                 [apps.connector_openai_pages.tools.inspect_artifact]\nenabled = false",
+            )
+            .write(codex_home.path())?;
+        let mut mcp = TestAppServer::builder()
+            .with_codex_home(codex_home.path())
+            .without_managed_config()
+            .build_initialized()
+            .await?;
+        let started = mcp
+            .start_thread(ThreadStartParams {
+                permissions: Some(":workspace".to_string()),
+                ..Default::default()
+            })
+            .await?;
+        assert!(started.thread.path.is_some());
+        let turn_id = mcp
+            .send_turn_start_request(TurnStartParams {
+                thread_id: started.thread.id.clone(),
+                input: vec![UserInput::Text {
+                    text: "keep this ordinary turn running".to_string(),
+                    text_elements: Vec::new(),
+                }],
+                ..Default::default()
+            })
+            .await?;
+        let TurnStartResponse { turn } =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(turn_id)).await??;
+        timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(1)).await?;
+        timeout(
+            DEFAULT_READ_TIMEOUT,
+            mcp.read_stream_until_notification_message("turn/started"),
+        )
+        .await??;
+
+        let resume_id = mcp
+            .send_thread_resume_request(ThreadResumeParams {
+                thread_id: started.thread.id.clone(),
+                path: started.thread.path.clone(),
+                cwd: Some(started.cwd.as_path().to_string_lossy().into_owned()),
+                runtime_workspace_roots: Some(started.runtime_workspace_roots.clone()),
+                permissions: Some(":workspace".to_string()),
+                config: Some(serde_json::from_value(resume_config)?),
+                exclude_turns: true,
+                ..Default::default()
+            })
+            .await?;
+        let resumed: ThreadResumeResponse =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
+        assert_eq!(resumed.thread.session_id, started.thread.session_id);
+        assert!(matches!(resumed.thread.status, ThreadStatus::Active { .. }));
+        assert_eq!(resumed.sandbox, started.sandbox);
+        assert_eq!(
+            resumed.active_permission_profile,
+            started.active_permission_profile
+        );
+        assert_eq!(resumed.cwd, started.cwd);
+        assert_eq!(
+            resumed.runtime_workspace_roots,
+            started.runtime_workspace_roots
+        );
+        assert_eq!(resumed.approval_policy, started.approval_policy);
+        assert_eq!(resumed.approvals_reviewer, started.approvals_reviewer);
+        assert_eq!(server.requests().await.len(), 1);
+
+        release_turn.send(()).expect("the original turn is running");
+        let completed: TurnCompletedNotification = timeout(
+            DEFAULT_READ_TIMEOUT,
+            mcp.read_notification("turn/completed"),
+        )
+        .await??;
+        assert_eq!(completed.thread_id, started.thread.id);
+        assert_eq!(completed.turn.id, turn.id);
+        assert_eq!(completed.turn.status, TurnStatus::Completed);
+        assert_eq!(server.requests().await.len(), 1);
+        server.shutdown().await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn resume_reports_active_permissions_and_next_turn_applies_requested_profile() -> Result<()> {
     let (release_supervisor, supervisor_gate) = oneshot::channel();
     let (server, _) = start_streaming_sse_server(vec![
