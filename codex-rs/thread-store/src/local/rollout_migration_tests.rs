@@ -2281,6 +2281,32 @@ async fn old_durable_native_parent_journals_keep_their_recorded_targets() {
                 .acquire_migration_locks_for_test(child_id)
                 .await
                 .expect("reserve selected writer for publication");
+            assert!(
+                journal.targets.len() >= 2,
+                "fixture must have multiple targets"
+            );
+            super::lineage_publish::publish_one_target(
+                &mut journal.targets[0],
+                home.path(),
+                /*review_input*/ false,
+                &locks,
+            )
+            .await
+            .expect("publish first target");
+            write_lineage_migration_journal(&journal_path, &journal, &locks)
+                .await
+                .expect("persist first target identity");
+            drop(journal);
+            drop(locks);
+            let mut journal = read_lineage_migration_journal(&journal_path)
+                .await
+                .expect("reload partially published journal");
+            assert!(journal.targets[0].published_sha256.is_some());
+            assert!(journal.targets[1].published_sha256.is_none());
+            let locks = store
+                .acquire_migration_locks_for_test(child_id)
+                .await
+                .expect("reserve selected writer after interrupted publication");
             super::lineage_publish::publish_lineage_targets(&journal_path, &mut journal, &locks)
                 .await
                 .expect("publish before phase update");
@@ -3544,6 +3570,130 @@ async fn automatic_migration_rewrites_reference_behind_native_history_base() {
             .await
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn reference_backed_parent_migration_respects_fork_cutoff() {
+    let home = Arc::new(TempDir::new().unwrap());
+    let parent = ThreadId::new();
+    let child = ThreadId::new();
+    let oldest_rollout = ThreadId::new();
+    let oldest_segment = SegmentId::new();
+    let parent_segment = SegmentId::new();
+    let directory = home.path().join("sessions/2025/01/03");
+    let oldest = directory.join(format!(
+        "rollout-2025-01-03T12-00-00-{parent}_{oldest_rollout}.jsonl"
+    ));
+    let parent_root = directory.join(format!("rollout-2025-01-03T12-00-01-{parent}.jsonl"));
+    let child_root = directory.join(format!("rollout-2025-01-03T12-00-02-{child}.jsonl"));
+    let oldest_end = write_paginated_segment(
+        &oldest,
+        home.path(),
+        parent,
+        oldest_segment,
+        0,
+        vec![user_message("older visible")],
+    );
+    let cutoff_ordinal = write_paginated_segment(
+        &parent_root,
+        home.path(),
+        parent,
+        parent_segment,
+        oldest_end,
+        vec![
+            RolloutItem::RolloutReference(RolloutReferenceItem {
+                rollout_id: Some(oldest_rollout),
+                rollout_path: oldest.clone(),
+                thread_id: Some(parent),
+                rollout_timestamp: None,
+                segment_id: Some(oldest_segment),
+                max_depth: codex_rollout::MAX_ROLLOUT_REFERENCE_DEPTH,
+                nth_user_message: None,
+                compacted_replacement_history_filter_texts: None,
+            }),
+            user_message("parent visible"),
+        ],
+    );
+    let cutoff = HistoryPosition {
+        thread_id: parent,
+        end_ordinal_exclusive: cutoff_ordinal,
+        end_byte_offset: fs::metadata(&parent_root).unwrap().len(),
+    };
+    let after = RolloutLine {
+        timestamp: TIMESTAMP.to_string(),
+        ordinal: Some(cutoff_ordinal),
+        item: RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+            thread_id: parent,
+            turn_id: "later-parent-turn".to_string(),
+            content_token_count: None,
+            item: TurnItem::UserMessage(UserMessageItem {
+                id: "after-fork-private".to_string(),
+                client_id: None,
+                content: vec![UserInput::Text {
+                    text: "after fork private".to_string(),
+                    text_elements: Vec::new(),
+                }],
+            }),
+            started_at_ms: None,
+            completed_at_ms: 1,
+        })),
+    };
+    writeln!(
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&parent_root)
+            .unwrap(),
+        "{}",
+        serde_json::to_string(&after).unwrap()
+    )
+    .unwrap();
+    write_paginated_segment(
+        &child_root,
+        home.path(),
+        child,
+        SegmentId::new(),
+        cutoff_ordinal,
+        vec![user_message("child visible")],
+    );
+    set_history_base(&child_root, cutoff);
+    for coordinate in ["ordinal", "byte"] {
+        let mut invalid = cutoff;
+        if coordinate == "ordinal" {
+            invalid.end_ordinal_exclusive += 1;
+        } else {
+            invalid.end_byte_offset += 1;
+        }
+        set_history_base(&child_root, invalid);
+        assert!(
+            plan_legacy_lineage(home.path(), &child_root).await.is_err(),
+            "invalid {coordinate} cutoff must fail closed"
+        );
+    }
+    set_history_base(&child_root, cutoff);
+    let plan = plan_legacy_lineage(home.path(), &child_root)
+        .await
+        .expect("plan reference-backed fork");
+    let staged = stage_legacy_lineage(
+        &plan,
+        &home.path().join("rollout-migrations/fork-cutoff-stage"),
+        &IoOwner::Scratch(Arc::clone(&home)),
+    )
+    .await
+    .expect("stage fork without parent-only records");
+    let parent_source = plan
+        .sources
+        .iter()
+        .find(|source| source.path == parent_root)
+        .expect("planned parent root");
+    assert_eq!(parent_source.replay_end, Some(cutoff));
+    let staged_text = staged
+        .targets
+        .iter()
+        .map(|target| fs::read_to_string(&target.staged_path).unwrap())
+        .collect::<String>();
+    assert!(!staged_text.contains("after-fork-private"));
+    assert!(staged_text.contains("parent visible"));
+    assert!(staged_text.contains("child visible"));
 }
 
 #[tokio::test]
