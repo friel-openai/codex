@@ -779,7 +779,46 @@ async fn load_history_base_prefix(
     current_thread_id: ThreadId,
     native_predecessor_hint: Option<&Path>,
 ) -> io::Result<(Vec<RolloutLine>, PathBuf)> {
-    let mut path = None;
+    let (path, _) = resolve_history_base_path(
+        codex_home,
+        position,
+        current_thread_id,
+        native_predecessor_hint,
+    )
+    .await?;
+    let lines = read_history_base_prefix(&path, position).await?;
+    Ok((lines, path))
+}
+
+/// Resolves one physical predecessor without expanding a fork or reading its records. The
+/// physical rollout ID alone cannot tell a rotation from an inherited parent prefix.
+pub async fn same_thread_history_base(
+    codex_home: &Path,
+    source_path: &Path,
+    meta: &SessionMeta,
+) -> io::Result<Option<(PathBuf, HistoryPosition)>> {
+    let Some(position) = meta.history_base else {
+        return Ok(None);
+    };
+    let hint = native_predecessor_hint(codex_home, Some(source_path), meta);
+    let (path, known_meta) =
+        resolve_history_base_path(codex_home, position, meta.id, hint.as_deref()).await?;
+    let predecessor = match known_meta {
+        Some(meta) => meta,
+        None => read_candidate_session_meta(&path).await?,
+    };
+    Ok((predecessor.meta.id == meta.id
+        && crate::thread_id_from_path(&path) == Some(meta.id)
+        && crate::rollout_id_from_path(&path) == Some(position.thread_id))
+    .then_some((path, position)))
+}
+
+async fn resolve_history_base_path(
+    codex_home: &Path,
+    position: HistoryPosition,
+    current_thread_id: ThreadId,
+    native_predecessor_hint: Option<&Path>,
+) -> io::Result<(PathBuf, Option<SessionMetaLine>)> {
     if let Some(candidate) = native_predecessor_hint
         && let Some(candidate) = compression::existing_rollout_path(candidate).await
         && let Some(candidate) = canonical_approved_reference_path(codex_home, &candidate).await?
@@ -788,31 +827,35 @@ async fn load_history_base_prefix(
         if meta.meta.id == current_thread_id
             && crate::rollout_id_from_path(&candidate) == Some(position.thread_id)
         {
-            path = Some(candidate);
+            return Ok((candidate, Some(meta)));
         }
     }
-    let path = match path {
-        Some(path) => path,
-        None => {
-            #[cfg(test)]
-            native_segment_tests::record_recursive_lookup();
-            crate::find_rollout_path_by_rollout_id(codex_home, position.thread_id)
-                .await?
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotFound,
-                        format!("history_base rollout {} was not found", position.thread_id),
-                    )
-                })?
-        }
-    };
+    #[cfg(test)]
+    native_segment_tests::record_recursive_lookup();
+    let path = crate::find_rollout_path_by_rollout_id(codex_home, position.thread_id)
+        .await?
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("history_base rollout {} was not found", position.thread_id),
+            )
+        })?;
+    Ok((path, None))
+}
+
+/// Reads direct native records through the verified byte and ordinal cutoff, without
+/// following any earlier references or admitting records appended after the cutoff.
+pub async fn read_history_base_prefix(
+    path: &Path,
+    position: HistoryPosition,
+) -> io::Result<Vec<RolloutLine>> {
     let end = usize::try_from(position.end_byte_offset)
         .map_err(|_| io::Error::other("history_base byte offset exceeds addressable memory"))?;
     // Both representations address original JSONL bytes. Frozen prefixes can be much shorter
     // than their physical source; never read the remaining file merely to discard it afterward.
     #[cfg(test)]
     native_segment_tests::record_prefix_read();
-    let path_for_read = path.clone();
+    let path_for_read = path.to_path_buf();
     let bytes =
         tokio::task::spawn_blocking(move || crate::read_rollout_prefix(&path_for_read, end))
             .await
@@ -839,8 +882,8 @@ async fn load_history_base_prefix(
         lines.push(crate::decode_rollout_line(value)?);
     }
     let meta = canonical_session_meta(&lines)?;
-    if crate::rollout_id_from_path(&path) != Some(position.thread_id)
-        || crate::thread_id_from_path(&path) != Some(meta.meta.id)
+    if crate::rollout_id_from_path(path) != Some(position.thread_id)
+        || crate::thread_id_from_path(path) != Some(meta.meta.id)
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -860,7 +903,7 @@ async fn load_history_base_prefix(
             path.display()
         )));
     }
-    Ok((lines, path))
+    Ok(lines)
 }
 
 /// Derives a lookup hint only; imported filenames and cross-thread predecessors retain fallback.
