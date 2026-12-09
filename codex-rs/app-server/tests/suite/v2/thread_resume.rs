@@ -3945,6 +3945,575 @@ async fn app_server_restart_recovers_overdue_goal_with_default_supervisor() -> R
 }
 
 #[tokio::test]
+async fn resume_with_matching_overrides_preserves_running_goal_supervisor() -> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(false, false, None, false, false, None).await
+}
+
+#[tokio::test]
+async fn resume_with_mismatched_overrides_preserves_running_goal_supervisor_snooze() -> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(true, false, None, false, false, None).await
+}
+
+#[tokio::test]
+async fn resume_with_mismatched_overrides_delivers_one_supervisor_followup() -> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(true, true, None, false, false, None).await
+}
+
+#[tokio::test]
+async fn resume_with_equivalent_workspace_permissions_preserves_running_goal_supervisor()
+-> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(
+        false,
+        false,
+        Some(":workspace"),
+        false,
+        false,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn resume_rejects_stricter_permissions_while_supervisor_is_running() -> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(
+        false,
+        false,
+        Some(":read-only"),
+        true,
+        false,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn resume_rejects_changed_workspace_definition_while_supervisor_is_running() -> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(
+        false,
+        false,
+        Some(":workspace"),
+        true,
+        true,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn resume_rejects_changed_workspace_sandbox_while_supervisor_is_running() -> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(false, false, None, true, true, Some("sandbox"))
+        .await
+}
+
+#[tokio::test]
+async fn resume_with_saved_path_and_unchanged_features_preserves_running_supervisor() -> Result<()>
+{
+    assert_resume_preserves_running_goal_supervisor(
+        false,
+        false,
+        Some(":workspace"),
+        false,
+        false,
+        Some("features"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn resume_with_stale_path_does_not_replace_running_supervisor() -> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(
+        false,
+        false,
+        Some(":workspace"),
+        true,
+        false,
+        Some("features_stale"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn resume_with_nonsecurity_config_preserves_running_supervisor() -> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(
+        false,
+        false,
+        Some(":workspace"),
+        false,
+        false,
+        Some("nonsecurity"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn resume_rejects_changed_features_while_supervisor_is_running() -> Result<()> {
+    assert_resume_preserves_running_goal_supervisor(
+        false,
+        false,
+        Some(":workspace"),
+        true,
+        false,
+        Some("feature_change"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -> Result<()> {
+    let (release_supervisor, supervisor_gate) = oneshot::channel();
+    let (server, _) = start_streaming_sse_server(vec![
+        ungated_goal_response(responses::sse_completed("user-turn")),
+        vec![StreamingSseChunk {
+            gate: Some(supervisor_gate),
+            body: responses::sse(vec![
+                responses::ev_response_created("supervisor"),
+                responses::ev_function_call_with_namespace(
+                    "snooze",
+                    "supervisor",
+                    "snooze",
+                    r#"{"delay_seconds":3600}"#,
+                ),
+                responses::ev_completed("supervisor"),
+            ]),
+        }],
+    ])
+    .await;
+    let codex_home = TempDir::new()?;
+    mock_responses_config(server.uri())
+        .with_sandbox_mode("workspace-write")
+        .enable_feature(Feature::Goals)
+        .enable_feature(Feature::GoalSupervisor)
+        .write(codex_home.path())?;
+    let mut roots = Vec::new();
+    for index in 0..3 {
+        let path = codex_home.path().join(format!("fixed-root-{index}"));
+        std::fs::create_dir(&path)?;
+        roots.push(AbsolutePathBuf::from_absolute_path(path)?);
+    }
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_managed_config()
+        .build_initialized()
+        .await?;
+    let started = mcp.start_thread(ThreadStartParams::default()).await?;
+    let thread_id = started.thread.id;
+    let turn_id = mcp
+        .send_turn_start_request(TurnStartParams {
+            thread_id: thread_id.clone(),
+            input: vec![UserInput::Text {
+                text: "finish this ordinary turn".to_string(),
+                text_elements: Vec::new(),
+            }],
+            sandbox_policy: Some(AppSandboxPolicy::WorkspaceWrite {
+                writable_roots: roots.clone(),
+                network_access: true,
+                exclude_tmpdir_env_var: false,
+                exclude_slash_tmp: false,
+            }),
+            approval_policy: Some(AskForApproval::OnRequest),
+            approvals_reviewer: Some(ApprovalsReviewer::AutoReview),
+            ..Default::default()
+        })
+        .await?;
+    let _: TurnStartResponse = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(turn_id)).await??;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_notification_message("turn/completed"),
+    )
+    .await??;
+    let set_goal = mcp
+        .send_raw_request(
+            "thread/goal/set",
+            Some(
+                json!({"threadId": thread_id, "objective": "continue safely", "status": "active"}),
+            ),
+        )
+        .await?;
+    let _: ThreadGoalSetResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(set_goal)).await??;
+    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(2)).await?;
+    let probe = mcp
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: thread_id.clone(),
+            exclude_turns: true,
+            ..Default::default()
+        })
+        .await?;
+    let active: ThreadResumeResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(probe)).await??;
+    assert!(active.active_permission_profile.is_none());
+    let AppSandboxPolicy::WorkspaceWrite {
+        writable_roots,
+        network_access,
+        ..
+    } = &active.sandbox
+    else {
+        anyhow::bail!("expected the legacy workspace-write policy");
+    };
+    assert!(*network_access);
+    for root in &roots {
+        assert!(writable_roots.contains(root));
+    }
+    let unsubscribe = mcp
+        .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
+            thread_id: thread_id.clone(),
+        })
+        .await?;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(unsubscribe)),
+    )
+    .await??;
+    let resume = mcp
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: thread_id.clone(),
+            path: active.thread.path.clone(),
+            runtime_workspace_roots: Some(active.runtime_workspace_roots.clone()),
+            permissions: Some(":workspace".to_string()),
+            config: Some(
+                [("features.goal_supervisor".to_string(), json!(true))]
+                    .into_iter()
+                    .collect(),
+            ),
+            exclude_turns: true,
+            ..Default::default()
+        })
+        .await?;
+    let error: JSONRPCError = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_error_message(RequestId::Integer(resume)),
+    )
+    .await??;
+    assert!(
+        error
+            .error
+            .message
+            .contains("requested permission or security overrides")
+    );
+    assert_eq!(server.requests().await.len(), 2);
+    let state_db = StateRuntime::init(
+        codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
+        "mock_provider".into(),
+    )
+    .await?;
+    let id = ThreadId::from_string(&thread_id)?;
+    let goal = state_db
+        .thread_goals()
+        .get_thread_goal(id)
+        .await?
+        .expect("active goal");
+    release_supervisor
+        .send(())
+        .expect("the original supervisor is running");
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            if state_db
+                .thread_goals()
+                .get_thread_goal_supervisor_snoozed_until_ms(id, &goal.goal_id)
+                .await?
+                .is_some_and(|deadline| deadline > Utc::now().timestamp_millis())
+            {
+                return Ok::<(), anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    assert_eq!(server.requests().await.len(), 2);
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_rejects_security_configuration_while_supervisor_is_running() -> Result<()> {
+    for security_override in [
+        "config",
+        "cwd",
+        "roots",
+        "default_permissions",
+        "sandbox_mode",
+    ] {
+        assert_resume_preserves_running_goal_supervisor(
+            false,
+            false,
+            None,
+            true,
+            false,
+            Some(security_override),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn assert_resume_preserves_running_goal_supervisor(
+    mismatch: bool,
+    followup: bool,
+    permissions: Option<&str>,
+    expect_conflict: bool,
+    change_workspace_definition: bool,
+    security_override: Option<&str>,
+) -> Result<()> {
+    const FOLLOWUP: &str = "Continue this goal exactly once.";
+    let (release_supervisor, supervisor_gate) = oneshot::channel();
+    let (release_parent, parent_gate) = oneshot::channel();
+    let (tool, arguments) = if followup {
+        ("followup_parent", json!({"message": FOLLOWUP}))
+    } else {
+        ("snooze", json!({"delay_seconds": 3600}))
+    };
+    let (server, _) = start_streaming_sse_server(vec![
+        vec![StreamingSseChunk {
+            gate: Some(supervisor_gate),
+            body: responses::sse(vec![
+                responses::ev_response_created("active-supervisor"),
+                responses::ev_function_call_with_namespace(
+                    "supervisor-action",
+                    "supervisor",
+                    tool,
+                    &arguments.to_string(),
+                ),
+                responses::ev_completed("active-supervisor"),
+            ]),
+        }],
+        vec![StreamingSseChunk {
+            gate: Some(parent_gate),
+            body: responses::sse_completed("parent-followup"),
+        }],
+    ])
+    .await;
+    let codex_home = TempDir::new()?;
+    let config = mock_responses_config(server.uri())
+        .with_sandbox_mode("workspace-write")
+        .enable_feature(Feature::Goals)
+        .enable_feature(Feature::GoalSupervisor);
+    let config = if change_workspace_definition || security_override == Some("config") {
+        config.with_extra_config("[sandbox_workspace_write]\nnetwork_access = true")
+    } else {
+        config
+    };
+    config.write(codex_home.path())?;
+    let thread_id = create_fake_rollout(
+        codex_home.path(),
+        "2025-01-05T12-00-00",
+        "2025-01-05T12:00:00Z",
+        "continue while Desktop reconnects",
+        Some("mock_provider"),
+        /*git_info*/ None,
+    )?;
+    let thread_id = ThreadId::from_string(&thread_id)?;
+    let state_db = StateRuntime::init(
+        codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
+        "mock_provider".into(),
+    )
+    .await?;
+    let goal = state_db
+        .thread_goals()
+        .replace_thread_goal(
+            thread_id,
+            "continue while Desktop reconnects",
+            codex_state::ThreadGoalStatus::Active,
+            /*token_budget*/ None,
+        )
+        .await?;
+    // The scheduler starts the check-in before a client subscribes to the parent.
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_managed_config()
+        .build()
+        .await?;
+    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(1)).await?;
+    timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
+    if change_workspace_definition {
+        let path = codex_home.path().join("config.toml");
+        let config = std::fs::read_to_string(&path)?;
+        assert!(config.contains("network_access = true"));
+        std::fs::write(
+            path,
+            config.replace("network_access = true", "network_access = false"),
+        )?;
+    }
+    let initial_resume = if matches!(
+        security_override,
+        Some("features" | "features_stale" | "nonsecurity" | "feature_change")
+    ) {
+        let request = mcp
+            .send_thread_resume_request(ThreadResumeParams {
+                thread_id: thread_id.to_string(),
+                exclude_turns: true,
+                ..Default::default()
+            })
+            .await?;
+        let response: ThreadResumeResponse =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request)).await??;
+        let unsubscribe = mcp
+            .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
+                thread_id: thread_id.to_string(),
+            })
+            .await?;
+        timeout(
+            DEFAULT_READ_TIMEOUT,
+            mcp.read_stream_until_response_message(RequestId::Integer(unsubscribe)),
+        )
+        .await??;
+        Some(response)
+    } else {
+        None
+    };
+    let resume_id = mcp
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: thread_id.to_string(),
+            path: initial_resume.as_ref().map(|response| {
+                if security_override == Some("features_stale") {
+                    codex_home.path().join("stale.jsonl")
+                } else {
+                    response.thread.path.clone().expect("saved rollout path")
+                }
+            }),
+            developer_instructions: mismatch.then(|| "different instructions".to_string()),
+            permissions: permissions.map(str::to_string),
+            sandbox: (security_override == Some("sandbox")).then_some(SandboxMode::WorkspaceWrite),
+            cwd: (security_override == Some("cwd"))
+                .then(|| codex_home.path().display().to_string()),
+            runtime_workspace_roots: if security_override == Some("roots") {
+                Some(Vec::new())
+            } else {
+                initial_resume
+                    .as_ref()
+                    .map(|response| response.runtime_workspace_roots.clone())
+            },
+            config: match security_override {
+                Some("config") => Some(
+                    [(
+                        "sandbox_workspace_write.network_access".to_string(),
+                        json!(false),
+                    )]
+                    .into_iter()
+                    .collect(),
+                ),
+                Some("features" | "features_stale") => Some(
+                    [("features.goal_supervisor".to_string(), json!(true))]
+                        .into_iter()
+                        .collect(),
+                ),
+                Some("feature_change") => Some(
+                    [("features.goal_supervisor".to_string(), json!(false))]
+                        .into_iter()
+                        .collect(),
+                ),
+                Some("nonsecurity") => Some(
+                    [("model_reasoning_effort".to_string(), json!("high"))]
+                        .into_iter()
+                        .collect(),
+                ),
+                Some("default_permissions") => Some(
+                    [("default_permissions".to_string(), json!(":read-only"))]
+                        .into_iter()
+                        .collect(),
+                ),
+                Some("sandbox_mode") => Some(
+                    [("sandbox_mode".to_string(), json!("read-only"))]
+                        .into_iter()
+                        .collect(),
+                ),
+                _ => None,
+            },
+            exclude_turns: true,
+            ..Default::default()
+        })
+        .await?;
+    let first_session_id = if expect_conflict {
+        let error: JSONRPCError = timeout(
+            DEFAULT_READ_TIMEOUT,
+            mcp.read_stream_until_error_message(RequestId::Integer(resume_id)),
+        )
+        .await??;
+        if security_override == Some("features_stale") {
+            assert!(error.error.message.contains("stale path"));
+        } else {
+            assert!(
+                error
+                    .error
+                    .message
+                    .contains("requested permission or security overrides")
+            );
+        }
+        None
+    } else {
+        let resumed: ThreadResumeResponse =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
+        Some(resumed.thread.session_id)
+    };
+    let rejoin_id = mcp
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: thread_id.to_string(),
+            exclude_turns: true,
+            ..Default::default()
+        })
+        .await?;
+    let rejoined: ThreadResumeResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(rejoin_id)).await??;
+    if let Some(first_session_id) = first_session_id {
+        assert_eq!(first_session_id, rejoined.thread.session_id);
+    }
+    assert!(
+        timeout(Duration::from_millis(300), server.wait_for_request_count(2))
+            .await
+            .is_err(),
+        "resume must not start a second supervisor while the first is running"
+    );
+    release_supervisor
+        .send(())
+        .expect("the original supervisor should still be running");
+    if followup {
+        timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(2)).await?;
+        let requests = server.requests().await;
+        assert_eq!(requests.len(), 2);
+        let parent: serde_json::Value = serde_json::from_slice(&requests[1])?;
+        assert_eq!(parent["input"].to_string().matches(FOLLOWUP).count(), 1);
+        assert!(
+            timeout(Duration::from_millis(300), server.wait_for_request_count(3))
+                .await
+                .is_err(),
+            "one supervisor action must start exactly one parent follow-up"
+        );
+        state_db
+            .thread_goals()
+            .update_thread_goal(
+                thread_id,
+                codex_state::GoalUpdate {
+                    objective: None,
+                    status: Some(codex_state::ThreadGoalStatus::Paused),
+                    token_budget: None,
+                    expected_goal_id: Some(goal.goal_id.clone()),
+                },
+            )
+            .await?;
+        release_parent
+            .send(())
+            .expect("parent follow-up is running");
+    } else {
+        timeout(DEFAULT_READ_TIMEOUT, async {
+            loop {
+                if state_db
+                    .thread_goals()
+                    .get_thread_goal_supervisor_snoozed_until_ms(thread_id, &goal.goal_id)
+                    .await?
+                    .is_some_and(|deadline| deadline > Utc::now().timestamp_millis())
+                {
+                    return Ok::<(), anyhow::Error>(());
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await??;
+        assert_eq!(server.requests().await.len(), 1);
+    }
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn scheduler_materialized_thread_unloads_after_supervisor_snoozes() -> Result<()> {
     let server = MockServer::start().await;
     let _response_mock = responses::mount_sse_once(
