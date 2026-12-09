@@ -32,8 +32,6 @@ use super::thread_history::find_source_turn;
 use super::thread_history::find_visible_turn;
 use crate::ForkBoundary;
 use crate::FreezeRolloutSegmentParams;
-use crate::ItemSortKey;
-use crate::ListItemsParams;
 use crate::ListTurnsParams;
 use crate::PrepareForkParams;
 use crate::PreparedFork;
@@ -2207,41 +2205,10 @@ async fn load_projected_response_turns(
     store: &LocalThreadStore,
     thread_id: codex_protocol::ThreadId,
 ) -> ThreadStoreResult<Vec<StoredTurn>> {
-    let page_size = usize::try_from(i64::MAX - 1).map_err(|_| ThreadStoreError::Internal {
-        message: "projected fork history exceeds the supported page size".to_string(),
-    })?;
-    let mut turns = super::thread_history::list_turns(
-        store,
-        ListTurnsParams {
-            thread_id,
-            include_archived: false,
-            cursor: None,
-            page_size,
-            sort_direction: SortDirection::Asc,
-            items_view: StoredTurnItemsView::NotLoaded,
-        },
-    )
-    .await?
-    .turns;
-    let items = super::thread_history::list_items(
-        store,
-        ListItemsParams {
-            thread_id,
-            turn_id: None,
-            item_ids: None,
-            include_archived: false,
-            position: None,
-            page_size,
-            sort_direction: SortDirection::Asc,
-            sort_key: ItemSortKey::CreatedAtOrdinal,
-            after_updated_at_ordinal: None,
-            before_updated_at_ordinal: None,
-        },
-    )
-    .await?
-    .items;
+    let (turn_page, item_page) = super::thread_history::fork_pages(store, thread_id).await?;
+    let mut turns = turn_page.turns;
     let mut items_by_turn = HashMap::new();
-    for item in items {
+    for item in item_page.items {
         items_by_turn
             .entry(item.turn_id.clone())
             .or_insert_with(Vec::new)
