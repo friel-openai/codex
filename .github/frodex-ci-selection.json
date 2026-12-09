@@ -783,11 +783,13 @@
       "tests": [
         "capability_discovery_v2_cache::tests::stalled_inventory_load_releases_waiting_turns_and_rejects_late_success",
         "client::refresh::tests::refresh_retires_a_still_connected_old_executor",
+        "client::refresh::tests::requested_worker_handshake_needs_a_literal_loopback_and_bearer",
         "client::tests::connected_view_does_not_start_an_unconnected_environment",
         "client::tests::connected_view_rejects_replacement_rpc_but_can_terminate_started_process",
         "client::tests::initial_recovery_pending_start_cleanup_stops_after_original_rpc_closes",
         "client::tests::initial_recovery_revocation_denies_queued_process_start_before_dispatch",
         "client::tests::initial_recovery_revokes_cached_new_io_but_allows_process_cleanup",
+        "client::tests::requested_worker_can_verify_a_new_session_but_not_reuse_old_views",
         "environment::first_registration::tests::cancel_removes_a_retained_watch_and_wakes_waiters",
         "environment::first_registration::tests::cancellation_racing_insert_leaves_no_pending_watch",
         "environment::first_registration::tests::capture_and_first_insert_cannot_miss_each_other",

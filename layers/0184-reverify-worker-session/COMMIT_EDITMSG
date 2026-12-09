@@ -1,0 +1,3 @@
+Reverify a requested worker after its loopback session fails
+
+Keep the session and its revocation token under one lock. After a failed session reconnects through the same bearer-configured loopback registration, allow only targeted verification to bind it. Revoke old views and keep first-attachment, background and changed-registration checks closed.
