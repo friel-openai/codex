@@ -1,8 +1,30 @@
 //! Credential resolution must retain executor provenance when host fallback is considered.
 
+use super::executor_owned_transport_is_safe;
 use super::resolve_bearer_token;
 use crate::server::McpCredentialPolicy;
 use pretty_assertions::assert_eq;
+
+#[test]
+fn executor_owned_stdio_never_resolves_host_environment() {
+    for (variables, permitted) in [
+        (serde_json::json!([]), true),
+        (
+            serde_json::json!([{ "name": "PATH", "source": "remote" }]),
+            true,
+        ),
+        (serde_json::json!(["PATH"]), false),
+        (
+            serde_json::json!([{ "name": "PATH", "source": "local" }]),
+            false,
+        ),
+    ] {
+        let config: codex_config::McpServerConfig = serde_json::from_value(serde_json::json!({
+            "command": "worker-server", "cwd": "/tmp", "environment_id": "worker", "env_vars": variables,
+        })).expect("stdio config");
+        assert_eq!(executor_owned_transport_is_safe(&config), permitted);
+    }
+}
 
 #[test]
 fn executor_credentials_reject_host_fallback_for_arbitrary_environment_names() {
