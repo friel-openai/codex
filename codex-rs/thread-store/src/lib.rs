@@ -136,6 +136,7 @@ pub use types::ThreadSearchPage;
 pub use types::ThreadSearchSourceKind;
 pub use types::ThreadSortKey;
 pub use types::TimelinePage;
+pub use types::TouchRootThreadRecencyParams;
 pub use types::TurnItem;
 pub use types::TurnItemBatch;
 pub use types::TurnPage;
