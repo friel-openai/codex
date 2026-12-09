@@ -231,7 +231,15 @@ async fn fork_thread_twice_drops_to_first_message() {
     let turn_boundary_for_user = |items: &[RolloutItem], user_position: usize| {
         items[..user_position]
             .iter()
-            .rposition(|item| matches!(item, RolloutItem::EventMsg(EventMsg::TurnStarted(_))))
+            .rposition(|item| {
+                matches!(
+                    item,
+                    RolloutItem::EventMsg {
+                        event: EventMsg::TurnStarted(_),
+                        ..
+                    }
+                )
+            })
             .unwrap_or(user_position)
     };
     let user_inputs = find_user_input_positions(&base_items);
@@ -356,7 +364,10 @@ async fn fork_thread_twice_drops_to_first_message() {
         without_certified_checkpoints(without_session_meta(refork_raw_items)).as_slice(),
         [
             RolloutItem::RolloutReference(_),
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_))
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(_),
+                ..
+            }
         ]
     ));
     let refork_items = without_certified_checkpoints(without_session_meta(
@@ -409,7 +420,10 @@ fn without_certified_checkpoints(items: Vec<RolloutItem>) -> Vec<RolloutItem> {
                     .filter(|item| {
                         matches!(
                             item,
-                            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_))
+                            RolloutItem::EventMsg {
+                                event: EventMsg::ThreadSettingsApplied(_),
+                                ..
+                            }
                         )
                     })
                     .cloned(),

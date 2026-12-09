@@ -39,6 +39,7 @@ fn board_server_config(server: &LocalServer) -> Option<McpServerConfig> {
     let authorization = server.authorization().to_str().ok()?;
     Some(McpServerConfig {
         transport: McpServerTransportConfig::StreamableHttp {
+            http_headers_helper_env_vars: None,
             url: server.url().into(),
             bearer_token_env_var: None,
             http_headers: Some([("Authorization".into(), authorization.into())].into()),

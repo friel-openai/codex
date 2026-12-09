@@ -1986,7 +1986,7 @@ fn ephemeral_root_fork_cache_key_survives_transitive_subagent_forks() {
         crate::PromptCacheKey::SessionDerived,
         Some(original_root_id.to_string()),
         sender,
-        /*codex_responses_headers*/ None,
+        &codex_extension_api::ExtensionData::new(original_root_id.to_string()),
         crate::cyber_access_program::ApiKeyCyberAccessPrograms::UnsupportedProvider,
         /*required_cyber_access_programs*/ None,
     );
@@ -2041,7 +2041,7 @@ fn guardian_scoped_cache_key_is_not_inherited_by_forks() {
         crate::PromptCacheKey::SessionDerived,
         Some(key.clone()),
         sender,
-        /*codex_responses_headers*/ None,
+        &codex_extension_api::ExtensionData::new(parent_thread_id.to_string()),
         crate::cyber_access_program::ApiKeyCyberAccessPrograms::UnsupportedProvider,
         /*required_cyber_access_programs*/ None,
     );

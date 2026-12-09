@@ -7,9 +7,8 @@
 use std::time::Duration;
 
 use codex_protocol::ThreadId;
-use codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem;
+use codex_protocol::dynamic_tools::DynamicToolCallResult;
 use codex_protocol::dynamic_tools::DynamicToolNamespaceTool;
-use codex_protocol::dynamic_tools::DynamicToolResponse;
 use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_tools::ToolName;
 use serde::Deserialize;
@@ -231,32 +230,15 @@ async fn request<T: DeserializeOwned>(
         _ = tokio::time::sleep(REQUEST_TIMEOUT) => {
             // Resolve the existing pending request so the item has a terminal
             // event. A late client receipt cannot restart or duplicate the move.
-            invocation.session.notify_dynamic_tool_response(&call_id, DynamicToolResponse {
-                content_items: vec![DynamicToolCallOutputContentItem::InputText {
-                    text: "Desktop placement request timed out; its outcome is unconfirmed".to_string(),
-                }],
-                success: false,
+            invocation.session.notify_dynamic_tool_response(&call_id, DynamicToolCallResult::Error {
+                error_message: "Desktop placement request timed out; its outcome is unconfirmed".to_string(),
             }).await;
             future.await
         }
     }.ok_or_else(|| "Desktop placement request was cancelled".to_string())?;
-    decode(response)
-}
-
-/// Decodes the app's JSON text without treating human error text as success.
-fn decode<T: DeserializeOwned>(response: DynamicToolResponse) -> Result<T, String> {
     let text = response
-        .content_items
-        .into_iter()
-        .filter_map(|item| match item {
-            DynamicToolCallOutputContentItem::InputText { text } => Some(text),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if !response.success {
-        return Err(format!("Desktop placement request failed: {text}"));
-    }
+        .into_text_result()
+        .map_err(|text| format!("Desktop placement request failed: {text}"))?;
     serde_json::from_str(&text)
         .map_err(|error| format!("Desktop placement response is invalid: {error}"))
 }

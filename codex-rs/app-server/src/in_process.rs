@@ -1570,6 +1570,7 @@ mod tests {
                         .request(ClientRequest::ThreadDelete {
                             request_id: RequestId::Integer(105),
                             params: ThreadDeleteParams {
+                                saved_side_chat_ids: None,
                                 thread_id: source_id.clone(),
                             },
                         })
