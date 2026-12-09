@@ -178,7 +178,6 @@ use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnContextItem;
 use codex_protocol::protocol::TurnEnvironmentRequest;
-use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::protocol::W3cTraceContext;
@@ -1542,6 +1541,7 @@ impl Session {
         let inherited_environments = if let Some(discovery) = startup_environment_discovery
             && (discovery.implicit_selection
                 || discovery.cold_resume
+                || environment_selections.len() > 1
                 || !config.features.enabled(Feature::DeferredExecutor))
         {
             debug_assert!(inherited_environments.is_none());
@@ -3534,23 +3534,6 @@ impl Session {
         state
             .session_configuration
             .restorable_thread_settings(state.session_configuration.environments.clone())
-    }
-
-    pub(crate) async fn restatable_environment_settings(&self) -> Option<TurnEnvironmentRequests> {
-        let state = self.state.lock().await;
-        let configuration = &state.session_configuration;
-        if configuration.default_secondary_environments.is_empty()
-            && !configuration
-                .environments
-                .iter()
-                .skip(1)
-                .any(|environment| environment.config == EnvironmentConfigState::StartupUnavailable)
-        {
-            return None;
-        }
-        configuration
-            .restorable_thread_settings(configuration.environments.clone())
-            .environments
     }
 
     pub(crate) async fn set_app_server_client_info(

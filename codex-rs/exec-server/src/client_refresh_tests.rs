@@ -137,11 +137,18 @@ impl NoiseStreamHandler for NotifyingProcessor {
     }
 
     fn encode(mut message: Self::Outgoing) -> Result<NoiseOutboundMessage, ExecServerError> {
-        // Advertise the stable contract implemented by this test executor.
-        if let codex_exec_server_protocol::JSONRPCMessage::Response(response) = &mut message
-            && let Some(info) = response.result.get_mut("environmentInfo")
-        {
-            info["executorVersion"] = serde_json::json!("0.164.0");
+        // Bound views fetch their own environment/info rather than trusting initialization.
+        // Advertise the same supported contract in both replies from this test executor.
+        if let codex_exec_server_protocol::JSONRPCMessage::Response(response) = &mut message {
+            let result = &mut response.result;
+            let info = if result.get("environmentInfo").is_some() {
+                &mut result["environmentInfo"]
+            } else {
+                result
+            };
+            if let Some(version) = info.get_mut("executorVersion") {
+                *version = serde_json::json!("0.164.0");
+            }
         }
         ConnectionProcessor::encode(message)
     }
@@ -358,6 +365,38 @@ async fn refresh_retires_a_still_connected_old_executor() -> Result<()> {
         .await
         .map_err(anyhow::Error::msg)?;
     assert!(inventory.skills.iter().any(|skill| skill.name == "old"));
+    let bound =
+        Arc::new(environment.connected_registry_view(tokio_util::sync::CancellationToken::new())?);
+    // Neither the ordinary registry cache nor another sandbox authorizes a
+    // cache-only read for the bound worker.
+    assert!(
+        cache
+            .cached_for_connected_view(&bound, &request)
+            .await
+            .is_none()
+    );
+    let bound_inventory = cache
+        .discover("environment", &bound, request.clone())
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let cached = cache
+        .cached_for_connected_view(&bound, &request)
+        .await
+        .unwrap();
+    assert!(Arc::ptr_eq(&bound_inventory, &cached));
+    let restricted = crate::DiscoverV2CapabilitiesRequest {
+        sandbox: Some(crate::FileSystemSandboxContext::from_permission_profile(
+            codex_protocol::models::PermissionProfile::read_only(),
+            request.cwd.clone(),
+        )),
+        ..request.clone()
+    };
+    assert!(
+        cache
+            .cached_for_connected_view(&bound, &restricted)
+            .await
+            .is_none()
+    );
     environment.refresh_connection().await?;
     let reused = cache
         .discover("environment", &environment, request.clone())
@@ -368,6 +407,12 @@ async fn refresh_retires_a_still_connected_old_executor() -> Result<()> {
     environment.refresh_connection().await?;
     assert!(original.is_disconnected());
     assert_ne!(original.session_id(), client.get().await?.session_id());
+    assert!(
+        cache
+            .cached_for_connected_view(&bound, &request)
+            .await
+            .is_none()
+    );
     let refreshed = cache
         .discover("environment", &environment, request)
         .await
