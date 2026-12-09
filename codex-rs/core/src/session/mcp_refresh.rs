@@ -60,6 +60,23 @@ impl McpRefresh {
             .is_empty()
     }
 
+    /// Completes an admission only if no newer MCP invalidation has been recorded.
+    pub(super) fn with_no_pending(&self, complete: impl FnOnce() -> bool) -> bool {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending.is_empty() && complete()
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_pending_reason(&self, reason: McpRefreshReason) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&reason)
+    }
+
     /// Take only the causes known at the start of this refresh. Later invalidations
     /// belong to the next publication, even if they have the same cause.
     pub(super) fn claim(&self, thread_id: ThreadId) -> Option<McpRefreshInvalidationGuard<'_>> {
@@ -110,6 +127,10 @@ impl McpRefresh {
             _hold: hold,
             _permit: permit,
         })
+    }
+
+    pub(super) fn try_acquire(&self) -> Option<SemaphorePermit<'_>> {
+        self.gate.try_acquire().ok()
     }
 
     pub(super) fn close(&self) {

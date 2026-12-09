@@ -183,6 +183,9 @@ pub struct EnvironmentCapabilities {
     /// Whether this executor supports the `environmentConfig/read` request.
     #[serde(default)]
     pub environment_config_read: bool,
+    /// Whether the peer implements selected-worker admission V1.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub selected_worker_admission_v1: bool,
     /// Whether HTTP headers can resolve values from the executor environment.
     #[serde(default)]
     pub http_header_env_vars: bool,
@@ -338,6 +341,7 @@ impl EnvironmentInfo {
                 fs_watch_missing: cfg!(target_os = "linux"),
                 capability_discovery_v2: true,
                 environment_config_read: true,
+                selected_worker_admission_v1: false,
                 http_header_env_vars: true,
                 sandboxed_file_streaming: true,
                 file_write_streaming: true,
@@ -1636,6 +1640,7 @@ mod tests {
                 fs_watch_missing: false,
                 capability_discovery_v2: false,
                 environment_config_read: false,
+                selected_worker_admission_v1: false,
                 http_header_env_vars: false,
                 sandboxed_file_streaming: false,
                 file_write_streaming: false,
@@ -1727,6 +1732,32 @@ mod tests {
                 assert_eq!(serde_json::to_value(decoded).unwrap(), expected_wire);
             }
         }
+    }
+
+    #[test]
+    fn selected_worker_admission_capability_defaults_to_false() {
+        let old: EnvironmentCapabilities = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(!old.selected_worker_admission_v1);
+        assert!(
+            serde_json::to_value(&old)
+                .unwrap()
+                .get("selectedWorkerAdmissionV1")
+                .is_none()
+        );
+        let advertised: EnvironmentCapabilities = serde_json::from_value(serde_json::json!({
+            "selectedWorkerAdmissionV1": true,
+        }))
+        .unwrap();
+        assert!(advertised.selected_worker_admission_v1);
+        assert_eq!(
+            serde_json::to_value(advertised).unwrap()["selectedWorkerAdmissionV1"],
+            true
+        );
+        assert!(
+            !EnvironmentInfo::local()
+                .capabilities
+                .selected_worker_admission_v1
+        );
     }
 
     #[test]
