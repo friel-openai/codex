@@ -614,6 +614,90 @@ async fn paginated_stored_thread_reads_unprojected_turns_through_read_apis() -> 
 }
 
 #[tokio::test]
+async fn unprojected_pages_refuse_unverified_zero_bytes() -> Result<()> {
+    let server = create_mock_responses_server_repeating_assistant("Done").await;
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri())
+        .disable_feature(Feature::BackgroundPaginatedRolloutMigration)
+        .write(home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    for (stamp, aligned) in [
+        ("2025-01-05T12-00-00", true),
+        ("2025-01-05T12-00-01", false),
+    ] {
+        let id = create_fake_paginated_rollout(
+            home.path(),
+            stamp,
+            "2025-01-05T12:00:00Z",
+            "saved",
+            Some("mock_provider"),
+            None,
+        )?;
+        let root = rollout_path(home.path(), stamp, &id);
+        let mut bytes = std::fs::read(&root)?;
+        app_test_support::append_fake_paginated_user_message(&root, &id, "after").await?;
+        let later = std::fs::read(&root)?.split_off(bytes.len());
+        let start = bytes.len();
+        let end = (start + 1).next_multiple_of(4096) + usize::from(!aligned);
+        bytes.resize(end, 0);
+        for appended in [false, true] {
+            if appended {
+                bytes.push(b'\n');
+                bytes.extend_from_slice(&later);
+            }
+            std::fs::write(&root, &bytes)?;
+            if appended && aligned {
+                let page = read_turns_page(
+                    &mut mcp,
+                    codex_protocol::ThreadId::from_string(&id)?,
+                    None,
+                    Some(10),
+                    SortDirection::Asc,
+                    Some(TurnItemsView::Full),
+                )
+                .await?;
+                assert_eq!(turn_user_texts(&page.data), vec!["after"]);
+            } else {
+                let cursor =
+                    serde_json::json!({"turnId":"saved-turn","includeAnchor":true}).to_string();
+                for (direction, cursor) in [
+                    (SortDirection::Asc, None),
+                    (SortDirection::Desc, None),
+                    (SortDirection::Asc, Some(cursor)),
+                ] {
+                    let request = mcp
+                        .send_thread_turns_list_request(ThreadTurnsListParams {
+                            thread_id: id.clone(),
+                            cursor,
+                            limit: Some(10),
+                            sort_direction: Some(direction),
+                            items_view: Some(TurnItemsView::NotLoaded),
+                        })
+                        .await?;
+                    let error = timeout(
+                        DEFAULT_READ_TIMEOUT,
+                        mcp.read_stream_until_error_message(RequestId::Integer(request)),
+                    )
+                    .await??
+                    .error;
+                    assert_eq!(error.code, -32603);
+                    assert!(
+                        error.message.contains(&format!("JSONL byte {start}")),
+                        "{error:?}"
+                    );
+                }
+            }
+            assert_eq!(std::fs::read(&root)?, bytes);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn direct_items_page_reads_compressed_leaf_at_recorded_plain_path() -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     let home = TempDir::new()?;
