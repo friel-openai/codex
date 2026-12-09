@@ -615,12 +615,22 @@ impl InitialSecondaryRegistration {
     }
 }
 
+// Only the I/O category may be reported; backend error text can contain private paths.
+enum SecondaryVerificationFailure {
+    InstructionIo(std::io::ErrorKind),
+    Unavailable,
+}
+
 async fn verify_secondary_instructions(
     config: &Config,
     environment: &mut TurnEnvironment,
-) -> Option<()> {
+) -> Result<(), SecondaryVerificationFailure> {
     // HOME, temporary directories, and shell must describe the checked attachment.
-    let info = environment.environment().info().await.ok()?;
+    let info = environment
+        .environment()
+        .info()
+        .await
+        .map_err(|_| SecondaryVerificationFailure::Unavailable)?;
     environment.user_home_dir = info.user_home_dir;
     environment.temporary_directories = info.temporary_directories;
     environment.executor_platform_os = info.platform_os;
@@ -628,10 +638,13 @@ async fn verify_secondary_instructions(
     environment.shell_snapshot_v2_supported = info.capabilities.shell_snapshot_v2;
     let docs = verify_remote_project_instructions(config, environment)
         .await
-        .ok()?;
-    environment.environment().check_connected_view().ok()?;
+        .map_err(|error| SecondaryVerificationFailure::InstructionIo(error.kind()))?;
+    environment
+        .environment()
+        .check_connected_view()
+        .map_err(|_| SecondaryVerificationFailure::Unavailable)?;
     environment.verified_project_instructions = Some(Arc::new(docs));
-    Some(())
+    Ok(())
 }
 
 /// The current turn's verification may be revoked independently of future eligibility.
@@ -2253,6 +2266,30 @@ impl ThreadEnvironments {
         rejection: &TurnEnvironmentSelection,
         turn_id: &str,
         cancelled: &CancellationToken,
+    ) -> Result<Option<OnDemandGrantGuard>, std::io::ErrorKind> {
+        let mut instruction_failure = None;
+        let guard = self
+            .verify_requested_default_secondary_inner(
+                config,
+                rejection,
+                turn_id,
+                cancelled,
+                &mut instruction_failure,
+            )
+            .await;
+        match instruction_failure {
+            Some(error) => Err(error),
+            None => Ok(guard),
+        }
+    }
+
+    async fn verify_requested_default_secondary_inner(
+        &self,
+        config: &Arc<Config>,
+        rejection: &TurnEnvironmentSelection,
+        turn_id: &str,
+        cancelled: &CancellationToken,
+        instruction_failure: &mut Option<std::io::ErrorKind>,
     ) -> Option<OnDemandGrantGuard> {
         let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
         let candidate = {
@@ -2375,9 +2412,17 @@ impl ThreadEnvironments {
                 .and_then(OnDemandGrant::acquire);
         }
         let verified = if original.background.is_some() {
-            original
+            match original
                 .verify_on_demand(config, &admission.selection, cancelled, deadline)
                 .await
+            {
+                Some(Ok(verified)) => Some(verified),
+                Some(Err(error)) => {
+                    *instruction_failure = Some(error);
+                    None
+                }
+                None => None,
+            }
         } else {
             let attempt = admission
                 .initial_recovery
@@ -2402,13 +2447,27 @@ impl ThreadEnvironments {
                         Arc::new(bound),
                         /*shell*/ None,
                     );
-                    verify_secondary_instructions(config, &mut environment).await?;
-                    Some(environment)
+                    match verify_secondary_instructions(config, &mut environment).await {
+                        Ok(()) => Some(Ok(environment)),
+                        Err(SecondaryVerificationFailure::InstructionIo(error)) => Some(Err(error)),
+                        Err(SecondaryVerificationFailure::Unavailable) => None,
+                    }
                 },
             )
             .await
             .flatten();
-            verified.map(|environment| (environment, attempt.revoked.clone()))
+            match verified {
+                Some(Ok(environment)) => Some((environment, attempt.revoked.clone())),
+                Some(Err(error))
+                    if !cancelled.is_cancelled()
+                        && self.is_current_registration(&admission)
+                        && !attempt.authority.is_cancelled() =>
+                {
+                    *instruction_failure = Some(error);
+                    None
+                }
+                _ => None,
+            }
         };
         let Some((mut environment, revoked)) = verified else {
             return None;
@@ -2611,7 +2670,7 @@ impl ThreadEnvironments {
                             environment.attachment.bind_environment(Arc::new(bound));
                         environment
                     };
-                    let Ok(Some(())) = tokio::time::timeout_at(
+                    let Ok(Ok(())) = tokio::time::timeout_at(
                         deadline,
                         verify_secondary_instructions(config, &mut environment),
                     )
