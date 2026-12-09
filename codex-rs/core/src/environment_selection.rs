@@ -26,8 +26,10 @@ use codex_protocol::capabilities::EnvironmentCapabilityRoots;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
+use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::PermissionProfileSnapshot;
+use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
@@ -512,6 +514,8 @@ pub(crate) struct InitialDefaultSecondary {
     // A reloaded session owns the authority transferred from its evicted predecessor.
     eviction_owner: Option<Arc<EvictionAuthorityOwner>>,
     inherited_config: Option<EnvironmentConfig>,
+    // Applied only to this worker after its inherited configuration is rechecked.
+    worker_permission_profile: Option<PermissionProfileSnapshot>,
     owns_registration_capture: bool,
 }
 
@@ -544,6 +548,7 @@ impl InitialDefaultSecondary {
             eviction_transfers: AtomicUsize::new(0),
             eviction_owner: None,
             inherited_config,
+            worker_permission_profile: None,
             owns_registration_capture: true,
         }
     }
@@ -2802,6 +2807,8 @@ pub(crate) struct InheritedDefaultSecondary {
     selection: TurnEnvironmentSelection,
     authority: CancellationToken,
     eviction_transfer: Option<Arc<EvictionAuthorityTransfer>>,
+    // Retain the worker restriction across descendant and eviction snapshots.
+    worker_permission_profile: Option<PermissionProfileSnapshot>,
 }
 
 /// Keeps a policy authority alive only while an eviction snapshot owns it.
@@ -2854,6 +2861,7 @@ impl InheritedDefaultSecondary {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         Self {
+            worker_permission_profile: original.worker_permission_profile.clone(),
             original,
             selection,
             authority,
@@ -2882,12 +2890,84 @@ impl InheritedDefaultSecondary {
             owner,
         });
         Some(Self {
+            worker_permission_profile: original.worker_permission_profile.clone(),
             original,
             selection,
             authority,
             eviction_transfer: Some(transfer),
         })
     }
+}
+
+/// Restricts a built-in workspace profile to the grants present in both snapshots.
+fn restricted_workspace_worker_profile(
+    live: &PermissionProfileSnapshot,
+    retained: &PermissionProfileSnapshot,
+    roots: &[PathUri],
+) -> Option<PermissionProfileSnapshot> {
+    let active = live.active_permission_profile()?;
+    if active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
+        || active.extends.is_some()
+        || !live.profile_workspace_roots().is_empty()
+    {
+        return None;
+    }
+    let profile = live.permission_profile();
+    let network = profile.network_sandbox_policy();
+    if ![false, true].into_iter().any(|exclude_tmpdir| {
+        [false, true].into_iter().any(|exclude_slash_tmp| {
+            *profile
+                == PermissionProfile::workspace_write_with(
+                    &[],
+                    network,
+                    exclude_tmpdir,
+                    exclude_slash_tmp,
+                )
+        })
+    }) {
+        return None;
+    }
+    let worker = profile
+        .clone()
+        .materialize_project_roots_with_path_uris(roots);
+    let retained_profile = retained
+        .permission_profile()
+        .clone()
+        .materialize_project_roots_with_path_uris(roots);
+    if worker.network_sandbox_policy() != retained_profile.network_sandbox_policy() {
+        return None;
+    }
+    let mut worker_policy = worker.file_system_sandbox_policy();
+    let retained_policy = retained_profile.file_system_sandbox_policy();
+    if worker_policy.kind != retained_policy.kind
+        || worker_policy.glob_scan_max_depth != retained_policy.glob_scan_max_depth
+        || worker_policy
+            .entries
+            .iter()
+            .any(|entry| !retained_policy.entries.contains(entry))
+        || retained_policy
+            .entries
+            .iter()
+            .any(|entry| entry.access == FileSystemAccessMode::Deny)
+    {
+        return None;
+    }
+    // The built-in workspace profile grants global reads. Retain all recorded
+    // read-only carveouts when a dropped workspace overlaps a worker root.
+    for entry in retained_policy.entries {
+        if entry.access == FileSystemAccessMode::Read && !worker_policy.entries.contains(&entry) {
+            worker_policy.entries.push(entry);
+        }
+    }
+    let profile = PermissionProfile::from_runtime_permissions(&worker_policy, network);
+    Some(match retained.active_permission_profile() {
+        Some(active) => PermissionProfileSnapshot::active_with_profile_workspace_roots(
+            profile,
+            active,
+            retained.profile_workspace_roots().to_vec(),
+        ),
+        None => PermissionProfileSnapshot::legacy(profile),
+    })
 }
 
 impl TurnEnvironmentSnapshot {
@@ -2938,10 +3018,11 @@ impl TurnEnvironmentSnapshot {
         retained: &PermissionProfileSnapshot,
     ) {
         self.inherited_default_secondaries.retain_mut(|inherited| {
-            // The parent's symbolic roots must grant exactly the child's permissions on this worker.
+            // Otherwise derive a restriction that grants no more than either profile.
             if let EnvironmentConfigState::Ready(config) = &mut inherited.selection.config
                 && (config.permission_profile == *live || config.permission_profile == *retained)
-                && live
+            {
+                let same_worker_permissions = live
                     .permission_profile()
                     .clone()
                     .materialize_project_roots_with_path_uris(&inherited.selection.workspace_roots)
@@ -2950,8 +3031,24 @@ impl TurnEnvironmentSnapshot {
                         .clone()
                         .materialize_project_roots_with_path_uris(
                             &inherited.selection.workspace_roots,
-                        )
-            {
+                        );
+                if !same_worker_permissions {
+                    let Some(restricted) = restricted_workspace_worker_profile(
+                        live,
+                        retained,
+                        &inherited.selection.workspace_roots,
+                    ) else {
+                        return false;
+                    };
+                    if inherited
+                        .worker_permission_profile
+                        .as_ref()
+                        .is_some_and(|previous| *previous != restricted)
+                    {
+                        return false;
+                    }
+                    inherited.worker_permission_profile = Some(restricted);
+                }
                 config.permission_profile = retained.clone();
                 true
             } else {
@@ -3037,6 +3134,7 @@ impl TurnEnvironmentSnapshot {
                     }),
                     Some(config.clone()),
                 );
+                child.worker_permission_profile = inherited.worker_permission_profile.clone();
                 child.inherited_authority = if same_thread {
                     Arc::clone(&original.inherited_authority)
                 } else {
