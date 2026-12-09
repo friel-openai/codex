@@ -514,8 +514,25 @@ fn read_projection_batches(
             ),
         }
     })?;
-    file.seek(SeekFrom::Start(start_offset))
-        .map_err(thread_store_io_error)?;
+    // An older projector could checkpoint the separator without the successor.
+    // Starting there must not create apparent coverage of an unverified gap.
+    if start_offset >= 2 && byte_count != 0 {
+        file.seek(SeekFrom::Start(start_offset - 2))
+            .map_err(thread_store_io_error)?;
+        let mut preceding = [0; 2];
+        file.read_exact(&mut preceding)
+            .map_err(thread_store_io_error)?;
+        if preceding[1] != b'\n'
+            || (preceding[0] == 0 && !(start_offset - 1).is_multiple_of(ZERO_PADDING_ALIGNMENT))
+        {
+            return Err(thread_history_error(format!(
+                "unverified record boundary at JSONL byte {start_offset}; preserve rollout {thread_id}"
+            )));
+        }
+    } else {
+        file.seek(SeekFrom::Start(start_offset))
+            .map_err(thread_store_io_error)?;
+    }
     // Freeze this pass at the captured end, without retaining the entire durable suffix.
     let mut reader = BufReader::new(file.take(byte_count));
     let mut line_bytes = Vec::new();
@@ -579,6 +596,14 @@ fn read_projection_batches(
         let value = match serde_json::from_slice::<serde_json::Value>(&line_bytes) {
             Ok(value) => value,
             Err(err) => {
+                // The reader uses preexisting projection coverage to corroborate
+                // unaligned gaps. Never manufacture that coverage by skipping one.
+                let body = &line_bytes[..line_bytes.len() - 1];
+                if body.contains(&0) && !aligned_zero_padding(body, line_end_offset - 1) {
+                    return Err(thread_history_error(format!(
+                        "unverified zero bytes at JSONL byte {line_start_offset}; preserve rollout {thread_id}"
+                    )));
+                }
                 warn!(
                     thread_id = %thread_id,
                     rollout_path = %rollout_path.display(),
@@ -639,6 +664,31 @@ fn read_projection_batches(
                 continue;
             }
         };
+        if start_offset != 0 && line_start_offset == start_offset && ordinal != expected_ordinal {
+            // Normal projection tolerates missing or repeated ordinals. At a
+            // checkpoint after a hole that would erase evidence of a conflict.
+            // Inspect the same open file only on this anomalous first record.
+            let source = reader.get_mut().get_mut();
+            let resume = source.stream_position().map_err(thread_store_io_error)?;
+            source.rewind().map_err(thread_store_io_error)?;
+            let mut prefix = source.take(start_offset);
+            let mut chunk = [0; 8192];
+            while prefix.limit() != 0 {
+                if is_cancelled() {
+                    return Err(thread_history_error("rollout read cancelled"));
+                }
+                let n = prefix.read(&mut chunk).map_err(thread_store_io_error)?;
+                if n == 0 || chunk[..n].contains(&0) {
+                    return Err(thread_history_error(format!(
+                        "checkpoint ordinal {expected_ordinal} conflicts with ordinal {ordinal} at JSONL byte {start_offset} after a damaged prefix; preserve rollout {thread_id}"
+                    )));
+                }
+            }
+            prefix
+                .into_inner()
+                .seek(SeekFrom::Start(resume))
+                .map_err(thread_store_io_error)?;
+        }
         if ordinal < next_ordinal {
             warn!(
                 thread_id = %thread_id,
@@ -826,6 +876,15 @@ fn record_projection_anomaly(anomaly: ProjectionAnomaly) {
         /*inc*/ 1,
         &[("kind", anomaly.tag())],
     );
+}
+
+const ZERO_PADDING_ALIGNMENT: u64 = 4096;
+
+pub(super) fn aligned_zero_padding(body: &[u8], newline: u64) -> bool {
+    !body.is_empty()
+        && body.len() < ZERO_PADDING_ALIGNMENT as usize
+        && newline.is_multiple_of(ZERO_PADDING_ALIGNMENT)
+        && body.iter().all(|byte| *byte == 0)
 }
 
 fn thread_history_error(err: impl std::fmt::Display) -> ThreadStoreError {
