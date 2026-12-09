@@ -1,0 +1,1 @@
+Retry authenticated Desktop discovery only for a matching pre-initialization error

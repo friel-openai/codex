@@ -1,0 +1,474 @@
+diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs b/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs
+index 05878680dfae816e4dbe854d4af705b8ddc1c28e..4328f2cada38eac2786d8c8686a31ab06f1ca6a9 100644
+--- a/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs
++++ b/codex-rs/app-server/tests/suite/v2/thread_resume_desktop_mcp.rs
+@@ -62,8 +62,8 @@ async fn mount_desktop(server: &MockServer, authorization: &'static str) {
+     Mock::given(method("POST"))
+         .and(path("/mcp"))
+         .and(header("authorization", authorization))
+-        .respond_with(|request: &wiremock::Request| {
+-            let request: Value = serde_json::from_slice(&request.body).expect("MCP request");
++        .respond_with(|http: &wiremock::Request| {
++            let request: Value = serde_json::from_slice(&http.body).expect("MCP request");
+             let tool = |name: &str| {
+                 json!({
+                     "name": name,
+@@ -73,11 +73,20 @@ async fn mount_desktop(server: &MockServer, authorization: &'static str) {
+                 })
+             };
+             let result = match request["method"].as_str() {
+-                Some("initialize") => json!({
+-                    "protocolVersion": "2025-11-25",
+-                    "capabilities": {"tools": {}},
+-                    "serverInfo": {"name": "desktop", "version": "1.0.0"},
+-                }),
++                Some("server/discover") => {
++                    return ResponseTemplate::new(200).set_body_json(json!({
++                        "jsonrpc": "2.0", "id": request["id"],
++                        "error": {"code": -32020, "message": "Server not initialized"},
++                    }));
++                }
++                Some("initialize") => {
++                    assert!(!http.headers.contains_key("mcp-session-id"));
++                    json!({
++                        "protocolVersion": "2025-11-25",
++                        "capabilities": {"tools": {}},
++                        "serverInfo": {"name": "desktop", "version": "1.0.0"},
++                    })
++                }
+                 Some("tools/list") => {
+                     json!({"tools": [tool("create_thread"), tool("fork_thread")]})
+                 }
+@@ -169,6 +178,14 @@ struct Rejoin {
+
+ impl Rejoin {
+     async fn after_restart(config: Option<Value>, calls: &[&str]) -> Result<Self> {
++        Self::after_restart_with_discovery(config, calls, /*discovery*/ false).await
++    }
++
++    async fn after_restart_with_discovery(
++        config: Option<Value>,
++        calls: &[&str],
++        discovery: bool,
++    ) -> Result<Self> {
+         let mut sequence = vec![final_response("seed")];
+         for (index, tool) in calls.iter().enumerate() {
+             let id = format!("call-{index}");
+@@ -185,6 +202,7 @@ impl Rejoin {
+         std::fs::create_dir(&workspace)?;
+         MockResponsesConfig::new(&responses.uri())
+             .with_approval_policy("on-request")
++            .with_features(&[(codex_features::Feature::Mcp20260728, discovery)].into())
+             .with_root_config("approvals_reviewer = \"user\"")
+             .with_provider_config("supports_websockets = false")
+             .write(home.path())?;
+@@ -406,9 +424,10 @@ async fn desktop_rotates_a_still_connected_endpoint_and_credentials() -> Result<
+     let prior = desktop_server(prior_token).await;
+     let mut old = registration(&prior);
+     old["http_headers"]["Authorization"] = json!(prior_token);
+-    let mut chat = Rejoin::after_restart(
++    let mut chat = Rejoin::after_restart_with_discovery(
+         Some(json!({"mcp_servers.codex_app": old})),
+         &["create_thread", "create_thread"],
++        /*discovery*/ true,
+     )
+     .await?;
+     chat.resume(None).await?;
+@@ -423,6 +442,8 @@ async fn desktop_rotates_a_still_connected_endpoint_and_credentials() -> Result<
+     assert_eq!(request_count(&prior, "tools/call").await, 1);
+     assert_eq!(request_count(&next, "tools/call").await, 1);
+     for (server, token) in [(&prior, prior_token), (&next, AUTHORIZATION)] {
++        assert!(request_count(server, "server/discover").await > 0);
++        assert!(request_count(server, "initialize").await > 0);
+         let requests = server.received_requests().await.expect("recorded requests");
+         let expected = header("authorization", token);
+         assert!(
+@@ -443,9 +464,10 @@ async fn desktop_rotates_to_an_authenticated_socket_and_honors_disable() -> Resu
+     let prior = desktop_server(prior_token).await;
+     let mut old = registration(&prior);
+     old["http_headers"]["Authorization"] = json!(prior_token);
+-    let mut chat = Rejoin::after_restart(
++    let mut chat = Rejoin::after_restart_with_discovery(
+         Some(json!({"mcp_servers.codex_app": old})),
+         &["create_thread", "create_thread"],
++        /*discovery*/ true,
+     )
+     .await?;
+     chat.resume(None).await?;
+@@ -472,6 +494,7 @@ async fn desktop_rotates_to_an_authenticated_socket_and_honors_disable() -> Resu
+     let mut registration = registration(&next);
+     registration["url"] = json!(format!("codex-desktop://{id}"));
+     chat.resume(Some(registration)).await?;
++    assert!(request_count(&next, "server/discover").await > 0);
+     let rows = chat.status("codex_app").await?;
+     assert_eq!(rows.len(), 1);
+     assert_eq!(rows[0]["runtimeStatus"], "connected");
+@@ -487,9 +510,10 @@ async fn desktop_rotates_to_an_authenticated_socket_and_honors_disable() -> Resu
+ #[tokio::test]
+ async fn desktop_rotation_invalidates_an_outstanding_tool_approval() -> Result<()> {
+     let prior = desktop_server(AUTHORIZATION).await;
+-    let mut chat = Rejoin::after_restart(
++    let mut chat = Rejoin::after_restart_with_discovery(
+         Some(json!({"mcp_servers.codex_app": registration(&prior)})),
+         &["fork_thread", "create_thread"],
++        /*discovery*/ true,
+     )
+     .await?;
+     chat.resume(None).await?;
+@@ -519,6 +543,7 @@ async fn desktop_rotation_invalidates_an_outstanding_tool_approval() -> Result<(
+     timeout(DEFAULT_READ_TIMEOUT, chat.resume(Some(narrowed)))
+         .await
+         .context("Desktop resume blocked on the outstanding approval")??;
++    assert!(request_count(&next, "server/discover").await > 0);
+     chat.assert_connected("codex_app", &next).await?;
+     send_jsonrpc(
+         &mut chat.subscriber,
+@@ -545,6 +570,53 @@ async fn desktop_rotation_invalidates_an_outstanding_tool_approval() -> Result<(
+     Ok(())
+ }
+
++#[tokio::test]
++async fn desktop_discovery_does_not_initialize_after_unproven_rejections() -> Result<()> {
++    let mut chat = Rejoin::after_restart_with_discovery(None, &[], /*discovery*/ true).await?;
++    // The adapter normalizes several unrelated wire codes to -32020. None
++    // becomes evidence of a legacy peer, even with an identical message.
++    for (status, code, message, challenge) in [
++        (200, -32600, "Server not initialized", false),
++        (200, -32020, "Header mismatch", false),
++        (200, -32020, "Server not initialized", true),
++        (403, -32020, "Server not initialized", false),
++    ] {
++        let server = MockServer::start().await;
++        Mock::given(method("POST"))
++            .and(path("/mcp"))
++            .and(header("authorization", AUTHORIZATION))
++            .and(body_partial_json(json!({"method": "server/discover"})))
++            .respond_with(move |http: &wiremock::Request| {
++                let request: Value = http.body_json().expect("MCP discovery request");
++                let response = ResponseTemplate::new(status).set_body_json(json!({
++                    "jsonrpc": "2.0", "id": request["id"],
++                    "error": {"code": code, "message": message},
++                }));
++                if challenge {
++                    response.insert_header("www-authenticate", "Bearer")
++                } else {
++                    response
++                }
++            })
++            .expect(1..)
++            .mount(&server)
++            .await;
++        let params = chat.resume_params(Some(registration(&server)));
++        send_request(
++            &mut chat.desktop,
++            "thread/resume",
++            /*id*/ 2,
++            Some(params),
++        )
++        .await?;
++        let error = read_error_for_id(&mut chat.desktop, /*id*/ 2).await?;
++        assert!(error.error.message.contains("could not be attached"));
++        assert_eq!(request_count(&server, "initialize").await, 0);
++        assert_eq!(request_count(&server, "tools/call").await, 0);
++    }
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn desktop_retries_identical_failed_registration() -> Result<()> {
+     let server = MockServer::start().await;
+diff --git a/codex-rs/codex-mcp/src/desktop.rs b/codex-rs/codex-mcp/src/desktop.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..de55d8659f0e406ee4d21cb89bdc58d8868b7edd
+--- /dev/null
++++ b/codex-rs/codex-mcp/src/desktop.rs
+@@ -0,0 +1,65 @@
++use codex_config::AppToolApproval;
++use codex_config::McpServerConfig;
++use codex_config::McpServerTransportConfig;
++
++/// Check the resolved Desktop registration before reattachment or discovery.
++/// A disabled registration may have had its session credential removed.
++pub fn valid_desktop_registration(server: &McpServerConfig) -> bool {
++    let McpServerTransportConfig::StreamableHttp {
++        url,
++        http_headers,
++        bearer_token_env_var: None,
++        env_http_headers: None,
++        http_headers_helper: None,
++        http_headers_helper_env_vars: None,
++    } = &server.transport
++    else {
++        return false;
++    };
++    if !server.is_local_environment()
++        || !valid_desktop_endpoint(url)
++        || server.default_tools_approval_mode != Some(AppToolApproval::Prompt)
++        || server.enabled_tools.is_none()
++        || !server.tools.is_empty()
++        || server.auth != Default::default()
++        || server.oauth.is_some()
++        || server.oauth_resource.is_some()
++        || server.scopes.is_some()
++    {
++        return false;
++    }
++    let Some(headers) = http_headers else {
++        return !server.enabled;
++    };
++    headers.len() == 1
++        && headers.iter().any(|(name, value)| {
++            name.eq_ignore_ascii_case("authorization")
++                && value.strip_prefix("Bearer ").is_some_and(|token| {
++                    !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_graphic())
++                })
++        })
++}
++
++fn valid_desktop_endpoint(url: &str) -> bool {
++    // Match the literal prefix used by codex-mcp before URL normalization.
++    #[cfg(unix)]
++    if let Some(id) = url.strip_prefix("codex-desktop://") {
++        return uuid::Uuid::parse_str(id).is_ok();
++    }
++    let Ok(endpoint) = url::Url::parse(url) else {
++        return false;
++    };
++    let loopback = match endpoint.host() {
++        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
++        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
++        _ => false,
++    };
++    endpoint.scheme() == "http"
++        && loopback
++        && endpoint.port().is_some_and(|port| port != 0)
++        && endpoint.username().is_empty()
++        && endpoint.password().is_none()
++        && endpoint.path() == "/mcp"
++        && endpoint.query().is_none()
++        && endpoint.fragment().is_none()
++}
+diff --git a/codex-rs/codex-mcp/src/lib.rs b/codex-rs/codex-mcp/src/lib.rs
+index 757765812117aa1cc265eb2cc93d5fac1a1f0197..ca9c28c0e61ca07a117d2deaaa57f961aed993a9 100644
+--- a/codex-rs/codex-mcp/src/lib.rs
++++ b/codex-rs/codex-mcp/src/lib.rs
+@@ -13,6 +13,7 @@ pub use connection_manager::tool_is_model_visible;
+ pub use connection_pool::LEASE_META_KEY as MCP_CONNECTION_LEASE_META_KEY;
+ pub use connection_pool::McpConnectionPool;
+ pub use connection_pool::McpConnectionPoolMode;
++pub use desktop::valid_desktop_registration;
+ pub use elicitation::ElicitationLifecycle;
+ pub use elicitation::ElicitationReviewRequest;
+ pub use elicitation::ElicitationReviewer;
+@@ -135,6 +136,7 @@ mod client_tool_catalog;
+ pub(crate) mod codex_apps;
+ pub(crate) mod connection_manager;
+ mod connection_pool;
++mod desktop;
+ pub(crate) mod elicitation;
+ mod ema_account;
+ mod ema_auth;
+diff --git a/codex-rs/codex-mcp/src/rmcp_client.rs b/codex-rs/codex-mcp/src/rmcp_client.rs
+index 2b644f8d23f0c333978b41d3068de30a0ac800f2..1362fe0abdce3fe28e8c3cc46af2a489455f9a45 100644
+--- a/codex-rs/codex-mcp/src/rmcp_client.rs
++++ b/codex-rs/codex-mcp/src/rmcp_client.rs
+@@ -1923,6 +1923,11 @@ pub(crate) async fn make_rmcp_client(
+                 StreamableHttpRedirectMode::Disabled
+             } else if server.is_agent_plugin() {
+                 StreamableHttpRedirectMode::AgentPluginV1
++            } else if server_name == "codex_app"
++                && server.config().enabled
++                && crate::valid_desktop_registration(server.config())
++            {
++                StreamableHttpRedirectMode::AuthenticatedDesktop
+             } else {
+                 StreamableHttpRedirectMode::Legacy
+             };
+diff --git a/codex-rs/core/src/config/desktop_mcp.rs b/codex-rs/core/src/config/desktop_mcp.rs
+index b2e8872918c135631466fc923d1459fdebe1ffe6..f71c6eca40875d49d5ff03b4f8da666d003a838f 100644
+--- a/codex-rs/core/src/config/desktop_mcp.rs
++++ b/codex-rs/core/src/config/desktop_mcp.rs
+@@ -2,11 +2,9 @@
+ //! arbitrary server commands, other configuration sources, or thread policy.
+
+ use super::Config;
+-use codex_config::AppToolApproval;
+ use codex_config::ConfigLayerSource;
+ use codex_config::ConfigLayerStack;
+ use codex_config::McpServerConfig;
+-use codex_config::McpServerTransportConfig;
+ use codex_protocol::protocol::ThreadSettingsSnapshot;
+ use std::sync::Arc;
+ use toml::Value;
+@@ -142,58 +140,12 @@ fn desktop_registration(value: &Value) -> Result<McpServerConfig, &'static str>
+         return Err(INVALID);
+     }
+     let server: McpServerConfig = value.clone().try_into().map_err(|_| INVALID)?;
+-    let McpServerTransportConfig::StreamableHttp {
+-        url, http_headers, ..
+-    } = &server.transport
+-    else {
++    if !codex_mcp::valid_desktop_registration(&server) {
+         return Err(INVALID);
+-    };
+-    if !server.is_local_environment()
+-        || !valid_desktop_endpoint(url)
+-        || server.default_tools_approval_mode != Some(AppToolApproval::Prompt)
+-        || server.enabled_tools.is_none()
+-    {
+-        return Err(INVALID);
+-    }
+-    match http_headers {
+-        None if !server.enabled => {}
+-        Some(headers)
+-            if headers.len() == 1
+-                && headers.iter().any(|(name, value)| {
+-                    name.eq_ignore_ascii_case("authorization")
+-                        && value.strip_prefix("Bearer ").is_some_and(|token| {
+-                            !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_graphic())
+-                        })
+-                }) => {}
+-        _ => return Err(INVALID),
+     }
+     Ok(server)
+ }
+
+-fn valid_desktop_endpoint(url: &str) -> bool {
+-    // Match the literal prefix used by codex-mcp before URL normalization.
+-    #[cfg(unix)]
+-    if let Some(id) = url.strip_prefix("codex-desktop://") {
+-        return uuid::Uuid::parse_str(id).is_ok();
+-    }
+-    let Ok(endpoint) = url::Url::parse(url) else {
+-        return false;
+-    };
+-    let loopback = match endpoint.host() {
+-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+-        _ => false,
+-    };
+-    endpoint.scheme() == "http"
+-        && loopback
+-        && endpoint.port().is_some_and(|port| port != 0)
+-        && endpoint.username().is_empty()
+-        && endpoint.password().is_none()
+-        && endpoint.path() == "/mcp"
+-        && endpoint.query().is_none()
+-        && endpoint.fragment().is_none()
+-}
+-
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/codex-rs/rmcp-client/src/http_client_adapter.rs b/codex-rs/rmcp-client/src/http_client_adapter.rs
+index c564c2d70e7fa02bb67133dd7c43f6dd03f6b19f..f98ec6f73c022a95a1e3c6bc76b03a73f1b758bb 100644
+--- a/codex-rs/rmcp-client/src/http_client_adapter.rs
++++ b/codex-rs/rmcp-client/src/http_client_adapter.rs
+@@ -90,6 +90,9 @@ pub enum StreamableHttpRedirectMode {
+     Legacy,
+     AgentPluginV1,
+     Disabled,
++    /// The validated local codex_app peer. Keep even legacy initialization on
++    /// this endpoint when Desktop rejects sessionless discovery.
++    AuthenticatedDesktop,
+ }
+
+ #[derive(Clone)]
+@@ -686,8 +689,28 @@ impl StreamableHttpClientAdapter {
+             }
+             Some(content_type) if content_type.starts_with(JSON_MIME_TYPE) => {
+                 let body = collect_body(&mut body_stream, maximum_response_bytes).await?;
+-                let response_message =
++                let mut response_message: ServerJsonRpcMessage =
+                     serde_json::from_slice(&body).map_err(StreamableHttpError::Deserialize)?;
++                // Match the wire code *before* classify maps unrelated discovery
++                // failures to HEADER_MISMATCH. Only the initial, authenticated
++                // Desktop handshake may ask rmcp to start a fresh initialize.
++                if self.redirect_mode == StreamableHttpRedirectMode::AuthenticatedDesktop
++                    && is_discovery_request
++                    && !is_reoffer
++                    && has_authorization_header
++                    && !headers.contains_key(HEADER_SESSION_ID)
++                    && session_id.is_none()
++                    && response.status == StatusCode::OK.as_u16()
++                    && response_header(&response.headers, WWW_AUTHENTICATE.as_str()).is_none()
++                    && let JsonRpcMessage::Request(request) = &message
++                    && let JsonRpcMessage::Error(error) = &mut response_message
++                    && error.id.as_ref() == Some(&request.id)
++                    && error.error.code == ErrorCode::HEADER_MISMATCH
++                    && error.error.message == "Server not initialized"
++                    && error.error.data.is_none()
++                {
++                    error.error.code = ErrorCode::METHOD_NOT_FOUND;
++                }
+                 Ok(StreamableHttpPostResponse::Json(
+                     classify(
+                         response_message,
+@@ -1106,8 +1129,10 @@ fn mcp_redirect_policy(
+     headers: &HeaderMap,
+     has_configured_headers: bool,
+ ) -> HttpRedirectPolicy {
+-    if mode == StreamableHttpRedirectMode::Disabled
+-        || headers.contains_key("x-openai-agent-assertion")
++    if matches!(
++        mode,
++        StreamableHttpRedirectMode::Disabled | StreamableHttpRedirectMode::AuthenticatedDesktop
++    ) || headers.contains_key("x-openai-agent-assertion")
+         || headers
+             .get(AUTHORIZATION)
+             .and_then(|value| value.to_str().ok())
+diff --git a/codex-rs/rmcp-client/src/oauth_http_client.rs b/codex-rs/rmcp-client/src/oauth_http_client.rs
+index 0a70948791b78e89b6fe4267e821dc15cbb719b5..cd49000a0f48f016a9e57d0e81e79f2ece678765 100644
+--- a/codex-rs/rmcp-client/src/oauth_http_client.rs
++++ b/codex-rs/rmcp-client/src/oauth_http_client.rs
+@@ -403,9 +403,11 @@ fn oauth_redirect_policy(
+     has_configured_headers: bool,
+     requested_policy: HttpRedirectPolicy,
+ ) -> HttpRedirectPolicy {
+-    if mode == StreamableHttpRedirectMode::Disabled
+-        || (mode == StreamableHttpRedirectMode::AgentPluginV1
+-            && (has_configured_headers || headers.contains_key(AUTHORIZATION)))
++    if matches!(
++        mode,
++        StreamableHttpRedirectMode::Disabled | StreamableHttpRedirectMode::AuthenticatedDesktop
++    ) || (mode == StreamableHttpRedirectMode::AgentPluginV1
++        && (has_configured_headers || headers.contains_key(AUTHORIZATION)))
+     {
+         HttpRedirectPolicy::Stop
+     } else {
+diff --git a/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs b/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs
+index 45617c424d0f11c748be5432250fa81b0a4f5ddc..d9ed2d12cdd1130b730d1d90a469e7ea2efad1cc 100644
+--- a/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs
++++ b/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs
+@@ -1448,7 +1448,12 @@ async fn modern_mode_falls_back_for_plain_404_and_405_discovery_responses() -> a
+
+ #[tokio::test]
+ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Result<()> {
+-    for (status, error_code) in [(400, -32020), (403, -32021), (200, -32020)] {
++    for (status, error_code, message) in [
++        (400, -32020, "modern discovery rejected"),
++        (403, -32021, "modern discovery rejected"),
++        (200, -32020, "modern discovery rejected"),
++        (200, -32020, "Server not initialized"),
++    ] {
+         let server = MockServer::start().await;
+
+         Mock::given(method("POST"))
+@@ -1459,7 +1464,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
+                 ResponseTemplate::new(status).set_body_json(json!({
+                     "jsonrpc": "2.0",
+                     "id": body["id"],
+-                    "error": {"code": error_code, "message": "modern discovery rejected"},
++                    "error": {"code": error_code, "message": message},
+                 }))
+             })
+             .expect(1)
+@@ -1471,7 +1476,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
+             .await
+             .expect_err("modern discovery errors must not silently downgrade");
+         assert!(
+-            error.to_string().contains("modern discovery rejected"),
++            error.to_string().contains(message),
+             "unexpected discovery rejection for HTTP {status}: {error:#}"
+         );
+     }
