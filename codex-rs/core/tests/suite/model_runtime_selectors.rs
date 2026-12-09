@@ -579,6 +579,11 @@ async fn remote_multi_agent_selector_uses_model_selected_before_first_turn(
                     .features
                     .enable(Feature::MultiAgentV2)
                     .expect("enable shared runtime");
+            } else {
+                config
+                    .features
+                    .disable(Feature::MultiAgentV2)
+                    .expect("let the remote catalog choose the version for this fixture");
             }
         });
     let test = builder.build(&server).await?;
