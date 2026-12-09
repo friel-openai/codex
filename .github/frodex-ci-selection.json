@@ -1388,6 +1388,7 @@
         "local::thread_history::read::tests::fork_pages_survive_large_compacted_predecessor_and_restart",
         "local::thread_history::read::tests::missing_predecessor_item_page_requires_canonical_creation_and_lookahead",
         "local::thread_history::read::tests::missing_predecessor_item_page_checks_both_history_base_coordinates",
+        "local::thread_history::read::tests::oversized_source_turn_can_page_updates_and_display_a_summary",
         "local::thread_history::read::tests::projected_root_pages_verify_padding_and_the_captured_prefix",
         "local::thread_history::read::tests::unaligned_root_padding_requires_an_existing_exact_projection_checkpoint",
         "local::thread_history::read::tests::aligned_root_padding_does_not_hide_a_checkpoint_beyond_eof",
