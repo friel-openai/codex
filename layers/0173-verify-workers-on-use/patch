@@ -1,0 +1,1776 @@
+diff --git a/codex-rs/app-server/src/request_processors.rs b/codex-rs/app-server/src/request_processors.rs
+index e97524e0c0adc99edf963e1390b4e71843a82c7f..0d15c64ba8112b1eb37aaab71c1b684abed2257a 100644
+--- a/codex-rs/app-server/src/request_processors.rs
++++ b/codex-rs/app-server/src/request_processors.rs
+@@ -365,6 +365,7 @@ use codex_core::sandboxing::SandboxPermissions;
+ use codex_core::user_message_count_before_turn_id;
+ use codex_core::user_message_count_through_turn_id;
+ use codex_core::validate_environment_ids_and_cwds;
++use codex_core::validate_environment_primary_and_cwds;
+ use codex_core::windows_sandbox::WindowsSandboxLevelExt;
+ use codex_core::windows_sandbox::WindowsSandboxSetupMode as CoreWindowsSandboxSetupMode;
+ use codex_core::windows_sandbox::WindowsSandboxSetupRequest;
+@@ -677,19 +678,29 @@ fn resolve_request_cwd(cwd: Option<PathBuf>) -> Result<Option<AbsolutePathBuf>,
+     .transpose()
+ }
+
+-fn resolve_turn_environment_requests(
++fn resolve_start_environment_requests(
+     thread_manager: &ThreadManager,
+     environments: Option<Vec<TurnEnvironmentParams>>,
+ ) -> Result<Option<Vec<TurnEnvironmentRequest>>, JSONRPCErrorError> {
+     let requests = parse_turn_environment_requests(environments)?;
+     if let Some(requests) = &requests {
+-        validate_environment_ids_and_cwds(
+-            &thread_manager.environment_manager(),
++        let manager = thread_manager.environment_manager();
++        validate_environment_primary_and_cwds(
++            &manager,
+             requests
+                 .iter()
+                 .map(|request| (request.environment_id.as_str(), &request.cwd)),
+         )
+         .map_err(environment_selection_error)?;
++        // An absent secondary stays unverified until first registration and
++        // workspace discovery. Its ID must be usable in environment.toml.
++        for request in requests.iter().skip(1) {
++            let id = &request.environment_id;
++            if manager.get_environment(id).is_none() {
++                codex_exec_server::validate_remote_environment_id(id)
++                    .map_err(|error| invalid_request(error.to_string()))?;
++            }
++        }
+     }
+     Ok(requests)
+ }
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index 690b7ca29b16d47307fb7f9dd5c1089e14a7bb67..bc99e590390938a4f28398d39b701ad9ce3ae7a0 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -1980,7 +1980,7 @@ impl ThreadRequestProcessor {
+             .map(native_runtime_workspace_roots)
+             .transpose()?;
+         let environment_requests =
+-            resolve_turn_environment_requests(self.thread_manager.as_ref(), environments)?;
++            resolve_start_environment_requests(self.thread_manager.as_ref(), environments)?;
+         let mut typesafe_overrides = self.build_thread_config_overrides(
+             model,
+             model_provider,
+diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
+index fe9d0ef915e4f562dc68bf66745d522f7ed898db..a67fde72c2ad323da3b6624eb93c5c2e1bd8fdae 100644
+--- a/codex-rs/app-server/src/request_processors/turn_processor.rs
++++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
+@@ -9,7 +9,6 @@ use codex_app_server_protocol::ThreadItem;
+ use codex_app_server_protocol::ThreadPrepareApprovedPlanParams;
+ use codex_app_server_protocol::ThreadPrepareApprovedPlanResponse;
+ use codex_core::guardian_review::RecordedReviewMode;
+-use codex_core::validate_environment_restatement_ids_and_cwds;
+ use codex_protocol::AgentPath;
+ use codex_protocol::error::CodexErrorDetails;
+ use codex_protocol::models::AgentMessageInputContent;
+@@ -214,9 +213,8 @@ fn restates_startup_secondaries(
+     else {
+         return false;
+     };
+-    primary.environment_id == LOCAL_ENVIRONMENT_ID
++    primary.environment_id == requested_primary.environment_id
+         && primary.config == EnvironmentConfigState::FromThread
+-        && requested_primary.environment_id == LOCAL_ENVIRONMENT_ID
+         && requested_primary.config == EnvironmentConfigState::FromThread
+         && secondaries.len() == requested_secondaries.len()
+         && secondaries
+@@ -418,8 +416,9 @@ impl TurnRequestProcessor {
+         let (_, thread) = self.load_thread(&params.thread_id).await?;
+         self.ensure_direct_input_allowed(request_id, thread.as_ref())
+             .await?;
+-        let environments =
+-            resolve_turn_environment_requests(self.thread_manager.as_ref(), params.environments)?;
++        // Core compares against the active turn, which can differ from the
++        // persisted selection, before validating a reselection.
++        let environments = parse_turn_environment_requests(params.environments)?;
+         let (reply, outcome) = oneshot::channel();
+         self.submit_core_op(
+             request_id,
+@@ -974,6 +973,7 @@ impl TurnRequestProcessor {
+         // Explicit environment requests own their workspace roots. Top-level
+         // `runtimeWorkspaceRoots` is only a compatibility input for default environments.
+         if let Some(environment_requests) = environment_requests {
++            let has_cwd_override = cwd.is_some();
+             let legacy_fallback_cwd = match cwd {
+                 Some(cwd) => cwd,
+                 None => match environment_requests
+@@ -991,17 +991,17 @@ impl TurnRequestProcessor {
+             // Thread.environments cannot represent startup provenance or StartupUnavailable.
+             // An exact echo may retain a secondary whose ID is no longer registered.
+             if requested.environment_requests.len() > 1
+-                && requested.environment_requests[0].environment_id == LOCAL_ENVIRONMENT_ID
+-                && let Some(current) = thread.restatable_environment_settings().await
++                && let Some(current) = thread.restorable_thread_settings().await.environments
+                 && restates_startup_secondaries(&current, &requested)
+             {
+-                let local = &requested.environment_requests[0];
+-                let local_changed = *local != current.environment_requests[0];
++                let primary = &requested.environment_requests[0];
++                let primary_changed = *primary != current.environment_requests[0];
+                 let same_fallback = requested.legacy_fallback_cwd == current.legacy_fallback_cwd;
+-                unchanged_restatement = !local_changed && same_fallback;
+-                if local_changed
++                unchanged_restatement = !primary_changed && (!has_cwd_override || same_fallback);
++                if primary_changed
++                    && primary.environment_id == LOCAL_ENVIRONMENT_ID
+                     && (same_fallback
+-                        || local.cwd.to_abs_path().ok().as_ref()
++                        || primary.cwd.to_abs_path().ok().as_ref()
+                             == Some(&requested.legacy_fallback_cwd))
+                 {
+                     requested.preserve_secondary_workspaces = true;
+@@ -1013,7 +1013,7 @@ impl TurnRequestProcessor {
+                 .iter()
+                 .map(|request| (request.environment_id.as_str(), &request.cwd));
+             if unchanged_restatement || requested.preserve_secondary_workspaces {
+-                validate_environment_restatement_ids_and_cwds(&environment_manager, ids_and_cwds)
++                validate_environment_primary_and_cwds(&environment_manager, ids_and_cwds)
+             } else {
+                 validate_environment_ids_and_cwds(&environment_manager, ids_and_cwds)
+             }
+@@ -1221,8 +1221,7 @@ impl TurnRequestProcessor {
+         self.ensure_direct_input_allowed(request_id, thread.as_ref())
+             .await?;
+         let cwd = resolve_request_cwd(params.cwd)?;
+-        let environments =
+-            resolve_turn_environment_requests(self.thread_manager.as_ref(), params.environments)?;
++        let environments = parse_turn_environment_requests(params.environments)?;
+         let environment_override = self
+             .build_environment_override(
+                 thread.as_ref(),
+diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+index cb586653d398393e295633550aa4adc312409396..e329b4cac311715e7d95b33371c59de1749d5e29 100644
+--- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
++++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+@@ -408,6 +408,43 @@ async fn saved_restart_settings(path: &Path) -> Result<ThreadSettingsSnapshot> {
+         .context("saved child settings")
+ }
+
++/// Model a child saved before local-first explicit workers were deferred at startup.
++async fn seed_previously_verified_worker(
++    path: &Path,
++    thread_id: ThreadId,
++    environment_id: &str,
++) -> Result<()> {
++    let mut thread_settings = latest_owned_settings(path, thread_id).await?;
++    let selections = thread_settings
++        .environments
++        .as_mut()
++        .context("selections")?;
++    assert!(!selections.implicit_selection);
++    let worker = selections
++        .environments
++        .iter_mut()
++        .find(|selection| selection.environment_id == environment_id)
++        .context("explicit worker")?;
++    worker.config_source = Default::default();
++    worker.startup_unavailable = false;
++    let (lines, _, errors) = RolloutRecorder::load_rollout_lines(path).await?;
++    assert_eq!(errors, 0);
++    let last = lines.last().context("child rollout")?;
++    let line = codex_rollout::RolloutLine {
++        timestamp: last.timestamp.clone(),
++        ordinal: last.ordinal.map(|ordinal| ordinal + 1),
++        item: RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(
++            ThreadSettingsAppliedEvent {
++                thread_id: Some(thread_id),
++                thread_settings,
++            },
++        )),
++    };
++    let mut file = OpenOptions::new().append(true).open(path)?;
++    writeln!(file, "{}", serde_json::to_string(&line)?)?;
++    Ok(())
++}
++
+ fn attach_child_metadata_predecessor(codex_home: &Path, child_path: &Path) -> Result<PathBuf> {
+     let mut child = BufReader::new(std::fs::File::open(child_path)?);
+     let mut child_header = Vec::new();
+@@ -1948,7 +1985,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+             ..Default::default()
+         })
+         .await?;
+-    if held_at_start {
++    if held_at_start && selection_order != 1 {
+         timeout(
+             DEFAULT_READ_TIMEOUT,
+             requests.stalled_metadata_seen.notified(),
+@@ -1958,6 +1995,11 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+     }
+     let started: ThreadStartResponse =
+         timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(start_id)).await??;
++    if held_at_start && selection_order == 1 {
++        // A local-first selection must start without touching the held worker.
++        assert_eq!(requests.metadata_reads.load(Ordering::Relaxed), 0);
++        startup_gate.add_permits(1);
++    }
+     let root = started.thread;
+     if many_workers {
+         assert_eq!(root.environments.as_ref().map(Vec::len), Some(39));
+@@ -2758,7 +2800,13 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+             } else {
+                 first_output.clone()
+             };
+-            if restart && phase == "resumed" && !late_registration_denied {
++            let denied_on_resume = late_registration_denied
++                || expected_default_denial
++                || named_parent_then_narrows
++                || named_disjoint_worker
++                || matches!(selection_order, 12 | 13 | 16 | 17 | 20);
++            // A policy denial can precede even the first connection to an on-demand worker.
++            if restart && phase == "resumed" && !denied_on_resume {
+                 let connections = requests.connections.load(Ordering::Relaxed);
+                 anyhow::ensure!(
+                     connections >= 2,
+@@ -2832,13 +2880,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                 }
+                 continue;
+             }
+-            if phase == "resumed"
+-                && (late_registration_denied
+-                    || expected_default_denial
+-                    || named_parent_then_narrows
+-                    || named_disjoint_worker
+-                    || matches!(selection_order, 12 | 13 | 16 | 17 | 20))
+-            {
++            if phase == "resumed" && denied_on_resume {
+                 if failed_required_mcp || healthy_required_mcp {
+                     assert_eq!(requests.mcp_starts.load(Ordering::Relaxed), 0);
+                     anyhow::ensure!(
+@@ -3287,6 +3329,14 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+                 if slow_workers {
+                     stall_workers.store(true, Ordering::Relaxed);
+                 }
++                if selection_order == 21 {
++                    seed_previously_verified_worker(
++                        child_path.as_path(),
++                        ThreadId::from_string(&id)?,
++                        REMOTE_ID,
++                    )
++                    .await?;
++                }
+                 let (source, unavailable, implicit, order) =
+                     saved_restart_worker(child_path.as_path(), REMOTE_ID).await?;
+                 eprintln!(
+@@ -5065,7 +5115,8 @@ async fn unloading_thread_stops_optional_secondary_retries() -> Result<()> {
+ }
+
+ const VERIFICATION_INELIGIBLE: &str = "the current selection is not eligible for on-demand verification. No verification was attempted.";
+-const REGISTRATION_CHANGED: &str = "the captured worker registration is no longer current. Fresh verification is required.";
++const REGISTRATION_CHANGED: &str =
++    "the captured worker registration is no longer current. Fresh verification is required.";
+ const VERIFICATION_INCOMPLETE: &[&str] = &[
+     "worker verification did not complete. Retry this worker when it is ready.",
+     "verification timed out. Retry this worker when it is ready.",
+@@ -5144,6 +5195,7 @@ async fn check_initial_default_secondary_admission(
+     ]);
+     if first_turn_after_recovery {
+         replies.extend([
++            call("verify-explicit"),
+             call(LATER_CALL),
+             create_final_assistant_message_sse_response("explicit remote terminal opened")?,
+         ]);
+@@ -5389,7 +5441,7 @@ async fn check_initial_default_secondary_admission(
+     let later_index = first_later_request + usize::from(!replace_registration);
+     assert_eq!(
+         requests.len(),
+-        later_index + if explicit_thread_id.is_some() { 4 } else { 2 }
++        later_index + if explicit_thread_id.is_some() { 5 } else { 2 }
+     );
+     if !replace_registration {
+         assert!(
+@@ -5402,13 +5454,14 @@ async fn check_initial_default_secondary_admission(
+     }
+     let mut default_command = None;
+     if let Some(explicit_thread_id) = &explicit_thread_id {
+-        let explicit_input = requests[later_index + 2].message_input_texts("user");
++        assert_instruction_deferral(&requests[later_index + 3], "verify-explicit", REMOTE_ID)?;
++        let explicit_input = requests[later_index + 3].message_input_texts("user");
+         assert!(
+             explicit_input
+                 .iter()
+                 .any(|text| text.contains(REMOTE_INSTRUCTIONS))
+         );
+-        let (output, success) = requests[later_index + 3]
++        let (output, success) = requests[later_index + 4]
+             .function_call_output_content_and_success(LATER_CALL)
+             .context("exec output from the explicitly selected executor")?;
+         assert_ne!(success, Some(false));
+@@ -5885,11 +5938,11 @@ async fn cold_resume_and_sends_do_not_wait_for_saved_secondaries(by_path: bool)
+                 ..Default::default()
+             })
+             .await?;
+-        requests.stalled_metadata_seen.notified().await;
+         app.read_response(request_id).await
+     })
+     .await
+-    .context("ordinary resume should return while the secondary's metadata RPC is held")??;
++    .context("ordinary resume should not need secondary metadata")??;
++    assert_eq!(requests.metadata_reads.load(Ordering::Relaxed), 0);
+     assert_eq!(resumed.thread.id, thread_id);
+     if let Some(path) = path {
+         assert_eq!(resumed.thread.path.as_ref(), Some(&path));
+@@ -6036,8 +6089,285 @@ async fn cold_resume_and_sends_do_not_wait_for_saved_secondaries(by_path: bool)
+ }
+
+ #[tokio::test]
+-async fn thread_fork_defers_disconnected_implicit_secondary_but_keeps_explicit_required()
++async fn local_first_explicit_selection_survives_stalled_discovery_resume_and_side_forks()
+ -> Result<()> {
++    let server = responses::start_mock_server().await;
++    let local_calls = ["parent-local", "resumed-local", "side-local"];
++    let mut replies = Vec::new();
++    for call_id in local_calls {
++        replies.push(responses::sse(vec![
++            responses::ev_response_created(call_id),
++            responses::ev_exec_command_call_with_args(
++                call_id,
++                &json!({"cmd": "echo local-executed", "environment_id": LOCAL_ENVIRONMENT_ID,
++                        "login": false}),
++            ),
++            responses::ev_completed(call_id),
++        ]));
++        replies.push(create_final_assistant_message_sse_response("done")?);
++    }
++    replies.push(request_secondary("verify-healthy", "healthy"));
++    replies.push(request_secondary("execute-healthy", "healthy"));
++    let rejected = ["missing", "stalled", "unreadable"];
++    let mut calls = vec![responses::ev_response_created("unavailable-workers")];
++    for id in rejected {
++        calls.push(responses::ev_exec_command_call_with_args(
++            id,
++            &json!({"cmd": "echo wrong-worker > unexpected-dispatch", "environment_id": id,
++                    "login": false}),
++        ));
++    }
++    calls.push(responses::ev_completed("unavailable-workers"));
++    replies.push(responses::sse(calls));
++    replies.push(create_final_assistant_message_sse_response("done")?);
++    let mock = responses::mount_sse_sequence(&server, replies).await;
++
++    let codex_home = TempDir::new()?;
++    let workspace_dir = TempDir::new()?;
++    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
++    std::fs::write(workspace.join("AGENTS.md"), "local workspace instructions")?;
++    let source = PathUri::from_abs_path(&workspace).join("AGENTS.md")?;
++    let healthy = Arc::new(InstructionDiscoveryRequests::default());
++    let stalled = Arc::new(InstructionDiscoveryRequests::default());
++    let unreadable = Arc::new(InstructionDiscoveryRequests::default());
++    let gate = Arc::new(Semaphore::new(0));
++    let mut registrations = String::new();
++    let mut executors = Vec::new();
++    for (id, requests, executor) in [
++        ("stalled", &stalled, InstructionDiscoveryExecutor::Stalled),
++        (
++            "healthy",
++            &healthy,
++            InstructionDiscoveryExecutor::ReadyWithAnyProcess {
++                source: source.clone(),
++                instructions: Arc::new(std::sync::Mutex::new(AGENTS_INSTRUCTIONS.to_string())),
++                gate: Some(Arc::clone(&gate)),
++            },
++        ),
++        (
++            "unreadable",
++            &unreadable,
++            InstructionDiscoveryExecutor::Unreadable { source },
++        ),
++    ] {
++        let listener = TcpListener::bind("127.0.0.1:0").await?;
++        registrations.push_str(&format!(
++            "[[environments]]\nid = {id:?}\nurl = \"ws://{}\"\n\n",
++            listener.local_addr()?
++        ));
++        let (stop, receiver) = oneshot::channel();
++        let task = tokio::spawn(serve_instruction_discovery_executor(
++            listener,
++            executor,
++            Arc::clone(requests),
++            receiver,
++        ));
++        executors.push((stop, task));
++    }
++    std::fs::write(codex_home.path().join("environments.toml"), registrations)?;
++    MockResponsesConfig::new(&server.uri())
++        .with_model("gpt-5.4")
++        .with_sandbox_mode("danger-full-access")
++        .with_root_config("thread_unload_delay_secs = 1")
++        .enable_feature(Feature::UnifiedExec)
++        .with_provider_config("supports_websockets = false")
++        .write(codex_home.path())?;
++    let mut app = TestAppServer::builder()
++        .with_codex_home(codex_home.path())
++        .without_auto_env()
++        .build_initialized()
++        .await?;
++    let cwd = LegacyAppPathString::from_abs_path(&workspace);
++    let selections: Vec<_> = [
++        LOCAL_ENVIRONMENT_ID,
++        "stalled",
++        "healthy",
++        "unreadable",
++        "missing",
++    ]
++    .into_iter()
++    .map(str::to_owned)
++    .chain((0..36).map(|index| format!("offline-{index:02}")))
++    .map(|environment_id| TurnEnvironmentParams {
++        environment_id,
++        cwd: cwd.clone(),
++        runtime_workspace_roots: Some(vec![cwd.clone()]),
++    })
++    .collect();
++    let request = app
++        .send_thread_start_request(ThreadStartParams {
++            cwd: Some(workspace.to_string_lossy().into_owned()),
++            runtime_workspace_roots: Some(vec![cwd.clone()]),
++            history_mode: Some(codex_app_server_protocol::ThreadHistoryMode::Paginated),
++            environments: Some(selections.clone()),
++            ..Default::default()
++        })
++        .await?;
++    let started: ThreadStartResponse =
++        timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
++    let parent = started.thread.id;
++    let reported = started.thread.environments.context("selected workers")?;
++    let echoed: Vec<_> = reported
++        .iter()
++        .map(|row| TurnEnvironmentParams {
++            environment_id: row.environment_id.clone(),
++            cwd: row.cwd.clone(),
++            runtime_workspace_roots: Some(row.runtime_workspace_roots.clone()),
++        })
++        .collect();
++    assert_eq!(echoed, selections);
++    let completed = timeout(
++        LOCAL_CONVERSATION_TIMEOUT,
++        app.start_turn_and_wait_for_completion(text_turn_params(parent.clone(), "Use local")),
++    )
++    .await??;
++    assert_eq!(completed.turn.status, TurnStatus::Completed);
++
++    let request = app
++        .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
++            thread_id: parent.clone(),
++        })
++        .await?;
++    let _: ThreadUnsubscribeResponse =
++        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
++    let closed: ThreadClosedNotification =
++        timeout(DEFAULT_READ_TIMEOUT, app.read_notification("thread/closed")).await??;
++    assert_eq!(closed.thread_id, parent);
++    let request = app
++        .send_thread_resume_request(ThreadResumeParams {
++            thread_id: parent.clone(),
++            exclude_turns: true,
++            ..Default::default()
++        })
++        .await?;
++    let resumed: ThreadResumeResponse =
++        timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
++    assert_eq!(resumed.thread.environments.as_ref(), Some(&reported));
++    let request = app
++        .send_raw_request(
++            "thread/settings/update",
++            Some(json!({"threadId": parent, "environments": echoed})),
++        )
++        .await?;
++    let _: serde_json::Value =
++        timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
++    let completed = timeout(
++        LOCAL_CONVERSATION_TIMEOUT,
++        app.start_turn_and_wait_for_completion(TurnStartParams {
++            environments: Some(echoed.clone()),
++            ..text_turn_params(parent.clone(), "Use local after resume")
++        }),
++    )
++    .await??;
++    assert_eq!(completed.turn.status, TurnStatus::Completed);
++
++    // thread/fork inherits the list. A client can omit or echo it on the first turn.
++    for environments in [None, Some(echoed)] {
++        let request = app
++            .send_thread_fork_request(codex_app_server_protocol::ThreadForkParams {
++                thread_id: parent.clone(),
++                attach_to_source: true,
++                exclude_turns: true,
++                ..Default::default()
++            })
++            .await?;
++        let fork: ThreadForkResponse =
++            timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
++        assert_ne!(fork.thread.id, parent);
++        assert_eq!(fork.thread.environments.as_ref(), Some(&reported));
++        let use_workers = environments.is_some();
++        let params = TurnStartParams {
++            environments,
++            ..text_turn_params(fork.thread.id, "Check selected workers")
++        };
++        let completed = if use_workers {
++            for worker in [&healthy, &unreadable, &stalled] {
++                assert_eq!(worker.metadata_reads.load(Ordering::Relaxed), 0);
++            }
++            let (completed, ()) = tokio::try_join!(
++                async {
++                    timeout(
++                        BOUNDED_RESUME_TIMEOUT,
++                        app.start_turn_and_wait_for_completion(params),
++                    )
++                    .await?
++                },
++                async {
++                    timeout(
++                        LOCAL_CONVERSATION_TIMEOUT,
++                        healthy.stalled_metadata_seen.notified(),
++                    )
++                    .await?;
++                    assert_eq!(mock.requests().len(), 7);
++                    assert_eq!(stalled.metadata_reads.load(Ordering::Relaxed), 0);
++                    assert_eq!(unreadable.metadata_reads.load(Ordering::Relaxed), 0);
++                    gate.add_permits(1);
++                    Ok(())
++                },
++            )?;
++            completed
++        } else {
++            timeout(
++                LOCAL_CONVERSATION_TIMEOUT,
++                app.start_turn_and_wait_for_completion(params),
++            )
++            .await??
++        };
++        assert_eq!(completed.turn.status, TurnStatus::Completed);
++    }
++
++    let requests = mock.requests();
++    assert_eq!(requests.len(), 10);
++    for (index, call_id) in local_calls.into_iter().enumerate() {
++        let (output, success) = requests[index * 2 + 1]
++            .function_call_output_content_and_success(call_id)
++            .context("local result")?;
++        assert_ne!(success, Some(false));
++        assert!(output.context("local output")?.contains("local-executed"));
++    }
++    assert_instruction_deferral(&requests[7], "verify-healthy", "healthy")?;
++    assert!(
++        requests[7]
++            .message_input_texts("user")
++            .iter()
++            .any(|text| text.contains(AGENTS_INSTRUCTIONS))
++    );
++    let (output, success) = requests[8]
++        .function_call_output_content_and_success("execute-healthy")
++        .context("healthy result")?;
++    assert_ne!(success, Some(false));
++    assert!(output.context("healthy output")?.contains("parent_ok"));
++    assert_eq!(healthy.process_starts.load(Ordering::Relaxed), 1);
++    for id in rejected {
++        let (output, success) = requests[9]
++            .function_call_output_content_and_success(id)
++            .context("worker refusal")?;
++        assert_ne!(success, Some(true));
++        if id == "unreadable" {
++            assert_eq!(
++                output.as_deref(),
++                Some(
++                    "Environment `unreadable` was not admitted; the command was not run: project instruction discovery or read failed due to an I/O error"
++                )
++            );
++        } else {
++            assert_worker_refusal(output.as_deref(), id, VERIFICATION_INCOMPLETE);
++        }
++    }
++    assert!(unreadable.instruction_reads.load(Ordering::Relaxed) > 0);
++    assert!(stalled.metadata_reads.load(Ordering::Relaxed) > 0);
++    assert_eq!(unreadable.process_starts.load(Ordering::Relaxed), 0);
++    assert_eq!(stalled.process_starts.load(Ordering::Relaxed), 0);
++    assert!(!workspace.join("unexpected-dispatch").exists());
++    for (stop, task) in executors {
++        let _ = stop.send(());
++        timeout(DEFAULT_READ_TIMEOUT, task).await???;
++    }
++    Ok(())
++}
++
++#[tokio::test]
++async fn thread_fork_defers_disconnected_secondaries_but_keeps_primary_required() -> Result<()> {
+     const EARLY_CALL: &str = "fork-secondary-before-verification";
+     let server = create_mock_responses_server_sequence(vec![
+         responses::sse(vec![
+@@ -6092,7 +6422,7 @@ async fn thread_fork_defers_disconnected_implicit_secondary_but_keeps_explicit_r
+         true,
+         None,
+     )?;
+-    let required_id = seed_resume_with_saved_environments(
++    let legacy_id = seed_resume_with_saved_environments(
+         codex_home.path(),
+         &workspace,
+         &[LOCAL_ENVIRONMENT_ID, "secondary"],
+@@ -6154,23 +6484,19 @@ async fn thread_fork_defers_disconnected_implicit_secondary_but_keeps_explicit_r
+         fork.instruction_sources,
+         [LegacyAppPathString::from_path(&workspace.join("AGENTS.md"))]
+     );
+-    for thread_id in [required_id, explicit_id, remote_primary_id] {
+-        let request = app
+-            .send_raw_request(
+-                "thread/fork",
+-                Some(json!({
+-                    "threadId": thread_id, "excludeTurns": true,
+-                })),
+-            )
+-            .await?;
+-        let error = timeout(
+-            BOUNDED_RESUME_TIMEOUT,
+-            app.read_stream_until_error_message(RequestId::Integer(request)),
++    let request = app
++        .send_raw_request(
++            "thread/fork",
++            Some(json!({"threadId": remote_primary_id, "excludeTurns": true})),
+         )
+-        .await??;
+-        assert_eq!(error.error.code, -32600);
+-        assert!(error.error.message.contains("secondary"));
+-    }
++        .await?;
++    let error = timeout(
++        BOUNDED_RESUME_TIMEOUT,
++        app.read_stream_until_error_message(RequestId::Integer(request)),
++    )
++    .await??;
++    assert_eq!(error.error.code, -32600);
++    assert!(error.error.message.contains("secondary"));
+     let first = timeout(
+         BOUNDED_RESUME_TIMEOUT,
+         app.start_turn_and_wait_for_completion(text_turn_params(
+@@ -6224,6 +6550,21 @@ async fn thread_fork_defers_disconnected_implicit_secondary_but_keeps_explicit_r
+             .iter()
+             .any(|text| text.contains(AGENTS_INSTRUCTIONS))
+     );
++    recovered.store(false, Ordering::Relaxed);
++    for thread_id in [legacy_id, explicit_id] {
++        let request = app
++            .send_raw_request(
++                "thread/fork",
++                Some(json!({"threadId": thread_id, "excludeTurns": true})),
++            )
++            .await?;
++        let fork: ThreadForkResponse =
++            timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
++        assert_eq!(
++            fork.instruction_sources,
++            [LegacyAppPathString::from_path(&workspace.join("AGENTS.md"))]
++        );
++    }
+     assert_eq!(requests.process_starts.load(Ordering::Relaxed), 0);
+     let _ = stop.send(());
+     timeout(DEFAULT_READ_TIMEOUT, executor).await???;
+@@ -7124,7 +7465,6 @@ async fn thread_resume_bounds_saved_implicit_environment_discovery_and_keeps_req
+     healthy_requests
+         .instruction_reads
+         .store(0, Ordering::Relaxed);
+-    let previous_events = app_server.json_log_events()?;
+     let request_id = app_server
+         .send_thread_resume_request(ThreadResumeParams {
+             thread_id: required_id.clone(),
+@@ -7139,26 +7479,17 @@ async fn thread_resume_bounds_saved_implicit_environment_discovery_and_keeps_req
+         [LegacyAppPathString::from(local_source.clone())]
+     );
+     assert_eq!(saved_user_item(&reopened.thread)?, &original_user_item);
+-    wait_for_optional_secondary_verification(
+-        &app_server,
+-        "healthy",
+-        &previous_events,
+-        /*verified*/ true,
+-    )
+-    .await?;
+-    assert_eq!(
+-        healthy_requests.instruction_reads.load(Ordering::Relaxed),
+-        1
+-    );
+-    healthy_requests
+-        .allow_repeated_instruction_reads
+-        .store(true, Ordering::Relaxed);
+     let continued = timeout(
+         DEFAULT_READ_TIMEOUT,
+         app_server.start_turn_and_wait_for_completion(text_turn_params(required_id, "Keep going")),
+     )
+     .await??;
+     assert_eq!(continued.turn.status, TurnStatus::Completed);
++    // Neither reopening the explicit selection nor continuing locally targets the worker.
++    assert_eq!(
++        healthy_requests.instruction_reads.load(Ordering::Relaxed),
++        0
++    );
+     assert_eq!(executor_request_counts(false), excluded_before_repair);
+
+     // Only the fake's filesystem changes; the server, registration, and websocket stay in place.
+@@ -7359,6 +7690,9 @@ enum InstructionDiscoveryExecutor {
+         process_call_id: &'static str,
+     },
+     Stalled,
++    Unreadable {
++        source: PathUri,
++    },
+     Recoverable {
+         source: PathUri,
+         recovered: Arc<AtomicBool>,
+@@ -7381,6 +7715,7 @@ struct InstructionDiscoveryRequests {
+     held_read_baseline: AtomicUsize,
+     connections: AtomicUsize,
+     total: AtomicUsize,
++    metadata_reads: AtomicUsize,
+     stalled_metadata_seen: Notify,
+     metadata_released: Notify,
+     instruction_reads: AtomicUsize,
+@@ -7420,6 +7755,7 @@ async fn serve_instruction_discovery_executor(
+         | InstructionDiscoveryExecutor::ReadyWithProcess { source, .. }
+         | InstructionDiscoveryExecutor::ReadyWithAnyProcess { source, .. }
+         | InstructionDiscoveryExecutor::HeldMetadata { source, .. }
++        | InstructionDiscoveryExecutor::Unreadable { source }
+         | InstructionDiscoveryExecutor::Recoverable { source, .. } => serde_json::to_value(source)?,
+         InstructionDiscoveryExecutor::Stalled => serde_json::Value::Null,
+     };
+@@ -7442,6 +7778,9 @@ async fn serve_instruction_discovery_executor(
+             _ = &mut stop => return Ok(()),
+         };
+         requests.total.fetch_add(1, Ordering::Relaxed);
++        if request["method"] == "fs/getMetadata" {
++            requests.metadata_reads.fetch_add(1, Ordering::Relaxed);
++        }
+         let id = &request["id"];
+         if request["method"] == "environmentConfig/read" {
+             requests.config_reads.fetch_add(1, Ordering::Relaxed);
+@@ -7462,6 +7801,7 @@ async fn serve_instruction_discovery_executor(
+             InstructionDiscoveryExecutor::ReadyWithProcess { .. } => false,
+             InstructionDiscoveryExecutor::ReadyWithAnyProcess { .. } => false,
+             InstructionDiscoveryExecutor::HeldMetadata { .. } => false,
++            InstructionDiscoveryExecutor::Unreadable { .. } => false,
+             InstructionDiscoveryExecutor::Stalled => true,
+             InstructionDiscoveryExecutor::Recoverable { recovered, .. } => {
+                 !recovered.load(Ordering::Relaxed)
+@@ -7512,6 +7852,15 @@ async fn serve_instruction_discovery_executor(
+             }
+             Some("fs/readFile") if is_instruction_path => {
+                 let previous_reads = requests.instruction_reads.fetch_add(1, Ordering::Relaxed);
++                if matches!(executor, InstructionDiscoveryExecutor::Unreadable { .. }) {
++                    let response = json!({"id": id, "error": {
++                        "code": -32603, "message": "private backend read failure"
++                    }});
++                    websocket
++                        .send(Message::Text(response.to_string().into()))
++                        .await?;
++                    continue;
++                }
+                 anyhow::ensure!(
+                     previous_reads == 0
+                         || requests
+diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
+index a4d2823c508f7f907c9f9899e6f70bf0e1a23acb..effe260299a02bbce3f60398914c71388bbb4773 100644
+--- a/codex-rs/core/src/codex_thread.rs
++++ b/codex-rs/core/src/codex_thread.rs
+@@ -1715,11 +1715,6 @@ impl CodexThread {
+         self.session.restorable_thread_settings().await
+     }
+
+-    /// Returns the current bindings when an app client may be echoing coordinator defaults.
+-    pub async fn restatable_environment_settings(&self) -> Option<TurnEnvironmentRequests> {
+-        self.session.restatable_environment_settings().await
+-    }
+-
+     /// Returns the MCP extensions declared by the client that created this runtime.
+     pub fn client_mcp_extensions(&self) -> ClientMcpExtensions {
+         self.session.services.client_mcp_extensions.clone()
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index 9535ce7fb67df72c96da353b5fae0b1e49cda595..fb488c917daf2d8255b01ce2153a7271e15bf0b2 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -191,27 +191,27 @@ pub fn validate_environment_ids_and_cwds<'a>(
+     validate_environment_requests(
+         environment_manager,
+         environments,
+-        /*retains_secondaries*/ false,
++        /*allows_missing_secondaries*/ false,
+     )
+ }
+
+-/// Validates an ordered restatement whose secondaries the caller has already matched to the
+-/// saved selections. A restatement cannot select a retired executor, but may retain its binding.
+-pub fn validate_environment_restatement_ids_and_cwds<'a>(
++/// Requires a registered primary and checks uniqueness and cwd lengths for every selection.
++/// Callers must either validate new secondary IDs or match them to the existing selections.
++pub fn validate_environment_primary_and_cwds<'a>(
+     environment_manager: &EnvironmentManager,
+     environments: impl IntoIterator<Item = (&'a str, &'a PathUri)>,
+ ) -> CodexResult<()> {
+     validate_environment_requests(
+         environment_manager,
+         environments,
+-        /*retains_secondaries*/ true,
++        /*allows_missing_secondaries*/ true,
+     )
+ }
+
+ fn validate_environment_requests<'a>(
+     environment_manager: &EnvironmentManager,
+     environments: impl IntoIterator<Item = (&'a str, &'a PathUri)>,
+-    retains_secondaries: bool,
++    allows_missing_secondaries: bool,
+ ) -> CodexResult<()> {
+     let mut environment_ids = HashSet::new();
+     for (index, (environment_id, cwd)) in environments.into_iter().enumerate() {
+@@ -225,7 +225,7 @@ fn validate_environment_requests<'a>(
+                 "duplicate turn environment id `{environment_id}`"
+             )));
+         }
+-        if (index == 0 || !retains_secondaries)
++        if (index == 0 || !allows_missing_secondaries)
+             && environment_manager
+                 .get_environment(environment_id)
+                 .is_none()
+@@ -432,8 +432,6 @@ struct ThreadEnvironmentsState {
+ #[derive(Clone)]
+ pub(crate) struct DefaultSecondaryAdmissions {
+     turn: Arc<()>,
+-    // Older background checks cannot establish the instructions for this turn.
+-    started: Instant,
+     secondaries: Vec<DefaultSecondaryAdmission>,
+     pending: Vec<InheritedDefaultSecondary>,
+ }
+@@ -883,9 +881,7 @@ fn matches_initial_rejection(
+ ) -> bool {
+     !original.revoked.is_cancelled()
+         && state.environments.first().is_some_and(|primary| {
+-            primary.selection.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+-                && !primary.attachment.environment.is_remote()
+-                && primary.config_origin == EnvironmentConfigOrigin::Thread
++            primary.config_origin == EnvironmentConfigOrigin::Thread
+         })
+         && state
+             .startup_rejections
+@@ -969,8 +965,8 @@ impl StartupRetry<'_> {
+
+ impl ThreadEnvironments {
+     /// Resolves and checks project instructions without allowing remote startup work.
+-    /// A local primary can skip unavailable registry secondaries from implicit
+-    /// selections or explicitly nominated for this resume.
++    /// A worker listed after the primary is a possible target, not a startup dependency.
++    /// A selected capability root, unlike a worker ID, requests remote data at startup.
+     pub(crate) async fn admit_startup_remotes(
+         environment_manager: Arc<EnvironmentManager>,
+         local_shell: Shell,
+@@ -987,15 +983,15 @@ impl ThreadEnvironments {
+         let mut initially_unavailable = Vec::new();
+         let mut deferred_on_resume = HashSet::new();
+         if startup.defer_registry_secondaries
+-            && local_primary
+             && let Some((primary, secondaries)) = selections.split_first_mut()
+-            && primary.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+             && primary.config == EnvironmentConfigState::FromThread
+         {
+             let limit = Arc::new(Semaphore::new(16));
+             let config = Arc::new(config.clone());
+             for selection in secondaries {
+-                if selection.config != EnvironmentConfigState::FromThread {
++                if selection.config != EnvironmentConfigState::FromThread
++                    || selection.selected_capability_roots != Default::default()
++                {
+                     continue;
+                 }
+                 let first_capture = startup.capture_missing_secondaries.then(|| {
+@@ -1024,7 +1020,7 @@ impl ThreadEnvironments {
+                     continue;
+                 }
+                 let registration = current.filter(|current| {
+-                    startup.cold_resume
++                    startup.cold_resume || !startup.implicit_selection
+                         || startup
+                             .default_registrations
+                             .get(&selection.environment_id)
+@@ -1032,7 +1028,8 @@ impl ThreadEnvironments {
+                 });
+                 let (normalized, _) = resolve_selection_config(selection.clone(), &thread_defaults);
+                 selection.config = EnvironmentConfigState::StartupUnavailable;
+-                if startup.cold_resume {
++                if startup.cold_resume || !startup.implicit_selection {
++                    // Persist the workspace and thread provenance, never the runtime grant.
+                     deferred_on_resume.insert(selection.environment_id.clone());
+                 }
+                 let recovery_registration = match (requires_admission, registration.as_ref()) {
+@@ -1064,7 +1061,7 @@ impl ThreadEnvironments {
+                         );
+                     }
+                     let original = Arc::new(original);
+-                    if original.permits_execution() {
++                    if startup.implicit_selection && original.permits_execution() {
+                         let _ = original.take_verified_or_start(&config, &normalized, None);
+                     }
+                     initially_unavailable
+@@ -1173,6 +1170,7 @@ impl ThreadEnvironments {
+             if !(local_primary
+                 && (startup.implicit_selection || startup.optional_on_resume.contains(id)))
+                 || selection.config != EnvironmentConfigState::FromThread
++                || selection.selected_capability_roots != Default::default()
+             {
+                 return Err(CodexErr::InvalidRequest(reason));
+             }
+@@ -2173,7 +2171,12 @@ impl ThreadEnvironments {
+             })
+             .collect::<Vec<_>>();
+         let mut pending = Vec::new();
+-        if local_primary {
++        if requested.first().is_some_and(|primary| {
++            state.environments.first().is_some_and(|active| {
++                active.config_origin == EnvironmentConfigOrigin::Thread
++                    && active.selection.has_same_workspace(primary)
++            })
++        }) {
+             for default in defaults {
+                 let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default else {
+                     continue;
+@@ -2212,7 +2215,6 @@ impl ThreadEnvironments {
+         let admissions =
+             (!secondaries.is_empty() || !pending.is_empty()).then(|| DefaultSecondaryAdmissions {
+                 turn: Arc::new(()),
+-                started: Instant::now(),
+                 secondaries,
+                 pending,
+             });
+@@ -2483,7 +2485,7 @@ impl ThreadEnvironments {
+             rejection: original.rejection.clone(),
+             revoked: revoked.clone(),
+             requires_empty_mcp: !original.permits_execution(),
+-            reuse_unrelated_mcp_pending: AtomicBool::new(!original.permits_execution()),
++            reuse_unrelated_mcp_pending: AtomicBool::new(true),
+         }));
+         if original.permits_execution() {
+             environment.shell_snapshot = Self::start_shell_snapshot_task(
+@@ -2562,22 +2564,10 @@ impl ThreadEnvironments {
+         let Some(raw) = raw else {
+             return self.resolve_snapshot(denied).await;
+         };
+-        let background_config = admissions
+-            .secondaries
+-            .iter()
+-            .any(|admission| {
+-                admission
+-                    .initial_recovery
+-                    .as_ref()
+-                    .is_some_and(|attempt| attempt.original.background.is_some())
+-            })
+-            .then(|| Arc::new(config.clone()));
+         let deadline = Instant::now() + REMOTE_AGENTS_MD_DISCOVERY_BUDGET;
+-        let turn_started = admissions.started;
+         futures::stream::iter(admissions.secondaries.iter_mut())
+             .for_each_concurrent(16, |admission| {
+                 let raw = &raw;
+-                let background_config = background_config.as_ref();
+                 async move {
+                     if admission
+                         .initial_recovery
+@@ -2593,25 +2583,9 @@ impl ThreadEnvironments {
+                     }
+                     let mut environment = if let Some(attempt) = &mut admission.initial_recovery {
+                         if attempt.original.background.is_some() {
+-                            let original = Arc::clone(&attempt.original);
+-                            if let Some(config) = background_config
+-                                && let Some((mut environment, revoked)) = original
+-                                    .take_verified_or_start(
+-                                        config,
+-                                        &admission.selection,
+-                                        Some(turn_started),
+-                                    )
+-                            {
+-                                attempt.revoked = revoked.clone();
+-                                environment.initial_recovery =
+-                                    Some(Arc::new(InitialTurnEnvironmentRecovery {
+-                                        rejection: original.rejection.clone(),
+-                                        revoked,
+-                                        requires_empty_mcp: false,
+-                                        reuse_unrelated_mcp_pending: AtomicBool::new(false),
+-                                    }));
+-                                admission.verified = Some(environment);
+-                            }
++                            // A prefetch neither grants execution nor opts the
++                            // worker into MCP discovery for unrelated turns.
++                            // The targeted call must check current instructions.
+                             return;
+                         }
+                         let Ok(bound) = admission
+diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
+index c9a362c61057bd184865725c357a560e39c28d9e..0290155d121c06cc872357356318009b54bfb930 100644
+--- a/codex-rs/core/src/lib.rs
++++ b/codex-rs/core/src/lib.rs
+@@ -332,5 +332,5 @@ pub use environment_selection::TurnEnvironmentSnapshot;
+ pub use environment_selection::validate_environment_ids_and_cwds;
+
+ mod runtime_auth;
+-pub use environment_selection::validate_environment_restatement_ids_and_cwds;
++pub use environment_selection::validate_environment_primary_and_cwds;
+ pub use runtime_auth::build_runtime_auth_manager;
+diff --git a/codex-rs/core/src/session/executor_discovery.rs b/codex-rs/core/src/session/executor_discovery.rs
+index ea44f2dd2135fd80856a15b823a50aaccd3369d7..1310d215477d21afabec0cb5313a1cc030e4dccd 100644
+--- a/codex-rs/core/src/session/executor_discovery.rs
++++ b/codex-rs/core/src/session/executor_discovery.rs
+@@ -140,12 +140,32 @@ impl Session {
+                 cwd: selected.cwd().clone(),
+                 sandbox: Some(self.discovery_sandbox(selected, skill_turn)),
+             };
+-            let result = cache
+-                .discover(environment_id, selected.environment(), request)
+-                .await;
++            // verify_secondary_instructions populated this bound transport's info cache.
++            // Only the requested worker's first publication may load its inventory.
++            // Later steps must not reconnect it or wait on a fresh scan. An invalidated
++            // policy inventory requires a new admission, not an empty set of hooks.
++            let recovery = selected.initial_recovery.as_ref();
++            let result = if recovery.is_some_and(|recovery| !recovery.reuse_unrelated_mcp_pending())
++            {
++                cache
++                    .cached_for_connected_view(selected.environment(), &request)
++                    .await
++                    .ok_or_else(|| "executor discovery V2 needs fresh verification".to_string())
++            } else {
++                cache
++                    .discover(environment_id, selected.environment(), request)
++                    .await
++                    .map_err(|_| "executor discovery V2 failed".to_string())
++            };
++            if result.is_err()
++                && skill_turn.is_none()
++                && let Some(recovery) = recovery
++            {
++                recovery.revoke();
++            }
+             snapshots.push(ExecutorCapabilityDiscoveryV2Snapshot {
+                 environment_id: environment_id.clone(),
+-                result: result.map_err(|_| "executor discovery V2 failed".to_string()),
++                result,
+             });
+         }
+         let incompatible = snapshots.is_empty() && skipped_incompatible_executor;
+diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
+index 1a1284928d0c37a13c38da62d317551b421d0009..d64f3a860ae2116a66ce3260765e0064356c28cc 100644
+--- a/codex-rs/core/src/session/mcp.rs
++++ b/codex-rs/core/src/session/mcp.rs
+@@ -188,6 +188,7 @@ impl Session {
+             .project_selected_environment_mcp_servers(
+                 config,
+                 environments,
++                /*reload_admitted_workers*/ false,
+                 std::future::ready(mcp_projection).boxed(),
+             )
+             .await
+@@ -316,7 +317,8 @@ impl Session {
+             let auth = self.services.auth_manager.auth().await;
+             // Keep current MCP authority even when reusing the step's executor inventory.
+             let environments = self.services.turn_environments.snapshot().await;
+-            let desired = self.latest_mcp_desired_state(auth, environments).await;
++            let mut desired = self.latest_mcp_desired_state(auth, environments).await;
++            desired.reload_admitted_workers = refresh_invalidation.reloads_admitted_workers();
+             let outcome = self.publish_mcp_runtime(
+                 &desired,
+                 self.host_mcp_projection(&desired, captured_executor_discovery_v2)
+@@ -475,6 +477,7 @@ impl Session {
+             .project_selected_environment_mcp_servers(
+                 &desired.config,
+                 &desired.environments,
++                refresh_invalidation.reloads_admitted_workers(),
+                 self.host_mcp_projection(&desired, /*captured_executor_discovery_v2*/ None)
+                     .boxed(),
+             )
+@@ -1168,7 +1171,8 @@ impl Session {
+                 &captured_environments,
+             )
+             .await;
+-        let desired = self.latest_mcp_desired_state(auth, environments).await;
++        let mut desired = self.latest_mcp_desired_state(auth, environments).await;
++        desired.reload_admitted_workers = refresh_invalidation.reloads_admitted_workers();
+         let outcome = self.publish_mcp_runtime(
+             &desired,
+             self.host_mcp_projection_with_roots(
+diff --git a/codex-rs/core/src/session/mcp_publication_recovery_tests.rs b/codex-rs/core/src/session/mcp_publication_recovery_tests.rs
+index 29be468ffbde0b8eb852e51f6edc44855b955560..e56d8fe1ff2840df44c714d126bbce929d4e5f85 100644
+--- a/codex-rs/core/src/session/mcp_publication_recovery_tests.rs
++++ b/codex-rs/core/src/session/mcp_publication_recovery_tests.rs
+@@ -15,6 +15,15 @@ use tokio_tungstenite::tungstenite::Message;
+ #[test_case::test_case(true; "disabled_required_reload")]
+ #[tokio::test]
+ async fn invalidated_late_publication_revokes_captured_worker(disabled_required: bool) {
++    check_late_publication(Some(disabled_required)).await;
++}
++
++#[tokio::test]
++async fn unrelated_refresh_never_rereads_an_admitted_worker() {
++    check_late_publication(None).await;
++}
++
++async fn check_late_publication(disabled_required: Option<bool>) {
+     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+     let address = listener.local_addr().expect("address");
+     let read_started = Arc::new(Notify::new());
+@@ -100,16 +109,14 @@ async fn invalidated_late_publication_revokes_captured_worker(disabled_required:
+         ],
+         ..Default::default()
+     };
+-    let desired = session
+-        .latest_mcp_desired_state(
+-            session.services.auth_manager.auth_cached(),
+-            environments.clone(),
+-        )
+-        .await;
+-    let selections = environments.all_selections();
+-    let publication = {
++    let publish = || {
+         let session = Arc::clone(&session);
++        let environments = environments.clone();
+         tokio::spawn(async move {
++            let selections = environments.all_selections();
++            let desired = session
++                .latest_mcp_desired_state(session.services.auth_manager.auth_cached(), environments)
++                .await;
+             let projection = session.services.mcp_manager.runtime_config_for_step(
+                 &desired.config,
+                 &session.services.mcp_thread_init,
+@@ -135,9 +142,27 @@ async fn invalidated_late_publication_revokes_captured_worker(disabled_required:
+                 .await
+         })
+     };
++    let publication = publish();
+     tokio::time::timeout(Duration::from_secs(5), read_started.notified())
+         .await
+         .expect("target config read started");
++    let Some(disabled_required) = disabled_required else {
++        release_read.notify_one();
++        assert!(matches!(
++            publication.await.unwrap(),
++            McpPublishOutcome::Published
++        ));
++        assert!(!recovery.reuse_unrelated_mcp_pending());
++        // The executor is connected but will never answer another config read.
++        tokio::select! {
++            _ = read_started.notified() => panic!("refresh contacted the admitted worker"),
++            result = publish() => assert!(matches!(result.unwrap(), McpPublishOutcome::Published)),
++        }
++        assert!(!revoked.is_cancelled());
++        std::assert_eq!(process_starts.load(Ordering::Relaxed), 0);
++        server.abort();
++        return;
++    };
+     if disabled_required {
+         let original = session.get_config().await;
+         let mut next = original.as_ref().clone();
+diff --git a/codex-rs/core/src/session/mcp_refresh.rs b/codex-rs/core/src/session/mcp_refresh.rs
+index f44846e8173c13e2ab473e679194838c7315e8b7..2ca1d0c4f25fc73a0b877dc948f3c54492417534 100644
+--- a/codex-rs/core/src/session/mcp_refresh.rs
++++ b/codex-rs/core/src/session/mcp_refresh.rs
+@@ -153,6 +153,13 @@ pub(super) struct McpRefreshInvalidationGuard<'a> {
+ }
+
+ impl McpRefreshInvalidationGuard<'_> {
++    pub(super) fn reloads_admitted_workers(&self) -> bool {
++        self.reasons.contains(&McpRefreshReason::McpConfigReloaded)
++            || self
++                .reasons
++                .contains(&McpRefreshReason::ExplicitInvalidation)
++    }
++
+     pub(super) fn mark_published(&mut self) {
+         self.published = true;
+     }
+diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
+index 469899a3c9b5a6b6a16511a8e92a1838a757f5b2..6b770e9e55d38e2b156deb0ca6ef1909a7337fd1 100644
+--- a/codex-rs/core/src/session/mcp_runtime.rs
++++ b/codex-rs/core/src/session/mcp_runtime.rs
+@@ -20,6 +20,8 @@ use codex_mcp::ToolInfo;
+ use codex_otel::auth_storage::AuthStorageOriginator;
+
+ pub(super) struct McpDesiredState {
++    /// An explicit MCP reload also revalidates workers admitted in the current turn.
++    pub(super) reload_admitted_workers: bool,
+     pub(super) config: Arc<Config>,
+     pub(super) auth: Option<CodexAuth>,
+     pub(super) submit_id: String,
+@@ -166,6 +168,7 @@ impl Session {
+         let local_process_cwd = config.cwd.to_path_buf();
+
+         McpDesiredState {
++            reload_admitted_workers: false,
+             config: Arc::new(config),
+             auth,
+             submit_id: self.next_internal_sub_id(),
+@@ -190,6 +193,7 @@ impl Session {
+         );
+         let local_process_cwd = config.cwd.to_path_buf();
+         let desired = McpDesiredState {
++            reload_admitted_workers: false,
+             config: Arc::new(config),
+             auth,
+             submit_id: INITIAL_SUBMIT_ID.to_owned(),
+@@ -219,6 +223,7 @@ impl Session {
+         &'a self,
+         config: &'a Config,
+         environments: &'a TurnEnvironmentSnapshot,
++        reload_admitted_workers: bool,
+         projection_future: BoxFuture<'a, McpRuntimeProjection>,
+     ) -> BoxFuture<'a, Option<McpRuntimeProjection>> {
+         Box::pin(async move {
+@@ -232,10 +237,9 @@ impl Session {
+
+             let mut catalog = None;
+             let has_late_recovery = environments.turn_environments().any(|selected| {
+-                selected
+-                    .initial_recovery
+-                    .as_ref()
+-                    .is_some_and(|recovery| recovery.reuse_unrelated_mcp_pending())
++                selected.initial_recovery.as_ref().is_some_and(|recovery| {
++                    recovery.requires_empty_mcp() && recovery.reuse_unrelated_mcp_pending()
++                })
+             });
+             let (mut projection, discovered) = if skip_executor_discovery || has_late_recovery {
+                 (projection_future.await, Vec::new())
+@@ -246,7 +250,11 @@ impl Session {
+                 let timeout_start_future = projection_done.notified().shared();
+                 tokio::join!(
+                     projection_future.inspect(|_| projection_done.notify_one()),
+-                    self.discover_selected_environment_mcp_servers(environments, timeout_start_future)
++                    self.discover_selected_environment_mcp_servers(
++                        environments,
++                        reload_admitted_workers,
++                        timeout_start_future
++                    )
+                 )
+             };
+             let mut discovered: std::collections::HashMap<_, _> = discovered
+@@ -265,8 +273,6 @@ impl Session {
+                     .filter(|recovery| recovery.requires_empty_mcp())
+                 {
+                     let environment_id = &selected.selection.environment_id;
+-                    let deadline = tokio::time::Instant::now()
+-                        + crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
+                     let known_empty = !config
+                         .features
+                         .enabled(Feature::ExecutorCapabilityDiscoveryV2)
+@@ -293,6 +299,14 @@ impl Session {
+                         recovery.revoke();
+                         return None;
+                     }
++                }
++                if let Some(recovery) = selected.initial_recovery.as_ref().filter(|recovery| {
++                    recovery.requires_empty_mcp()
++                        && (recovery.reuse_unrelated_mcp_pending() || reload_admitted_workers)
++                }) {
++                    let environment_id = &selected.selection.environment_id;
++                    let deadline = tokio::time::Instant::now()
++                        + crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
+                     let Some(servers) =
+                         crate::environment_selection::read_optional_mcp_retaining_permit(
+                             Arc::clone(environment),
+@@ -369,7 +383,13 @@ impl Session {
+                     continue;
+                 }
+
+-                if has_late_recovery {
++                // Refreshing for another worker must not wait on this worker. Reuse
++                // only proof tied to the same selection and still-connected transport,
++                // reapplying current host requirements below. Never use a registry fallback.
++                let admitted = selected.initial_recovery.as_ref().filter(|recovery| {
++                    !reload_admitted_workers && !recovery.reuse_unrelated_mcp_pending()
++                });
++                if has_late_recovery || admitted.is_some() {
+                     if let Some((evidence, mut registrations)) = self
+                         .services
+                         .mcp_runtime
+@@ -403,6 +423,10 @@ impl Session {
+                         .mcp_runtime
+                         .published_empty_executor_config(&selected.selection, environment)
+                     else {
++                        if let Some(recovery) = admitted {
++                            recovery.revoke();
++                            return None;
++                        }
+                         for recovered in environments.turn_environments().filter_map(|selected| {
+                             selected
+                                 .initial_recovery
+@@ -421,18 +445,26 @@ impl Session {
+
+                 let environment_id = &selected.selection.environment_id;
+                 let Some(ExecutorMcpServers {
+-                    servers, bound: proof, empty, mut complete, ..
+-                }) = discovered.remove(environment_id.as_str()) else {
++                    servers,
++                    bound: proof,
++                    empty,
++                    mut complete,
++                    ..
++                }) = discovered.remove(environment_id.as_str())
++                else {
++                    if let Some(recovery) = &selected.initial_recovery {
++                        recovery.revoke();
++                        return None;
++                    }
+                     continue;
+                 };
+                 if empty
+                     && let Some(bound) = proof.as_ref()
+                     && bound.check_connected_view().is_ok()
+                 {
+-                    projection.empty_executor_configs.insert(
+-                        environment_id.clone(),
+-                        Arc::clone(bound),
+-                    );
++                    projection
++                        .empty_executor_configs
++                        .insert(environment_id.clone(), Arc::clone(bound));
+                 }
+                 let mut registrations = Vec::new();
+                 for (name, mut server) in servers {
+@@ -518,6 +550,7 @@ impl Session {
+     async fn discover_selected_environment_mcp_servers<'a>(
+         &self,
+         environments: &'a TurnEnvironmentSnapshot,
++        reload_admitted_workers: bool,
+         timeout_start: impl Future<Output = ()> + Clone,
+     ) -> Vec<ExecutorMcpServers<'a>> {
+         let mut discovered = Vec::new();
+@@ -527,7 +560,10 @@ impl Session {
+                 continue;
+             }
+             let environment_id = selected.selection.environment_id.as_str();
+-            if selected.initial_recovery.as_ref().is_some_and(|recovery| recovery.requires_empty_mcp()) {
++            if selected.initial_recovery.as_ref().is_some_and(|recovery| {
++                recovery.requires_empty_mcp()
++                    || (!reload_admitted_workers && !recovery.reuse_unrelated_mcp_pending())
++            }) {
+                 continue;
+             }
+             let bound = if environment.check_connected_view().is_ok() {
+@@ -539,7 +575,10 @@ impl Session {
+                     .map(Arc::new)
+             };
+             let discovery = environment
+-                .discover_http_mcp_servers_with_empty_proof(selected.cwd().clone(), timeout_start.clone())
++                .discover_http_mcp_servers_with_empty_proof(
++                    selected.cwd().clone(),
++                    timeout_start.clone(),
++                )
+                 .await;
+             let outcome = if discovery.is_ok() {
+                 "success"
+@@ -602,13 +641,7 @@ impl Session {
+         let guarded_recoveries = desired
+             .environments
+             .turn_environments()
+-            .filter_map(|selected| {
+-                selected
+-                    .initial_recovery
+-                    .as_ref()
+-                    .filter(|recovery| recovery.requires_empty_mcp())
+-                    .map(|recovery| Arc::clone(recovery))
+-            })
++            .filter_map(|selected| selected.initial_recovery.clone())
+             .collect::<Vec<_>>();
+         let reservation = if guarded_recoveries.is_empty() {
+             None
+@@ -637,6 +670,7 @@ impl Session {
+             .project_selected_environment_mcp_servers(
+                 &desired.config,
+                 &desired.environments,
++                desired.reload_admitted_workers,
+                 projection_future,
+             )
+             .await
+@@ -706,10 +740,12 @@ impl Session {
+                         .current_binding()
+                         .await
+                         .ok_or_else(|| anyhow::anyhow!("MCP binding is unavailable"))?;
+-                    for (environment_id, _) in &pending_recoveries {
+-                        binding
+-                            .validate_optional_target_recovery(environment_id, &[], false)
+-                            .await?;
++                    for (environment_id, recovery) in &pending_recoveries {
++                        if recovery.requires_empty_mcp() {
++                            binding
++                                .validate_optional_target_recovery(environment_id, &[], false)
++                                .await?;
++                        }
+                     }
+                     anyhow::ensure!(
+                         self.services.mcp_runtime.is_current_binding(&binding),
+diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
+index 4d2d024ada35d4a0b86cf9eab172720e490f5d3d..08913935f91609bee0d30295755ddac7d374a10c 100644
+--- a/codex-rs/core/src/session/mod.rs
++++ b/codex-rs/core/src/session/mod.rs
+@@ -178,7 +178,6 @@ use codex_protocol::protocol::ThreadSource;
+ use codex_protocol::protocol::TurnAbortReason;
+ use codex_protocol::protocol::TurnContextItem;
+ use codex_protocol::protocol::TurnEnvironmentRequest;
+-use codex_protocol::protocol::TurnEnvironmentRequests;
+ use codex_protocol::protocol::TurnEnvironmentSelection;
+ use codex_protocol::protocol::TurnStartedEvent;
+ use codex_protocol::protocol::W3cTraceContext;
+@@ -1542,6 +1541,7 @@ impl Session {
+         let inherited_environments = if let Some(discovery) = startup_environment_discovery
+             && (discovery.implicit_selection
+                 || discovery.cold_resume
++                || environment_selections.len() > 1
+                 || !config.features.enabled(Feature::DeferredExecutor))
+         {
+             debug_assert!(inherited_environments.is_none());
+@@ -3536,23 +3536,6 @@ impl Session {
+             .restorable_thread_settings(state.session_configuration.environments.clone())
+     }
+
+-    pub(crate) async fn restatable_environment_settings(&self) -> Option<TurnEnvironmentRequests> {
+-        let state = self.state.lock().await;
+-        let configuration = &state.session_configuration;
+-        if configuration.default_secondary_environments.is_empty()
+-            && !configuration
+-                .environments
+-                .iter()
+-                .skip(1)
+-                .any(|environment| environment.config == EnvironmentConfigState::StartupUnavailable)
+-        {
+-            return None;
+-        }
+-        configuration
+-            .restorable_thread_settings(configuration.environments.clone())
+-            .environments
+-    }
+-
+     pub(crate) async fn set_app_server_client_info(
+         &self,
+         app_server_client_name: Option<String>,
+diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
+index 1815a65d3d798ff0c086f01d49eee9285c7e739c..51281bc576940fa63e7572bfa3b347f333cc04f6 100644
+--- a/codex-rs/core/src/session/session.rs
++++ b/codex-rs/core/src/session/session.rs
+@@ -509,9 +509,7 @@ impl SessionConfiguration {
+             self.default_secondary_environments.clear();
+             return;
+         };
+-        if primary.environment_id != LOCAL_ENVIRONMENT_ID
+-            || primary.config != EnvironmentConfigState::FromThread
+-        {
++        if primary.config != EnvironmentConfigState::FromThread {
+             self.default_secondary_environments.clear();
+             return;
+         }
+diff --git a/codex-rs/core/src/session/step_activation.rs b/codex-rs/core/src/session/step_activation.rs
+index e203ba93e0beff1957897c5efea644034450c547..f41217cd28d27c98f51b8d01f4c49b63d04d6261 100644
+--- a/codex-rs/core/src/session/step_activation.rs
++++ b/codex-rs/core/src/session/step_activation.rs
+@@ -12,6 +12,7 @@ use super::turn_context::TurnContext;
+ use crate::config::Config;
+ use crate::config::ConstraintResult;
+ use crate::environment_selection::validate_environment_ids_and_cwds;
++use crate::environment_selection::validate_environment_primary_and_cwds;
+ use crate::exec_policy::AllowPrefixRules;
+ use codex_features::Feature;
+ use codex_prompts::ResolvedModelMessages;
+@@ -22,11 +23,32 @@ use codex_protocol::openai_models::GuardianV2ModelConfig;
+ use codex_protocol::openai_models::GuardianV2TranscriptModelConfig;
+ use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
+ use codex_protocol::openai_models::ModelInfo;
++use codex_protocol::protocol::EnvironmentConfigState;
+ use codex_protocol::protocol::TurnEnvironmentSelection;
+ use codex_protocol::protocol::TurnSettingsUpdate;
+ use codex_protocol::protocol::TurnSettingsUpdateOutcome;
+ use std::sync::Arc;
+
++/// A client can echo the workspaces, but cannot echo startup provenance.
++/// Keep the live selections rather than replacing a rejected worker's config.
++fn restates_turn_environments(
++    current: &[TurnEnvironmentSelection],
++    requested: &[TurnEnvironmentSelection],
++) -> bool {
++    current.len() > 1
++        && current.len() == requested.len()
++        && current[0].config == EnvironmentConfigState::FromThread
++        && current.iter().zip(requested).all(|(current, requested)| {
++            current.has_same_workspace(requested)
++                && current.selected_capability_roots == requested.selected_capability_roots
++                && requested.config == EnvironmentConfigState::FromThread
++                && matches!(
++                    current.config,
++                    EnvironmentConfigState::FromThread | EnvironmentConfigState::StartupUnavailable
++                )
++        })
++}
++
+ /// Captures the task, settings version, and environment selections for context replacement.
+ /// Live environments remain owned by `ThreadEnvironments`, not the replacement context.
+ pub(super) struct TurnContextReplacement {
+@@ -394,7 +416,10 @@ impl Session {
+         // progress, finish, or be cancelled while this awaits; we don't hold the update locks here.
+         let prepared = if updates_step_settings {
+             let current_environments = self.services.turn_environments.selections();
+-            let proposed = environments.as_deref().unwrap_or(&current_environments);
++            let proposed = environments
++                .as_deref()
++                .filter(|requested| !restates_turn_environments(&current_environments, requested))
++                .unwrap_or(&current_environments);
+             self.prepare_step_settings_activation(&turn_context, &current, &update, proposed)
+                 .await
+                 .map(Some)
+@@ -435,15 +460,21 @@ impl Session {
+         // Environment configuration can arrive before its executor connects. If this update
+         // omits environments, use what the running turn's manager knows now.
+         let current_environments = self.services.turn_environments.selections();
+-        let proposed = environments.as_deref().unwrap_or(&current_environments);
++        let changed_environments = environments
++            .as_deref()
++            .filter(|requested| !restates_turn_environments(&current_environments, requested));
++        let proposed = changed_environments.unwrap_or(&current_environments);
+         let validation = (|| {
+             if let Some(configs) = environment_config_validation {
+-                validate_environment_ids_and_cwds(
+-                    &self.services.turn_environments.environment_manager(),
+-                    proposed
+-                        .iter()
+-                        .map(|selection| (selection.environment_id.as_str(), &selection.cwd)),
+-                )
++                let manager = self.services.turn_environments.environment_manager();
++                let ids_and_cwds = proposed
++                    .iter()
++                    .map(|selection| (selection.environment_id.as_str(), &selection.cwd));
++                if changed_environments.is_some() {
++                    validate_environment_ids_and_cwds(&manager, ids_and_cwds)
++                } else {
++                    validate_environment_primary_and_cwds(&manager, ids_and_cwds)
++                }
+                 .map_err(|error| error.to_string())?;
+                 ensure_configs_stay_owner_provided(&current_environments, proposed)
+                     .map_err(|error| error.to_string())?;
+@@ -478,7 +509,7 @@ impl Session {
+                 .next_step_settings
+                 .store(Arc::new(settings));
+         }
+-        if environments.is_some() {
++        if changed_environments.is_some() {
+             self.services.turn_environments.update_selections(proposed);
+         }
+         TurnSettingsUpdateOutcome::Applied
+diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
+index 56d4353877fb6449ce59d0ada3a40b39eb78aaba..dc70ae7fff43c16b335edb9fe5fae472304622d7 100644
+--- a/codex-rs/core/src/session/turn.rs
++++ b/codex-rs/core/src/session/turn.rs
+@@ -1588,6 +1588,12 @@ async fn turn_diff_display_roots(step_context: &StepContext) -> Vec<(String, Pat
+     let mut display_roots = Vec::new();
+     for turn_environment in step_context.environments.turn_environments() {
+         let cwd = turn_environment.cwd();
++        // A display label must not block another worker's turn on filesystem RPCs
++        // to a secondary that stopped responding after verification.
++        if turn_environment.initial_recovery.is_some() {
++            display_roots.push((turn_environment.selection.environment_id.clone(), cwd.clone()));
++            continue;
++        }
+         // A turn cwd is expected to be a directory. If it is a file, the failed `<cwd>/.git` probe
+         // is ignored and ancestor search continues from its parent.
+         let root = find_nearest_ancestor_with_markers(
+diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
+index 3f60f20736cde67318edc2aabd5c51dcbe8e28bd..65b067f3ffca0203909eb441023a15db94561f39 100644
+--- a/codex-rs/core/src/thread_manager.rs
++++ b/codex-rs/core/src/thread_manager.rs
+@@ -737,7 +737,7 @@ pub(crate) struct SecondaryCapturePause {
+ pub(crate) struct StartupEnvironmentDiscovery {
+     pub(crate) implicit_selection: bool,
+     pub(crate) cold_resume: bool,
+-    /// Ordinary local conversation does not await registry secondaries.
++    /// Ordinary conversations do not await unused thread-configured workers.
+     pub(crate) defer_registry_secondaries: bool,
+     /// Retain the first registration for saved, currently absent secondaries.
+     pub(crate) capture_missing_secondaries: bool,
+@@ -814,9 +814,9 @@ impl StartThreadOptions {
+             .insert(StartupEnvironmentDiscovery {
+                 implicit_selection,
+                 cold_resume: false,
+-                defer_registry_secondaries: implicit_selection,
+-                capture_missing_secondaries: false,
+-                require_late_worker_admission: false,
++                defer_registry_secondaries: true,
++                capture_missing_secondaries: !implicit_selection,
++                require_late_worker_admission: !implicit_selection,
+                 optional_on_resume: Arc::default(),
+                 default_registrations,
+                 #[cfg(test)]
+@@ -3095,12 +3095,10 @@ impl ThreadManager {
+                 .is_none()
+             && let Some(environments) = options.environments.as_mut()
+         {
+-            let defer_implicit_secondaries = implicit_saved_selection
+-                && environments.first().is_some_and(|primary| {
+-                    primary.environment_id == LOCAL_ENVIRONMENT_ID
+-                        && primary.config == EnvironmentConfigState::FromThread
+-                });
+-            if defer_implicit_secondaries {
++            let defer_secondaries = environments.first().is_some_and(|primary| {
++                primary.config == EnvironmentConfigState::FromThread
++            });
++            if defer_secondaries && implicit_saved_selection {
+                 // A fork inherits the parent's implicit default secondaries, not a new requirement
+                 // that they be reachable before the child starts.
+                 for selection in environments.iter_mut().skip(1) {
+@@ -3114,9 +3112,9 @@ impl ThreadManager {
+                 .insert(StartupEnvironmentDiscovery {
+                     implicit_selection: implicit_saved_selection,
+                     cold_resume: true,
+-                    defer_registry_secondaries: defer_implicit_secondaries,
+-                    capture_missing_secondaries: defer_implicit_secondaries,
+-                    require_late_worker_admission: false,
++                    defer_registry_secondaries: defer_secondaries,
++                    capture_missing_secondaries: defer_secondaries,
++                    require_late_worker_admission: !implicit_saved_selection,
+                     optional_on_resume: Arc::default(),
+                     default_registrations: HashMap::new(),
+                     #[cfg(test)]
+diff --git a/codex-rs/exec-server/src/capability_discovery_v2_cache.rs b/codex-rs/exec-server/src/capability_discovery_v2_cache.rs
+index 4a1819ef7c3c11637019a5b9b5601d637e632db9..0de06b2abd32f888e70fc8099b6d83aaae76e598 100644
+--- a/codex-rs/exec-server/src/capability_discovery_v2_cache.rs
++++ b/codex-rs/exec-server/src/capability_discovery_v2_cache.rs
+@@ -140,6 +140,35 @@ impl DiscoveryV2CacheEntry {
+ }
+
+ impl ExecutorCapabilityDiscoveryV2Cache {
++    /// Reads an already verified inventory without waiting for an in-flight load.
++    /// A connected view is bound to one transport and cannot initiate recovery.
++    pub async fn cached_for_connected_view(
++        &self,
++        environment: &Arc<Environment>,
++        request: &DiscoverV2CapabilitiesRequest,
++    ) -> Option<Arc<DiscoverV2CapabilitiesResponse>> {
++        if request.force_reload || !environment.is_remote() {
++            return None;
++        }
++        environment.check_connected_view().ok()?;
++        let key = DiscoveryCacheKey {
++            environment: Arc::downgrade(environment),
++            session_id: environment.executor_session_id().await.ok()?,
++            cwd: request.cwd.clone(),
++            sandbox: request.sandbox.clone(),
++        };
++        let entries = self
++            .entries
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        entries
++            .iter()
++            .find(|entry| entry.key == key)?
++            .response
++            .get()
++            .cloned()
++    }
++
+     /// Fits a complete environment selection; never shrinks during the cache's lifetime.
+     pub fn ensure_capacity(&self, minimum: usize) {
+         self.capacity.fetch_max(minimum, Ordering::Relaxed);
+diff --git a/codex-rs/exec-server/src/client_refresh_tests.rs b/codex-rs/exec-server/src/client_refresh_tests.rs
+index d9f7a7d0a69d083abeadfaf01e2065119533cac1..551a9ecadde780960fc0c62ae71a02bafb852d40 100644
+--- a/codex-rs/exec-server/src/client_refresh_tests.rs
++++ b/codex-rs/exec-server/src/client_refresh_tests.rs
+@@ -137,11 +137,18 @@ impl NoiseStreamHandler for NotifyingProcessor {
+     }
+
+     fn encode(mut message: Self::Outgoing) -> Result<NoiseOutboundMessage, ExecServerError> {
+-        // Advertise the stable contract implemented by this test executor.
+-        if let codex_exec_server_protocol::JSONRPCMessage::Response(response) = &mut message
+-            && let Some(info) = response.result.get_mut("environmentInfo")
+-        {
+-            info["executorVersion"] = serde_json::json!("0.164.0");
++        // Bound views fetch their own environment/info rather than trusting initialization.
++        // Advertise the same supported contract in both replies from this test executor.
++        if let codex_exec_server_protocol::JSONRPCMessage::Response(response) = &mut message {
++            let result = &mut response.result;
++            let info = if result.get("environmentInfo").is_some() {
++                &mut result["environmentInfo"]
++            } else {
++                result
++            };
++            if let Some(version) = info.get_mut("executorVersion") {
++                *version = serde_json::json!("0.164.0");
++            }
+         }
+         ConnectionProcessor::encode(message)
+     }
+@@ -358,6 +365,38 @@ async fn refresh_retires_a_still_connected_old_executor() -> Result<()> {
+         .await
+         .map_err(anyhow::Error::msg)?;
+     assert!(inventory.skills.iter().any(|skill| skill.name == "old"));
++    let bound =
++        Arc::new(environment.connected_registry_view(tokio_util::sync::CancellationToken::new())?);
++    // Neither the ordinary registry cache nor another sandbox authorizes a
++    // cache-only read for the bound worker.
++    assert!(
++        cache
++            .cached_for_connected_view(&bound, &request)
++            .await
++            .is_none()
++    );
++    let bound_inventory = cache
++        .discover("environment", &bound, request.clone())
++        .await
++        .map_err(anyhow::Error::msg)?;
++    let cached = cache
++        .cached_for_connected_view(&bound, &request)
++        .await
++        .unwrap();
++    assert!(Arc::ptr_eq(&bound_inventory, &cached));
++    let restricted = crate::DiscoverV2CapabilitiesRequest {
++        sandbox: Some(crate::FileSystemSandboxContext::from_permission_profile(
++            codex_protocol::models::PermissionProfile::read_only(),
++            request.cwd.clone(),
++        )),
++        ..request.clone()
++    };
++    assert!(
++        cache
++            .cached_for_connected_view(&bound, &restricted)
++            .await
++            .is_none()
++    );
+     environment.refresh_connection().await?;
+     let reused = cache
+         .discover("environment", &environment, request.clone())
+@@ -368,6 +407,12 @@ async fn refresh_retires_a_still_connected_old_executor() -> Result<()> {
+     environment.refresh_connection().await?;
+     assert!(original.is_disconnected());
+     assert_ne!(original.session_id(), client.get().await?.session_id());
++    assert!(
++        cache
++            .cached_for_connected_view(&bound, &request)
++            .await
++            .is_none()
++    );
+     let refreshed = cache
+         .discover("environment", &environment, request)
+         .await
+diff --git a/codex-rs/exec-server/src/environment_toml.rs b/codex-rs/exec-server/src/environment_toml.rs
+index cccf4053833f3db7421fc5f9df9640dc15f9def1..df81c2777e7778bc9bd456c2e03c06b4eb5f87ed 100644
+--- a/codex-rs/exec-server/src/environment_toml.rs
++++ b/codex-rs/exec-server/src/environment_toml.rs
+@@ -276,7 +276,8 @@ fn normalize_default_environment_id(
+     }
+ }
+
+-fn validate_environment_id(id: &str) -> Result<(), ExecServerError> {
++/// Validate a remote ID before its executor is registered.
++pub fn validate_environment_id(id: &str) -> Result<(), ExecServerError> {
+     let trimmed_id = id.trim();
+     if trimmed_id.is_empty() {
+         return Err(ExecServerError::Protocol(
+diff --git a/codex-rs/exec-server/src/lib.rs b/codex-rs/exec-server/src/lib.rs
+index 8110342a55591bc713b5d8af1caac0df1fba150d..f4948f1c33c37b9c0116795144e48d50156f3922 100644
+--- a/codex-rs/exec-server/src/lib.rs
++++ b/codex-rs/exec-server/src/lib.rs
+@@ -141,6 +141,7 @@ pub use environment_registry::EnvironmentRegistryHarnessKeyValidationRequest;
+ pub use environment_registry::EnvironmentRegistryHarnessKeyValidationResponse;
+ pub use environment_registry::EnvironmentRegistryRegistrationRequest;
+ pub use environment_registry::EnvironmentRegistryRegistrationResponse;
++pub use environment_toml::validate_environment_id as validate_remote_environment_id;
+ pub use fs_helper::CODEX_FS_HELPER_ARG1;
+ pub use fs_helper_main::main as run_fs_helper_main;
+ pub use local_file_system::LOCAL_FS;
