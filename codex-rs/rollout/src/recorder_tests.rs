@@ -492,7 +492,7 @@ async fn load_rollout_items_normalizes_legacy_sleep_without_weakening_errors() -
     ));
     assert!(matches!(
         &items[2],
-        RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
+        RolloutItem::EventMsg { event: EventMsg::ItemCompleted(event), .. }
             if matches!(
                 &event.item,
                 TurnItem::Extension(ExtensionItem::Sleep(item))
@@ -548,7 +548,7 @@ async fn load_rollout_items_recovers_complete_legacy_suffix_records() -> std::io
     assert_eq!(parse_errors, 0);
     assert!(matches!(
         &items[1],
-        RolloutItem::EventMsg(EventMsg::AgentMessage(event)) if event.message == "recovered"
+        RolloutItem::EventMsg { event: EventMsg::AgentMessage(event), .. } if event.message == "recovered"
     ));
     Ok(())
 }
@@ -794,24 +794,28 @@ async fn load_rollout_items_accepts_legacy_command_event_cwds() -> std::io::Resu
     assert_eq!(loaded_thread_id, Some(thread_id));
     assert_eq!(parse_errors, 0);
     assert_eq!(items.len(), 5);
-    let RolloutItem::EventMsg(EventMsg::ExecCommandBegin(ExecCommandBeginEvent {
-        cwd: begin_cwd,
+    let RolloutItem::EventMsg {
+        event: EventMsg::ExecCommandBegin(ExecCommandBeginEvent { cwd: begin_cwd, .. }),
         ..
-    })) = &items[2]
+    } = &items[2]
     else {
         panic!("expected command begin");
     };
     assert_eq!(begin_cwd.to_string(), expected_cwd);
-    let RolloutItem::EventMsg(EventMsg::ExecCommandEnd(ExecCommandEndEvent {
-        cwd: end_cwd, ..
-    })) = &items[3]
+    let RolloutItem::EventMsg {
+        event: EventMsg::ExecCommandEnd(ExecCommandEndEvent { cwd: end_cwd, .. }),
+        ..
+    } = &items[3]
     else {
         panic!("expected command end");
     };
     assert_eq!(end_cwd.to_string(), expected_cwd);
     assert!(matches!(
         &items[4],
-        RolloutItem::EventMsg(EventMsg::AgentMessage(_))
+        RolloutItem::EventMsg {
+            event: EventMsg::AgentMessage(_),
+            ..
+        }
     ));
 
     let serialized_end = serde_json::to_value(&items[3]).expect("serialize command end");
@@ -892,12 +896,12 @@ async fn load_rollout_items_accepts_legacy_paths_in_view_image_and_turn_items()
         let count = items.len();
         assert!(matches!(
             &items[count - 3],
-            RolloutItem::EventMsg(EventMsg::ViewImageToolCall(event))
+            RolloutItem::EventMsg { event: EventMsg::ViewImageToolCall(event), .. }
                 if event.path.to_string() == expected
         ));
         assert!(matches!(
             &items[count - 2],
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
+            RolloutItem::EventMsg { event: EventMsg::ItemCompleted(event), .. }
                 if matches!(
                     &event.item,
                     TurnItem::CommandExecution(item) if item.cwd.to_string() == expected
@@ -905,7 +909,7 @@ async fn load_rollout_items_accepts_legacy_paths_in_view_image_and_turn_items()
         ));
         assert!(matches!(
             &items[count - 1],
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
+            RolloutItem::EventMsg { event: EventMsg::ItemCompleted(event), .. }
                 if matches!(
                     &event.item,
                     TurnItem::ImageView(item) if item.path.to_string() == expected
@@ -1823,7 +1827,11 @@ fn rate_limit_decimal_spellings_decode_through_tagged_rollout_events() {
         };
         assert_eq!(direct_window, expected_window, "{spelling}");
         for decoded in [RolloutItem::EventMsg(direct_event), canonical.item] {
-            let RolloutItem::EventMsg(EventMsg::TokenCount(event)) = decoded else {
+            let RolloutItem::EventMsg {
+                event: EventMsg::TokenCount(event),
+                ..
+            } = decoded
+            else {
                 panic!("numeric event changed variants");
             };
             assert_eq!(
@@ -1894,7 +1902,10 @@ fn review_confidence_decimal_spellings_decode_through_tagged_rollout_events() {
                 .expect("decode canonical review output")
                 .expect("review output retained");
             assert_eq!(canonical.ordinal, Some(275));
-            let RolloutItem::EventMsg(canonical) = canonical.item else {
+            let RolloutItem::EventMsg {
+                event: canonical, ..
+            } = canonical.item
+            else {
                 panic!("review output changed rollout variant");
             };
             assert_eq!(
@@ -2150,13 +2161,32 @@ async fn discovery_rejects_attached_thread_without_parent() -> std::io::Result<(
     for line in lines {
         writeln!(file, "{}", serde_json::to_string(&line)?)?;
     }
-    assert!(crate::read_thread_item_from_rollout(path.clone()).await.is_none());
-    assert!(crate::read_thread_item_from_rollout_with_indexed_preview(path).await.is_none());
+    assert!(
+        crate::read_thread_item_from_rollout(path.clone())
+            .await
+            .is_none()
+    );
+    assert!(
+        crate::read_thread_item_from_rollout_with_indexed_preview(path)
+            .await
+            .is_none()
+    );
     for include_attached_threads in [false, true] {
         let page = RolloutRecorder::list_threads(
-            None, &config, 10, None, ThreadSortKey::CreatedAt, SortDirection::Desc,
-            &[], None, None, &config.model_provider_id, None, include_attached_threads,
-        ).await?;
+            None,
+            &config,
+            10,
+            None,
+            ThreadSortKey::CreatedAt,
+            SortDirection::Desc,
+            &[],
+            None,
+            None,
+            &config.model_provider_id,
+            None,
+            include_attached_threads,
+        )
+        .await?;
         assert!(page.items.is_empty());
     }
     Ok(())
@@ -2451,30 +2481,53 @@ async fn exact_bounded_rollout_read_excludes_the_later_unordinaled_suffix() -> s
     let original = fs::read(&plain)?;
     let byte_limit = original.len() as u64;
     let mut file = fs::OpenOptions::new().append(true).open(&plain)?;
-    writeln!(file, "{}", serde_json::json!({"timestamp":"2025-01-03T12-00-01", "type":"event_msg", "payload":{"type":"user_message", "message":"later", "kind":"plain"}}))?;
-    let (lines, _, errors) = RolloutRecorder::load_rollout_lines_exact_bounded(&plain, byte_limit).await?;
+    writeln!(
+        file,
+        "{}",
+        serde_json::json!({"timestamp":"2025-01-03T12-00-01", "type":"event_msg", "payload":{"type":"user_message", "message":"later", "kind":"plain"}})
+    )?;
+    let (lines, _, errors) =
+        RolloutRecorder::load_rollout_lines_exact_bounded(&plain, byte_limit).await?;
     assert_eq!(errors, 0);
     assert_eq!(lines.len(), 2);
-    assert!(RolloutRecorder::load_rollout_lines_exact_bounded(&plain, byte_limit - 1).await.is_err());
-    assert!(RolloutRecorder::load_rollout_lines_exact_bounded(&plain, fs::metadata(&plain)?.len() + 1).await.is_err());
+    assert!(
+        RolloutRecorder::load_rollout_lines_exact_bounded(&plain, byte_limit - 1)
+            .await
+            .is_err()
+    );
+    assert!(
+        RolloutRecorder::load_rollout_lines_exact_bounded(&plain, fs::metadata(&plain)?.len() + 1)
+            .await
+            .is_err()
+    );
     Ok(())
 }
 
 #[tokio::test]
-async fn rollout_id_lookup_can_exclude_plain_and_select_compressed_sibling() -> std::io::Result<()> {
+async fn rollout_id_lookup_can_exclude_plain_and_select_compressed_sibling() -> std::io::Result<()>
+{
     let home = TempDir::new().expect("temp dir");
     let id = Uuid::from_u128(9103);
     let plain = write_session_file(home.path(), "2025-01-03T12-00-00", id)?;
     let compressed = plain.with_extension("jsonl.zst");
-    fs::write(&compressed, zstd::encode_all(fs::read(&plain)?.as_slice(), 0)?)?;
+    fs::write(
+        &compressed,
+        zstd::encode_all(fs::read(&plain)?.as_slice(), 0)?,
+    )?;
     let thread_id = ThreadId::from_string(&id.to_string()).unwrap();
-    let selected = crate::find_rollout_path_by_rollout_id_excluding(home.path(), thread_id, Some(&fs::canonicalize(&plain)?)).await?;
+    let selected = crate::find_rollout_path_by_rollout_id_excluding(
+        home.path(),
+        thread_id,
+        Some(&fs::canonicalize(&plain)?),
+    )
+    .await?;
     assert_eq!(selected, Some(compressed));
     Ok(())
 }
 
 #[tokio::test]
-async fn filesystem_search_cursor_preserves_selected_noncanonical_position() -> std::io::Result<()> {
+async fn filesystem_search_cursor_preserves_selected_noncanonical_position() -> std::io::Result<()>
+{
     let home = TempDir::new().expect("temp dir");
     let config = test_config(home.path());
     let newest_id = ThreadId::from_string(&Uuid::from_u128(9101).to_string()).unwrap();
@@ -2486,25 +2539,59 @@ async fn filesystem_search_cursor_preserves_selected_noncanonical_position() -> 
     let runtime = codex_state::StateRuntime::init(
         codex_state::SqliteConfig::new_for_testing(home.path().abs()),
         config.model_provider_id.clone(),
-    ).await.expect("state db should initialize");
-    let created_at = chrono::Utc.with_ymd_and_hms(2025, 1, 3, 13, 0, 0).single().unwrap();
-    let metadata = codex_state::ThreadMetadataBuilder::new(newest_id, selected.clone(), created_at, SessionSource::Cli)
-        .build(config.model_provider_id.as_str());
-    runtime.upsert_thread(&metadata).await.expect("select noncanonical rollout");
+    )
+    .await
+    .expect("state db should initialize");
+    let created_at = chrono::Utc
+        .with_ymd_and_hms(2025, 1, 3, 13, 0, 0)
+        .single()
+        .unwrap();
+    let metadata = codex_state::ThreadMetadataBuilder::new(
+        newest_id,
+        selected.clone(),
+        created_at,
+        SessionSource::Cli,
+    )
+    .build(config.model_provider_id.as_str());
+    runtime
+        .upsert_thread(&metadata)
+        .await
+        .expect("select noncanonical rollout");
     crate::append_thread_name(home.path(), newest_id, "matching title").await?;
     crate::append_thread_name(home.path(), older_id, "matching title").await?;
     let file_config = ThreadListConfig {
-        allowed_sources: &[], model_providers: None, cwd_filters: None,
-        default_provider: &config.model_provider_id, layout: ThreadListLayout::NestedByDate,
+        allowed_sources: &[],
+        model_providers: None,
+        cwd_filters: None,
+        default_provider: &config.model_provider_id,
+        layout: ThreadListLayout::NestedByDate,
         include_attached_threads: false,
     };
-    let page = list_threads_from_files_desc(home.path(), 2, None, ThreadSortKey::CreatedAt,
-        file_config, Some("matching"), Some(&runtime)).await?;
+    let page = list_threads_from_files_desc(
+        home.path(),
+        2,
+        None,
+        ThreadSortKey::CreatedAt,
+        file_config,
+        Some("matching"),
+        Some(&runtime),
+    )
+    .await?;
     let page = page_from_filesystem_scan(page, SortDirection::Desc, 1, ThreadSortKey::CreatedAt);
     assert_eq!(page.items[0].path, selected);
-    let cursor = page.next_cursor.expect("noncanonical page must have a cursor");
-    let page = list_threads_from_files_desc(home.path(), 1, Some(&cursor), ThreadSortKey::CreatedAt,
-        file_config, Some("matching"), Some(&runtime)).await?;
+    let cursor = page
+        .next_cursor
+        .expect("noncanonical page must have a cursor");
+    let page = list_threads_from_files_desc(
+        home.path(),
+        1,
+        Some(&cursor),
+        ThreadSortKey::CreatedAt,
+        file_config,
+        Some("matching"),
+        Some(&runtime),
+    )
+    .await?;
     assert_eq!(page.page.items[0].path, older);
     Ok(())
 }

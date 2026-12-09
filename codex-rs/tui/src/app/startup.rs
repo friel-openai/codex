@@ -1068,6 +1068,7 @@ impl App {
                         tui,
                         Self::start_standalone_side(
                             &mut app_server,
+                            &local_settings,
                             side_config.clone(),
                             &target_session,
                             fork_handoff_socket.as_deref(),

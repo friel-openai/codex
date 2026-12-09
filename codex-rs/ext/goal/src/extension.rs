@@ -595,7 +595,7 @@ where
                 self.metrics.clone(),
             ),
         ];
-        let mut tools: Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> = tools
+        let mut tools: Vec<Arc<dyn ToolExecutor>> = tools
             .into_iter()
             .map(|mut tool| {
                 tool.execution_allowed = runtime.tools_available();

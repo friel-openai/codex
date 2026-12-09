@@ -1272,7 +1272,7 @@ mod tests {
     #[test]
     fn terminal_tool_result_does_not_create_response_item() {
         let result = AnyToolResult {
-            call_id: "call-1".to_string(),
+            call_id: "call-1".into(),
             payload: ToolPayload::Function {
                 arguments: "{}".to_string(),
             },
