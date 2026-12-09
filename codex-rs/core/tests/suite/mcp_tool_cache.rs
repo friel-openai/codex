@@ -55,6 +55,7 @@ use test_case::test_case;
 
 use super::rmcp_client::remote_aware_environment_id;
 use super::rmcp_client::remote_aware_stdio_server_bin;
+use super::rmcp_client::test_codex_with_mcp_sharing;
 
 const SERVER_NAME: &str = "cached_rmcp";
 const NAMESPACE: &str = "mcp__cached_rmcp";
@@ -613,14 +614,11 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
     let responses_server = responses::start_mock_server().await;
     let command = remote_aware_stdio_server_bin()?;
     let environment_id = remote_aware_environment_id();
-    let fixture = test_codex()
+    // Modern stdio discovery invalidates the legacy catalog this scenario reuses.
+    let fixture = test_codex_with_mcp_sharing(/*enabled*/ false)
         .with_model_info_override("gpt-5.4", |model| model.supports_search_tool = false)
         .with_config(move |config| {
             core_test_support::test_codex::configure_scenario_catalog(config);
-            config
-                .features
-                .disable(Feature::McpConnectionSharing)
-                .expect("use a cacheable legacy catalog");
             config.update_plan_enabled = true;
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
             config
