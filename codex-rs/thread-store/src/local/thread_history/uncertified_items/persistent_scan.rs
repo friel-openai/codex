@@ -11,6 +11,7 @@ use codex_protocol::ThreadId;
 use sha2::Digest;
 use sha2::Sha256;
 
+use super::FileIdentity;
 use super::LocalThreadStore;
 use super::MAX_ANCESTOR_TURN_BYTES;
 use super::MAX_ANCESTOR_TURNS;
@@ -23,6 +24,287 @@ const SCAN_VERSION: i64 = 1;
 const MAX_PERSISTED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PERSISTED_SCANS: i64 = 8;
 const WRITE_TIMEOUT: Duration = Duration::from_millis(250);
+static SWAP_ENCODERS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(1)));
+
+#[cfg(test)]
+pub(in crate::local::thread_history) struct SwapEncoderPause {
+    pub(in crate::local::thread_history) entered: tokio::sync::Notify,
+    released: std::sync::Mutex<bool>,
+    condition: std::sync::Condvar,
+}
+
+#[cfg(test)]
+impl SwapEncoderPause {
+    pub(in crate::local::thread_history) fn release(&self) {
+        *self.released.lock().unwrap() = true;
+        self.condition.notify_one();
+    }
+}
+
+#[cfg(test)]
+static SWAP_ENCODER_PAUSES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ThreadId, Arc<SwapEncoderPause>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(in crate::local::thread_history) fn inject_swap_encoder_pause(
+    id: ThreadId,
+) -> Arc<SwapEncoderPause> {
+    let pause = Arc::new(SwapEncoderPause {
+        entered: tokio::sync::Notify::new(),
+        released: std::sync::Mutex::new(false),
+        condition: std::sync::Condvar::new(),
+    });
+    SWAP_ENCODER_PAUSES
+        .lock()
+        .unwrap()
+        .insert(id, pause.clone());
+    pause
+}
+
+#[cfg(test)]
+fn pause_swap_encoder(id: ThreadId) {
+    let pause = SWAP_ENCODER_PAUSES.lock().unwrap().remove(&id);
+    if let Some(pause) = pause {
+        pause.entered.notify_one();
+        drop(
+            pause
+                .condition
+                .wait_while(pause.released.lock().unwrap(), |released| !*released),
+        );
+    }
+}
+
+#[cfg(test)]
+pub(in crate::local::thread_history) fn swap_encoder_available() -> bool {
+    SWAP_ENCODERS.available_permits() != 0
+}
+
+#[cfg(test)]
+static SWAP_RESTORE_PAUSES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ThreadId, Arc<super::IndexPause>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(in crate::local::thread_history) fn inject_swap_restore_pause(
+    root_rollout_id: ThreadId,
+) -> Arc<super::IndexPause> {
+    let pause = Arc::new(super::IndexPause {
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    SWAP_RESTORE_PAUSES
+        .lock()
+        .unwrap()
+        .insert(root_rollout_id, pause.clone());
+    pause
+}
+
+#[cfg(test)]
+async fn pause_before_swap_restore(root_rollout_id: ThreadId) {
+    let pause = SWAP_RESTORE_PAUSES.lock().unwrap().remove(&root_rollout_id);
+    if let Some(pause) = pause {
+        pause.entered.notify_one();
+        pause.release.notified().await;
+    }
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(in crate::local::thread_history) enum SwapRestoreFault {
+    BeforeInsert,
+    AfterInsert,
+}
+
+#[cfg(test)]
+static SWAP_RESTORE_FAULTS: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ThreadId, SwapRestoreFault>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(in crate::local::thread_history) fn inject_swap_restore_fault(
+    root_rollout_id: ThreadId,
+    fault: SwapRestoreFault,
+) {
+    SWAP_RESTORE_FAULTS
+        .lock()
+        .unwrap()
+        .insert(root_rollout_id, fault);
+}
+
+/// A validated in-memory scan whose existing persistent row may survive a projection swap.
+pub(in crate::local::thread_history) struct ProjectionSwapScan {
+    pub(super) thread_id: ThreadId,
+    pub(super) root_rollout_id: ThreadId,
+    pub(super) root_identity: FileIdentity,
+    pub(super) scan: Arc<UncertifiedItemScan>,
+    bytes: Vec<u8>,
+    digest: Vec<u8>,
+}
+
+pub(super) async fn has_candidate_row(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    root_rollout_id: ThreadId,
+) -> bool {
+    tokio::time::timeout(WRITE_TIMEOUT, async {
+        let pool = store.thread_history_db().await.ok()?;
+        sqlx::query_scalar::<_, i64>(
+            "SELECT 1 FROM frodex_source_scan_cache AS cache \
+             WHERE cache.thread_id = ? AND cache.root_id = ? AND cache.version = ? AND length(cache.scan) <= ? \
+             AND EXISTS (SELECT 1 FROM thread_history_projection_state AS state \
+                         WHERE state.thread_id = cache.root_id) \
+             AND 2 = (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN \
+                      ('frodex_source_scan_root_delete', 'frodex_source_scan_root_move'))",
+        )
+        .bind(thread_id.to_string())
+        .bind(root_rollout_id.to_string())
+        .bind(SCAN_VERSION)
+        .bind(MAX_PERSISTED_BYTES as i64)
+        .fetch_optional(pool)
+        .await
+        .ok()?
+    })
+    .await
+    .ok()
+    .flatten()
+    .is_some()
+}
+
+pub(super) async fn encode_for_projection_swap(
+    thread_id: ThreadId,
+    root_rollout_id: ThreadId,
+    root_identity: FileIdentity,
+    scan: Arc<UncertifiedItemScan>,
+) -> Option<ProjectionSwapScan> {
+    let permit = SWAP_ENCODERS.clone().try_acquire_owned().ok()?;
+    let work = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        #[cfg(test)]
+        pause_swap_encoder(root_rollout_id);
+        let mut bytes = BoundedBytes::default();
+        serde_json::to_writer(&mut bytes, &*scan).ok()?;
+        let digest = Sha256::digest(&bytes.0).to_vec();
+        Some(ProjectionSwapScan {
+            thread_id,
+            root_rollout_id,
+            root_identity,
+            scan,
+            bytes: bytes.0,
+            digest,
+        })
+    });
+    tokio::time::timeout(WRITE_TIMEOUT, work).await.ok()?.ok()?
+}
+
+impl ProjectionSwapScan {
+    pub(in crate::local::thread_history) fn root_size(&self) -> u64 {
+        self.root_identity.size()
+    }
+
+    /// Captures an exact row before the required projection transaction starts.
+    pub(in crate::local::thread_history) async fn rowid_before(
+        &self,
+        store: &LocalThreadStore,
+    ) -> Option<i64> {
+        tokio::time::timeout(WRITE_TIMEOUT, async {
+            let pool = store.thread_history_db().await.ok()?;
+            sqlx::query_scalar::<_, i64>(
+            "SELECT cache.rowid FROM frodex_source_scan_cache AS cache \
+             WHERE cache.thread_id = ? AND cache.root_id = ? AND cache.version = ? AND cache.scan = ? AND cache.sha256 = ? \
+             AND EXISTS (SELECT 1 FROM thread_history_projection_state AS state \
+                         WHERE state.thread_id = cache.root_id) \
+             AND 2 = (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN \
+                      ('frodex_source_scan_root_delete', 'frodex_source_scan_root_move'))",
+            )
+            .bind(self.thread_id.to_string())
+            .bind(self.root_rollout_id.to_string())
+            .bind(SCAN_VERSION)
+            .bind(&self.bytes)
+            .bind(&self.digest)
+            .fetch_optional(pool)
+            .await
+            .ok()?
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// Best-effort restoration after projection commit, without replacing another row.
+    pub(super) async fn restore_after_commit(&self, store: &LocalThreadStore, rowid: i64) -> bool {
+        #[cfg(test)]
+        pause_before_swap_restore(self.root_rollout_id).await;
+        #[cfg(test)]
+        let fault = SWAP_RESTORE_FAULTS
+            .lock()
+            .unwrap()
+            .remove(&self.root_rollout_id);
+        tokio::time::timeout(WRITE_TIMEOUT, async {
+            let pool = store.thread_history_db().await.ok()?;
+            let mut transaction = pool.begin().await.ok()?;
+            #[cfg(test)]
+            if matches!(fault, Some(SwapRestoreFault::BeforeInsert)) {
+                transaction.rollback().await.ok()?;
+                return None;
+            }
+            let result = sqlx::query(
+                "INSERT OR IGNORE INTO frodex_source_scan_cache \
+                 (rowid, thread_id, root_id, version, scan, sha256) \
+                 SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS \
+                 (SELECT 1 FROM thread_history_projection_state \
+                  WHERE thread_id = ? AND next_rollout_byte_offset = ?) \
+                 AND (SELECT COUNT(*) FROM frodex_source_scan_cache) < ? \
+                 AND 2 = (SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN \
+                          ('frodex_source_scan_root_delete', 'frodex_source_scan_root_move'))",
+            )
+            .bind(rowid)
+            .bind(self.thread_id.to_string())
+            .bind(self.root_rollout_id.to_string())
+            .bind(SCAN_VERSION)
+            .bind(&self.bytes)
+            .bind(&self.digest)
+            .bind(self.root_rollout_id.to_string())
+            .bind(i64::try_from(self.root_size()).ok()?)
+            .bind(MAX_PERSISTED_SCANS)
+            .execute(&mut *transaction)
+            .await
+            .ok()?;
+            #[cfg(test)]
+            if matches!(fault, Some(SwapRestoreFault::AfterInsert)) {
+                transaction.rollback().await.ok()?;
+                return None;
+            }
+            transaction.commit().await.ok()?;
+            Some(result.rows_affected() == 1)
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+    }
+
+    pub(super) async fn remove_after_restore(&self, store: &LocalThreadStore, rowid: i64) {
+        let _ = tokio::time::timeout(WRITE_TIMEOUT, async {
+            let pool = store.thread_history_db().await.ok()?;
+            sqlx::query(
+                "DELETE FROM frodex_source_scan_cache \
+                 WHERE rowid = ? AND thread_id = ? AND root_id = ? AND scan = ? AND sha256 = ?",
+            )
+            .bind(rowid)
+            .bind(self.thread_id.to_string())
+            .bind(self.root_rollout_id.to_string())
+            .bind(&self.bytes)
+            .bind(&self.digest)
+            .execute(pool)
+            .await
+            .ok()?;
+            Some(())
+        })
+        .await;
+    }
+}
 
 #[cfg(test)]
 static BEFORE_COMMIT_PAUSES: std::sync::LazyLock<
