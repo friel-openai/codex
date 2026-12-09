@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use codex_app_server_protocol::ThreadHistoryTurnMetadata;
 use codex_app_server_protocol::ThreadItem;
@@ -20,6 +21,7 @@ use super::super::rollout_lineage::RolloutLineageSegment;
 use super::super::thread_rollout_resolver::ResolvedThreadRollout;
 use super::segment_paging::LazyPage;
 use super::segment_paging::SegmentPage;
+use super::segment_paging::certified_full_turn_items;
 use super::segment_paging::certified_resume_backwards_cursors;
 use super::segment_paging::page_certified_ascending_item_rows;
 use super::segment_paging::page_certified_item_rows;
@@ -34,8 +36,11 @@ use super::segment_paging::validate_page_size;
 use super::sqlite_integer;
 use super::turn_lookup::find_source_turn;
 use super::uncertified_items;
+use super::uncertified_items::DiscoveredLineage;
 use super::uncertified_items::SourceItemAnchor;
+use super::uncertified_items::SourceScan;
 use super::uncertified_items::SourceTurnEvent;
+use super::uncertified_items::UncertifiedItemScan;
 use crate::ItemPage;
 use crate::ListItemsParams;
 use crate::ListItemsPosition;
@@ -455,8 +460,37 @@ async fn source_backed_turns(
     else {
         return Ok(None);
     };
+    let Some(page) = turns_from_sources(store, params, &graph, &scan, &root).await? else {
+        return Ok(None);
+    };
+    #[cfg(test)]
+    pause_source_item_before_revalidation(params.thread_id).await;
+    if !uncertified_items::sources_still_current(
+        store,
+        params.thread_id,
+        &graph,
+        &scan,
+        root.root_snapshot.as_ref(),
+    )
+    .await?
+    {
+        return Err(ThreadStoreError::Conflict {
+            message: "rotated thread sources changed while listing turns".to_string(),
+        });
+    }
+    Ok(Some(page))
+}
+
+/// The caller must revalidate the selected sources after assembling the response.
+async fn turns_from_sources(
+    store: &LocalThreadStore,
+    params: &ListTurnsParams,
+    graph: &DiscoveredLineage,
+    scan: &UncertifiedItemScan,
+    root: &SourceScan,
+) -> ThreadStoreResult<Option<TurnPage>> {
     let mut events = scan.turn_events.clone();
-    events.extend(root.turns);
+    events.extend_from_slice(&root.turns);
     events.sort_by_key(SourceTurnEvent::ordinal);
     if !normalize_inherited_fork_interruptions(
         &mut events,
@@ -572,7 +606,7 @@ async fn source_backed_turns(
         }
         let ids = selected.iter().map(|(id, _)| id.clone()).collect();
         let Some(item_events) =
-            uncertified_items::scan_selected_items(&graph, &scan, ids, root.root_snapshot.as_ref())
+            uncertified_items::scan_selected_items(graph, scan, ids, root.root_snapshot.as_ref())
                 .await?
         else {
             return Err(ThreadStoreError::Conflict {
@@ -585,21 +619,6 @@ async fn source_backed_turns(
     } else {
         (initial, HashMap::new())
     };
-    #[cfg(test)]
-    pause_source_item_before_revalidation(params.thread_id).await;
-    if !uncertified_items::sources_still_current(
-        store,
-        params.thread_id,
-        &graph,
-        &scan,
-        root.root_snapshot.as_ref(),
-    )
-    .await?
-    {
-        return Err(ThreadStoreError::Conflict {
-            message: "rotated thread sources changed while listing turns".to_string(),
-        });
-    }
     let mut output = Vec::with_capacity(selected.len());
     for (id, _) in selected {
         let Some(source) = turns.get(&id) else {
@@ -1000,6 +1019,93 @@ pub(super) async fn source_backed_items(
     source_backed_items_for_turns(store, params, None).await
 }
 
+pub(in crate::local) async fn fork_pages(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> ThreadStoreResult<(TurnPage, ItemPage)> {
+    let page_size = usize::try_from(i64::MAX - 1).map_err(|_| ThreadStoreError::Internal {
+        message: "projected fork history exceeds the supported page size".to_string(),
+    })?;
+    let turns = ListTurnsParams {
+        thread_id,
+        include_archived: false,
+        cursor: None,
+        page_size,
+        sort_direction: crate::SortDirection::Asc,
+        items_view: StoredTurnItemsView::NotLoaded,
+    };
+    let items = ListItemsParams {
+        thread_id,
+        turn_id: None,
+        item_ids: None,
+        include_archived: false,
+        position: None,
+        page_size,
+        sort_direction: crate::SortDirection::Asc,
+        sort_key: crate::ItemSortKey::CreatedAtOrdinal,
+        after_updated_at_ordinal: None,
+        before_updated_at_ordinal: None,
+    };
+    if let Some(pages) = try_source_backed_fork_pages(store, &turns, &items).await? {
+        return Ok(pages);
+    }
+    Ok((
+        list_turns(store, turns).await?,
+        list_items(store, items).await?,
+    ))
+}
+
+/// A Full fork needs turns and items at the same boundary. The item reader compares SQLite
+/// rows and revalidates the shared sources after both pages have been assembled.
+async fn try_source_backed_fork_pages(
+    store: &LocalThreadStore,
+    turns: &ListTurnsParams,
+    items: &ListItemsParams,
+) -> ThreadStoreResult<Option<(TurnPage, ItemPage)>> {
+    let id = turns.thread_id;
+    let Some(resolved) = super::super::thread_rollout_resolver::resolve_current(store, id).await?
+    else {
+        return Ok(None);
+    };
+    let Some(meta) = resolved.authenticated_session_meta.as_ref() else {
+        return Ok(None);
+    };
+    if meta.forked_from_id.is_none()
+        || meta.history_base.is_none()
+        || meta.attached_thread
+        || meta.subagent_history_start_ordinal.is_some()
+        || super::certificate_is_current(store, resolved.rollout_id, &resolved.path).await?
+    {
+        return Ok(None);
+    }
+    validate_thread_for_paginated_reads(store, id, turns.include_archived, "list_turns").await?;
+    let Some((graph, scan, root)) = uncertified_items::indexed_sources_with_root(store, id).await?
+    else {
+        return Ok(None);
+    };
+    if graph.lineage.root_rollout_id() != resolved.rollout_id
+        || graph.lineage.leaf_path() != resolved.path
+    {
+        return Err(ThreadStoreError::Conflict {
+            message: "selected rollout changed while reading fork history".to_string(),
+        });
+    }
+    let Some(turns) = turns_from_sources(store, turns, &graph, &scan, &root).await? else {
+        return Ok(None);
+    };
+    let Some(items) = items_from_sources(
+        store, items, None, /*update_query*/ false, graph, scan, root,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    if super::certificate_is_current(store, resolved.rollout_id, &resolved.path).await? {
+        return Ok(None);
+    }
+    Ok(Some((turns, items)))
+}
+
 /// Tries one source-verified snapshot for every turn in a Full compatibility page.
 pub(in crate::local) async fn try_source_backed_full_turn_items(
     store: &LocalThreadStore,
@@ -1011,9 +1117,6 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
         return Ok(None);
     }
     validate_thread_for_paginated_reads(store, thread_id, true, "list_items").await?;
-    if store.has_current_history_certificate(thread_id).await? {
-        return Ok(None);
-    }
     let params = ListItemsParams {
         item_ids: None,
         thread_id,
@@ -1026,6 +1129,9 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
         after_updated_at_ordinal: None,
         before_updated_at_ordinal: None,
     };
+    if store.has_current_history_certificate(thread_id).await? {
+        return certified_full_turn_items(store, params, turn_ids).await;
+    }
     let page = match source_backed_items_for_turns(store, &params, Some(&selected_turns)).await {
         Ok(Some(page)) if page.next_cursor.is_none() => page,
         Ok(_) => return Ok(None),
@@ -1064,7 +1170,6 @@ async fn source_backed_items_for_turns(
     if params.turn_id.as_deref() == Some("") {
         return Ok(None);
     }
-    let turn_id = params.turn_id.as_deref();
     let update_query = params.sort_key != crate::ItemSortKey::CreatedAtOrdinal
         || params.after_updated_at_ordinal.is_some()
         || params.before_updated_at_ordinal.is_some();
@@ -1105,7 +1210,7 @@ async fn source_backed_items_for_turns(
         }
     }
     if let Some(ListItemsPosition::ItemAnchor { item_id }) = params.position.as_ref()
-        && (turn_id.is_none_or(str::is_empty) || item_id.is_empty())
+        && (params.turn_id.as_deref().is_none_or(str::is_empty) || item_id.is_empty())
     {
         // Preserve the compatibility reader's request validation for malformed anchors.
         return Ok(None);
@@ -1115,6 +1220,28 @@ async fn source_backed_items_for_turns(
     else {
         return Ok(None);
     };
+    items_from_sources(
+        store,
+        params,
+        requested_turns,
+        update_query,
+        graph,
+        scan,
+        root,
+    )
+    .await
+}
+
+async fn items_from_sources(
+    store: &LocalThreadStore,
+    params: &ListItemsParams,
+    requested_turns: Option<&HashSet<String>>,
+    update_query: bool,
+    graph: DiscoveredLineage,
+    scan: Arc<UncertifiedItemScan>,
+    root: SourceScan,
+) -> ThreadStoreResult<Option<ItemPage>> {
+    let turn_id = params.turn_id.as_deref();
     if update_query && !graph.subagent {
         return Err(ThreadStoreError::Conflict {
             message: "selected subagent rollout changed".to_string(),
