@@ -82,6 +82,10 @@ async fn handle_spawn_agent(
         .into_iter()
         .map(ResolvedUserInput::from_client)
         .collect();
+    step_context
+        .environments
+        .to_spawn_selections()
+        .map_err(collab_spawn_error)?;
     let prepared = prepare_agent_spawn_config(
         &session,
         step_context.as_ref(),
