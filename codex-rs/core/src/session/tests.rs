@@ -6853,6 +6853,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         )),
         mcp_runtime,
         mcp_handler_cache: Default::default(),
+        mcp_tool_snapshot: Mutex::new(None),
         unified_exec_manager: UnifiedExecProcessManager::new(
             config.background_terminal_max_timeout,
         ),
@@ -7186,6 +7187,7 @@ async fn make_session_with_config_and_rx(
         environment_manager,
         /*inherited_environments*/ None,
         /*inherited_model_id_mapping*/ None,
+        crate::inherited_thread_state::InheritedThreadState::default(),
         /*analytics_events_client*/ None,
         crate::passthrough_image_store(),
         Arc::new(codex_thread_store::LocalThreadStore::new(
@@ -7331,6 +7333,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
         environment_manager,
         /*inherited_environments*/ None,
         /*inherited_model_id_mapping*/ None,
+        crate::inherited_thread_state::InheritedThreadState::default(),
         /*analytics_events_client*/ None,
         crate::passthrough_image_store(),
         Arc::new(codex_thread_store::LocalThreadStore::new(
@@ -9181,6 +9184,7 @@ where
         )),
         mcp_runtime,
         mcp_handler_cache: Default::default(),
+        mcp_tool_snapshot: Mutex::new(None),
         unified_exec_manager: UnifiedExecProcessManager::new(
             config.background_terminal_max_timeout,
         ),
