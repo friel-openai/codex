@@ -1118,22 +1118,27 @@ async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
     ));
 }
 
+fn padded_predecessor(path: &std::path::Path, padding: &[u8]) -> (Vec<u8>, usize) {
+    let original = fs::read(path).unwrap();
+    let mut lines = original.split_inclusive(|byte| *byte == b'\n');
+    let mut bytes = lines.next().unwrap().to_vec();
+    bytes.extend_from_slice(lines.next().unwrap().strip_suffix(b"\n").unwrap());
+    bytes.resize(4096 - 915 - 1, b' ');
+    bytes.push(b'\n');
+    let padding_offset = bytes.len();
+    bytes.extend_from_slice(padding);
+    bytes.push(b'\n');
+    bytes.extend_from_slice(lines.next().unwrap());
+    assert!(lines.next().is_none());
+    (bytes, padding_offset)
+}
+
 #[tokio::test]
 async fn rotated_history_keeps_item_ordinals_across_verified_padding() {
     for padding in [vec![0; 915], b" \t\r".to_vec(), Vec::new()] {
         let (_home, store, id, predecessor, root, mut base) =
             missing_predecessor_item_fixture().await;
-        let original = fs::read(&predecessor).unwrap();
-        let mut lines = original.split_inclusive(|byte| *byte == b'\n');
-        let mut bytes = lines.next().unwrap().to_vec();
-        bytes.extend_from_slice(lines.next().unwrap().strip_suffix(b"\n").unwrap());
-        bytes.resize(4096 - 915 - 1, b' ');
-        bytes.push(b'\n');
-        let padding_offset = bytes.len();
-        bytes.extend_from_slice(&padding);
-        bytes.push(b'\n');
-        bytes.extend_from_slice(lines.next().unwrap());
-        assert!(lines.next().is_none());
+        let (mut bytes, padding_offset) = padded_predecessor(&predecessor, &padding);
         fs::write(&predecessor, &bytes).unwrap();
         base.end_byte_offset = bytes.len() as u64;
         write_rollout(&root, id, Some(base));
@@ -1464,6 +1469,21 @@ async fn persistent_source_scan_fixture_with_segments(
     std::path::PathBuf,
     Vec<std::path::PathBuf>,
 ) {
+    source_scan_fixture(count, count / 2, root_segment, first_ancestor_segment).await
+}
+
+async fn source_scan_fixture(
+    count: usize,
+    inherited_count: usize,
+    root_segment: Option<SegmentId>,
+    first_ancestor_segment: Option<SegmentId>,
+) -> (
+    TempDir,
+    LocalThreadStore,
+    ThreadId,
+    std::path::PathBuf,
+    Vec<std::path::PathBuf>,
+) {
     let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
     let inherited_owner = ThreadId::new();
     let started = |turn_id: String| {
@@ -1480,7 +1500,7 @@ async fn persistent_source_scan_fixture_with_segments(
     let mut base: Option<HistoryPosition> = None;
     let mut ancestors = Vec::new();
     for index in 0..count {
-        let owner = if index < count / 2 {
+        let owner = if index < inherited_count {
             inherited_owner
         } else {
             thread_id
@@ -2695,6 +2715,171 @@ async fn full_fork_pages_match_independent_reads_and_reject_replaced_ancestor() 
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn same_owner_history_page_checks_padding_again_after_a_source_change() {
+    use crate::local::thread_history::test_observation;
+
+    let (_home, store, id, predecessor, root, mut base) = missing_predecessor_item_fixture().await;
+    let (mut bytes, offset) = padded_predecessor(&predecessor, &[0; 915]);
+    fs::write(&predecessor, &bytes).unwrap();
+    base.end_byte_offset = bytes.len() as u64;
+    write_rollout(&root, id, Some(base));
+    append_timeline_record(&root, 4, timeline_user_item(id, "turn", "middle", "middle"));
+    sqlx::query(
+        "INSERT INTO thread_history_projection_state \
+         (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, ?, 5)",
+    )
+    .bind(id.to_string())
+    .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+    .execute(history_db(&store).await)
+    .await
+    .unwrap();
+    let params = turn_params(
+        id,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let paths = std::slice::from_ref(&predecessor);
+    store.start_automatic_rollout_migration();
+    test_observation::watch(id, paths);
+    store.read_thread_metadata_for_turn_page(id).await.unwrap();
+    let page = store.list_turns(params.clone()).await.unwrap();
+    assert_eq!(turn_ids(&page), ["turn"]);
+    assert_eq!(
+        test_observation::take(id, paths).0,
+        test_observation::Stages::default()
+    );
+    assert_eq!(fs::read(&predecessor).unwrap(), bytes);
+
+    bytes[offset] = b'x';
+    fs::write(&predecessor, &bytes).unwrap();
+    let error = store.list_turns(params).await.unwrap_err();
+    assert!(matches!(error, ThreadStoreError::Conflict { .. }));
+    assert_eq!(fs::read(&predecessor).unwrap(), bytes);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn same_owner_history_page_leaves_visible_prefix_validation_to_migration() {
+    use crate::local::thread_history::test_observation;
+
+    let (_home, store, id, _, ancestors) = source_scan_fixture(4, 0, None, None).await;
+    append_timeline_record(
+        &ancestors[0],
+        3,
+        timeline_user_item(id, "turn-0", "hidden", "hidden"),
+    );
+    store.start_automatic_rollout_migration();
+    test_observation::watch(id, &ancestors);
+    store
+        .list_turns(turn_params(
+            id,
+            None,
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    let (stages, _) = test_observation::take(id, &ancestors);
+    assert_eq!(stages.inspections, 1);
+    assert_eq!(stages.projection_resolutions, 1);
+    let items = store
+        .list_items(item_params(id, Some("turn-0"), None, 5, SortDirection::Asc))
+        .await
+        .unwrap();
+    assert_eq!(item_ids(&items), ["item-0"]);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn same_owner_history_page_shares_one_cold_scan_and_preserves_warm_rows() {
+    use crate::local::thread_history::test_observation;
+
+    let (home, store, id, _, mut ancestors) =
+        source_scan_fixture(12, 0, Some(SegmentId::new()), Some(SegmentId::new())).await;
+    let compressed = ancestors[1].with_extension("jsonl.zst");
+    fs::write(
+        &compressed,
+        zstd::encode_all(fs::read(&ancestors[1]).unwrap().as_slice(), 0).unwrap(),
+    )
+    .unwrap();
+    fs::remove_file(&ancestors[1]).unwrap();
+    ancestors[1] = compressed;
+    let params = turn_params(
+        id,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    test_observation::watch(id, &ancestors);
+    let expected = store.list_turns(params.clone()).await.unwrap();
+    let (off_stages, off_opens) = test_observation::take(id, &ancestors);
+    assert_eq!(off_stages, test_observation::Stages::default());
+    assert!(off_opens.iter().all(|count| *count > 0));
+    store.uncertified_item_scans.lock().await.clear();
+    sqlx::query("DELETE FROM frodex_source_scan_cache")
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+
+    store.start_automatic_rollout_migration();
+    test_observation::watch(id, &ancestors);
+    let metadata = store.read_thread_metadata_for_turn_page(id).await.unwrap();
+    assert_eq!(metadata.history_mode, ThreadHistoryMode::Paginated);
+    let original = saved_row(&store).await;
+    let first = store.list_turns(params.clone()).await.unwrap();
+    let (stages, opens) = test_observation::take(id, &ancestors);
+    assert_eq!(stages, off_stages);
+    assert_eq!(opens, off_opens);
+    let expected = serde_json::to_value(expected).unwrap();
+    assert_eq!(serde_json::to_value(first).unwrap(), expected);
+    async fn saved_row(store: &LocalThreadStore) -> i64 {
+        sqlx::query_scalar("SELECT rowid FROM frodex_source_scan_cache")
+            .fetch_one(history_db(store).await)
+            .await
+            .unwrap()
+    }
+    assert_eq!(saved_row(&store).await, original);
+    store.read_thread_metadata_for_turn_page(id).await.unwrap();
+    store.list_turns(params.clone()).await.unwrap();
+    assert_eq!(saved_row(&store).await, original);
+    drop(store);
+
+    let restarted = reopen_history_store(home.path()).await;
+    restarted.start_automatic_rollout_migration();
+    test_observation::watch(id, &ancestors);
+    restarted
+        .read_thread_metadata_for_turn_page(id)
+        .await
+        .unwrap();
+    let restored = restarted.list_turns(params).await.unwrap();
+    let (stages, opens) = test_observation::take(id, &ancestors);
+    assert_eq!(stages, off_stages);
+    assert!(opens.iter().all(|count| *count == 0));
+    assert_eq!(serde_json::to_value(restored).unwrap(), expected);
+    assert_eq!(saved_row(&restarted).await, original);
+
+    rewrite_first_ancestor_in_place(&ancestors[0]);
+    let changed = restarted
+        .list_turns(turn_params(
+            id,
+            None,
+            5,
+            SortDirection::Asc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert!(turn_ids(&changed).contains(&"turn-x"));
+    assert!(!turn_ids(&changed).contains(&"turn-0"));
+    assert_ne!(saved_row(&restarted).await, original);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn first_fork_history_page_reuses_its_scan_for_migration_and_restart() {
     use crate::local::thread_history::test_observation;
 
@@ -2872,10 +3057,15 @@ async fn prepared_fork_scan_remains_unpublished_until_native_decision() {
 async fn prepared_fork_scan_revalidates_the_complete_dependency_ids() {
     let (_home, store, thread_id, physical_root_id, root, ancestors, _) =
         compressed_fork_fixture(4).await;
-    let mut scan =
-        super::super::prepare_native_lineage_scan(&store, thread_id, physical_root_id, &root)
-            .await
-            .unwrap();
+    let mut scan = super::super::prepare_native_lineage_scan(
+        &store,
+        thread_id,
+        physical_root_id,
+        &root,
+        /*single_owner_miss*/ false,
+    )
+    .await
+    .unwrap();
     assert!(
         super::super::prepared_native_lineage_is_current(
             &store,
@@ -9998,6 +10188,11 @@ async fn certified_same_thread_rotations_use_complete_root_projection() {
         store.resume_backwards_cursors(thread_id).await.unwrap(),
         (last_turn.backwards_cursor, last_item.backwards_cursor)
     );
+    store.start_automatic_rollout_migration();
+    store
+        .read_thread_metadata_for_turn_page(thread_id)
+        .await
+        .unwrap();
     let mut events = [0; 256];
     assert_eq!(
         watch.read(&mut events).unwrap_err().kind(),
