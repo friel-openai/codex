@@ -107,26 +107,8 @@ pub(crate) fn ordinal_state_for_rollout(
         ))
     })?;
     if let Some(checkpoint) = checkpoint {
-        // Rotation reuses the active filename. Only a continuation whose local ordinals
-        // start beyond the checkpoint can have a shorter file without losing records.
-        let rotated = meta.history_base.is_some_and(|base| {
-            base.thread_id != checkpoint.thread_id
-                && first == Some(base.end_ordinal_exclusive)
-                && base.end_ordinal_exclusive > 0
-                && base.end_ordinal_exclusive >= checkpoint.end_ordinal_exclusive
-                && ordinal >= base.end_ordinal_exclusive
-        });
         let next = ordinal.saturating_add(1);
-        if checkpoint.end_ordinal_exclusive > next || (checkpoint.end_byte_offset > len && !rotated)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "refusing to append: history checkpoint (byte {}, next ordinal {}) is ahead of the selected rollout (byte {len}, next ordinal {next}); preserve the rollout and history database including its WAL before recovery",
-                    checkpoint.end_byte_offset, checkpoint.end_ordinal_exclusive
-                ),
-            ));
-        }
+        check_rollout_checkpoint(checkpoint, first, meta.history_base, len, next)?;
     }
     // Child records must start at `subagent_history_start_ordinal`. If initialization died while
     // copying the inherited parent records, resuming would append child records before that
@@ -142,6 +124,35 @@ pub(crate) fn ordinal_state_for_rollout(
     Ok(RolloutOrdinalState::Paginated {
         next: ordinal.checked_add(1),
     })
+}
+
+/// Refuse to append or replace committed history beyond the surviving records.
+pub fn check_rollout_checkpoint(
+    checkpoint: HistoryPosition,
+    first: Option<u64>,
+    history_base: Option<HistoryPosition>,
+    len: u64,
+    next: u64,
+) -> io::Result<()> {
+    // Rotation reuses the active filename. Only a continuation whose local ordinals
+    // start beyond the checkpoint can have a shorter file without losing records.
+    let rotated = history_base.is_some_and(|base| {
+        base.thread_id != checkpoint.thread_id
+            && first == Some(base.end_ordinal_exclusive)
+            && base.end_ordinal_exclusive > 0
+            && base.end_ordinal_exclusive >= checkpoint.end_ordinal_exclusive
+            && next > base.end_ordinal_exclusive
+    });
+    if checkpoint.end_ordinal_exclusive > next || (checkpoint.end_byte_offset > len && !rotated) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "history checkpoint (byte {}, next ordinal {}) is ahead of the selected rollout (byte {len}, next ordinal {next}); preserve the rollout and history database including its WAL before recovery",
+                checkpoint.end_byte_offset, checkpoint.end_ordinal_exclusive
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn read_history_metadata(
