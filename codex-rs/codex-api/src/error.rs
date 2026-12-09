@@ -4,6 +4,7 @@ use codex_http_client::RetryAfter;
 use codex_protocol::error::CodexErrorSubreason;
 use codex_protocol::error::ResponseIncompleteError;
 use codex_protocol::error::SpendLimitScope;
+use codex_protocol::error::UsageLimitReachedError;
 use codex_protocol::protocol::MisalignmentErrorDetails;
 use http::StatusCode;
 use serde_json::Value;
@@ -33,6 +34,8 @@ pub enum ApiError {
     UsageNotIncluded,
     #[error("session budget exceeded")]
     SessionBudgetExceeded,
+    #[error("usage limit reached: {0}")]
+    UsageLimitReached(UsageLimitReachedError),
     #[error("retryable error: {message}")]
     Retryable {
         message: String,
@@ -70,6 +73,9 @@ pub enum ApiError {
         message: String,
         status: Option<StatusCode>,
     },
+    /// The selected model, reasoning effort, or service tier is unavailable.
+    #[error("model unavailable: {message}")]
+    ModelUnavailable { message: String },
     #[error("cyber policy: {message}")]
     CyberPolicy { message: String },
     #[error("bio policy: {message}")]
@@ -86,6 +92,25 @@ pub enum ApiError {
     PolicyCapacityUnavailable { retry_after: Option<RetryAfter> },
     #[error("server overloaded")]
     ServerOverloaded { retry_after: Option<RetryAfter> },
+}
+
+pub(crate) fn is_request_configuration_unavailable(
+    code: Option<&str>,
+    param: Option<&str>,
+) -> bool {
+    matches!(param, Some("model" | "service_tier" | "reasoning.effort"))
+        || matches!(
+            code,
+            Some(
+                "model_not_found"
+                    | "model_not_supported"
+                    | "unsupported_model"
+                    | "service_tier_not_supported"
+                    | "unsupported_service_tier"
+                    | "reasoning_effort_not_supported"
+                    | "unsupported_reasoning_effort"
+            )
+        )
 }
 
 impl From<RateLimitError> for ApiError {
