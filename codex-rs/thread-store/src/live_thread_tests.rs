@@ -7,6 +7,50 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::SessionSource;
 use pretty_assertions::assert_eq;
 
+#[test]
+fn append_failure_summary_distinguishes_transient_warnings_without_payloads() {
+    let warning = RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::Warning(
+        codex_protocol::protocol::WarningEvent {
+            message: "private failure detail".to_owned(),
+        },
+    ));
+    let message = |role: &str| {
+        RolloutItem::ResponseItem(
+            ResponseItem::Message {
+                id: None,
+                role: role.to_owned(),
+                content: vec![ContentItem::InputText {
+                    text: "private conversation".to_owned(),
+                }],
+                phase: None,
+                status: None,
+                encrypted_content: None,
+                internal_chat_message_metadata_passthrough: None,
+            }
+            .into(),
+        )
+    };
+    assert_eq!(
+        append_failure_summary(
+            &[
+                warning.clone(),
+                warning,
+                message("user"),
+                message("private role")
+            ],
+            ThreadHistoryMode::Paginated
+        ),
+        (
+            2,
+            BTreeMap::from([
+                ("event.warning".to_owned(), 2),
+                ("response.message.user".to_owned(), 1),
+                ("response.message.other".to_owned(), 1),
+            ])
+        )
+    );
+}
+
 /// A store whose first metadata read is not yet visible after creation.
 struct DelayedVisibilityStore {
     inner: InMemoryThreadStore,
