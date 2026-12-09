@@ -28,6 +28,7 @@ use codex_app_server_protocol::TurnItemsView;
 use codex_config::ConfigLayerSource;
 use codex_features::Feature;
 use codex_protocol::ThreadId;
+use codex_utils_path_uri::LegacyAppPathString;
 use color_eyre::eyre::Result;
 
 // Bound recovery to recent messages when item paging is unavailable.
