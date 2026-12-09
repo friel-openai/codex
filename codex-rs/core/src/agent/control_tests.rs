@@ -12171,35 +12171,30 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
             .item,
         RolloutItem::SessionMeta(_)
     ));
-    let (damaged_index, damaged_ordinal) = seed_source
-        .lines()
-        .enumerate()
-        .find_map(|(index, line)| {
-            let line = codex_rollout::parse_rollout_line(line).expect("valid seed record");
-            (index > 1 && matches!(&line.item, RolloutItem::EventMsg { event: _, .. })).then(|| {
-                (
-                    index,
-                    line.ordinal.expect("explicit ordinary event ordinal"),
-                )
-            })
-        })
-        .expect("seed turn persisted an interior ordinary event after its first local record");
+    // Keep every committed offset intact. Reserve space at the old EOF before
+    // writing the next ordinary event or freezing a history_base.
+    let last = codex_rollout::parse_rollout_line(seed_source.lines().last().expect("seed tail"))?;
+    let damaged_ordinal = last.ordinal.expect("explicit seed ordinal") + 1;
     let interrupted_record = format!(
         "{{\"timestamp\":\"2026-09-21T00:00:00Z\",\"ordinal\":{damaged_ordinal},\"type\":\"event_msg\",\"payload\":{{\"type\":\"agent_message\",\"message\":\"interrupted\n"
     );
     let placeholder = format!("{}\n", " ".repeat(interrupted_record.len() - 1));
-    if rotate_ancestor {
-        // Rotation records an immutable byte boundary. Reserve the interrupted line's bytes
-        // before rotation so replacing whitespace later cannot invalidate history_base.
-        let mut reserved_source = String::new();
-        for (index, line) in seed_source.split_inclusive('\n').enumerate() {
-            if index == damaged_index {
-                reserved_source.push_str(&placeholder);
-            }
-            reserved_source.push_str(line);
-        }
-        std::fs::write(source_path.as_path(), reserved_source)?;
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(source_path.as_path())?;
+        file.write_all(placeholder.as_bytes())?;
     }
+    let token_count = TokenCountEvent {
+        info: parent_thread.session.token_usage_info().await,
+        rate_limits: None,
+    };
+    parent_thread
+        .session
+        .persist_rollout_items(&[RolloutItem::EventMsg(EventMsg::TokenCount(token_count))])
+        .await;
+    parent_thread.flush_rollout().await?;
 
     // The current checkpoint is valid. Only an obsolete ordinary record is interrupted, so
     // interactive resume can load the checkpoint while the supervisor's FullHistory fork must
@@ -12293,23 +12288,18 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
     };
     let history_base_before = meta.meta.history_base;
     assert_eq!(history_base_before.is_some(), rotate_ancestor);
-    let mut damaged_source = String::new();
-    let mut replaced_placeholders = 0;
-    for (index, line) in source.split_inclusive('\n').enumerate() {
-        if rotate_ancestor && line == placeholder {
-            damaged_source.push_str(&interrupted_record);
-            replaced_placeholders += 1;
-            continue;
-        }
-        if !rotate_ancestor && index == damaged_index {
-            damaged_source.push_str(&interrupted_record);
-        }
-        damaged_source.push_str(line);
-    }
-    if rotate_ancestor {
-        assert_eq!(replaced_placeholders, 1);
-        assert_eq!(damaged_source.len(), source.len());
-    }
+    assert!(source.starts_with(&seed_source));
+    let start = seed_source.len();
+    let end = start + placeholder.len();
+    assert_eq!(&source[start..end], placeholder);
+    let successor = codex_rollout::parse_rollout_line(
+        source[end..].lines().next().expect("ordinary successor"),
+    )?;
+    assert_eq!(successor.ordinal, Some(damaged_ordinal));
+    assert!(matches!(successor.item, RolloutItem::EventMsg { .. }));
+    let mut damaged_source = source.clone();
+    damaged_source.replace_range(start..end, &interrupted_record);
+    assert_eq!(damaged_source.len(), source.len());
     std::fs::write(&damaged_path, &damaged_source)?;
     assert_eq!(
         damaged_source
