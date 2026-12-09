@@ -233,6 +233,7 @@
         "suite::v2::thread_resume::subscribed_desktop_resume_with_partial_config_preserves_running_turn",
         "suite::v2::thread_resume::thread_resume_reconstructs_typed_inter_agent_communication",
         "suite::v2::thread_resume_desktop_mcp::desktop_attaches_missing_registration_after_plain_resume",
+        "suite::v2::thread_resume_desktop_mcp::desktop_discovery_does_not_initialize_after_unproven_rejections",
         "suite::v2::thread_resume_desktop_mcp::desktop_preserves_other_servers_and_honors_narrowing_and_disable",
         "suite::v2::thread_resume_desktop_mcp::desktop_replaces_failed_endpoint_and_credentials",
         "suite::v2::thread_resume_desktop_mcp::desktop_retries_identical_failed_registration",
@@ -544,6 +545,8 @@
         "session::tests::config_refresh_tests::file_reload_uses_effective_auto_review_ultrafast_from_selected_profile",
         "session::tests::configured_multi_agent_v2_preserves_persisted_v1_history",
         "session::tests::desktop_mcp_replaces_only_the_session_registration_and_rejects_stale_owners",
+        "session::tests::interrupt_never_replays_an_uninspected_steer_or_starts_its_hook",
+        "session::tests::interrupting_stalled_startup_records_acknowledged_steers_in_order",
         "session::tests::dynamic_tools_tests::dynamic_tools_update_keeps_catalog_when_persistence_fails",
         "session::tests::dynamic_tools_tests::dynamic_tools_update_requires_host_opt_in_only_for_persistent_threads",
         "session::tests::dynamic_tools_tests::dynamic_tools_updates_preserve_submission_order_after_caller_stops_waiting",
@@ -770,6 +773,7 @@
       "kind": "lib",
       "target": null,
       "tests": [
+        "capability_discovery_v2_cache::tests::stalled_inventory_load_releases_waiting_turns_and_rejects_late_success",
         "client::tests::connected_view_does_not_start_an_unconnected_environment",
         "client::tests::connected_view_rejects_replacement_rpc_but_can_terminate_started_process",
         "client::tests::initial_recovery_pending_start_cleanup_stops_after_original_rpc_closes",
@@ -1050,6 +1054,15 @@
         "rmcp_client::user_verification_cancellation_tests::dropping_shared_resource_and_custom_requests_cancels_the_pending_request",
         "rmcp_client::user_verification_cancellation_tests::ordinary_elicitations_release_pending_responses_on_cancellation",
         "rmcp_client::user_verification_cancellation_tests::transport_eof_releases_pending_elicitations_without_dropping_client"
+      ]
+    },
+    {
+      "package": "codex-rmcp-client",
+      "binary": "codex-rmcp-client::mcp_2026_discovery",
+      "kind": "test",
+      "target": "mcp_2026_discovery",
+      "tests": [
+        "modern_discovery_rejection_does_not_downgrade_to_legacy"
       ]
     },
     {

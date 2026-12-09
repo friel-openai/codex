@@ -1,0 +1,10 @@
+Bound stalled executor discovery and retain steers on interrupt
+
+A lost capabilities/discoverV2 reply could block every turn joining the
+same inventory load. Give the loader ten seconds, then return a shared
+failure and use the existing retry cooldown. Never treat a timeout as
+an empty inventory or disconnect unrelated work.
+
+Record acknowledged user steers alongside queued agent messages before
+publishing TurnAborted. If UserPromptSubmit still needs to inspect the
+input, request resubmission instead of running or bypassing the hook.

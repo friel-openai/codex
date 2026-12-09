@@ -1,0 +1,387 @@
+diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
+index 0368c640d2d75c5a17ca643da2e69b3fa165cbcc..4f11c9946c4746198b0e5eead7ba7fe5c245fbd0 100644
+--- a/codex-rs/core/src/session/tests.rs
++++ b/codex-rs/core/src/session/tests.rs
+@@ -957,6 +957,135 @@ async fn interrupting_regular_turn_waiting_on_startup_prewarm_emits_turn_aborted
+     assert!(duration_ms.is_some());
+ }
+
++#[tokio::test]
++async fn interrupting_stalled_startup_records_acknowledged_steers_in_order() {
++    let (sess, tc, rx) = make_session_and_context_with_rx().await;
++    sess.set_session_startup_prewarm(
++        crate::session::startup_prewarm::SessionStartupPrewarmHandle::new(
++            tokio::spawn(std::future::pending()),
++            std::time::Instant::now(),
++            crate::client::WEBSOCKET_CONNECT_TIMEOUT,
++        ),
++    )
++    .await;
++    sess.spawn_task(
++        Arc::clone(&tc),
++        vec![TurnInput::UserInput {
++            metadata: Default::default(),
++            content: vec![ResolvedUserInput::text("original".to_string())],
++            client_id: None,
++        }],
++        crate::tasks::RegularTask::new(),
++    )
++    .await;
++    let first = timeout(StdDuration::from_secs(2), rx.recv())
++        .await
++        .expect("turn should start before prewarm completes")
++        .expect("channel open");
++    assert!(matches!(first.msg, EventMsg::TurnStarted(_)));
++    for text in ["first steer", "second steer"] {
++        let submission = submit_steer_only(
++            &sess,
++            vec![ResolvedUserInput::text(text.to_string())],
++            &tc.sub_id,
++        )
++        .await;
++        assert!(matches!(submission, TurnInputSubmission::Steered { .. }));
++    }
++
++    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
++    let mut completed = Vec::new();
++    loop {
++        match rx.try_recv().expect("missing TurnAborted").msg {
++            EventMsg::TurnAborted(_) => break,
++            EventMsg::ItemCompleted(ItemCompletedEvent {
++                item: TurnItem::UserMessage(UserMessageItem { content, .. }),
++                ..
++            }) => completed.push(content),
++            _ => {}
++        }
++    }
++    let expected = ["original", "first steer", "second steer"];
++    assert_eq!(
++        completed,
++        expected.map(|text| vec![UserInput::Text {
++            text: text.to_string(),
++            text_elements: Vec::new(),
++        }])
++    );
++    let history = raw_history_items(&sess.clone_history().await);
++    let recorded = history
++        .iter()
++        .filter_map(|item| match item {
++            ResponseItem::Message { role, content, .. } if role == "user" => {
++                match content.as_slice() {
++                    [ContentItem::InputText { text }] if expected.contains(&text.as_str()) => {
++                        Some(text.as_str())
++                    }
++                    _ => None,
++                }
++            }
++            _ => None,
++        })
++        .collect::<Vec<_>>();
++    assert_eq!(recorded, expected);
++}
++
++#[tokio::test]
++async fn interrupt_never_replays_an_uninspected_steer_or_starts_its_hook() {
++    let (sess, rx) = make_session_with_config_and_rx(|config| {
++        config.bypass_hook_trust = true;
++        config.features.enable(Feature::CodexHooks).unwrap();
++        config.config_layer_stack = config
++            .config_layer_stack
++            .with_user_config(
++                &config.codex_home.join(CONFIG_TOML_FILE),
++                toml::from_str(
++                    r#"[[hooks.UserPromptSubmit]]
++hooks = [{ type = "command", command = "echo inspect" }]"#,
++                )
++                .unwrap(),
++            )
++            .unwrap();
++    })
++    .await
++    .expect("configure submit hook");
++    let tc = sess.new_default_turn().await;
++    sess.spawn_task(
++        Arc::clone(&tc),
++        Vec::new(),
++        NeverEndingTask {
++            kind: TaskKind::Regular,
++            listen_to_cancellation_token: true,
++        },
++    )
++    .await;
++    let submission = submit_steer_only(
++        &sess,
++        vec![ResolvedUserInput::text("uninspected".to_string())],
++        &tc.sub_id,
++    )
++    .await;
++    assert!(matches!(submission, TurnInputSubmission::Steered { .. }));
++    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
++    let mut warned = false;
++    loop {
++        match rx.try_recv().expect("missing TurnAborted").msg {
++            EventMsg::TurnAborted(_) => break,
++            EventMsg::Warning(warning) if warning.message.contains("UserPromptSubmit") => {
++                warned = true
++            }
++            EventMsg::HookStarted(_)
++            | EventMsg::ItemCompleted(ItemCompletedEvent {
++                item: TurnItem::UserMessage(_),
++                ..
++            }) => panic!("interrupt must not submit an uninspected prompt"),
++            _ => {}
++        }
++    }
++    assert!(warned, "resubmission must be explicit");
++}
++
+ fn test_model_client_session() -> crate::client::ModelClientSession {
+     let thread_id = ThreadId::try_from("00000000-0000-4000-8000-000000000001")
+         .expect("test thread id should be valid");
+diff --git a/codex-rs/core/src/tasks/admission.rs b/codex-rs/core/src/tasks/admission.rs
+index 75cffe6d5781afefddde6b64ae9194a772a47cd8..85fd00675ace79fff988b35355de4c7f3423700f 100644
+--- a/codex-rs/core/src/tasks/admission.rs
++++ b/codex-rs/core/src/tasks/admission.rs
+@@ -7,12 +7,15 @@ use codex_async_utils::OrCancelExt;
+ use codex_protocol::error::CodexErr;
+ use codex_protocol::error::CodexErrorDetails;
+ use codex_protocol::error::Result;
++use codex_protocol::protocol::EventMsg;
++use codex_protocol::protocol::WarningEvent;
+ use tokio_util::sync::CancellationToken;
+
+ use crate::agent::host::AgentTurnAdmission;
+ use crate::agent::host::AgentTurnAdmissionRequest;
+ use crate::hook_environment_executor::with_environment_hooks;
+ use crate::hook_runtime::record_pending_input;
++use crate::session::InputQueueEntry;
+ use crate::session::SubmittedAdditionalContext;
+ use crate::session::TurnInput;
+ use crate::session::session::Session;
+@@ -98,12 +101,11 @@ impl Session {
+             .input_queue
+             .take_pending_input_for_turn_state(turn_state)
+             .await;
+-        let model_info = context.capture_current_model_info();
+         if abort_reason != Some(&TurnAbortReason::Interrupted) {
+             run_hooks_and_record_input_entries(
+                 self,
+                 context,
+-                &model_info,
++                &context.capture_current_model_info(),
+                 Some(&input),
+                 &pending_input,
+                 PersistContext::Standard,
+@@ -112,8 +114,21 @@ impl Session {
+             return Ok(());
+         }
+
++        self.record_interrupted_input(context, Some(&input), &pending_input)
++            .await
++    }
++
++    /// Preserve accepted messages without starting hooks or bypassing a submit hook.
++    pub(super) async fn record_interrupted_input(
++        self: &Arc<Self>,
++        context: &Arc<TurnContext>,
++        input: Option<&[TurnInput]>,
++        pending_input: &[InputQueueEntry],
++    ) -> Result<()> {
++        let model_info = context.capture_current_model_info();
+         let mut input_error = None;
+-        if input.is_empty() {
++        let mut warned_about_hook = false;
++        if matches!(input, Some([])) {
+             run_hooks_and_record_input_entries(
+                 self,
+                 context,
+@@ -130,8 +145,8 @@ impl Session {
+         for item in recordable_inputs(
+             self,
+             &model_info,
+-            &input,
+-            &pending_input,
++            input.unwrap_or_default(),
++            pending_input,
+             initial_context.as_deref(),
+         ) {
+             let (item, additional_context) = item?;
+@@ -145,6 +160,16 @@ impl Session {
+                 .execution_mode_for_event(HookEventName::UserPromptSubmit)
+                 .is_some()
+             {
++                if !warned_about_hook {
++                    self.send_event(
++                        context,
++                        EventMsg::Warning(WarningEvent {
++                            message: "Interrupted before UserPromptSubmit could inspect queued input. Resubmit any missing messages.".to_string(),
++                        }),
++                    )
++                    .await;
++                    warned_about_hook = true;
++                }
+                 if let TurnInput::UserInput { metadata, .. } = item.as_ref()
+                     && let Some(uuid) = metadata.realtime_handoff_id
+                 {
+diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
+index ac3ef9881cc14059807b8a41e551a58fa31a869d..bab52190d402b0eb299efbdc23a2d2688f673495 100644
+--- a/codex-rs/core/src/tasks/mod.rs
++++ b/codex-rs/core/src/tasks/mod.rs
+@@ -32,13 +32,11 @@ use crate::codex_thread::BackgroundTerminalInfo;
+ use crate::config::Config;
+ use crate::context::ContextualUserFragment;
+ use crate::hook_runtime::run_turn_interrupt_hooks;
+-use crate::session::InputQueueEntry;
+ use crate::session::SamplingInterrupt;
+ use crate::session::TurnInput;
+ use crate::session::session::Session;
+ use crate::session::turn::McpStartupRequirements;
+ use crate::session::turn::RunTurnProviderStartup;
+-use crate::session::turn::record_delivered_additional_context;
+ use crate::session::turn::run_hooks_and_record_input_entries;
+ use crate::session::turn_context::NewTurnContextOptions;
+ use crate::session::turn_context::TurnContext;
+@@ -1444,43 +1442,35 @@ impl Session {
+             .await;
+
+         if reason == TurnAbortReason::Interrupted {
+-            // Injection acknowledges queueing. Preserve accepted agent mail before
+-            // teardown discards pending input and the host observes TurnAborted.
+-            let model_info = task.turn_context.capture_current_model_info();
+-            let mut remaining_input = Vec::new();
+-            for input in self
++            // A steer can be acknowledged while startup still holds the original prompt.
++            // Record queued messages once, in order, before the interrupted-turn marker.
++            let (messages, remaining_input): (Vec<_>, Vec<_>) = self
+                 .input_queue
+                 .take_pending_input_for_turn_state(turn_state)
+                 .await
+-            {
+-                match input {
+-                    InputQueueEntry {
+-                        input: TurnInput::ResponseItem(item),
+-                        additional_context,
+-                    } if matches!(item.item, ResponseItem::AgentMessage { .. }) => {
+-                        if let Some(context) = additional_context {
+-                            record_delivered_additional_context(
+-                                self,
+-                                &task.turn_context,
+-                                &model_info,
+-                                &context,
+-                            )
+-                            .await;
+-                        }
+-                        self.record_annotated_conversation_items(
+-                            &task.turn_context,
+-                            &model_info,
+-                            vec![item],
+-                        )
+-                        .await;
++                .into_iter()
++                .partition(|entry| match &entry.input {
++                    TurnInput::UserInput { .. } => true,
++                    TurnInput::ResponseItem(item) => {
++                        matches!(item.item, ResponseItem::AgentMessage { .. })
+                     }
+-                    input => remaining_input.push(input),
+-                }
+-            }
++                    _ => false,
++                });
+             // Existing cleanup requeues native terminal results from this input.
+             self.input_queue
+                 .extend_pending_input_for_turn_state(turn_state, remaining_input)
+                 .await;
++            if !messages.is_empty()
++                && let Err(error) = self
++                    .record_interrupted_input(&task.turn_context, None, &messages)
++                    .await
++            {
++                self.send_event(
++                    &task.turn_context,
++                    EventMsg::Error(error.to_error_event(/*message_prefix*/ None)),
++                )
++                .await;
++            }
+             if record_interrupted_turn_marker {
+                 self.record_interrupted_turn_history(
+                     &task.turn_context,
+diff --git a/codex-rs/exec-server/src/capability_discovery_v2_cache.rs b/codex-rs/exec-server/src/capability_discovery_v2_cache.rs
+index 4cf8121f0b9b5bf59e546397459419623fb8dfb1..4a1819ef7c3c11637019a5b9b5601d637e632db9 100644
+--- a/codex-rs/exec-server/src/capability_discovery_v2_cache.rs
++++ b/codex-rs/exec-server/src/capability_discovery_v2_cache.rs
+@@ -22,6 +22,7 @@ use crate::ExecServerError;
+ use crate::FileSystemSandboxContext;
+
+ const MIN_CACHED_DISCOVERY_CONTEXTS: usize = 16;
++const DISCOVERY_LOAD_TIMEOUT: Duration = Duration::from_secs(10);
+ const INITIAL_DISCOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
+ const MAX_DISCOVERY_RETRY_DELAY: Duration = Duration::from_secs(30);
+
+@@ -95,7 +96,18 @@ impl DiscoveryV2CacheEntry {
+                         return Err(Arc::clone(&failure.error));
+                     }
+                 }
+-                let result = discover().await;
++                // A session refresh can outlive the interrupted turn and keep the
++                // OnceCell locked. Time out the read, not its individual waiters,
++                // so later turns share the failure and the normal retry cooldown.
++                let result = tokio::time::timeout(DISCOVERY_LOAD_TIMEOUT, discover())
++                    .await
++                    .unwrap_or_else(|_| {
++                        tracing::warn!("executor discovery V2 timed out");
++                        Err(ExecServerError::RpcTimedOut {
++                            method: crate::CAPABILITIES_DISCOVER_V2_METHOD.to_string(),
++                            timeout: DISCOVERY_LOAD_TIMEOUT,
++                        })
++                    });
+                 let mut failure_state = self
+                     .failure
+                     .lock()
+diff --git a/codex-rs/exec-server/src/capability_discovery_v2_cache_tests.rs b/codex-rs/exec-server/src/capability_discovery_v2_cache_tests.rs
+index 3de1348ab09b1e35ce2083f520b5e704054bd80f..57a08ff6ae2bf90d36c3cb8564ed82c6bc9546fb 100644
+--- a/codex-rs/exec-server/src/capability_discovery_v2_cache_tests.rs
++++ b/codex-rs/exec-server/src/capability_discovery_v2_cache_tests.rs
+@@ -99,6 +99,42 @@ async fn queued_callers_share_failure_and_the_next_successful_attempt() {
+     assert_eq!(calls.get(), 1);
+ }
+
++#[tokio::test(start_paused = true)]
++async fn stalled_inventory_load_releases_waiting_turns_and_rejects_late_success() {
++    let entry = empty_cache_entry();
++    let (late, response) = oneshot::channel();
++    let loader = entry
++        .get_or_try_init(|| async { Ok(response.await.expect("sender retained until timeout")) });
++    tokio::pin!(loader);
++    assert!(futures::poll!(loader.as_mut()).is_pending());
++    let succeed = || async { Ok(DiscoverV2CapabilitiesResponse::default()) };
++    let mut interrupted = Box::pin(entry.get_or_try_init(succeed));
++    assert!(futures::poll!(&mut interrupted).is_pending());
++    drop(interrupted);
++    let queued = entry.get_or_try_init(succeed);
++    tokio::pin!(queued);
++    assert!(futures::poll!(queued.as_mut()).is_pending());
++
++    let (loader, queued) = tokio::time::timeout(Duration::from_secs(11), async {
++        tokio::join!(loader, queued)
++    })
++    .await
++    .expect("the loader must not hold a turn indefinitely");
++    let error = loader.expect_err("a missing inventory is not an empty inventory");
++    assert!(matches!(
++        error.as_ref(),
++        ExecServerError::RpcTimedOut { method, .. }
++            if method == crate::CAPABILITIES_DISCOVER_V2_METHOD
++    ));
++    assert!(Arc::ptr_eq(&error, &queued.expect_err("shared failure")));
++    assert!(
++        late.send(DiscoverV2CapabilitiesResponse::default())
++            .is_err()
++    );
++    advance(Duration::from_secs(1)).await;
++    entry.get_or_try_init(succeed).await.expect("fresh read");
++}
++
+ #[tokio::test(start_paused = true)]
+ async fn cancellation_does_not_add_a_failure_or_cooldown() {
+     let entry = empty_cache_entry();
