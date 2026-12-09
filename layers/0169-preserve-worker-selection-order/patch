@@ -1,0 +1,94 @@
+diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+index ea3914a86f6c7ca57c724312de8f25c69345d9f6..cb586653d398393e295633550aa4adc312409396 100644
+--- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
++++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+@@ -1334,7 +1334,7 @@ async fn later_turn_denies_stdin_for_terminal_in_quarantined_default_secondary()
+     assert_ne!(success, Some(true));
+     assert_eq!(
+         output.as_deref(),
+-        Some("The terminal's environment `quarantined` is unavailable for this turn."),
++        Some("Selected environment `quarantined` is unavailable."),
+     );
+     let (output, success) = requests[4]
+         .function_call_output_content_and_success(LOCAL_CALL)
+diff --git a/codex-rs/core/tests/suite/mcp_executor_context_tests.rs b/codex-rs/core/tests/suite/mcp_executor_context_tests.rs
+index 53c389ec7cbbf2c8a78f453170f67753c3e2a633..3b8de2a01d7f0a42fb69f4e8274cf402870a953d 100644
+--- a/codex-rs/core/tests/suite/mcp_executor_context_tests.rs
++++ b/codex-rs/core/tests/suite/mcp_executor_context_tests.rs
+@@ -72,9 +72,9 @@ impl McpServerContributor<Config> for ExecutorSelectionRecorder {
+     }
+ }
+
+-/// Configuration and hosted contributors see every selection in ID order.
++/// Configuration and hosted contributors see the selected primary and workers in request order.
+ #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+-async fn thread_projection_includes_unavailable_selections_in_id_order() -> Result<()> {
++async fn thread_projection_includes_unavailable_selections_in_request_order() -> Result<()> {
+     skip_if_no_network!(Ok(()));
+     let server = start_mock_server().await;
+     let recorder = Arc::new(ExecutorSelectionRecorder::default());
+@@ -112,7 +112,7 @@ async fn thread_projection_includes_unavailable_selections_in_id_order() -> Resu
+             vec![ready.clone(), unavailable.clone()],
+         ] {
+             // These synthetic executor selections have no capability roots.
+-            let mut selections = requests
++            let selections = requests
+                 .iter()
+                 .cloned()
+                 .map(|request| TurnEnvironmentSelection::new(request, &[]))
+@@ -130,7 +130,6 @@ async fn thread_projection_includes_unavailable_selections_in_id_order() -> Resu
+                 })
+                 .await?;
+             thread.thread.current_mcp_config_and_runtime_context().await;
+-            selections.sort_by(|a, b| a.environment_id.cmp(&b.environment_id));
+             assert_eq!(thread.thread.environment_selections().await, selections);
+             {
+                 let observed = recorder
+diff --git a/codex-rs/core/tests/suite/remote_env.rs b/codex-rs/core/tests/suite/remote_env.rs
+index 18c29c539f5e7b6a73f68d0354b38b8e71688d3b..386dfe8f2fb0da954003cf1ec8e0e1c14f659969 100644
+--- a/codex-rs/core/tests/suite/remote_env.rs
++++ b/codex-rs/core/tests/suite/remote_env.rs
+@@ -3355,7 +3355,7 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
+             selected_capability_roots: Vec::new(),
+         }),
+     };
+-    let mut expected_environments = vec![remote_selection, local(test.config.cwd.clone())];
++    let expected_environments = vec![remote_selection, local(test.config.cwd.clone())];
+     let mut created_threads = test.thread_manager.subscribe_thread_created();
+
+     test.codex
+@@ -3389,7 +3389,6 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
+         .await
+         .context("timed out waiting for the subagent thread")??;
+     let child_thread = test.thread_manager.get_thread(child_thread_id).await?;
+-    expected_environments.sort_by(|a, b| a.environment_id.cmp(&b.environment_id));
+     assert_eq!(
+         child_thread.environment_selections().await,
+         expected_environments
+diff --git a/codex-rs/protocol/src/environment.rs b/codex-rs/protocol/src/environment.rs
+index a45647492ab8bd344f0880a609138682768d4470..1ef774f7cf7b45a0dd61e79ee39d2c63a1157b5c 100644
+--- a/codex-rs/protocol/src/environment.rs
++++ b/codex-rs/protocol/src/environment.rs
+@@ -138,17 +138,17 @@ pub struct TurnEnvironmentSelection {
+ }
+
+ impl TurnEnvironmentSelection {
+-    /// Capture requests in ID order so equality, startup, and discovery ignore caller order.
++    /// Preserve selection order: startup and child admission distinguish the
++    /// first environment from optional workers. Sorting can grant a worker
++    /// the primary's role merely because its ID sorts before "local".
+     pub fn select_all(
+         requests: Vec<TurnEnvironmentRequest>,
+         roots: &[SelectedCapabilityRoot],
+     ) -> Vec<Self> {
+-        let mut selections: Vec<_> = requests
++        requests
+             .into_iter()
+             .map(|request| Self::new(request, roots))
+-            .collect();
+-        selections.sort_by(|a, b| a.environment_id.cmp(&b.environment_id));
+-        selections
++            .collect()
+     }
+
+     /// Attaches this environment's roots before the selection enters runtime state.
