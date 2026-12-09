@@ -1257,9 +1257,8 @@ impl ThreadManager {
     /// Select the app-server catalog using the same owner as thread requests.
     pub fn models_manager_for_config(&self, config: &Config) -> SharedModelsManager {
         self.state.model_catalog.for_config(
-            &config.model_provider,
+            config,
             config.model_catalog.as_ref(),
-            config.features.enabled(Feature::ApiKeyModelDiscovery),
             self.catalog_auth_context(config),
             /*same_owner*/ true,
         )
@@ -1332,6 +1331,17 @@ impl ThreadManager {
         self.state
             .model_catalog
             .set_api_key_model_discovery_enabled(enabled);
+    }
+
+    /// Publishes the latest validated custom-model aliases used by model discovery.
+    pub fn replace_custom_models(
+        &self,
+        custom_models: HashMap<String, codex_models_manager::CustomModelConfig>,
+    ) {
+        self.state
+            .model_catalog
+            .manager
+            .replace_custom_models(custom_models);
     }
 
     pub async fn list_models(
@@ -2167,9 +2177,7 @@ impl ThreadManagerState {
         session_source: &SessionSource,
     ) -> SharedModelsManager {
         let manager = self.model_catalog.for_thread(
-            &config.model_provider,
-            config.model_catalog.as_ref(),
-            config.features.enabled(Feature::ApiKeyModelDiscovery),
+            config,
             provider_auth.clone(),
             Arc::ptr_eq(&provider_auth.credentials, &self.auth_manager),
             originator,
