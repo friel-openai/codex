@@ -19,15 +19,17 @@ use self::callbacks::spawn_notification;
 use self::callbacks::spawn_tool;
 use self::conversions::cell_tool_kind;
 use self::types::CellCommand;
+use self::types::CellCommandReceiver;
 pub(crate) use self::types::CellError;
 pub(crate) use self::types::CellEventFuture;
 pub(crate) use self::types::CellHandle;
 pub(crate) use self::types::CellHost;
 pub(crate) use self::types::CellState;
 pub(crate) use self::types::CellToolCall;
+use self::types::CommandSlot;
 pub(crate) use self::types::CompletionCommit;
-use self::types::CompletionDelivery;
-use self::types::ObservationDelivery;
+pub(crate) use self::types::CompletionDelivery;
+pub(crate) use self::types::ObservationDelivery;
 use crate::TaskFailureHandler;
 use crate::output::OutputCollector;
 use crate::runtime::PendingRuntimeMode;
@@ -64,26 +66,35 @@ impl CellActor {
         let (event_tx, event_rx) = runtime_event_channel(request.output_truncation);
         let output = OutputCollector::new(request.output_truncation);
         let (command_tx, command_rx) = mpsc::unbounded_channel();
+        let pending_command = Arc::new(std::sync::Mutex::new(CommandSlot::default()));
+        let command_permit = Arc::new(tokio::sync::Semaphore::new(1));
         let (initial_response_tx, initial_response_rx) = oneshot::channel();
-        let (runtime_tx, runtime_control_tx, runtime_terminate_handle) = spawn_runtime(
-            stored_values,
-            request,
-            event_tx,
-            PendingRuntimeMode::PauseUntilResumed,
-            task_failure_handler.clone(),
-        )?;
-        let handle = CellHandle::new(command_tx, Arc::clone(&cell_state));
+        let (runtime_tx, runtime_control_tx, runtime_terminate_handle, runtime_stopped) =
+            spawn_runtime(
+                stored_values,
+                request,
+                event_tx,
+                PendingRuntimeMode::PauseUntilResumed,
+                task_failure_handler.clone(),
+            )?;
+        let handle = CellHandle::new(
+            command_tx,
+            Arc::clone(&pending_command),
+            Arc::clone(&command_permit),
+            Arc::clone(&cell_state),
+        );
         let task = run_cell(
             host,
             CellContext {
                 runtime_tx,
                 runtime_control_tx,
                 runtime_terminate_handle,
+                runtime_stopped,
                 cell_state,
                 output,
             },
             event_rx,
-            command_rx,
+            CellCommandReceiver::new(command_rx, pending_command, command_permit),
             Observer {
                 observation: initial_observation,
                 response_tx: initial_response_tx,
@@ -100,6 +111,7 @@ struct CellContext {
     runtime_tx: std::sync::mpsc::Sender<RuntimeCommand>,
     runtime_control_tx: std::sync::mpsc::Sender<RuntimeControlCommand>,
     runtime_terminate_handle: v8::IsolateHandle,
+    runtime_stopped: oneshot::Receiver<()>,
     cell_state: Arc<CellState>,
     output: OutputCollector,
 }
@@ -113,7 +125,7 @@ async fn run_cell<H: CellHost>(
     host: Arc<H>,
     context: CellContext,
     mut event_rx: RuntimeEventReceiver,
-    command_rx: mpsc::UnboundedReceiver<CellCommand>,
+    command_rx: CellCommandReceiver,
     initial_observer: Observer,
     task_failure_handler: Option<TaskFailureHandler>,
 ) {
@@ -121,10 +133,12 @@ async fn run_cell<H: CellHost>(
         runtime_tx,
         runtime_control_tx,
         runtime_terminate_handle,
+        runtime_stopped,
         cell_state,
         mut output,
     } = context;
     let cancellation_token = cell_state.cancellation_token();
+    let mut runtime_stopped = Some(runtime_stopped);
     let callback_cancellation_token = cancellation_token.child_token();
     let mut pending_tool_call_ids = Vec::new();
     let mut pending_frontier_ready = false;
@@ -134,6 +148,7 @@ async fn run_cell<H: CellHost>(
     let mut runtime_closed = false;
     let mut runtime_paused = false;
     let mut runtime_failure_reported = false;
+    let mut stopped_notified = false;
     let mut yield_timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>> = None;
     let mut notification_tasks = JoinSet::new();
     let mut tool_tasks = JoinSet::new();
@@ -179,7 +194,7 @@ async fn run_cell<H: CellHost>(
                     None => std::future::pending::<Option<CellCommand>>().await,
                 }
             } => {
-                let Some(CellCommand::Observe { observation, response_tx }) = maybe_command else {
+                let Some(CellCommand::Observe { observation, response_tx, permit: _permit }) = maybe_command else {
                     cancellation_token.cancel();
                     continue;
                 };
@@ -291,6 +306,10 @@ async fn run_cell<H: CellHost>(
                         task_failure_handler.as_ref(),
                     )
                     .await;
+                    await_runtime_stopped(&mut runtime_stopped).await;
+                    release_finished_buffers(&mut pending_tool_call_ids, &mut notification_tasks, &mut tool_tasks);
+                    #[cfg(test)]
+                    host.completed_buffers_released(pending_tool_call_ids.capacity(), notification_tasks.len(), tool_tasks.len());
                     host
                         .commit_completion(
                             HashMap::new(),
@@ -302,11 +321,16 @@ async fn run_cell<H: CellHost>(
                             Arc::clone(&cell_state),
                         )
                         .await;
-                    match cell_state.deliver_completion(
+                    let delivery = host.deliver_completion(
+                        &cell_state,
                         observer.take().map(|observer| observer.response_tx),
-                    ) {
+                    );
+                    host.cell_stopped();
+                    stopped_notified = true;
+                    match delivery {
                         CompletionDelivery::Delivered => break,
                         CompletionDelivery::Buffered => {}
+                        CompletionDelivery::Expired => break,
                         CompletionDelivery::Rejected(response_tx) => {
                             finish_termination(
                                 &cell_state,
@@ -404,6 +428,8 @@ async fn run_cell<H: CellHost>(
                             );
                             break;
                         }
+                        #[cfg(test)]
+                        host.completion_drain_started();
                         finish_callbacks(
                             &callback_cancellation_token,
                             &mut notification_tasks,
@@ -412,6 +438,10 @@ async fn run_cell<H: CellHost>(
                             task_failure_handler.as_ref(),
                         )
                         .await;
+                        await_runtime_stopped(&mut runtime_stopped).await;
+                        release_finished_buffers(&mut pending_tool_call_ids, &mut notification_tasks, &mut tool_tasks);
+                        #[cfg(test)]
+                        host.completed_buffers_released(pending_tool_call_ids.capacity(), notification_tasks.len(), tool_tasks.len());
                         host
                             .commit_completion(
                                 stored_value_writes,
@@ -419,11 +449,16 @@ async fn run_cell<H: CellHost>(
                                 Arc::clone(&cell_state),
                             )
                             .await;
-                        match cell_state.deliver_completion(
+                        let delivery = host.deliver_completion(
+                            &cell_state,
                             observer.take().map(|observer| observer.response_tx),
-                        ) {
+                        );
+                        host.cell_stopped();
+                        stopped_notified = true;
+                        match delivery {
                             CompletionDelivery::Delivered => break,
                             CompletionDelivery::Buffered => {}
+                            CompletionDelivery::Expired => break,
                             CompletionDelivery::Rejected(response_tx) => {
                                 finish_termination(
                                     &cell_state,
@@ -470,7 +505,33 @@ async fn run_cell<H: CellHost>(
         task_failure_handler.as_ref(),
     )
     .await;
+    await_runtime_stopped(&mut runtime_stopped).await;
+    release_finished_buffers(
+        &mut pending_tool_call_ids,
+        &mut notification_tasks,
+        &mut tool_tasks,
+    );
+    if !stopped_notified {
+        host.cell_stopped();
+    }
     host.closed().await;
+}
+
+fn release_finished_buffers(
+    pending_tool_call_ids: &mut Vec<String>,
+    notifications: &mut JoinSet<()>,
+    tools: &mut JoinSet<()>,
+) {
+    // Tool-call IDs and drained task sets are not part of the retained output budget.
+    *pending_tool_call_ids = Vec::new();
+    *notifications = JoinSet::new();
+    *tools = JoinSet::new();
+}
+
+async fn await_runtime_stopped(stopped: &mut Option<oneshot::Receiver<()>>) {
+    if let Some(stopped) = stopped.take() {
+        let _ = stopped.await;
+    }
 }
 
 /// Construct completion only after the terminal outcome is settled.
@@ -483,6 +544,7 @@ pub(crate) fn take_completed_event(
         content_items: output.take(),
         error_text,
         result_buffered_for: std::time::Duration::ZERO,
+        retention: None,
     }
 }
 
