@@ -207,7 +207,7 @@ impl ToolCallRuntime {
                 recorder.attach_direct_call_to_output(
                     &mut response.item,
                     recorded_call,
-                    &item_id_generator,
+                    &context_ids,
                 );
             }
             Ok(response)
@@ -730,6 +730,7 @@ mod tests {
                 tool_name: name.clone(),
                 supports_parallel: false,
                 calls: AtomicUsize::default(),
+                terminal_no_response: false,
             };
             if builtin {
                 registry.add(handler);

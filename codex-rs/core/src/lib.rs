@@ -74,6 +74,7 @@ pub use codex_thread::ThreadViewSettings;
 pub use codex_thread::TurnAdmissionState;
 pub use guardian::GuardianInferenceContext;
 pub use goal_supervisor::GoalSupervisorIdleShutdownGuard;
+pub use guardian::GuardianInferenceContext;
 pub use guardian::ScoreAuthorization as GuardianScoreAuthorization;
 pub use guardian::guardian_policy_model;
 pub use session::turn_context::TurnContext;

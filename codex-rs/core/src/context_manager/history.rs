@@ -584,7 +584,9 @@ impl ContextManager {
     pub(crate) fn restore_replayed_guardian_history(&mut self, history: Option<TranscriptHistory>) {
         if self.guardian_review_mode == GuardianContextMode::Independent {
             // An absent migration baseline must not expose the compacted model window.
-            self.review_history = Some(history.unwrap_or_default());
+            self.review_history = Some(history.unwrap_or_else(|| {
+                TranscriptHistory::new(/*generation*/ 0, self.review_budgeting)
+            }));
             return;
         }
         self.guardian_review_mode = if history.is_some() {
@@ -744,6 +746,51 @@ impl ContextManager {
         }
     }
 
+    /// Reserves the item's sampling sequence before a durable acceptance attempt.
+    pub(crate) fn prepare_item_sampling(&mut self, envelope: &mut ResponseItemEnvelope) {
+        self.sampling.record(envelope);
+    }
+
+    /// Capture a realtime input's retained provenance without copying or appending model history.
+    pub(crate) fn stage_realtime_input(
+        &mut self,
+        envelope: &mut ResponseItemEnvelope,
+    ) -> Arc<RetainedContext> {
+        let original_context = Arc::clone(&self.retained_context);
+        let original_revision = self.user_message_revision;
+        let captured = self.record_retained_message(
+            &envelope.item,
+            envelope.metadata.as_ref(),
+            user_authorization::RetainedMessageSource::Original,
+        );
+        if let Some(source) = envelope
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.retained_source.as_ref())
+        {
+            if captured.as_ref().is_some_and(|captured| {
+                captured.id == source.id && captured.complete == source.complete
+            }) {
+                Arc::make_mut(&mut self.retained_context).restore_source_revision(source);
+            }
+        } else if let Some(source) = captured {
+            envelope.metadata.get_or_insert_default().retained_source = Some(source);
+        }
+        self.user_message_revision = original_revision;
+        std::mem::replace(&mut self.retained_context, original_context)
+    }
+
+    /// Install staged provenance and append the accepted input only after its seal succeeds.
+    pub(crate) fn record_sealed_realtime_input(
+        &mut self,
+        envelope: &ResponseItemEnvelope,
+        retained_context: Arc<RetainedContext>,
+        policy: TruncationPolicy,
+    ) {
+        self.retained_context = retained_context;
+        self.replay_annotated_item(envelope, policy);
+    }
+
     /// Deferred reviewer replay must use the same current policy and persisted override as history.
     pub(crate) fn process_response_item_for_history(
         item: &ResponseItem,
@@ -758,6 +805,7 @@ impl ContextManager {
         let mut processed = item.clone();
         if let ResponseItem::FunctionCallOutput { output, .. }
         | ResponseItem::CustomToolCallOutput { output, .. } = &mut processed
+            && !metadata.is_some_and(|metadata| metadata.tool_audio_budget_applied)
         {
             // The override already includes the tool's serialization allowance.
             let policy = metadata
@@ -807,17 +855,6 @@ impl ContextManager {
             metadata: metadata.cloned(),
         };
         self.sampling.record(&mut processed);
-        if let ResponseItem::FunctionCallOutput { output, .. }
-        | ResponseItem::CustomToolCallOutput { output, .. } = &mut processed.item
-            && !metadata.is_some_and(|metadata| metadata.tool_audio_budget_applied)
-        {
-            // The override already includes the tool's serialization allowance.
-            let policy = metadata
-                .and_then(|metadata| metadata.history_truncation_token_limit)
-                .map(TruncationPolicy::Tokens)
-                .unwrap_or_else(|| with_serialization_allowance(policy));
-            truncate_function_output_payload(output, policy, estimate_tool_audio_tokens);
-        }
         if let Some(review_history) = &mut self.review_history
             && !is_guardian_context_message(item)
         {
@@ -1036,7 +1073,7 @@ impl ContextManager {
         self.restored_through_sequence = self
             .restored_through_sequence
             .min(self.sampling.last_sequence);
-        self.retained_context = Arc::default();
+        self.retained_context = Arc::new(self.retained_context.empty_with_same_limits());
         self.user_message_revision = self.user_message_revision.saturating_add(1);
         if let Some(review_history) = &mut self.review_history {
             review_history.reset(
@@ -1102,7 +1139,21 @@ impl ContextManager {
     /// Preserves parent model state while retaining the child's history generation.
     pub(crate) fn replace_shared_snapshot(&mut self, source: &Self) {
         let history_version = self.history_version.saturating_add(1);
-        *self = source.clone();
+        // A saved checkpoint must name the child's policy owner and respect the child's limits.
+        let retained_context = if self.retained_context.message_retention()
+            == source.retained_context.message_retention()
+        {
+            Arc::clone(&source.retained_context)
+        } else {
+            let mut retained = self.retained_context.empty_with_same_limits();
+            retained.restore(Some(&source.retained_context), &[]);
+            Arc::new(retained)
+        };
+        *self = Self {
+            context_ids: self.context_ids.clone(),
+            retained_context,
+            ..source.clone()
+        };
         self.history_version = history_version;
         // Guardian compares reset identities across asynchronous context capture. A parent
         // reset identity could equal the child's next reset and hide that intervening reset.
@@ -1118,7 +1169,7 @@ impl ContextManager {
         // Keep this exhaustive so new state must participate in fork validation. Shared
         // payload identities avoid comparing the full transcript at every fork checkpoint.
         let Self {
-            item_id_generator,
+            context_ids,
             sampling,
             restored_through_sequence,
             items,
@@ -1140,7 +1191,7 @@ impl ContextManager {
             reference_context_item,
             world_state_baseline,
         } = self;
-        Arc::ptr_eq(item_id_generator, &other.item_id_generator)
+        context_ids == &other.context_ids
             && sampling == &other.sampling
             && restored_through_sequence == &other.restored_through_sequence
             && Arc::ptr_eq(items, &other.items)

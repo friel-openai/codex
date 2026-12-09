@@ -2,7 +2,7 @@ use super::*;
 use crate::context::GuardianContextMode;
 use crate::context::is_guardian_context_message;
 use crate::context::world_state::WorldStateSnapshot;
-use crate::context_manager::is_user_turn_boundary;
+use crate::context_manager::is_instruction_turn_boundary;
 use codex_guardian_context::TranscriptHistory;
 use codex_history::ResponseItemEnvelope;
 use codex_history::ReviewInputRecord;
@@ -508,7 +508,7 @@ fn select_rollout_replay(rollout_items: &[RolloutItem]) -> RolloutReplaySelectio
             RolloutItem::ResponseItem(response_item) => {
                 let active_segment =
                     active_segment.get_or_insert_with(ActiveReplaySegment::default);
-                active_segment.counts_as_user_turn |= is_user_turn_boundary(&response_item.item);
+                active_segment.counts_as_user_turn |= is_instruction_turn_boundary(response_item);
             }
             RolloutItem::InterAgentCommunication(_) => {
                 let active_segment =
@@ -754,6 +754,16 @@ impl Session {
             .await
             .session_configuration
             .guardian_retention;
+        self.reconstruct_history_with_retention(turn_context, rollout_items, policy)
+    }
+
+    // Persistence repair already holds the session state lock while it owns the writer.
+    pub(super) fn reconstruct_history_with_retention(
+        &self,
+        turn_context: &TurnContext,
+        rollout_items: &[RolloutItem],
+        policy: Option<codex_protocol::protocol::GuardianRetentionPolicy>,
+    ) -> RolloutReconstruction {
         let retention = policy.map(|policy| codex_history::MessageRetention {
             thread_id: self.thread_id(),
             policy,
@@ -761,14 +771,16 @@ impl Session {
         ContextManager::reconstruct_rollout(
             rollout_items,
             &turn_context.session_source,
-            ContextManager::for_session(
-                turn_context.root_capabilities_restricted,
-                &turn_context.config.features,
-                turn_context.config.guardian_context_budgeting(),
-                // Reconstructing retained evidence may mint temporary revisions before restoring
-                // the durable originals. Replay must not consume the live thread's item sequence.
-                Self::new_item_id_generator(),
-            ),
+            |ids| {
+                ContextManager::for_session(
+                    turn_context.root_capabilities_restricted,
+                    &turn_context.config.features,
+                    turn_context.config.guardian_reuses_parent_compaction(),
+                    turn_context.config.guardian_context_budgeting(),
+                    ids,
+                    retention,
+                )
+            },
             turn_context.model_info().truncation_policy.into(),
             /*restore_review_input*/ true,
         )
@@ -782,10 +794,14 @@ impl ContextManager {
     pub(crate) fn reconstruct_rollout(
         rollout_items: &[RolloutItem],
         source: &SessionSource,
-        mut history: Self,
+        create_history: impl FnOnce(codex_thread_context_ids::ThreadContextIds) -> Self,
         truncation_policy: TruncationPolicy,
         restore_review_input: bool,
     ) -> RolloutReconstruction {
+        // Reconstruction may mint temporary revisions before restoring durable ones.
+        // Use an independent allocator for replay.
+        let ids = codex_history::context_ids_from_rollout(rollout_items);
+        let mut history = create_history(ids);
         // File IDs are immutable, so rejected audio remains rejected across rollback.
         let mut rejected_audio_file_ids = BTreeSet::new();
         for item in rollout_items {
