@@ -2628,7 +2628,7 @@ async fn relation_refresh_preserves_cold_ephemeral_agent_identity() -> Result<()
                 daybreak_program_propagation_enrolled: None,
                 turns: Vec::new(),
             }],
-            archived_thread_ids: std::collections::HashSet::new(),
+            archived_threads: std::collections::HashMap::new(),
         }),
     );
 

@@ -251,12 +251,12 @@ impl LocalAgentControl {
             history: Arc::new(history.items),
             rollout_path: stored_thread.rollout_path,
         });
-        if !initial_history
+        let Some(version) = initial_history
             .get_multi_agent_version()
-            .is_some_and(MultiAgentVersion::uses_v2_runtime)
-        {
+            .filter(|version| version.uses_v2_runtime())
+        else {
             return Err(CodexErr::ThreadNotFound(thread_id));
-        }
+        };
         let (session_source, _) = initial_history
             .get_resumed_session_sources()
             .unwrap_or((stored_source, None));
@@ -534,7 +534,7 @@ impl LocalAgentControl {
             self.reserve_agent_residency_slot(
                 &state,
                 &config,
-                MultiAgentVersion::V2,
+                version,
                 &membership,
                 Some(thread_id),
             )

@@ -138,7 +138,8 @@ pub(crate) struct Session {
     pub(super) checkpoint_admission_lock: Arc<Mutex<()>>,
     /// Orders retained-history mutations and their appends with writer recovery.
     /// Acquire after `state`; event producers may already hold `state` when persisting.
-    pub(super) persistence_repair_lock: Mutex<super::persistence_repair::PersistenceRepairState>,
+    pub(super) persistence_repair_lock:
+        Arc<Mutex<super::persistence_repair::PersistenceRepairState>>,
     /// Published only after surviving history is durable; the original Session stays alive.
     pub(super) repaired_persistence: OnceLock<super::persistence_repair::RepairedPersistence>,
     pub(crate) input_queue: InputQueue,
@@ -1308,7 +1309,6 @@ impl Session {
         }
         let guardian_evidence = Arc::new(crate::context::GuardianReviewEvidence::default());
         thread_extension_data.insert_arc(Arc::clone(&guardian_evidence));
-        crate::model_search::SearchOwner::restore(&thread_extension_data, &initial_history);
         let initial_rollout_ordinal = match (
             session_configuration.history_mode,
             &fork_persistence,
@@ -2426,7 +2426,7 @@ impl Session {
                 active_turn: Mutex::new(None),
                 async_hook_results,
                 checkpoint_admission_lock: Arc::new(Mutex::new(())),
-                persistence_repair_lock: Mutex::default(),
+                persistence_repair_lock: Default::default(),
                 repaired_persistence: OnceLock::new(),
                 input_queue: InputQueue::with_controller(
                     thread_id,
