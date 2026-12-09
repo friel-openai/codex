@@ -1,0 +1,5 @@
+Keep paginated history durable before SQLite advances
+
+Sync dirty records together at each rollout barrier. Reject ambiguous terminal records and stop the writer after a failed write or sync. Sync a recovered prefix before projecting it on Unix.
+
+Rotate by renaming the synced inode and syncing its directory entries. Keep the previous checkpoint when publication is uncertain.

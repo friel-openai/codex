@@ -1,0 +1,5 @@
+Reject disputed history before freezing or rotating a paginated rollout
+
+Compare the committed checkpoint with the physical source before repairing ordinals or staging an append. Refuse disagreements in either direction at EOF and preserve the predecessor exception. Check for an outstanding write error before syncing or publishing a staged inode.
+
+Keep synthetic header changes the same length as their committed projection. Verify that an intentionally renumbered fixture cannot be frozen over the old checkpoint.

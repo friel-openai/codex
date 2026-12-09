@@ -1,0 +1,3 @@
+Fail the turn when its local paginated history cannot be saved
+
+Carry write failures across rotations without holding the writer lock open. Stop tool admission and cancel execution while allowing terminal error delivery to clients and parent agents. Keep post-append metadata updates and idempotent realtime seals retryable when the file barrier has not failed.

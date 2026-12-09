@@ -1,0 +1,591 @@
+diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
+index 08913935f91609bee0d30295755ddac7d374a10c..ea3686fcdc04e3ecd1a4bc3df5e33ff8932a1cba 100644
+--- a/codex-rs/core/src/session/mod.rs
++++ b/codex-rs/core/src/session/mod.rs
+@@ -3983,6 +3983,25 @@ impl Session {
+             ))
+             .await;
+         }
++        // Parent delivery and realtime use the original event. A failed write
++        // must not expose its result through any of these other consumers.
++        if let Some(error) = self.history_write_error() {
++            if matches!(
++                legacy_source,
++                EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_)
++            ) {
++                turn_context
++                    .terminal_error
++                    .lock()
++                    .await
++                    .replace(error.to_error_event(/*message_prefix*/ None));
++                self.maybe_publish_terminal_agent_result(turn_context, &legacy_source)
++                    .await;
++                self.maybe_clear_realtime_handoff_for_event(&legacy_source)
++                    .await;
++            }
++            return;
++        }
+         self.maybe_publish_terminal_agent_result(turn_context, &legacy_source)
+             .await;
+         self.maybe_mirror_event_text_to_realtime(&legacy_source)
+@@ -4184,9 +4203,9 @@ impl Session {
+             .await;
+     }
+
+-    async fn send_event_raw_with_persistence<T>(
++    async fn send_event_raw_with_persistence<T: Default>(
+         &self,
+-        event: Event,
++        mut event: Event,
+         persist: bool,
+         metadata: Option<RolloutEventMetadata>,
+         at_publication: impl FnOnce() -> T,
+@@ -4241,6 +4260,31 @@ impl Session {
+         if flush_guardian_completion && let Err(err) = self.flush_rollout().await {
+             warn!("failed to flush completed Guardian review: {err}");
+         }
++        if let Some(error) = self.history_write_error() {
++            let error = error.to_error_event(/*message_prefix*/ None);
++            let previous = match &mut event.msg {
++                EventMsg::TurnComplete(completed) => {
++                    completed.last_agent_message = None;
++                    completed.error.replace(error.clone())
++                }
++                EventMsg::TurnAborted(aborted) => aborted.error.replace(error.clone()),
++                EventMsg::Error(_) | EventMsg::ShutdownComplete | EventMsg::TurnStarted(_) => {
++                    self.deliver_event_raw(event).await;
++                    return T::default();
++                }
++                _ => return T::default(),
++            };
++            // Older consumers and private reviewers may only inspect Error.
++            if previous.as_ref() != Some(&error) {
++                self.deliver_event_raw(Event {
++                    id: event.id.clone(),
++                    msg: EventMsg::Error(error),
++                })
++                .await;
++            }
++            self.deliver_event_raw(event).await;
++            return T::default();
++        }
+         // Freeze timing after awaited preparation. Host predicates and observers
+         // run in the caller, outside both the history and timing locks.
+         let captured = at_publication();
+@@ -6602,6 +6646,14 @@ impl Session {
+         Ok(true)
+     }
+
++    pub(crate) fn history_write_error(&self) -> Option<CodexErr> {
++        self.live_thread().is_some_and(LiveThread::write_failed).then(|| {
++            CodexErr::Fatal(
++                "Conversation history could not be saved. Restart this thread and check whether commands already ran before retrying them.".to_owned(),
++            )
++        })
++    }
++
+     pub(crate) fn persistence_restart_required(&self) -> bool {
+         self.persistence_restart_required.load(Ordering::Acquire)
+             || self
+diff --git a/codex-rs/core/src/session/rollout_budget.rs b/codex-rs/core/src/session/rollout_budget.rs
+index 127ae038c4228c3dca43a6d75b2fc7c035039033..d0cafc40bb0d003258fa708567f3e1d6e0da3caf 100644
+--- a/codex-rs/core/src/session/rollout_budget.rs
++++ b/codex-rs/core/src/session/rollout_budget.rs
+@@ -66,6 +66,9 @@ impl Session {
+
+     /// Return the diagnostic for a refused tool or propagate an accounting error.
+     pub(crate) fn tool_start_denial(&self) -> CodexResult<Option<String>> {
++        if let Some(error) = self.history_write_error() {
++            return Err(error);
++        }
+         match self.check_rollout_budget() {
+             Ok(()) => Ok(None),
+             Err(error) => match error.details() {
+diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
+index cc4132804ae09caa7fd207a92798200f6a35aaf9..648ca0c732bdfbbe60f9b5bf5f7d99fa21943b40 100644
+--- a/codex-rs/core/src/session/tests.rs
++++ b/codex-rs/core/src/session/tests.rs
+@@ -7123,6 +7123,19 @@ async fn open_thread_persistence(session: &mut Session) -> PathBuf {
+ async fn open_thread_persistence_with_mode(
+     session: &mut Session,
+     persistence_mode: ThreadPersistenceMode,
++) -> PathBuf {
++    open_thread_persistence_with_history_mode(
++        session,
++        persistence_mode,
++        ThreadHistoryMode::default(),
++    )
++    .await
++}
++
++async fn open_thread_persistence_with_history_mode(
++    session: &mut Session,
++    persistence_mode: ThreadPersistenceMode,
++    history_mode: ThreadHistoryMode,
+ ) -> PathBuf {
+     let config = session.get_config().await;
+     let live_thread = LiveThread::create(
+@@ -7143,7 +7156,7 @@ async fn open_thread_persistence_with_mode(
+             dynamic_tools: session.dynamic_tools().await.to_vec(),
+             selected_capability_roots: Vec::new(),
+             multi_agent_version: None,
+-            history_mode: Default::default(),
++            history_mode,
+             subagent_history_start_ordinal: None,
+             history_base: None,
+             last_inherited_turn_id: None,
+@@ -7173,6 +7186,73 @@ async fn open_thread_persistence_with_mode(
+         .expect("thread should have rollout path")
+ }
+
++#[tokio::test]
++async fn paginated_writer_failure_cannot_publish_a_successful_turn() {
++    for fail_before_completion in [false, true] {
++        let (mut session, turn, rx) = make_session_and_context_with_rx().await;
++        let path = open_thread_persistence_with_history_mode(
++            Arc::get_mut(&mut session).unwrap(),
++            ThreadPersistenceMode::Durable,
++            ThreadHistoryMode::Paginated,
++        )
++        .await;
++        // Opening this file will fail even on systems that ignore permission bits.
++        std::fs::create_dir_all(&path).unwrap();
++        if fail_before_completion {
++            session
++                .spawn_task(
++                    Arc::clone(&turn),
++                    Vec::new(),
++                    NeverEndingTask {
++                        kind: TaskKind::Regular,
++                        listen_to_cancellation_token: true,
++                    },
++                )
++                .await;
++            let item = RolloutItem::ResponseItem(user_message("cannot save").into());
++            assert!(!session.persist_rollout_items(&[item]).await);
++            assert!(session.tool_start_denial().is_err());
++        } else {
++            session
++                .send_event(
++                    &turn,
++                    EventMsg::TurnComplete(TurnCompleteEvent {
++                        root_turn_id: None,
++                        turn_id: turn.sub_id.clone(),
++                        last_agent_message: Some("success".to_owned()),
++                        error: None,
++                        started_at: None,
++                        completed_at: None,
++                        duration_ms: None,
++                        time_to_first_token_ms: None,
++                    }),
++                )
++                .await;
++        }
++        let terminal = timeout(Duration::from_secs(5), async {
++            let mut reported_error = false;
++            loop {
++                match rx.recv().await.expect("event").msg {
++                    EventMsg::Error(error) => {
++                        reported_error |= error.message.contains("whether commands already ran");
++                    }
++                    EventMsg::TurnComplete(completed) => {
++                        assert!(reported_error, "report failure before turn completion");
++                        break completed;
++                    }
++                    _ => {}
++                }
++            }
++        })
++        .await
++        .expect("the task should stop and report a failed turn");
++        assert!(terminal.error.is_some());
++        assert!(terminal.last_agent_message.is_none());
++        assert!(session.persistence_restart_required());
++        assert!(session.tool_start_denial().is_err());
++    }
++}
++
+ pub(crate) async fn attach_thread_persistence(session: &mut Session) -> PathBuf {
+     let rollout_path = open_thread_persistence(session).await;
+     session
+diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
+index bab52190d402b0eb299efbdc23a2d2688f673495..3012eb528da7168257a6856c51d0d0f901f97a57 100644
+--- a/codex-rs/core/src/tasks/mod.rs
++++ b/codex-rs/core/src/tasks/mod.rs
+@@ -501,6 +501,9 @@ impl Session {
+         let ctx = Arc::clone(&turn_context);
+         let task_for_run = Arc::clone(&task);
+         let task_cancellation_token = cancellation_token.child_token();
++        // Stop work on a failed history write without cancelling terminal error delivery.
++        let execution = task_cancellation_token.child_token();
++        let failure_cancellation = execution.clone();
+         // Task-owned turn spans keep a core-owned span open for the
+         // full task lifecycle after the submission dispatch span ends.
+         let reasoning_effort = turn_context.effective_reasoning_effort_for_tracing();
+@@ -525,13 +528,16 @@ impl Session {
+             let mut ctx_for_finish = Arc::clone(&ctx);
+             let mut _tool_result_capture = None;
+             let mut task_result = async {
++                if let Some(error) = session.history_write_error() {
++                    return Err(error);
++                }
+                 let input = match host_admission {
+                     Some(provider) => admission::admit(
+                         &session,
+                         &ctx,
+                         task_kind,
+                         provider.as_ref(),
+-                        &task_cancellation_token,
++                        &execution,
+                     ).await?,
+                     None => task_input,
+                 };
+@@ -547,7 +553,7 @@ impl Session {
+                         Arc::clone(&session),
+                         ctx,
+                         input,
+-                        task_cancellation_token.child_token(),
++                        execution.child_token(),
+                     )
+                     .instrument(trace_span!("session_task.run"))
+                     .await
+@@ -586,9 +592,9 @@ impl Session {
+                     } else {
+                         RunTurnProviderStartup::Ready(None)
+                     };
+-                    RegularTask::run_turns(Arc::clone(&session), Arc::clone(&ctx_for_finish), Vec::new(), requirements, provider_startup, task_cancellation_token.child_token()).await
++                    RegularTask::run_turns(Arc::clone(&session), Arc::clone(&ctx_for_finish), Vec::new(), requirements, provider_startup, execution.child_token()).await
+                 } else {
+-                    Arc::clone(&task_for_run).run_pending_input_continuation(Arc::clone(&session), Arc::clone(&ctx_for_finish), task_cancellation_token.child_token()).await
++                    Arc::clone(&task_for_run).run_pending_input_continuation(Arc::clone(&session), Arc::clone(&ctx_for_finish), execution.child_token()).await
+                 };
+             }
+             done_clone.notify_waiters();
+@@ -600,7 +606,12 @@ impl Session {
+                 &turn_context,
+             );
+         }
+-        let handle = tokio::spawn(storage_originator.scope(task_future));
++        let session = Arc::clone(self);
++        let handle = tokio::spawn(storage_originator.scope(async move {
++            session
++                .cancel_work_on_history_failure(failure_cancellation, task_future)
++                .await;
++        }));
+         let timer = turn_context
+             .session_telemetry
+             .start_timer(TURN_E2E_DURATION_METRIC, &[])
+@@ -691,7 +702,7 @@ impl Session {
+         self: &Arc<Self>,
+         sub_id: String,
+     ) {
+-        if !self.has_pending_turn_start_work().await {
++        if self.history_write_error().is_some() || !self.has_pending_turn_start_work().await {
+             return;
+         }
+
+@@ -919,6 +930,26 @@ impl Session {
+         }
+     }
+
++    /// Let in-flight tools unwind and finish the turn even when persistence fails.
++    async fn cancel_work_on_history_failure(
++        &self,
++        execution: CancellationToken,
++        task: impl std::future::Future<Output = ()>,
++    ) {
++        let Some(live_thread) = self.live_thread() else {
++            return task.await;
++        };
++        tokio::pin!(task);
++        tokio::select! {
++            biased;
++            () = live_thread.wait_for_write_failure() => {
++                execution.cancel();
++                task.await;
++            }
++            () = &mut task => {}
++        }
++    }
++
+     /// Closes admission, or returns the regular turn's sampling state if a steer won the race.
+     #[expect(
+         clippy::await_holding_invalid_type,
+@@ -929,6 +960,10 @@ impl Session {
+         turn_context: Arc<TurnContext>,
+         task_result: SessionTaskResult,
+     ) -> TaskFinishAction {
++        let task_result = match self.history_write_error() {
++            Some(error) => Err(error),
++            None => task_result,
++        };
+         let successful = task_result.is_ok();
+         let (regular_output, abort, task_error) = match task_result {
+             Ok(output) => (output, None, None),
+@@ -1263,6 +1298,11 @@ impl Session {
+         drop(outcome_handoff);
+         // A parent interrupt must not let an idle contributor restart the child.
+         if cleared_active_turn && !sampling_interrupted {
++            let idle_cause = if self.history_write_error().is_some() {
++                ThreadIdleCause::Failed
++            } else {
++                idle_cause
++            };
+             self.emit_thread_idle_lifecycle_if_idle(idle_cause).await;
+         }
+         // Private reviewers already flushed the terminal event before delivering it.
+diff --git a/codex-rs/thread-store/src/live_thread.rs b/codex-rs/thread-store/src/live_thread.rs
+index 52a1753c23ac6633e2fe149bb36795e47c64fa6c..700d2cf054ec5c8edd8330e8c78a3a75956b2eb3 100644
+--- a/codex-rs/thread-store/src/live_thread.rs
++++ b/codex-rs/thread-store/src/live_thread.rs
+@@ -473,6 +473,13 @@ impl LiveThread {
+             .persist_appended_items(raw_items)
+             .await
+             .inspect_err(|error| {
++                // A stale or missing writer also means this handle lost its append.
++                // Never mark a replacement writer or a retryable metadata update.
++                if self.history_mode == ThreadHistoryMode::Paginated
++                    && let Some(writer) = &self.local_writer
++                {
++                    writer.write_failed.send_replace(true);
++                }
+                 if self.local_writer.is_some()
+                     && matches!(error, ThreadStoreError::ThreadNotFound { .. })
+                 {
+@@ -930,10 +937,10 @@ impl LiveThread {
+     }
+
+     fn ensure_persistence_available(&self, operation: &str) -> ThreadStoreResult<()> {
+-        if self.persistence_restart_required.load(Ordering::Acquire) {
++        if self.persistence_restart_required() {
+             return Err(ThreadStoreError::Conflict {
+                 message: format!(
+-                    "cannot {operation} for thread {}; checkpoint persistence is indeterminate and the thread must be restarted",
++                    "cannot {operation} for thread {}; history persistence is indeterminate and the thread must be restarted",
+                     self.thread_id
+                 ),
+             });
+@@ -941,12 +948,29 @@ impl LiveThread {
+         Ok(())
+     }
+
+-    /// Returns whether checkpoint publication lost a durability acknowledgement.
++    /// Reports a failed local history write, independently of a checkpoint in progress.
++    pub fn write_failed(&self) -> bool {
++        self.local_writer
++            .as_ref()
++            .is_some_and(|writer| *writer.write_failed.borrow())
++    }
++
++    /// Waits for a failed write on this recorder, including across segment rotations.
++    pub async fn wait_for_write_failure(&self) {
++        let Some(writer) = &self.local_writer else {
++            return std::future::pending().await;
++        };
++        let mut failure = writer.write_failed.subscribe();
++        // The borrowed writer keeps the sender alive for the entire wait.
++        let _ = failure.wait_for(|failed| *failed).await;
++    }
++
++    /// Returns whether history publication lost a durability acknowledgement.
+     ///
+     /// Session code uses the same fence before starting a new turn so cancellation of the
+     /// compaction caller cannot hide an indeterminate background publication.
+     pub fn persistence_restart_required(&self) -> bool {
+-        self.persistence_restart_required.load(Ordering::Acquire)
++        self.persistence_restart_required.load(Ordering::Acquire) || self.write_failed()
+     }
+
+     pub async fn load_history(
+diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
+index 3ee65bba3d61f91cfb1be956d03a03bacae84180..b57285522f6ff0ed129bbf5c96043154bfc809ef 100644
+--- a/codex-rs/thread-store/src/local/live_writer.rs
++++ b/codex-rs/thread-store/src/local/live_writer.rs
+@@ -99,8 +99,7 @@ pub(super) async fn create_thread(
+             return Err(error);
+         }
+     }
+-    let writer_id = Arc::downgrade(&writer_lock);
+-    store
++    let writer_id = store
+         .insert_live_recorder(
+             thread_id,
+             recorder,
+@@ -465,8 +464,7 @@ pub(super) async fn resume_thread(
+             ),
+         });
+     }
+-    let writer_id = Arc::downgrade(&writer_lock);
+-    store
++    let writer_id = store
+         .insert_live_recorder(
+             params.thread_id,
+             recorder,
+@@ -1224,7 +1222,7 @@ async fn live_writer_parts_for(
+         // Shutdown and reopen reuse the thread ID. Check the writer while holding
+         // the same per-thread lock that protects enqueue, before recovering it.
+         if let Some(expected) = expected_writer
+-            && !expected.ptr_eq(&Arc::downgrade(&entry.writer_lock))
++            && !expected.lock.ptr_eq(&Arc::downgrade(&entry.writer_lock))
+         {
+             return Err(ThreadStoreError::Conflict {
+                 message: format!(
+@@ -1347,7 +1345,10 @@ async fn write_and_project_reserved(
+             }
+             RolloutWriteOp::Flush => return Ok(()),
+             RolloutWriteOp::Persist => {
+-                recorder.persist().await.map_err(thread_store_io_error)?;
++                if let Err(error) = recorder.persist().await {
++                    mark_paginated_write_failure(store, thread_id).await;
++                    return Err(thread_store_io_error(error));
++                }
+                 let mut live_recorders = store.live_recorders.lock().await;
+                 let entry = live_recorders
+                     .get_mut(&thread_id)
+@@ -1366,7 +1367,14 @@ async fn write_and_project_reserved(
+             )
+             .await?;
+         }
+-        durable_write(&recorder, write_op, cursor).await?;
++        if let Err(error) = durable_write(&recorder, write_op, cursor).await {
++            // Realtime seals can retry the same flush if opening a directory
++            // failed. A rejected append or failed writeback is never retryable.
++            if !is_flush || recorder.check_writer_failure().is_err() {
++                mark_paginated_write_failure(store, thread_id).await;
++            }
++            return Err(error);
++        }
+     }
+     if inherited_legacy_reference {
+         disable_inherited_legacy_history_projection(store, thread_id, rollout_id).await?;
+@@ -1474,6 +1482,15 @@ pub(super) async fn invalidate_segmented_legacy_projection(
+     }
+ }
+
++/// Called under the per-thread writer reservation, before any SQLite metadata updates.
++async fn mark_paginated_write_failure(store: &LocalThreadStore, thread_id: ThreadId) {
++    if let Some(entry) = store.live_recorders.lock().await.get(&thread_id)
++        && entry.history_mode == ThreadHistoryMode::Paginated
++    {
++        entry.write_failed.send_replace(true);
++    }
++}
++
+ async fn durable_write(
+     recorder: &RolloutRecorder,
+     write: RolloutWriteOp,
+diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
+index f0a5681b446311804afae813df856325024acc21..d70fc3771e014830c028db4f1da1af9aa81c31e8 100644
+--- a/codex-rs/thread-store/src/local/mod.rs
++++ b/codex-rs/thread-store/src/local/mod.rs
+@@ -224,7 +224,12 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
+ type WriterLockGuard = Arc<codex_rollout::WriterLockGuard>;
+
+ /// Identifies one local writer across segment rotations without keeping it open.
+-pub(crate) type LocalWriterId = std::sync::Weak<codex_rollout::WriterLockGuard>;
++#[derive(Clone)]
++pub(crate) struct LocalWriterId {
++    lock: std::sync::Weak<codex_rollout::WriterLockGuard>,
++    /// Sticky for this writer's lifetime, shared with every clone of LiveThread.
++    pub(crate) write_failed: tokio::sync::watch::Sender<bool>,
++}
+
+ fn writer_lock_error(error: std::io::Error) -> ThreadStoreError {
+     if error.kind() == std::io::ErrorKind::WouldBlock {
+@@ -245,8 +250,8 @@ struct LiveRecorderEntry {
+     /// Segment rotation installs this before shutting down the previous recorder so cancellation
+     /// or a transient post-commit reopen failure cannot reuse a recorder whose task has exited.
+     recovery: Option<LiveRecorderRecovery>,
+-    /// The rename succeeded but its directory sync failed.
+-    publication_uncertain: bool,
++    /// A paginated append or a rollout publication could not be confirmed.
++    write_failed: tokio::sync::watch::Sender<bool>,
+     // Rollout projection rows are keyed by immutable rollout ID, not the stable thread ID used
+     // to find this live writer.
+     rollout_id: ThreadId,
+@@ -272,13 +277,18 @@ struct LiveRecorderEntry {
+
+ impl LiveRecorderEntry {
+     fn check_writer_failure(&self) -> ThreadStoreResult<()> {
+-        if self.publication_uncertain {
++        if *self.write_failed.borrow() {
+             return Err(ThreadStoreError::Conflict {
+                 message: "rollout publication is indeterminate. Preserve history and restart before continuing".to_owned(),
+             });
+         }
+         self.recorder
+             .check_writer_failure()
++            .inspect_err(|_| {
++                if self.history_mode == ThreadHistoryMode::Paginated {
++                    self.write_failed.send_replace(true);
++                }
++            })
+             .map_err(|error| ThreadStoreError::Internal {
+                 message: error.to_string(),
+             })
+@@ -1534,16 +1544,20 @@ impl LocalThreadStore {
+         history_mode: ThreadHistoryMode,
+         writer_lock: WriterLockGuard,
+         persistence_mode: ThreadPersistenceMode,
+-    ) -> ThreadStoreResult<()> {
++    ) -> ThreadStoreResult<LocalWriterId> {
+         match self.live_recorders.lock().await.entry(thread_id) {
+             Entry::Occupied(entry) => Err(ThreadStoreError::InvalidRequest {
+                 message: format!("thread {} already has a live local writer", entry.key()),
+             }),
+             Entry::Vacant(entry) => {
++                let writer_id = LocalWriterId {
++                    lock: Arc::downgrade(&writer_lock),
++                    write_failed: tokio::sync::watch::Sender::new(false),
++                };
+                 entry.insert(LiveRecorderEntry {
+                     recorder,
+                     recovery: None,
+-                    publication_uncertain: false,
++                    write_failed: writer_id.write_failed.clone(),
+                     rollout_id,
+                     history_mode,
+                     writer_lock,
+@@ -1553,7 +1567,7 @@ impl LocalThreadStore {
+                     legacy_history_projection_enabled: true,
+                     legacy_history_builder_needs_rebuild: false,
+                 });
+-                Ok(())
++                Ok(writer_id)
+             }
+         }
+     }
+diff --git a/codex-rs/thread-store/src/local/pending_thread_metadata_tests.rs b/codex-rs/thread-store/src/local/pending_thread_metadata_tests.rs
+index 614f18dd257070a084b8591330f7db46cb67e971..db41be24cdd18c3abc9a92d789b9a85ca1f32ee7 100644
+--- a/codex-rs/thread-store/src/local/pending_thread_metadata_tests.rs
++++ b/codex-rs/thread-store/src/local/pending_thread_metadata_tests.rs
+@@ -94,6 +94,7 @@ async fn paginated_metadata_write_failure_stays_pending_until_retry() {
+         .await
+         .expect_err("failed index writes must remain pending");
+     assert!(error.to_string().contains("metadata write rejected"));
++    assert!(!live_thread.persistence_restart_required());
+     assert_eq!(
+         runtime.get_thread(thread_id).await.expect("read index"),
+         None
+diff --git a/codex-rs/thread-store/src/local/segment.rs b/codex-rs/thread-store/src/local/segment.rs
+index dffab212dc857a3d43f65db04755fcc8cd5f738a..f35c99438b673bcc7004cf99afbb74b2a83fdb68 100644
+--- a/codex-rs/thread-store/src/local/segment.rs
++++ b/codex-rs/thread-store/src/local/segment.rs
+@@ -911,7 +911,7 @@ async fn append_checkpoint_atomically_reserved(
+     };
+     if let StableRolloutPublication::DurabilityUnknown { error } = publication {
+         if let Some(entry) = store.live_recorders.lock().await.get_mut(&thread_id) {
+-            entry.publication_uncertain = true;
++            entry.write_failed.send_replace(true);
+         }
+         return Ok(AtomicCheckpointAppend::Indeterminate { error });
+     }
+@@ -1437,7 +1437,7 @@ async fn freeze_thread_segment_reserved_with_publication(
+             // The rename is visible but the old inode can reappear after host loss.
+             // Keep its checkpoint and rows until publication is known to be durable.
+             if let Some(entry) = store.live_recorders.lock().await.get_mut(&thread_id) {
+-                entry.publication_uncertain = true;
++                entry.write_failed.send_replace(true);
+             }
+             return Ok(result);
+         }

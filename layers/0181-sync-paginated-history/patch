@@ -1,0 +1,1368 @@
+diff --git a/codex-rs/rollout/src/compression.rs b/codex-rs/rollout/src/compression.rs
+index 36c24bf6583747e36de12ce07c1148bed9007be3..e5e515a4d9d212c4fdda7a20eaaf6c2025c55455 100644
+--- a/codex-rs/rollout/src/compression.rs
++++ b/codex-rs/rollout/src/compression.rs
+@@ -125,7 +125,6 @@ pub async fn open_rollout_line_reader_exact(path: &Path) -> io::Result<RolloutLi
+ }
+
+ /// Returns the compressed `.jsonl.zst` path for a rollout path.
+-#[cfg(test)]
+ pub(crate) fn compressed_rollout_path(path: &Path) -> PathBuf {
+     path::compressed_rollout_path(path)
+ }
+@@ -203,14 +202,15 @@ pub(crate) fn materialize_rollout_with_checkpoint(
+         {
+             let mut staged = File::open(output.path())?;
+             crate::recorder::rollout_needs_newline_for_append(&mut staged)?;
+-            if checkpoint.is_some() {
+-                crate::ordinal::ordinal_state_for_rollout(&mut staged, path, checkpoint)?;
+-            }
++            crate::ordinal::ordinal_state_for_rollout(&mut staged, path, checkpoint)?;
+         }
+         stage = "sync";
+         output.as_file().sync_all()?;
+         stage = "publish";
+         persist_temp_file_noclobber(output, plain_path.as_path())?;
++        // Keep the archive until the new name survives a reboot.
++        #[cfg(unix)]
++        crate::recorder::sync_rollout_directories(&plain_path)?;
+         drop(input);
+         stage = "remove_source";
+         match std::fs::remove_file(compressed_path.as_path()) {
+diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
+index bd9ae4796f194c5af42995427559cd0bcb63704a..83dfd7378b57515d75e39152b209ad5ce1b8532a 100644
+--- a/codex-rs/rollout/src/lib.rs
++++ b/codex-rs/rollout/src/lib.rs
+@@ -22,6 +22,8 @@ mod persistence_metrics;
+ pub(crate) mod policy;
+ mod record_loader;
+ pub(crate) mod recorder;
++#[cfg(unix)]
++pub use recorder::sync_rollout_directories;
+ mod reference;
+ mod reverse_jsonl_scanner;
+ mod review_input;
+diff --git a/codex-rs/rollout/src/ordinal.rs b/codex-rs/rollout/src/ordinal.rs
+index 489cdde68600869796ca75db64d40d6cd665a8ab..384e268f7917b9dff37798dfcf70b22837ce72c5 100644
+--- a/codex-rs/rollout/src/ordinal.rs
++++ b/codex-rs/rollout/src/ordinal.rs
+@@ -30,6 +30,18 @@ struct RolloutOrdinalEnvelope {
+     ordinal: Option<u64>,
+ }
+
++/// Require a complete record envelope without interpreting future payload schemas.
++#[derive(Deserialize)]
++struct WriterTail {
++    ordinal: u64,
++    #[serde(rename = "timestamp")]
++    _timestamp: String,
++    #[serde(rename = "type")]
++    _kind: String,
++    #[serde(rename = "payload")]
++    _payload: serde::de::IgnoredAny,
++}
++
+ /// Reads a physical record's ordinal without decoding its payload.
+ pub fn rollout_ordinal_from_slice(bytes: &[u8]) -> Result<Option<u64>, serde_json::Error> {
+     serde_json::from_slice::<RolloutOrdinalEnvelope>(bytes).map(|record| record.ordinal)
+@@ -88,24 +100,20 @@ pub(crate) fn ordinal_state_for_rollout(
+     let len = file.metadata()?.len();
+
+     let mut scanner = ReverseJsonlScanner::new(file)?;
+-    let record = loop {
+-        match scanner.scan_next::<RolloutOrdinalEnvelope>()? {
+-            Some(ScanOutcome::Parsed(record)) => break record,
+-            Some(ScanOutcome::Rejected(_)) => continue,
+-            None => {
+-                return Err(io::Error::other(format!(
+-                    "rollout at {} contains no valid records",
++    // A torn final record may already have an ordinal in SQLite. Never skip
++    // it and reuse its ordinal, even if earlier records decode successfully.
++    let ordinal = match scanner.scan_next::<WriterTail>()? {
++        Some(ScanOutcome::Parsed(record)) => record.ordinal,
++        _ => {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                format!(
++                    "cannot verify the final paginated rollout ordinal at {}. Preserve the rollout and history database before recovery",
+                     path.display()
+-                )));
+-            }
++                ),
++            ));
+         }
+     };
+-    let ordinal = record.ordinal.ok_or_else(|| {
+-        io::Error::other(format!(
+-            "final paginated rollout record at {} is missing an ordinal",
+-            path.display()
+-        ))
+-    })?;
+     if let Some(checkpoint) = checkpoint {
+         let next = ordinal.saturating_add(1);
+         check_rollout_checkpoint(checkpoint, first, meta.history_base, len, next)?;
+diff --git a/codex-rs/rollout/src/recorder.rs b/codex-rs/rollout/src/recorder.rs
+index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba29aee22d7 100644
+--- a/codex-rs/rollout/src/recorder.rs
++++ b/codex-rs/rollout/src/recorder.rs
+@@ -1038,7 +1038,7 @@ impl RolloutRecorder {
+                     writer: None,
+                     deferred_creation: true,
+                     pending_items: Vec::new(),
+-                    sync_pending: false,
++                    sync_pending: ordinal_state != RolloutOrdinalState::Legacy,
+                     #[cfg(unix)]
+                     directories_to_sync: Vec::new(),
+                     meta: Some(session_meta),
+@@ -1046,6 +1046,7 @@ impl RolloutRecorder {
+                     rollout_path: path,
+                     ordinal_state,
+                     last_logged_error: None,
++                    terminal_failure: None,
+                 }
+             }
+             RolloutRecorderParams::CreateAtPath {
+@@ -1073,7 +1074,7 @@ impl RolloutRecorder {
+                     writer: None,
+                     deferred_creation: true,
+                     pending_items: Vec::new(),
+-                    sync_pending: false,
++                    sync_pending: ordinal_state != RolloutOrdinalState::Legacy,
+                     #[cfg(unix)]
+                     directories_to_sync: Vec::new(),
+                     meta: Some(session_meta),
+@@ -1081,6 +1082,7 @@ impl RolloutRecorder {
+                     rollout_path: path,
+                     ordinal_state,
+                     last_logged_error: None,
++                    terminal_failure: None,
+                 }
+             }
+             RolloutRecorderParams::Resume { path, checkpoint } => {
+@@ -1091,7 +1093,7 @@ impl RolloutRecorder {
+                     writer: Some(JsonlWriter { file }),
+                     deferred_creation: false,
+                     pending_items: Vec::new(),
+-                    sync_pending: false,
++                    sync_pending: ordinal_state != RolloutOrdinalState::Legacy,
+                     #[cfg(unix)]
+                     directories_to_sync: rollout_directories_to_sync(&path)?,
+                     meta: None,
+@@ -1099,6 +1101,7 @@ impl RolloutRecorder {
+                     rollout_path: path,
+                     ordinal_state,
+                     last_logged_error: None,
++                    terminal_failure: None,
+                 }
+             }
+         };
+@@ -1114,20 +1117,8 @@ impl RolloutRecorder {
+         // driver instead of blocking the runtime.
+         let writer_task = Arc::new(RolloutWriterTask::new(writer_lock));
+         let writer_task_for_spawn = Arc::clone(&writer_task);
+-        let rollout_path_for_spawn = rollout_path.clone();
+         let handle = tokio::task::spawn(async move {
+-            let result = rollout_writer(state, rx).await;
+-            if let Err(err) = result {
+-                // This is the terminal background-task failure path. Normal I/O failures stay inside
+-                // `rollout_writer`, are reported through command acks, and leave items buffered for retry.
+-                error!(
+-                    "rollout writer task failed for {}: {err}; error_kind={:?}; raw_os_error={:?}",
+-                    rollout_path_for_spawn.display(),
+-                    err.kind(),
+-                    err.raw_os_error()
+-                );
+-                writer_task_for_spawn.mark_failed(&err);
+-            }
++            rollout_writer(state, rx, &writer_task_for_spawn).await;
+         });
+         writer_task.set_handle(handle);
+
+@@ -1139,6 +1130,11 @@ impl RolloutRecorder {
+         })
+     }
+
++    /// Reject catch-up projection after a writer reported ambiguous disk I/O.
++    pub fn check_writer_failure(&self) -> std::io::Result<()> {
++        self.writer_task.terminal_failure().map_or(Ok(()), Err)
++    }
++
+     pub fn rollout_path(&self) -> &Path {
+         self.rollout_path.as_path()
+     }
+@@ -1161,6 +1157,7 @@ impl RolloutRecorder {
+         result.await.map_err(IoError::other)
+     }
+
++    /// Queue records. Call `flush` or `persist` before projecting or acknowledging a batch.
+     pub async fn record_canonical_items(&self, items: &[RolloutItem]) -> std::io::Result<()> {
+         if items.is_empty() {
+             return Ok(());
+@@ -1200,8 +1197,7 @@ impl RolloutRecorder {
+
+     /// Materialize the rollout file and persist all buffered items.
+     ///
+-    /// This is idempotent. If materialization fails, the recorder keeps all pending items in memory
+-    /// and a later `persist()` or `flush()` can retry opening and writing the rollout file.
++    /// May be retried if opening a deferred file failed before any write.
+     pub async fn persist(&self) -> std::io::Result<()> {
+         let (tx, rx) = oneshot::channel();
+         self.tx
+@@ -1219,11 +1215,8 @@ impl RolloutRecorder {
+         })?
+     }
+
+-    /// Make queued writes visible. Completed and aborted turns and sealed realtime
+-    /// events also require a disk sync before the caller can project them.
+-    ///
+-    /// If the first writer attempt fails, the writer drops and reopens the file handle before
+-    /// retrying. A failed sync remains pending for the next barrier.
++    /// Sync the entire queued paginated prefix before the history database advances.
++    /// Legacy rollouts sync on terminal turns, realtime seals and shutdown.
+     pub async fn flush(&self) -> std::io::Result<()> {
+         let (tx, rx) = oneshot::channel();
+         self.tx
+@@ -1365,7 +1358,7 @@ impl RolloutRecorder {
+
+     /// Drain pending items and sync the materialized rollout before stopping the writer task.
+     ///
+-    /// On error the writer stays alive so callers can retry shutdown.
++    /// A paginated write or file sync error terminates the writer.
+     pub async fn shutdown(&self) -> std::io::Result<()> {
+         let (tx_done, rx_done) = oneshot::channel();
+         match self.tx.send(RolloutCmd::Shutdown { ack: tx_done }).await {
+@@ -1920,9 +1913,22 @@ fn rollout_directories_to_sync(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+     // Creating the file changes its parent. Creating a date directory changes its parent too.
+     let mut directories = Vec::new();
+     if let Some(parent) = path.parent() {
++        // Another recorder can create the date hierarchy before syncing it.
++        // Include its entries through the storage root even if they already exist.
++        let root = parent.ancestors().find_map(|directory| {
++            let name = directory.file_name()?.to_str()?;
++            matches!(
++                name,
++                crate::SESSIONS_SUBDIR
++                    | crate::ARCHIVED_SESSIONS_SUBDIR
++                    | crate::ROTATED_ROLLOUT_SEGMENTS_SUBDIR
++            )
++            .then(|| directory.parent())
++            .flatten()
++        });
+         for directory in parent.ancestors() {
+             directories.push(directory.to_owned());
+-            if directory.try_exists()? {
++            if root.is_none_or(|root| root.starts_with(directory)) && directory.try_exists()? {
+                 break;
+             }
+         }
+@@ -1930,9 +1936,28 @@ fn rollout_directories_to_sync(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+     Ok(directories)
+ }
+
+-fn open_log_file(path: &Path) -> std::io::Result<File> {
++/// Sync the installed name and the managed date or segment directory entries.
++#[cfg(unix)]
++pub fn sync_rollout_directories(path: &Path) -> std::io::Result<()> {
++    for directory in rollout_directories_to_sync(path)? {
++        File::open(directory)?.sync_all()?;
++    }
++    Ok(())
++}
++
++fn open_log_file(path: &Path, create_new: bool) -> std::io::Result<File> {
++    if create_new && compression::compressed_rollout_path(path).try_exists()? {
++        return Err(IoError::new(
++            std::io::ErrorKind::AlreadyExists,
++            "refusing to create a paginated rollout over an existing archive",
++        ));
++    }
+     let refresh_modified_time = !compression::plain_rollout_path(path).try_exists()?;
+-    let path = compression::materialize_rollout_for_append_blocking(path)?;
++    let path = if create_new {
++        path.to_path_buf()
++    } else {
++        compression::materialize_rollout_for_append_blocking(path)?
++    };
+     let Some(parent) = path.parent() else {
+         return Err(IoError::other(format!(
+             "rollout path has no parent: {}",
+@@ -1940,11 +1965,18 @@ fn open_log_file(path: &Path) -> std::io::Result<File> {
+         )));
+     };
+     fs::create_dir_all(parent)?;
+-    let mut file = std::fs::OpenOptions::new()
++    let mut options = std::fs::OpenOptions::new();
++    options
+         .read(true)
+         .append(true)
+         .create(true)
+-        .open(&path)?;
++        .create_new(create_new);
++    #[cfg(unix)]
++    {
++        use std::os::unix::fs::OpenOptionsExt;
++        options.mode(0o600);
++    }
++    let mut file = options.open(&path)?;
+     if refresh_modified_time {
+         refresh_rollout_modified_time(&file)?;
+     }
+@@ -1965,14 +1997,14 @@ fn refresh_rollout_modified_time(file: &File) -> std::io::Result<()> {
+ /// Mutable state owned by the background rollout writer.
+ ///
+ /// Items are first appended to `pending_items`; persist/flush/shutdown remove each item from that
+-/// queue only after it is written successfully. I/O failures drop the file handle but keep the
+-/// unwritten suffix so the next barrier can reopen the file and retry.
++/// queue only after it is written successfully. Paginated writes cannot be replayed if a
++/// write or sync has an ambiguous outcome.
+ struct RolloutWriterState {
+     writer: Option<JsonlWriter>,
+     /// True until a newly created rollout is first materialized.
+     deferred_creation: bool,
+     pending_items: Vec<RolloutItem>,
+-    /// A completed turn or realtime seal needs a disk barrier even after background append.
++    /// Dirty paginated records, including SessionMeta, share one sync per barrier.
+     sync_pending: bool,
+     /// Directory entries to sync before acknowledging the first disk barrier.
+     #[cfg(unix)]
+@@ -1982,20 +2014,23 @@ struct RolloutWriterState {
+     rollout_path: PathBuf,
+     ordinal_state: RolloutOrdinalState,
+     last_logged_error: Option<String>,
++    /// Writeback failures may be reported only once by the kernel.
++    terminal_failure: Option<IoError>,
+ }
+
+ impl RolloutWriterState {
+     fn add_items(&mut self, items: Vec<RolloutItem>) {
+-        self.sync_pending |= items.iter().any(|item| {
+-            item.realtime_observed_at_ms().is_some()
+-                || matches!(
+-                    item,
+-                    RolloutItem::EventMsg {
+-                        event: EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
+-                        ..
+-                    }
+-                )
+-        });
++        self.sync_pending |= self.ordinal_state != RolloutOrdinalState::Legacy
++            || items.iter().any(|item| {
++                item.realtime_observed_at_ms().is_some()
++                    || matches!(
++                        item,
++                        RolloutItem::EventMsg {
++                            event: EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
++                            ..
++                        }
++                    )
++            });
+         self.pending_items.extend(items);
+     }
+
+@@ -2003,9 +2038,7 @@ impl RolloutWriterState {
+         if self.is_deferred() {
+             return;
+         }
+-        if let Err(err) = self.write_pending_with_recovery("append").await {
+-            self.enter_recovery_mode(&err);
+-        }
++        let _ = self.write_pending_with_recovery("append").await;
+     }
+
+     async fn persist(&mut self) -> std::io::Result<()> {
+@@ -2032,9 +2065,10 @@ impl RolloutWriterState {
+             return Ok(());
+         }
+         self.write_pending_with_recovery("shutdown").await?;
+-        // Ordinary flushes make records visible to projection readers, not durable
+-        // across reboot. Sync even if an earlier flush drained the entire queue.
+-        self.sync_rollout().await
++        if self.sync_pending || self.ordinal_state == RolloutOrdinalState::Legacy {
++            self.sync_rollout().await?;
++        }
++        Ok(())
+     }
+
+     async fn sync_rollout(&mut self) -> std::io::Result<()> {
+@@ -2042,11 +2076,24 @@ impl RolloutWriterState {
+             .writer
+             .as_ref()
+             .ok_or_else(|| IoError::other("rollout not open after flush"))?;
+-        writer.file.sync_data().await?;
++        if let Err(error) = writer.file.sync_data().await {
++            // A later sync can succeed even if the kernel discarded dirty pages.
++            // Never advance a paginated checkpoint by retrying such a barrier.
++            if self.ordinal_state != RolloutOrdinalState::Legacy {
++                self.terminal_failure = Some(clone_io_error(&error));
++            }
++            return Err(error);
++        }
+         #[cfg(unix)]
+         {
+             for directory in &self.directories_to_sync {
+-                tokio::fs::File::open(directory).await?.sync_all().await?;
++                let directory = tokio::fs::File::open(directory).await?;
++                if let Err(error) = directory.sync_all().await {
++                    if self.ordinal_state != RolloutOrdinalState::Legacy {
++                        self.terminal_failure = Some(clone_io_error(&error));
++                    }
++                    return Err(error);
++                }
+             }
+             self.directories_to_sync.clear();
+         }
+@@ -2055,6 +2102,17 @@ impl RolloutWriterState {
+     }
+
+     async fn write_pending_with_recovery(&mut self, operation: &str) -> std::io::Result<()> {
++        if let Some(error) = &self.terminal_failure {
++            return Err(clone_io_error(error));
++        }
++        if self.ordinal_state != RolloutOrdinalState::Legacy {
++            self.ensure_writer_open().await?;
++            // A failed write may leave any portion of the line at EOF. Reopening
++            // and inserting a separator would turn it into an interior record.
++            return self.write_pending_once().await.inspect_err(|error| {
++                self.terminal_failure = Some(clone_io_error(error));
++            });
++        }
+         match self.write_pending_once().await {
+             Ok(()) => {
+                 self.last_logged_error = None;
+@@ -2109,7 +2167,10 @@ impl RolloutWriterState {
+         if self.directories_to_sync.is_empty() {
+             self.directories_to_sync = rollout_directories_to_sync(&self.rollout_path)?;
+         }
+-        let file = open_log_file(self.rollout_path.as_path())?;
++        let file = open_log_file(
++            self.rollout_path.as_path(),
++            self.ordinal_state != RolloutOrdinalState::Legacy,
++        )?;
+         self.writer = Some(JsonlWriter {
+             file: tokio::fs::File::from_std(file),
+         });
+@@ -2179,10 +2240,11 @@ impl RolloutWriterState {
+ async fn rollout_writer(
+     mut state: RolloutWriterState,
+     mut rx: mpsc::Receiver<RolloutCmd>,
+-) -> std::io::Result<()> {
+-    // Process rollout commands
++    task: &RolloutWriterTask,
++) {
+     while let Some(cmd) = rx.recv().await {
+-        match cmd {
++        let shutdown = matches!(&cmd, RolloutCmd::Shutdown { .. });
++        let barrier = match cmd {
+             RolloutCmd::ReadUnpersistedSessionMeta { ack } => {
+                 let metadata = if state.is_deferred() {
+                     state.meta.clone()
+@@ -2190,37 +2252,39 @@ async fn rollout_writer(
+                     None
+                 };
+                 let _ = ack.send(metadata);
++                continue;
+             }
+             RolloutCmd::AddItems(items) => {
+                 state.add_items(items);
+                 state.flush_if_materialized().await;
++                None
+             }
+             RolloutCmd::BufferedItems { ack } => {
+                 let _ = ack.send(state.pending_items.clone());
++                continue;
+             }
+-            RolloutCmd::Persist { ack } => {
+-                let _ = ack.send(state.persist().await);
+-            }
+-            RolloutCmd::Flush { ack } => {
+-                let _ = ack.send(state.flush().await);
+-            }
++            RolloutCmd::Persist { ack } => Some((ack, state.persist().await)),
++            RolloutCmd::Flush { ack } => Some((ack, state.flush().await)),
++            RolloutCmd::Shutdown { ack } => Some((ack, state.shutdown().await)),
+             RolloutCmd::Discard { ack } => {
+                 let _ = ack.send(());
+                 break;
+             }
+-            RolloutCmd::Shutdown { ack } => match state.shutdown().await {
+-                Ok(()) => {
+-                    let _ = ack.send(Ok(()));
+-                    break;
+-                }
+-                Err(err) => {
+-                    let _ = ack.send(Err(err));
+-                }
+-            },
++        };
++        if let Some(error) = state.terminal_failure.take() {
++            // Publish the failure before dropping this or any queued acknowledgments.
++            task.mark_failed(&error);
++            error!(path = %state.rollout_path.display(), %error, "rollout write failed");
++            break;
++        }
++        if let Some((ack, result)) = barrier {
++            let stop = shutdown && result.is_ok();
++            let _ = ack.send(result);
++            if stop {
++                break;
++            }
+         }
+     }
+-
+-    Ok(())
+ }
+
+ async fn write_session_meta(
+@@ -2269,7 +2333,15 @@ pub async fn append_rollout_item_to_path(
+     .await?;
+     let ordinal = ordinal_state.current()?;
+     let mut writer = JsonlWriter { file };
+-    writer.write_rollout_item(item, ordinal).await
++    writer.write_rollout_item(item, ordinal).await?;
++    if ordinal.is_some() {
++        writer.file.sync_data().await?;
++        #[cfg(unix)]
++        tokio::task::spawn_blocking(move || sync_rollout_directories(&_rollout_path))
++            .await
++            .map_err(IoError::other)??;
++    }
++    Ok(())
+ }
+
+ async fn open_rollout_for_append(
+diff --git a/codex-rs/rollout/src/recorder_tests.rs b/codex-rs/rollout/src/recorder_tests.rs
+index 04c8bde6b2870bce889835970cff1b70d658c801..cad428cc1cb33d939d3f463f149202be2e215436 100644
+--- a/codex-rs/rollout/src/recorder_tests.rs
++++ b/codex-rs/rollout/src/recorder_tests.rs
+@@ -158,8 +158,8 @@ fn append_repair_terminates_nonempty_rollout_tail() -> std::io::Result<()> {
+     let home = TempDir::new().expect("temp dir");
+     let rollout_path = home.path().join("rollout.jsonl");
+     fs::write(&rollout_path, b"{\"type\":\"event_msg\"}")?;
+-    drop(open_log_file(&rollout_path)?);
+-    drop(open_log_file(&rollout_path)?);
++    drop(open_log_file(&rollout_path, /*create_new*/ false)?);
++    drop(open_log_file(&rollout_path, /*create_new*/ false)?);
+
+     assert_eq!(fs::read(&rollout_path)?, b"{\"type\":\"event_msg\"}\n");
+     Ok(())
+@@ -176,7 +176,7 @@ async fn opening_existing_rollout_preserves_modified_time() -> std::io::Result<(
+         .open(&rollout_path)?
+         .set_times(std::fs::FileTimes::new().set_modified(modified))?;
+
+-    drop(open_log_file(&rollout_path)?);
++    drop(open_log_file(&rollout_path, /*create_new*/ false)?);
+     assert_eq!(fs::metadata(&rollout_path)?.modified()?, modified);
+
+     drop(
+@@ -197,9 +197,12 @@ fn open_log_file_materializes_rollout_when_acl_denies_timestamp_changes() -> any
+     let home = TempDir::new()?;
+     let rollout_path = home.path().join("rollout.jsonl");
+     let compressed_path = rollout_path.with_extension("jsonl.zst");
++    write_paginated_rollout(&rollout_path, ThreadId::new(), &[])?;
++    let mut original = fs::read(&rollout_path)?;
++    fs::remove_file(&rollout_path)?;
+     fs::write(
+         &compressed_path,
+-        zstd::stream::encode_all(&b"original\n"[..], 0)?,
++        zstd::stream::encode_all(original.as_slice(), 0)?,
+     )?;
+     let acl = std::process::Command::new("/bin/chmod")
+         .args(["+a", "everyone deny writeattr"])
+@@ -207,12 +210,13 @@ fn open_log_file_materializes_rollout_when_acl_denies_timestamp_changes() -> any
+         .output()?;
+     assert!(acl.status.success(), "{acl:?}");
+
+-    let mut file = open_log_file(&rollout_path)?;
++    let mut file = open_log_file(&rollout_path, /*create_new*/ false)?;
+     file.write_all(b"appended\n")?;
+     drop(file);
+
+     assert!(!compressed_path.exists());
+-    assert_eq!(fs::read(&rollout_path)?, b"original\nappended\n");
++    original.extend_from_slice(b"appended\n");
++    assert_eq!(fs::read(&rollout_path)?, original);
+     Ok(())
+ }
+
+@@ -1583,7 +1587,10 @@ async fn terminal_turn_retries_disk_sync_without_rewriting_items() -> std::io::R
+         recorder
+             .record_canonical_items(&[agent_message_item("ordinary")])
+             .await?;
+-        recorder.flush().await?;
++        assert_eq!(
++            recorder.flush().await.unwrap_err().kind(),
++            std::io::ErrorKind::NotFound
++        );
+         recorder
+             .record_canonical_items(&[RolloutItem::EventMsg(event)])
+             .await?;
+@@ -1611,7 +1618,8 @@ async fn ordinary_shutdown_retries_directory_sync_without_rewriting_items() -> s
+     let parent = home.path().join("sessions");
+     fs::create_dir(&parent)?;
+     let path = parent.join("rollout.jsonl");
+-    write_paginated_rollout(&path, ThreadId::new(), &[4])?;
++    // An empty resumed rollout uses legacy history and syncs on shutdown.
++    fs::write(&path, b"")?;
+     let recorder = RolloutRecorder::new(
+         &test_config(home.path()),
+         RolloutRecorderParams::resume(path.clone()),
+@@ -1659,6 +1667,7 @@ async fn ordinary_shutdown_reports_file_sync_failure() -> std::io::Result<()> {
+         rollout_path: PathBuf::new(),
+         ordinal_state: RolloutOrdinalState::Legacy,
+         last_logged_error: None,
++        terminal_failure: None,
+     };
+     state.flush().await?;
+     state
+@@ -1688,6 +1697,7 @@ async fn writer_state_retries_write_error_before_reporting_flush_success() -> st
+         rollout_path: rollout_path.clone(),
+         ordinal_state: RolloutOrdinalState::Legacy,
+         last_logged_error: None,
++        terminal_failure: None,
+     };
+     state.add_items(vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
+         AgentMessageEvent {
+@@ -1913,7 +1923,8 @@ async fn writer_preserves_unresolved_zero_tails_on_resume_and_reopen() -> std::i
+                 .contains(&format!("NUL at byte {}", end - 1))
+         );
+         assert_eq!(fs::read(&path)?, bytes);
+-        let err = open_log_file(&path).expect_err("retry must also preserve the tail");
++        let err = open_log_file(&path, /*create_new*/ false)
++            .expect_err("retry must also preserve the tail");
+         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+         assert_eq!(fs::read(&path)?, bytes);
+     }
+@@ -1929,7 +1940,8 @@ fn reopened_writer_rejects_zero_inside_a_multi_buffer_record() -> std::io::Resul
+     bytes.resize(20_000, b'b');
+     bytes.extend_from_slice(b"\"}\n\r\n");
+     fs::write(&path, &bytes)?;
+-    let err = open_log_file(&path).expect_err("literal NUL before a nonzero suffix");
++    let err = open_log_file(&path, /*create_new*/ false)
++        .expect_err("literal NUL before a nonzero suffix");
+     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+     assert!(err.to_string().contains(&format!("NUL at byte {offset}")));
+     assert_eq!(fs::read(path)?, bytes);
+@@ -1945,7 +1957,8 @@ fn rejected_compressed_tail_preserves_the_original_archive() -> std::io::Result<
+     raw.resize(8200, b'\n');
+     let compressed = zstd::stream::encode_all(raw.as_slice(), 1)?;
+     fs::write(&archive, &compressed)?;
+-    let err = open_log_file(&path).expect_err("must not publish a damaged rollout");
++    let err =
++        open_log_file(&path, /*create_new*/ false).expect_err("must not publish a damaged rollout");
+     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+     assert!(err.to_string().contains("NUL at byte 4"));
+     assert_eq!(fs::read(archive)?, compressed);
+@@ -1959,7 +1972,7 @@ fn reopened_writer_appends_at_physical_eof_after_escaped_zero() -> std::io::Resu
+     let path = home.path().join("rollout.jsonl");
+     let record = br#"{"text":"\u0000"}"#;
+     fs::write(&path, record)?;
+-    let mut writer = open_log_file(&path)?;
++    let mut writer = open_log_file(&path, /*create_new*/ false)?;
+     // Truncation leaves the file cursor past EOF. Append must not create a hole.
+     writer.set_len(record.len() as u64)?;
+     writer.write_all(b"\n{}\n")?;
+@@ -1974,47 +1987,28 @@ async fn resumed_paginated_rollout_repairs_unsafe_tail() -> std::io::Result<()>
+         ordinal: Some(5),
+         item: agent_message_item("valid unterminated"),
+     })?;
+-    for (name, tail, expected_ordinals) in [
+-        (
+-            "valid unterminated",
+-            valid_unterminated,
+-            vec![Some(0), Some(4), Some(5), Some(6)],
+-        ),
+-        (
+-            "invalid unterminated",
+-            "{\"timestamp\":\"unterminated\"".to_string(),
+-            vec![Some(0), Some(4), Some(5)],
+-        ),
+-    ] {
+-        let home = TempDir::new().expect("temp dir");
+-        let config = test_config(home.path());
+-        let rollout_path = home.path().join("rollout.jsonl");
+-        write_paginated_rollout(&rollout_path, ThreadId::new(), &[4])?;
+-        let mut file = fs::OpenOptions::new().append(true).open(&rollout_path)?;
+-        write!(file, "{tail}")?;
+-        drop(file);
+-
+-        let recorder =
+-            RolloutRecorder::new(&config, RolloutRecorderParams::resume(rollout_path.clone()))
+-                .await?;
+-        recorder
+-            .record_canonical_items(&[agent_message_item("after-tail-repair")])
+-            .await?;
+-        recorder.flush().await?;
+-
+-        let contents = fs::read_to_string(&rollout_path)?;
+-        assert!(contents.ends_with('\n'), "{name} tail should be terminated");
+-        let ordinals = contents
+-            .lines()
+-            .filter_map(|line| crate::parse_rollout_line(line).ok())
+-            .map(|line| line.ordinal)
+-            .collect::<Vec<_>>();
+-        assert_eq!(
+-            ordinals, expected_ordinals,
+-            "unexpected ordinals after repairing {name} tail"
+-        );
+-        recorder.shutdown().await?;
+-    }
++    let home = TempDir::new()?;
++    let config = test_config(home.path());
++    let rollout_path = home.path().join("rollout.jsonl");
++    write_paginated_rollout(&rollout_path, ThreadId::new(), &[4])?;
++    fs::OpenOptions::new()
++        .append(true)
++        .open(&rollout_path)?
++        .write_all(valid_unterminated.as_bytes())?;
++    let recorder =
++        RolloutRecorder::new(&config, RolloutRecorderParams::resume(rollout_path.clone())).await?;
++    recorder
++        .record_canonical_items(&[agent_message_item("after-tail-repair")])
++        .await?;
++    recorder.flush().await?;
++    let contents = fs::read_to_string(&rollout_path)?;
++    assert!(contents.ends_with('\n'));
++    let ordinals = read_rollout_lines(&rollout_path)?
++        .iter()
++        .map(|line| line.ordinal)
++        .collect::<Vec<_>>();
++    assert_eq!(ordinals, vec![Some(0), Some(4), Some(5), Some(6)]);
++    recorder.shutdown().await?;
+     Ok(())
+ }
+
+@@ -3340,3 +3334,142 @@ async fn create_at_path_starts_at_explicit_paginated_ordinal() -> std::io::Resul
+     assert!(meta.meta.segment_id.is_some());
+     Ok(())
+ }
++
++#[tokio::test]
++async fn paginated_writer_preserves_unverifiable_terminal_records() -> std::io::Result<()> {
++    let home = TempDir::new()?;
++    let path = home.path().join("rollout.jsonl");
++    let archive = compression::compressed_rollout_path(&path);
++    for tail in [
++        br#"{"ordinal":5,"type":"event_msg","payload":"#.as_slice(),
++        br#"{"ordinal":5}"#,
++        b"{\"ordinal\":5,\n \t\n",
++        b"{\"ordinal\":5,\"ordinal\":6}\n",
++        b"{\"ordinal\":\"bad\"}\n",
++    ] {
++        write_paginated_rollout(&path, ThreadId::new(), &[4])?;
++        let mut bytes = fs::read(&path)?;
++        bytes.extend_from_slice(tail);
++        fs::write(&path, &bytes)?;
++        for source in [&path, &archive] {
++            if source == &archive {
++                fs::remove_file(&path)?;
++                fs::write(&archive, zstd::stream::encode_all(bytes.as_slice(), 1)?)?;
++            }
++            let original = fs::read(source)?;
++            let err = open_rollout_for_append(
++                source, /*writer_lock*/ None, /*checkpoint*/ None,
++            )
++            .await
++            .expect_err("must not infer an ordinal across ambiguous terminal bytes");
++            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
++            assert_eq!(fs::read(source)?, original);
++            assert_eq!(path.exists(), source == &path);
++        }
++        fs::remove_file(&archive)?;
++    }
++    Ok(())
++}
++
++#[cfg(unix)]
++#[tokio::test]
++async fn paginated_writer_does_not_acknowledge_an_unsyncable_batch() -> std::io::Result<()> {
++    use std::os::fd::OwnedFd;
++    use std::os::unix::net::UnixStream;
++
++    let home = TempDir::new()?;
++    let (socket, _peer) = UnixStream::pair()?;
++    let mut state = RolloutWriterState {
++        writer: Some(JsonlWriter {
++            file: tokio::fs::File::from_std(File::from(OwnedFd::from(socket))),
++        }),
++        deferred_creation: false,
++        sync_pending: false,
++        directories_to_sync: Vec::new(),
++        pending_items: Vec::new(),
++        meta: None,
++        cwd: home.path().to_owned(),
++        rollout_path: home.path().join("rollout.jsonl"),
++        ordinal_state: RolloutOrdinalState::Paginated { next: Some(1) },
++        last_logged_error: None,
++        terminal_failure: None,
++    };
++    // The socket accepts all bytes but rejects sync_data. An idle barrier should
++    // do no work, and an ordinary batch must not report success on this device.
++    state.flush().await?;
++    state.add_items(vec![
++        agent_message_item("first"),
++        agent_message_item("second"),
++    ]);
++    state.flush_if_materialized().await;
++    state
++        .flush()
++        .await
++        .expect_err("ordinary events need a disk barrier");
++    assert_eq!(state.ordinal_state.current()?, Some(3));
++    // A later sync can succeed on an inode whose failed writeback lost data.
++    // Substituting a syncable descriptor must not permit an acknowledgment.
++    let file = File::create(&state.rollout_path)?;
++    state.writer = Some(JsonlWriter {
++        file: tokio::fs::File::from_std(file),
++    });
++    assert!(state.flush().await.is_err());
++    state.add_items(vec![agent_message_item("must not append")]);
++    assert!(state.persist().await.is_err());
++    assert!(state.shutdown().await.is_err());
++    assert!(fs::read(&state.rollout_path)?.is_empty());
++    Ok(())
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn paginated_writer_stops_after_a_full_disk_without_reopening() -> std::io::Result<()> {
++    let home = TempDir::new()?;
++    let rollout_path = home.path().join("rollout.jsonl");
++    write_paginated_rollout(&rollout_path, ThreadId::new(), &[1])?;
++    let original = fs::read(&rollout_path)?;
++    let mut state = RolloutWriterState {
++        writer: Some(JsonlWriter {
++            file: tokio::fs::File::from_std(File::options().write(true).open("/dev/full")?),
++        }),
++        deferred_creation: false,
++        sync_pending: false,
++        directories_to_sync: Vec::new(),
++        pending_items: Vec::new(),
++        meta: None,
++        cwd: home.path().to_owned(),
++        rollout_path: rollout_path.clone(),
++        ordinal_state: RolloutOrdinalState::Paginated { next: Some(2) },
++        last_logged_error: None,
++        terminal_failure: None,
++    };
++    state.add_items(vec![agent_message_item("uncertain")]);
++    state.flush_if_materialized().await;
++    assert_eq!(
++        state.flush().await.unwrap_err().kind(),
++        std::io::ErrorKind::StorageFull
++    );
++    assert!(state.persist().await.is_err());
++    assert_eq!(state.ordinal_state.current()?, Some(2));
++    assert_eq!(fs::read(rollout_path)?, original);
++    Ok(())
++}
++
++#[cfg(unix)]
++#[test]
++fn paginated_writer_syncs_concurrently_created_ancestor_entries() -> std::io::Result<()> {
++    let home = TempDir::new()?;
++    for subdir in ["sessions/2026/01/01", "sessions/segments/2026/01/01"] {
++        let parent = home.path().join(subdir);
++        let path = parent.join("history.jsonl");
++        let expected = parent
++            .ancestors()
++            .take_while(|p| p.starts_with(home.path()))
++            .map(Path::to_path_buf)
++            .collect::<Vec<_>>();
++        assert_eq!(rollout_directories_to_sync(&path)?, expected);
++        fs::create_dir_all(&parent)?;
++        assert_eq!(rollout_directories_to_sync(&path)?, expected);
++    }
++    Ok(())
++}
+diff --git a/codex-rs/rollout/src/seekable_reader.rs b/codex-rs/rollout/src/seekable_reader.rs
+index 16be4e159e06203bf786e5e508b0dcd7d536b6af..de97fb4811dd3e4c55052ad8ef0de52679e9b18d 100644
+--- a/codex-rs/rollout/src/seekable_reader.rs
++++ b/codex-rs/rollout/src/seekable_reader.rs
+@@ -83,13 +83,17 @@ pub fn open_rollout_seekable_reader_with_exact_path(
+     path: &Path,
+     is_cancelled: impl Fn() -> bool,
+     exact: bool,
+-) -> io::Result<impl Read + Seek> {
++) -> io::Result<impl Read + Seek + AsRef<File>> {
+     if is_cancelled() {
+         return Err(io::Error::other("rollout read cancelled"));
+     }
+     let source = if exact {
+         let file = File::open(path)?;
+-        if path.to_string_lossy().ends_with(".zst") { RolloutReader::Compressed(file) } else { RolloutReader::Plain(file) }
++        if path.to_string_lossy().ends_with(".zst") {
++            RolloutReader::Compressed(file)
++        } else {
++            RolloutReader::Plain(file)
++        }
+     } else {
+         RolloutReader::open(path)?
+     };
+@@ -122,6 +126,12 @@ struct CancellableReader<R, F> {
+     is_cancelled: F,
+ }
+
++impl<F> AsRef<File> for CancellableReader<File, F> {
++    fn as_ref(&self) -> &File {
++        &self.inner
++    }
++}
++
+ impl<R, F: Fn() -> bool> CancellableReader<R, F> {
+     fn check_cancelled(&self) -> io::Result<()> {
+         if (self.is_cancelled)() {
+diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
+index 68b1a1a1440205e43d77e69ebb9e81c3685c6dc2..3ee65bba3d61f91cfb1be956d03a03bacae84180 100644
+--- a/codex-rs/thread-store/src/local/live_writer.rs
++++ b/codex-rs/thread-store/src/local/live_writer.rs
+@@ -1232,6 +1232,7 @@ async fn live_writer_parts_for(
+                 ),
+             });
+         }
++        entry.check_writer_failure()?;
+         match entry.recovery.clone() {
+             Some(recovery) => (recovery, Arc::clone(&entry.writer_lock)),
+             None => {
+diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
+index fde18e7cf1cdc32a24c17cdcc36c9d81497e2d32..f0a5681b446311804afae813df856325024acc21 100644
+--- a/codex-rs/thread-store/src/local/mod.rs
++++ b/codex-rs/thread-store/src/local/mod.rs
+@@ -245,6 +245,8 @@ struct LiveRecorderEntry {
+     /// Segment rotation installs this before shutting down the previous recorder so cancellation
+     /// or a transient post-commit reopen failure cannot reuse a recorder whose task has exited.
+     recovery: Option<LiveRecorderRecovery>,
++    /// The rename succeeded but its directory sync failed.
++    publication_uncertain: bool,
+     // Rollout projection rows are keyed by immutable rollout ID, not the stable thread ID used
+     // to find this live writer.
+     rollout_id: ThreadId,
+@@ -268,6 +270,21 @@ struct LiveRecorderEntry {
+     legacy_history_builder_needs_rebuild: bool,
+ }
+
++impl LiveRecorderEntry {
++    fn check_writer_failure(&self) -> ThreadStoreResult<()> {
++        if self.publication_uncertain {
++            return Err(ThreadStoreError::Conflict {
++                message: "rollout publication is indeterminate. Preserve history and restart before continuing".to_owned(),
++            });
++        }
++        self.recorder
++            .check_writer_failure()
++            .map_err(|error| ThreadStoreError::Internal {
++                message: error.to_string(),
++            })
++    }
++}
++
+ #[derive(Default)]
+ struct RealtimeSeals {
+     pending: Option<String>,
+@@ -1526,6 +1543,7 @@ impl LocalThreadStore {
+                 entry.insert(LiveRecorderEntry {
+                     recorder,
+                     recovery: None,
++                    publication_uncertain: false,
+                     rollout_id,
+                     history_mode,
+                     writer_lock,
+diff --git a/codex-rs/thread-store/src/local/rollout_lineage/ancestor_reads.rs b/codex-rs/thread-store/src/local/rollout_lineage/ancestor_reads.rs
+index 2880f68b57dc61aebbd89287250a1cf6b6eed4b3..3725702befdf644c8f71187710eb65462ddad8bc 100644
+--- a/codex-rs/thread-store/src/local/rollout_lineage/ancestor_reads.rs
++++ b/codex-rs/thread-store/src/local/rollout_lineage/ancestor_reads.rs
+@@ -213,7 +213,7 @@ impl AncestorReads {
+         &self,
+         path: &Path,
+         is_cancelled: F,
+-    ) -> io::Result<impl Read + Seek> {
++    ) -> io::Result<impl Read + Seek + AsRef<std::fs::File>> {
+         codex_rollout::open_rollout_seekable_reader_with_exact_path(
+             path,
+             is_cancelled,
+diff --git a/codex-rs/thread-store/src/local/segment.rs b/codex-rs/thread-store/src/local/segment.rs
+index 4f7f4e893eabbe56ef322774a9b0d360ad319e7e..dffab212dc857a3d43f65db04755fcc8cd5f738a 100644
+--- a/codex-rs/thread-store/src/local/segment.rs
++++ b/codex-rs/thread-store/src/local/segment.rs
+@@ -910,6 +910,9 @@ async fn append_checkpoint_atomically_reserved(
+         }
+     };
+     if let StableRolloutPublication::DurabilityUnknown { error } = publication {
++        if let Some(entry) = store.live_recorders.lock().await.get_mut(&thread_id) {
++            entry.publication_uncertain = true;
++        }
+         return Ok(AtomicCheckpointAppend::Indeterminate { error });
+     }
+
+@@ -957,9 +960,11 @@ async fn copy_active_rollout(source_path: &Path, staged_path: &Path) -> ThreadSt
+     let mut source = fs::File::open(source_path)
+         .await
+         .map_err(thread_store_io_error)?;
+-    let mut staged = fs::OpenOptions::new()
+-        .create_new(true)
+-        .write(true)
++    let mut options = fs::OpenOptions::new();
++    options.create_new(true).write(true);
++    #[cfg(unix)]
++    options.mode(0o600);
++    let mut staged = options
+         .open(staged_path)
+         .await
+         .map_err(thread_store_io_error)?;
+@@ -1413,6 +1418,29 @@ async fn freeze_thread_segment_reserved_with_publication(
+         } else {
+             publication
+         };
++        let result = FrozenRolloutSegmentResult {
++            frozen: FrozenRolloutSegment {
++                reference,
++                history_base: native_history_base,
++                source_session_meta: source_meta,
++                history_mode,
++                next_rollout_ordinal,
++            },
++            publication: FrozenSegmentPublication::ActiveRolloutReplaced(publication),
++        };
++        if matches!(
++            &result.publication,
++            FrozenSegmentPublication::ActiveRolloutReplaced(
++                StableRolloutPublication::DurabilityUnknown { .. }
++            )
++        ) {
++            // The rename is visible but the old inode can reappear after host loss.
++            // Keep its checkpoint and rows until publication is known to be durable.
++            if let Some(entry) = store.live_recorders.lock().await.get_mut(&thread_id) {
++                entry.publication_uncertain = true;
++            }
++            return Ok(result);
++        }
+         if live_entry.is_some() {
+             let mut live_recorders = store.live_recorders.lock().await;
+             let entry = live_recorders
+@@ -1487,16 +1515,7 @@ async fn freeze_thread_segment_reserved_with_publication(
+         if let Err(err) = projection_result {
+             warn!(%thread_id, %err, "native segment rotation committed but paginated projection repair failed");
+         }
+-        return Ok(FrozenRolloutSegmentResult {
+-            frozen: FrozenRolloutSegment {
+-                reference,
+-                history_base: native_history_base,
+-                source_session_meta: source_meta,
+-                history_mode,
+-                next_rollout_ordinal,
+-            },
+-            publication: FrozenSegmentPublication::ActiveRolloutReplaced(publication),
+-        });
++        return Ok(result);
+     }
+
+     cleanup_stale_staged_rollouts(stable_path.as_path()).await?;
+@@ -2548,7 +2567,7 @@ async fn install_snapshot_segment(
+     if let Err(err) = write_result {
+         return Err(thread_store_io_error(err));
+     }
+-    commit_immutable_segment(temporary_path, destination, parent).await
++    commit_immutable_segment(temporary_path, destination).await
+ }
+
+ fn canonical_snapshot_lines(
+@@ -2793,7 +2812,7 @@ async fn install_immutable_segment(source: &Path, destination: &Path) -> ThreadS
+     if let Err(err) = copy_result {
+         return Err(thread_store_io_error(err));
+     }
+-    commit_immutable_segment(temporary_path, destination, parent).await
++    commit_immutable_segment(temporary_path, destination).await
+ }
+
+ fn immutable_segment_parent(destination: &Path) -> ThreadStoreResult<PathBuf> {
+@@ -2817,7 +2836,6 @@ fn immutable_segment_temporary_path(destination: &Path) -> PathBuf {
+ async fn commit_immutable_segment(
+     temporary_path: tempfile::TempPath,
+     destination: &Path,
+-    parent: PathBuf,
+ ) -> ThreadStoreResult<()> {
+     async {
+         match fs::hard_link(&*temporary_path, destination).await {
+@@ -2877,14 +2895,17 @@ async fn commit_immutable_segment(
+         // hard-linking it does not require reopening and synchronizing the same inode again. The
+         // pre-existing branch compared and synchronized through its verified descriptor above.
+         #[cfg(unix)]
+-        tokio::task::spawn_blocking(move || std::fs::File::open(parent)?.sync_all())
++        {
++            let destination = destination.to_owned();
++            tokio::task::spawn_blocking(move || {
++                codex_rollout::sync_rollout_directories(&destination)
++            })
+             .await
+             .map_err(|err| ThreadStoreError::Internal {
+                 message: format!("failed to join immutable segment directory sync: {err}"),
+             })?
+             .map_err(thread_store_io_error)?;
+-        #[cfg(not(unix))]
+-        let _ = parent;
++        }
+         Ok(())
+     }
+     .await
+@@ -3018,27 +3039,27 @@ async fn replace_stable_rollout(
+     writer_lock: Arc<codex_rollout::WriterLockGuard>,
+     reservation: RolloutWriterReservation,
+ ) -> io::Result<StableRolloutPublication> {
+-    let staged_for_write = staged.clone();
+-    let stable_for_write = stable.clone();
+     let replace_result = tokio::task::spawn_blocking(move || {
+-        // A cancelled caller cannot release ownership while atomic publication still runs.
++        // Shutdown synced the private staged inode. Copying its contents into
++        // a new inode before rename would expose unsynced bytes after a crash.
++        // Keep both locks through the directory sync even if the caller exits.
+         let _writer_lock = writer_lock;
+         let _reservation = reservation;
+-        let contents = std::fs::read_to_string(staged_for_write.as_path())?;
+-        codex_utils_path::write_atomically(stable_for_write.as_path(), contents.as_str())
++        std::fs::rename(staged, &stable)?;
++        #[cfg(unix)]
++        if let Err(error) = codex_rollout::sync_rollout_directories(&stable) {
++            return Ok(StableRolloutPublication::DurabilityUnknown {
++                error: thread_store_io_error(error),
++            });
++        }
++        Ok(StableRolloutPublication::Durable)
+     })
+     .await;
+     match replace_result {
+-        Ok(result) => result?,
++        Ok(result) => result,
+         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+         Err(error) => panic!("rollout replacement task was cancelled: {error}"),
+     }
+-    let _ = fs::remove_file(staged).await;
+-    let publication = match sync_stable_rollout_publication(stable.as_path()).await {
+-        Ok(()) => StableRolloutPublication::Durable,
+-        Err(error) => StableRolloutPublication::DurabilityUnknown { error },
+-    };
+-    Ok(publication)
+ }
+
+ async fn sync_stable_rollout_publication(stable: &Path) -> ThreadStoreResult<()> {
+diff --git a/codex-rs/thread-store/src/local/segment_tests.rs b/codex-rs/thread-store/src/local/segment_tests.rs
+index 5af952b1443be57e3fefab40aa886f285392951c..cc9b6bb53c499c00efd40b88b68717ef71ea6d7a 100644
+--- a/codex-rs/thread-store/src/local/segment_tests.rs
++++ b/codex-rs/thread-store/src/local/segment_tests.rs
+@@ -5857,3 +5857,137 @@ fn create_params(thread_id: ThreadId, history_mode: ThreadHistoryMode) -> Create
+         },
+     }
+ }
++
++#[tokio::test]
++async fn paginated_writer_keeps_committed_projection_on_uncertain_rotation() {
++    let home = TempDir::new().unwrap();
++    let store = Arc::new(state_backed_store(home.path()).await);
++    let thread_id = ThreadId::new();
++    let live = LiveThread::create(
++        store.clone(),
++        create_params(thread_id, ThreadHistoryMode::Paginated),
++    )
++    .await
++    .unwrap();
++    live.persist(PersistContext::Standard).await.unwrap();
++    append_canonical_message(&store, thread_id, "source").await;
++    let path = store.live_rollout_path(thread_id).await.unwrap();
++    let original = std::fs::read(&path).unwrap();
++    let before = super::super::thread_history::projection_state(&store, thread_id)
++        .await
++        .unwrap()
++        .unwrap();
++    inject_next_segment_durability_failure(thread_id);
++    let outcome = live
++        .persist_segment_checkpoint(FreezeRolloutSegmentParams::rotate_checkpoint(
++            certified_checkpoint("replacement"),
++        ))
++        .await;
++    assert!(matches!(
++        outcome,
++        SegmentCheckpointPersistenceOutcome::Indeterminate { .. }
++    ));
++    let after = super::super::thread_history::projection_state(&store, thread_id)
++        .await
++        .unwrap()
++        .unwrap();
++    assert_eq!(
++        (after.next_byte_offset, after.next_ordinal),
++        (before.next_byte_offset, before.next_ordinal)
++    );
++    assert!(
++        live.append_items(&[user_message_item("later")])
++            .await
++            .is_err()
++    );
++    // Simulate losing the rename on host failure. No replacement checkpoint
++    // may require bytes that are now absent from the surviving active inode.
++    assert_ne!(std::fs::read(&path).unwrap(), original);
++    std::fs::write(&path, &original).unwrap();
++    let history = store
++        .load_history(LoadThreadHistoryParams {
++            thread_id,
++            include_archived: false,
++        })
++        .await
++        .unwrap()
++        .items;
++    assert!(has_canonical_message(&history, "source"));
++    assert_eq!(compaction_count(&history, "replacement"), 0);
++}
++
++#[cfg(unix)]
++#[tokio::test]
++async fn paginated_writer_publishes_the_synced_private_inode() {
++    use std::os::unix::fs::MetadataExt;
++
++    let home = TempDir::new().unwrap();
++    let store = Arc::new(state_backed_store(home.path()).await);
++    let thread_id = ThreadId::new();
++    store
++        .create_thread(create_params(thread_id, ThreadHistoryMode::Paginated))
++        .await
++        .unwrap();
++    store
++        .persist_thread(thread_id, PersistContext::Standard)
++        .await
++        .unwrap();
++    append_canonical_message(&store, thread_id, "before").await;
++    let path = store.live_rollout_path(thread_id).await.unwrap();
++    let pause = super::inject_rotation_publication_pause(thread_id);
++    let rotating = store.clone();
++    let task = tokio::spawn(async move {
++        rotating
++            .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::rotate(Vec::new()))
++            .await
++    });
++    tokio::time::timeout(std::time::Duration::from_secs(5), pause.entered.notified())
++        .await
++        .unwrap();
++    let staged = std::fs::read_dir(path.parent().unwrap())
++        .unwrap()
++        .map(Result::unwrap)
++        .find(|e| e.file_name().to_string_lossy().contains(".staged-"))
++        .unwrap();
++    let inode = std::fs::File::open(staged.path()).unwrap();
++    let before = inode.metadata().unwrap();
++    assert_eq!(before.mode() & 0o077, 0);
++    pause.release.notify_one();
++    task.await.unwrap().unwrap();
++    let after = std::fs::metadata(&path).unwrap();
++    assert_eq!((before.dev(), before.ino()), (after.dev(), after.ino()));
++}
++
++#[tokio::test]
++async fn paginated_writer_fences_direct_projection_and_writes_after_failed_publication() {
++    let home = TempDir::new().unwrap();
++    let store = state_backed_store(home.path()).await;
++    let thread_id = ThreadId::new();
++    store
++        .create_thread(create_params(thread_id, ThreadHistoryMode::Paginated))
++        .await
++        .unwrap();
++    store
++        .persist_thread(thread_id, PersistContext::Standard)
++        .await
++        .unwrap();
++    append_canonical_message(&store, thread_id, "source").await;
++    let path = store.live_rollout_path(thread_id).await.unwrap();
++    inject_next_segment_durability_failure(thread_id);
++    assert!(
++        store
++            .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::rotate(Vec::new()))
++            .await
++            .is_err()
++    );
++    let before = std::fs::read(&path).unwrap();
++    assert!(store.flush_thread(thread_id).await.is_err());
++    assert!(
++        super::super::thread_history_materialization::materialize_to_sqlite(
++            &store, thread_id, &path
++        )
++        .await
++        .is_err()
++    );
++    assert_eq!(std::fs::read(&path).unwrap(), before);
++}
+diff --git a/codex-rs/thread-store/src/local/thread_history_materialization.rs b/codex-rs/thread-store/src/local/thread_history_materialization.rs
+index 42f8158b8db148c39b8ccaa2df8c85280fd8a33a..ae7130266597b7a7dde1611b4c08918fd4be101e 100644
+--- a/codex-rs/thread-store/src/local/thread_history_materialization.rs
++++ b/codex-rs/thread-store/src/local/thread_history_materialization.rs
+@@ -199,21 +199,6 @@ async fn materialize_to_sqlite_with_state_db(
+     {
+         return Ok(());
+     }
+-    if let Some(state) = projection_state.as_ref()
+-        && !rollout.reads.tracks(&rollout.path)
+-        && start_offset != 0
+-        && first_rollout_ordinal(&rollout.path, false).await? == Some(state.next_ordinal)
+-    {
+-        // The stable rollout was replaced after its immutable prefix was projected. Recover the
+-        // physical cursor without changing the lineage ordinal or deleting the existing rows.
+-        super::thread_history::reset_projection_for_replacement(
+-            store,
+-            thread_id,
+-            state.next_ordinal,
+-        )
+-        .await?;
+-        start_offset = 0;
+-    }
+     if end.is_none()
+         && projection_state.is_none()
+         && !rollout.reads.tracks(&rollout.path)
+@@ -238,6 +223,35 @@ async fn materialize_to_sqlite_with_state_db(
+         }
+     })?
+     .meta;
++    if rollout.participating_leaf.is_none()
++        && let Some(entry) = store.live_recorders.lock().await.get(&session_meta.id)
++        && entry.recorder.rollout_path() == rollout.path
++    {
++        entry.check_writer_failure()?;
++    }
++    if let Some(state) = projection_state.as_ref()
++        && !rollout.reads.tracks(&rollout.path)
++        && start_offset != 0
++        && first_rollout_ordinal(&rollout.path, false).await? == Some(state.next_ordinal)
++    {
++        // The stable rollout was replaced after its immutable prefix was projected. Recover the
++        // physical cursor without changing the lineage ordinal or deleting the existing rows.
++        #[cfg(unix)]
++        if rollout.participating_leaf.is_none() {
++            let path = rollout.path.clone();
++            tokio::task::spawn_blocking(move || codex_rollout::sync_rollout_directories(&path))
++                .await
++                .map_err(|error| thread_store_io_error(io::Error::other(error)))?
++                .map_err(thread_store_io_error)?;
++        }
++        super::thread_history::reset_projection_for_replacement(
++            store,
++            thread_id,
++            state.next_ordinal,
++        )
++        .await?;
++        start_offset = 0;
++    }
+     let initial_ordinal = match session_meta.history_base {
+         Some(base) => base.end_ordinal_exclusive,
+         None => first_rollout_ordinal(&rollout.path, rollout.reads.tracks(&rollout.path))
+@@ -514,6 +528,18 @@ fn read_projection_batches(
+             ),
+         }
+     })?;
++    // Recovery may observe complete cache pages left by an interrupted writer.
++    // Freeze EOF first, then sync the same inode before committing any of those
++    // records. Live batches have already crossed the recorder's disk barrier.
++    #[cfg(unix)]
++    if byte_count > 0 && rollout.participating_leaf.is_none() {
++        if !rollout_path.extension().is_some_and(|ext| ext == "zst") {
++            file.as_ref().sync_data().map_err(thread_store_io_error)?;
++        }
++        if start_offset == 0 {
++            codex_rollout::sync_rollout_directories(rollout_path).map_err(thread_store_io_error)?;
++        }
++    }
+     // An older projector could checkpoint the separator without the successor.
+     // Starting there must not create apparent coverage of an unverified gap.
+     if start_offset >= 2 && byte_count != 0 {

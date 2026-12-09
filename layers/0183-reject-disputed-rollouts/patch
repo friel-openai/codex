@@ -1,0 +1,441 @@
+diff --git a/codex-rs/rollout/src/ordinal.rs b/codex-rs/rollout/src/ordinal.rs
+index 384e268f7917b9dff37798dfcf70b22837ce72c5..4b5d13bd4e5a29ea745aef1066059fcd65c6bf80 100644
+--- a/codex-rs/rollout/src/ordinal.rs
++++ b/codex-rs/rollout/src/ordinal.rs
+@@ -151,6 +151,15 @@ pub fn check_rollout_checkpoint(
+             && base.end_ordinal_exclusive >= checkpoint.end_ordinal_exclusive
+             && next > base.end_ordinal_exclusive
+     });
++    if !rotated && checkpoint.end_byte_offset == len && checkpoint.end_ordinal_exclusive < next {
++        return Err(io::Error::new(
++            io::ErrorKind::InvalidData,
++            format!(
++                "history checkpoint and selected rollout disagree at byte {len} (next ordinals {} and {next}). Please preserve the rollout and history database including its WAL before recovery",
++                checkpoint.end_ordinal_exclusive,
++            ),
++        ));
++    }
+     if checkpoint.end_ordinal_exclusive > next || (checkpoint.end_byte_offset > len && !rotated) {
+         return Err(io::Error::new(
+             io::ErrorKind::InvalidData,
+diff --git a/codex-rs/rollout/src/recorder_tests.rs b/codex-rs/rollout/src/recorder_tests.rs
+index cad428cc1cb33d939d3f463f149202be2e215436..1f9d51a8ea5ead6de50b5e1d727874fd2a323479 100644
+--- a/codex-rs/rollout/src/recorder_tests.rs
++++ b/codex-rs/rollout/src/recorder_tests.rs
+@@ -1821,7 +1821,7 @@ async fn ahead_checkpoint_preserves_plain_and_compressed_rollouts() -> std::io::
+             fs::write(source, &compressed)?;
+         }
+         let before = fs::read(source)?;
+-        for (end_byte_offset, end_ordinal_exclusive) in [(len + 1, 5), (len, 6)] {
++        for (end_byte_offset, end_ordinal_exclusive) in [(len + 1, 5), (len, 6), (len, 4)] {
+             let checkpoint = codex_protocol::protocol::HistoryPosition {
+                 thread_id,
+                 end_byte_offset,
+diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
+index b57285522f6ff0ed129bbf5c96043154bfc809ef..502de01255483b571a3ad3ccf345715230ba0cf1 100644
+--- a/codex-rs/thread-store/src/local/live_writer.rs
++++ b/codex-rs/thread-store/src/local/live_writer.rs
+@@ -305,13 +305,7 @@ pub(super) async fn resume_thread(
+     let checkpoint = if matches!(history_mode, ThreadHistoryMode::Paginated) {
+         let rollout_id =
+             codex_rollout::rollout_id_from_path(&rollout_path).unwrap_or(params.thread_id);
+-        super::thread_history::projection_state(store, rollout_id)
+-            .await?
+-            .map(|state| HistoryPosition {
+-                thread_id: rollout_id,
+-                end_byte_offset: state.next_byte_offset,
+-                end_ordinal_exclusive: state.next_ordinal,
+-            })
++        history_checkpoint(store, rollout_id).await?
+     } else {
+         None
+     };
+@@ -483,6 +477,20 @@ pub(super) async fn resume_thread(
+     Ok((history, writer_id))
+ }
+
++/// Returns the committed boundary for this physical rollout, independent of the stable thread ID.
++pub(super) async fn history_checkpoint(
++    store: &LocalThreadStore,
++    rollout_id: RolloutId,
++) -> ThreadStoreResult<Option<HistoryPosition>> {
++    Ok(super::thread_history::projection_state(store, rollout_id)
++        .await?
++        .map(|state| HistoryPosition {
++            thread_id: rollout_id,
++            end_byte_offset: state.next_byte_offset,
++            end_ordinal_exclusive: state.next_ordinal,
++        }))
++}
++
+ /// Returns the authoritative selected path without requiring a paginated rollout to parse first.
+ /// The caller must retain writer ownership while consuming the checked selection.
+ pub(super) async fn require_selected_rollout_path(
+diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
+index 10507573ae79cda9260b1cfd069d93570557302a..c95cee1acb757b6138f9efe51e29ebdcb2b408d9 100644
+--- a/codex-rs/thread-store/src/local/rollout_lineage.rs
++++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
+@@ -2925,7 +2925,7 @@ pub(super) async fn exact_byte_offset_for_ordinal(
+     result
+ }
+
+-async fn exact_decoded_length(path: &Path) -> ThreadStoreResult<u64> {
++pub(super) async fn exact_decoded_length(path: &Path) -> ThreadStoreResult<u64> {
+     if !path.to_string_lossy().ends_with(".zst") {
+         return tokio::fs::metadata(path)
+             .await
+diff --git a/codex-rs/thread-store/src/local/segment.rs b/codex-rs/thread-store/src/local/segment.rs
+index f35c99438b673bcc7004cf99afbb74b2a83fdb68..99402708fb40069ae24789ebcc947b5206208034 100644
+--- a/codex-rs/thread-store/src/local/segment.rs
++++ b/codex-rs/thread-store/src/local/segment.rs
+@@ -825,6 +825,14 @@ async fn append_checkpoint_atomically_reserved(
+         });
+     }
+
++    // A failed rotation may have rejected a disputed source. The atomic
++    // append fallback must enforce the same checkpoint before appending.
++    let checkpoint = if history_mode == ThreadHistoryMode::Paginated {
++        super::live_writer::check_active_resume_padding(store, thread_id, &source_path).await?;
++        super::live_writer::history_checkpoint(store, rollout_id).await?
++    } else {
++        None
++    };
+     cleanup_stale_staged_rollouts(stable_path.as_path()).await?;
+     let staged_path = staged_rollout_path(stable_path.as_path());
+     if let Err(error) = copy_active_rollout(source_path.as_path(), staged_path.as_path()).await {
+@@ -842,7 +850,10 @@ async fn append_checkpoint_atomically_reserved(
+     let writer_lock = reserved_writer_lock(store, thread_id, reservation).await?;
+     let staged_recorder = match RolloutRecorder::new_with_writer_lock(
+         &config,
+-        RolloutRecorderParams::resume(staged_path.clone()),
++        RolloutRecorderParams::Resume {
++            path: staged_path.clone(),
++            checkpoint,
++        },
+         Arc::clone(&writer_lock),
+     )
+     .await
+@@ -956,6 +967,13 @@ async fn append_checkpoint_atomically_reserved(
+     Ok(AtomicCheckpointAppend::Committed)
+ }
+
++/// Tokio's sync_all may wait for an outstanding write without returning its
++/// error. Check flush before publishing either an immutable or active inode.
++async fn sync_staged_rollout(file: &mut fs::File) -> io::Result<()> {
++    file.flush().await?;
++    file.sync_all().await
++}
++
+ async fn copy_active_rollout(source_path: &Path, staged_path: &Path) -> ThreadStoreResult<()> {
+     let mut source = fs::File::open(source_path)
+         .await
+@@ -971,7 +989,9 @@ async fn copy_active_rollout(source_path: &Path, staged_path: &Path) -> ThreadSt
+     tokio::io::copy(&mut source, &mut staged)
+         .await
+         .map_err(thread_store_io_error)?;
+-    staged.sync_all().await.map_err(thread_store_io_error)
++    sync_staged_rollout(&mut staged)
++        .await
++        .map_err(thread_store_io_error)
+ }
+
+ async fn freeze_thread_segment_reserved_with_publication(
+@@ -1042,7 +1062,14 @@ async fn freeze_thread_segment_reserved_with_publication(
+         SourceRolloutValidation::Rotation
+     };
+     let (source_meta, next_rollout_ordinal, existing_reference, source_lines, skipped_records) =
+-        validate_source_rollout(source_path.as_path(), thread_id, validation).await?;
++        validate_source_rollout(
++            store,
++            source_path.as_path(),
++            thread_id,
++            source_rollout_id,
++            validation,
++        )
++        .await?;
+     let history_mode = source_meta.meta.history_mode;
+     if let Some((_recorder, _rollout_id, live_history_mode)) = live_entry.as_ref()
+         && *live_history_mode != history_mode
+@@ -1932,8 +1959,10 @@ async fn freeze_paginated_prefix_reserved_inner(
+     debug_assert!(reservation.contains(source_thread_id));
+     debug_assert!(reservation.contains(prefix_thread_id));
+     let (source_session_meta, _, _, _, _) = validate_source_rollout(
++        store,
+         source_rollout_path,
+         source_thread_id,
++        codex_rollout::rollout_id_from_path(source_rollout_path).unwrap_or(source_thread_id),
+         SourceRolloutValidation::Snapshot,
+     )
+     .await?;
+@@ -2385,8 +2414,10 @@ enum SourceRolloutValidation {
+ }
+
+ async fn validate_source_rollout(
++    store: &LocalThreadStore,
+     path: &Path,
+     thread_id: ThreadId,
++    rollout_id: RolloutId,
+     validation: SourceRolloutValidation,
+ ) -> ThreadStoreResult<(
+     SessionMetaLine,
+@@ -2417,6 +2448,36 @@ async fn validate_source_rollout(
+             });
+         }
+     };
++    // A cold fork or rotation need not open a writer. Compare the physical
++    // ordinals before repair_source_ordinals can conceal a lost record.
++    if source_meta.meta.history_mode == ThreadHistoryMode::Paginated
++        && let Some(checkpoint) = super::live_writer::history_checkpoint(store, rollout_id).await?
++    {
++        let next = lines
++            .last()
++            .and_then(|line| line.ordinal)
++            .and_then(|last| last.checked_add(1))
++            .ok_or_else(|| ThreadStoreError::Conflict {
++                message: "cannot verify the last ordinal before freezing history".to_owned(),
++            })?;
++        let physical = codex_rollout::existing_rollout_path(path)
++            .await
++            .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?;
++        let len = super::rollout_lineage::exact_decoded_length(&physical).await?;
++        codex_rollout::check_rollout_checkpoint(
++            checkpoint,
++            lines.first().and_then(|line| line.ordinal),
++            source_meta.meta.history_base,
++            len,
++            next,
++        )
++        .map_err(|error| ThreadStoreError::Conflict {
++            message: error.to_string(),
++        })?;
++        if parse_errors != 0 {
++            super::live_writer::check_active_resume_padding(store, thread_id, &physical).await?;
++        }
++    }
+     let (next_rollout_ordinal, repaired_ordinals) =
+         if parse_errors != 0 && source_meta.meta.history_mode == ThreadHistoryMode::Paginated {
+             if matches!(validation, SourceRolloutValidation::Rotation) {
+@@ -2503,6 +2564,9 @@ fn repair_source_ordinals(
+             message: "paginated rollout is empty or starts without an ordinal".to_string(),
+         });
+     };
++    // Legacy checkpoint repair can preserve physical order when an interior
++    // ordinal repeats. It must never invent or move the terminal boundary.
++    let last = lines.last().and_then(|line| line.ordinal);
+     let mut expected = first;
+     let mut repaired = false;
+     for line in lines {
+@@ -2516,6 +2580,12 @@ fn repair_source_ordinals(
+                 message: "paginated rollout ordinal overflow".to_string(),
+             })?;
+     }
++    if repaired && last.and_then(|ordinal| ordinal.checked_add(1)) != Some(expected) {
++        return Err(ThreadStoreError::Conflict {
++            message: "cannot change the terminal ordinal while freezing paginated history"
++                .to_owned(),
++        });
++    }
+     Ok((Some(expected), repaired))
+ }
+
+@@ -2560,7 +2630,7 @@ async fn install_snapshot_segment(
+                 pause_immutable_segment_install(destination, /*published*/ false).await;
+             }
+         }
+-        temporary_file.sync_all().await?;
++        sync_staged_rollout(&mut temporary_file).await?;
+         Ok::<(), io::Error>(())
+     }
+     .await;
+@@ -2806,7 +2876,7 @@ async fn install_immutable_segment(source: &Path, destination: &Path) -> ThreadS
+         tokio::io::copy(&mut source_file, &mut temporary_file).await?;
+         #[cfg(test)]
+         pause_immutable_segment_install(destination, /*published*/ false).await;
+-        temporary_file.sync_all().await
++        sync_staged_rollout(&mut temporary_file).await
+     }
+     .await;
+     if let Err(err) = copy_result {
+diff --git a/codex-rs/thread-store/src/local/segment_tests.rs b/codex-rs/thread-store/src/local/segment_tests.rs
+index cc9b6bb53c499c00efd40b88b68717ef71ea6d7a..71f05d9a6ba7f0e97d0836eb8eaa82d8e79279d0 100644
+--- a/codex-rs/thread-store/src/local/segment_tests.rs
++++ b/codex-rs/thread-store/src/local/segment_tests.rs
+@@ -4770,8 +4770,10 @@ async fn paginated_snapshot_preserves_clean_ordinal_gaps() {
+             vec![Some(0), Some(1), Some(7)]
+         );
+         let (_, next_ordinal, _, repeated, repaired) = super::validate_source_rollout(
++            &store,
+             &frozen.reference.rollout_path,
+             thread_id,
++            frozen.reference.rollout_id.unwrap(),
+             super::SourceRolloutValidation::Snapshot,
+         )
+         .await
+@@ -4789,6 +4791,14 @@ async fn paginated_snapshot_preserves_clean_ordinal_gaps() {
+             source
+         );
+     }
++    // Rotation must not close a gap by reusing an ordinal.
++    assert!(
++        store
++            .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::rotate(Vec::new()))
++            .await
++            .is_err()
++    );
++    assert_eq!(std::fs::read(&source_path).unwrap(), source);
+ }
+
+ #[tokio::test]
+@@ -5506,6 +5516,9 @@ async fn remove_segment_id(path: &std::path::Path) {
+         .remove("segment_id")
+         .expect("segment id");
+     let mut rewritten = serde_json::to_string(&first_value).expect("serialize session metadata");
++    // The paginated fixture has committed offsets for the original header.
++    // Remove the segment ID without simulating a truncated file.
++    rewritten.extend(std::iter::repeat_n(' ', first_line.len() - rewritten.len()));
+     rewritten.push('\n');
+     for line in lines {
+         rewritten.push_str(line);
+@@ -5991,3 +6004,63 @@ async fn paginated_writer_fences_direct_projection_and_writes_after_failed_publi
+     );
+     assert_eq!(std::fs::read(&path).unwrap(), before);
+ }
++
++#[tokio::test]
++async fn unloaded_paginated_writer_cannot_freeze_a_shorter_ordinal_prefix() {
++    let home = TempDir::new().unwrap();
++    let store = state_backed_store(home.path()).await;
++    let thread_id = ThreadId::new();
++    store
++        .create_thread(create_params(thread_id, ThreadHistoryMode::Paginated))
++        .await
++        .unwrap();
++    store
++        .persist_thread(thread_id, PersistContext::Standard)
++        .await
++        .unwrap();
++    let path = store.live_rollout_path(thread_id).await.unwrap();
++    let mut survivor = std::fs::read(&path).unwrap();
++    append_canonical_message(&store, thread_id, "committed").await;
++    store.shutdown_thread(thread_id).await.unwrap();
++    let before = super::super::thread_history::projection_state(&store, thread_id)
++        .await
++        .unwrap()
++        .unwrap();
++    // Even with the right byte length, a replacement can be missing a committed record.
++    survivor.resize(usize::try_from(before.next_byte_offset).unwrap(), b' ');
++    std::fs::write(&path, &survivor).unwrap();
++    for params in [
++        FreezeRolloutSegmentParams::snapshot(),
++        FreezeRolloutSegmentParams::rotate(Vec::new()),
++    ] {
++        let error = store
++            .freeze_thread_segment(thread_id, params)
++            .await
++            .unwrap_err();
++        assert!(error.to_string().contains("history checkpoint"), "{error}");
++        let after = super::super::thread_history::projection_state(&store, thread_id)
++            .await
++            .unwrap()
++            .unwrap();
++        assert_eq!(
++            (before.next_byte_offset, before.next_ordinal),
++            (after.next_byte_offset, after.next_ordinal)
++        );
++        assert_eq!(std::fs::read(&path).unwrap(), survivor);
++    }
++}
++
++#[cfg(unix)]
++#[tokio::test]
++async fn staged_rollout_sync_rejects_a_failed_final_write() {
++    use tokio::io::AsyncWriteExt;
++
++    let home = TempDir::new().unwrap();
++    let path = home.path().join("staged");
++    std::fs::write(&path, b"prefix").unwrap();
++    let mut file = tokio::fs::File::open(&path).await.unwrap();
++    // Tokio accepts the bytes before the read-only descriptor rejects them.
++    file.write_all(b"suffix").await.unwrap();
++    assert!(super::sync_staged_rollout(&mut file).await.is_err());
++    assert_eq!(std::fs::read(&path).unwrap(), b"prefix");
++}
+diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
+index e5a6e7b0f288848e9c63592fc6e686cafb32e81a..e8021ce39e2463525019a3a175621f54965f9f24 100644
+--- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
+@@ -2912,13 +2912,7 @@ async fn latest_fork_reads_frozen_ancestor_cutoff_owned_by_another_store() {
+     };
+     // Older forks recorded this boundary only in the leading RolloutReference.
+     meta.meta.history_base = None;
+-    let encoded = lines
+-        .iter()
+-        .map(serde_json::to_string)
+-        .collect::<Result<Vec<_>, _>>()
+-        .expect("encode old reference rollout");
+-    fs::write(&middle_path, format!("{}\n", encoded.join("\n")))
+-        .expect("write old reference rollout");
++    rewrite_legacy_reference_header(&middle_path, &lines[0]);
+     let middle = parent_store
+         .freeze_thread_segment(middle_id, FreezeRolloutSegmentParams::snapshot())
+         .await
+@@ -4692,12 +4686,19 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
+             store.rebuild_history_projection(thread_id).await,
+             Err(crate::ThreadStoreError::Conflict { .. })
+         ));
+-        let rollout_id =
+-            codex_rollout::rollout_id_from_path(&active_path).expect("active rollout ID");
+-        crate::local::thread_history::delete_thread(&store, rollout_id)
+-            .await
+-            .expect("retire the replaced fixture's projection");
+     }
++    // Neither filtered nor unfiltered ancestry may freeze this renumbered
++    // fixture until we retire the projection of the deliberately replaced bytes.
++    assert!(matches!(
++        store
++            .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::snapshot())
++            .await,
++        Err(crate::ThreadStoreError::Conflict { .. })
++    ));
++    let rollout_id = codex_rollout::rollout_id_from_path(&active_path).expect("active rollout ID");
++    crate::local::thread_history::delete_thread(&store, rollout_id)
++        .await
++        .expect("retire the replaced fixture's projection");
+     assert_eq!(
+         store
+             .rebuild_history_projection(thread_id)
+@@ -7615,6 +7616,20 @@ SELECT
+     assert_eq!(counts, (0, 0, 0));
+ }
+
++/// Preserve committed byte offsets when simulating a metadata-only format change.
++fn rewrite_legacy_reference_header(path: &Path, header: &RolloutLine) {
++    let mut bytes = fs::read(path).expect("read fixture");
++    let end = bytes
++        .iter()
++        .position(|&byte| byte == b'\n')
++        .expect("header line");
++    let replacement = serde_json::to_vec(header).expect("encode legacy header");
++    assert!(replacement.len() <= end);
++    bytes[..end].fill(b' ');
++    bytes[..replacement.len()].copy_from_slice(&replacement);
++    fs::write(path, bytes).expect("update reference header");
++}
++
+ async fn projection_store(codex_home: &Path) -> LocalThreadStore {
+     let config = test_config(codex_home);
+     let state_db = codex_state::StateRuntime::init(
+@@ -8114,12 +8129,7 @@ async fn paginated_fork_reads_compressed_legacy_reference_without_materializing(
+         panic!("source must start with metadata");
+     };
+     meta.meta.history_base = None;
+-    let encoded = lines
+-        .iter()
+-        .map(serde_json::to_string)
+-        .collect::<Result<Vec<_>, _>>()
+-        .expect("encode legacy reference");
+-    fs::write(&source_path, format!("{}\n", encoded.join("\n"))).expect("write legacy reference");
++    rewrite_legacy_reference_header(&source_path, &lines[0]);
+     let ancestor_compressed_path = inherited_path.with_extension("jsonl.zst");
+     let source_compressed_path = source_path.with_extension("jsonl.zst");
+     compress_rollout(inherited_path.as_path());
