@@ -1,6 +1,10 @@
 use std::fs::OpenOptions;
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Read;
 use std::io::Write;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
@@ -197,6 +201,117 @@ async fn saved_restart_settings(path: &Path) -> Result<ThreadSettingsSnapshot> {
             _ => None,
         })
         .context("saved child settings")
+}
+
+fn attach_child_metadata_predecessor(codex_home: &Path, child_path: &Path) -> Result<PathBuf> {
+    let mut child = BufReader::new(std::fs::File::open(child_path)?);
+    let mut child_header = Vec::new();
+    child.read_until(b'\n', &mut child_header)?;
+    let mut child_line = codex_rollout::parse_rollout_line_bytes(&child_header)?;
+    assert_eq!(child_line.ordinal, Some(0));
+    let RolloutItem::SessionMeta(child_meta) = &child_line.item else {
+        anyhow::bail!("child rollout starts without session metadata");
+    };
+    assert!(child_meta.meta.history_base.is_none());
+    assert!(child_meta.meta.forked_from_id.is_none());
+    let child_id = child_meta.meta.id;
+    let predecessor_id = ThreadId::new();
+    let predecessor_filename =
+        codex_rollout::history_rollout_path_with_rollout_id(child_path, predecessor_id)
+            .context("rotated child predecessor path")?;
+    let filename = predecessor_filename
+        .file_name()
+        .context("predecessor filename")?;
+    let (year, month, day) =
+        codex_rollout::rollout_date_parts(filename).context("predecessor date")?;
+    let predecessor_directory = codex_home
+        .join(codex_rollout::SESSIONS_SUBDIR)
+        .join(codex_rollout::ROLLOUT_SEGMENTS_SUBDIR)
+        .join(year)
+        .join(month)
+        .join(day);
+    std::fs::create_dir_all(&predecessor_directory)?;
+    let predecessor_path = predecessor_directory.join(filename);
+    assert_eq!(
+        codex_rollout::thread_id_from_path(&predecessor_path),
+        Some(child_id)
+    );
+    assert_eq!(
+        codex_rollout::rollout_id_from_path(&predecessor_path),
+        Some(predecessor_id)
+    );
+    let mut predecessor_line = child_line.clone();
+    let RolloutItem::SessionMeta(predecessor_meta) = &mut predecessor_line.item else {
+        unreachable!("the child header was checked above");
+    };
+    predecessor_meta.meta.segment_id = Some(codex_protocol::SegmentId::new());
+    let mut predecessor = serde_json::to_vec(&predecessor_line)?;
+    predecessor.push(b'\n');
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&predecessor_path)?
+        .write_all(&predecessor)?;
+    child_line.ordinal = Some(1);
+    let RolloutItem::SessionMeta(child_meta) = &mut child_line.item else {
+        unreachable!("the child header was checked above");
+    };
+    if let Some(start) = &mut child_meta.meta.subagent_history_start_ordinal {
+        *start = start
+            .checked_add(1)
+            .context("child history ordinal overflow")?;
+    }
+    child_meta.meta.history_base = Some(codex_protocol::protocol::HistoryPosition {
+        thread_id: predecessor_id,
+        end_ordinal_exclusive: 1,
+        end_byte_offset: u64::try_from(predecessor.len())?,
+    });
+    let mut rewritten = serde_json::to_vec(&child_line)?;
+    rewritten.push(b'\n');
+    let mut tail = String::new();
+    child.read_to_string(&mut tail)?;
+    for (index, encoded) in tail.lines().enumerate() {
+        let mut line = codex_rollout::parse_rollout_line(encoded)?;
+        let old_ordinal = u64::try_from(index)?
+            .checked_add(1)
+            .context("ordinal overflow")?;
+        assert_eq!(line.ordinal, Some(old_ordinal));
+        assert!(!matches!(
+            &line.item,
+            RolloutItem::RolloutReference(_) | RolloutItem::Compacted(_)
+        ));
+        line.ordinal = Some(old_ordinal.checked_add(1).context("ordinal overflow")?);
+        serde_json::to_writer(&mut rewritten, &line)?;
+        rewritten.push(b'\n');
+    }
+    std::fs::write(child_path, rewritten)?;
+    Ok(predecessor_path)
+}
+
+async fn clear_synthetic_child_projection(codex_home: &Path, child_id: &str) -> Result<()> {
+    let history_db = codex_state::SqliteConfig::new_for_testing(codex_home.to_path_buf().abs())
+        .thread_history_db_path();
+    if !history_db.exists() {
+        return Ok(());
+    }
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(history_db),
+    )
+    .await?;
+    let mut transaction = pool.begin().await?;
+    for statement in [
+        "DELETE FROM thread_items WHERE thread_id = ?",
+        "DELETE FROM thread_turns WHERE thread_id = ?",
+        "DELETE FROM thread_history_projection_state WHERE thread_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(child_id)
+            .execute(&mut *transaction)
+            .await?;
+    }
+    transaction.commit().await?;
+    pool.close().await;
+    Ok(())
 }
 
 fn response_input_contains_call_output(
@@ -1126,6 +1241,8 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
 #[test_case::test_case(true, false, true, false, true, 72, false, false, false, false, false; "cancel_during_optional_worker_mcp_discovery")]
 #[test_case::test_case(true, false, false, false, true, 73, true, false, false, false, false; "late_fork_refreshes_inherited_optional_mcp_catalog")]
 #[test_case::test_case(true, false, true, false, true, 74, false, false, false, false, false; "status_reload_does_not_start_unvalidated_worker_mcp")]
+#[test_case::test_case(false, false, true, false, true, 75, true, false, false, true, false; "rotated_legacy_39_three_primary_roots")]
+#[test_case::test_case(false, false, true, false, true, 76, true, false, false, true, false; "rotated_named_39_three_primary_roots")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
     fork: bool,
@@ -1172,16 +1289,17 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
     let changed_approval = matches!(selection_order, 31 | 47);
     let legacy_template_case = matches!(selection_order, 44..=47);
     let pre_parent_child_turn = selection_order == 32;
-    let distinct_parent_worker = matches!(selection_order, 41..=43 | 57 | 58 | 60 | 69);
-    let three_primary_roots = matches!(selection_order, 42..=74);
-    let named_start_workspace = matches!(selection_order, 43 | 57 | 60..=67 | 69..=71 | 73);
+    let rotated_child = matches!(selection_order, 75 | 76);
+    let distinct_parent_worker = matches!(selection_order, 41..=43 | 57 | 58 | 60 | 69 | 75 | 76);
+    let three_primary_roots = matches!(selection_order, 42..=76);
+    let named_start_workspace = matches!(selection_order, 43 | 57 | 60..=67 | 69..=71 | 73 | 76);
     let explicit_start_workspace =
-        matches!(selection_order, 34 | 36..=42 | 44..=56 | 58 | 59 | 68 | 72 | 74);
+        matches!(selection_order, 34 | 36..=42 | 44..=56 | 58 | 59 | 68 | 72 | 74 | 75);
     let explicit_start_read_only = selection_order == 35;
     let strict_current_default = selection_order == 36;
     let explicit_resume_workspace = matches!(selection_order, 37 | 58);
     let named_resume_workspace =
-        matches!(selection_order, 38..=43 | 48..=57 | 59 | 60 | 68 | 69 | 72 | 74);
+        matches!(selection_order, 38..=43 | 48..=57 | 59 | 60 | 68 | 69 | 72 | 74 | 75 | 76);
     let named_parent_then_narrows = selection_order == 39;
     let named_disjoint_worker = selection_order == 40;
     let expected_default_denial = matches!(selection_order, 34 | 36);
@@ -1196,7 +1314,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
         45 => 17,
         46 => 26,
         47 => 29,
-        48..=74 => 15,
+        48..=76 => 15,
         order => order,
     };
     const REMOTE_ID: &str = "child-worker";
@@ -2783,6 +2901,45 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                     )?;
                 }
                 if distinct_parent_worker {
+                    if rotated_child {
+                        // A metadata-only predecessor tests same-thread rotation without
+                        // duplicating turns already present in the synthetic child head.
+                        let predecessor = attach_child_metadata_predecessor(
+                            codex_home.path(),
+                            child_path.as_path(),
+                        )?;
+                        let materialized = codex_rollout::materialize_rollout_lines(
+                            codex_home.path(),
+                            child_path.as_path(),
+                        )
+                        .await?;
+                        let (head_lines, _, parse_errors) =
+                            RolloutRecorder::load_rollout_lines(child_path.as_path()).await?;
+                        assert_eq!(parse_errors, 0);
+                        for (index, line) in head_lines.iter().enumerate() {
+                            assert_eq!(line.ordinal, Some(u64::try_from(index)? + 1));
+                        }
+                        let ordinals = materialized
+                            .iter()
+                            .filter_map(|line| line.ordinal)
+                            .collect::<Vec<_>>();
+                        assert!(ordinals.windows(2).all(|pair| pair[0] < pair[1]));
+                        let hidden = predecessor.with_extension("unavailable");
+                        std::fs::rename(&predecessor, &hidden)?;
+                        let missing = codex_rollout::materialize_rollout_lines(
+                            codex_home.path(),
+                            child_path.as_path(),
+                        )
+                        .await;
+                        std::fs::rename(&hidden, &predecessor)?;
+                        assert!(
+                            missing.is_err(),
+                            "the child must actually depend on its predecessor"
+                        );
+                        // The synthetic rewrite changes every child ordinal and byte offset.
+                        // Invalidate its old projections so restart must rebuild them.
+                        clear_synthetic_child_projection(codex_home.path(), &id).await?;
+                    }
                     let child_history =
                         RolloutRecorder::get_rollout_history(child_path.as_path()).await?;
                     let child_meta = child_history
@@ -2803,10 +2960,15 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                         child_meta.history_mode,
                         codex_protocol::protocol::ThreadHistoryMode::Paginated
                     );
-                    assert_eq!(
-                        child_meta.forked_from_id.map(|id| id.to_string()),
-                        Some(root.id.clone())
-                    );
+                    if rotated_child {
+                        assert!(child_meta.history_base.is_some());
+                        assert!(child_meta.forked_from_id.is_none());
+                    } else {
+                        assert_eq!(
+                            child_meta.forked_from_id.map(|id| id.to_string()),
+                            Some(root.id.clone())
+                        );
+                    }
                     assert_eq!(
                         child_meta.runtime_workspace_roots.as_ref().map(Vec::len),
                         Some(workspace_roots.len())
