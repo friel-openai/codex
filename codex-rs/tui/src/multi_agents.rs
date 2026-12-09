@@ -891,6 +891,8 @@ mod tests {
         let finished_with_error = tool_call_history_cell(
             &ThreadItemPayload::CollabAgentToolCall {
                 id: "call-wait-mixed".to_string(),
+                receiver_agent_nickname: None,
+                receiver_agent_role: None,
                 tool: CollabAgentTool::Wait,
                 status: CollabAgentToolCallStatus::Failed,
                 sender_thread_id: sender_thread_id.to_string(),

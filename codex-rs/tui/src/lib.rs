@@ -364,7 +364,9 @@ impl AppServerTarget {
     fn preserve_selected_backend(&mut self, selection: &resume_picker::SessionSelection) {
         if matches!(
             selection,
-            resume_picker::SessionSelection::Resume(_) | resume_picker::SessionSelection::Fork(_)
+            resume_picker::SessionSelection::Resume(_)
+                | resume_picker::SessionSelection::Fork(_)
+                | resume_picker::SessionSelection::Side(_)
         ) && let Self::LocalDaemon {
             allow_embedded_fallback,
             ..
@@ -1674,7 +1676,10 @@ async fn run_ratatui_app(
             terminal_restore_guard.restore_silently();
             session_log::log_session_end();
             let _ = tui.terminal.clear();
-            Ok(AppExitInfo::fatal(missing_session_message(id_str, picker_action)))
+            Ok(AppExitInfo::fatal(missing_session_message(
+                id_str,
+                picker_action,
+            )))
         };
 
     crate::markdown_render::preferences::init(local_settings.tui.rendering);
@@ -2074,7 +2079,8 @@ async fn run_ratatui_app(
     };
 
     if let resume_picker::SessionSelection::Resume(target)
-    | resume_picker::SessionSelection::Fork(target) = &session_selection
+    | resume_picker::SessionSelection::Fork(target)
+    | resume_picker::SessionSelection::Side(target) = &session_selection
     {
         target.ensure_backend(app_server.backend_id())?;
     }

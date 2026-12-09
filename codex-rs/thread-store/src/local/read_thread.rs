@@ -389,7 +389,7 @@ async fn attach_history_if_requested(
     if !include_history {
         return Ok(());
     }
-    reject_paginated_history_mode(thread.history_mode)?;
+    // Frodex reconstructs paginated histories in load_history_items below.
     let thread_id = thread.thread_id;
     let Some(mut path) = thread.rollout_path.clone() else {
         return Err(ThreadStoreError::Internal {
