@@ -302,6 +302,7 @@ mod model_catalog_settings;
 mod model_id_mapping;
 mod model_routing;
 pub(crate) mod multi_agents;
+mod persistence_repair;
 mod plugin_selection;
 mod realtime_handoff;
 mod realtime_history;
@@ -2047,7 +2048,11 @@ impl Session {
     }
 
     pub(crate) fn state_db(&self) -> Option<state_db::StateDbHandle> {
-        self.services.state_db.clone()
+        self.services.state_db.clone().or_else(|| {
+            self.repaired_persistence
+                .get()
+                .and_then(|persistence| persistence.state_db.clone())
+        })
     }
 
     pub(crate) fn live_thread_for_persistence(
@@ -2059,7 +2064,11 @@ impl Session {
     }
 
     pub(crate) fn live_thread(&self) -> Option<&LiveThread> {
-        self.services.live_thread.as_ref()
+        self.services.live_thread.as_ref().or_else(|| {
+            self.repaired_persistence
+                .get()
+                .map(|persistence| &persistence.live_thread)
+        })
     }
 
     pub(crate) async fn set_thread_memory_mode(
@@ -5069,9 +5078,7 @@ impl Session {
             .any(|envelope| crate::context_manager::is_user_turn_boundary(&envelope.item));
         // Prepare settings before publishing review evidence so there is no await
         // between recording the revision and handing the append to the session.
-        let prepare_before_recording = realtime.is_some() || self.preserve_review_writes;
-        let mut early_guard = if prepare_before_recording
-            && has_user_turn_boundary
+        let mut early_guard = if has_user_turn_boundary
             && self.reference_context_item().await.is_none()
         {
             Some(thread_settings::acquire_owned_persistence_lock(self).await)
@@ -5091,8 +5098,13 @@ impl Session {
             .map(|envelope| envelope.item.clone())
             .collect::<Vec<_>>();
         let mut review_write = None;
-        {
+        let persistence = {
             let mut state = self.state.lock().await;
+            let persistence = if realtime.is_none() {
+                Some(self.persistence_repair_lock.lock().await)
+            } else {
+                None
+            };
             let pending_orders = turn_context
                 .extension_data
                 .get::<retained_context::PendingAssistantMessageOrders>();
@@ -5182,7 +5194,8 @@ impl Session {
             state
                 .current_time_reminder
                 .note_recorded_items(&response_items);
-        }
+            persistence
+        };
         let recorded_through = items
             .iter()
             .filter_map(|item| item.metadata.as_ref()?.history_sequence)
@@ -5199,23 +5212,7 @@ impl Session {
         if let Some(RealtimeRecord::Handoff(prepared)) = &realtime {
             self.finish_realtime_handoff(prepared, &items[0]).await;
         } else if !matches!(&realtime, Some(RealtimeRecord::Chunk)) {
-            let settings_guard = if !prepare_before_recording
-                && has_user_turn_boundary
-                && self.reference_context_item().await.is_none()
-            {
-                Some(thread_settings::acquire_persistence_lock(self).await)
-            } else {
-                None
-            };
-            let initial_settings = if settings_guard.is_some()
-                && self.reference_context_item().await.is_none()
-                && self.state.lock().await.take_initial_settings_pending()
-            {
-                Some(thread_settings::applied_event(self).await)
-            } else {
-                early_settings
-            };
-            let rollout_items = initial_settings
+            let rollout_items = early_settings
                 .into_iter()
                 .map(RolloutItem::EventMsg)
                 .chain(items.into_iter().map(RolloutItem::ResponseItem))
@@ -5227,10 +5224,10 @@ impl Session {
                     let _ = recording.await;
                 }
             } else {
-                self.persist_rollout_items(&rollout_items).await;
+                self.persist_rollout_items_locked(&rollout_items).await;
             }
-            drop(settings_guard);
         }
+        drop(persistence);
         drop(early_guard);
         if turn_context.config.memories.disable_on_external_context
             && let Some(item) = response_items
@@ -5779,10 +5776,9 @@ impl Session {
         for mut recording in pending {
             let _ = recording.changed().await;
         }
-        let mut delivery = communication.delivery.as_ref();
-        let mut result_write = None;
-        {
+        let persistence = {
             let mut state = self.state.lock().await;
+            let persistence = self.persistence_repair_lock.lock().await;
             state.current_time_reminder.note_recorded_items(&items);
             state.history.record_annotated_items(
                 std::slice::from_mut(&mut response_item),
@@ -5801,12 +5797,14 @@ impl Session {
                         .as_ref()
                         .and_then(|d| d.source_tool_call_id.as_ref()),
                 );
-        }
-        if let Some(delivery) = delivery.take() {
-            result_write = delivery.consumed(self.thread_id);
-        }
+            persistence
+        };
+        let result_write = communication
+            .delivery
+            .as_ref()
+            .and_then(|delivery| delivery.consumed(self.thread_id));
         let saved = self
-            .persist_rollout_items(&[
+            .persist_rollout_items_locked(&[
                 RolloutItem::InterAgentCommunicationMetadata {
                     trigger_turn: communication.trigger_turn,
                 },
@@ -5819,6 +5817,7 @@ impl Session {
         {
             write.confirm();
         }
+        drop(persistence);
         drop(boundary);
         let [item] = items;
         self.send_event(
@@ -6536,6 +6535,11 @@ impl Session {
     }
 
     pub(crate) async fn persist_rollout_items(&self, items: &[RolloutItem]) -> bool {
+        let _persistence = self.persistence_repair_lock.lock().await;
+        self.persist_rollout_items_locked(items).await
+    }
+
+    async fn persist_rollout_items_locked(&self, items: &[RolloutItem]) -> bool {
         if self.persistence_restart_required() {
             error!("failed to record rollout items: thread persistence requires a restart");
             return false;
@@ -6910,11 +6914,13 @@ impl Session {
                 thread_settings::applied_event(self).await,
             ));
         }
-        self.persist_rollout_items(&rollout_items).await;
+        // Recovery must not checkpoint the previous reference after this append.
+        let mut state = self.state.lock().await;
+        let _persistence = self.persistence_repair_lock.lock().await;
+        self.persist_rollout_items_locked(&rollout_items).await;
 
         // Advance the persisted-settings baseline even when this turn emitted no model-visible
         // context items.
-        let mut state = self.state.lock().await;
         state.set_reference_context_item(Some(turn_context_item));
     }
 
