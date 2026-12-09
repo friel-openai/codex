@@ -1,0 +1,264 @@
+diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
+index cf0d1e14123c24efb1e0de2f3e0eb2843e5cd336..fde18e7cf1cdc32a24c17cdcc36c9d81497e2d32 100644
+--- a/codex-rs/thread-store/src/local/mod.rs
++++ b/codex-rs/thread-store/src/local/mod.rs
+@@ -3002,6 +3002,7 @@ mod tests {
+         for (history_mode, has_parent, explicit_cutoff, initial_ordinal, expected_cutoff) in [
+             (ThreadHistoryMode::Paginated, true, None, 41, Some(41)),
+             (ThreadHistoryMode::Paginated, true, Some(7), 41, Some(7)),
++            (ThreadHistoryMode::Paginated, true, Some(1), 41, Some(1)),
+             (ThreadHistoryMode::Paginated, true, Some(0), 41, Some(0)),
+             (ThreadHistoryMode::Paginated, true, None, 0, None),
+             (ThreadHistoryMode::Legacy, true, None, 7, None),
+@@ -3016,13 +3017,38 @@ mod tests {
+             let mut params = create_thread_params(thread_id);
+             params.history_mode = history_mode;
+             params.forked_from_id = has_parent.then_some(parent_id);
+-            params.history_base = explicit_cutoff.map(|end_ordinal_exclusive| {
+-                codex_protocol::protocol::HistoryPosition {
++            if let Some(end_ordinal_exclusive) = explicit_cutoff {
++                let mut parent = create_thread_params(parent_id);
++                parent.history_mode = ThreadHistoryMode::Paginated;
++                first_store.create_thread(parent).await.unwrap();
++                if end_ordinal_exclusive > 1 {
++                    first_store
++                        .append_items(AppendThreadItemsParams {
++                            thread_id: parent_id,
++                            items: vec![
++                                response_user_message_item("parent");
++                                end_ordinal_exclusive as usize - 1
++                            ],
++                        })
++                        .await
++                        .unwrap();
++                }
++                first_store
++                    .persist_thread(parent_id, PersistContext::Standard)
++                    .await
++                    .unwrap();
++                let parent_path = first_store.live_rollout_path(parent_id).await.unwrap();
++                first_store.shutdown_thread(parent_id).await.unwrap();
++                params.history_base = Some(codex_protocol::protocol::HistoryPosition {
+                     thread_id: parent_id,
+                     end_ordinal_exclusive,
+-                    end_byte_offset: 0,
+-                }
+-            });
++                    end_byte_offset: if end_ordinal_exclusive == 0 {
++                        0
++                    } else {
++                        std::fs::metadata(parent_path).unwrap().len()
++                    },
++                });
++            }
+             params.initial_rollout_ordinal = initial_ordinal;
+             first_store
+                 .create_thread(params)
+@@ -3043,7 +3069,7 @@ mod tests {
+             drop(first_store);
+
+             let resumed_store = LocalThreadStore::new(config, /*state_db*/ None);
+-            resumed_store
++            let resumed = resumed_store
+                 .resume_thread(ResumeThreadParams {
+                     history_revision: None,
+                     thread_id,
+@@ -3052,8 +3078,17 @@ mod tests {
+                     include_archived: false,
+                     metadata: thread_metadata(),
+                 })
+-                .await
+-                .expect("cold resume preserves fork provenance");
++                .await;
++            // An explicit zero still takes precedence over the initial ordinal,
++            // but cannot describe a readable prefix containing SessionMeta.
++            if explicit_cutoff == Some(0) {
++                assert!(matches!(
++                    resumed,
++                    Err(ThreadStoreError::InvalidRequest { .. })
++                ));
++            } else {
++                resumed.expect("cold resume preserves fork provenance");
++            }
+             let session_meta = codex_rollout::read_session_meta_line(&rollout_path)
+                 .await
+                 .expect("read durable fork provenance");
+@@ -3072,10 +3107,12 @@ mod tests {
+                     expected_cutoff
+                 )
+             );
+-            resumed_store
+-                .shutdown_thread(thread_id)
+-                .await
+-                .expect("shutdown resumed writer");
++            if explicit_cutoff != Some(0) {
++                resumed_store
++                    .shutdown_thread(thread_id)
++                    .await
++                    .expect("shutdown resumed writer");
++            }
+         }
+     }
+
+diff --git a/codex-rs/thread-store/src/local/segment_tests.rs b/codex-rs/thread-store/src/local/segment_tests.rs
+index 59590ce985de685b03efc1e925eaea0a538ab6c1..5af952b1443be57e3fefab40aa886f285392951c 100644
+--- a/codex-rs/thread-store/src/local/segment_tests.rs
++++ b/codex-rs/thread-store/src/local/segment_tests.rs
+@@ -1992,9 +1992,16 @@ async fn projection_rebuild_retries_after_concurrent_append_and_rotation() {
+             .collect::<Vec<_>>(),
+         vec!["rebuild-turn-0", "rebuild-turn-1", "rebuild-turn-2"]
+     );
+-    let serialized_turns = serde_json::to_string(&turns).expect("serialize rebuilt turns");
+-    assert!(serialized_turns.contains("rebuild message X"));
+-    assert!(!serialized_turns.contains("rebuild message 0"));
++    for (turn, expected) in turns.turns.iter().zip([
++        "rebuild message X",
++        "rebuild message 1",
++        "rebuild message 2",
++    ]) {
++        assert_eq!(turn.items.len(), 1);
++        let item: serde_json::Value =
++            serde_json::from_slice(&turn.items[0].item_json).expect("decode rebuilt user item");
++        assert_eq!(item["content"][0]["text"], expected);
++    }
+     let projection_id_count =
+         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM thread_history_projection_state")
+             .fetch_one(&pool)
+@@ -2541,12 +2548,21 @@ async fn projection_rebuild_rejects_stale_and_ahead_active_offsets() {
+                 1
+             );
+         }
+-        assert!(
+-            store
+-                .rebuild_history_projection(thread_id)
++        let rebuild = store.rebuild_history_projection(thread_id).await;
++        if corrupt_offset > active_len {
++            // SQLite may contain records that did not survive on disk.
++            assert!(matches!(
++                rebuild,
++                Err(crate::ThreadStoreError::Conflict { .. })
++            ));
++            let retained = crate::local::thread_history::projection_state(&store, rollout_id)
+                 .await
+-                .expect("rebuild corrupt projection")
+-        );
++                .expect("read retained checkpoint")
++                .expect("checkpoint remains available");
++            assert_eq!(retained.next_byte_offset, corrupt_offset);
++            continue;
++        }
++        assert!(rebuild.expect("rebuild stale projection"));
+         assert!(
+             store
+                 .has_history_projection(thread_id)
+diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
+index d1959f5b8784f34c5ab0e14165208b57b4e3bbbe..e5a6e7b0f288848e9c63592fc6e686cafb32e81a 100644
+--- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
+@@ -3569,19 +3569,6 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
+             }
+         }
+
+-        for predecessor in immutable_predecessors
+-            .iter()
+-            .take(immutable_predecessors.len() - 1)
+-        {
+-            fs::remove_file(predecessor).expect("remove obsolete projected immutable predecessor");
+-        }
+-        assert!(
+-            immutable_predecessors
+-                .last()
+-                .expect("immediate immutable predecessor")
+-                .exists()
+-        );
+-
+         let source_context = Arc::new(source_context);
+         index_paginated_source_metadata(&store, thread_id).await;
+         let pool = store
+@@ -3598,6 +3585,26 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
+             .await
+             .expect("read projected source position")
+             .expect("projected source position");
++        // Shared model context does not certify the raw ancestry of a durable fork.
++        let oldest = &immutable_predecessors[0];
++        let held = home.path().join("held-predecessor");
++        fs::rename(oldest, &held).expect("hide selected predecessor");
++        let rejected = store
++            .prepare_fork_with_model_context(
++                PrepareForkParams {
++                    thread_id,
++                    boundary: ForkBoundary::Latest,
++                },
++                Arc::clone(&source_context),
++                expected_position,
++            )
++            .await
++            .expect_err("durable fork must not reference a missing selected predecessor");
++        assert!(
++            rejected.to_string().contains("missing source rollout"),
++            "{rejected}"
++        );
++        fs::rename(&held, oldest).expect("restore selected predecessor");
+         let prepared = store
+             .prepare_fork_with_model_context(
+                 PrepareForkParams {
+@@ -3608,7 +3615,7 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
+                 expected_position,
+             )
+             .await
+-            .expect("prepare indexed latest fork without reading older immutable predecessors");
++            .expect("prepare indexed latest fork with complete ancestry");
+
+         assert!(matches!(
+             prepared.model_context.first(),
+@@ -3656,7 +3663,7 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
+                 expected_position,
+             )
+             .await
+-            .expect("prepare side without reading older immutable predecessors");
++            .expect("prepare side with shared model context");
+         assert!(side.projected_response_turns.is_none());
+         assert!(Arc::ptr_eq(
+             side.shared_model_response_items
+@@ -4678,6 +4685,19 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
+         + "\n";
+     fs::write(active_path.as_path(), encoded.as_bytes())
+         .expect("replace source rollout with inherited user cutoff");
++    if filter_text.is_none() {
++        // This fixture deliberately replaces and renumbers the active segment.
++        // A rebuild must not infer that an ahead checkpoint is safe to discard.
++        assert!(matches!(
++            store.rebuild_history_projection(thread_id).await,
++            Err(crate::ThreadStoreError::Conflict { .. })
++        ));
++        let rollout_id =
++            codex_rollout::rollout_id_from_path(&active_path).expect("active rollout ID");
++        crate::local::thread_history::delete_thread(&store, rollout_id)
++            .await
++            .expect("retire the replaced fixture's projection");
++    }
+     assert_eq!(
+         store
+             .rebuild_history_projection(thread_id)
+@@ -6524,7 +6544,11 @@ async fn flush_projects_only_the_durable_suffix() {
+         .await
+         .expect("catch up synchronized rollout");
+
+-    assert_eq!(projection_state(&pool, thread_id).await, before);
++    // Projecting the suffix cannot repair the sentinel edit in the prefix.
++    assert_eq!(
++        projection_state(&pool, thread_id).await,
++        (-1 - before.0, before.1)
++    );
+     let status =
+         sqlx::query_scalar::<_, String>("SELECT status FROM thread_turns WHERE thread_id = ?")
+             .bind(thread_id.to_string())
+@@ -6553,7 +6577,7 @@ async fn flush_projects_only_the_durable_suffix() {
+         assert_eq!(
+             projection_state(&pool, thread_id).await,
+             (
+-                i64::try_from(end).unwrap(),
++                -1 - i64::try_from(end).unwrap(),
+                 i64::try_from(ordinal + 1).unwrap()
+             )
+         );
