@@ -172,6 +172,27 @@ pub struct McpServerRegistration {
 }
 
 impl McpServerRegistration {
+    /// Returns the server name before catalog resolution.
+    pub fn name(&self) -> &str {
+        self.key.name()
+    }
+
+    /// Returns the configuration retained for this declaration.
+    pub fn config(&self) -> &McpServerConfig {
+        &self.config
+    }
+
+    /// Applies a newer restriction without undoing an earlier disable.
+    pub fn apply_requirement(
+        &mut self,
+        requirement: Option<&codex_config::McpServerRequirement>,
+        source: codex_config::RequirementSource,
+    ) {
+        if !requirement.is_some_and(|requirement| self.config.matches_requirement(requirement)) {
+            self.config.disable_by_requirements(source);
+        }
+    }
+
     /// Registers host-owned configuration, which may resolve credentials on the host.
     pub fn from_config(name: String, config: McpServerConfig) -> Self {
         Self::new(
@@ -831,6 +852,43 @@ impl ResolvedMcpCatalog {
     /// Iterates every resolved registration, including same-named scoped peers.
     pub fn servers(&self) -> impl Iterator<Item = (&McpServerKey, &ResolvedMcpServer)> {
         self.servers.iter()
+    }
+
+    /// Checks all declarations, including registrations hidden by legacy name resolution.
+    pub fn has_registration_for_environment(&self, environment_id: &str) -> bool {
+        self.actions.iter().any(|action| match action {
+            CatalogAction::Register(registration) => {
+                registration.key.scoped_environment_id() == Some(environment_id)
+                    || registration.config.environment_id == environment_id
+            }
+            CatalogAction::Remove { .. } => false,
+        })
+    }
+
+    /// Checks every target declaration, including registrations hidden by name resolution.
+    pub fn has_required_registration_for_environment(&self, environment_id: &str) -> bool {
+        self.actions.iter().any(|action| match action {
+            CatalogAction::Register(registration) => {
+                (registration.key.scoped_environment_id() == Some(environment_id)
+                    || registration.config.environment_id == environment_id)
+                    && registration.config.required
+            }
+            CatalogAction::Remove { .. } => false,
+        })
+    }
+
+    /// Checks executor-config actions, including actions hidden by legacy name resolution.
+    pub(crate) fn has_executor_config_registration(&self, environment_id: &str) -> bool {
+        self.actions.iter().any(|action| match action {
+            CatalogAction::Register(registration)
+                if registration.key.scoped_environment_id() == Some(environment_id)
+                    && matches!(&registration.source, McpServerSource::Config)
+                    && registration.credential_policy == McpCredentialPolicy::ExecutorOnly =>
+            {
+                true
+            }
+            _ => false,
+        })
     }
 
     pub fn configured_servers(&self) -> HashMap<String, McpServerConfig> {
