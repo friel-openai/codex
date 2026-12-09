@@ -14,7 +14,6 @@ use std::sync::Weak;
 use super::auto_compact_window::AutoCompactWindow;
 use super::auto_compact_window::AutoCompactWindowIds;
 use super::auto_compact_window::AutoCompactWindowSnapshot;
-use super::auto_compact_window::ContextWindowIdGenerator;
 use super::auto_compact_window::PreparedAutoCompactWindowAdvance;
 use crate::TurnStartOptions;
 use crate::agent::host::ServiceTierAcceptance;
@@ -476,7 +475,7 @@ impl SessionState {
 
     pub(crate) fn prepare_auto_compact_window_advance(&self) -> PreparedAutoCompactWindowAdvance {
         self.auto_compact_window
-            .prepare_advance((self.context_window_id_generator)())
+            .prepare_advance(self.history.context_ids().next_window())
     }
 
     pub(crate) fn commit_prepared_auto_compact_window_advance(

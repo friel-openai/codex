@@ -246,7 +246,7 @@ async fn stored_fork_sender_evidence_matches_live_sender() -> Result<()> {
     options
         .thread_extension_init
         .insert(RestrictRootCapabilities);
-    let sender = root
+    let (sender, _) = root
         .thread_manager
         .fork_prepared_thread(
             options,
