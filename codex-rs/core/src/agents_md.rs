@@ -56,6 +56,24 @@ const AGENTS_MD_SEPARATOR: &str = "\n\n--- project-doc ---\n\n";
 
 const PROJECT_DOC_BUDGET_GUIDANCE: &str = "Trim your project instructions to fit the budget. If you need to keep them all, increase `project_doc_max_bytes`.";
 
+/// Identifies an optional executor whose verified instructions do not fit the shared budget.
+#[derive(Debug)]
+pub(crate) struct VerifiedInstructionBudgetExceeded {
+    pub(crate) environment_id: String,
+}
+
+impl std::fmt::Display for VerifiedInstructionBudgetExceeded {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "The project instruction budget cannot include the complete verified AGENTS.md for environment `{}`. {PROJECT_DOC_BUDGET_GUIDANCE}",
+            self.environment_id
+        )
+    }
+}
+
+impl std::error::Error for VerifiedInstructionBudgetExceeded {}
+
 // Metadata probes are cheap and the exec-server transport already bounds total in-flight calls.
 // This covers typical project hierarchies in one remote round trip without monopolizing that
 // transport when independent startup discovery runs concurrently.
@@ -84,13 +102,35 @@ pub(crate) async fn load_project_instructions_with_startup(
     warnings: &mut Vec<String>,
 ) -> io::Result<LoadedAgentsMd> {
     let mut loaded = LoadedAgentsMd::default();
-    if config.active_project.is_untrusted() || config.project_doc_max_bytes == 0 {
+    if config.active_project.is_untrusted() {
+        return Ok(loaded);
+    }
+    if config.project_doc_max_bytes == 0
+        && !environments.turn_environments().any(|environment| {
+            environment
+                .verified_project_instructions
+                .as_ref()
+                .is_some_and(|instructions| !instructions.is_empty())
+        })
+    {
         return Ok(loaded);
     }
 
     let mut remaining = config.project_doc_max_bytes;
-    for turn_environment in environments.turn_environments() {
+    let mut turn_environments = environments.turn_environments();
+    while let Some(turn_environment) = turn_environments.next() {
         if remaining == 0 {
+            for skipped in std::iter::once(turn_environment).chain(turn_environments) {
+                if skipped
+                    .verified_project_instructions
+                    .as_ref()
+                    .is_some_and(|verified| !verified.is_empty())
+                {
+                    return Err(io::Error::other(VerifiedInstructionBudgetExceeded {
+                        environment_id: skipped.selection.environment_id.clone(),
+                    }));
+                }
+            }
             warnings.push(format!(
                 "The {}-byte project instruction budget was exhausted before checking environment `{}` or any later environments. {PROJECT_DOC_BUDGET_GUIDANCE}",
                 config.project_doc_max_bytes,
@@ -132,16 +172,20 @@ pub(crate) async fn load_project_instructions_with_startup(
         }
 
         if let Some(verified) = &turn_environment.verified_project_instructions {
+            let required = verified
+                .entries
+                .iter()
+                .map(|entry| entry.contents.len())
+                .sum::<usize>();
+            if required > remaining {
+                return Err(io::Error::other(VerifiedInstructionBudgetExceeded {
+                    environment_id: turn_environment.selection.environment_id.clone(),
+                }));
+            }
             for entry in &verified.entries {
-                if remaining == 0 {
-                    break;
-                }
-                let mut entry = entry.clone();
-                let end = entry.contents.floor_char_boundary(remaining);
-                entry.contents.truncate(end);
                 remaining = remaining.saturating_sub(entry.contents.len());
                 if !entry.contents.trim().is_empty() {
-                    loaded.entries.push(entry);
+                    loaded.entries.push(entry.clone());
                 }
             }
             continue;
@@ -242,9 +286,14 @@ pub(crate) async fn verify_remote_project_instructions(
     if config.active_project.is_untrusted() {
         return Ok(LoadedAgentsMd::default());
     }
+    if config.project_doc_max_bytes == 0 {
+        return Err(io::Error::other(format!(
+            "Cannot verify remote AGENTS.md with a zero-byte project instruction budget. {PROJECT_DOC_BUDGET_GUIDANCE}"
+        )));
+    }
     let sandbox = instruction_discovery_sandbox(environment);
     let mut warnings = Vec::new();
-    read_agents_md_with_policy(
+    let loaded = read_agents_md_with_policy(
         config,
         environment.environment().get_filesystem().as_ref(),
         &environment.selection.environment_id,
@@ -254,8 +303,11 @@ pub(crate) async fn verify_remote_project_instructions(
         FindUpErrorPolicy::Propagate,
         &mut warnings,
     )
-    .await
-    .map(Option::unwrap_or_default)
+    .await?;
+    if !warnings.is_empty() {
+        return Err(io::Error::other(warnings.join(" ")));
+    }
+    Ok(loaded.unwrap_or_default())
 }
 
 async fn read_environment_agents_md(
@@ -606,6 +658,68 @@ pub struct LoadedAgentsMd {
 }
 
 impl LoadedAgentsMd {
+    /// Checks whether every verified project entry is present without truncation.
+    pub(crate) fn includes_project_entries(&self, verified: &LoadedAgentsMd) -> bool {
+        verified
+            .entries
+            .iter()
+            .all(|entry| self.entries.contains(entry))
+    }
+
+    /// Conservatively reserves the shared file budget for complete verified project entries.
+    pub(crate) fn can_include_project_entries(
+        &self,
+        verified: &LoadedAgentsMd,
+        budget: usize,
+    ) -> bool {
+        let current = self
+            .entries
+            .iter()
+            .filter(|entry| matches!(&entry.provenance, InstructionProvenance::Project { .. }))
+            .fold(0usize, |total, entry| {
+                total.saturating_add(entry.contents.len())
+            });
+        let additional = verified
+            .entries
+            .iter()
+            .filter(|entry| !self.entries.contains(entry))
+            .fold(0usize, |total, entry| {
+                total.saturating_add(entry.contents.len())
+            });
+        current.saturating_add(additional) <= budget
+    }
+
+    /// Adds one verified worker's entries in the current environment-selection order.
+    pub(crate) fn with_verified_project_entries(
+        &self,
+        verified: &LoadedAgentsMd,
+        environment_ids: &[&str],
+        environment_id: &str,
+    ) -> Option<LoadedAgentsMd> {
+        let target = environment_ids
+            .iter()
+            .position(|id| *id == environment_id)?;
+        let mut combined = self.clone();
+        let insertion = combined
+            .entries
+            .iter()
+            .position(|entry| match &entry.provenance {
+                InstructionProvenance::Project {
+                    environment_id: existing,
+                    ..
+                } => environment_ids
+                    .iter()
+                    .position(|id| *id == existing.as_str())
+                    .is_some_and(|position| position > target),
+                InstructionProvenance::Internal => false,
+            })
+            .unwrap_or(combined.entries.len());
+        combined
+            .entries
+            .splice(insertion..insertion, verified.entries.iter().cloned());
+        Some(combined)
+    }
+
     /// Creates loaded instructions containing one user-level AGENTS.md entry.
     pub fn new_user(contents: String, path: AbsolutePathBuf) -> Self {
         if contents.trim().is_empty() {
@@ -652,7 +766,7 @@ impl LoadedAgentsMd {
         }
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.user_instructions.is_none()
             && self.thread_instructions.is_none()
             && self
