@@ -361,7 +361,7 @@ index b2e8872918c135631466fc923d1459fdebe1ffe6..f71c6eca40875d49d5ff03b4f8da666d
  mod tests {
      use super::*;
 diff --git a/codex-rs/rmcp-client/src/http_client_adapter.rs b/codex-rs/rmcp-client/src/http_client_adapter.rs
-index c564c2d70e7fa02bb67133dd7c43f6dd03f6b19f..f98ec6f73c022a95a1e3c6bc76b03a73f1b758bb 100644
+index c564c2d70e7fa02bb67133dd7c43f6dd03f6b19f..c0942902759c70d0f852284a77ddb7877371a36f 100644
 --- a/codex-rs/rmcp-client/src/http_client_adapter.rs
 +++ b/codex-rs/rmcp-client/src/http_client_adapter.rs
 @@ -90,6 +90,9 @@ pub enum StreamableHttpRedirectMode {
@@ -374,7 +374,7 @@ index c564c2d70e7fa02bb67133dd7c43f6dd03f6b19f..f98ec6f73c022a95a1e3c6bc76b03a73
  }
 
  #[derive(Clone)]
-@@ -686,8 +689,28 @@ impl StreamableHttpClientAdapter {
+@@ -686,8 +689,29 @@ impl StreamableHttpClientAdapter {
              }
              Some(content_type) if content_type.starts_with(JSON_MIME_TYPE) => {
                  let body = collect_body(&mut body_stream, maximum_response_bytes).await?;
@@ -385,6 +385,7 @@ index c564c2d70e7fa02bb67133dd7c43f6dd03f6b19f..f98ec6f73c022a95a1e3c6bc76b03a73
 +                // failures to HEADER_MISMATCH. Only the initial, authenticated
 +                // Desktop handshake may ask rmcp to start a fresh initialize.
 +                if self.redirect_mode == StreamableHttpRedirectMode::AuthenticatedDesktop
++                    && content_type.split(';').next().map(str::trim) == Some(JSON_MIME_TYPE)
 +                    && is_discovery_request
 +                    && !is_reoffer
 +                    && has_authorization_header
@@ -404,7 +405,7 @@ index c564c2d70e7fa02bb67133dd7c43f6dd03f6b19f..f98ec6f73c022a95a1e3c6bc76b03a73
                  Ok(StreamableHttpPostResponse::Json(
                      classify(
                          response_message,
-@@ -1106,8 +1129,10 @@ fn mcp_redirect_policy(
+@@ -1106,8 +1130,10 @@ fn mcp_redirect_policy(
      headers: &HeaderMap,
      has_configured_headers: bool,
  ) -> HttpRedirectPolicy {
