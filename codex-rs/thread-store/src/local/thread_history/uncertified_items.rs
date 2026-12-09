@@ -1698,15 +1698,21 @@ pub(super) async fn indexed_sources_with_root(
                 pause.release.notified().await;
             }
         }
-        if let Some(root) = scan_root_index(&graph, None).await? {
-            return Ok(Some((graph, scan, root)));
-        }
+        let conflict = match scan_root_index(&graph, None).await {
+            Ok(Some(root)) => return Ok(Some((graph, scan, root))),
+            Ok(None) => None,
+            Err(error @ ThreadStoreError::Conflict { .. }) => Some(error),
+            Err(error) => return Err(error),
+        };
         let segment = graph.lineage.segments().last().expect("lineage has a root");
         let identity = graph.identities.last().expect("root has an identity");
         let current = leaf_identity(segment.rollout_path()).await;
         if !current.as_ref().is_some_and(|current| {
             identity.same_file_with_at_least(current) && current.size() > identity.size()
         }) {
+            if let Some(error) = conflict {
+                return Err(error);
+            }
             break;
         }
     }
@@ -1760,7 +1766,10 @@ pub(super) async fn scan_root_index(
                 message: error.to_string(),
             })
         }
-        Err(_) => Ok(None),
+        Err(error) => match scan_conflict(&error) {
+            Some(error) => Err(error),
+            None => Ok(None),
+        },
     }
 }
 
@@ -2627,6 +2636,9 @@ async fn scan_ancestors_with_prefix(
                 });
             }
             Err(error) => {
+                if let Some(conflict) = scan_conflict(&error) {
+                    return Err(conflict);
+                }
                 tracing::warn!(segment_index = index, error_kind = ?error.kind(), "rotated history source read failed");
                 return Ok(None);
             }
@@ -2788,6 +2800,34 @@ fn check_summary_source_size(bytes: usize) -> io::Result<()> {
     Ok(())
 }
 
+fn scan_conflict(error: &io::Error) -> Option<ThreadStoreError> {
+    match error.get_ref()?.downcast_ref::<ThreadStoreError>()? {
+        conflict @ ThreadStoreError::Conflict { .. } => Some(conflict.clone()),
+        _ => None,
+    }
+}
+
+/// Padding has no ordinal. Both adjacent records must identify their own positions
+/// without relying on a physical line count or a projection that may omit bad records.
+fn padding_neighbor_ordinal(bytes: &[u8], stop: &AtomicBool) -> io::Result<Option<u64>> {
+    check_scan_cancelled(stop)?;
+    if bytes.len() > MAX_SCAN_RECORD_BYTES || bytes.last() != Some(&b'\n') {
+        return Ok(None);
+    }
+    let unique = serde_json::from_slice::<UnambiguousRetry>(bytes).is_ok();
+    check_scan_cancelled(stop)?;
+    if !unique {
+        return Ok(None);
+    }
+    let line = codex_rollout::parse_rollout_line_bytes(bytes);
+    check_scan_cancelled(stop)?;
+    Ok(line.ok().and_then(|line| match line.item {
+        codex_rollout::RolloutItem::SessionMeta(_)
+        | codex_rollout::RolloutItem::RolloutReference(_) => None,
+        _ => line.ordinal,
+    }))
+}
+
 /// Streams the exact selected prefix and validates both recorded boundary coordinates.
 fn scan_source(
     segment: &RolloutLineageSegment,
@@ -2863,6 +2903,30 @@ fn scan_source(
     let mut previous = None;
     let mut pending_malformed_retry = false;
     let mut recovered_predecessor = false;
+    // Keep both JSONL offsets so the immediate successor and the final cutoff
+    // are checked even when frozen snapshots otherwise allow ordinal gaps.
+    let mut padding = None;
+    let padding_cutoff = root_guard.map(|guard| guard.identity.size()).or_else(|| {
+        boundary
+            .filter(|_| segment.byte_boundary_recorded)
+            .map(|(_, end)| end)
+    });
+    let padding_conflict = |start: u64, reason: &str| {
+        let failure = if root_guard.is_some() {
+            "could not read the selected rollout"
+        } else {
+            "could not verify rotated history sources"
+        };
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            ThreadStoreError::Conflict {
+                message: format!(
+                    "{failure}: rollout {} at JSONL byte {start}: {reason}",
+                    segment.rollout_id()
+                ),
+            },
+        )
+    };
     let mut record_index = 0_usize;
     let mut result = SourceScan::default();
     let mut items: HashMap<String, (i64, StoredThreadItem)> = HashMap::new();
@@ -2871,6 +2935,17 @@ fn scan_source(
         if root_guard.is_some_and(|guard| offset == guard.identity.size()) {
             break;
         }
+        // Retain the preceding record only if the next line could be padding.
+        let preceding = if padding_cutoff.is_some()
+            && bytes.len() <= MAX_SCAN_RECORD_BYTES
+            && matches!(
+                reader.fill_buf()?.first(),
+                Some(b' ' | b'\t' | b'\r' | b'\n' | 0)
+            ) {
+            std::mem::take(&mut bytes)
+        } else {
+            Vec::new()
+        };
         bytes.clear();
         let remaining = root_guard
             .map(|guard| guard.identity.size().saturating_sub(offset))
@@ -2879,7 +2954,25 @@ fn scan_source(
             .by_ref()
             .take(remaining.min((MAX_SCAN_RECORD_BYTES + 1) as u64))
             .read_until(b'\n', &mut bytes)?;
+        if let Some((start, after)) = padding
+            && offset == after
+            && previous.and_then(|n: u64| n.checked_add(1))
+                != padding_neighbor_ordinal(&bytes, stop)?
+        {
+            return Err(padding_conflict(
+                start,
+                "padding must precede a complete, unambiguous record with the next ordinal",
+            ));
+        }
         if count == 0 {
+            if let Some((start, _)) = padding
+                && boundary.is_some_and(|(_, end)| end != offset)
+            {
+                return Err(padding_conflict(
+                    start,
+                    "recorded byte cutoff does not match the padded prefix",
+                ));
+            }
             if boundary.is_some_and(|(_, end)| end != offset)
                 || root_guard.is_some_and(|guard| guard.identity.size() != offset)
             {
@@ -2951,6 +3044,61 @@ fn scan_source(
             (ordinal, None)
         } else {
             let Ok(record) = serde_json::from_slice::<Record<'_>>(&bytes) else {
+                let body = &bytes[..bytes.len() - 1];
+                let contains_zero = body.contains(&0);
+                if contains_zero || body.iter().all(|b| matches!(b, b' ' | b'\t' | b'\r')) {
+                    // An interrupted append can leave zeros up to the next 4 KiB
+                    // boundary, then the writer's separating LF. Never strip bytes
+                    // from a partial JSON object or infer a missing ordinal.
+                    if contains_zero
+                        && (body.len() >= 4096
+                            || !(next - 1).is_multiple_of(4096)
+                            || !body.iter().all(|b| *b == 0))
+                    {
+                        return Err(padding_conflict(
+                            offset,
+                            "not a blank line or aligned zero padding",
+                        ));
+                    }
+                    if let Some((end_ordinal, end_offset)) = boundary
+                        && segment.byte_boundary_recorded
+                        && offset == end_offset
+                        && previous.and_then(|n| n.checked_add(1)) == Some(end_ordinal)
+                    {
+                        // The padding is outside the selected prefix. Preserve the
+                        // first excluded ordinal check and compressed frame validation.
+                        bytes.clear();
+                        if reader
+                            .by_ref()
+                            .take((MAX_SCAN_RECORD_BYTES + 1) as u64)
+                            .read_until(b'\n', &mut bytes)?
+                            != 0
+                            && !padding_neighbor_ordinal(&bytes, stop)?
+                                .is_some_and(|ordinal| ordinal >= end_ordinal)
+                        {
+                            return Err(padding_conflict(
+                                offset,
+                                "cannot verify the first ordinal beyond the cutoff",
+                            ));
+                        }
+                        io::copy(&mut reader, &mut io::sink())?;
+                        break;
+                    }
+                    if record_index < 2
+                        || pending_malformed_retry
+                        || padding_cutoff.is_none_or(|end| next >= end)
+                        || previous.and_then(|n: u64| n.checked_add(1)).is_none()
+                        || padding_neighbor_ordinal(&preceding, stop)? != previous
+                    {
+                        return Err(padding_conflict(
+                            offset,
+                            "padding requires a complete numbered predecessor and a verified prefix extending beyond it",
+                        ));
+                    }
+                    padding = Some((offset, next));
+                    offset = next;
+                    continue;
+                }
                 let Some((ordinal, kind)) = truncated_record_header(&bytes, root_guard.is_none())
                 else {
                     return Ok(None);
@@ -3007,6 +3155,12 @@ fn scan_source(
                 break;
             }
             if offset > end_offset || next > end_offset || ordinal >= end_ordinal {
+                if let Some((start, _)) = padding {
+                    return Err(padding_conflict(
+                        start,
+                        "recorded byte or ordinal cutoff splits the padded prefix",
+                    ));
+                }
                 return Ok(None);
             }
         }
@@ -3222,6 +3376,15 @@ fn scan_source(
             }
         }
         offset = next;
+    }
+    if let Some((start, _)) = padding
+        && root_guard.is_none()
+        && previous.and_then(|value| value.checked_add(1)) != segment.end_ordinal()
+    {
+        return Err(padding_conflict(
+            start,
+            "recorded ordinal cutoff does not match the padded prefix",
+        ));
     }
     if pending_malformed_retry
         || (recovered_predecessor
@@ -3827,6 +3990,26 @@ mod tests {
     }
 
     #[test]
+    fn padding_neighbors_require_terminated_records_within_the_normal_limit() {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let mut line = br#"{"ordinal":7,"timestamp":"2025-01-01T00:00:00Z","type":"event_msg","payload":{"type":"agent_message","message":"ok"}}"#.to_vec();
+        assert_eq!(super::padding_neighbor_ordinal(&line, &stop).unwrap(), None);
+        line.push(b'\n');
+        assert_eq!(
+            super::padding_neighbor_ordinal(&line, &stop).unwrap(),
+            Some(7)
+        );
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        let error = super::padding_neighbor_ordinal(&line, &cancelled).unwrap_err();
+        assert_eq!(error.to_string(), "history scan cancelled");
+        assert!(super::scan_conflict(&error).is_none());
+        line.pop();
+        line.resize(super::MAX_SCAN_RECORD_BYTES, b' ');
+        line.push(b'\n');
+        assert_eq!(super::padding_neighbor_ordinal(&line, &stop).unwrap(), None);
+    }
+
+    #[test]
     fn predecessor_retry_requires_a_complete_event_inside_the_recorded_cutoff() {
         use super::RolloutLineageSegment;
         use super::scan_source;
@@ -3850,6 +4033,16 @@ mod tests {
         let invalid = "{\"ordinal\":2,\"timestamp\":\"2025-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{}}\n";
         let duplicate = "{\"ordinal\":2,\"timestamp\":\"2025-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"complete\",\"extra\":[{\"id\":1,\"id\":2}]}}\n";
         let first_partial = "{\"ordinal\":1,\"type\":\"event_msg\",\"payload\":\"partial\n";
+        let unnumbered = "{\"timestamp\":\"2025-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"legacy\"}}\n";
+        assert!(
+            codex_rollout::parse_rollout_line_bytes(unnumbered.as_bytes())
+                .unwrap()
+                .ordinal
+                .is_none()
+        );
+        let zeros = "\0".repeat(4096 - meta.len() - first.len());
+        let padded = format!("{first}{zeros}\n");
+        let duplicate_first = duplicate.replace("\"ordinal\":2", "\"ordinal\":1");
         for (body, end_ordinal, trim, accepted) in [
             (format!("{first}{partial}{retry}"), 3, 0, true),
             (format!("{first}{partial}{retry}"), 4, 0, false),
@@ -3862,6 +4055,37 @@ mod tests {
             (format!("{first}{partial}{partial}{retry}"), 3, 0, false),
             (format!("{first}{structural}{retry}"), 3, 0, false),
             (format!("{first_partial}{first}"), 2, 0, false),
+            (format!("{padded}{retry}"), 3, 0, true),
+            (format!("{padded}{retry}{gap}"), 3, gap.len(), true),
+            (format!("{padded}{retry}"), 4, 0, false),
+            (format!("{padded}{retry}"), 2, 0, false),
+            (format!("{padded}{retry}"), 3, 1, false),
+            (format!("{padded}{retry}"), 2, retry.len(), false),
+            (format!("{padded}{retry}"), 2, retry.len() + 1, false),
+            (
+                format!("{padded}{retry}"),
+                2,
+                retry.len() + zeros.len() + 1,
+                true,
+            ),
+            (
+                format!("{padded}{first}"),
+                2,
+                first.len() + zeros.len() + 1,
+                false,
+            ),
+            (padded.clone(), 2, zeros.len() + 1, true),
+            (padded.clone(), 3, 0, false),
+            (format!("{padded}{gap}"), 4, 0, false),
+            (format!("{padded}{first}"), 2, 0, false),
+            (format!("{padded}{duplicate}"), 3, 0, false),
+            (format!("{padded}{invalid}"), 3, 0, false),
+            (format!("{padded}{unnumbered}"), 3, 0, false),
+            (format!("{padded}\n{retry}"), 3, 0, false),
+            (format!("{duplicate_first}\n{retry}"), 3, 0, false),
+            (format!("{first}\0\n{retry}"), 3, 0, false),
+            (format!("{first}X{}\n{retry}", &zeros[1..]), 3, 0, false),
+            (format!("\n{first}{retry}"), 3, 0, false),
         ] {
             let contents = format!("{meta}{body}");
             let end = (contents.len() - trim) as u64;
@@ -3897,9 +4121,16 @@ mod tests {
                     uses_history_base: false,
                     uses_fork_boundary: false,
                 };
-                let scan = scan_source(&segment, None, true, None, true, &stop, None, None, false)
-                    .unwrap();
-                assert_eq!(scan.is_some(), accepted, "{body:?}, {end_ordinal}, {trim}");
+                let scan = scan_source(&segment, None, true, None, true, &stop, None, None, false);
+                let verified = match scan {
+                    Ok(scan) => scan.is_some(),
+                    Err(error) => {
+                        assert!(matches!(super::scan_conflict(&error),
+                            Some(crate::ThreadStoreError::Conflict { message }) if message.contains("JSONL byte")));
+                        false
+                    }
+                };
+                assert_eq!(verified, accepted, "{body:?}, {end_ordinal}, {trim}");
                 assert_eq!(std::fs::read(path).unwrap(), bytes);
             }
         }
