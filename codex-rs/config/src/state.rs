@@ -704,6 +704,47 @@ impl ConfigLayerStack {
         self.with_session_section("plugins", plugins)
     }
 
+    /// Replace one complete session registration. Merging its HTTP headers across
+    /// reconnects could send credentials from the old registration to the new URL.
+    pub fn with_session_mcp_server(
+        mut self,
+        name: &str,
+        server: TomlValue,
+    ) -> std::io::Result<Self> {
+        let mut replacement = Some(server);
+        for layer in self.layers.iter_mut().rev() {
+            if layer.name != ConfigLayerSource::SessionFlags || layer.is_disabled() {
+                continue;
+            }
+            let mut config = layer.config.clone();
+            let table = config
+                .as_table_mut()
+                .ok_or_else(|| std::io::Error::other("session config must be a table"))?;
+            let servers = table
+                .entry("mcp_servers")
+                .or_insert_with(|| TomlValue::Table(Default::default()))
+                .as_table_mut()
+                .ok_or_else(|| std::io::Error::other("mcp_servers must be a table"))?;
+            if let Some(server) = replacement.take() {
+                servers.insert(name.to_owned(), server);
+            } else if servers.remove(name).is_none() {
+                continue;
+            }
+            *layer = Arc::new(ConfigLayerEntry::new(
+                ConfigLayerSource::SessionFlags,
+                config,
+            ));
+        }
+        if let Some(server) = replacement {
+            let servers = TomlValue::Table([(name.to_owned(), server)].into_iter().collect());
+            return self.with_session_config(TomlValue::Table(
+                [("mcp_servers".to_owned(), servers)].into_iter().collect(),
+            ));
+        }
+        validate_enabled_config_layers(self.all_layers_low_to_high())?;
+        Ok(self)
+    }
+
     /// Replaces the session's connector settings. An empty table restores inheritance.
     pub fn with_session_apps(self, apps: TomlValue) -> std::io::Result<Self> {
         // Validate the override but keep its original TOML so omitted fields inherit.
