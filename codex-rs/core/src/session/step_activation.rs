@@ -12,6 +12,7 @@ use super::turn_context::TurnContext;
 use crate::config::Config;
 use crate::config::ConstraintResult;
 use crate::environment_selection::validate_environment_ids_and_cwds;
+use crate::environment_selection::validate_environment_primary_and_cwds;
 use crate::exec_policy::AllowPrefixRules;
 use codex_features::Feature;
 use codex_prompts::ResolvedModelMessages;
@@ -22,10 +23,31 @@ use codex_protocol::openai_models::GuardianV2ModelConfig;
 use codex_protocol::openai_models::GuardianV2TranscriptModelConfig;
 use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
 use codex_protocol::openai_models::ModelInfo;
+use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::protocol::TurnSettingsUpdate;
 use codex_protocol::protocol::TurnSettingsUpdateOutcome;
 use std::sync::Arc;
+
+/// A client can echo the workspaces, but cannot echo startup provenance.
+/// Keep the live selections rather than replacing a rejected worker's config.
+fn restates_turn_environments(
+    current: &[TurnEnvironmentSelection],
+    requested: &[TurnEnvironmentSelection],
+) -> bool {
+    current.len() > 1
+        && current.len() == requested.len()
+        && current[0].config == EnvironmentConfigState::FromThread
+        && current.iter().zip(requested).all(|(current, requested)| {
+            current.has_same_workspace(requested)
+                && current.selected_capability_roots == requested.selected_capability_roots
+                && requested.config == EnvironmentConfigState::FromThread
+                && matches!(
+                    current.config,
+                    EnvironmentConfigState::FromThread | EnvironmentConfigState::StartupUnavailable
+                )
+        })
+}
 
 /// Captures the task, settings version, and environment selections for context replacement.
 /// Live environments remain owned by `ThreadEnvironments`, not the replacement context.
@@ -394,7 +416,10 @@ impl Session {
         // progress, finish, or be cancelled while this awaits; we don't hold the update locks here.
         let prepared = if updates_step_settings {
             let current_environments = self.services.turn_environments.selections();
-            let proposed = environments.as_deref().unwrap_or(&current_environments);
+            let proposed = environments
+                .as_deref()
+                .filter(|requested| !restates_turn_environments(&current_environments, requested))
+                .unwrap_or(&current_environments);
             self.prepare_step_settings_activation(&turn_context, &current, &update, proposed)
                 .await
                 .map(Some)
@@ -435,15 +460,21 @@ impl Session {
         // Environment configuration can arrive before its executor connects. If this update
         // omits environments, use what the running turn's manager knows now.
         let current_environments = self.services.turn_environments.selections();
-        let proposed = environments.as_deref().unwrap_or(&current_environments);
+        let changed_environments = environments
+            .as_deref()
+            .filter(|requested| !restates_turn_environments(&current_environments, requested));
+        let proposed = changed_environments.unwrap_or(&current_environments);
         let validation = (|| {
             if let Some(configs) = environment_config_validation {
-                validate_environment_ids_and_cwds(
-                    &self.services.turn_environments.environment_manager(),
-                    proposed
-                        .iter()
-                        .map(|selection| (selection.environment_id.as_str(), &selection.cwd)),
-                )
+                let manager = self.services.turn_environments.environment_manager();
+                let ids_and_cwds = proposed
+                    .iter()
+                    .map(|selection| (selection.environment_id.as_str(), &selection.cwd));
+                if changed_environments.is_some() {
+                    validate_environment_ids_and_cwds(&manager, ids_and_cwds)
+                } else {
+                    validate_environment_primary_and_cwds(&manager, ids_and_cwds)
+                }
                 .map_err(|error| error.to_string())?;
                 ensure_configs_stay_owner_provided(&current_environments, proposed)
                     .map_err(|error| error.to_string())?;
@@ -478,7 +509,7 @@ impl Session {
                 .next_step_settings
                 .store(Arc::new(settings));
         }
-        if environments.is_some() {
+        if changed_environments.is_some() {
             self.services.turn_environments.update_selections(proposed);
         }
         TurnSettingsUpdateOutcome::Applied

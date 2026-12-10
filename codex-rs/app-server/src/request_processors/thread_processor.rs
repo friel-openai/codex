@@ -1980,7 +1980,7 @@ impl ThreadRequestProcessor {
             .map(native_runtime_workspace_roots)
             .transpose()?;
         let environment_requests =
-            resolve_turn_environment_requests(self.thread_manager.as_ref(), environments)?;
+            resolve_start_environment_requests(self.thread_manager.as_ref(), environments)?;
         let mut typesafe_overrides = self.build_thread_config_overrides(
             model,
             model_provider,

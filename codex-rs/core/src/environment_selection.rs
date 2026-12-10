@@ -191,27 +191,27 @@ pub fn validate_environment_ids_and_cwds<'a>(
     validate_environment_requests(
         environment_manager,
         environments,
-        /*retains_secondaries*/ false,
+        /*allows_missing_secondaries*/ false,
     )
 }
 
-/// Validates an ordered restatement whose secondaries the caller has already matched to the
-/// saved selections. A restatement cannot select a retired executor, but may retain its binding.
-pub fn validate_environment_restatement_ids_and_cwds<'a>(
+/// Requires a registered primary and checks uniqueness and cwd lengths for every selection.
+/// Callers must either validate new secondary IDs or match them to the existing selections.
+pub fn validate_environment_primary_and_cwds<'a>(
     environment_manager: &EnvironmentManager,
     environments: impl IntoIterator<Item = (&'a str, &'a PathUri)>,
 ) -> CodexResult<()> {
     validate_environment_requests(
         environment_manager,
         environments,
-        /*retains_secondaries*/ true,
+        /*allows_missing_secondaries*/ true,
     )
 }
 
 fn validate_environment_requests<'a>(
     environment_manager: &EnvironmentManager,
     environments: impl IntoIterator<Item = (&'a str, &'a PathUri)>,
-    retains_secondaries: bool,
+    allows_missing_secondaries: bool,
 ) -> CodexResult<()> {
     let mut environment_ids = HashSet::new();
     for (index, (environment_id, cwd)) in environments.into_iter().enumerate() {
@@ -225,7 +225,7 @@ fn validate_environment_requests<'a>(
                 "duplicate turn environment id `{environment_id}`"
             )));
         }
-        if (index == 0 || !retains_secondaries)
+        if (index == 0 || !allows_missing_secondaries)
             && environment_manager
                 .get_environment(environment_id)
                 .is_none()
@@ -432,8 +432,6 @@ struct ThreadEnvironmentsState {
 #[derive(Clone)]
 pub(crate) struct DefaultSecondaryAdmissions {
     turn: Arc<()>,
-    // Older background checks cannot establish the instructions for this turn.
-    started: Instant,
     secondaries: Vec<DefaultSecondaryAdmission>,
     pending: Vec<InheritedDefaultSecondary>,
 }
@@ -883,9 +881,7 @@ fn matches_initial_rejection(
 ) -> bool {
     !original.revoked.is_cancelled()
         && state.environments.first().is_some_and(|primary| {
-            primary.selection.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
-                && !primary.attachment.environment.is_remote()
-                && primary.config_origin == EnvironmentConfigOrigin::Thread
+            primary.config_origin == EnvironmentConfigOrigin::Thread
         })
         && state
             .startup_rejections
@@ -969,8 +965,8 @@ impl StartupRetry<'_> {
 
 impl ThreadEnvironments {
     /// Resolves and checks project instructions without allowing remote startup work.
-    /// A local primary can skip unavailable registry secondaries from implicit
-    /// selections or explicitly nominated for this resume.
+    /// A worker listed after the primary is a possible target, not a startup dependency.
+    /// A selected capability root, unlike a worker ID, requests remote data at startup.
     pub(crate) async fn admit_startup_remotes(
         environment_manager: Arc<EnvironmentManager>,
         local_shell: Shell,
@@ -987,15 +983,15 @@ impl ThreadEnvironments {
         let mut initially_unavailable = Vec::new();
         let mut deferred_on_resume = HashSet::new();
         if startup.defer_registry_secondaries
-            && local_primary
             && let Some((primary, secondaries)) = selections.split_first_mut()
-            && primary.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
             && primary.config == EnvironmentConfigState::FromThread
         {
             let limit = Arc::new(Semaphore::new(16));
             let config = Arc::new(config.clone());
             for selection in secondaries {
-                if selection.config != EnvironmentConfigState::FromThread {
+                if selection.config != EnvironmentConfigState::FromThread
+                    || selection.selected_capability_roots != Default::default()
+                {
                     continue;
                 }
                 let first_capture = startup.capture_missing_secondaries.then(|| {
@@ -1024,7 +1020,7 @@ impl ThreadEnvironments {
                     continue;
                 }
                 let registration = current.filter(|current| {
-                    startup.cold_resume
+                    startup.cold_resume || !startup.implicit_selection
                         || startup
                             .default_registrations
                             .get(&selection.environment_id)
@@ -1032,7 +1028,8 @@ impl ThreadEnvironments {
                 });
                 let (normalized, _) = resolve_selection_config(selection.clone(), &thread_defaults);
                 selection.config = EnvironmentConfigState::StartupUnavailable;
-                if startup.cold_resume {
+                if startup.cold_resume || !startup.implicit_selection {
+                    // Persist the workspace and thread provenance, never the runtime grant.
                     deferred_on_resume.insert(selection.environment_id.clone());
                 }
                 let recovery_registration = match (requires_admission, registration.as_ref()) {
@@ -1064,7 +1061,7 @@ impl ThreadEnvironments {
                         );
                     }
                     let original = Arc::new(original);
-                    if original.permits_execution() {
+                    if startup.implicit_selection && original.permits_execution() {
                         let _ = original.take_verified_or_start(&config, &normalized, None);
                     }
                     initially_unavailable
@@ -1173,6 +1170,7 @@ impl ThreadEnvironments {
             if !(local_primary
                 && (startup.implicit_selection || startup.optional_on_resume.contains(id)))
                 || selection.config != EnvironmentConfigState::FromThread
+                || selection.selected_capability_roots != Default::default()
             {
                 return Err(CodexErr::InvalidRequest(reason));
             }
@@ -2173,7 +2171,12 @@ impl ThreadEnvironments {
             })
             .collect::<Vec<_>>();
         let mut pending = Vec::new();
-        if local_primary {
+        if requested.first().is_some_and(|primary| {
+            state.environments.first().is_some_and(|active| {
+                active.config_origin == EnvironmentConfigOrigin::Thread
+                    && active.selection.has_same_workspace(primary)
+            })
+        }) {
             for default in defaults {
                 let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default else {
                     continue;
@@ -2212,7 +2215,6 @@ impl ThreadEnvironments {
         let admissions =
             (!secondaries.is_empty() || !pending.is_empty()).then(|| DefaultSecondaryAdmissions {
                 turn: Arc::new(()),
-                started: Instant::now(),
                 secondaries,
                 pending,
             });
@@ -2483,7 +2485,7 @@ impl ThreadEnvironments {
             rejection: original.rejection.clone(),
             revoked: revoked.clone(),
             requires_empty_mcp: !original.permits_execution(),
-            reuse_unrelated_mcp_pending: AtomicBool::new(!original.permits_execution()),
+            reuse_unrelated_mcp_pending: AtomicBool::new(true),
         }));
         if original.permits_execution() {
             environment.shell_snapshot = Self::start_shell_snapshot_task(
@@ -2562,22 +2564,10 @@ impl ThreadEnvironments {
         let Some(raw) = raw else {
             return self.resolve_snapshot(denied).await;
         };
-        let background_config = admissions
-            .secondaries
-            .iter()
-            .any(|admission| {
-                admission
-                    .initial_recovery
-                    .as_ref()
-                    .is_some_and(|attempt| attempt.original.background.is_some())
-            })
-            .then(|| Arc::new(config.clone()));
         let deadline = Instant::now() + REMOTE_AGENTS_MD_DISCOVERY_BUDGET;
-        let turn_started = admissions.started;
         futures::stream::iter(admissions.secondaries.iter_mut())
             .for_each_concurrent(16, |admission| {
                 let raw = &raw;
-                let background_config = background_config.as_ref();
                 async move {
                     if admission
                         .initial_recovery
@@ -2593,25 +2583,9 @@ impl ThreadEnvironments {
                     }
                     let mut environment = if let Some(attempt) = &mut admission.initial_recovery {
                         if attempt.original.background.is_some() {
-                            let original = Arc::clone(&attempt.original);
-                            if let Some(config) = background_config
-                                && let Some((mut environment, revoked)) = original
-                                    .take_verified_or_start(
-                                        config,
-                                        &admission.selection,
-                                        Some(turn_started),
-                                    )
-                            {
-                                attempt.revoked = revoked.clone();
-                                environment.initial_recovery =
-                                    Some(Arc::new(InitialTurnEnvironmentRecovery {
-                                        rejection: original.rejection.clone(),
-                                        revoked,
-                                        requires_empty_mcp: false,
-                                        reuse_unrelated_mcp_pending: AtomicBool::new(false),
-                                    }));
-                                admission.verified = Some(environment);
-                            }
+                            // A prefetch neither grants execution nor opts the
+                            // worker into MCP discovery for unrelated turns.
+                            // The targeted call must check current instructions.
                             return;
                         }
                         let Ok(bound) = admission

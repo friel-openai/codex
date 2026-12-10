@@ -140,12 +140,32 @@ impl Session {
                 cwd: selected.cwd().clone(),
                 sandbox: Some(self.discovery_sandbox(selected, skill_turn)),
             };
-            let result = cache
-                .discover(environment_id, selected.environment(), request)
-                .await;
+            // verify_secondary_instructions populated this bound transport's info cache.
+            // Only the requested worker's first publication may load its inventory.
+            // Later steps must not reconnect it or wait on a fresh scan. An invalidated
+            // policy inventory requires a new admission, not an empty set of hooks.
+            let recovery = selected.initial_recovery.as_ref();
+            let result = if recovery.is_some_and(|recovery| !recovery.reuse_unrelated_mcp_pending())
+            {
+                cache
+                    .cached_for_connected_view(selected.environment(), &request)
+                    .await
+                    .ok_or_else(|| "executor discovery V2 needs fresh verification".to_string())
+            } else {
+                cache
+                    .discover(environment_id, selected.environment(), request)
+                    .await
+                    .map_err(|_| "executor discovery V2 failed".to_string())
+            };
+            if result.is_err()
+                && skill_turn.is_none()
+                && let Some(recovery) = recovery
+            {
+                recovery.revoke();
+            }
             snapshots.push(ExecutorCapabilityDiscoveryV2Snapshot {
                 environment_id: environment_id.clone(),
-                result: result.map_err(|_| "executor discovery V2 failed".to_string()),
+                result,
             });
         }
         let incompatible = snapshots.is_empty() && skipped_incompatible_executor;
