@@ -52,9 +52,71 @@ pub(super) use turn_lookup::find_projected_turn;
 pub(super) use turn_lookup::find_source_turn;
 pub(super) use turn_lookup::find_visible_turn;
 pub(super) use turn_lookup::first_user_preview;
+pub(super) use uncertified_items::PreparedNativeLineageScan;
 pub(super) use uncertified_items::UncertifiedItemScan;
+pub(super) use uncertified_items::has_current_cached_native_lineage;
+pub(super) use uncertified_items::prepare_native_lineage_scan;
+pub(super) use uncertified_items::prepared_native_lineage_is_current;
+pub(super) use uncertified_items::publish_native_lineage_scan;
 pub(super) use uncertified_items::try_list_uncertified_turn_items;
 pub(super) use uncertified_root_head::read_deferred_compacted_head;
+
+/// Request-scoped counters for source opens and migration decisions in history tests.
+#[cfg(test)]
+pub(in crate::local) mod test_observation {
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::path::PathBuf;
+    use std::sync::LazyLock;
+    use std::sync::Mutex;
+
+    use codex_protocol::ThreadId;
+
+    #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+    pub(in crate::local) struct Stages {
+        pub inspections: usize,
+        pub projection_resolutions: usize,
+    }
+
+    static OPENS: LazyLock<Mutex<HashMap<PathBuf, usize>>> = LazyLock::new(Default::default);
+    static STAGES: LazyLock<Mutex<HashMap<ThreadId, Stages>>> = LazyLock::new(Default::default);
+
+    pub(in crate::local) fn watch(id: ThreadId, paths: &[PathBuf]) {
+        STAGES.lock().unwrap().insert(id, Stages::default());
+        let mut opens = OPENS.lock().unwrap();
+        for path in paths {
+            opens.insert(path.clone(), 0);
+        }
+    }
+
+    pub(in crate::local) fn opened(path: &Path) {
+        if let Some(count) = OPENS.lock().unwrap().get_mut(path) {
+            *count += 1;
+        }
+    }
+
+    pub(in crate::local) fn inspected(id: ThreadId) {
+        if let Some(stages) = STAGES.lock().unwrap().get_mut(&id) {
+            stages.inspections += 1;
+        }
+    }
+
+    pub(in crate::local) fn resolved_projection(id: ThreadId) {
+        if let Some(stages) = STAGES.lock().unwrap().get_mut(&id) {
+            stages.projection_resolutions += 1;
+        }
+    }
+
+    pub(in crate::local) fn take(id: ThreadId, paths: &[PathBuf]) -> (Stages, Vec<usize>) {
+        let stages = STAGES.lock().unwrap().remove(&id).unwrap();
+        let mut opens = OPENS.lock().unwrap();
+        let counts = paths
+            .iter()
+            .map(|path| opens.remove(path).unwrap())
+            .collect();
+        (stages, counts)
+    }
+}
 
 #[cfg(test)]
 static LEAF_TRANSACTION_TIMINGS: std::sync::LazyLock<
