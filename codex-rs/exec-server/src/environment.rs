@@ -663,7 +663,7 @@ impl EnvironmentManager {
             let replaced = environments.insert(environment_id.clone(), Arc::clone(&environment));
             self.capture_registered_environment(&environment_id, &environment);
             if let Some(client) = replaced.as_ref().and_then(|old| old.remote_client.as_ref()) {
-                client.retire_initial_recovery();
+                client.retire_registry_views();
             }
             replaced
         };
@@ -1319,12 +1319,27 @@ impl Environment {
         &self,
         revoked: CancellationToken,
     ) -> Result<Self, ExecServerError> {
+        self.bind_registry_view(revoked, crate::client::RegistryView::Background)
+    }
+
+    /// Pins the requested worker for fresh instruction and policy checks.
+    /// Old grants must not be applied to this view, even for the same registration.
+    pub fn connected_requested_worker_view(
+        &self,
+        revoked: CancellationToken,
+    ) -> Result<Self, ExecServerError> {
+        self.bind_registry_view(revoked, crate::client::RegistryView::Requested)
+    }
+
+    fn bind_registry_view(
+        &self,
+        revoked: CancellationToken,
+        view: crate::client::RegistryView,
+    ) -> Result<Self, ExecServerError> {
         let client = self.remote_client.as_ref().ok_or_else(|| {
             ExecServerError::Disconnected("no remote attachment for optional verification".into())
         })?;
-        Ok(self.with_bound_client(
-            client.connected_registry_view(revoked, /*only_initial_transport*/ false)?,
-        ))
+        Ok(self.with_bound_client(client.connected_registry_view(revoked, view)?))
     }
 
     /// Whether a skipped startup may verify the first attachment of this direct endpoint.

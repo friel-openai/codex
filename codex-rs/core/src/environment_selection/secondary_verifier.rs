@@ -538,7 +538,12 @@ impl SecondaryVerifier {
                     if !self.is_current(&registration) {
                         return None;
                     }
-                    let bound = registration.connected_registry_view(attempt.clone()).ok()?;
+                    let bound = if demand.is_some() {
+                        registration.connected_requested_worker_view(attempt.clone())
+                    } else {
+                        registration.connected_registry_view(attempt.clone())
+                    }
+                    .ok()?;
                     let mut environment = TurnEnvironment::new(
                         self.selection.clone(),
                         EnvironmentConfigOrigin::Thread,

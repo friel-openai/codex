@@ -427,6 +427,39 @@ type ConnectionResult = Result<ExecServerClient, Arc<ExecServerError>>;
 pub(super) type ConnectionObserver =
     Arc<dyn Fn(Duration, crate::ConnectionAttemptOutcome) + Send + Sync>;
 
+/// Bind and revoke a session's verified views under the same lock as the session.
+#[derive(Default)]
+struct RegisteredSession {
+    client: Option<ExecServerClient>,
+    /// A cancelled token left in this slot permanently closes verification.
+    revoked: CancellationToken,
+    /// Initial-attachment and background checks may never follow a new session.
+    reconnected: bool,
+}
+
+impl RegisteredSession {
+    fn install(&mut self, client: ExecServerClient, can_reverify: bool) {
+        if let Some(previous) = self.client.as_ref() {
+            self.reconnected = true;
+            if !self.revoked.is_cancelled() {
+                self.revoked.cancel();
+                if can_reverify && previous.is_disconnected() {
+                    self.revoked = CancellationToken::new();
+                }
+            }
+        }
+        self.client = Some(client);
+    }
+}
+
+/// Only a new targeted verification may inspect a reconnected worker session.
+#[derive(PartialEq)]
+pub(crate) enum RegistryView {
+    Initial,
+    Background,
+    Requested,
+}
+
 #[derive(Clone)]
 pub(crate) struct LazyRemoteExecServerClient {
     transport_params: Option<ExecServerTransportParams>,
@@ -436,9 +469,7 @@ pub(crate) struct LazyRemoteExecServerClient {
     // Saves the first startup result so callers share it; retryable failures use reconnect.
     startup: Arc<ConnectionAttempt>,
     // The latest successful client, replaced whenever reconnecting succeeds.
-    current_client: Arc<StdMutex<Option<ExecServerClient>>>,
-    // A direct endpoint can prove its first attachment, not the identity of a later handshake.
-    initial_recovery_retired: CancellationToken,
+    current_client: Arc<StdMutex<RegisteredSession>>,
     reconnect: Arc<StdMutex<Option<Arc<ConnectionAttempt>>>>,
     refresh_lock: Arc<Mutex<()>>,
     pub(super) connection_observer: Arc<OnceLock<ConnectionObserver>>,
@@ -456,8 +487,7 @@ impl LazyRemoteExecServerClient {
             recovery_policy: RecoveryPolicy::Wait,
             bound_client: None,
             startup: Arc::new(ConnectionAttempt::default()),
-            current_client: Arc::new(StdMutex::new(None)),
-            initial_recovery_retired: CancellationToken::new(),
+            current_client: Arc::default(),
             reconnect: Arc::new(StdMutex::new(None)),
             refresh_lock: Arc::new(Mutex::new(())),
             connection_observer: Default::default(),
@@ -564,18 +594,27 @@ impl LazyRemoteExecServerClient {
     }
 
     pub(crate) fn supports_initial_default_recovery(&self) -> bool {
+        let current = self
+            .current_client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         matches!(
             self.transport_params,
             Some(ExecServerTransportParams::WebSocketUrl { .. })
-        ) && !self.initial_recovery_retired.is_cancelled()
+        ) && !current.reconnected
+            && !current.revoked.is_cancelled()
     }
 
     pub(crate) fn is_unattached_initial_default_recovery_candidate(&self) -> bool {
         self.supports_initial_default_recovery() && self.cached_client().is_none()
     }
 
-    pub(crate) fn retire_initial_recovery(&self) {
-        self.initial_recovery_retired.cancel();
+    pub(crate) fn retire_registry_views(&self) {
+        self.current_client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .revoked
+            .cancel();
     }
 
     pub(crate) fn connected_initial_default_recovery_view(
@@ -585,26 +624,34 @@ impl LazyRemoteExecServerClient {
         if !self.supports_initial_default_recovery() || self.is_attachment_bound() {
             return Err(bound_transport_unavailable());
         }
-        self.connected_registry_view(turn_revoked, /*only_initial_transport*/ true)
+        self.connected_registry_view(turn_revoked, RegistryView::Initial)
     }
 
     pub(crate) fn connected_registry_view(
         &self,
         turn_revoked: CancellationToken,
-        only_initial_transport: bool,
+        view: RegistryView,
     ) -> Result<Self, ExecServerError> {
         if self.is_attachment_bound() {
             return Err(bound_transport_unavailable());
         }
-        let client = self
-            .cached_client()
+        let current = self
+            .current_client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if current.reconnected && view != RegistryView::Requested {
+            return Err(bound_transport_unavailable());
+        }
+        let client = current
+            .client
+            .as_ref()
             .ok_or_else(bound_transport_unavailable)?;
         Ok(Self {
             bound_client: Some(
                 client.bind_current_transport(Some(StartupRecoveryAuthority {
-                    registration_retired: self.initial_recovery_retired.clone(),
+                    registration_retired: current.revoked.clone(),
                     turn_revoked,
-                    only_initial_transport,
+                    only_initial_transport: view == RegistryView::Initial,
                     dispatch_admission: None,
                 }))?,
             ),
@@ -767,6 +814,7 @@ impl LazyRemoteExecServerClient {
         self.current_client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .client
             .clone()
     }
 
@@ -2756,6 +2804,85 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn requested_worker_can_verify_a_new_session_but_not_reuse_old_views() {
+        let (client, _original) = connected_view_test_peer("original").await;
+        let (replacement, _peer) = connected_view_test_peer("replacement").await;
+        let lazy = LazyRemoteExecServerClient::from_connected(
+            client.clone(),
+            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+        );
+        let env = Environment::remote_with_client(
+            lazy.clone(),
+            /*local_runtime_paths*/ None,
+            codex_config::ScopedSkillsConfig::default(),
+        );
+        let old = env
+            .connected_requested_worker_view(CancellationToken::new())
+            .unwrap();
+        let rpc = client.rpc_client_without_recovery().unwrap();
+        let fail = |client: &ExecServerClient| {
+            client
+                .inner
+                .connection
+                .lock()
+                .unwrap()
+                .set_status(ConnectionStatus::Failed(ConnectionFailure::Disconnected(
+                    "restarted".into(),
+                )));
+        };
+        fail(&client);
+        lazy.current_client
+            .lock()
+            .unwrap()
+            .install(replacement.clone(), /*can_reverify*/ true);
+        // Even if the old socket answers again, a cached view cannot dispatch.
+        client
+            .inner
+            .connection
+            .lock()
+            .unwrap()
+            .set_status(ConnectionStatus::Connected(rpc));
+        let path = PathUri::from_host_native_path(std::env::current_dir().unwrap()).unwrap();
+        assert!(
+            old.get_filesystem()
+                .read_file(&path, Default::default(), None)
+                .await
+                .is_err()
+        );
+        assert!(
+            env.connected_registry_view(CancellationToken::new())
+                .is_err()
+        );
+        assert!(
+            env.connected_initial_default_recovery_view(CancellationToken::new())
+                .is_err()
+        );
+        let fresh = env
+            .connected_requested_worker_view(CancellationToken::new())
+            .unwrap();
+        assert_eq!(
+            fresh
+                .get_filesystem()
+                .read_file(&path, Default::default(), None)
+                .await
+                .unwrap(),
+            b"new".to_vec()
+        );
+        lazy.retire_registry_views();
+        assert!(fresh.check_connected_view().is_err());
+        // A handshake racing with an upsert must not restore a grant.
+        fail(&replacement);
+        lazy.current_client
+            .lock()
+            .unwrap()
+            .install(client, /*can_reverify*/ true);
+        assert!(
+            env.connected_requested_worker_view(CancellationToken::new())
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn initial_recovery_revokes_cached_new_io_but_allows_process_cleanup() {
         let factory = HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault);
         let lazy = LazyRemoteExecServerClient::new(
@@ -2781,7 +2908,7 @@ mod tests {
 
         let (client, _peer) = connected_view_test_peer("initial-recovery").await;
         let original_rpc = client.rpc_client_without_recovery().unwrap();
-        *lazy.current_client.lock().unwrap() = Some(client.clone());
+        lazy.current_client.lock().unwrap().client = Some(client.clone());
         let view = environment
             .connected_initial_default_recovery_view(revoked.clone())
             .unwrap();
@@ -2852,7 +2979,7 @@ mod tests {
             .lock()
             .unwrap()
             .set_status(ConnectionStatus::Connected(original_rpc));
-        lazy.retire_initial_recovery();
+        lazy.retire_registry_views();
         assert!(next.check_connected_view().is_err());
         assert!(registry_view.check_connected_view().is_err());
         assert!(

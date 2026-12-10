@@ -31,6 +31,31 @@ use crate::server::ConnectionProcessor;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 
+#[test]
+fn requested_worker_handshake_needs_a_literal_loopback_and_bearer() {
+    for (url, authorization, allowed) in [
+        ("ws://127.0.0.1:1234", "Bearer test-token", true),
+        ("ws://[::1]:1234", "Bearer test-token", true),
+        ("ws://127.0.0.1:1234", "", false),
+        ("ws://127.0.0.1:1234", "Bearer ", false),
+        ("ws://127.0.0.1:1234", "Bearer two values", false),
+        ("ws://127.0.0.1:1234", "Basic test-token", false),
+        ("ws://localhost:1234", "Bearer test-token", false),
+        ("wss://example.invalid", "Bearer test-token", false),
+    ] {
+        let mut transport = ExecServerTransportParams::websocket_url(
+            url.to_string(),
+            DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT,
+        );
+        if let ExecServerTransportParams::WebSocketUrl { http_headers, .. } = &mut transport
+            && !authorization.is_empty()
+        {
+            http_headers.insert("authorization", authorization.parse().unwrap());
+        }
+        assert_eq!(is_authenticated_loopback(&transport), allowed);
+    }
+}
+
 // These tests exercise real sockets, not keepalive deadlines. The shared unit-test
 // Pong timeout is only 100 ms and can expire during Noise handshakes under load.
 // A blocking task prevents paused time from auto-advancing while socket I/O is
@@ -1235,7 +1260,14 @@ async fn late_recovery_callback_cannot_overwrite_retirement() -> Result<()> {
     let mut state = client.subscribe_connection_state();
     let rpc = {
         let current = client.current_client.lock().unwrap();
-        let connection = current.as_ref().unwrap().inner.connection.lock().unwrap();
+        let connection = current
+            .client
+            .as_ref()
+            .unwrap()
+            .inner
+            .connection
+            .lock()
+            .unwrap();
         let ConnectionStatus::Connected(rpc) = &connection.status else {
             panic!("expected connected session");
         };
