@@ -30,6 +30,7 @@ use codex_file_system::EnvironmentAccess;
 use codex_file_system::FileSystemEnvironmentAccessor;
 use codex_file_system::FileSystemSandboxContext;
 use codex_model_provider::SharedModelProvider;
+use codex_models_manager::ModelRoutingCandidate;
 use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
@@ -37,6 +38,7 @@ use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
 use codex_protocol::openai_models::ModelOrigin;
+use codex_protocol::openai_models::ModelServiceTier;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::ErrorEvent;
@@ -63,6 +65,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use tracing::instrument;
 
+use super::model_routing::ModelRoutingReason;
+
 pub(crate) type ShellSnapshotTask = Shared<BoxFuture<'static, Option<Arc<ShellSnapshotFile>>>>;
 pub(crate) type ShellSnapshotCache =
     Arc<Mutex<HashMap<ShellSnapshotCacheKey, Arc<ShellSnapshotFile>>>>;
@@ -73,6 +77,13 @@ pub(crate) struct ShellSnapshotCacheKey {
     shell_path: PathBuf,
     allow_login_shell: bool,
     sandbox: String,
+}
+
+/// Determines whether local catalog metadata may reject a configured routing candidate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoutingCandidateValidation {
+    RequireCatalogSupport,
+    TrustConfiguration,
 }
 
 #[derive(Clone)]
@@ -401,6 +412,16 @@ pub struct TurnContext {
     pub(super) active_host_plugin_identities: Option<Vec<PluginIdentity>>,
     /// Settings for the next step; environments are owned by `ThreadEnvironments`.
     pub(super) next_step_settings: ArcSwap<ResolvedStepSettings>,
+    /// Selected routed custom-model alias, while `model_info` is the concrete candidate.
+    pub(crate) model_profile: Option<String>,
+    /// Exact configured tuple used to key this candidate's health state.
+    pub(crate) model_routing_candidate: Option<ModelRoutingCandidate>,
+    /// Previous successful tuple used to explain a turn-boundary promotion.
+    pub(crate) model_routing_previous_candidate: Option<ModelRoutingCandidate>,
+    /// Why this turn selected a different tuple before its first request.
+    pub(crate) model_routing_selection_reason: Option<ModelRoutingReason>,
+    /// Earliest time this concrete routing candidate may issue its first provider request.
+    pub(crate) model_routing_retry_at: Option<chrono::DateTime<Utc>>,
     /// Turn-wide telemetry; model-attributed step work should use `StepContext::session_telemetry`.
     pub(crate) session_telemetry: SessionTelemetry,
     pub(crate) provider: SharedModelProvider,
@@ -510,6 +531,11 @@ impl TurnContext {
             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
             active_host_plugin_identities: None,
             next_step_settings: ArcSwap::from(step_settings),
+            model_profile: None,
+            model_routing_candidate: None,
+            model_routing_previous_candidate: None,
+            model_routing_selection_reason: None,
+            model_routing_retry_at: None,
             session_telemetry,
             provider: self.provider.clone(),
             session_source: self.session_source.clone(),
@@ -976,6 +1002,11 @@ impl TurnContext {
             active_host_plugin_identities: self.active_host_plugin_identities.clone(),
             next_step_settings: ArcSwap::from(step_settings),
             session_telemetry,
+            model_profile: self.model_profile.clone(),
+            model_routing_candidate: self.model_routing_candidate.clone(),
+            model_routing_previous_candidate: self.model_routing_previous_candidate.clone(),
+            model_routing_selection_reason: self.model_routing_selection_reason,
+            model_routing_retry_at: self.model_routing_retry_at,
             provider: self.provider.clone(),
             session_source: self.session_source.clone(),
             root_capabilities_restricted: self.root_capabilities_restricted,
@@ -1011,6 +1042,148 @@ impl TurnContext {
         }
     }
 
+    /// Resolves one routed custom-model candidate without changing the thread's selected alias.
+    pub(crate) async fn with_routing_candidate(
+        &self,
+        model_profile: &str,
+        candidate: &ModelRoutingCandidate,
+        models_manager: &SharedModelsManager,
+        settings: &ResolvedStepSettings,
+    ) -> Option<Self> {
+        self.with_routing_candidate_validation(
+            model_profile,
+            candidate,
+            models_manager,
+            settings,
+            RoutingCandidateValidation::RequireCatalogSupport,
+        )
+        .await
+    }
+
+    /// Preserves an exact configured tuple when every candidate is rejected by local metadata.
+    ///
+    /// The provider remains authoritative for experimental models. Sending the lowest-ranked
+    /// configured tuple is safer than silently sending the profile alias with its constraints
+    /// removed.
+    pub(crate) async fn with_unchecked_routing_candidate(
+        &self,
+        model_profile: &str,
+        candidate: &ModelRoutingCandidate,
+        models_manager: &SharedModelsManager,
+        settings: &ResolvedStepSettings,
+    ) -> Self {
+        match self
+            .with_routing_candidate_validation(
+                model_profile,
+                candidate,
+                models_manager,
+                settings,
+                RoutingCandidateValidation::TrustConfiguration,
+            )
+            .await
+        {
+            Some(context) => context,
+            None => unreachable!("trusted routing candidates are always resolved"),
+        }
+    }
+
+    async fn with_routing_candidate_validation(
+        &self,
+        model_profile: &str,
+        candidate: &ModelRoutingCandidate,
+        models_manager: &SharedModelsManager,
+        settings: &ResolvedStepSettings,
+        validation: RoutingCandidateValidation,
+    ) -> Option<Self> {
+        let mut routed = self
+            .with_model(candidate.model.clone(), models_manager)
+            .await;
+        let mut model_info = Arc::clone(&routed.initial_settings.model_info);
+        if let Some(custom_model) = self.config.custom_models.get(model_profile) {
+            let mut models_manager_config = routed.config.to_models_manager_config();
+            models_manager_config.model_context_window = custom_model
+                .model_context_window
+                .or(models_manager_config.model_context_window);
+            models_manager_config.model_auto_compact_token_limit = custom_model
+                .model_auto_compact_token_limit
+                .or(models_manager_config.model_auto_compact_token_limit);
+            let overridden = codex_models_manager::model_info::with_config_overrides(
+                (*model_info.model).clone(),
+                &models_manager_config,
+            );
+            Arc::make_mut(&mut model_info).model = overridden.into();
+        }
+        let has_authoritative_metadata = model_info.origin != ModelOrigin::Synthetic;
+
+        let reasoning_effort = if let Some(reasoning_effort) = candidate.reasoning_effort.as_ref() {
+            let supports_effort = model_info
+                .supported_reasoning_levels
+                .iter()
+                .any(|preset| preset.effort == *reasoning_effort);
+            if validation == RoutingCandidateValidation::RequireCatalogSupport
+                && has_authoritative_metadata
+                && !supports_effort
+            {
+                return None;
+            }
+            Some(reasoning_effort.clone())
+        } else {
+            model_info.default_reasoning_level.clone()
+        };
+
+        let fast_mode_enabled = routed.config.features.enabled(Feature::FastMode);
+        let service_tier = if let Some(service_tier) = candidate.service_tier.as_ref() {
+            if validation == RoutingCandidateValidation::RequireCatalogSupport
+                && has_authoritative_metadata
+                && !model_info.supports_service_tier(service_tier)
+            {
+                return None;
+            }
+            if !has_authoritative_metadata && !model_info.supports_service_tier(service_tier) {
+                Arc::make_mut(&mut model_info)
+                    .service_tiers
+                    .push(ModelServiceTier {
+                        id: service_tier.clone(),
+                        name: service_tier.clone(),
+                        description: "Configured by a custom model routing profile.".to_string(),
+                    });
+            }
+            Some(service_tier.clone())
+        } else if fast_mode_enabled {
+            model_info
+                .default_service_tier
+                .clone()
+                .filter(|tier| model_info.supports_service_tier(tier))
+        } else {
+            None
+        };
+
+        let mut config = (*routed.config).clone();
+        config.model_reasoning_effort = reasoning_effort.clone();
+        let mut selected = settings.selected().clone();
+        selected.collaboration_mode = selected.collaboration_mode.with_updates(
+            Some(candidate.model.clone()),
+            Some(reasoning_effort),
+            /*developer_instructions*/ None,
+        );
+        selected.service_tier = service_tier;
+        let settings = Arc::new(ResolvedStepSettings::new(
+            Arc::new(selected),
+            model_info,
+            &config.features,
+        ));
+        config.service_tier = settings.service_tier.clone();
+        routed.multi_agent_version =
+            config.multi_agent_version_for_model(settings.model_info.multi_agent_version);
+        routed.session_telemetry = settings.telemetry(&routed.session_telemetry);
+        routed.initial_settings = Arc::clone(&settings);
+        routed.next_step_settings = ArcSwap::from(settings);
+        routed.config = Arc::new(config);
+        routed.model_profile = Some(model_profile.to_string());
+        routed.model_routing_candidate = Some(candidate.clone());
+        Some(routed)
+    }
+
     pub(super) fn context_item_with_mode(
         &self,
         collaboration_mode: Option<CollaborationMode>,
@@ -1043,6 +1216,8 @@ impl TurnContext {
             realtime_active: Some(self.realtime_active),
             cyber_access_program: self.cyber_access_program,
             effort: self.reasoning_effort().cloned(),
+            service_tier: self.config.service_tier.clone(),
+            model_profile: self.model_profile.clone(),
             summary: Some(ReasoningSummaryConfig::None),
         }
     }
@@ -1258,6 +1433,11 @@ impl Session {
             disabled_plugin_ids: session_configuration.disabled_plugin_ids.clone(),
             active_host_plugin_identities: None,
             next_step_settings: ArcSwap::from(step_settings),
+            model_profile: None,
+            model_routing_candidate: None,
+            model_routing_previous_candidate: None,
+            model_routing_selection_reason: None,
+            model_routing_retry_at: None,
             session_telemetry: session_telemetry_for_context,
             provider,
             session_source,
@@ -1377,6 +1557,7 @@ impl Session {
             options,
             TurnContextBuildMode::Full,
             self.git_enrichment_policy,
+            /*resolve_model_routing*/ true,
         ))
         .await
     }
@@ -1394,6 +1575,7 @@ impl Session {
             NewTurnContextOptions::default(),
             TurnContextBuildMode::StartupPrewarm,
             GitEnrichmentPolicy::Skip,
+            /*resolve_model_routing*/ true,
         ))
         .await
     }
@@ -1411,6 +1593,7 @@ impl Session {
         options: NewTurnContextOptions,
         build_mode: TurnContextBuildMode,
         git_enrichment_policy: GitEnrichmentPolicy,
+        resolve_model_routing: bool,
     ) -> Arc<TurnContext> {
         let default_turn_environment = turn_environments.resolve_env(/*target*/ None).ok();
         let mut per_turn_config = Self::build_per_turn_config(
@@ -1443,10 +1626,6 @@ impl Session {
             .await;
         let multi_agent_version = match build_mode {
             TurnContextBuildMode::Full => {
-                // Only execution and initial context creation publish model metadata.
-                self.services
-                    .thread_extension_data
-                    .insert_arc(Arc::clone(&model_info.model));
                 self.resolve_multi_agent_version_for_model(&model_info, &per_turn_config)
             }
             TurnContextBuildMode::StartupPrewarm | TurnContextBuildMode::InjectItems => {
@@ -1583,6 +1762,43 @@ impl Session {
         if let Some(program) = turn_context.cyber_access_program {
             turn_context.extension_data.insert(program);
         }
+        if resolve_model_routing {
+            let profile_name = session_configuration
+                .step_settings
+                .collaboration_mode
+                .model();
+            if let Some(selection) = self
+                .select_model_routing_context(
+                    &turn_context,
+                    profile_name,
+                    &HashSet::new(),
+                    &turn_context.next_step_settings.load_full(),
+                )
+                .await
+            {
+                let mut routed = selection.context;
+                routed.model_routing_retry_at = selection.retry_at;
+                if let (Some(previous), Some(selected)) = (
+                    selection.last_success,
+                    routed.model_routing_candidate.as_ref(),
+                ) && previous != *selected
+                {
+                    routed.model_routing_previous_candidate = Some(previous);
+                    routed.model_routing_selection_reason = Some(if selection.profile_changed {
+                        ModelRoutingReason::ProfileConfigurationChanged
+                    } else {
+                        ModelRoutingReason::PreferredCandidateRecovered
+                    });
+                }
+                turn_context = routed;
+            }
+        }
+        if matches!(build_mode, TurnContextBuildMode::Full) {
+            // Preview and injection contexts must not overwrite an executing turn's model metadata.
+            self.services
+                .thread_extension_data
+                .insert_arc(Arc::clone(&turn_context.model_info().model));
+        }
         // Model, plugin, skill, and helper setup may change repository state.
         // Read refs after setup; status waits until the turn is admitted.
         if let Some(cwd) = git_enrichment_cwd {
@@ -1655,6 +1871,7 @@ impl Session {
             NewTurnContextOptions::default(),
             build_mode,
             self.git_enrichment_policy,
+            /*resolve_model_routing*/ true,
         ))
         .await
     }
@@ -1682,6 +1899,73 @@ impl Session {
             .await;
         self.new_turn_from_configuration(sub_id, session_configuration, turn_environments, options)
             .await
+    }
+
+    /// Rebuilds request configuration after a tool changes the active thread's workspace.
+    ///
+    /// The refreshed context keeps state that belongs to the current user turn, including timing,
+    /// implicit skill invocation deduplication, and terminal error tracking. Filesystem-derived
+    /// configuration, environment selections, permissions, skills, extension attachments, and
+    /// request metadata come from the updated session configuration.
+    pub(crate) async fn refresh_active_turn_context(
+        &self,
+        current: &TurnContext,
+        settings: &ResolvedStepSettings,
+    ) -> Arc<TurnContext> {
+        let mut session_configuration = self.default_turn_configuration().await;
+        // Workspace changes rebuild environments, not the active turn's model preferences.
+        // Future thread settings may already differ from this request's settings.
+        session_configuration.step_settings = Arc::new(settings.selected().clone());
+        let environments = self.services.turn_environments.snapshot().await;
+        let refreshed = self
+            .new_turn_context_from_configuration(
+                current.sub_id.clone(),
+                session_configuration,
+                environments,
+                NewTurnContextOptions {
+                    direct_only_tool_namespaces: current
+                        .overridden_direct_only_tool_namespaces
+                        .as_ref()
+                        .map(|_| current.config.code_mode.direct_only_tool_namespaces.clone()),
+                    final_output_json_schema: current.final_output_json_schema.clone(),
+                    prompt_cache_ttl: current.prompt_cache_ttl,
+                    cyber_access_program: current.cyber_access_program,
+                    helper_admission: None,
+                },
+                TurnContextBuildMode::StartupPrewarm,
+                self.git_enrichment_policy,
+                /*resolve_model_routing*/ false,
+            )
+            .await;
+        let mut refreshed = Arc::try_unwrap(refreshed)
+            .unwrap_or_else(|_| panic!("new turn context unexpectedly has multiple owners"));
+
+        crate::skills::preserve_implicit_skill_invocations(
+            current.extension_data.as_ref(),
+            refreshed.extension_data.as_ref(),
+        )
+        .await;
+        refreshed.trace_id = current.trace_id.clone();
+        refreshed.turn_timing_state = Arc::clone(&current.turn_timing_state);
+        refreshed.terminal_error = Arc::clone(&current.terminal_error);
+        refreshed.server_model_warning_emitted =
+            AtomicBool::new(current.server_model_warning_emitted.load(Ordering::Relaxed));
+        refreshed.model_verification_emitted =
+            AtomicBool::new(current.model_verification_emitted.load(Ordering::Relaxed));
+        if let (Some(profile_name), Some(candidate)) = (
+            current.model_profile.as_deref(),
+            current.model_routing_candidate.as_ref(),
+        ) {
+            refreshed = refreshed
+                .with_unchecked_routing_candidate(
+                    profile_name,
+                    candidate,
+                    &self.services.models_manager,
+                    &refreshed.next_step_settings.load_full(),
+                )
+                .await;
+        }
+        Arc::new(refreshed)
     }
 
     pub(crate) async fn new_startup_prewarm_turn_with_sub_id(
