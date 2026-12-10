@@ -37,6 +37,7 @@ use super::sqlite_integer;
 use super::turn_lookup::find_source_turn;
 use super::uncertified_items;
 use super::uncertified_items::DiscoveredLineage;
+use super::uncertified_items::ItemPayloads;
 use super::uncertified_items::SourceItemAnchor;
 use super::uncertified_items::SourceScan;
 use super::uncertified_items::SourceTurnEvent;
@@ -604,10 +605,22 @@ async fn turns_from_sources(
                 return Ok(None);
             }
         }
-        let ids = selected.iter().map(|(id, _)| id.clone()).collect();
-        let Some(item_events) =
-            uncertified_items::scan_selected_items(graph, scan, ids, root.root_snapshot.as_ref())
-                .await?
+        let ids: HashSet<_> = selected.iter().map(|(id, _)| id.clone()).collect();
+        let mut seen = HashSet::new();
+        let mut repeated = HashSet::new();
+        for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
+            if ids.contains(&anchor.turn_id) && !seen.insert((&anchor.turn_id, &anchor.item_id)) {
+                repeated.insert(anchor.item_id.clone());
+            }
+        }
+        let Some(item_events) = uncertified_items::scan_selected_items(
+            graph,
+            scan,
+            ids,
+            ItemPayloads::Summary(repeated),
+            root.root_snapshot.as_ref(),
+        )
+        .await?
         else {
             return Err(ThreadStoreError::Conflict {
                 message: "could not read selected turn items".to_string(),
@@ -1275,9 +1288,10 @@ async fn items_from_sources(
             "position outside or ambiguous in thread lineage",
         ));
     }
+    let mut payloads = ItemPayloads::All;
     let selected_turns: HashSet<String> = if let Some(turns) = requested_turns {
         turns.clone()
-    } else if let Some(turn) = turn_id {
+    } else if let Some(turn) = turn_id.filter(|_| update_query) {
         [turn.to_string()].into_iter().collect()
     } else if update_query {
         scan.anchors
@@ -1288,14 +1302,42 @@ async fn items_from_sources(
     } else {
         let mut first: HashMap<(ThreadId, &str, &str), u64> = HashMap::new();
         for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
+            if turn_id.is_some_and(|id| id != anchor.turn_id) {
+                continue;
+            }
             first
                 .entry((anchor.owner, &anchor.turn_id, &anchor.item_id))
                 .and_modify(|ordinal| *ordinal = (*ordinal).min(anchor.ordinal))
                 .or_insert(anchor.ordinal);
         }
+        // Creation order depends on the first event, not the most recent
+        // payload. An off-page update must follow its on-page original.
+        let anchor = if let Some(ListItemsPosition::ItemAnchor { item_id }) = &params.position {
+            first.iter().find_map(|((_, _, id), ordinal)| {
+                (*id == item_id.as_str()).then_some((item_id, *ordinal))
+            })
+        } else {
+            None
+        };
+        let requested_ids = params
+            .item_ids
+            .as_ref()
+            .map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
         let mut candidates = first
             .into_iter()
-            .filter(|(_, ordinal)| {
+            .filter(|((_, _, item), ordinal)| {
+                if requested_ids
+                    .as_ref()
+                    .is_some_and(|ids| !ids.contains(*item))
+                {
+                    return false;
+                }
+                if let Some((_, boundary)) = anchor {
+                    return match params.sort_direction {
+                        crate::SortDirection::Asc => *ordinal > boundary,
+                        crate::SortDirection::Desc => *ordinal < boundary,
+                    };
+                }
                 cursor.as_ref().is_none_or(|cursor| {
                     match (params.sort_direction, cursor.include_anchor) {
                         (crate::SortDirection::Asc, true) => *ordinal >= cursor.rollout_ordinal,
@@ -1310,11 +1352,24 @@ async fn items_from_sources(
         if params.sort_direction == crate::SortDirection::Desc {
             candidates.reverse();
         }
-        candidates
+        let mut ids: HashMap<String, HashSet<String>> = HashMap::new();
+        if let Some(turn) = turn_id {
+            let scoped = ids.entry(turn.to_owned()).or_default();
+            if let Some((item, _)) = anchor {
+                scoped.insert(item.clone());
+            }
+        }
+        for ((_, turn, item), _) in candidates
             .into_iter()
             .take(params.page_size.saturating_add(1))
-            .map(|((_, turn, _), _)| turn.to_string())
-            .collect()
+        {
+            ids.entry(turn.to_owned())
+                .or_default()
+                .insert(item.to_owned());
+        }
+        let turns = ids.keys().cloned().collect();
+        payloads = ItemPayloads::Page(ids);
+        turns
     };
     if selected_turns.is_empty() {
         if scan.anchors.is_empty() && root.anchors.is_empty() && !scan.attached && !scan.subagent {
@@ -1349,10 +1404,15 @@ async fn items_from_sources(
             return Ok(None);
         }
     }
+    let expected_items = match &payloads {
+        ItemPayloads::Page(ids) => Some(ids.values().map(HashSet::len).sum::<usize>()),
+        _ => None,
+    };
     let Some(events) = uncertified_items::scan_selected_items(
         &graph,
         &scan,
         selected_turns.clone(),
+        payloads,
         root.root_snapshot.as_ref(),
     )
     .await?
@@ -1366,6 +1426,11 @@ async fn items_from_sources(
         .into_iter()
         .flat_map(|(_, items)| items.into_values())
         .collect::<Vec<_>>();
+    if expected_items.is_some_and(|count| all.len() != count) {
+        return Err(ThreadStoreError::Conflict {
+            message: "selected item page disagrees with source identities".to_string(),
+        });
+    }
     if let Some(requested_turns) = requested_turns {
         let present: HashSet<&str> = all.iter().map(|item| item.item.turn_id.as_str()).collect();
         if all.len() > params.page_size
@@ -1376,7 +1441,7 @@ async fn items_from_sources(
             return Ok(None);
         }
     }
-    if all.is_empty() && !scan.attached && !scan.subagent {
+    if all.is_empty() && !scan.attached && !scan.subagent && owner_by_turn.is_empty() {
         // Only an active root-only turn with no SQLite items can be answered
         // from an empty source scan; other empty scans may hide legacy rows.
         if let Some(turn_id) = turn_id
@@ -1510,7 +1575,21 @@ async fn items_from_sources(
     for segment in graph.lineage.segments() {
         ids.push_bind(segment.rollout_id().to_string());
     }
-    ids.push_unseparated(") LIMIT 40001");
+    ids.push_unseparated(")");
+    if expected_items.is_some() {
+        // Only these original positions can match a canonical item below.
+        // Don't read an oversized turn's entire SQLite payload for one page.
+        if let (Some(low), Some(high)) = (by_ordinal.keys().min(), by_ordinal.keys().max()) {
+            query
+                .push(" AND rollout_ordinal BETWEEN ")
+                .push_bind(sqlite_integer(*low, "rollout ordinal")?)
+                .push(" AND ")
+                .push_bind(sqlite_integer(*high, "rollout ordinal")?);
+        } else {
+            query.push(" AND 0");
+        }
+    }
+    query.push(" LIMIT 40001");
     let rows = query
         .build()
         .fetch_all(&mut *transaction)
