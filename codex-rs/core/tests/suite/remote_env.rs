@@ -3355,7 +3355,7 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
             selected_capability_roots: Vec::new(),
         }),
     };
-    let mut expected_environments = vec![remote_selection, local(test.config.cwd.clone())];
+    let expected_environments = vec![remote_selection, local(test.config.cwd.clone())];
     let mut created_threads = test.thread_manager.subscribe_thread_created();
 
     test.codex
@@ -3389,7 +3389,6 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
         .await
         .context("timed out waiting for the subagent thread")??;
     let child_thread = test.thread_manager.get_thread(child_thread_id).await?;
-    expected_environments.sort_by(|a, b| a.environment_id.cmp(&b.environment_id));
     assert_eq!(
         child_thread.environment_selections().await,
         expected_environments
