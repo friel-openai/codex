@@ -151,6 +151,15 @@ pub fn check_rollout_checkpoint(
             && base.end_ordinal_exclusive >= checkpoint.end_ordinal_exclusive
             && next > base.end_ordinal_exclusive
     });
+    if !rotated && checkpoint.end_byte_offset == len && checkpoint.end_ordinal_exclusive < next {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "history checkpoint and selected rollout disagree at byte {len} (next ordinals {} and {next}). Please preserve the rollout and history database including its WAL before recovery",
+                checkpoint.end_ordinal_exclusive,
+            ),
+        ));
+    }
     if checkpoint.end_ordinal_exclusive > next || (checkpoint.end_byte_offset > len && !rotated) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
