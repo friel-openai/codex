@@ -577,7 +577,22 @@ impl StreamableHttpClientAdapter {
             // A legacy server may reject the version or missing session before RPC dispatch,
             // so the HTTP response can lack a usable JSON-RPC envelope (or matching ID).
             // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#backward-compatibility
+            let desktop = self.redirect_mode == StreamableHttpRedirectMode::AuthenticatedDesktop;
             let try_initialize = match StatusCode::from_u16(response.status).ok() {
+                // The stateful Desktop transport rejects discovery before it
+                // assigns a request ID. Do not apply the generic HTTP fallback
+                // to other failures on this credentialed endpoint.
+                _ if desktop => {
+                    initial_discovery
+                        && discovery_bad_request
+                        && has_authorization_header
+                        && session_id.is_none()
+                        && challenge.is_none()
+                        && content_type.as_deref().is_some_and(|value| {
+                            value.split(';').next().map(str::trim) == Some(JSON_MIME_TYPE)
+                        })
+                        && desktop_requires_initialization(&body)
+                }
                 Some(StatusCode::BAD_REQUEST) if initial_discovery => {
                     challenge.is_none() && !rpc_rejection
                 }
@@ -602,7 +617,10 @@ impl StreamableHttpClientAdapter {
                 && (is_json || discovery_bad_request)
                 && let Some(response_message) = parse_json_rpc_error(&body)
             {
-                let reply = classify(response_message, initial_discovery && discovery_bad_request)?;
+                let reply = classify(
+                    response_message,
+                    !desktop && initial_discovery && discovery_bad_request,
+                )?;
                 // A challenge rules out a speculative fallback, but a known legacy
                 // rejection still warrants initialize, which may itself return 401.
                 if challenge.is_none()
@@ -1115,6 +1133,17 @@ fn requires_rpc_validation(body: &[u8]) -> bool {
                 | ErrorCode::MISSING_REQUIRED_CLIENT_CAPABILITY
                 | ErrorCode::UNSUPPORTED_PROTOCOL_VERSION
         )
+    })
+}
+
+fn desktop_requires_initialization(body: &[u8]) -> bool {
+    // Require an explicit null ID, not a missing one or a different request.
+    serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|reply| {
+        reply == serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": null,
+            "error": {"code": -32000, "message": "Bad Request: Server not initialized"},
+        })
     })
 }
 
