@@ -1,0 +1,325 @@
+diff --git a/codex-rs/core/src/environment_selection/secondary_verifier.rs b/codex-rs/core/src/environment_selection/secondary_verifier.rs
+index f611d07a8514e415667be8f7d58aa46d718e2756..49500e2d829eaaa81e72506220b040b61bad07ee 100644
+--- a/codex-rs/core/src/environment_selection/secondary_verifier.rs
++++ b/codex-rs/core/src/environment_selection/secondary_verifier.rs
+@@ -23,6 +23,7 @@ use super::Weak;
+ use super::verify_secondary_instructions;
+ use std::future::Future;
+ use std::sync::LazyLock;
++#[cfg(test)]
+ use std::sync::atomic::AtomicBool;
+ use std::sync::atomic::Ordering;
+ use tokio::sync::OwnedSemaphorePermit;
+@@ -165,8 +166,8 @@ type PrioritySlot = Arc<Mutex<Option<Arc<PriorityDemand>>>>;
+ /// A requested verification holds a separate global permit until its attempt stops.
+ struct PriorityDemand {
+     cancelled: CancellationToken,
+-    completed: AtomicBool,
+-    instruction_failure: Mutex<Option<std::io::ErrorKind>>,
++    // A subsequent prefetch may finish before the woken requester is polled again.
++    result: Mutex<Option<Result<VerifiedSecondary, SecondaryVerificationFailure>>>,
+     _permit: OwnedSemaphorePermit,
+ }
+
+@@ -180,8 +181,7 @@ impl PriorityRequest {
+     fn new(slot: PrioritySlot, permit: OwnedSemaphorePermit) -> Self {
+         let demand = Arc::new(PriorityDemand {
+             cancelled: CancellationToken::new(),
+-            completed: AtomicBool::new(false),
+-            instruction_failure: Mutex::new(None),
++            result: Mutex::new(None),
+             _permit: permit,
+         });
+         if let Some(previous) = slot
+@@ -288,6 +288,16 @@ impl InitialDefaultSecondary {
+         config: &Arc<Config>,
+         selection: &TurnEnvironmentSelection,
+         not_before: Option<Instant>,
++    ) -> Option<(TurnEnvironment, CancellationToken)> {
++        self.take_verification(config, selection, not_before, /*requested*/ None)
++    }
++
++    fn take_verification(
++        &self,
++        config: &Arc<Config>,
++        selection: &TurnEnvironmentSelection,
++        not_before: Option<Instant>,
++        requested: Option<(&PrioritySlot, VerifiedSecondary)>,
+     ) -> Option<(TurnEnvironment, CancellationToken)> {
+         let background = self.background.as_ref()?;
+         let mut execution_selection = selection.clone();
+@@ -312,11 +322,17 @@ impl InitialDefaultSecondary {
+                     == config.project_doc_fallback_filenames
+                 && verification.config.config_layer_stack == config.config_layer_stack
+             {
+-                let cached = verification
+-                    .result
+-                    .lock()
+-                    .unwrap_or_else(PoisonError::into_inner)
+-                    .take();
++                let cached = match requested {
++                    Some((slot, verified)) if Arc::ptr_eq(slot, &verification.priority) => {
++                        Some(verified)
++                    }
++                    Some(_) => return None,
++                    None => verification
++                        .result
++                        .lock()
++                        .unwrap_or_else(PoisonError::into_inner)
++                        .take(),
++                };
+                 if let Some(cached) = cached {
+                     verification.refresh.notify_one();
+                     if !cached.revoked.is_cancelled()
+@@ -343,8 +359,12 @@ impl InitialDefaultSecondary {
+                 }
+                 return None;
+             }
+-            drop(pending.take());
+         }
++        // A response from a retired verifier must not start or revoke its successor.
++        if requested.is_some() {
++            return None;
++        }
++        drop(pending.take());
+         if self.revoked.is_cancelled() {
+             return None;
+         }
+@@ -424,27 +444,39 @@ impl InitialDefaultSecondary {
+             let notified = updated.notified();
+             tokio::pin!(notified);
+             notified.as_mut().enable();
+-            if cancelled.is_cancelled() || self.revoked.is_cancelled() || revoked.is_cancelled() {
++            if cancelled.is_cancelled()
++                || self.revoked.is_cancelled()
++                || revoked.is_cancelled()
++                || Instant::now() >= deadline
++            {
+                 return None;
+             }
+-            if request.demand.completed.load(Ordering::Acquire) {
+-                let error = *request
+-                    .demand
+-                    .instruction_failure
+-                    .lock()
+-                    .unwrap_or_else(PoisonError::into_inner);
+-                if let Some(error) = error
+-                    && self.registration.get().is_some_and(|registration| {
+-                        background
+-                            .manager
+-                            .upgrade()
+-                            .and_then(|manager| manager.get_environment(&selection.environment_id))
+-                            .is_some_and(|current| Arc::ptr_eq(&current, &registration))
+-                    })
+-                {
+-                    return Some(Err(error));
+-                }
+-                return self.take_verified_or_start(config, selection, None).map(Ok);
++            let result = request
++                .demand
++                .result
++                .lock()
++                .unwrap_or_else(PoisonError::into_inner)
++                .take();
++            if let Some(result) = result {
++                return match result {
++                    Ok(verified) => self
++                        .take_verification(config, selection, None, Some((&request.slot, verified)))
++                        .map(Ok),
++                    Err(SecondaryVerificationFailure::InstructionIo(error))
++                        if self.registration.get().is_some_and(|registration| {
++                            background
++                                .manager
++                                .upgrade()
++                                .and_then(|manager| {
++                                    manager.get_environment(&selection.environment_id)
++                                })
++                                .is_some_and(|current| Arc::ptr_eq(&current, &registration))
++                        }) =>
++                    {
++                        Some(Err(error))
++                    }
++                    Err(_) => None,
++                };
+             }
+             tokio::select! {
+                 _ = cancelled.cancelled() => return None,
+@@ -509,6 +541,7 @@ impl SecondaryVerifier {
+             let started = Instant::now();
+             let attempt = self.revoked.child_token();
+             let mut completed_demand = None;
++            let mut failure = SecondaryVerificationFailure::Unavailable;
+             let verify = async {
+                 // A requested executor must not queue behind unrelated optional checks.
+                 let (demand, _permits) = loop {
+@@ -550,18 +583,11 @@ impl SecondaryVerifier {
+                         Arc::new(bound),
+                         /*shell*/ None,
+                     );
+-                    match verify_secondary_instructions(&self.config, &mut environment).await {
+-                        Ok(()) => {}
+-                        Err(SecondaryVerificationFailure::InstructionIo(error)) => {
+-                            if let Some(demand) = &demand {
+-                                *demand
+-                                    .instruction_failure
+-                                    .lock()
+-                                    .unwrap_or_else(PoisonError::into_inner) = Some(error);
+-                            }
+-                            return None;
+-                        }
+-                        Err(SecondaryVerificationFailure::Unavailable) => return None,
++                    if let Err(error) =
++                        verify_secondary_instructions(&self.config, &mut environment).await
++                    {
++                        failure = error;
++                        return None;
+                     }
+                     (self.is_current(&registration)
+                         && environment.environment().check_connected_view().is_ok())
+@@ -583,17 +609,25 @@ impl SecondaryVerifier {
+                 result = verify => result,
+             };
+             drop(registration);
+-            if let Some(environment) = verified {
+-                self.replace_result(Some(VerifiedSecondary {
+-                    environment,
+-                    started,
+-                    completed: Instant::now(),
+-                    revoked: attempt,
+-                }));
+-                if let Some(demand) = completed_demand {
+-                    demand.completed.store(true, Ordering::Release);
+-                }
+-                self.updated.notify_waiters();
++            let succeeded = verified.is_some();
++            if !succeeded {
++                attempt.cancel();
++            }
++            let result = verified.map(|environment| VerifiedSecondary {
++                environment,
++                started,
++                completed: Instant::now(),
++                revoked: attempt,
++            });
++            if let Some(demand) = completed_demand {
++                self.replace_result(None);
++                *demand.result.lock().unwrap_or_else(PoisonError::into_inner) =
++                    Some(result.ok_or(failure));
++            } else {
++                self.replace_result(result);
++            }
++            self.updated.notify_waiters();
++            if succeeded {
+                 tracing::debug!(environment_id = %self.selection.environment_id, "optional secondary executor verified");
+                 retry_delay = Duration::from_secs(1);
+                 // Refresh before the ten-second validity limit, or sooner after a turn consumes it.
+@@ -604,12 +638,6 @@ impl SecondaryVerifier {
+                     _ = tokio::time::sleep(Duration::from_secs(5)) => {},
+                 }
+             } else {
+-                attempt.cancel();
+-                self.replace_result(None);
+-                if let Some(demand) = completed_demand {
+-                    demand.completed.store(true, Ordering::Release);
+-                }
+-                self.updated.notify_waiters();
+                 tracing::debug!(environment_id = %self.selection.environment_id, "optional secondary executor verification failed");
+                 tokio::select! {
+                     _ = self.revoked.cancelled() => break,
+@@ -628,6 +656,96 @@ impl SecondaryVerifier {
+ mod tests {
+     use super::*;
+
++    #[test_case::test_case(false; "unchanged_registration")]
++    #[test_case::test_case(true; "removed_registration")]
++    #[tokio::test]
++    async fn optional_refresh_cannot_consume_a_requested_verification(remove: bool) {
++        let (url, starts, server) = codex_exec_server_test_support::counting_executor()
++            .await
++            .expect("test executor");
++        let manager = Arc::new(EnvironmentManager::default_for_tests());
++        manager
++            .upsert_environment("sample".into(), url, None)
++            .expect("registration");
++        let registration = manager.get_environment("sample").expect("registered");
++        let mut config = crate::config::test_config().await;
++        // This peer serves connection metadata, not files.
++        config.active_project.trust_level =
++            Some(codex_protocol::config_types::TrustLevel::Untrusted);
++        let config = Arc::new(config);
++        let root = codex_utils_path_uri::PathUri::from_abs_path(&config.cwd);
++        let selection = TurnEnvironmentSelection {
++            environment_id: "sample".into(),
++            cwd: root.clone(),
++            workspace_roots: vec![root],
++            config: EnvironmentConfigState::Ready(super::super::tests::test_environment_config()),
++            selected_capability_roots: Default::default(),
++        };
++        let worker = InitialDefaultSecondary::new(
++            selection.clone(),
++            InitialSecondaryRegistration::Existing(Arc::downgrade(&registration)),
++            CancellationToken::new(),
++            Some(BackgroundSecondaryVerification {
++                // Only the requested verification can publish a result in this test.
++                limit: Arc::new(Semaphore::new(0)),
++                manager: Arc::downgrade(&manager),
++                pending: Mutex::new(None),
++            }),
++            None,
++        );
++        assert!(
++            worker
++                .take_verified_or_start(&config, &selection, None)
++                .is_none()
++        );
++        let background = worker.background.as_ref().expect("optional worker");
++        let (updated, refresh) = {
++            let pending = background.pending.lock().expect("verifier lock");
++            let verifier = pending.as_ref().expect("started verifier");
++            (Arc::clone(&verifier.updated), Arc::clone(&verifier.refresh))
++        };
++        let cancelled = CancellationToken::new();
++        let deadline = Instant::now() + Duration::from_secs(10);
++        let request = worker.verify_on_demand(&config, &selection, &cancelled, deadline);
++        tokio::pin!(request);
++        // Schedule an optional cache refresh first, before the woken requester.
++        tokio::select! {
++            biased;
++            _ = updated.notified() => {},
++            _ = &mut request => panic!("no verification result was published"),
++        }
++        assert!(
++            worker
++                .take_verified_or_start(&config, &selection, None)
++                .is_none()
++        );
++        // Complete a real background check while the requester is still parked.
++        let refreshed = updated.notified();
++        background.limit.add_permits(1);
++        refresh.notify_one();
++        tokio::time::timeout_at(deadline, refreshed)
++            .await
++            .expect("refresh completed");
++        if let Some((_, prefetched)) = worker.take_verified_or_start(&config, &selection, None) {
++            prefetched.cancel();
++        }
++        if remove {
++            assert!(manager.remove_environment("sample").is_some());
++            assert!(request.await.is_none());
++        } else {
++            let (_, token) = request
++                .await
++                .expect("requested result was lost")
++                .expect("instructions");
++            assert!(!token.is_cancelled());
++            worker.revoke();
++            assert!(token.is_cancelled());
++        }
++        assert_eq!(starts.load(Ordering::SeqCst), 0);
++        server.abort();
++        let _ = server.await;
++    }
++
+     #[test]
+     fn verification_at_turn_boundary_is_not_fresh() {
+         let turn_started = Instant::now();

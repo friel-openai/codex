@@ -316,6 +316,8 @@
       "target": null,
       "tests": [
         "agents_md::tests::stalled_remote_project_instructions_fail_closed_and_can_be_retried",
+        "environment_selection::secondary_verifier::tests::optional_refresh_cannot_consume_a_requested_verification::removed_registration",
+        "environment_selection::secondary_verifier::tests::optional_refresh_cannot_consume_a_requested_verification::unchanged_registration",
         "environment_selection::tests::captured_first_registration_stays_bound_and_cancellation_revokes_attempt",
         "environment_selection::tests::captured_non_remote_registration_cannot_be_admitted_as_a_secondary",
         "environment_selection::tests::cold_resume_captures_registration_during_and_after_startup",

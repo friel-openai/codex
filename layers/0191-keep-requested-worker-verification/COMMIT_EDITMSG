@@ -1,0 +1,3 @@
+Keep requested worker verification results separate from optional refreshes
+
+An optional verification can take or replace a completed result before the requesting task wakes. Return that result to the original request, and reject it if its verifier, permissions or registered connection changed. Test both a refresh and removal while the requester is parked.
