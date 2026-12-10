@@ -24,7 +24,6 @@ use crate::rollout::truncation::unfinished_turn;
 use crate::session::ForkStartupItems;
 use crate::session::multi_agents::resolve_usage_hints;
 use crate::tasks::InterruptedTurnHistoryMarker;
-use crate::thread_manager::ForkSnapshot;
 use crate::thread_manager::SharedFullHistorySourceReservation;
 use crate::thread_manager::ThreadManagerState;
 use codex_context_fragments::set_annotated_content;

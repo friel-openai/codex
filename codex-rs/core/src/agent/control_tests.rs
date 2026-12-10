@@ -185,9 +185,10 @@ impl LocalAgentControl {
             .resolve_agent_session_id(thread_id, /*resumed_meta*/ None)
             .await?
             .unwrap_or(self.session_id());
-        self.resume_agent_tree_from_rollout(config, thread_id, source, session_id)
+        self.runtime
+            .control(session_id)
+            .resume_owned_agent_from_rollout(config, thread_id, source)
             .await
-            .map(|thread| thread.session.thread_id())
     }
 
     /// Create a child fixture through the production spawn entry point.
@@ -2149,8 +2150,11 @@ async fn send_inter_agent_communication_without_turn_queues_message_without_trig
         /*trigger_turn*/ false,
     );
 
-    let submission_id = harness
-        .control
+    let submission_id = thread
+        .session
+        .services
+        .local_agent_runtime
+        .control(thread.session.session_id())
         .send_inter_agent_communication(
             thread_id,
             communication.clone(),
@@ -4039,8 +4043,9 @@ async fn resume_agent_from_rollout_does_not_reopen_v2_descendants() {
     let (home, mut config) = test_config().await;
     let _ = config.features.enable(Feature::MultiAgentV2);
     let _ = config.features.enable(Feature::Sqlite);
-    let harness = AgentControlHarness::new_with_config(home, config).await;
+    let mut harness = AgentControlHarness::new_with_config(home, config).await;
     let (parent_thread_id, parent_thread) = harness.start_thread().await;
+    harness.control = harness.control.runtime.control(parent_thread_id.into());
     let worker_path = AgentPath::root().join("worker").expect("worker path");
     let worker_thread_id = harness
         .control
@@ -4119,7 +4124,10 @@ async fn resume_agent_from_rollout_does_not_reopen_v2_descendants() {
         std::sync::Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         harness.state_db.clone(),
     );
-    let resumed_control = resumed_manager.agent_control();
+    let resumed_control = resumed_manager
+        .agent_control()
+        .runtime
+        .control(parent_thread_id.into());
     let resumed_parent_thread_id = resumed_control
         .resume_agent_from_rollout(
             harness.config.clone(),
@@ -5503,6 +5511,7 @@ async fn full_history_fork_copies_paginated_history_base_lineage_across_resume()
             thread_id,
             extra_config: None,
             forked_from_id: history_base.map(|_| source_thread_id),
+            last_inherited_turn_id: None,
             attached_thread: false,
             parent_thread_id: history_base.map(|_| source_thread_id),
             source: SessionSource::Exec,
@@ -8803,7 +8812,7 @@ fn terminal_result_writes_require_confirmation_after_the_parent_claims_mail() {
 async fn multi_agent_v2_completion_queues_message_for_direct_parent() {
     let harness = AgentControlHarness::new().await;
     let (_root_thread_id, root_thread) = harness.start_thread().await;
-    let (worker_thread_id, _worker_thread) = harness.start_thread().await;
+    let (worker_thread_id, worker_thread) = harness.start_thread().await;
     let mut tester_config = harness.config.clone();
     let _ = tester_config.features.enable(Feature::MultiAgentV2);
     let tester_thread_id = harness
@@ -8820,8 +8829,11 @@ async fn multi_agent_v2_completion_queues_message_for_direct_parent() {
     let worker_path = AgentPath::root().join("worker_a").expect("worker path");
     let tester_path = worker_path.join("tester").expect("tester path");
     let tester_turn = tester_thread.session.new_default_turn().await;
-    harness
-        .control
+    worker_thread
+        .session
+        .services
+        .local_agent_runtime
+        .control(worker_thread.session.session_id())
         .notify_parent_of_terminal_turn(
             crate::agent::api::AgentTurnOutcome {
                 thread_id: tester_thread_id,
@@ -8838,6 +8850,7 @@ async fn multi_agent_v2_completion_queues_message_for_direct_parent() {
                 status: AgentStatus::Completed(Some("done".to_string())),
                 error_info: None,
             },
+            MultiAgentVersion::V2,
             &codex_rollout_trace::ThreadTraceContext::disabled(),
         )
         .await;
@@ -9827,6 +9840,31 @@ async fn list_agent_subtree_thread_ids_finds_live_descendants_of_unloaded_root()
     expected_subtree_thread_ids.sort_by_key(ToString::to_string);
 
     assert_eq!(subtree_thread_ids, expected_subtree_thread_ids);
+}
+
+#[tokio::test]
+async fn registered_shutdown_refuses_a_foreign_session_or_replaced_tree() -> anyhow::Result<()> {
+    let harness = AgentControlHarness::new().await;
+    let (id, thread) = harness.start_thread().await;
+    let session_id = thread.session.session_id();
+    let runtime = &thread.session.services.local_agent_runtime;
+    let owner = runtime.control(session_id);
+    owner.register_session_root(id, /*current_parent_thread_id*/ None);
+    let stale = harness.control.runtime.control(session_id);
+    stale.register_session_root(id, /*current_parent_thread_id*/ None);
+
+    for control in [runtime.control(ThreadId::new().into()), stale] {
+        let error = control.shutdown_registered_agent(id).await.unwrap_err();
+        assert!(matches!(
+            error.details(),
+            CodexErrorDetails::ThreadNotFound(target) if *target == id
+        ));
+        assert!(Arc::ptr_eq(&harness.manager.get_thread(id).await?, &thread));
+        assert!(thread.is_running());
+    }
+    owner.shutdown_registered_agent(id).await?;
+    assert_thread_not_loaded(&harness.manager, id).await;
+    Ok(())
 }
 
 #[tokio::test]
@@ -13213,7 +13251,10 @@ async fn resume_agent_from_rollout_uses_edge_data_when_descendant_metadata_sourc
         std::sync::Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
         harness.state_db.clone(),
     );
-    let resumed_control = resumed_manager.agent_control();
+    let resumed_control = resumed_manager
+        .agent_control()
+        .runtime
+        .control(parent_thread_id.into());
     let resumed_parent_thread_id = resumed_control
         .resume_agent_from_rollout(
             harness.config.clone(),
@@ -13526,6 +13567,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
     assert!(matches!(
         start_options,
         TurnStartOptions {
+            client_turn_id: None,
             turn_trigger: None,
             inferred_workspace_kind: None,
             final_output_json_schema: None,

@@ -2525,6 +2525,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
     let legacy_thread_id = ThreadId::new();
     store
         .create_thread(CreateThreadParams {
+            last_inherited_turn_id: None,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -7569,6 +7570,7 @@ async fn prepare_paginated_fork(
 async fn create_legacy_thread(store: &LocalThreadStore, thread_id: ThreadId) {
     store
         .create_thread(CreateThreadParams {
+            last_inherited_turn_id: None,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
