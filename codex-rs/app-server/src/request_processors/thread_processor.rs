@@ -5274,24 +5274,31 @@ impl ThreadRequestProcessor {
             .await
             .contains(&thread_id);
         let fast_page = if !has_anchor {
-            match self
+            let result = match self
                 .thread_store
                 .as_any()
                 .downcast_ref::<codex_thread_store::LocalThreadStore>()
             {
-                Some(store) if unprojected => store
-                    .try_list_projected_source_items(&store_params)
-                    .await
-                    .map_err(|err| {
-                        internal_error(format!("failed to check thread item sources: {err}"))
-                    })?,
-                Some(store) if !self.has_current_history_certificate(thread_id).await? => store
-                    .try_list_uncertified_turn_items(&store_params)
-                    .await
-                    .map_err(|err| {
-                        internal_error(format!("failed to check thread item sources: {err}"))
-                    })?,
-                Some(_) => None,
+                Some(store) if unprojected => {
+                    Some(store.try_list_projected_source_items(&store_params).await)
+                }
+                Some(store) if !self.has_current_history_certificate(thread_id).await? => {
+                    Some(store.try_list_uncertified_turn_items(&store_params).await)
+                }
+                Some(_) | None => None,
+            };
+            match result {
+                Some(Ok(page)) => page,
+                // A Legacy thread can use the unprojected reader below even though the optional
+                // Paginated source reader does not support it.
+                Some(Err(ThreadStoreError::Unsupported {
+                    operation: "list_items",
+                })) => None,
+                Some(Err(err)) => {
+                    return Err(internal_error(format!(
+                        "failed to check thread item sources: {err}"
+                    )));
+                }
                 None => None,
             }
         } else {
