@@ -422,13 +422,22 @@ impl LiveThread {
         if items.is_empty() {
             return Ok(());
         }
+        self.observe_appended_metadata(&items, *persistence_mode)
+            .await
+    }
+
+    async fn observe_appended_metadata(
+        &self,
+        items: &[RolloutItem],
+        persistence_mode: ThreadPersistenceMode,
+    ) -> ThreadStoreResult<()> {
         self.root_recency_touch_state.lock().await.record_activity();
         let update = self
             .metadata_sync
             .lock()
             .await
-            .observe_appended_items(items.as_slice());
-        if matches!(*persistence_mode, ThreadPersistenceMode::Deferred)
+            .observe_appended_items(items);
+        if matches!(persistence_mode, ThreadPersistenceMode::Deferred)
             || self.should_defer_rollout_metadata().await
         {
             return Ok(());
@@ -566,6 +575,65 @@ impl LiveThread {
         self.apply_pending_metadata_update(update, context).await?;
         self.flush_pending_root_recency_touch().await;
         Ok(())
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "sealing and metadata publication must observe one persistence mode"
+    )]
+    pub async fn seal_realtime_items(&self, items: Vec<RealtimeItem>) -> ThreadStoreResult<()> {
+        if self.thread_store.uses_separate_realtime_frame_store() {
+            return self
+                .thread_store
+                .seal_realtime_items(self.thread_id, items)
+                .await;
+        }
+        if items.last().is_some_and(|item| {
+            matches!(
+                item.content,
+                codex_protocol::realtime::RealtimeItemContent::SessionInputSaved {
+                    reason: codex_protocol::realtime::SessionInputReason::SessionEnd,
+                    ..
+                }
+            )
+        }) {
+            let persistence_mode = self.persistence_mode.lock().await;
+            self.ensure_persistence_available("seal realtime items")?;
+            self.thread_store
+                .seal_realtime_items(self.thread_id, items.clone())
+                .await?;
+            let records = items
+                .into_iter()
+                .map(RolloutItem::RealtimeItem)
+                .collect::<Vec<_>>();
+            self.observe_appended_metadata(&records, *persistence_mode)
+                .await?;
+            return Ok(());
+        }
+        let records: Vec<_> = items.into_iter().map(RolloutItem::RealtimeItem).collect();
+        self.append_items(&records).await?;
+        self.flush().await
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "sealing and metadata publication must observe one persistence mode"
+    )]
+    pub async fn seal_realtime_input(
+        &self,
+        frames: Vec<RealtimeItem>,
+        input: ResponseItemEnvelope,
+    ) -> ThreadStoreResult<()> {
+        let persistence_mode = self.persistence_mode.lock().await;
+        self.ensure_persistence_available("seal realtime input")?;
+        let record = RolloutItem::ResponseItem(input.clone());
+        self.thread_store
+            .seal_realtime_input(self.thread_id, frames, input)
+            .await?;
+        // The store owns the idempotent acceptance barrier. Apply append-derived
+        // metadata afterward so retrying a failed metadata update cannot append again.
+        self.observe_appended_metadata(&[record], *persistence_mode)
+            .await
     }
 
     #[expect(

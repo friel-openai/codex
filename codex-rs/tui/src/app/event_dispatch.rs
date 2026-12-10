@@ -918,12 +918,6 @@ impl App {
                         );
                         return Ok(AppRunControl::Continue);
                     }
-                    self.chat_widget.fork_in_progress = true;
-                    // This handler awaits the fork outside the draw loop. Paint before waiting.
-                    let screen_size = tui.prepare_draw_size()?;
-                    self.handle_draw_pre_render(tui, screen_size)?;
-                    self.chat_widget.pre_draw_tick();
-                    self.render_chat_widget_frame(tui, screen_size)?;
                     self.refresh_in_memory_config_from_disk_best_effort("forking the thread")
                         .await;
                     let mut fork_config = self.config.clone();
@@ -1033,7 +1027,7 @@ impl App {
                     }
                     // Pane handoffs keep this thread; only an in-place fork owns its input guard.
                     self.chat_widget.fork_in_progress = true;
-                    let screen_size = tui.terminal.last_known_screen_size;
+                    let screen_size = tui.prepare_draw_size()?;
                     self.handle_draw_pre_render(tui, screen_size)?;
                     self.chat_widget.pre_draw_tick();
                     self.render_chat_widget_frame(tui, screen_size)?;

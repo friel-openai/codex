@@ -452,6 +452,13 @@ mod tests {
             nth_user_message: None,
             compacted_replacement_history_filter_texts: None,
         };
-        assert!(review_original(RolloutItem::RolloutReference(reference)).is_err());
+        assert!(
+            review_original(
+                RolloutItem::RolloutReference(reference),
+                /*ordinal*/ 1,
+                &mut Vec::new(),
+            )
+            .is_err()
+        );
     }
 }

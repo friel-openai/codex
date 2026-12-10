@@ -63,6 +63,7 @@ pub(super) fn sandbox_request(
         env: Default::default(),
         network: None,
         network_environment_id: None,
+        environment_proxy_lease: None,
         sandbox: backend::SANDBOX_TYPE,
         windows_sandbox_level: WindowsSandboxLevel::Disabled,
         permission_profile: PermissionProfile::from_runtime_permissions(

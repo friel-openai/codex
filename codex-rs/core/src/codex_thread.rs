@@ -1562,6 +1562,13 @@ impl CodexThread {
         &self.startup_metadata
     }
 
+    /// Whether this live thread joined the Daybreak propagation experiment at startup.
+    pub fn daybreak_program_propagation_enrolled(&self) -> bool {
+        self.thread_extension_data()
+            .get::<crate::agent::helper_daybreak::Enrollment>()
+            .is_some()
+    }
+
     /// Returns the captured creation time for a loaded thread without stored metadata.
     pub fn created_at(&self) -> DateTime<Utc> {
         self.created_at
