@@ -1637,6 +1637,27 @@ impl LocalThreadStore {
         thread_history::resume_backwards_cursors(self, thread_id).await
     }
 
+    /// The app-server checks the history mode before listing turns. Let this first
+    /// migration decision prepare the same verified scan the page will need.
+    pub async fn read_thread_metadata_for_turn_page(
+        &self,
+        thread_id: ThreadId,
+    ) -> ThreadStoreResult<StoredThread> {
+        let params = ReadThreadParams {
+            thread_id,
+            include_archived: true,
+            include_history: false,
+        };
+        if let Some(thread) =
+            rollout_migration::try_read_paginated_fork_metadata(self, &params).await
+        {
+            return Ok(thread);
+        }
+        self.await_automatic_rollout_migration_for_history_page(thread_id)
+            .await?;
+        read_thread::read_thread(self, params).await
+    }
+
     /// Lists projection-backed turns without enabling app-server routing yet.
     pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
         self.await_automatic_rollout_migration_for_history_page(params.thread_id)
