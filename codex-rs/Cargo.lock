@@ -2015,6 +2015,7 @@ dependencies = [
  "codex-extension-api",
  "codex-features",
  "codex-http-client",
+ "codex-mcp",
  "codex-message-board",
  "codex-message-board-mcp",
  "codex-protocol",
