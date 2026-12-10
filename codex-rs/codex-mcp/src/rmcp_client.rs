@@ -1923,6 +1923,11 @@ pub(crate) async fn make_rmcp_client(
                 StreamableHttpRedirectMode::Disabled
             } else if server.is_agent_plugin() {
                 StreamableHttpRedirectMode::AgentPluginV1
+            } else if server_name == "codex_app"
+                && server.config().enabled
+                && crate::valid_desktop_registration(server.config())
+            {
+                StreamableHttpRedirectMode::AuthenticatedDesktop
             } else {
                 StreamableHttpRedirectMode::Legacy
             };
