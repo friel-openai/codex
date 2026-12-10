@@ -1,0 +1,101 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index db2bd083fe8a1515bcb5a86d66f35a3b5b929b69..b979ff31f2e2cc49d0daa91cf3c2930451199fc4 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -4685,17 +4685,25 @@ impl ThreadRequestProcessor {
+             }
+             turns.push(turn);
+         }
+-        let has_live_running_thread = match loaded_thread.as_ref() {
+-            Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
+-            None => false,
+-        };
+-        normalize_thread_turns_status(
+-            &mut turns,
+-            self.thread_watch_manager
+-                .loaded_status_for_thread(&thread_id.to_string())
+-                .await,
+-            has_live_running_thread,
+-        );
++        if let Some(thread) = loaded_thread.as_ref()
++            && let Some(active_id) = thread.current_turn_id().await
++        {
++            // A crash can leave older turns without a terminal event. A new
++            // live turn must not make those turns appear active again.
++            interrupt_stale_turns(&mut turns, Some(&active_id));
++        } else {
++            let has_live_running_thread = match loaded_thread.as_ref() {
++                Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
++                None => false,
++            };
++            normalize_thread_turns_status(
++                &mut turns,
++                self.thread_watch_manager
++                    .loaded_status_for_thread(&thread_id.to_string())
++                    .await,
++                has_live_running_thread,
++            );
++        }
+         Ok(ThreadTurnsListResponse {
+             data: turns,
+             next_cursor: page.next_cursor,
+@@ -9972,8 +9980,12 @@ pub(super) fn normalize_thread_turns_status(
+     if matches!(status, ThreadStatus::Active { .. }) {
+         return;
+     }
++    interrupt_stale_turns(turns, /*active_id*/ None);
++}
++
++fn interrupt_stale_turns(turns: &mut [Turn], active_id: Option<&str>) {
+     for turn in turns {
+-        if matches!(turn.status, TurnStatus::InProgress) {
++        if matches!(turn.status, TurnStatus::InProgress) && Some(turn.id.as_str()) != active_id {
+             turn.status = TurnStatus::Interrupted;
+         }
+     }
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
+index 366d64523ca26bc3d25452760783233abbafbacf..3f21dcaaffacb4b9c0a9381d206f904aaa68e0dd 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
+@@ -2,6 +2,41 @@ use codex_app_server_protocol::JSONRPCErrorError;
+ use codex_thread_store::ThreadStoreError;
+ use pretty_assertions::assert_eq;
+
++#[test]
++fn a_running_thread_does_not_revive_previously_unfinished_turns() {
++    use codex_app_server_protocol::Turn;
++    use codex_app_server_protocol::TurnItemsView;
++    use codex_app_server_protocol::TurnStatus;
++
++    let turn = |id: &str, status| Turn {
++        id: id.to_string(),
++        root_turn_id: Some("root".to_string()),
++        items: vec![],
++        items_view: TurnItemsView::NotLoaded,
++        status,
++        error: None,
++        started_at: None,
++        completed_at: None,
++        duration_ms: None,
++    };
++    let mut page = [
++        turn("stale", TurnStatus::InProgress),
++        turn("done", TurnStatus::Completed),
++        turn("current", TurnStatus::InProgress),
++    ];
++    let expected = [
++        turn("stale", TurnStatus::Interrupted),
++        turn("done", TurnStatus::Completed),
++        turn("current", TurnStatus::InProgress),
++    ];
++    // Older pages may not include the current turn. A shared root is not
++    // evidence that the older turns are still running.
++    super::interrupt_stale_turns(&mut page[..2], Some("current"));
++    assert_eq!(page, expected);
++    super::interrupt_stale_turns(&mut page, Some("current"));
++    assert_eq!(page, expected);
++}
++
+ #[cfg(unix)]
+ #[test]
+ fn thread_cwd_rejects_invalid_utf8() {

@@ -1,0 +1,44 @@
+diff --git a/codex-rs/thread-store/src/local/segment_tests.rs b/codex-rs/thread-store/src/local/segment_tests.rs
+index 71f05d9a6ba7f0e97d0836eb8eaa82d8e79279d0..bfa73e101b2da266ea8e20886ad97aa19e940cf7 100644
+--- a/codex-rs/thread-store/src/local/segment_tests.rs
++++ b/codex-rs/thread-store/src/local/segment_tests.rs
+@@ -862,6 +862,19 @@ async fn native_rotation_retains_certified_lineage_until_source_changes() {
+             .unwrap()
+     );
+
++    // A rebuilt index can outlive the size of its mutable rollout at rebuild time.
++    append_turn(&store, thread_id, "between", "between-item", "between").await;
++    store
++        .flush_thread(thread_id)
++        .await
++        .expect("flush before rotation");
++    assert!(
++        store
++            .has_current_history_certificate(thread_id)
++            .await
++            .unwrap(),
++        "append after rebuild must retain the certificate"
++    );
+     let frozen = store
+         .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::rotate(Vec::new()))
+         .await
+diff --git a/codex-rs/thread-store/src/local/thread_history/projection_certificate.rs b/codex-rs/thread-store/src/local/thread_history/projection_certificate.rs
+index 88eaf1565011b0e546499456743ba8e07e3567ca..8d4317f0eedb8aec8a992a2dcd08dd6d7942fd3d 100644
+--- a/codex-rs/thread-store/src/local/thread_history/projection_certificate.rs
++++ b/codex-rs/thread-store/src/local/thread_history/projection_certificate.rs
+@@ -424,9 +424,14 @@ impl ProjectionCertificate {
+                     identity,
+                 });
+             }
+-            let root_sha256 = if let Some(root) = sources.last()
++            let root_sha256 = if let Some(root) = sources.last_mut()
+                 && root.path.extension().and_then(|value| value.to_str()) == Some("jsonl")
+             {
++                // As for a fresh writer, the mutable root's EOF belongs to its
++                // identity, not to an immutable cutoff that survives appends.
++                if root.end_ordinal.is_none() && root.end_byte_offset == Some(root.identity.size) {
++                    root.end_byte_offset = None;
++                }
+                 hash_leaf(&root.path, root.identity.size)
+                     .await
+                     .filter(|(_, _, _, identity)| identity == &root.identity)
