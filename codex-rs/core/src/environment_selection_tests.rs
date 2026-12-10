@@ -2261,6 +2261,7 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
                     &CancellationToken::new(),
                 )
                 .await
+                .expect("no discovery error")
                 .is_none()
         );
         let inherited = environments.inherited_snapshot_now();
@@ -2423,12 +2424,16 @@ async fn mixed_cold_resume_tracks_target_registration_at_capture(
     }
 }
 
+#[test_case::test_case(false; "malformed_metadata")]
+#[test_case::test_case(true; "metadata_rpc_io_error")]
 #[tokio::test]
-async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant() {
-    // This executor responds to metadata reads with an invalid empty object.
-    let (url, process_starts, server) = codex_exec_server_test_support::counting_executor()
-        .await
-        .expect("synthetic executor");
+async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant(metadata_error: bool) {
+    let (url, process_starts, server) = if metadata_error {
+        codex_exec_server_test_support::counting_executor_with_metadata_error().await
+    } else {
+        codex_exec_server_test_support::counting_executor().await
+    }
+    .expect("synthetic executor");
     let manager = Arc::new(EnvironmentManager::default_for_tests());
     manager
         .upsert_environment("synthetic-target".into(), url, None)
@@ -2491,9 +2496,12 @@ async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant() {
     .await
     .expect("verification deadline");
     assert!(
-        result.is_none(),
-        "unreadable AGENTS.md must not grant execution"
+        result.is_err(),
+        "unreadable AGENTS.md must report an I/O failure"
     );
+    if metadata_error {
+        assert!(matches!(result, Err(std::io::ErrorKind::Other)));
+    }
     assert_eq!(process_starts.load(Ordering::SeqCst), 0);
     server.abort();
     let _ = server.await;
@@ -2693,6 +2701,7 @@ async fn restricted_worker_profile_cannot_use_replaced_registration() {
                 &CancellationToken::new(),
             )
             .await
+            .expect("no discovery error")
             .is_none(),
         "a replacement registration must not receive the derived profile"
     );
