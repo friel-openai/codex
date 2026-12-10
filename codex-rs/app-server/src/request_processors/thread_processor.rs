@@ -5066,7 +5066,10 @@ impl ThreadRequestProcessor {
                 let thread_id = ThreadId::from_string(&params.thread_id)
                     .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
                 // Recheck under the same permit as client resume, including after config loading.
-                if self.thread_manager.get_thread(thread_id).await.is_ok() {
+                if get_loaded_thread_for_persistence(&self.thread_manager, thread_id)
+                    .await?
+                    .is_some()
+                {
                     if let Some(saved) = saved {
                         self.continue_daemon_turn(&params.thread_id, saved.clone())
                             .await;
@@ -8929,6 +8932,22 @@ fn paginate_background_terminals(
     let next_cursor = (end < terminals.len()).then(|| terminals[end - 1].process_id.clone());
     Ok((terminals[start..end].to_vec(), next_cursor))
 }
+
+fn build_thread_from_loaded_snapshot(
+    thread_id: ThreadId,
+    config_snapshot: &ThreadConfigSnapshot,
+    loaded_thread: &CodexThread,
+) -> Thread {
+    build_thread_from_snapshot(
+        thread_id,
+        loaded_thread.startup_metadata().session_id.to_string(),
+        loaded_thread.multi_agent_version(),
+        config_snapshot,
+        loaded_thread.rollout_path(),
+    )
+}
+
+mod goal_scheduler;
 
 #[cfg(test)]
 #[path = "thread_processor_tests.rs"]
