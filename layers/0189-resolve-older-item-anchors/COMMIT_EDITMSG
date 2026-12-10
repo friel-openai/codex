@@ -1,0 +1,3 @@
+Resolve explicit item anchors before using a bounded compatibility window
+
+A legacy turn cursor can leave the processor using a recent history window that omits an older item. Use the source-backed page for an item ID when a complete checkpoint exists. Do not fall through to the root-only shortcut or treat missing anchors as an internal error.

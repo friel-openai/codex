@@ -1,0 +1,123 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index 0f2f755443f47d07ded9da0e2ca0b8db34a9c732..0305798aa6905ba461505bdff5a549b18bc0609f 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -5522,7 +5522,10 @@ impl ThreadRequestProcessor {
+             .lock()
+             .await
+             .contains(&thread_id);
+-        let fast_page = if !has_anchor {
++        // An item ID, unlike an opaque cursor, is independent of the reader
++        // that served earlier pages. A compatibility window can omit it even
++        // when the selected sources and their complete checkpoint contain it.
++        let fast_page = if !has_anchor || unprojected {
+             let result = match self
+                 .thread_store
+                 .as_any()
+@@ -5543,6 +5546,9 @@ impl ThreadRequestProcessor {
+                 Some(Err(ThreadStoreError::Unsupported {
+                     operation: "list_items",
+                 })) => None,
++                Some(Err(ThreadStoreError::InvalidRequest { message })) if has_anchor => {
++                    return Err(invalid_params(message));
++                }
+                 Some(Err(err)) => {
+                     return Err(internal_error(format!(
+                         "failed to check thread item sources: {err}"
+diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
+index 46044b22504fd1d67a555dba36510d030723e9c4..c0f7b664a045e2ba9804f072cbec94312b7abe4b 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read.rs
+@@ -1187,6 +1187,15 @@ async fn source_backed_items_for_turns(
+         || params.after_updated_at_ordinal.is_some()
+         || params.before_updated_at_ordinal.is_some();
+     if update_query {
++        if matches!(
++            params.position.as_ref(),
++            Some(ListItemsPosition::ItemAnchor { .. })
++        ) {
++            return Err(ThreadStoreError::InvalidRequest {
++                message: "item anchors require creation-order paging without an update boundary"
++                    .to_string(),
++            });
++        }
+         if !uncertified_items::selected_has_subagent_boundary(store, params.thread_id).await? {
+             return Ok(None);
+         }
+@@ -1203,15 +1212,6 @@ async fn source_backed_items_for_turns(
+                 message: "update-ordinal item sorting requires an update boundary".to_string(),
+             });
+         }
+-        if matches!(
+-            params.position.as_ref(),
+-            Some(ListItemsPosition::ItemAnchor { .. })
+-        ) {
+-            return Err(ThreadStoreError::InvalidRequest {
+-                message: "item anchors require creation-order paging without an update boundary"
+-                    .to_string(),
+-            });
+-        }
+         for ordinal in [
+             params.after_updated_at_ordinal,
+             params.before_updated_at_ordinal,
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index a37491b941ead058aad0173f7861e8e8b7d96cc4..ec96a255a93db05a3df3705528d1a8f527295342 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -384,6 +384,19 @@ async fn oversized_source_turn_can_page_updates_and_display_a_summary() {
+                 item_id: "existing".to_string(),
+             });
+             assert_eq!(item_ids(&get(&params).await), ["reason-0"]);
++            let anchored = store
++                .try_list_uncertified_turn_items(&params)
++                .await
++                .unwrap()
++                .unwrap();
++            assert_eq!(item_ids(&anchored), ["reason-0"]);
++            params.position = Some(ListItemsPosition::ItemAnchor {
++                item_id: "missing".to_string(),
++            });
++            assert!(matches!(
++                store.try_list_uncertified_turn_items(&params).await,
++                Err(ThreadStoreError::InvalidRequest { .. })
++            ));
+             params.position = None;
+             params.turn_id = None;
+             params.sort_direction = SortDirection::Desc;
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index 51c56a0ea3b0d90c986ad07186fc69862944421b..eb06af64f2f165f01806a73f8f43503747a8923e 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -1975,15 +1975,12 @@ pub(super) async fn scan_selected_items(
+     ))
+ }
+
+-/// Returns a page only if the canonical sources prove the target has no ancestor items.
++/// Verify a page against the selected lineage, or prove a root-only turn.
+ pub(in crate::local) async fn try_list_uncertified_turn_items(
+     store: &LocalThreadStore,
+     params: &ListItemsParams,
+ ) -> ThreadStoreResult<Option<ItemPage>> {
+-    if matches!(
+-        params.position.as_ref(),
+-        Some(ListItemsPosition::ItemAnchor { .. })
+-    ) || params.item_ids.is_some()
++    if params.item_ids.is_some()
+         || params.sort_key != ItemSortKey::CreatedAtOrdinal
+         || params.after_updated_at_ordinal.is_some()
+         || params.before_updated_at_ordinal.is_some()
+@@ -1999,7 +1996,13 @@ pub(in crate::local) async fn try_list_uncertified_turn_items(
+         "list_items",
+     )
+     .await?;
+-    match super::read::source_backed_items(store, params).await {
++    let page = super::read::source_backed_items(store, params).await;
++    // The root shortcut below cannot locate an anchor in a predecessor or
++    // establish that a missing ID is outside the selected turn.
++    if matches!(params.position, Some(ListItemsPosition::ItemAnchor { .. })) {
++        return page;
++    }
++    match page {
+         Ok(Some(page)) => return Ok(Some(page)),
+         Ok(None) | Err(ThreadStoreError::InvalidRequest { .. }) => {}
+         Err(error) => return Err(error),
