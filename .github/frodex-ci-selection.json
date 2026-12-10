@@ -57,6 +57,7 @@
         "request_processors::thread_processor::current_agent_list::tests::current_agent_live_model_settings_override_stale_metadata",
         "request_processors::thread_processor::current_agent_list::tests::current_agent_registry_identity_overrides_every_hydration_source",
         "request_processors::thread_processor::current_agent_list::tests::current_agent_relation_filters_direct_children_from_scoped_membership",
+        "request_processors::thread_processor::thread_processor_tests::a_compatibility_cursor_does_not_revive_a_turn_before_the_live_turn",
         "request_processors::thread_processor::thread_processor_tests::a_running_thread_does_not_revive_previously_unfinished_turns",
         "request_processors::thread_processor::thread_processor_tests::persisted_resume_approval_policy_tests::latest_settings_snapshot_wins",
         "request_processors::thread_processor::thread_processor_tests::persisted_resume_approval_policy_tests::later_turn_context_wins_over_earlier_settings_update",

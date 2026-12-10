@@ -1,0 +1,107 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index b979ff31f2e2cc49d0daa91cf3c2930451199fc4..0f2f755443f47d07ded9da0e2ca0b8db34a9c732 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -4893,6 +4893,10 @@ impl ThreadRequestProcessor {
+         } else {
+             None
+         };
++        let live_turn_id = match (physical_history_mode, loaded_thread.as_ref()) {
++            (ThreadHistoryMode::Paginated, Some(thread)) => thread.current_turn_id().await,
++            _ => None,
++        };
+         let (mut response, item_timestamps) = build_thread_turns_page_response_for_history_mode(
+             &history_window.items,
+             self.thread_watch_manager
+@@ -4908,6 +4912,7 @@ impl ThreadRequestProcessor {
+                 has_older_reference: history_window.has_older_reference,
+             },
+             physical_history_mode,
++            live_turn_id.as_deref(),
+         )?;
+         if physical_history_mode == ThreadHistoryMode::Legacy {
+             self.legacy_displayed_turn_items
+@@ -9797,6 +9802,7 @@ fn build_thread_turns_page_response(
+         active_turn,
+         options,
+         ThreadHistoryMode::Legacy,
++        /*live_turn_id*/ None,
+     )
+     .map(|(response, _)| response)
+ }
+@@ -9808,6 +9814,7 @@ fn build_thread_turns_page_response_for_history_mode(
+     active_turn: Option<Turn>,
+     options: ThreadTurnsPageOptions<'_>,
+     history_mode: ThreadHistoryMode,
++    live_turn_id: Option<&str>,
+ ) -> Result<(ThreadTurnsListResponse, ThreadItemTimestampsById), JSONRPCErrorError> {
+     let (mut turns, item_timestamps) = match history_mode {
+         ThreadHistoryMode::Legacy => (
+@@ -9826,6 +9833,11 @@ fn build_thread_turns_page_response_for_history_mode(
+             active_turn,
+         ),
+     };
++    // A compatibility cursor can select a window entirely before the live turn.
++    // Match the indexed reader even if no active snapshot is available to merge.
++    if let Some(id) = live_turn_id {
++        interrupt_stale_turns(&mut turns, Some(id));
++    }
+     apply_thread_turns_items_view(&mut turns, options.items_view);
+     let page = paginate_thread_turns(
+         turns,
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
+index 3f21dcaaffacb4b9c0a9381d206f904aaa68e0dd..ad1c7155036e4c92816b03366cbbb033d0a469ae 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
+@@ -37,6 +37,51 @@ fn a_running_thread_does_not_revive_previously_unfinished_turns() {
+     assert_eq!(page, expected);
+ }
+
++#[test]
++fn a_compatibility_cursor_does_not_revive_a_turn_before_the_live_turn() {
++    use codex_app_server_protocol::SortDirection;
++    use codex_app_server_protocol::ThreadStatus;
++    use codex_app_server_protocol::TurnItemsView;
++    use codex_app_server_protocol::TurnStatus;
++    use codex_protocol::config_types::ModeKind;
++    use codex_protocol::protocol::EventMsg;
++    use codex_protocol::protocol::TurnStartedEvent;
++    use codex_rollout::RolloutItem;
++
++    let items = [RolloutItem::EventMsg(EventMsg::TurnStarted(
++        TurnStartedEvent {
++            turn_attribution: None,
++            turn_id: "old".to_string(),
++            root_turn_id: None,
++            trace_id: None,
++            started_at: None,
++            model_context_window: None,
++            collaboration_mode_kind: ModeKind::Default,
++        },
++    ))];
++    let (page, _) = super::build_thread_turns_page_response_for_history_mode(
++        &items,
++        ThreadStatus::Active {
++            active_flags: vec![],
++        },
++        /*has_live_running_thread*/ true,
++        /*active_turn*/ None,
++        super::ThreadTurnsPageOptions {
++            cursor: Some(r#"{"turnId":"old","includeAnchor":true}"#),
++            limit: Some(1),
++            sort_direction: SortDirection::Desc,
++            items_view: TurnItemsView::NotLoaded,
++            has_older_reference: false,
++        },
++        super::ThreadHistoryMode::Paginated,
++        Some("live"),
++    )
++    .expect("read earlier page");
++    assert_eq!(page.data.len(), 1);
++    assert_eq!(page.data[0].id, "old");
++    assert_eq!(page.data[0].status, TurnStatus::Interrupted);
++}
++
+ #[cfg(unix)]
+ #[test]
+ fn thread_cwd_rejects_invalid_utf8() {
