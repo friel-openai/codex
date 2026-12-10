@@ -7124,6 +7124,19 @@ async fn open_thread_persistence_with_mode(
     session: &mut Session,
     persistence_mode: ThreadPersistenceMode,
 ) -> PathBuf {
+    open_thread_persistence_with_history_mode(
+        session,
+        persistence_mode,
+        ThreadHistoryMode::default(),
+    )
+    .await
+}
+
+async fn open_thread_persistence_with_history_mode(
+    session: &mut Session,
+    persistence_mode: ThreadPersistenceMode,
+    history_mode: ThreadHistoryMode,
+) -> PathBuf {
     let config = session.get_config().await;
     let live_thread = LiveThread::create(
         Arc::clone(&session.services.thread_store),
@@ -7143,7 +7156,7 @@ async fn open_thread_persistence_with_mode(
             dynamic_tools: session.dynamic_tools().await.to_vec(),
             selected_capability_roots: Vec::new(),
             multi_agent_version: None,
-            history_mode: Default::default(),
+            history_mode,
             subagent_history_start_ordinal: None,
             history_base: None,
             last_inherited_turn_id: None,
@@ -7171,6 +7184,73 @@ async fn open_thread_persistence_with_mode(
         .await
         .expect("load rollout path")
         .expect("thread should have rollout path")
+}
+
+#[tokio::test]
+async fn paginated_writer_failure_cannot_publish_a_successful_turn() {
+    for fail_before_completion in [false, true] {
+        let (mut session, turn, rx) = make_session_and_context_with_rx().await;
+        let path = open_thread_persistence_with_history_mode(
+            Arc::get_mut(&mut session).unwrap(),
+            ThreadPersistenceMode::Durable,
+            ThreadHistoryMode::Paginated,
+        )
+        .await;
+        // Opening this file will fail even on systems that ignore permission bits.
+        std::fs::create_dir_all(&path).unwrap();
+        if fail_before_completion {
+            session
+                .spawn_task(
+                    Arc::clone(&turn),
+                    Vec::new(),
+                    NeverEndingTask {
+                        kind: TaskKind::Regular,
+                        listen_to_cancellation_token: true,
+                    },
+                )
+                .await;
+            let item = RolloutItem::ResponseItem(user_message("cannot save").into());
+            assert!(!session.persist_rollout_items(&[item]).await);
+            assert!(session.tool_start_denial().is_err());
+        } else {
+            session
+                .send_event(
+                    &turn,
+                    EventMsg::TurnComplete(TurnCompleteEvent {
+                        root_turn_id: None,
+                        turn_id: turn.sub_id.clone(),
+                        last_agent_message: Some("success".to_owned()),
+                        error: None,
+                        started_at: None,
+                        completed_at: None,
+                        duration_ms: None,
+                        time_to_first_token_ms: None,
+                    }),
+                )
+                .await;
+        }
+        let terminal = timeout(Duration::from_secs(5), async {
+            let mut reported_error = false;
+            loop {
+                match rx.recv().await.expect("event").msg {
+                    EventMsg::Error(error) => {
+                        reported_error |= error.message.contains("whether commands already ran");
+                    }
+                    EventMsg::TurnComplete(completed) => {
+                        assert!(reported_error, "report failure before turn completion");
+                        break completed;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the task should stop and report a failed turn");
+        assert!(terminal.error.is_some());
+        assert!(terminal.last_agent_message.is_none());
+        assert!(session.persistence_restart_required());
+        assert!(session.tool_start_denial().is_err());
+    }
 }
 
 pub(crate) async fn attach_thread_persistence(session: &mut Session) -> PathBuf {

@@ -911,7 +911,7 @@ async fn append_checkpoint_atomically_reserved(
     };
     if let StableRolloutPublication::DurabilityUnknown { error } = publication {
         if let Some(entry) = store.live_recorders.lock().await.get_mut(&thread_id) {
-            entry.publication_uncertain = true;
+            entry.write_failed.send_replace(true);
         }
         return Ok(AtomicCheckpointAppend::Indeterminate { error });
     }
@@ -1437,7 +1437,7 @@ async fn freeze_thread_segment_reserved_with_publication(
             // The rename is visible but the old inode can reappear after host loss.
             // Keep its checkpoint and rows until publication is known to be durable.
             if let Some(entry) = store.live_recorders.lock().await.get_mut(&thread_id) {
-                entry.publication_uncertain = true;
+                entry.write_failed.send_replace(true);
             }
             return Ok(result);
         }

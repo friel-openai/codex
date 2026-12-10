@@ -224,7 +224,12 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
 type WriterLockGuard = Arc<codex_rollout::WriterLockGuard>;
 
 /// Identifies one local writer across segment rotations without keeping it open.
-pub(crate) type LocalWriterId = std::sync::Weak<codex_rollout::WriterLockGuard>;
+#[derive(Clone)]
+pub(crate) struct LocalWriterId {
+    lock: std::sync::Weak<codex_rollout::WriterLockGuard>,
+    /// Sticky for this writer's lifetime, shared with every clone of LiveThread.
+    pub(crate) write_failed: tokio::sync::watch::Sender<bool>,
+}
 
 fn writer_lock_error(error: std::io::Error) -> ThreadStoreError {
     if error.kind() == std::io::ErrorKind::WouldBlock {
@@ -245,8 +250,8 @@ struct LiveRecorderEntry {
     /// Segment rotation installs this before shutting down the previous recorder so cancellation
     /// or a transient post-commit reopen failure cannot reuse a recorder whose task has exited.
     recovery: Option<LiveRecorderRecovery>,
-    /// The rename succeeded but its directory sync failed.
-    publication_uncertain: bool,
+    /// A paginated append or a rollout publication could not be confirmed.
+    write_failed: tokio::sync::watch::Sender<bool>,
     // Rollout projection rows are keyed by immutable rollout ID, not the stable thread ID used
     // to find this live writer.
     rollout_id: ThreadId,
@@ -272,13 +277,18 @@ struct LiveRecorderEntry {
 
 impl LiveRecorderEntry {
     fn check_writer_failure(&self) -> ThreadStoreResult<()> {
-        if self.publication_uncertain {
+        if *self.write_failed.borrow() {
             return Err(ThreadStoreError::Conflict {
                 message: "rollout publication is indeterminate. Preserve history and restart before continuing".to_owned(),
             });
         }
         self.recorder
             .check_writer_failure()
+            .inspect_err(|_| {
+                if self.history_mode == ThreadHistoryMode::Paginated {
+                    self.write_failed.send_replace(true);
+                }
+            })
             .map_err(|error| ThreadStoreError::Internal {
                 message: error.to_string(),
             })
@@ -1534,16 +1544,20 @@ impl LocalThreadStore {
         history_mode: ThreadHistoryMode,
         writer_lock: WriterLockGuard,
         persistence_mode: ThreadPersistenceMode,
-    ) -> ThreadStoreResult<()> {
+    ) -> ThreadStoreResult<LocalWriterId> {
         match self.live_recorders.lock().await.entry(thread_id) {
             Entry::Occupied(entry) => Err(ThreadStoreError::InvalidRequest {
                 message: format!("thread {} already has a live local writer", entry.key()),
             }),
             Entry::Vacant(entry) => {
+                let writer_id = LocalWriterId {
+                    lock: Arc::downgrade(&writer_lock),
+                    write_failed: tokio::sync::watch::Sender::new(false),
+                };
                 entry.insert(LiveRecorderEntry {
                     recorder,
                     recovery: None,
-                    publication_uncertain: false,
+                    write_failed: writer_id.write_failed.clone(),
                     rollout_id,
                     history_mode,
                     writer_lock,
@@ -1553,7 +1567,7 @@ impl LocalThreadStore {
                     legacy_history_projection_enabled: true,
                     legacy_history_builder_needs_rebuild: false,
                 });
-                Ok(())
+                Ok(writer_id)
             }
         }
     }

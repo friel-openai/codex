@@ -3983,6 +3983,25 @@ impl Session {
             ))
             .await;
         }
+        // Parent delivery and realtime use the original event. A failed write
+        // must not expose its result through any of these other consumers.
+        if let Some(error) = self.history_write_error() {
+            if matches!(
+                legacy_source,
+                EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_)
+            ) {
+                turn_context
+                    .terminal_error
+                    .lock()
+                    .await
+                    .replace(error.to_error_event(/*message_prefix*/ None));
+                self.maybe_publish_terminal_agent_result(turn_context, &legacy_source)
+                    .await;
+                self.maybe_clear_realtime_handoff_for_event(&legacy_source)
+                    .await;
+            }
+            return;
+        }
         self.maybe_publish_terminal_agent_result(turn_context, &legacy_source)
             .await;
         self.maybe_mirror_event_text_to_realtime(&legacy_source)
@@ -4184,9 +4203,9 @@ impl Session {
             .await;
     }
 
-    async fn send_event_raw_with_persistence<T>(
+    async fn send_event_raw_with_persistence<T: Default>(
         &self,
-        event: Event,
+        mut event: Event,
         persist: bool,
         metadata: Option<RolloutEventMetadata>,
         at_publication: impl FnOnce() -> T,
@@ -4240,6 +4259,31 @@ impl Session {
         // the decision. Turn completion skips its separate before/after barriers for this case.
         if flush_guardian_completion && let Err(err) = self.flush_rollout().await {
             warn!("failed to flush completed Guardian review: {err}");
+        }
+        if let Some(error) = self.history_write_error() {
+            let error = error.to_error_event(/*message_prefix*/ None);
+            let previous = match &mut event.msg {
+                EventMsg::TurnComplete(completed) => {
+                    completed.last_agent_message = None;
+                    completed.error.replace(error.clone())
+                }
+                EventMsg::TurnAborted(aborted) => aborted.error.replace(error.clone()),
+                EventMsg::Error(_) | EventMsg::ShutdownComplete | EventMsg::TurnStarted(_) => {
+                    self.deliver_event_raw(event).await;
+                    return T::default();
+                }
+                _ => return T::default(),
+            };
+            // Older consumers and private reviewers may only inspect Error.
+            if previous.as_ref() != Some(&error) {
+                self.deliver_event_raw(Event {
+                    id: event.id.clone(),
+                    msg: EventMsg::Error(error),
+                })
+                .await;
+            }
+            self.deliver_event_raw(event).await;
+            return T::default();
         }
         // Freeze timing after awaited preparation. Host predicates and observers
         // run in the caller, outside both the history and timing locks.
@@ -6600,6 +6644,14 @@ impl Session {
             .await;
         }
         Ok(true)
+    }
+
+    pub(crate) fn history_write_error(&self) -> Option<CodexErr> {
+        self.live_thread().is_some_and(LiveThread::write_failed).then(|| {
+            CodexErr::Fatal(
+                "Conversation history could not be saved. Restart this thread and check whether commands already ran before retrying them.".to_owned(),
+            )
+        })
     }
 
     pub(crate) fn persistence_restart_required(&self) -> bool {
