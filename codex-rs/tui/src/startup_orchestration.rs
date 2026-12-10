@@ -163,9 +163,13 @@ pub(super) async fn run_main_inner(
     let embedded_network_policy =
         codex_app_server_client::EmbeddedNetworkPolicy::load(&launch_loader_overrides).await;
     let workload_identity_selected = is_workload_identity_selected();
+    let internal_side_session = cli.side_session_id.is_some();
 
     let override_usage = std::mem::take(&mut cli.shared.override_usage);
     let exclusion = |overrides: &[_]| {
+        if internal_side_session {
+            return Some("standalone side conversation");
+        }
         daemon_startup::exclusion(
             &cli,
             overrides,
@@ -218,6 +222,7 @@ pub(super) async fn run_main_inner(
             /*can_reuse_implicit_local_daemon*/ false,
             workload_identity_selected,
             std::env::var_os(codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR).as_deref(),
+            internal_side_session,
         )?;
         let validation_environment_manager =
             if should_load_configured_environments(&loader_overrides, &validation_target) {
@@ -317,6 +322,7 @@ pub(super) async fn run_main_inner(
         reuse_implicit_local_daemon,
         workload_identity_selected,
         std::env::var_os(codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR).as_deref(),
+        internal_side_session,
     )?;
     let prepared_environment_manager =
         if should_load_configured_environments(&launch_loader_overrides, &presentation_target) {
@@ -428,6 +434,7 @@ pub(super) async fn run_main_inner(
         reuse_implicit_local_daemon,
         workload_identity_selected,
         std::env::var_os(codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR).as_deref(),
+        internal_side_session,
     )?;
     let cloud_preview_available = app_server_target.uses_embedded_network_policy();
     let remote_cwd_override = cli
@@ -1117,7 +1124,7 @@ pub(super) async fn run_main_inner(
     .await
     .map_err(|err| {
         err.downcast::<std::io::Error>()
-            .unwrap_or_else(|err| std::io::Error::other(err.to_string()))
+            .unwrap_or_else(|err| std::io::Error::other(format_error_chain(&err)))
     });
 
     if let Some(worktree) = managed_worktree.as_ref() {
