@@ -125,7 +125,6 @@ pub async fn open_rollout_line_reader_exact(path: &Path) -> io::Result<RolloutLi
 }
 
 /// Returns the compressed `.jsonl.zst` path for a rollout path.
-#[cfg(test)]
 pub(crate) fn compressed_rollout_path(path: &Path) -> PathBuf {
     path::compressed_rollout_path(path)
 }
@@ -203,14 +202,15 @@ pub(crate) fn materialize_rollout_with_checkpoint(
         {
             let mut staged = File::open(output.path())?;
             crate::recorder::rollout_needs_newline_for_append(&mut staged)?;
-            if checkpoint.is_some() {
-                crate::ordinal::ordinal_state_for_rollout(&mut staged, path, checkpoint)?;
-            }
+            crate::ordinal::ordinal_state_for_rollout(&mut staged, path, checkpoint)?;
         }
         stage = "sync";
         output.as_file().sync_all()?;
         stage = "publish";
         persist_temp_file_noclobber(output, plain_path.as_path())?;
+        // Keep the archive until the new name survives a reboot.
+        #[cfg(unix)]
+        crate::recorder::sync_rollout_directories(&plain_path)?;
         drop(input);
         stage = "remove_source";
         match std::fs::remove_file(compressed_path.as_path()) {

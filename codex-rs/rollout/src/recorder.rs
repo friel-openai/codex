@@ -1038,7 +1038,7 @@ impl RolloutRecorder {
                     writer: None,
                     deferred_creation: true,
                     pending_items: Vec::new(),
-                    sync_pending: false,
+                    sync_pending: ordinal_state != RolloutOrdinalState::Legacy,
                     #[cfg(unix)]
                     directories_to_sync: Vec::new(),
                     meta: Some(session_meta),
@@ -1046,6 +1046,7 @@ impl RolloutRecorder {
                     rollout_path: path,
                     ordinal_state,
                     last_logged_error: None,
+                    terminal_failure: None,
                 }
             }
             RolloutRecorderParams::CreateAtPath {
@@ -1073,7 +1074,7 @@ impl RolloutRecorder {
                     writer: None,
                     deferred_creation: true,
                     pending_items: Vec::new(),
-                    sync_pending: false,
+                    sync_pending: ordinal_state != RolloutOrdinalState::Legacy,
                     #[cfg(unix)]
                     directories_to_sync: Vec::new(),
                     meta: Some(session_meta),
@@ -1081,6 +1082,7 @@ impl RolloutRecorder {
                     rollout_path: path,
                     ordinal_state,
                     last_logged_error: None,
+                    terminal_failure: None,
                 }
             }
             RolloutRecorderParams::Resume { path, checkpoint } => {
@@ -1091,7 +1093,7 @@ impl RolloutRecorder {
                     writer: Some(JsonlWriter { file }),
                     deferred_creation: false,
                     pending_items: Vec::new(),
-                    sync_pending: false,
+                    sync_pending: ordinal_state != RolloutOrdinalState::Legacy,
                     #[cfg(unix)]
                     directories_to_sync: rollout_directories_to_sync(&path)?,
                     meta: None,
@@ -1099,6 +1101,7 @@ impl RolloutRecorder {
                     rollout_path: path,
                     ordinal_state,
                     last_logged_error: None,
+                    terminal_failure: None,
                 }
             }
         };
@@ -1114,20 +1117,8 @@ impl RolloutRecorder {
         // driver instead of blocking the runtime.
         let writer_task = Arc::new(RolloutWriterTask::new(writer_lock));
         let writer_task_for_spawn = Arc::clone(&writer_task);
-        let rollout_path_for_spawn = rollout_path.clone();
         let handle = tokio::task::spawn(async move {
-            let result = rollout_writer(state, rx).await;
-            if let Err(err) = result {
-                // This is the terminal background-task failure path. Normal I/O failures stay inside
-                // `rollout_writer`, are reported through command acks, and leave items buffered for retry.
-                error!(
-                    "rollout writer task failed for {}: {err}; error_kind={:?}; raw_os_error={:?}",
-                    rollout_path_for_spawn.display(),
-                    err.kind(),
-                    err.raw_os_error()
-                );
-                writer_task_for_spawn.mark_failed(&err);
-            }
+            rollout_writer(state, rx, &writer_task_for_spawn).await;
         });
         writer_task.set_handle(handle);
 
@@ -1137,6 +1128,11 @@ impl RolloutRecorder {
             rollout_path,
             creation_timestamp,
         })
+    }
+
+    /// Reject catch-up projection after a writer reported ambiguous disk I/O.
+    pub fn check_writer_failure(&self) -> std::io::Result<()> {
+        self.writer_task.terminal_failure().map_or(Ok(()), Err)
     }
 
     pub fn rollout_path(&self) -> &Path {
@@ -1161,6 +1157,7 @@ impl RolloutRecorder {
         result.await.map_err(IoError::other)
     }
 
+    /// Queue records. Call `flush` or `persist` before projecting or acknowledging a batch.
     pub async fn record_canonical_items(&self, items: &[RolloutItem]) -> std::io::Result<()> {
         if items.is_empty() {
             return Ok(());
@@ -1200,8 +1197,7 @@ impl RolloutRecorder {
 
     /// Materialize the rollout file and persist all buffered items.
     ///
-    /// This is idempotent. If materialization fails, the recorder keeps all pending items in memory
-    /// and a later `persist()` or `flush()` can retry opening and writing the rollout file.
+    /// May be retried if opening a deferred file failed before any write.
     pub async fn persist(&self) -> std::io::Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx
@@ -1219,11 +1215,8 @@ impl RolloutRecorder {
         })?
     }
 
-    /// Make queued writes visible. Completed and aborted turns and sealed realtime
-    /// events also require a disk sync before the caller can project them.
-    ///
-    /// If the first writer attempt fails, the writer drops and reopens the file handle before
-    /// retrying. A failed sync remains pending for the next barrier.
+    /// Sync the entire queued paginated prefix before the history database advances.
+    /// Legacy rollouts sync on terminal turns, realtime seals and shutdown.
     pub async fn flush(&self) -> std::io::Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx
@@ -1365,7 +1358,7 @@ impl RolloutRecorder {
 
     /// Drain pending items and sync the materialized rollout before stopping the writer task.
     ///
-    /// On error the writer stays alive so callers can retry shutdown.
+    /// A paginated write or file sync error terminates the writer.
     pub async fn shutdown(&self) -> std::io::Result<()> {
         let (tx_done, rx_done) = oneshot::channel();
         match self.tx.send(RolloutCmd::Shutdown { ack: tx_done }).await {
@@ -1920,9 +1913,22 @@ fn rollout_directories_to_sync(path: &Path) -> std::io::Result<Vec<PathBuf>> {
     // Creating the file changes its parent. Creating a date directory changes its parent too.
     let mut directories = Vec::new();
     if let Some(parent) = path.parent() {
+        // Another recorder can create the date hierarchy before syncing it.
+        // Include its entries through the storage root even if they already exist.
+        let root = parent.ancestors().find_map(|directory| {
+            let name = directory.file_name()?.to_str()?;
+            matches!(
+                name,
+                crate::SESSIONS_SUBDIR
+                    | crate::ARCHIVED_SESSIONS_SUBDIR
+                    | crate::ROTATED_ROLLOUT_SEGMENTS_SUBDIR
+            )
+            .then(|| directory.parent())
+            .flatten()
+        });
         for directory in parent.ancestors() {
             directories.push(directory.to_owned());
-            if directory.try_exists()? {
+            if root.is_none_or(|root| root.starts_with(directory)) && directory.try_exists()? {
                 break;
             }
         }
@@ -1930,9 +1936,28 @@ fn rollout_directories_to_sync(path: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(directories)
 }
 
-fn open_log_file(path: &Path) -> std::io::Result<File> {
+/// Sync the installed name and the managed date or segment directory entries.
+#[cfg(unix)]
+pub fn sync_rollout_directories(path: &Path) -> std::io::Result<()> {
+    for directory in rollout_directories_to_sync(path)? {
+        File::open(directory)?.sync_all()?;
+    }
+    Ok(())
+}
+
+fn open_log_file(path: &Path, create_new: bool) -> std::io::Result<File> {
+    if create_new && compression::compressed_rollout_path(path).try_exists()? {
+        return Err(IoError::new(
+            std::io::ErrorKind::AlreadyExists,
+            "refusing to create a paginated rollout over an existing archive",
+        ));
+    }
     let refresh_modified_time = !compression::plain_rollout_path(path).try_exists()?;
-    let path = compression::materialize_rollout_for_append_blocking(path)?;
+    let path = if create_new {
+        path.to_path_buf()
+    } else {
+        compression::materialize_rollout_for_append_blocking(path)?
+    };
     let Some(parent) = path.parent() else {
         return Err(IoError::other(format!(
             "rollout path has no parent: {}",
@@ -1940,11 +1965,18 @@ fn open_log_file(path: &Path) -> std::io::Result<File> {
         )));
     };
     fs::create_dir_all(parent)?;
-    let mut file = std::fs::OpenOptions::new()
+    let mut options = std::fs::OpenOptions::new();
+    options
         .read(true)
         .append(true)
         .create(true)
-        .open(&path)?;
+        .create_new(create_new);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path)?;
     if refresh_modified_time {
         refresh_rollout_modified_time(&file)?;
     }
@@ -1965,14 +1997,14 @@ fn refresh_rollout_modified_time(file: &File) -> std::io::Result<()> {
 /// Mutable state owned by the background rollout writer.
 ///
 /// Items are first appended to `pending_items`; persist/flush/shutdown remove each item from that
-/// queue only after it is written successfully. I/O failures drop the file handle but keep the
-/// unwritten suffix so the next barrier can reopen the file and retry.
+/// queue only after it is written successfully. Paginated writes cannot be replayed if a
+/// write or sync has an ambiguous outcome.
 struct RolloutWriterState {
     writer: Option<JsonlWriter>,
     /// True until a newly created rollout is first materialized.
     deferred_creation: bool,
     pending_items: Vec<RolloutItem>,
-    /// A completed turn or realtime seal needs a disk barrier even after background append.
+    /// Dirty paginated records, including SessionMeta, share one sync per barrier.
     sync_pending: bool,
     /// Directory entries to sync before acknowledging the first disk barrier.
     #[cfg(unix)]
@@ -1982,20 +2014,23 @@ struct RolloutWriterState {
     rollout_path: PathBuf,
     ordinal_state: RolloutOrdinalState,
     last_logged_error: Option<String>,
+    /// Writeback failures may be reported only once by the kernel.
+    terminal_failure: Option<IoError>,
 }
 
 impl RolloutWriterState {
     fn add_items(&mut self, items: Vec<RolloutItem>) {
-        self.sync_pending |= items.iter().any(|item| {
-            item.realtime_observed_at_ms().is_some()
-                || matches!(
-                    item,
-                    RolloutItem::EventMsg {
-                        event: EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
-                        ..
-                    }
-                )
-        });
+        self.sync_pending |= self.ordinal_state != RolloutOrdinalState::Legacy
+            || items.iter().any(|item| {
+                item.realtime_observed_at_ms().is_some()
+                    || matches!(
+                        item,
+                        RolloutItem::EventMsg {
+                            event: EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
+                            ..
+                        }
+                    )
+            });
         self.pending_items.extend(items);
     }
 
@@ -2003,9 +2038,7 @@ impl RolloutWriterState {
         if self.is_deferred() {
             return;
         }
-        if let Err(err) = self.write_pending_with_recovery("append").await {
-            self.enter_recovery_mode(&err);
-        }
+        let _ = self.write_pending_with_recovery("append").await;
     }
 
     async fn persist(&mut self) -> std::io::Result<()> {
@@ -2032,9 +2065,10 @@ impl RolloutWriterState {
             return Ok(());
         }
         self.write_pending_with_recovery("shutdown").await?;
-        // Ordinary flushes make records visible to projection readers, not durable
-        // across reboot. Sync even if an earlier flush drained the entire queue.
-        self.sync_rollout().await
+        if self.sync_pending || self.ordinal_state == RolloutOrdinalState::Legacy {
+            self.sync_rollout().await?;
+        }
+        Ok(())
     }
 
     async fn sync_rollout(&mut self) -> std::io::Result<()> {
@@ -2042,11 +2076,24 @@ impl RolloutWriterState {
             .writer
             .as_ref()
             .ok_or_else(|| IoError::other("rollout not open after flush"))?;
-        writer.file.sync_data().await?;
+        if let Err(error) = writer.file.sync_data().await {
+            // A later sync can succeed even if the kernel discarded dirty pages.
+            // Never advance a paginated checkpoint by retrying such a barrier.
+            if self.ordinal_state != RolloutOrdinalState::Legacy {
+                self.terminal_failure = Some(clone_io_error(&error));
+            }
+            return Err(error);
+        }
         #[cfg(unix)]
         {
             for directory in &self.directories_to_sync {
-                tokio::fs::File::open(directory).await?.sync_all().await?;
+                let directory = tokio::fs::File::open(directory).await?;
+                if let Err(error) = directory.sync_all().await {
+                    if self.ordinal_state != RolloutOrdinalState::Legacy {
+                        self.terminal_failure = Some(clone_io_error(&error));
+                    }
+                    return Err(error);
+                }
             }
             self.directories_to_sync.clear();
         }
@@ -2055,6 +2102,17 @@ impl RolloutWriterState {
     }
 
     async fn write_pending_with_recovery(&mut self, operation: &str) -> std::io::Result<()> {
+        if let Some(error) = &self.terminal_failure {
+            return Err(clone_io_error(error));
+        }
+        if self.ordinal_state != RolloutOrdinalState::Legacy {
+            self.ensure_writer_open().await?;
+            // A failed write may leave any portion of the line at EOF. Reopening
+            // and inserting a separator would turn it into an interior record.
+            return self.write_pending_once().await.inspect_err(|error| {
+                self.terminal_failure = Some(clone_io_error(error));
+            });
+        }
         match self.write_pending_once().await {
             Ok(()) => {
                 self.last_logged_error = None;
@@ -2109,7 +2167,10 @@ impl RolloutWriterState {
         if self.directories_to_sync.is_empty() {
             self.directories_to_sync = rollout_directories_to_sync(&self.rollout_path)?;
         }
-        let file = open_log_file(self.rollout_path.as_path())?;
+        let file = open_log_file(
+            self.rollout_path.as_path(),
+            self.ordinal_state != RolloutOrdinalState::Legacy,
+        )?;
         self.writer = Some(JsonlWriter {
             file: tokio::fs::File::from_std(file),
         });
@@ -2179,10 +2240,11 @@ impl RolloutWriterState {
 async fn rollout_writer(
     mut state: RolloutWriterState,
     mut rx: mpsc::Receiver<RolloutCmd>,
-) -> std::io::Result<()> {
-    // Process rollout commands
+    task: &RolloutWriterTask,
+) {
     while let Some(cmd) = rx.recv().await {
-        match cmd {
+        let shutdown = matches!(&cmd, RolloutCmd::Shutdown { .. });
+        let barrier = match cmd {
             RolloutCmd::ReadUnpersistedSessionMeta { ack } => {
                 let metadata = if state.is_deferred() {
                     state.meta.clone()
@@ -2190,37 +2252,39 @@ async fn rollout_writer(
                     None
                 };
                 let _ = ack.send(metadata);
+                continue;
             }
             RolloutCmd::AddItems(items) => {
                 state.add_items(items);
                 state.flush_if_materialized().await;
+                None
             }
             RolloutCmd::BufferedItems { ack } => {
                 let _ = ack.send(state.pending_items.clone());
+                continue;
             }
-            RolloutCmd::Persist { ack } => {
-                let _ = ack.send(state.persist().await);
-            }
-            RolloutCmd::Flush { ack } => {
-                let _ = ack.send(state.flush().await);
-            }
+            RolloutCmd::Persist { ack } => Some((ack, state.persist().await)),
+            RolloutCmd::Flush { ack } => Some((ack, state.flush().await)),
+            RolloutCmd::Shutdown { ack } => Some((ack, state.shutdown().await)),
             RolloutCmd::Discard { ack } => {
                 let _ = ack.send(());
                 break;
             }
-            RolloutCmd::Shutdown { ack } => match state.shutdown().await {
-                Ok(()) => {
-                    let _ = ack.send(Ok(()));
-                    break;
-                }
-                Err(err) => {
-                    let _ = ack.send(Err(err));
-                }
-            },
+        };
+        if let Some(error) = state.terminal_failure.take() {
+            // Publish the failure before dropping this or any queued acknowledgments.
+            task.mark_failed(&error);
+            error!(path = %state.rollout_path.display(), %error, "rollout write failed");
+            break;
+        }
+        if let Some((ack, result)) = barrier {
+            let stop = shutdown && result.is_ok();
+            let _ = ack.send(result);
+            if stop {
+                break;
+            }
         }
     }
-
-    Ok(())
 }
 
 async fn write_session_meta(
@@ -2269,7 +2333,15 @@ pub async fn append_rollout_item_to_path(
     .await?;
     let ordinal = ordinal_state.current()?;
     let mut writer = JsonlWriter { file };
-    writer.write_rollout_item(item, ordinal).await
+    writer.write_rollout_item(item, ordinal).await?;
+    if ordinal.is_some() {
+        writer.file.sync_data().await?;
+        #[cfg(unix)]
+        tokio::task::spawn_blocking(move || sync_rollout_directories(&_rollout_path))
+            .await
+            .map_err(IoError::other)??;
+    }
+    Ok(())
 }
 
 async fn open_rollout_for_append(

@@ -5857,3 +5857,137 @@ fn create_params(thread_id: ThreadId, history_mode: ThreadHistoryMode) -> Create
         },
     }
 }
+
+#[tokio::test]
+async fn paginated_writer_keeps_committed_projection_on_uncertain_rotation() {
+    let home = TempDir::new().unwrap();
+    let store = Arc::new(state_backed_store(home.path()).await);
+    let thread_id = ThreadId::new();
+    let live = LiveThread::create(
+        store.clone(),
+        create_params(thread_id, ThreadHistoryMode::Paginated),
+    )
+    .await
+    .unwrap();
+    live.persist(PersistContext::Standard).await.unwrap();
+    append_canonical_message(&store, thread_id, "source").await;
+    let path = store.live_rollout_path(thread_id).await.unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let before = super::super::thread_history::projection_state(&store, thread_id)
+        .await
+        .unwrap()
+        .unwrap();
+    inject_next_segment_durability_failure(thread_id);
+    let outcome = live
+        .persist_segment_checkpoint(FreezeRolloutSegmentParams::rotate_checkpoint(
+            certified_checkpoint("replacement"),
+        ))
+        .await;
+    assert!(matches!(
+        outcome,
+        SegmentCheckpointPersistenceOutcome::Indeterminate { .. }
+    ));
+    let after = super::super::thread_history::projection_state(&store, thread_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (after.next_byte_offset, after.next_ordinal),
+        (before.next_byte_offset, before.next_ordinal)
+    );
+    assert!(
+        live.append_items(&[user_message_item("later")])
+            .await
+            .is_err()
+    );
+    // Simulate losing the rename on host failure. No replacement checkpoint
+    // may require bytes that are now absent from the surviving active inode.
+    assert_ne!(std::fs::read(&path).unwrap(), original);
+    std::fs::write(&path, &original).unwrap();
+    let history = store
+        .load_history(LoadThreadHistoryParams {
+            thread_id,
+            include_archived: false,
+        })
+        .await
+        .unwrap()
+        .items;
+    assert!(has_canonical_message(&history, "source"));
+    assert_eq!(compaction_count(&history, "replacement"), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn paginated_writer_publishes_the_synced_private_inode() {
+    use std::os::unix::fs::MetadataExt;
+
+    let home = TempDir::new().unwrap();
+    let store = Arc::new(state_backed_store(home.path()).await);
+    let thread_id = ThreadId::new();
+    store
+        .create_thread(create_params(thread_id, ThreadHistoryMode::Paginated))
+        .await
+        .unwrap();
+    store
+        .persist_thread(thread_id, PersistContext::Standard)
+        .await
+        .unwrap();
+    append_canonical_message(&store, thread_id, "before").await;
+    let path = store.live_rollout_path(thread_id).await.unwrap();
+    let pause = super::inject_rotation_publication_pause(thread_id);
+    let rotating = store.clone();
+    let task = tokio::spawn(async move {
+        rotating
+            .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::rotate(Vec::new()))
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), pause.entered.notified())
+        .await
+        .unwrap();
+    let staged = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(Result::unwrap)
+        .find(|e| e.file_name().to_string_lossy().contains(".staged-"))
+        .unwrap();
+    let inode = std::fs::File::open(staged.path()).unwrap();
+    let before = inode.metadata().unwrap();
+    assert_eq!(before.mode() & 0o077, 0);
+    pause.release.notify_one();
+    task.await.unwrap().unwrap();
+    let after = std::fs::metadata(&path).unwrap();
+    assert_eq!((before.dev(), before.ino()), (after.dev(), after.ino()));
+}
+
+#[tokio::test]
+async fn paginated_writer_fences_direct_projection_and_writes_after_failed_publication() {
+    let home = TempDir::new().unwrap();
+    let store = state_backed_store(home.path()).await;
+    let thread_id = ThreadId::new();
+    store
+        .create_thread(create_params(thread_id, ThreadHistoryMode::Paginated))
+        .await
+        .unwrap();
+    store
+        .persist_thread(thread_id, PersistContext::Standard)
+        .await
+        .unwrap();
+    append_canonical_message(&store, thread_id, "source").await;
+    let path = store.live_rollout_path(thread_id).await.unwrap();
+    inject_next_segment_durability_failure(thread_id);
+    assert!(
+        store
+            .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::rotate(Vec::new()))
+            .await
+            .is_err()
+    );
+    let before = std::fs::read(&path).unwrap();
+    assert!(store.flush_thread(thread_id).await.is_err());
+    assert!(
+        super::super::thread_history_materialization::materialize_to_sqlite(
+            &store, thread_id, &path
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
