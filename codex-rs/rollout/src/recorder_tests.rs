@@ -179,7 +179,14 @@ async fn opening_existing_rollout_preserves_modified_time() -> std::io::Result<(
     drop(open_log_file(&rollout_path)?);
     assert_eq!(fs::metadata(&rollout_path)?.modified()?, modified);
 
-    drop(open_rollout_for_append(&rollout_path, /*writer_lock*/ None).await?);
+    drop(
+        open_rollout_for_append(
+            &rollout_path,
+            /*writer_lock*/ None,
+            /*checkpoint*/ None,
+        )
+        .await?,
+    );
     assert_eq!(fs::metadata(&rollout_path)?.modified()?, modified);
     Ok(())
 }
@@ -1549,6 +1556,56 @@ async fn first_realtime_seal_requires_directory_sync_after_ordinary_writes() -> 
 
 #[cfg(unix)]
 #[tokio::test]
+async fn terminal_turn_retries_disk_sync_without_rewriting_items() -> std::io::Result<()> {
+    for event in [
+        EventMsg::TurnComplete(serde_json::from_value(serde_json::json!({
+            "turn_id": "completed"
+        }))?),
+        EventMsg::TurnAborted(serde_json::from_value(serde_json::json!({
+            "turn_id": "aborted",
+            "reason": "interrupted"
+        }))?),
+    ] {
+        let home = TempDir::new()?;
+        let parent = home.path().join("sessions");
+        fs::create_dir(&parent)?;
+        let path = parent.join("rollout.jsonl");
+        write_paginated_rollout(&path, ThreadId::new(), &[4])?;
+        let recorder = RolloutRecorder::new(
+            &test_config(home.path()),
+            RolloutRecorderParams::resume(path.clone()),
+        )
+        .await?;
+
+        // The open file remains writable, but the first directory sync must fail.
+        let moved = home.path().join("moved");
+        fs::rename(&parent, &moved)?;
+        recorder
+            .record_canonical_items(&[agent_message_item("ordinary")])
+            .await?;
+        recorder.flush().await?;
+        recorder
+            .record_canonical_items(&[RolloutItem::EventMsg(event)])
+            .await?;
+        assert_eq!(
+            recorder.flush().await.unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        let before = fs::read(moved.join("rollout.jsonl"))?;
+        assert_eq!(
+            recorder.persist().await.unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        fs::rename(&moved, &parent)?;
+        recorder.flush().await?;
+        recorder.shutdown().await?;
+        assert_eq!(fs::read(path)?, before);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn ordinary_shutdown_retries_directory_sync_without_rewriting_items() -> std::io::Result<()> {
     let home = TempDir::new()?;
     let parent = home.path().join("sessions");
@@ -1594,7 +1651,7 @@ async fn ordinary_shutdown_reports_file_sync_failure() -> std::io::Result<()> {
             file: tokio::fs::File::from_std(file),
         }),
         deferred_creation: false,
-        realtime_sync_pending: false,
+        sync_pending: false,
         directories_to_sync: Vec::new(),
         pending_items: Vec::new(),
         meta: None,
@@ -1622,7 +1679,7 @@ async fn writer_state_retries_write_error_before_reporting_flush_success() -> st
             file: tokio::fs::File::from_std(read_only_file),
         }),
         deferred_creation: false,
-        realtime_sync_pending: false,
+        sync_pending: false,
         #[cfg(unix)]
         directories_to_sync: Vec::new(),
         pending_items: Vec::new(),
@@ -1737,6 +1794,92 @@ async fn resumed_paginated_rollout_continues_after_decimal_token_count() -> std:
 }
 
 #[tokio::test]
+async fn ahead_checkpoint_preserves_plain_and_compressed_rollouts() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let path = home.path().join("rollout.jsonl");
+    let archive = compression::compressed_rollout_path(&path);
+    let thread_id = ThreadId::new();
+    write_paginated_rollout(&path, thread_id, &[4])?;
+    let mut bytes = fs::read(&path)?;
+    assert_eq!(bytes.pop(), Some(b'\n'));
+    fs::write(&path, &bytes)?;
+    let len = bytes.len() as u64;
+    let compressed = zstd::stream::encode_all(bytes.as_slice(), 1)?;
+    for source in [&path, &archive] {
+        if source == &archive {
+            fs::remove_file(&path)?;
+            fs::write(source, &compressed)?;
+        }
+        let before = fs::read(source)?;
+        for (end_byte_offset, end_ordinal_exclusive) in [(len + 1, 5), (len, 6)] {
+            let checkpoint = codex_protocol::protocol::HistoryPosition {
+                thread_id,
+                end_byte_offset,
+                end_ordinal_exclusive,
+            };
+            let err = open_rollout_for_append(source, /*writer_lock*/ None, Some(checkpoint))
+                .await
+                .expect_err("an ahead checkpoint must prevent even separator repair");
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+            assert!(
+                err.to_string()
+                    .contains("preserve the rollout and history database")
+            );
+            assert_eq!(fs::read(source)?, before);
+            assert_eq!(path.exists(), source == &path);
+        }
+    }
+    // The exact decoded position admits the same compressed file and repairs its LF.
+    let checkpoint = codex_protocol::protocol::HistoryPosition {
+        thread_id,
+        end_byte_offset: len,
+        end_ordinal_exclusive: 5,
+    };
+    drop(open_rollout_for_append(&archive, /*writer_lock*/ None, Some(checkpoint)).await?);
+    bytes.push(b'\n');
+    assert_eq!(fs::read(path)?, bytes);
+    Ok(())
+}
+
+#[tokio::test]
+async fn shorter_continuation_admits_only_a_predecessor_checkpoint() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let path = home.path().join("rollout.jsonl");
+    let thread_id = ThreadId::new();
+    let mut item = paginated_session_meta_item(thread_id, home.path());
+    let RolloutItem::SessionMeta(meta) = &mut item else {
+        unreachable!()
+    };
+    meta.meta.history_base = Some(codex_protocol::protocol::HistoryPosition {
+        thread_id: ThreadId::new(),
+        end_byte_offset: 50000,
+        end_ordinal_exclusive: 42,
+    });
+    let mut bytes = serde_json::to_vec(&RolloutLine {
+        timestamp: "2026-07-09T00:00:00Z".to_string(),
+        ordinal: Some(42),
+        item,
+    })?;
+    bytes.push(b'\n');
+    fs::write(&path, &bytes)?;
+    for next in [41, 42, 43] {
+        let checkpoint = codex_protocol::protocol::HistoryPosition {
+            thread_id,
+            end_byte_offset: 50000,
+            end_ordinal_exclusive: next,
+        };
+        let result = open_rollout_for_append(&path, /*writer_lock*/ None, Some(checkpoint)).await;
+        if next <= 42 {
+            assert_eq!(result?.2.current()?, Some(43));
+        } else {
+            assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        }
+        assert_eq!(fs::read(&path)?, bytes);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn writer_preserves_unresolved_zero_tails_on_resume_and_reopen() -> std::io::Result<()> {
     let home = TempDir::new()?;
     let config = test_config(home.path());
@@ -1746,6 +1889,8 @@ async fn writer_preserves_unresolved_zero_tails_on_resume_and_reopen() -> std::i
         (1578, 4161, b"".as_slice()),
         (1158, 4096, b"\n"),
         (1578, 4161, b"\r\n \t"),
+        (1158, 4096, b"{\"interrupted\":"),
+        (1578, 4161, b"{\"interrupted\":true}\n"),
     ] {
         write_paginated_rollout(&path, ThreadId::new(), &[4])?;
         let mut bytes = fs::read(&path)?;
@@ -1772,6 +1917,22 @@ async fn writer_preserves_unresolved_zero_tails_on_resume_and_reopen() -> std::i
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         assert_eq!(fs::read(&path)?, bytes);
     }
+    Ok(())
+}
+
+#[test]
+fn reopened_writer_rejects_zero_inside_a_multi_buffer_record() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let path = home.path().join("rollout.jsonl");
+    let mut bytes = b"{}\n{\"text\":\"a\0".to_vec();
+    let offset = bytes.len() - 1;
+    bytes.resize(20_000, b'b');
+    bytes.extend_from_slice(b"\"}\n\r\n");
+    fs::write(&path, &bytes)?;
+    let err = open_log_file(&path).expect_err("literal NUL before a nonzero suffix");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains(&format!("NUL at byte {offset}")));
+    assert_eq!(fs::read(path)?, bytes);
     Ok(())
 }
 

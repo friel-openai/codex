@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::io::Read;
 use std::io::Seek;
 use std::io::SeekFrom;
 use std::path::PathBuf;
@@ -7,6 +8,7 @@ use std::sync::Arc;
 use codex_app_server_protocol::ThreadHistoryBuilder;
 use codex_protocol::RolloutId;
 use codex_protocol::ThreadId;
+use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadMemoryMode;
@@ -120,6 +122,41 @@ pub(super) async fn create_thread(
     Ok(writer_id)
 }
 
+/// Recent model context can start after an interrupted write. Inspect only the active
+/// physical file; ask the indexed reader to reconcile SQLite evidence if it contains NUL.
+pub(super) async fn check_active_resume_padding(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    path: &std::path::Path,
+) -> ThreadStoreResult<bool> {
+    let source = path.to_path_buf();
+    let contains_nul = tokio::task::spawn_blocking(move || -> std::io::Result<bool> {
+        let file = std::fs::File::open(&source)?;
+        let mut reader: Box<dyn Read> = if source.extension().is_some_and(|ext| ext == "zst") {
+            Box::new(zstd::stream::read::Decoder::new(file)?)
+        } else {
+            Box::new(file)
+        };
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let n = reader.read(&mut buffer)?;
+            if n == 0 {
+                return Ok(false);
+            }
+            if buffer[..n].contains(&0) {
+                return Ok(true);
+            }
+        }
+    })
+    .await
+    .map_err(|err| thread_store_io_error(std::io::Error::other(err)))?
+    .map_err(thread_store_io_error)?;
+    if contains_nul {
+        super::thread_history::verify_active_rollout_padding(store, thread_id, path).await?;
+    }
+    Ok(contains_nul)
+}
+
 pub(super) async fn resume_thread(
     store: &LocalThreadStore,
     params: ResumeThreadParams,
@@ -214,6 +251,13 @@ pub(super) async fn resume_thread(
     };
     #[cfg(test)]
     selection_tests::pause_before_writer_lock(params.thread_id).await;
+    let paginated = matches!(history_mode, ThreadHistoryMode::Paginated);
+    let mut checked_revision = None;
+    let mut contains_nul = false;
+    if paginated && !supplied_empty_placeholder {
+        checked_revision = super::history_revision::read(&rollout_path).await;
+        contains_nul = check_active_resume_padding(store, params.thread_id, &rollout_path).await?;
+    }
     let (rollout_path, mut history_access) = if !supplied_empty_placeholder {
         super::model_context::prepare_history_access(store, params.thread_id, rollout_path).await?
     } else {
@@ -242,6 +286,36 @@ pub(super) async fn resume_thread(
     };
     // Repair may have waited for a concurrent rotation. Validate selection again while owned.
     require_selected_rollout_path(store, params.thread_id, rollout_path.as_path()).await?;
+    if paginated && !supplied_empty_placeholder {
+        if checked_revision.is_none()
+            || checked_revision != super::history_revision::read(&rollout_path).await
+        {
+            check_active_resume_padding(store, params.thread_id, &rollout_path).await?;
+        } else if contains_nul {
+            // The file identity did not change, but SQLite can commit independently.
+            super::thread_history::verify_active_rollout_padding(
+                store,
+                params.thread_id,
+                &rollout_path,
+            )
+            .await?;
+        }
+    }
+    // Snapshot the physical key under writer ownership. A predecessor's projection
+    // is not a lower bound on the active segment's byte length.
+    let checkpoint = if matches!(history_mode, ThreadHistoryMode::Paginated) {
+        let rollout_id =
+            codex_rollout::rollout_id_from_path(&rollout_path).unwrap_or(params.thread_id);
+        super::thread_history::projection_state(store, rollout_id)
+            .await?
+            .map(|state| HistoryPosition {
+                thread_id: rollout_id,
+                end_byte_offset: state.next_byte_offset,
+                end_ordinal_exclusive: state.next_ordinal,
+            })
+    } else {
+        None
+    };
     let inherited_history = if !supplied_empty_placeholder {
         let session_meta = codex_rollout::read_session_meta_line(rollout_path.as_path())
             .await
@@ -318,7 +392,10 @@ pub(super) async fn resume_thread(
     };
     let recorder = RolloutRecorder::new_with_writer_lock(
         &config,
-        RolloutRecorderParams::resume(rollout_path),
+        RolloutRecorderParams::Resume {
+            path: rollout_path,
+            checkpoint,
+        },
         writer_lock.clone(),
     )
     .await

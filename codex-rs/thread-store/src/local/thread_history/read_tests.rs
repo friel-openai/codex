@@ -774,6 +774,52 @@ async fn missing_predecessor_item_fixture() -> (
 }
 
 #[tokio::test]
+async fn explicit_rebuild_preserves_ahead_rows_after_aligned_padding() {
+    let (_home, store, id, _predecessor, root, _) = missing_predecessor_item_fixture().await;
+    let mut prefix = fs::read(&root).unwrap();
+    let successor = timeline_user_item(id, "turn", "survivor", "survivor");
+    append_timeline_record(&root, 6, successor.clone());
+    append_timeline_record(
+        &root,
+        7,
+        timeline_user_item(id, "turn", "retained", &"x".repeat(8192)),
+    );
+    assert!(store.rebuild_history_projection(id).await.unwrap());
+    let before = projection_state(&store, id).await.unwrap().unwrap();
+    let pool = store.thread_history_db().await.unwrap();
+    let retained = || {
+        sqlx::query_scalar::<_, String>(
+            "SELECT item_json FROM thread_items WHERE thread_id = ? AND item_id = 'retained'",
+        )
+        .bind(id.to_string())
+        .fetch_one(pool)
+    };
+    let original_item = retained().await.unwrap();
+
+    // The surviving records are consecutive across the aligned interior hole.
+    // Rebuilding from those bytes alone would discard the committed last item.
+    assert_ne!(prefix.len() % 4096, 0);
+    prefix.resize(prefix.len().next_multiple_of(4096), 0);
+    prefix.push(b'\n');
+    fs::write(&root, prefix).unwrap();
+    append_timeline_record(&root, 6, successor);
+    let damaged = fs::read(&root).unwrap();
+    assert!(before.next_byte_offset > damaged.len() as u64);
+    assert_eq!(before.next_ordinal, 8);
+    let error = store.rebuild_history_projection(id).await.unwrap_err();
+    assert!(
+        matches!(error, ThreadStoreError::Conflict { .. }),
+        "{error}"
+    );
+    let after = projection_state(&store, id).await.unwrap().unwrap();
+    assert_eq!(after.next_byte_offset, before.next_byte_offset);
+    assert_eq!(after.next_ordinal, before.next_ordinal);
+    assert_eq!(after.lineage_complete, before.lineage_complete);
+    assert_eq!(retained().await.unwrap(), original_item);
+    assert_eq!(fs::read(root).unwrap(), damaged);
+}
+
+#[tokio::test]
 async fn missing_predecessor_item_page_requires_canonical_creation_and_lookahead() {
     let (_home, store, thread_id, predecessor, root, _) = missing_predecessor_item_fixture().await;
     let root_before = fs::read(&root).unwrap();
@@ -1116,6 +1162,161 @@ async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
         store.try_list_projected_source_turns(&params).await,
         Err(ThreadStoreError::Conflict { .. })
     ));
+}
+
+#[tokio::test]
+async fn unaligned_root_padding_requires_an_existing_exact_projection_checkpoint() {
+    let (home, store, id, _, root, _) = missing_predecessor_item_fixture().await;
+    let start = 1_738_568;
+    let end = start + 1_244;
+    append_timeline_record(
+        &root,
+        6,
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: "new".to_string(),
+            root_turn_id: None,
+            turn_attribution: None,
+            trace_id: None,
+            started_at: Some(20),
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        })),
+    );
+    let mut bytes = fs::read(&root).unwrap();
+    assert_eq!(bytes.pop(), Some(b'\n'));
+    bytes.resize(end, b' ');
+    bytes.push(b'\n');
+    fs::write(&root, bytes).unwrap();
+    append_timeline_record(&root, 7, timeline_user_item(id, "new", "after", "after"));
+    append_timeline_record(&root, 8, timeline_user_item(id, "new", "last", "last"));
+    // Commit the projection before simulating damage. Neither listing nor a
+    // restart may invent the checkpoint that authorizes this exception.
+    assert!(store.rebuild_history_projection(id).await.unwrap());
+    let mut bytes = fs::read(&root).unwrap();
+    bytes[start - 1] = b'\n';
+    bytes[start..end].fill(0);
+    fs::write(&root, &bytes).unwrap();
+    let params = turn_params(
+        id,
+        None,
+        1,
+        SortDirection::Desc,
+        StoredTurnItemsView::Summary,
+    );
+    let first = store
+        .try_list_projected_source_turns(&params)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.turns[0].turn_id, "new");
+    let cursor = first.next_cursor.unwrap();
+    drop(store);
+    let store = reopen_history_store(home.path()).await;
+    let older = store
+        .try_list_projected_source_turns(&ListTurnsParams {
+            cursor: Some(cursor),
+            ..params.clone()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(older.turns[0].turn_id, "turn");
+    let items = store
+        .list_items(item_params(id, Some("new"), None, 2, SortDirection::Asc))
+        .await
+        .unwrap();
+    assert_eq!(item_ids(&items), ["after", "last"]);
+    let window = LocalThreadStore::load_history_window_lines(&root, Some(&store))
+        .await
+        .unwrap();
+    assert_eq!(window.last().unwrap().ordinal, Some(8));
+    assert_eq!(fs::read(&root).unwrap(), bytes);
+    let size = bytes.len() as i64;
+    let (graph, scan, captured) = uncertified_items::indexed_sources_with_root(&store, id)
+        .await
+        .unwrap()
+        .unwrap();
+    for (offset, ordinal) in [
+        (size, 8),
+        (size - 1, 9),
+        (size + 1, 10),
+        (-size - 1, 9),
+        (end as i64 + 1, 7),
+    ] {
+        sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = ?, next_rollout_ordinal = ? WHERE thread_id = ?")
+            .bind(offset).bind(ordinal).bind(id.to_string())
+            .execute(store.thread_history_db().await.unwrap()).await.unwrap();
+        assert!(
+            !uncertified_items::sources_still_current(
+                &store,
+                id,
+                &graph,
+                &scan,
+                captured.root_snapshot.as_ref()
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            matches!(
+                uncertified_items::indexed_sources_with_root(&store, id).await,
+                Err(ThreadStoreError::Conflict { message }) if message.contains("checkpoint")
+            ),
+            "accepted checkpoint ({offset}, {ordinal})"
+        );
+    }
+    // Older writers could publish a matching EOF while retaining a failed turn
+    // ending inside the gap or an item the surviving ordinal cannot supply.
+    let pool = store.thread_history_db().await.unwrap();
+    for update in [
+        "UPDATE thread_turns SET status = 'failed', rollout_end_ordinal = 8, rollout_end_byte_offset = 1739812 WHERE turn_id = 'new'",
+        "UPDATE thread_items SET item_json = '{}' WHERE item_id = 'after'",
+    ] {
+        sqlx::query(update).execute(pool).await.unwrap();
+        sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = ?, next_rollout_ordinal = 9 WHERE thread_id = ?")
+            .bind(size).bind(id.to_string()).execute(pool).await.unwrap();
+        assert!(matches!(
+            uncertified_items::indexed_sources_with_root(&store, id).await,
+            Err(ThreadStoreError::Conflict { message }) if message.contains("committed history rows disagree")
+        ));
+        assert!(matches!(
+            uncertified_items::verify_active_rollout_padding(&store, id, &root).await,
+            Err(ThreadStoreError::Conflict { message }) if message.contains("committed history rows disagree")
+        ));
+        sqlx::query("UPDATE thread_turns SET status = 'inProgress', rollout_end_ordinal = NULL, rollout_end_byte_offset = NULL WHERE turn_id = 'new'")
+            .execute(pool).await.unwrap();
+    }
+    assert_eq!(fs::read(&root).unwrap(), bytes);
+}
+
+#[tokio::test]
+async fn aligned_root_padding_does_not_hide_a_checkpoint_beyond_eof() {
+    let (_home, store, id, _, root, _) = missing_predecessor_item_fixture().await;
+    let (bytes, _) = padded_predecessor(&root, &[0; 915]);
+    fs::write(&root, &bytes).unwrap();
+    append_timeline_record(&root, 6, timeline_user_item(id, "turn", "later", "later"));
+    assert!(store.rebuild_history_projection(id).await.unwrap());
+    fs::write(&root, &bytes).unwrap();
+    assert!(matches!(
+        uncertified_items::indexed_sources_with_root(&store, id).await,
+        Err(ThreadStoreError::Conflict { message }) if message.contains("checkpoint extends beyond")
+    ));
+    assert!(matches!(
+        LocalThreadStore::load_history_window_lines(&root, Some(&store)).await,
+        Err(error) if error.to_string().contains("checkpoint extends beyond")
+    ));
+    // Invalidating the projection does not invalidate evidence of events
+    // that may no longer be present in the file.
+    sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = -1 - next_rollout_byte_offset WHERE thread_id = ?")
+        .bind(id.to_string())
+        .execute(store.thread_history_db().await.unwrap())
+        .await
+        .unwrap();
+    assert!(matches!(
+        uncertified_items::indexed_sources_with_root(&store, id).await,
+        Err(ThreadStoreError::Conflict { message }) if message.contains("incomplete or unreadable root checkpoint")
+    ));
+    assert_eq!(fs::read(&root).unwrap(), bytes);
 }
 
 fn padded_predecessor(path: &std::path::Path, padding: &[u8]) -> (Vec<u8>, usize) {
