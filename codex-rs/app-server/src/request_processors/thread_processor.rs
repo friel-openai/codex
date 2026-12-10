@@ -4585,9 +4585,14 @@ impl ThreadRequestProcessor {
                 )))
             })?
             .meta;
-        if physical_session_meta.attached_thread {
-            // Raw reconstruction expands model context. Attached presentation must stay
-            // on the store's page-lineage path, including its original parent boundary.
+        if physical_session_meta.attached_thread
+            || (physical_session_meta.history_mode == ThreadHistoryMode::Paginated
+                && physical_session_meta
+                    .subagent_history_start_ordinal
+                    .is_some())
+        {
+            // Raw reconstruction includes inherited model context. The store enforces the
+            // attached or subagent history boundary before returning a page.
             return Ok(None);
         }
         let physical_history_mode = physical_session_meta.history_mode;
