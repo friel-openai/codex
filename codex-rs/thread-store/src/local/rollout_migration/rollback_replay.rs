@@ -95,7 +95,7 @@ impl ModelReplayPlanner {
     }
 
     pub(super) fn observe_paginated(&mut self, record_index: usize, item: &RolloutItem) {
-        if matches!(item, RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) if matches!(event.item, TurnItem::UserMessage(_)))
+        if matches!(item, RolloutItem::EventMsg { event: EventMsg::ItemCompleted(event), .. } if matches!(event.item, TurnItem::UserMessage(_)))
         {
             self.records.push(ReplayRecord::UserBoundary);
         } else {

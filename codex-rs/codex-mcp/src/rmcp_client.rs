@@ -83,6 +83,7 @@ use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::McpServerInfo;
 use codex_protocol::mcp::OPENAI_ELICITATION_EXTENSION_ID;
+use codex_protocol::protocol::McpStartupStatus;
 use codex_rmcp_client::EmaAuthFailure;
 use codex_rmcp_client::EmaTokenSourceError;
 use codex_rmcp_client::ExecutorStdioServerLauncher;
@@ -273,7 +274,10 @@ impl CodexAppsStartupReconnect {
                 reconnect
                     .startup_status_context
                     .request_router
-                    .emit_startup_ready(reconnect.startup_status_context.server_key.clone())
+                    .emit_startup_ready(
+                        reconnect.startup_status_context.server_key.clone(),
+                        duration_ms,
+                    )
                     .await;
             }
             result
@@ -687,22 +691,24 @@ impl AsyncManagedClient {
                         },
                     )
                     .await;
-                let outcome = attempt
-                    .map(|mut client| {
-                        if matches!(client.connection_sharing, ConnectionSharing::Shared(_)) {
-                            let user_verification_enabled = startup
-                                .client_mcp_extensions
-                                .get(OPENAI_ELICITATION_EXTENSION_ID)
-                                .and_then(|settings| settings.get("userVerification"))
-                                .is_some_and(serde_json::Value::is_object);
-                            client.shared_elicitation =
-                                Some(Arc::new(startup.request_router.make_sender(
-                                    startup.server_key.clone(),
-                                    user_verification_enabled,
-                                )));
-                        }
-                        client
-                    });
+                if let Some(measurement) = attempt.measurement {
+                    let _ = initial_measurement.set(measurement);
+                }
+                let outcome = attempt.result.map(|mut client| {
+                    if matches!(client.connection_sharing, ConnectionSharing::Shared(_)) {
+                        let user_verification_enabled = startup
+                            .client_mcp_extensions
+                            .get(OPENAI_ELICITATION_EXTENSION_ID)
+                            .and_then(|settings| settings.get("userVerification"))
+                            .is_some_and(serde_json::Value::is_object);
+                        client.shared_elicitation = Some(Arc::new(
+                            startup
+                                .request_router
+                                .make_sender(startup.server_key.clone(), user_verification_enabled),
+                        ));
+                    }
+                    client
+                });
                 startup_complete.store(true, Ordering::Release);
                 outcome
             }
@@ -726,7 +732,10 @@ impl AsyncManagedClient {
             let startup = Arc::clone(&startup);
             Arc::new(CodexAppsStartupReconnect::new(
                 Arc::new(move || {
-                    startup.start(/*sharing_declined*/ None, /*publish_apps*/ None)
+                    startup
+                        .start(/*sharing_declined*/ None, /*publish_apps*/ None)
+                        .boxed()
+                        .shared()
                 }),
                 server_key.clone(),
                 request_router.clone(),

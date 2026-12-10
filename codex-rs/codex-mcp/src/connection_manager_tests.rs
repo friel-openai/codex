@@ -4265,6 +4265,7 @@ async fn capture_binding_shares_optional_startup_grace_across_connection_sets() 
         manager.insert_test_client(
             "pending",
             AsyncManagedClient {
+                startup_warning_emitted: None,
                 ema_authority: None,
                 client: futures::future::pending::<Result<ManagedClient, StartupOutcomeError>>()
                     .boxed()
@@ -5187,6 +5188,7 @@ async fn shutdown_starts_all_clients_and_bounds_unresponsive_cleanup() {
         manager.insert_test_client(
             name,
             AsyncManagedClient {
+                startup_warning_emitted: None,
                 ema_authority: None,
                 client: startup,
                 is_codex_apps_mcp_server: false,
@@ -7817,6 +7819,7 @@ async fn manager_with_recovering_apps_server(
         crate::McpConnectionPoolMode::Reuse,
         &manager.session_route,
         move |request_router| AsyncManagedClient {
+            startup_warning_emitted: None,
             ema_authority: None,
             client: failed_client.as_ref().clone(),
             is_codex_apps_mcp_server: true,
@@ -8040,6 +8043,7 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
     );
     let server = EffectiveMcpServer::from_host_config(config.clone());
     let client_slot = Arc::new(std::sync::Mutex::new(Some(AsyncManagedClient {
+        startup_warning_emitted: None,
         ema_authority: None,
         client: futures::future::ready(Ok(managed_client)).boxed().shared(),
         is_codex_apps_mcp_server: false,
@@ -9209,6 +9213,7 @@ async fn reconciliation_replaces_closed_connections() -> anyhow::Result<()> {
         .await?;
     connected_client.client = Arc::clone(&client);
     let replacement = Arc::new(std::sync::Mutex::new(Some(AsyncManagedClient {
+        startup_warning_emitted: None,
         ema_authority: None,
         client: futures::future::ready(Ok(connected_client))
             .boxed()

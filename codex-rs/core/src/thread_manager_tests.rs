@@ -776,6 +776,7 @@ fn checkpoint_settings_item(
         ThreadSettingsAppliedEvent {
             thread_id: Some(thread_id),
             thread_settings: ThreadSettingsSnapshot {
+                spawn_service_tier_override: None,
                 model: "test-model".to_string(),
                 model_provider_id: config.model_provider_id.clone(),
                 service_tier: config.service_tier.clone(),
@@ -844,8 +845,10 @@ async fn saved_secondaries_retain_their_selection_provenance_on_cold_resume() {
             EnvironmentConfigState::FromThread,
         );
         let remote = selection("synthetic-worker", saved_state);
-        let RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(mut event)) =
-            checkpoint_settings_item(&config, ThreadId::new(), cwd.clone(), local.clone())
+        let RolloutItem::EventMsg {
+            event: EventMsg::ThreadSettingsApplied(mut event),
+            ..
+        } = checkpoint_settings_item(&config, ThreadId::new(), cwd.clone(), local.clone())
         else {
             panic!("settings fixture");
         };
@@ -1797,6 +1800,7 @@ async fn prepared_fork_uses_latest_checkpoint_environment_without_source_runtime
     if executor_owned {
         latest_environment.config =
             EnvironmentConfigState::Ready(codex_protocol::protocol::EnvironmentConfig {
+                plugins: Default::default(),
                 environment_hooks: Default::default(),
                 allow_login_shell: true,
                 workspace_roots: latest_environment.workspace_roots.clone(),
@@ -1998,7 +2002,10 @@ async fn unchanged_resume_does_not_append_settings_but_changed_settings_and_expl
             .filter(|item| {
                 matches!(
                     item,
-                    RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_))
+                    RolloutItem::EventMsg {
+                        event: EventMsg::ThreadSettingsApplied(_),
+                        ..
+                    }
                 )
             })
             .count()
@@ -2215,6 +2222,7 @@ async fn cold_child_resume_keeps_saved_locations_and_inherits_fresh_owner_config
     std::fs::create_dir_all(parent_cwd.as_path()).expect("create parent workspace");
     std::fs::create_dir_all(child_cwd.as_path()).expect("create child workspace");
     let fresh_owner_config = codex_protocol::protocol::EnvironmentConfig {
+        plugins: Default::default(),
         environment_hooks: Default::default(),
         allow_login_shell: false,
         workspace_roots: vec![PathUri::from_abs_path(&parent_cwd)],
@@ -2403,7 +2411,11 @@ async fn cold_resume_named_profile_uses_current_roots_without_rewriting_environm
         config: EnvironmentConfigState::FromThread,
     };
     let mut item = checkpoint_settings_item(&config, ThreadId::new(), old_root, selected.clone());
-    let RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) = &mut item else {
+    let RolloutItem::EventMsg {
+        event: EventMsg::ThreadSettingsApplied(event),
+        ..
+    } = &mut item
+    else {
         panic!("checkpoint settings");
     };
     event.thread_settings.active_permission_profile =
@@ -4374,7 +4386,7 @@ async fn cold_fork_preserves_version_from_discarded_turn_context_after_reopen() 
         .features
         .enable(codex_features::Feature::Collab)
         .expect("use V1 as the configured fallback");
-    assert_eq!(config.multi_agent_version_override(), None);
+    assert_eq!(config.multi_agent_version_override(/*selected*/ None), None);
     assert_eq!(
         config.multi_agent_version_from_features(),
         MultiAgentVersion::V1
@@ -5648,7 +5660,9 @@ fn legacy_agent_message_phase_determines_turn_completion() {
         );
         if ends_mid_turn {
             assert!(matches!(
-                fork.get_rollout_items().last().and_then(RolloutItem::event_msg),
+                fork.get_rollout_items()
+                    .last()
+                    .and_then(RolloutItem::event_msg),
                 Some(EventMsg::TurnAborted(_))
             ));
         } else {
@@ -5853,7 +5867,13 @@ async fn interrupted_fork_snapshot_does_not_synthesize_turn_id_for_legacy_histor
     assert_eq!(
         ephemeral_response_history
             .iter()
-            .filter(|item| matches!(item, RolloutItem::EventMsg(EventMsg::TurnAborted(_))))
+            .filter(|item| matches!(
+                item,
+                RolloutItem::EventMsg {
+                    event: EventMsg::TurnAborted(_),
+                    ..
+                }
+            ))
             .count(),
         1,
     );

@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use anyhow::Context;
 use anyhow::bail;
-use sqlx::Row;
 use sqlx::AssertSqlSafe;
+use sqlx::Row;
 use sqlx::SqlSafeStr;
 use sqlx::migrate::Migrate;
 use sqlx::migrate::MigrateError;
@@ -234,7 +234,8 @@ pub(crate) async fn repair_frodex_agent_path_migration_collision(
         return Ok(false);
     };
     if upstream_migration.description != "thread section appearance"
-        || upstream_migration.sql.as_str() != UPSTREAM_THREAD_SECTION_APPEARANCE_SQL
+        || upstream_migration.sql.as_str().replace("\r\n", "\n")
+            != UPSTREAM_THREAD_SECTION_APPEARANCE_SQL
     {
         anyhow::bail!("embedded state migration 48 does not match upstream appearance migration");
     }
@@ -357,7 +358,7 @@ async fn validate_frodex_agent_path_predecessor_ledger(
             let checksum: Vec<u8> = row.try_get("checksum")?;
             if !success
                 || description != expected.description
-                || checksum.as_slice() != expected.checksum.as_ref()
+                || !matches_checksum(expected, &checksum)
             {
                 bail!(
                     "refusing to repair Frodex migration 48 because predecessor migration {} is not official",
@@ -423,7 +424,7 @@ async fn validate_frodex_goal_supervisor_ledger_on(
         if version != expected.version
             || !success
             || description != expected.description
-            || checksum.as_slice() != expected.checksum.as_ref()
+            || !matches_checksum(expected, &checksum)
         {
             bail!(
                 "migration {candidate_version} Frodex collision does not have the complete official predecessor ledger"
@@ -573,6 +574,39 @@ pub(crate) async fn repair_legacy_recency_migration_version(
             .await?;
     }
     Ok(())
+}
+
+/// Decide whether this snapshot can stay read-only. The caller still runs all
+/// repair checks and SQLx validation, including its dirty and unknown-version checks.
+pub(crate) async fn state_migrations_are_current(
+    conn: &mut SqliteConnection,
+    migrator: &Migrator,
+) -> Result<bool, sqlx::Error> {
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if !exists {
+        return Ok(false);
+    }
+    let rows = sqlx::query_as::<_, (i64, Vec<u8>, bool)>(
+        "SELECT version, checksum, success FROM _sqlx_migrations",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut applied = HashMap::new();
+    for (version, checksum, success) in rows {
+        if !success {
+            return Ok(false);
+        }
+        applied.insert(version, checksum);
+    }
+    Ok(migrator.iter().all(|migration| {
+        applied
+            .get(&migration.version)
+            .is_some_and(|checksum| matches_checksum(migration, checksum))
+    }))
 }
 
 /// Run inside the caller's migration transaction. Only mismatched histories
