@@ -1,4 +1,4 @@
-//! A warm resume may replace Desktop's session-local HTTP registration, not
+//! A warm resume may replace Desktop's session-local MCP registration, not
 //! arbitrary server commands, other configuration sources, or thread policy.
 
 use super::Config;
@@ -11,7 +11,7 @@ use codex_protocol::protocol::ThreadSettingsSnapshot;
 use std::sync::Arc;
 use toml::Value;
 
-const INVALID: &str = "invalid Desktop MCP registration; expected a loopback HTTP /mcp endpoint, bearer authorization, explicit tool list, and prompt approval";
+const INVALID: &str = "invalid Desktop MCP registration; expected a loopback HTTP /mcp endpoint or codex-desktop://<uuid> on Unix, bearer authorization, explicit tool list, and prompt approval";
 const POLICY: &str = "Desktop MCP registration conflicts with existing configuration or policy";
 
 /// The live owner and settings must still match after the host reloads current
@@ -148,20 +148,8 @@ fn desktop_registration(value: &Value) -> Result<McpServerConfig, &'static str> 
     else {
         return Err(INVALID);
     };
-    let endpoint = url::Url::parse(url).map_err(|_| INVALID)?;
-    let loopback = match endpoint.host() {
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        _ => false,
-    };
-    if endpoint.scheme() != "http"
-        || !loopback
-        || !endpoint.port().is_some_and(|port| port != 0)
-        || !endpoint.username().is_empty()
-        || endpoint.password().is_some()
-        || endpoint.path() != "/mcp"
-        || endpoint.query().is_some()
-        || endpoint.fragment().is_some()
+    if !server.is_local_environment()
+        || !valid_desktop_endpoint(url)
         || server.default_tools_approval_mode != Some(AppToolApproval::Prompt)
         || server.enabled_tools.is_none()
     {
@@ -182,6 +170,30 @@ fn desktop_registration(value: &Value) -> Result<McpServerConfig, &'static str> 
     Ok(server)
 }
 
+fn valid_desktop_endpoint(url: &str) -> bool {
+    // Match the literal prefix used by codex-mcp before URL normalization.
+    #[cfg(unix)]
+    if let Some(id) = url.strip_prefix("codex-desktop://") {
+        return uuid::Uuid::parse_str(id).is_ok();
+    }
+    let Ok(endpoint) = url::Url::parse(url) else {
+        return false;
+    };
+    let loopback = match endpoint.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    };
+    endpoint.scheme() == "http"
+        && loopback
+        && endpoint.port().is_some_and(|port| port != 0)
+        && endpoint.username().is_empty()
+        && endpoint.password().is_none()
+        && endpoint.path() == "/mcp"
+        && endpoint.query().is_none()
+        && endpoint.fragment().is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,28 +208,55 @@ mod tests {
         };
         let parsed = desktop_registration(&Value::Table(server.clone())).unwrap();
         assert_eq!(parsed.enabled_tools, Some(Vec::new()));
-        for (key, value) in [
-            ("url", "http://example.org:8123/mcp"),
-            ("url", "http://user@127.0.0.1:8123/mcp"),
-            ("url", "codex-desktop://unsupported"),
-            ("command", "helper"),
-            ("http_headers_helper", "helper"),
-            ("bearer_token_env_var", "OTHER_TOKEN"),
-            ("environment_id", "remote"),
-            ("default_tools_approval_mode", "approve"),
+        for url in [
+            "http://example.org:8123/mcp",
+            "http://user@127.0.0.1:8123/mcp",
+            "codex-desktop://unsupported",
+            "codex-desktop://01234567-89ab-cdef-0123-456789abcdef/mcp",
+            "codex-desktop://01234567-89ab-cdef-0123-456789abcdef?socket=/tmp/other",
         ] {
             let mut rejected = server.clone();
-            rejected.insert(key.into(), Value::String(value.into()));
-            assert!(matches!(
-                desktop_registration(&Value::Table(rejected)),
-                Err(INVALID)
-            ));
+            rejected.insert("url".into(), Value::String(url.into()));
+            assert!(
+                matches!(desktop_registration(&Value::Table(rejected)), Err(INVALID)),
+                "{url}"
+            );
         }
-        let mut missing = server;
-        missing.remove("enabled_tools");
-        assert!(matches!(
-            desktop_registration(&Value::Table(missing)),
-            Err(INVALID)
-        ));
+        let mut socket = server.clone();
+        socket.insert(
+            "url".into(),
+            Value::String("codex-desktop://01234567-89ab-cdef-0123-456789abcdef".into()),
+        );
+        assert_eq!(
+            desktop_registration(&Value::Table(socket.clone())).is_ok(),
+            cfg!(unix)
+        );
+        for server in [server, socket] {
+            for (key, value) in [
+                ("command", "helper"),
+                ("http_headers_helper", "helper"),
+                ("bearer_token_env_var", "OTHER_TOKEN"),
+                ("environment_id", "remote"),
+                ("default_tools_approval_mode", "approve"),
+            ] {
+                let mut rejected = server.clone();
+                rejected.insert(key.into(), Value::String(value.into()));
+                assert!(
+                    matches!(desktop_registration(&Value::Table(rejected)), Err(INVALID)),
+                    "{key}"
+                );
+            }
+            for key in ["enabled_tools", "http_headers"] {
+                let mut missing = server.clone();
+                missing.remove(key);
+                assert!(
+                    matches!(desktop_registration(&Value::Table(missing)), Err(INVALID)),
+                    "missing {key}"
+                );
+            }
+            let mut rejected = Value::Table(server);
+            rejected["http_headers"]["Authorization"] = Value::String("Basic test-only".into());
+            assert!(matches!(desktop_registration(&rejected), Err(INVALID)));
+        }
     }
 }
