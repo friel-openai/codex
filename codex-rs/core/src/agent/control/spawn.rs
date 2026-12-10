@@ -6,8 +6,8 @@ use super::spawn_telemetry::record_spawn_success;
 use super::*;
 use crate::agent::child_config::build_agent_resume_config;
 use crate::agent::helper_daybreak;
-use crate::agent::history::load_agent_model_context;
 use crate::agent::history::prepare_forked_history;
+use crate::agent::registry::RolloutOwner;
 use crate::agent::role::apply_role_to_config;
 use crate::agent::types::AgentMetadata;
 use crate::agent::types::LiveAgent;
@@ -204,14 +204,11 @@ impl LocalAgentControl {
         {
             return self.runtime.pin_v2_residency(&thread).await;
         }
-        if self
+        let registered_agent = self
             .runtime
             .registry
             .agent_metadata_for_thread(thread_id)
-            .is_none()
-        {
-            return Err(CodexErr::ThreadNotFound(thread_id));
-        }
+            .ok_or(CodexErr::ThreadNotFound(thread_id))?;
         let evicted_environments = self.runtime.registry.evicted_environments(thread_id);
         if owner_thread_id.is_none()
             && let Some(evicted) = &evicted_environments
@@ -243,14 +240,9 @@ impl LocalAgentControl {
         let stored_reasoning_effort = stored_thread.reasoning_effort.clone();
         let stored_source = stored_thread.source.clone();
         let stored_parent_thread_id = stored_thread.parent_thread_id;
-        let history =
-            load_agent_model_context(&state, thread_id, stored_thread.history_mode).await?;
-        let initial_history = InitialHistory::Resumed(ResumedHistory {
-            history_revision: history.revision,
-            conversation_id: thread_id,
-            history: Arc::new(history.items),
-            rollout_path: stored_thread.rollout_path,
-        });
+        let initial_history = self
+            .registered_agent_history(&state, thread_id, &stored_thread, &registered_agent)
+            .await?;
         let Some(version) = initial_history
             .get_multi_agent_version()
             .filter(|version| version.uses_v2_runtime())
@@ -576,7 +568,7 @@ impl LocalAgentControl {
                 inherited_instructions,
                 inherited_exec_policy,
                 client_mcp_extensions,
-                required_session_id: None,
+                required_session_id: Some(self.session_id()),
                 inherited_thread_state: Default::default(),
             })
             .await
@@ -1130,6 +1122,22 @@ impl LocalAgentControl {
         history: &[RolloutItem],
         session_id: SessionId,
     ) -> CodexResult<()> {
+        if self
+            .resume_history_owner(thread_id, history)
+            .await?
+            .session_id
+            != session_id
+        {
+            return Err(CodexErr::ThreadNotFound(thread_id));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn resume_history_owner(
+        &self,
+        thread_id: ThreadId,
+        history: &[RolloutItem],
+    ) -> CodexResult<RolloutOwner> {
         let meta = history
             .iter()
             .find_map(|item| match item {
@@ -1137,11 +1145,30 @@ impl LocalAgentControl {
                 _ => None,
             })
             .ok_or(CodexErr::ThreadNotFound(thread_id))?;
-        let owner = self.resolve_agent_session_id(thread_id, Some(meta)).await?;
-        if owner != Some(session_id) {
+        self.rollout_owner(thread_id, meta).await
+    }
+
+    pub(super) async fn rollout_owner(
+        &self,
+        thread_id: ThreadId,
+        meta: &codex_protocol::protocol::SessionMeta,
+    ) -> CodexResult<RolloutOwner> {
+        let source_parent = meta.source.parent_thread_id();
+        if meta
+            .parent_thread_id
+            .zip(source_parent)
+            .is_some_and(|(parent, source)| parent != source)
+        {
             return Err(CodexErr::ThreadNotFound(thread_id));
         }
-        Ok(())
+        let session_id = self
+            .resolve_agent_session_id(thread_id, Some(meta))
+            .await?
+            .ok_or(CodexErr::ThreadNotFound(thread_id))?;
+        Ok(RolloutOwner {
+            session_id,
+            parent_thread_id: meta.parent_thread_id.or(source_parent),
+        })
     }
 
     pub(in crate::agent) async fn supervisor_boot_context_items(
