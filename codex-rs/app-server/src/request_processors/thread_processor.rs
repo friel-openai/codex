@@ -4685,17 +4685,25 @@ impl ThreadRequestProcessor {
             }
             turns.push(turn);
         }
-        let has_live_running_thread = match loaded_thread.as_ref() {
-            Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
-            None => false,
-        };
-        normalize_thread_turns_status(
-            &mut turns,
-            self.thread_watch_manager
-                .loaded_status_for_thread(&thread_id.to_string())
-                .await,
-            has_live_running_thread,
-        );
+        if let Some(thread) = loaded_thread.as_ref()
+            && let Some(active_id) = thread.current_turn_id().await
+        {
+            // A crash can leave older turns without a terminal event. A new
+            // live turn must not make those turns appear active again.
+            interrupt_stale_turns(&mut turns, Some(&active_id));
+        } else {
+            let has_live_running_thread = match loaded_thread.as_ref() {
+                Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
+                None => false,
+            };
+            normalize_thread_turns_status(
+                &mut turns,
+                self.thread_watch_manager
+                    .loaded_status_for_thread(&thread_id.to_string())
+                    .await,
+                has_live_running_thread,
+            );
+        }
         Ok(ThreadTurnsListResponse {
             data: turns,
             next_cursor: page.next_cursor,
@@ -9972,8 +9980,12 @@ pub(super) fn normalize_thread_turns_status(
     if matches!(status, ThreadStatus::Active { .. }) {
         return;
     }
+    interrupt_stale_turns(turns, /*active_id*/ None);
+}
+
+fn interrupt_stale_turns(turns: &mut [Turn], active_id: Option<&str>) {
     for turn in turns {
-        if matches!(turn.status, TurnStatus::InProgress) {
+        if matches!(turn.status, TurnStatus::InProgress) && Some(turn.id.as_str()) != active_id {
             turn.status = TurnStatus::Interrupted;
         }
     }
