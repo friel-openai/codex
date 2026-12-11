@@ -576,6 +576,7 @@
         "session::tests::indexed_paginated_fork_shares_all_segmented_parent_model_messages",
         "session::tests::name_checkpoint_keeps_first_turn_pending_and_retries_after_cancellation",
         "session::tests::ordinary_sparse_token_events_match_full_and_bounded_restore",
+        "session::tests::paginated_steers_commit_distinct_display_items_before_acknowledgment",
         "session::tests::paginated_writer_failure_cannot_publish_a_successful_turn",
         "session::tests::prepared_fork_preserves_parent_cached_model_state_without_copying_history::legacy_guardian_history",
         "session::tests::prepared_fork_preserves_parent_cached_model_state_without_copying_history::thread_owned_guardian_context",
