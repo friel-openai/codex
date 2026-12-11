@@ -4085,6 +4085,68 @@ async fn independent_store_rejects_stale_scan_after_publisher_process_death() {
     assert!(!turn_ids(&page).contains(&"turn-0"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn scan_save_reports_only_committed_inserts_and_keeps_the_previous_row() {
+    let (home, store, id, _, _) = persistent_source_scan_fixture(4).await;
+    let params = turn_params(
+        id,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let expected = store.list_turns(params.clone()).await.unwrap();
+    let slot = store.uncertified_item_scans.lock().await[&id].clone();
+    let scan = slot.lock().await.clone().unwrap();
+    let save = || uncertified_items::save(&store, id, id, scan.clone());
+    assert_eq!(save().await, "committed");
+    let pool = history_db(&store).await;
+    let row = || {
+        sqlx::query_as::<_, (i64, Vec<u8>, Vec<u8>)>(
+            "SELECT rowid, scan, sha256 FROM frodex_source_scan_cache WHERE root_id = ?",
+        )
+        .bind(id.to_string())
+        .fetch_one(pool)
+    };
+    let original = row().await.unwrap();
+    for (statement, drop_trigger, outcome) in [
+        (
+            "CREATE TRIGGER ignore_scan BEFORE INSERT ON frodex_source_scan_cache \
+             BEGIN SELECT RAISE(IGNORE); END",
+            "DROP TRIGGER ignore_scan",
+            "not_inserted",
+        ),
+        (
+            "CREATE TRIGGER reject_scan BEFORE INSERT ON frodex_source_scan_cache \
+             BEGIN SELECT RAISE(ABORT, 'private error detail'); END",
+            "DROP TRIGGER reject_scan",
+            "write_error",
+        ),
+    ] {
+        sqlx::query(statement).execute(pool).await.unwrap();
+        assert_eq!(save().await, outcome);
+        assert_eq!(row().await.unwrap(), original);
+        sqlx::query(drop_trigger).execute(pool).await.unwrap();
+    }
+    // SQLite may reject a competing writer immediately. Pause after the insert
+    // instead so this exercises the deadline, not SQLite's lock policy.
+    let _pause = uncertified_items::inject_before_commit_pause(id);
+    assert_eq!(save().await, "write_timeout");
+    assert_eq!(
+        uncertified_items::save(&store, id, ThreadId::new(), scan.clone()).await,
+        "no_checkpoint"
+    );
+    assert_eq!(row().await.unwrap(), original);
+    drop(store);
+    let reopened = reopen_history_store(home.path()).await;
+    let actual = reopened.list_turns(params).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(actual).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn timed_out_scan_save_leaves_readable_history_and_rebuilds_after_restart() {
