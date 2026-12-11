@@ -90,6 +90,9 @@ pub enum StreamableHttpRedirectMode {
     Legacy,
     AgentPluginV1,
     Disabled,
+    /// The validated local codex_app peer. Keep even legacy initialization on
+    /// this endpoint when Desktop rejects sessionless discovery.
+    AuthenticatedDesktop,
 }
 
 /// Shared by the transports for a single handshake, including its retries.
@@ -795,8 +798,29 @@ impl StreamableHttpClientAdapter {
             }
             Some(content_type) if content_type.starts_with(JSON_MIME_TYPE) => {
                 let body = collect_body(&mut body_stream, maximum_response_bytes).await?;
-                let response_message =
+                let mut response_message: ServerJsonRpcMessage =
                     serde_json::from_slice(&body).map_err(StreamableHttpError::Deserialize)?;
+                // Match the wire code *before* classify maps unrelated discovery
+                // failures to HEADER_MISMATCH. Only the initial, authenticated
+                // Desktop handshake may ask rmcp to start a fresh initialize.
+                if self.redirect_mode == StreamableHttpRedirectMode::AuthenticatedDesktop
+                    && content_type.split(';').next().map(str::trim) == Some(JSON_MIME_TYPE)
+                    && is_discovery_request
+                    && !is_reoffer
+                    && has_authorization_header
+                    && !headers.contains_key(HEADER_SESSION_ID)
+                    && session_id.is_none()
+                    && response.status == StatusCode::OK.as_u16()
+                    && response_header(&response.headers, WWW_AUTHENTICATE.as_str()).is_none()
+                    && let JsonRpcMessage::Request(request) = &message
+                    && let JsonRpcMessage::Error(error) = &mut response_message
+                    && error.id.as_ref() == Some(&request.id)
+                    && error.error.code == ErrorCode::HEADER_MISMATCH
+                    && error.error.message == "Server not initialized"
+                    && error.error.data.is_none()
+                {
+                    error.error.code = ErrorCode::METHOD_NOT_FOUND;
+                }
                 Ok(StreamableHttpPostResponse::Json(
                     classify(
                         response_message,
@@ -1216,8 +1240,10 @@ fn mcp_redirect_policy(
     headers: &HeaderMap,
     has_configured_headers: bool,
 ) -> HttpRedirectPolicy {
-    if mode == StreamableHttpRedirectMode::Disabled
-        || headers.contains_key("x-openai-agent-assertion")
+    if matches!(
+        mode,
+        StreamableHttpRedirectMode::Disabled | StreamableHttpRedirectMode::AuthenticatedDesktop
+    ) || headers.contains_key("x-openai-agent-assertion")
         || headers
             .get(AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
