@@ -5915,8 +5915,11 @@ impl ThreadRequestProcessor {
         // Resume already tolerates rejected ordinary records in the mutable root. History pages
         // must use the same records rather than failing while constructing resume cursors.
         // Reference expansion still validates ancestors; publication readers remain strict.
-        let active_lines =
-            codex_thread_store::LocalThreadStore::load_history_window_lines(rollout_path).await?;
+        let active_lines = codex_thread_store::LocalThreadStore::load_history_window_lines(
+            rollout_path,
+            self.thread_store.as_any().downcast_ref(),
+        )
+        .await?;
         let cross_thread_history_base = active_lines.first().is_some_and(|line| {
             matches!(&line.item, RolloutItem::SessionMeta(meta)
                 if meta.meta.forked_from_id.is_some()
