@@ -1896,6 +1896,7 @@ pub(super) async fn scan_selected_items(
     graph: &DiscoveredLineage,
     scan: &UncertifiedItemScan,
     turns: HashSet<String>,
+    payloads: ItemPayloads,
     root_snapshot: Option<&RootSnapshot>,
 ) -> ThreadStoreResult<Option<Vec<SourceTurnEvent>>> {
     let mut indexes = HashSet::new();
@@ -1907,7 +1908,7 @@ pub(super) async fn scan_selected_items(
     indexes.insert(graph.lineage.segments().len() - 1);
     let cancelled = ScanCancellation::default();
     let stop = cancelled.0.clone();
-    let turns = Arc::new(turns);
+    let selected = Arc::new((turns, payloads));
     let root_index = graph.lineage.segments().len() - 1;
     let require_canonical = graph.subagent;
     let root_guard = root_snapshot.map(|snapshot| RootReadGuard {
@@ -1921,7 +1922,7 @@ pub(super) async fn scan_selected_items(
     let mut jobs = futures::stream::iter(indexes)
         .map(|index| {
             let segment = graph.lineage.segments()[index].clone();
-            let turns = turns.clone();
+            let selected = selected.clone();
             let stop = stop.clone();
             let guard = (index == root_index).then(|| root_guard.clone()).flatten();
             let source_guard =
@@ -1939,7 +1940,7 @@ pub(super) async fn scan_selected_items(
                             &segment,
                             Some(""),
                             false,
-                            Some(&turns),
+                            Some(&selected),
                             false,
                             &stop,
                             guard.as_ref(),
@@ -2881,6 +2882,34 @@ pub(super) struct SourceItemAnchor {
     pub(super) item_id: String,
 }
 
+/// Which item payloads a verified source page needs in memory. The scan still
+/// validates the entire selected prefix, including updates outside the page.
+pub(super) enum ItemPayloads {
+    All,
+    /// Original item identities, by turn. Keep *every* update to these items.
+    Page(HashMap<String, HashSet<String>>),
+    /// Keep display messages and all versions of repeated IDs: an update can
+    /// change an item's kind or phase without changing its creation position.
+    Summary(HashSet<String>),
+}
+
+impl ItemPayloads {
+    fn retain(&self, turn: &str, item: &ThreadItem) -> bool {
+        match self {
+            Self::All => true,
+            Self::Page(ids) => ids.get(turn).is_some_and(|ids| ids.contains(item.id())),
+            Self::Summary(repeated) => {
+                repeated.contains(item.id())
+                    || matches!(
+                        &item.payload,
+                        codex_app_server_protocol::ThreadItemPayload::UserMessage { .. }
+                            | codex_app_server_protocol::ThreadItemPayload::AgentMessage { .. }
+                    )
+            }
+        }
+    }
+}
+
 /// Canonical turn and display-summary item events in physical ordinal order.
 #[derive(Clone)]
 pub(super) enum SourceTurnEvent {
@@ -2920,8 +2949,18 @@ pub(super) struct SourceScan {
 pub(super) const SUMMARY_SOURCE_SIZE_LIMIT_ERROR: &str =
     "rotated turn-summary source verification exceeds its 64 MiB limit";
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static TEST_SUMMARY_SOURCE_LIMIT: usize;
+}
+
 fn check_summary_source_size(bytes: usize) -> io::Result<()> {
-    if bytes > MAX_SUMMARY_SOURCE_BYTES {
+    let limit = MAX_SUMMARY_SOURCE_BYTES;
+    #[cfg(test)]
+    let limit = TEST_SUMMARY_SOURCE_LIMIT
+        .try_with(|bound| limit.min(*bound))
+        .unwrap_or(limit);
+    if bytes > limit {
         return Err(io::Error::new(
             io::ErrorKind::OutOfMemory,
             SUMMARY_SOURCE_SIZE_LIMIT_ERROR,
@@ -3234,7 +3273,7 @@ fn scan_source(
     segment: &RolloutLineageSegment,
     requested_turn: Option<&str>,
     collect_turns: bool,
-    summary_turns: Option<&HashSet<String>>,
+    summary_turns: Option<&(HashSet<String>, ItemPayloads)>,
     collect_anchors: bool,
     stop: &Arc<AtomicBool>,
     root_guard: Option<&RootReadGuard>,
@@ -3735,7 +3774,8 @@ fn scan_source(
             }
             if header.kind == "item_completed"
                 && let Some(turn) = header.turn_id.as_deref()
-                && summary_turns.is_some_and(|selected| selected.contains(turn))
+                && let Some((selected, payloads)) = summary_turns
+                && selected.contains(turn)
             {
                 let Ok(EventMsg::ItemCompleted(event)) =
                     serde_json::from_str::<EventMsg>(record.payload.get())
@@ -3745,17 +3785,20 @@ fn scan_source(
                 let Ok(timestamp) = chrono::DateTime::parse_from_rfc3339(&record.timestamp) else {
                     return Ok(None);
                 };
-                result.summary_bytes = result
-                    .summary_bytes
-                    .saturating_add(record.payload.get().len());
-                check_summary_source_size(result.summary_bytes)?;
-                result.turns.push(SourceTurnEvent::SummaryItem(
-                    record.ordinal,
-                    segment.thread_id(),
-                    turn.to_string(),
-                    ThreadItem::from(&event),
-                    timestamp.timestamp_millis(),
-                ));
+                let item = ThreadItem::from(&event);
+                if payloads.retain(turn, &item) {
+                    result.summary_bytes = result
+                        .summary_bytes
+                        .saturating_add(record.payload.get().len());
+                    check_summary_source_size(result.summary_bytes)?;
+                    result.turns.push(SourceTurnEvent::SummaryItem(
+                        record.ordinal,
+                        segment.thread_id(),
+                        turn.to_string(),
+                        item,
+                        timestamp.timestamp_millis(),
+                    ));
+                }
             }
             if collect_anchors && header.kind == "item_completed" {
                 let (Some(turn), Some(raw)) = (header.turn_id.as_deref(), header.item) else {
