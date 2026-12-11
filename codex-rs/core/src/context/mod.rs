@@ -70,6 +70,7 @@ pub(crate) use available_plugins_instructions::AvailablePluginsInstructions;
 pub(crate) use base_instructions::BaseInstructionsFragment;
 pub use codex_context_fragments::AnsweredQuestion;
 pub use codex_context_fragments::ContextualUserFragment;
+pub use codex_context_fragments::StandaloneSideBoundary;
 pub(crate) use codex_guardian_context::PermissionContext as GuardianPermissionContext;
 pub use codex_guardian_reviewer::GuardianContextMode;
 pub(crate) use codex_prompts::MultiAgentRoleInstructions;

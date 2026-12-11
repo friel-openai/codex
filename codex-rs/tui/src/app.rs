@@ -263,6 +263,7 @@ mod pending_interactive_replay;
 mod pending_thread_approvals;
 mod permission_shortcuts;
 mod pets;
+mod placed_side;
 mod platform_actions;
 mod plugin_mentions;
 pub(crate) mod provider;
@@ -302,6 +303,7 @@ mod sidebar_model_documents;
 mod sidebar_open_in_codex_tests;
 mod sidebar_subagents;
 mod sidebar_visibility;
+mod standalone_side;
 mod startup;
 pub(crate) mod startup_bootstrap;
 mod startup_prompts;
@@ -680,6 +682,8 @@ pub(crate) struct App {
     pane_resize: Option<side_pane::PaneResize>,
     passive_link_drag: Option<(ThreadId, Rect)>,
     sidebar_press: Option<side_focus::SidebarPress>,
+    standalone_side_active: bool,
+    active_thread_id: Option<ThreadId>,
     primary_thread_id: Option<ThreadId>,
     last_subagent_backfill_attempt: Option<ThreadId>,
     primary_session_configured: Option<ThreadSessionState>,
