@@ -1632,6 +1632,9 @@ impl CodexThread {
         include_archived: bool,
     ) -> ThreadStoreResult<StoredThread> {
         self.ensure_saved_target_persistence().await?;
+        if patch.name.is_some() {
+            self.session.checkpoint_initial_settings_for_name().await?;
+        }
         let live_thread = self
             .session
             .live_thread_for_persistence("update thread metadata")

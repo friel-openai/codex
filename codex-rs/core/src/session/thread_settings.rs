@@ -70,6 +70,25 @@ impl Session {
         }
         Ok(())
     }
+
+    /// Preserve the original selection when naming first makes a new thread durable.
+    pub(crate) async fn checkpoint_initial_settings_for_name(&self) -> ThreadStoreResult<()> {
+        let _settings_guard = acquire_persistence_lock(self).await;
+        if !self.state.lock().await.initial_name_settings_pending() {
+            return Ok(());
+        }
+        if let Some(live_thread) = self.live_thread() {
+            live_thread
+                .append_items(&[RolloutItem::EventMsg(applied_event(self).await)])
+                .await?;
+            live_thread.flush().await?;
+            self.state
+                .lock()
+                .await
+                .set_initial_name_settings_pending(false);
+        }
+        Ok(())
+    }
 }
 
 /// Applies settings while the caller holds checkpoint admission and persistence through notification.
