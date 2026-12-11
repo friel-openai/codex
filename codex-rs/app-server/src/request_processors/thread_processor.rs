@@ -4963,6 +4963,10 @@ impl ThreadRequestProcessor {
         } else {
             None
         };
+        let live_turn_id = match (physical_history_mode, loaded_thread.as_ref()) {
+            (ThreadHistoryMode::Paginated, Some(thread)) => thread.current_turn_id().await,
+            _ => None,
+        };
         let (mut response, item_timestamps) = build_thread_turns_page_response_for_history_mode(
             &history_window.items,
             self.thread_watch_manager
@@ -4978,6 +4982,7 @@ impl ThreadRequestProcessor {
                 has_older_reference: history_window.has_older_reference,
             },
             physical_history_mode,
+            live_turn_id.as_deref(),
         )?;
         if physical_history_mode == ThreadHistoryMode::Legacy {
             self.legacy_displayed_turn_items
@@ -9874,6 +9879,7 @@ fn build_thread_turns_page_response(
         active_turn,
         options,
         ThreadHistoryMode::Legacy,
+        /*live_turn_id*/ None,
     )
     .map(|(response, _)| response)
 }
@@ -9885,6 +9891,7 @@ fn build_thread_turns_page_response_for_history_mode(
     active_turn: Option<Turn>,
     options: ThreadTurnsPageOptions<'_>,
     history_mode: ThreadHistoryMode,
+    live_turn_id: Option<&str>,
 ) -> Result<(ThreadTurnsListResponse, ThreadItemTimestampsById), JSONRPCErrorError> {
     let (mut turns, item_timestamps) = match history_mode {
         ThreadHistoryMode::Legacy => (
@@ -9903,6 +9910,11 @@ fn build_thread_turns_page_response_for_history_mode(
             active_turn,
         ),
     };
+    // A compatibility cursor can select a window entirely before the live turn.
+    // Match the indexed reader even if no active snapshot is available to merge.
+    if let Some(id) = live_turn_id {
+        interrupt_stale_turns(&mut turns, Some(id));
+    }
     apply_thread_turns_items_view(&mut turns, options.items_view);
     let page = paginate_thread_turns(
         turns,
