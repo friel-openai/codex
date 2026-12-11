@@ -434,7 +434,7 @@ impl SessionConfiguration {
             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
             guardian_retention: self.guardian_retention,
             environments: Some(environments),
-            workspace_roots: Some(ThreadEnvironments::primary_workspace_roots_for(
+            workspace_roots: Some(ThreadEnvironments::default_workspace_roots_for(
                 environment_selections,
             )),
             profile_workspace_roots: Some(

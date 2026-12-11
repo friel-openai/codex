@@ -11,11 +11,11 @@ async fn app_with_pending_approval(capacity: usize) -> Result<(Box<App>, ThreadI
     app.primary_thread_id = Some(main_thread_id);
     app.active_thread_id = Some(main_thread_id);
     app.primary_session_configured = Some(primary_session.clone());
-    app.thread_event_channels.insert(
+    app.threads.thread_event_channels.insert(
         main_thread_id,
         ThreadEventChannel::new_with_session(/*capacity*/ 1, primary_session, Vec::new()),
     );
-    app.thread_event_channels.insert(
+    app.threads.thread_event_channels.insert(
         agent_thread_id,
         ThreadEventChannel::new_with_session(
             capacity,
@@ -55,14 +55,17 @@ async fn agent_message_delta_does_not_wait_for_unrelated_approval_store() -> Res
 
     app.primary_thread_id = Some(main_thread_id);
     app.active_thread_id = Some(main_thread_id);
-    app.thread_event_channels
+    app.threads
+        .thread_event_channels
         .insert(main_thread_id, ThreadEventChannel::new(/*capacity*/ 1));
-    app.thread_event_channels
+    app.threads
+        .thread_event_channels
         .insert(agent_thread_id, ThreadEventChannel::new(/*capacity*/ 1));
 
     let unrelated_channel = ThreadEventChannel::new(/*capacity*/ 1);
     let unrelated_store = Arc::clone(&unrelated_channel.store);
-    app.thread_event_channels
+    app.threads
+        .thread_event_channels
         .insert(unrelated_thread_id, unrelated_channel);
     let _unrelated_store_lock = unrelated_store.lock().await;
 
@@ -86,7 +89,7 @@ async fn pending_approval_label_updates_the_thread_with_a_duplicate_label() -> R
     let second_thread_id =
         ThreadId::from_string("ffffffff-ffff-ffff-ffff-ffffffffffff").expect("valid thread id");
 
-    app.thread_event_channels.insert(
+    app.threads.thread_event_channels.insert(
         second_thread_id,
         ThreadEventChannel::new_with_session(
             /*capacity*/ 4,
@@ -159,7 +162,10 @@ async fn failed_interrupt_evicts_pending_approval_through_app_event() -> Result<
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
-    app.app_event_tx = AppEventSender::new(app_event_tx);
+    app.saved_openings.tx = AppEventSender::new(app_event_tx);
+    let owner = app_server.backend_id();
+    let generation = uuid::Uuid::new_v4();
+    app.backend_event_generations.insert(owner, generation);
 
     assert!(
         app.try_submit_active_thread_op_via_app_server(
@@ -172,12 +178,20 @@ async fn failed_interrupt_evicts_pending_approval_through_app_event() -> Result<
     let event = tokio::time::timeout(std::time::Duration::from_secs(5), app_event_rx.recv())
         .await?
         .expect("failed interrupt should emit a thread notification");
+    assert!(matches!(
+        &event,
+        AppEvent::BackendCompletion { backend_id, generation: sent, .. }
+            if *backend_id == owner && *sent == generation
+    ));
+    let event = app
+        .accept_backend_completion(event)
+        .expect("current connection must deliver the interrupt warning");
     Box::pin(app.handle_event(&mut tui, &mut app_server, event)).await?;
 
     assert!(app.chat_widget.pending_thread_approvals().is_empty());
 
     {
-        let store = app.thread_event_channels[&agent_thread_id]
+        let store = app.threads.thread_event_channels[&agent_thread_id]
             .store
             .lock()
             .await;
@@ -203,10 +217,11 @@ async fn delayed_synthetic_warning_does_not_reach_recreated_thread() -> Result<(
     let (mut app, agent_thread_id) = app_with_pending_approval(/*capacity*/ 1).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
-    let channel_identity = app.thread_event_channels[&agent_thread_id].identity();
+    let channel_identity = app.threads.thread_event_channels[&agent_thread_id].identity();
 
     app.reset_thread_event_state().await;
-    app.thread_event_channels
+    app.threads
+        .thread_event_channels
         .insert(agent_thread_id, ThreadEventChannel::new(/*capacity*/ 1));
     app.upsert_agent_picker_thread(
         agent_thread_id,
@@ -244,7 +259,7 @@ async fn delayed_synthetic_warning_does_not_reach_recreated_thread() -> Result<(
         &["Nia [researcher]".to_string()]
     );
     {
-        let store = app.thread_event_channels[&agent_thread_id]
+        let store = app.threads.thread_event_channels[&agent_thread_id]
             .store
             .lock()
             .await;

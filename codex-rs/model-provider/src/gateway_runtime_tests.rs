@@ -156,7 +156,10 @@ async fn gateway_keeps_primary_and_gateway_auth_without_registration(mode: Runti
         // transport destinations so production catalog/Responses clients reach the fixture.
         provider.info.base_url = Some(server.uri());
         provider.info.model_catalog_url = Some(format!("{}/models", server.uri()).into());
-        let models = provider.models_manager_without_cache(/*config_model_catalog*/ None);
+        let models = provider.models_manager_without_cache(
+            /*config_model_catalog*/ None,
+            /*custom_models*/ Default::default(),
+        );
         models.set_api_key_model_discovery_enabled(/*enabled*/ true);
         let catalog = models
             .raw_model_catalog(
