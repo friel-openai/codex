@@ -99,8 +99,7 @@ pub(super) async fn create_thread(
             return Err(error);
         }
     }
-    let writer_id = Arc::downgrade(&writer_lock);
-    store
+    let writer_id = store
         .insert_live_recorder(
             thread_id,
             recorder,
@@ -465,8 +464,7 @@ pub(super) async fn resume_thread(
             ),
         });
     }
-    let writer_id = Arc::downgrade(&writer_lock);
-    store
+    let writer_id = store
         .insert_live_recorder(
             params.thread_id,
             recorder,
@@ -1224,7 +1222,7 @@ async fn live_writer_parts_for(
         // Shutdown and reopen reuse the thread ID. Check the writer while holding
         // the same per-thread lock that protects enqueue, before recovering it.
         if let Some(expected) = expected_writer
-            && !expected.ptr_eq(&Arc::downgrade(&entry.writer_lock))
+            && !expected.lock.ptr_eq(&Arc::downgrade(&entry.writer_lock))
         {
             return Err(ThreadStoreError::Conflict {
                 message: format!(
@@ -1347,7 +1345,10 @@ async fn write_and_project_reserved(
             }
             RolloutWriteOp::Flush => return Ok(()),
             RolloutWriteOp::Persist => {
-                recorder.persist().await.map_err(thread_store_io_error)?;
+                if let Err(error) = recorder.persist().await {
+                    mark_paginated_write_failure(store, thread_id).await;
+                    return Err(thread_store_io_error(error));
+                }
                 let mut live_recorders = store.live_recorders.lock().await;
                 let entry = live_recorders
                     .get_mut(&thread_id)
@@ -1366,7 +1367,14 @@ async fn write_and_project_reserved(
             )
             .await?;
         }
-        durable_write(&recorder, write_op, cursor).await?;
+        if let Err(error) = durable_write(&recorder, write_op, cursor).await {
+            // Realtime seals can retry the same flush if opening a directory
+            // failed. A rejected append or failed writeback is never retryable.
+            if !is_flush || recorder.check_writer_failure().is_err() {
+                mark_paginated_write_failure(store, thread_id).await;
+            }
+            return Err(error);
+        }
     }
     if inherited_legacy_reference {
         disable_inherited_legacy_history_projection(store, thread_id, rollout_id).await?;
@@ -1471,6 +1479,15 @@ pub(super) async fn invalidate_segmented_legacy_projection(
     if let Some(entry) = store.live_recorders.lock().await.get_mut(&thread_id) {
         entry.legacy_history_projection_enabled = false;
         entry.legacy_history_builder_needs_rebuild = true;
+    }
+}
+
+/// Called under the per-thread writer reservation, before any SQLite metadata updates.
+async fn mark_paginated_write_failure(store: &LocalThreadStore, thread_id: ThreadId) {
+    if let Some(entry) = store.live_recorders.lock().await.get(&thread_id)
+        && entry.history_mode == ThreadHistoryMode::Paginated
+    {
+        entry.write_failed.send_replace(true);
     }
 }
 
