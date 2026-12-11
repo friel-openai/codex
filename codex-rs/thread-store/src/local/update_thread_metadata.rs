@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::path::PathBuf;
 
+use chrono::DateTime;
 use chrono::Utc;
 use codex_protocol::SanitizedGitUrl;
 use codex_protocol::ThreadId;
@@ -676,8 +677,11 @@ async fn metadata_for_missing_sqlite_row(
     rollout_path_archived: bool,
     patch: &ThreadMetadataPatch,
 ) -> ThreadStoreResult<codex_state::ThreadMetadata> {
+    let (history_mode, attached_thread_parent_id, session_created_at) =
+        canonical_history_mode_and_attachment(store, thread_id, rollout_path).await?;
     let created_at = patch
         .created_at
+        .or(session_created_at)
         .or(patch.updated_at)
         .unwrap_or_else(Utc::now);
     let builder = ThreadMetadataBuilder::new(
@@ -687,8 +691,6 @@ async fn metadata_for_missing_sqlite_row(
         patch.source.clone().unwrap_or(SessionSource::Unknown),
     )
     .with_model_provider(patch.model_provider.clone());
-    let (history_mode, attached_thread_parent_id) =
-        canonical_history_mode_and_attachment(store, thread_id, rollout_path).await?;
     let builder = builder
         .with_history_mode(history_mode)
         .with_thread_source(patch.thread_source.clone().flatten())
@@ -709,13 +711,14 @@ async fn canonical_history_mode_and_attachment(
     store: &LocalThreadStore,
     thread_id: ThreadId,
     rollout_path: &Path,
-) -> ThreadStoreResult<(ThreadHistoryMode, Option<ThreadId>)> {
+) -> ThreadStoreResult<(ThreadHistoryMode, Option<ThreadId>, Option<DateTime<Utc>>)> {
     if let Some((path, meta)) = live_writer::unpersisted_session_meta(store, thread_id).await
         && path == rollout_path
     {
         return Ok((
             meta.history_mode,
             meta.forked_from_id.filter(|_| meta.attached_thread),
+            crate::thread_metadata_sync::parse_session_timestamp(&meta.timestamp),
         ));
     }
     let session_meta = match read_session_meta_line(rollout_path).await {
@@ -724,16 +727,25 @@ async fn canonical_history_mode_and_attachment(
             if codex_rollout::existing_rollout_path(rollout_path)
                 .await
                 .is_none()
-                && let Some(history_mode) = store
+                && let Some((history_mode, created_at)) = store
                     .live_recorders
                     .lock()
                     .await
                     .get(&thread_id)
-                    .map(|entry| entry.history_mode)
+                    .filter(|entry| entry.recorder.rollout_path() == rollout_path)
+                    .map(|entry| {
+                        (
+                            entry.history_mode,
+                            entry
+                                .recorder
+                                .creation_timestamp()
+                                .and_then(crate::thread_metadata_sync::parse_session_timestamp),
+                        )
+                    })
             {
                 // The live writer retains the canonical mode selected before its deferred
                 // SessionMeta reaches JSONL.
-                return Ok((history_mode, None));
+                return Ok((history_mode, None, created_at));
             }
             return Err(ThreadStoreError::Internal {
                 message: format!(
@@ -756,6 +768,7 @@ async fn canonical_history_mode_and_attachment(
             .meta
             .forked_from_id
             .filter(|_| session_meta.meta.attached_thread),
+        crate::thread_metadata_sync::parse_session_timestamp(&session_meta.meta.timestamp),
     ))
 }
 
