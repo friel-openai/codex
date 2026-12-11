@@ -3037,7 +3037,10 @@ mod tests {
         let replacement_rpc = replacement.client.rpc_client_without_recovery().unwrap();
         let bound = original.initial_recovery_view(CancellationToken::new());
         let process_id = ProcessId::from("start-without-receipt");
-        let starting = bound.start_process(controlled_start_params(process_id.clone()), None);
+        let starting = bound.start_process(
+            controlled_start_params(process_id.clone()),
+            crate::ExecStartOptions::default(),
+        );
         tokio::pin!(starting);
         assert!(futures::poll!(starting.as_mut()).is_pending());
         assert!(matches!(
@@ -3105,7 +3108,10 @@ mod tests {
                 }))
                 .unwrap();
             let process_id = ProcessId::from("must-not-dispatch");
-            let starting = bound.start_process(controlled_start_params(process_id.clone()), None);
+            let starting = bound.start_process(
+                controlled_start_params(process_id.clone()),
+                crate::ExecStartOptions::default(),
+            );
             tokio::pin!(starting);
             assert!(futures::poll!(starting.as_mut()).is_pending());
             timeout(Duration::from_secs(5), async {
@@ -3175,7 +3181,10 @@ mod tests {
                 params: None,
             }))
             .unwrap();
-        let queued = bound.start_process(controlled_start_params(ProcessId::from("queued")), None);
+        let queued = bound.start_process(
+            controlled_start_params(ProcessId::from("queued")),
+            crate::ExecStartOptions::default(),
+        );
         tokio::pin!(queued);
         assert!(futures::poll!(queued.as_mut()).is_pending());
         let rpc = peer.client.rpc_client_without_recovery().unwrap();
@@ -3207,7 +3216,10 @@ mod tests {
             .initial_recovery_view(CancellationToken::new())
             .with_dispatch_admission(Arc::clone(&next_admission))
             .unwrap();
-        let started = next.start_process(controlled_start_params(ProcessId::from("sent")), None);
+        let started = next.start_process(
+            controlled_start_params(ProcessId::from("sent")),
+            crate::ExecStartOptions::default(),
+        );
         tokio::pin!(started);
         assert!(futures::poll!(started.as_mut()).is_pending());
         let request = match timeout(Duration::from_secs(5), peer.requests.recv())
@@ -3271,9 +3283,12 @@ mod tests {
                 .is_ok()
         );
         assert!(
-            next.start_process(controlled_start_params(ProcessId::from("later")), None)
-                .await
-                .is_err()
+            next.start_process(
+                controlled_start_params(ProcessId::from("later")),
+                crate::ExecStartOptions::default(),
+            )
+            .await
+            .is_err()
         );
         let terminate = session.terminate();
         tokio::pin!(terminate);
