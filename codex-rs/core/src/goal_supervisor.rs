@@ -282,7 +282,7 @@ pub(crate) async fn restart_active_helper_for_execution_settings_change(session:
         .services
         .local_agent_runtime
         .control(session.session_id())
-        .shutdown_live_agent(active_helper_id)
+        .shutdown_registered_agent(active_helper_id)
         .await
     {
         warn!(

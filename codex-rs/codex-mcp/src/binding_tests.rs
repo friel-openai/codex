@@ -465,13 +465,14 @@ async fn stale_prepared_call_does_not_run_preparation_or_admission() {
         .expect("refresh tool catalog");
     let prepared_side_effect_ran = Arc::new(AtomicBool::new(false));
     let marker = Arc::clone(&prepared_side_effect_ran);
-    let execution_started = AtomicBool::new(false);
+    let execution_started = Arc::new(AtomicBool::new(false));
+    let started = Arc::clone(&execution_started);
 
     prepared
         .call_with_admission(
             /*requested_timeout*/ None,
-            || {
-                execution_started.store(true, Ordering::SeqCst);
+            move || {
+                started.store(true, Ordering::SeqCst);
                 Ok(())
             },
             || async move {

@@ -40,9 +40,12 @@ pub(crate) fn exec_environment_for_input(
             }
             _ => None,
         };
-        let result =
-            resolve_tool_environment(&invocation.step_context.environments, selection.as_deref())
-                .map(ToolEnvironments::single_executor);
+        let result = invocation
+            .step_context
+            .environments
+            .resolve_env(selection.as_deref())
+            .map(ToolEnvironments::single_executor)
+            .map_err(FunctionCallError::from);
         if result.is_ok() {
             return result;
         }

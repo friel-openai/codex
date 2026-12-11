@@ -1766,6 +1766,7 @@ impl App {
                 notification,
             } => {
                 if self
+                    .threads
                     .thread_event_channels
                     .get(&thread_id)
                     .is_some_and(|channel| channel_identity.matches(channel))
