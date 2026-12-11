@@ -5722,10 +5722,14 @@ async fn reconstruction_preserves_legacy_only_review_input_applicability() {
     assert_eq!(predecessor.retained_context, thread_owned);
 }
 
-#[test_case(false; "thread-owned fallback")]
-#[test_case(true; "ordinary guardian backup")]
+#[test_case(false, false; "thread-owned fallback")]
+#[test_case(false, true; "thread-owned fallback with saved sequences")]
+#[test_case(true, false; "ordinary guardian backup")]
 #[tokio::test]
-async fn migration_preserves_review_eviction_under_current_model_policy(has_guardian_backup: bool) {
+async fn migration_preserves_review_eviction_under_current_model_policy(
+    has_guardian_backup: bool,
+    saved_sequences: bool,
+) {
     let home = tempfile::tempdir().expect("isolated CODEX_HOME");
     let (session, mut turn_context) = make_session_and_context().await;
     turn_context.history_mode = ThreadHistoryMode::Paginated;
@@ -5747,21 +5751,28 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
         None,
         codex_protocol::openai_models::TruncationPolicyConfig::bytes(small_budget).into(),
     );
-    // Fill TranscriptHistory's non-user byte limit exactly. Counting a replay-only
-    // sequence on either output would evict the baseline before the rollback.
-    let stored_bytes = |item: &ResponseItem| {
+    let replacement = |text| {
+        let items = vec![opaque.clone(), output("baseline", text)];
+        if saved_sequences {
+            annotated(items)
+        } else {
+            items.into_iter().map(ResponseItemEnvelope::new).collect()
+        }
+    };
+    // Fill TranscriptHistory's non-user byte limit exactly. Saved sequences count
+    // toward the limit, but ones assigned only during model replay must not.
+    let stored_bytes = |entry: &ResponseItemEnvelope| {
         std::mem::size_of::<ResponseItemEnvelope>()
-            + serde_json::to_vec(item).unwrap().len()
-            + b"null".len()
+            + serde_json::to_vec(&entry.item).unwrap().len()
+            + serde_json::to_vec(&entry.metadata).unwrap().len()
     };
     let remaining = 4 * 1024 * 1024
-        - stored_bytes(&truncated)
-        - stored_bytes(&output("baseline", String::new()));
-    let baseline_output = output("baseline", "x".repeat(remaining));
-    let guardian_baseline =
-        codex_history::GuardianHistoryCheckpoint(vec![baseline_output.clone().into()]);
-    let baseline = vec![opaque, baseline_output];
-    let mut checkpoint = checkpoint_compacted(baseline.clone());
+        - stored_bytes(&truncated.into())
+        - stored_bytes(&replacement(String::new())[1]);
+    let baseline = replacement("x".repeat(remaining));
+    let guardian_baseline = codex_history::GuardianHistoryCheckpoint(vec![baseline[1].clone()]);
+    let mut checkpoint = checkpoint_compacted(Vec::new());
+    checkpoint.replacement_history = Some(baseline);
     checkpoint.guardian_history = has_guardian_backup.then(|| guardian_baseline.clone());
     checkpoint.resume_metadata = Some(codex_history::CompactionResumeMetadata {
         next_item_ordinal: None,
