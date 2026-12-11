@@ -1236,9 +1236,10 @@ async fn persist_thread_environment_for_resume(
         .iter()
         .rev()
         .find_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                Some(&event.thread_settings)
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } => Some(&event.thread_settings),
             _ => None,
         })
         .expect("persisted thread settings");
@@ -1673,7 +1674,6 @@ async fn on_event_updates_status_from_failed_task_complete() {
             misalignment: None,
             message: "boom".to_string(),
             codex_error_info: None,
-            rejected_audio_file_ids: Vec::new(),
         }),
         completed_at: None,
         duration_ms: None,
@@ -2330,7 +2330,7 @@ async fn queue_only_send_keeps_source_tool_call_id_in_evicted_mailbox() {
             input: AgentInput::Message {
                 message: AgentMessage::Plaintext("queued".to_string()),
                 mode: MessageDeliveryMode::QueueOnly,
-                source_tool_call_id: Some("sending-call".to_string()),
+                source_tool_call_id: Some("sending-call".into()),
             },
             start_options: Default::default(),
         })
@@ -3276,9 +3276,13 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
             let approval_turn_id = "recovery-turn";
             turn_state.lock().await.insert_pending_approval(
                 "pending during recovery".to_owned(),
-                approval_tx,
-                codex_protocol::approvals::ExecApprovalKind::Command,
-                approval_turn_id.to_owned(),
+                crate::state::PendingApproval {
+                    sender: approval_tx,
+                    kind: codex_protocol::approvals::ExecApprovalKind::Command,
+                    turn_id: approval_turn_id.to_owned(),
+                    command: Default::default(),
+                },
+                /*timeout_pause*/ None,
             );
             *broken_thread.session.active_turn.lock().await = Some(active_turn);
             let recording_context = broken_thread.session.new_inject_items_context().await;
@@ -3307,18 +3311,19 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
                 &active.as_ref().expect("active turn preserved").turn_state,
                 &turn_state,
             ));
-            drop(active);
             assert!(matches!(
                 approval_rx.try_recv(),
                 Err(tokio::sync::oneshot::error::TryRecvError::Empty)
             ));
             assert!(
-                turn_state
-                    .lock()
+                active
+                    .as_ref()
+                    .expect("active turn preserved")
+                    .take_pending_approval("pending during recovery", Some(approval_turn_id))
                     .await
-                    .remove_pending_approval("pending during recovery", Some(approval_turn_id))
                     .is_some()
             );
+            drop(active);
             *broken_thread.session.active_turn.lock().await = None;
             expected_live.push(concurrent_marker.clone());
             expected_persisted.push(&concurrent_marker);
@@ -3795,10 +3800,10 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
             .filter(|item| {
                 matches!(
                     item,
-                    RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+                    RolloutItem::EventMsg { event: EventMsg::ItemCompleted(ItemCompletedEvent {
                         item: TurnItem::UserMessage(message),
                         ..
-                    })) if message.content == text_input("cold v1 delivery")
+                    }), .. } if message.content == text_input("cold v1 delivery")
                         .iter().map(ResolvedUserInput::to_user_input).collect::<Vec<_>>()
                 )
             })
@@ -7016,7 +7021,7 @@ async fn spawn_agent_can_fork_parent_thread_history_with_sanitized_items() {
     let first_child_turn_index = physical_items
         .iter()
         .position(|item| {
-            matches!(item, RolloutItem::EventMsg(EventMsg::TurnStarted(event))
+            matches!(item, RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. }
                 if event.turn_id == child_turn_id)
         })
         .expect("child rollout should persist its turn-start boundary");
@@ -8413,7 +8418,10 @@ async fn reference_backed_fork_persists_assignment_after_settings_across_resume(
         .position(|item| {
             matches!(
                 item,
-                RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_))
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadSettingsApplied(_),
+                    ..
+                }
             )
         })
         .expect("child should persist effective settings");
@@ -12207,7 +12215,7 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
         .enumerate()
         .find_map(|(index, line)| {
             let line = codex_rollout::parse_rollout_line(line).expect("valid seed record");
-            (index > 1 && matches!(&line.item, RolloutItem::EventMsg(_))).then(|| {
+            (index > 1 && matches!(&line.item, RolloutItem::EventMsg { event: _, .. })).then(|| {
                 (
                     index,
                     line.ordinal.expect("explicit ordinary event ordinal"),
@@ -13591,6 +13599,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
         start_options,
         TurnStartOptions {
             turn_trigger: None,
+            inferred_workspace_kind: None,
             final_output_json_schema: None,
             direct_only_tool_namespaces: None,
             service_tier: None,

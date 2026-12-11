@@ -1011,6 +1011,60 @@ async fn imported_legacy_fork_validation_preserves_missing_and_stale_source_meta
 }
 
 #[tokio::test]
+async fn legacy_backfill_sentinel_does_not_skip_later_segments_as_replay() {
+    let home = TempDir::new().expect("temp dir");
+    let store = projection_store(home.path()).await;
+    let thread_id = ThreadId::default();
+    let first = home.path().join("first.jsonl");
+    let second = home.path().join("second.jsonl");
+    fs::write(
+        &first,
+        format!(
+            "{}\n{}\n",
+            rollout_line(/*ordinal*/ None, turn_started("turn-1")),
+            rollout_line(/*ordinal*/ None, legacy_user_message("question")),
+        ),
+    )
+    .expect("write first segment");
+    fs::write(
+        &second,
+        format!(
+            "{}\n{}\n",
+            rollout_line(/*ordinal*/ None, legacy_agent_message("answer")),
+            rollout_line(/*ordinal*/ None, turn_completed("turn-1")),
+        ),
+    )
+    .expect("write second segment");
+
+    crate::local::thread_history::begin_legacy_projection_backfill(&store, thread_id)
+        .await
+        .expect("begin backfill");
+    let mut builder = ThreadHistoryBuilder::new();
+    super::materialize_legacy_to_sqlite_backfill(
+        &store,
+        thread_id,
+        &first,
+        &mut builder,
+        /*complete*/ false,
+    )
+    .await
+    .expect("project predecessor");
+    super::materialize_legacy_to_sqlite(&store, thread_id, &second, &mut builder)
+        .await
+        .expect("finish backfill");
+    let pool = codex_state::open_thread_history_db(&store.config.sqlite)
+        .await
+        .expect("open history");
+    let size = fs::metadata(&second)
+        .expect("second segment metadata")
+        .len();
+    assert_eq!(
+        projection_state(&pool, thread_id).await,
+        (i64::try_from(size).unwrap(), 4)
+    );
+}
+
+#[tokio::test]
 async fn legacy_projection_materializes_visible_messages_without_rollout_ordinals() {
     assert_legacy_projection_materializes_visible_messages_without_rollout_ordinals(false).await;
 }
@@ -3160,7 +3214,7 @@ async fn active_turn_stores_only_its_start_position() {
         frozen_end as u64
     );
     assert!(prepared.model_context.iter().any(|item| {
-        matches!(item, RolloutItem::EventMsg(EventMsg::TurnStarted(event)) if event.turn_id == "turn-1")
+        matches!(item, RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. } if event.turn_id == "turn-1")
     }));
     // The writer exports the immutable prefix; another store imports it without acquiring
     // mutable ownership. App-server fork handoff uses this protocol for an active source.
@@ -4122,7 +4176,7 @@ async fn ephemeral_supervisor_context_does_not_open_older_predecessors() {
         "ephemeral fork must reuse the source-backed latest turn"
     );
     assert!(ordinary.response_history.iter().any(|item| {
-        matches!(item, RolloutItem::EventMsg(EventMsg::TurnStarted(start)) if start.turn_id == "current-turn")
+        matches!(item, RolloutItem::EventMsg { event: EventMsg::TurnStarted(start), .. } if start.turn_id == "current-turn")
     }), "ordinary forks retain the in-progress-turn seed");
     drop(ordinary);
 
@@ -4144,7 +4198,7 @@ async fn ephemeral_supervisor_context_does_not_open_older_predecessors() {
     );
     assert!(durable.frozen_segment.is_some());
     assert!(durable.response_history.iter().any(|item| {
-        matches!(item, RolloutItem::EventMsg(EventMsg::TurnStarted(start)) if start.turn_id == "current-turn")
+        matches!(item, RolloutItem::EventMsg { event: EventMsg::TurnStarted(start), .. } if start.turn_id == "current-turn")
     }));
     drop(durable);
 
@@ -4302,7 +4356,7 @@ async fn latest_context_forks_preserve_turn_started_before_checkpoint_and_child_
             .await
             .expect("prepare latest context fork");
         assert!(prepared.response_history.iter().any(|item| matches!(item,
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event))
+            RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. }
                 if event.turn_id == "open-turn" && event.root_turn_id.as_deref() == Some("root-turn")
         )), "fork must seed the open turn even when its start precedes the checkpoint");
         if !ephemeral {
@@ -4451,6 +4505,7 @@ fn certified_test_checkpoint(message: &str) -> CertifiedSegmentStateCheckpoint {
         ThreadSettingsAppliedEvent {
             thread_id: None,
             thread_settings: ThreadSettingsSnapshot {
+                spawn_service_tier_override: None,
                 model: "test-model".to_string(),
                 model_provider_id: "test-provider".to_string(),
                 service_tier: None,
@@ -6790,6 +6845,7 @@ async fn stateful_legacy_projection_removes_rolled_back_turns_and_items() {
     super::super::thread_history::apply_projection(
         &store,
         thread_id,
+        /*rollout_path*/ None,
         /*start_offset*/ 0,
         u64::try_from(items.len()).expect("fixture length"),
         /*initial_ordinal*/ 0,
@@ -7836,6 +7892,7 @@ async fn apply_history_changes(
     super::super::thread_history::apply_projection(
         store,
         thread_id,
+        /*rollout_path*/ None,
         start_byte_offset,
         end_byte_offset,
         ordinal,

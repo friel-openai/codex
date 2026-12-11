@@ -6,8 +6,10 @@ use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolPayload;
 use crate::turn_diff_tracker::TurnDiffTracker;
+use codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem;
 use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
 use codex_protocol::dynamic_tools::DynamicToolNamespaceSpec;
+use codex_protocol::dynamic_tools::DynamicToolResponse;
 use codex_protocol::items::TurnItem;
 use codex_protocol::protocol::EventMsg;
 use pretty_assertions::assert_eq;
@@ -38,23 +40,14 @@ fn remote_host_is_not_inferred_from_local_sidebar_key() {
     assert!(listing.source_section("absent").unwrap().is_none());
 }
 
-/// Error text never becomes a placement confirmation.
-#[test]
-fn failed_tool_response_is_not_decoded_as_success() {
-    let response = DynamicToolResponse {
-        success: false,
-        content_items: vec![DynamicToolCallOutputContentItem::InputText {
-            text: "unavailable".to_string(),
-        }],
-    };
-    assert!(decode::<Listing>(response).is_err());
-}
-
-/// Advertised capabilities alone permit the real dynamic request transport.
-#[test_case::test_case(true, "inherited"; "confirmed")]
-#[test_case::test_case(false, "failed"; "rejected")]
+/// Even valid receipt JSON must not confirm a failed move, in either reply format.
+#[test_case::test_case(false, true, "inherited"; "text confirmed")]
+#[test_case::test_case(false, false, "failed"; "text rejected")]
+#[test_case::test_case(true, true, "inherited"; "structured confirmed")]
+#[test_case::test_case(true, false, "failed"; "structured rejected")]
 #[tokio::test]
 async fn placement_uses_client_routing_and_reports_move_result(
+    structured: bool,
     move_succeeds: bool,
     expected_status: &str,
 ) {
@@ -89,7 +82,7 @@ async fn placement_uses_client_routing_and_reports_move_result(
         turn,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-        call_id: "placement-test".to_string(),
+        call_id: "placement-test".into(),
         native_call: None,
         environments: ToolEnvironments::All,
         tool_name: ToolName::namespaced("frodex", "fork_thread"),
@@ -127,17 +120,20 @@ async fn placement_uses_client_routing_and_reports_move_result(
                 );
                 (call.arguments.clone(), move_succeeds)
             };
-            session
-                .notify_dynamic_tool_response(
-                    &call.id,
-                    DynamicToolResponse {
-                        content_items: vec![DynamicToolCallOutputContentItem::InputText {
-                            text: value.to_string(),
-                        }],
-                        success,
-                    },
-                )
-                .await;
+            let result = if structured {
+                DynamicToolCallResult::StructuredContent {
+                    structured_content: value,
+                    success,
+                }
+            } else {
+                DynamicToolCallResult::ContentItems(DynamicToolResponse {
+                    content_items: vec![DynamicToolCallOutputContentItem::InputText {
+                        text: value.to_string(),
+                    }],
+                    success,
+                })
+            };
+            session.notify_dynamic_tool_response(&call.id, result).await;
             requests += 1;
         }
     };
@@ -419,7 +415,7 @@ async fn desktop_session(
             turn,
             cancellation_token: CancellationToken::new(),
             tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-            call_id: "explicit-section-test".to_string(),
+            call_id: "explicit-section-test".into(),
             native_call: None,
             environments: ToolEnvironments::All,
             tool_name: ToolName::namespaced("frodex", "fork_thread"),
@@ -455,12 +451,12 @@ async fn reply_to_desktop(
             .session
             .notify_dynamic_tool_response(
                 &call.id,
-                DynamicToolResponse {
+                DynamicToolCallResult::ContentItems(DynamicToolResponse {
                     content_items: vec![DynamicToolCallOutputContentItem::InputText {
                         text: response.to_string(),
                     }],
                     success,
-                },
+                }),
             )
             .await;
         return;
@@ -478,7 +474,7 @@ async fn timed_out_request_finishes_pending_dynamic_call() {
         turn,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-        call_id: "timeout-test".to_string(),
+        call_id: "timeout-test".into(),
         native_call: None,
         environments: ToolEnvironments::All,
         tool_name: ToolName::namespaced("frodex", "fork_thread"),
@@ -530,7 +526,7 @@ async fn opt_out_makes_no_desktop_request() {
         turn,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-        call_id: "opt-out-test".to_string(),
+        call_id: "opt-out-test".into(),
         native_call: None,
         environments: ToolEnvironments::All,
         tool_name: ToolName::namespaced("frodex", "fork_thread"),
@@ -563,7 +559,7 @@ async fn missing_active_turn_returns_without_a_client_request() {
         turn,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-        call_id: "ended-turn-test".to_string(),
+        call_id: "ended-turn-test".into(),
         native_call: None,
         environments: ToolEnvironments::All,
         tool_name: ToolName::namespaced("frodex", "fork_thread"),

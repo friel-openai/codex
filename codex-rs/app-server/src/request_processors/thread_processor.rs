@@ -5862,7 +5862,10 @@ impl ThreadRequestProcessor {
                         }));
                     }
                     RolloutItem::RolloutReference(_) => return Ok(None),
-                    RolloutItem::EventMsg(EventMsg::TurnStarted(_)) => {
+                    RolloutItem::EventMsg {
+                        event: EventMsg::TurnStarted(_),
+                        ..
+                    } => {
                         started_turns += 1;
                     }
                     _ => {}
@@ -6048,7 +6051,13 @@ impl ThreadRequestProcessor {
                 let has_available_older_reference = materialized.has_older_reference;
                 if has_available_older_reference
                     && !items.iter().any(|item| {
-                        matches!(item, RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_)))
+                        matches!(
+                            item,
+                            RolloutItem::EventMsg {
+                                event: EventMsg::ThreadRolledBack(_),
+                                ..
+                            }
+                        )
                     })
                     && let Some(generation) = generation.as_ref()
                     && LegacyRolloutGeneration::capture(rollout_path).await? == *generation
@@ -8665,13 +8674,26 @@ impl ThreadRequestProcessor {
                     },
                 ));
                 let model_context = Arc::make_mut(&mut prepared.model_context);
-                model_context
-                    .retain(|item| !matches!(item, RolloutItem::EventMsg(EventMsg::TokenCount(_))));
+                model_context.retain(|item| {
+                    !matches!(
+                        item,
+                        RolloutItem::EventMsg {
+                            event: EventMsg::TokenCount(_),
+                            ..
+                        }
+                    )
+                });
                 model_context.push(token_usage.clone());
                 if include_turns {
                     let response_history = Arc::make_mut(&mut prepared.response_history);
                     response_history.retain(|item| {
-                        !matches!(item, RolloutItem::EventMsg(EventMsg::TokenCount(_)))
+                        !matches!(
+                            item,
+                            RolloutItem::EventMsg {
+                                event: EventMsg::TokenCount(_),
+                                ..
+                            }
+                        )
                     });
                     response_history.push(token_usage);
                 }
@@ -9212,15 +9234,18 @@ impl ThreadRequestProcessor {
                 let projected_turn_ids: HashSet<_> = response_history_items
                     .iter()
                     .filter_map(|item| match item {
-                        RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
-                            Some(event.turn_id.as_str())
-                        }
-                        RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => {
-                            Some(event.turn_id.as_str())
-                        }
-                        RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
-                            event.turn_id.as_deref()
-                        }
+                        RolloutItem::EventMsg {
+                            event: EventMsg::TurnStarted(event),
+                            ..
+                        } => Some(event.turn_id.as_str()),
+                        RolloutItem::EventMsg {
+                            event: EventMsg::TurnComplete(event),
+                            ..
+                        } => Some(event.turn_id.as_str()),
+                        RolloutItem::EventMsg {
+                            event: EventMsg::TurnAborted(event),
+                            ..
+                        } => event.turn_id.as_deref(),
                         _ => None,
                     })
                     .collect();
@@ -9889,7 +9914,13 @@ fn reconstruct_paginated_thread_turns(
     let mut projected_items: HashMap<String, Vec<ThreadItem>> = HashMap::new();
     let mut item_timestamps = ThreadItemTimestampsById::new();
     for item in items {
-        if matches!(item, RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_))) {
+        if matches!(
+            item,
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadRolledBack(_),
+                ..
+            }
+        ) {
             let changes = builder.handle_rollout_item_with_changes(item);
             for turn_id in changes.removed_turn_ids {
                 projected_items.remove(&turn_id);
@@ -9898,7 +9929,11 @@ fn reconstruct_paginated_thread_turns(
         } else {
             builder.handle_rollout_item(item);
         }
-        if let RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) = item {
+        if let RolloutItem::EventMsg {
+            event: EventMsg::ItemCompleted(event),
+            ..
+        } = item
+        {
             let mut materialized_item = ThreadItem::from(event);
             let timestamps = item_timestamps
                 .entry((event.turn_id.clone(), materialized_item.id().to_string()))

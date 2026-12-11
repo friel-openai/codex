@@ -164,13 +164,25 @@ impl DynamicToolHandler {
     }
 }
 
-enum DynamicToolOutput {
+pub(crate) enum DynamicToolOutput {
     ContentItems(FunctionToolOutput),
     /// The MCP-shaped value shared by optional observers and moved into Code Mode.
     StructuredContent(Value),
 }
 
 impl DynamicToolOutput {
+    /// Native callers need the full reply, not the potentially truncated log output.
+    /// A failed call may still contain well-formed JSON, so keep the outcome explicit.
+    pub(crate) fn into_text_result(self) -> Result<String, String> {
+        let (success, text) = match self {
+            Self::ContentItems(output) => (output.success == Some(true), output.into_text()),
+            Self::StructuredContent(result) => {
+                (result["isError"] == false, Self::native_text(&result))
+            }
+        };
+        if success { Ok(text) } else { Err(text) }
+    }
+
     fn from_response(
         response: DynamicToolCallResult,
     ) -> (Self, Vec<DynamicToolCallOutputContentItem>) {

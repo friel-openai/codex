@@ -11,7 +11,9 @@ use crate::server::McpServerConnectionIdentity;
 impl McpConnectionSet {
     pub(crate) fn has_failed_startup_for_retry(&self) -> bool {
         self.servers.values().any(|view| {
-            let client = &view.connection.client;
+            let Some(client) = view.connection.async_client() else {
+                return false;
+            };
             // Apps manages its own reconnects. Leave pending handshakes alone.
             client.startup_reconnect.is_none()
                 && !client.cancel_token.is_cancelled()
