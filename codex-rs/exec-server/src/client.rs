@@ -378,10 +378,12 @@ struct BoundTransport {
 }
 
 /// A scoped view remains valid only while its registration and turn are current.
+#[derive(Clone)]
 struct StartupRecoveryAuthority {
     registration_retired: CancellationToken,
     turn_revoked: CancellationToken,
     only_initial_transport: bool,
+    dispatch_admission: Option<Arc<crate::DispatchAdmission>>,
 }
 
 fn bound_transport_unavailable() -> ExecServerError {
@@ -613,6 +615,7 @@ impl LazyRemoteExecServerClient {
                     registration_retired: self.initial_recovery_retired.clone(),
                     turn_revoked,
                     only_initial_transport,
+                    dispatch_admission: None,
                 }))?,
             ),
             ..self.clone()
@@ -621,6 +624,20 @@ impl LazyRemoteExecServerClient {
 
     pub(crate) fn is_attachment_bound(&self) -> bool {
         self.bound_client.is_some()
+    }
+
+    pub(crate) fn with_dispatch_admission(
+        &self,
+        admission: Arc<crate::DispatchAdmission>,
+    ) -> Result<Self, ExecServerError> {
+        let client = self
+            .bound_client
+            .as_ref()
+            .ok_or_else(bound_transport_unavailable)?;
+        Ok(Self {
+            bound_client: Some(client.with_dispatch_admission(admission)?),
+            ..self.clone()
+        })
     }
 
     pub(crate) fn check_connected_view(&self) -> Result<(), ExecServerError> {
@@ -936,6 +953,39 @@ impl ExecServerClient {
         Ok(bound)
     }
 
+    fn with_dispatch_admission(
+        &self,
+        admission: Arc<crate::DispatchAdmission>,
+    ) -> Result<Self, ExecServerError> {
+        self.check_bound_transport()?;
+        let bound = self
+            .bound_transport
+            .as_ref()
+            .ok_or_else(bound_transport_unavailable)?;
+        let mut authority = bound
+            .startup_recovery
+            .clone()
+            .ok_or_else(bound_transport_unavailable)?;
+        if authority.dispatch_admission.is_some() {
+            return Err(bound_transport_unavailable());
+        }
+        authority.dispatch_admission = Some(admission);
+        let environment_info = OnceCell::new();
+        if let Some(info) = bound.environment_info.get() {
+            let _ = environment_info.set(Arc::clone(info));
+        }
+        let client = Self {
+            bound_transport: Some(Arc::new(BoundTransport {
+                rpc: Arc::clone(&bound.rpc),
+                environment_info,
+                startup_recovery: Some(authority),
+            })),
+            ..self.clone()
+        };
+        client.check_bound_transport()?;
+        Ok(client)
+    }
+
     fn check_bound_transport(&self) -> Result<(), ExecServerError> {
         if self.bound_transport.is_some() {
             self.rpc_client_without_recovery().map(drop)?;
@@ -951,18 +1001,29 @@ impl ExecServerClient {
         &'a self,
         can_dispatch: &'a (dyn Fn() -> bool + Sync),
         dispatched: Option<&'a AtomicBool>,
+        check_publication: bool,
     ) -> Option<RpcDispatchGuard<'a>> {
         let authority = self.initial_recovery_authority()?;
+        let admission = check_publication
+            .then_some(authority.dispatch_admission.as_deref())
+            .flatten();
         Some(RpcDispatchGuard {
             revoked: Box::pin(async move {
                 tokio::select! {
                     _ = authority.registration_retired.cancelled() => {}
                     _ = authority.turn_revoked.cancelled() => {}
+                    _ = async {
+                        match admission {
+                            Some(admission) => admission.cancellation().cancelled().await,
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => {}
                     _ = self.inner.retired.cancelled() => {}
                 }
             }),
             can_dispatch,
             dispatched,
+            admission,
         })
     }
 
@@ -1346,7 +1407,11 @@ impl ExecServerClient {
             .watch_missing(
                 missing,
                 present,
-                self.initial_recovery_dispatch_guard(&can_dispatch, /*dispatched*/ None),
+                self.initial_recovery_dispatch_guard(
+                    &can_dispatch,
+                    /*dispatched*/ None,
+                    /*check_publication*/ false,
+                ),
             )
             .await;
         self.check_bound_transport()?;
@@ -1796,7 +1861,9 @@ impl ExecServerClient {
         T: serde::de::DeserializeOwned,
     {
         let can_dispatch = || self.check_bound_transport().is_ok();
-        if let Some(guard) = self.initial_recovery_dispatch_guard(&can_dispatch, dispatched) {
+        if let Some(guard) =
+            self.initial_recovery_dispatch_guard(&can_dispatch, dispatched, method == EXEC_METHOD)
+        {
             return rpc_client
                 .call_guarded(method, params, call_timeout, guard)
                 .await;
@@ -2937,6 +3004,7 @@ mod tests {
                     registration_retired: CancellationToken::new(),
                     turn_revoked,
                     only_initial_transport: true,
+                    dispatch_admission: None,
                 }))
                 .unwrap()
         }
@@ -3091,6 +3159,264 @@ mod tests {
                 Err(mpsc::error::TryRecvError::Empty)
             ));
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn publication_admission_orders_process_enqueue_and_revocation() {
+        let mut peer = ControlledStartPeer::connect().await;
+        let admission = Arc::new(crate::DispatchAdmission::new());
+        let bound = peer
+            .initial_recovery_view(CancellationToken::new())
+            .with_dispatch_admission(Arc::clone(&admission))
+            .unwrap();
+        peer.outgoing
+            .try_send(JSONRPCMessage::Notification(JSONRPCNotification {
+                method: "queue-filler".to_string(),
+                params: None,
+            }))
+            .unwrap();
+        let queued = bound.start_process(controlled_start_params(ProcessId::from("queued")), None);
+        tokio::pin!(queued);
+        assert!(futures::poll!(queued.as_mut()).is_pending());
+        let rpc = peer.client.rpc_client_without_recovery().unwrap();
+        timeout(Duration::from_secs(5), async {
+            while rpc.pending_request_count().await != 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        admission.revoke();
+        assert!(
+            timeout(Duration::from_secs(5), queued)
+                .await
+                .unwrap()
+                .is_err()
+        );
+        assert!(matches!(
+            peer.requests.try_recv(),
+            Ok(JSONRPCMessage::Notification(_))
+        ));
+        assert!(matches!(
+            peer.requests.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+
+        let next_admission = Arc::new(crate::DispatchAdmission::new());
+        let next = peer
+            .initial_recovery_view(CancellationToken::new())
+            .with_dispatch_admission(Arc::clone(&next_admission))
+            .unwrap();
+        let started = next.start_process(controlled_start_params(ProcessId::from("sent")), None);
+        tokio::pin!(started);
+        assert!(futures::poll!(started.as_mut()).is_pending());
+        let request = match timeout(Duration::from_secs(5), peer.requests.recv())
+            .await
+            .unwrap()
+        {
+            Some(JSONRPCMessage::Request(request)) if request.method == EXEC_METHOD => request,
+            other => panic!("expected process/start, got {other:?}"),
+        };
+        timeout(
+            Duration::from_secs(5),
+            tokio::task::spawn_blocking(move || {
+                next_admission.revoke();
+            }),
+        )
+        .await
+        .expect("revocation must not wait for the remote response")
+        .unwrap();
+        peer._responses
+            .send(JsonRpcConnectionEvent::message(JSONRPCMessage::Response(
+                JSONRPCResponse {
+                    id: request.id,
+                    result: serde_json::to_value(ExecResponse {
+                        process_id: ProcessId::from("sent"),
+                        sandbox_type: None,
+                    })
+                    .unwrap(),
+                },
+            )))
+            .await
+            .unwrap();
+        let session = timeout(Duration::from_secs(5), started)
+            .await
+            .unwrap()
+            .unwrap();
+        let write = session.write(b"existing call".to_vec());
+        tokio::pin!(write);
+        assert!(futures::poll!(write.as_mut()).is_pending());
+        let write_request = match timeout(Duration::from_secs(5), peer.requests.recv())
+            .await
+            .unwrap()
+        {
+            Some(JSONRPCMessage::Request(request)) if request.method == EXEC_WRITE_METHOD => {
+                request
+            }
+            other => panic!("expected process/write, got {other:?}"),
+        };
+        peer._responses
+            .send(JsonRpcConnectionEvent::message(JSONRPCMessage::Response(
+                JSONRPCResponse {
+                    id: write_request.id,
+                    result: serde_json::json!({"status": "accepted"}),
+                },
+            )))
+            .await
+            .unwrap();
+        assert!(
+            timeout(Duration::from_secs(5), write)
+                .await
+                .unwrap()
+                .is_ok()
+        );
+        assert!(
+            next.start_process(controlled_start_params(ProcessId::from("later")), None)
+                .await
+                .is_err()
+        );
+        let terminate = session.terminate();
+        tokio::pin!(terminate);
+        assert!(futures::poll!(terminate.as_mut()).is_pending());
+        let terminate_request = match timeout(Duration::from_secs(5), peer.requests.recv())
+            .await
+            .unwrap()
+        {
+            Some(JSONRPCMessage::Request(request)) if request.method == EXEC_TERMINATE_METHOD => {
+                request
+            }
+            other => panic!("expected process/terminate, got {other:?}"),
+        };
+        peer._responses
+            .send(JsonRpcConnectionEvent::message(JSONRPCMessage::Response(
+                JSONRPCResponse {
+                    id: terminate_request.id,
+                    result: serde_json::json!({"running": false}),
+                },
+            )))
+            .await
+            .unwrap();
+        assert!(
+            timeout(Duration::from_secs(5), terminate)
+                .await
+                .unwrap()
+                .is_ok()
+        );
+        assert!(matches!(
+            peer.requests.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn publication_admission_orders_http_enqueue_and_preserves_trace() {
+        for stream in [false, true] {
+            let mut peer = ControlledStartPeer::connect().await;
+            let admission = Arc::new(crate::DispatchAdmission::new());
+            let bound = peer
+                .initial_recovery_view(CancellationToken::new())
+                .with_dispatch_admission(Arc::clone(&admission))
+                .unwrap();
+            peer.outgoing
+                .try_send(JSONRPCMessage::Notification(JSONRPCNotification {
+                    method: "queue-filler".into(),
+                    params: None,
+                }))
+                .unwrap();
+            let params: crate::protocol::HttpRequestParams = serde_json::from_value(serde_json::json!({
+                "method": "GET", "url": "https://example.test/mcp", "headers": [], "requestId": "queued"
+            })).unwrap();
+            let request = async {
+                if stream {
+                    bound.http_request_stream(params).await.map(|_| ())
+                } else {
+                    bound.http_request(params).await.map(|_| ())
+                }
+            };
+            tokio::pin!(request);
+            assert!(futures::poll!(request.as_mut()).is_pending());
+            let rpc = peer.client.rpc_client_without_recovery().unwrap();
+            timeout(Duration::from_secs(5), async {
+                while rpc.pending_request_count().await != 1 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            admission.revoke();
+            assert!(
+                timeout(Duration::from_secs(5), request)
+                    .await
+                    .unwrap()
+                    .is_err()
+            );
+            assert!(matches!(
+                peer.requests.try_recv(),
+                Ok(JSONRPCMessage::Notification(_))
+            ));
+            assert!(matches!(
+                peer.requests.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+        }
+
+        let mut peer = ControlledStartPeer::connect().await;
+        let admission = Arc::new(crate::DispatchAdmission::new());
+        let bound = peer
+            .initial_recovery_view(CancellationToken::new())
+            .with_dispatch_admission(Arc::clone(&admission))
+            .unwrap();
+        let traceparent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01";
+        let params: crate::protocol::HttpRequestParams =
+            serde_json::from_value(serde_json::json!({
+                "method": "GET", "url": "https://example.test/mcp", "requestId": "sent",
+                "headers": [{"name": "traceparent", "value": traceparent}]
+            }))
+            .unwrap();
+        let request = bound.http_request(params);
+        tokio::pin!(request);
+        assert!(futures::poll!(request.as_mut()).is_pending());
+        let sent = match timeout(Duration::from_secs(5), peer.requests.recv())
+            .await
+            .unwrap()
+        {
+            Some(JSONRPCMessage::Request(request))
+                if request.method == crate::protocol::HTTP_REQUEST_METHOD =>
+            {
+                request
+            }
+            other => panic!("expected HTTP request, got {other:?}"),
+        };
+        assert_eq!(
+            sent.trace
+                .as_ref()
+                .and_then(|trace| trace.traceparent.as_deref()),
+            Some(traceparent)
+        );
+        timeout(
+            Duration::from_secs(5),
+            tokio::task::spawn_blocking(move || admission.revoke()),
+        )
+        .await
+        .expect("revocation must not wait for the HTTP response")
+        .unwrap();
+        peer._responses
+            .send(JsonRpcConnectionEvent::message(JSONRPCMessage::Response(
+                JSONRPCResponse {
+                    id: sent.id,
+                    result: serde_json::json!({"status": 200, "headers": [], "bodyBase64": ""}),
+                },
+            )))
+            .await
+            .unwrap();
+        assert_eq!(
+            timeout(Duration::from_secs(5), request)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            200
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

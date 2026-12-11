@@ -56,6 +56,16 @@ pub(crate) struct McpRuntimeProjection {
     pub(crate) ready_selected_capability_roots: Vec<SelectedCapabilityRoot>,
     pub(crate) plugins_available: bool,
     pub(crate) selected_plugins: SelectedPluginSnapshot,
+    // Bound views for supported reads that found no executor MCP declarations.
+    pub(crate) empty_executor_configs: HashMap<String, Arc<codex_exec_server::Environment>>,
+    // Published registrations from successful reads on their bound executor transports.
+    pub(crate) executor_configs: HashMap<
+        String,
+        (
+            Arc<codex_exec_server::Environment>,
+            Vec<McpServerRegistration>,
+        ),
+    >,
 }
 
 pub(crate) enum McpEnvironmentScope<'a> {
@@ -125,6 +135,19 @@ pub struct McpManager {
 }
 
 impl McpManager {
+    /// Rejects unknown contributors rather than running them against a provisional selection.
+    pub(crate) fn unchanged_by_rootless_executor(
+        &self,
+        thread_store: &ExtensionData,
+        current_config: &McpConfig,
+    ) -> bool {
+        self.extensions
+            .mcp_server_contributors()
+            .iter()
+            .all(|contributor| {
+                contributor.unchanged_by_rootless_executor(thread_store, current_config)
+            })
+    }
     pub fn new(plugins_manager: Arc<PluginsManager>) -> Self {
         Self::new_with_extensions(
             plugins_manager,
@@ -349,6 +372,8 @@ impl McpManager {
                 ready_selected_capability_roots: Vec::new(),
                 plugins_available: false,
                 selected_plugins: Default::default(),
+                empty_executor_configs: HashMap::new(),
+                executor_configs: HashMap::new(),
             };
         }
         let plugins_config = &config.plugins;
@@ -598,6 +623,8 @@ impl McpManager {
             config: mcp_config,
             ready_selected_capability_roots: Vec::new(),
             plugins_available,
+            empty_executor_configs: HashMap::new(),
+            executor_configs: HashMap::new(),
             selected_plugins: SelectedPluginSnapshot {
                 plugins: selected_plugins,
                 hosted_plugin_display_names,
