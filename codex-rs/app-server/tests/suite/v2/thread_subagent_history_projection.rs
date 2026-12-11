@@ -230,6 +230,644 @@ async fn long_paginated_history_pages_match_cold_resume() -> Result<()> {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn compressed_348_source_full_replay_across_app_server_restart() -> Result<()> {
+    let fixture = build_compressed_348_source_fixture(false, false).await?;
+    let errors = measure_compressed_348_sources(&fixture, "disabled", "fork", None).await?;
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn default_migration_compressed_348_source_rotation_and_fork() -> Result<()> {
+    measure_default_migration_compressed_348_sources(false).await
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn default_migration_contiguous_348_source_rotation_and_fork() -> Result<()> {
+    measure_default_migration_compressed_348_sources(true).await
+}
+
+#[cfg(target_os = "linux")]
+async fn measure_default_migration_compressed_348_sources(contiguous: bool) -> Result<()> {
+    let baseline = std::env::var_os("FRODEX_BASELINE_APP_SERVER").map(PathBuf::from);
+    let mut errors = Vec::new();
+    let cases = if baseline.is_some() {
+        vec![
+            ("rotation", "baseline"),
+            ("rotation", "treatment"),
+            ("fork", "treatment"),
+            ("fork", "baseline"),
+        ]
+    } else {
+        vec![("rotation", "treatment"), ("fork", "treatment")]
+    };
+    for (topology, program) in cases {
+        let fixture = build_compressed_348_source_fixture(true, contiguous).await?;
+        let server = if program == "baseline" {
+            baseline.as_deref()
+        } else {
+            None
+        };
+        errors.extend(measure_compressed_348_sources(&fixture, program, topology, server).await?);
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+struct Compressed348Fixture {
+    home: TempDir,
+    parent_id: ThreadId,
+    child_id: ThreadId,
+    default_migration: bool,
+    contiguous: bool,
+    compressed_bytes: u64,
+    decoded_bytes: u64,
+    paths: Vec<PathBuf>,
+}
+
+#[cfg(target_os = "linux")]
+async fn build_compressed_348_source_fixture(
+    default_migration: bool,
+    contiguous: bool,
+) -> Result<Compressed348Fixture> {
+    use codex_protocol::SegmentId;
+    use codex_protocol::protocol::HistoryPosition;
+    use codex_protocol::protocol::RolloutReferenceItem;
+    use codex_rollout::RolloutLine;
+    use std::io::Write as _;
+
+    const COUNT: usize = 348;
+    let home = TempDir::new()?;
+    if default_migration {
+        assert!(codex_features::Feature::BackgroundPaginatedRolloutMigration.default_enabled());
+    }
+    let config = MockResponsesConfig::new("http://127.0.0.1:1");
+    let config = if default_migration {
+        config
+    } else {
+        config.disable_feature(codex_features::Feature::BackgroundPaginatedRolloutMigration)
+    };
+    config.write(home.path())?;
+    let parent = app_test_support::create_fake_paginated_rollout(
+        home.path(),
+        "2025-01-03T14-00-00",
+        "2025-01-03T14:00:00Z",
+        "synthetic parent",
+        Some("mock_provider"),
+        None,
+    )?;
+    let child = app_test_support::create_fake_paginated_rollout(
+        home.path(),
+        "2025-01-03T14-00-01",
+        "2025-01-03T14:00:01Z",
+        "synthetic child",
+        Some("mock_provider"),
+        None,
+    )?;
+    let parent_id = ThreadId::from_string(&parent)?;
+    let child_id = ThreadId::from_string(&child)?;
+    let parent_path = app_test_support::rollout_path(home.path(), "2025-01-03T14-00-00", &parent);
+    let child_path = app_test_support::rollout_path(home.path(), "2025-01-03T14-00-01", &child);
+    let parent_meta = codex_rollout::read_session_meta_line(&parent_path).await?;
+    let model_item = std::fs::read_to_string(&parent_path)?
+        .lines()
+        .filter_map(|line| codex_rollout::parse_rollout_line(line).ok())
+        .find_map(|line| matches!(&line.item, RolloutItem::ResponseItem(_)).then_some(line.item))
+        .expect("fixture model input");
+    let segment_ids = (0..COUNT).map(|_| SegmentId::new()).collect::<Vec<_>>();
+    let paths = segment_ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            if index + 1 == COUNT {
+                parent_path.clone()
+            } else {
+                home.path()
+                    .join(codex_rollout::ROTATED_ROLLOUT_SEGMENTS_SUBDIR)
+                    .join(parent_id.to_string())
+                    .join(id.to_string())
+                    .join(parent_path.file_name().unwrap())
+            }
+        })
+        .collect::<Vec<_>>();
+    for (index, path) in paths.iter().enumerate() {
+        let mut meta = parent_meta.clone();
+        meta.meta.segment_id = Some(segment_ids[index]);
+        let mut items = vec![RolloutItem::SessionMeta(Box::new(meta))];
+        if let Some(previous) = index.checked_sub(1) {
+            items.push(RolloutItem::RolloutReference(RolloutReferenceItem {
+                rollout_id: Some(parent_id),
+                rollout_path: paths[previous].clone(),
+                thread_id: Some(parent_id),
+                rollout_timestamp: None,
+                segment_id: Some(segment_ids[previous]),
+                max_depth: codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH,
+                nth_user_message: None,
+                compacted_replacement_history_filter_texts: None,
+            }));
+        }
+        items.push(model_item.clone());
+        let turn_id = format!("turn-{index}");
+        items.push(turn_started(&turn_id));
+        items.push(RolloutItem::EventMsg(EventMsg::ItemCompleted(
+            ItemCompletedEvent {
+                content_token_count: None,
+                thread_id: parent_id,
+                turn_id: turn_id.clone(),
+                item: CoreTurnItem::UserMessage(UserMessageItem {
+                    id: format!("user-{index}"),
+                    client_id: None,
+                    content: vec![codex_protocol::user_input::UserInput::Text {
+                        text: format!("segment {index}"),
+                        text_elements: Vec::new(),
+                    }],
+                }),
+                started_at_ms: Some(0),
+                completed_at_ms: 1,
+            },
+        )));
+        items.push(turn_completed(&turn_id));
+        if default_migration && index + 1 == COUNT {
+            items.push(RolloutItem::EventMsg(EventMsg::ItemCompleted(
+                ItemCompletedEvent {
+                    content_token_count: None,
+                    thread_id: parent_id,
+                    turn_id: "turn-343".to_string(),
+                    item: CoreTurnItem::UserMessage(UserMessageItem {
+                        id: "late-343".to_string(),
+                        client_id: None,
+                        content: vec![codex_protocol::user_input::UserInput::Text {
+                            text: "late inherited item".to_string(),
+                            text_elements: Vec::new(),
+                        }],
+                    }),
+                    started_at_ms: Some(0),
+                    completed_at_ms: 1,
+                },
+            )));
+        }
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        let mut file = std::fs::File::create(path)?;
+        for (offset, item) in items.into_iter().enumerate() {
+            writeln!(
+                file,
+                "{}",
+                serde_json::to_string(&RolloutLine {
+                    timestamp: "2025-01-03T14:00:00Z".to_string(),
+                    ordinal: Some(
+                        (if contiguous && index > 0 {
+                            index * 6 - 1 + offset
+                        } else {
+                            index * 16 + offset
+                        }) as u64
+                    ),
+                    item,
+                })?
+            )?;
+        }
+    }
+    let cutoff = HistoryPosition {
+        thread_id: parent_id,
+        end_ordinal_exclusive: (if contiguous {
+            (COUNT - 1) * 6 - 1 + 7
+        } else {
+            (COUNT - 1) * 16 + if default_migration { 7 } else { 6 }
+        }) as u64,
+        end_byte_offset: std::fs::metadata(&parent_path)?.len(),
+    };
+    for index in 343..348 {
+        let lines = std::fs::read_to_string(&paths[index])?;
+        let start = lines.lines().filter_map(|line| codex_rollout::parse_rollout_line(line).ok())
+            .find(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::TurnStarted(event)) if event.turn_id == format!("turn-{index}")))
+            .expect("fixture contains turn start");
+        let ordinal = (if contiguous {
+            index * 6 + 2
+        } else {
+            index * 16 + 3
+        }) as u64;
+        assert_eq!(start.ordinal, Some(ordinal));
+        assert!(ordinal < cutoff.end_ordinal_exclusive);
+    }
+    if default_migration {
+        let private = RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+            content_token_count: None,
+            thread_id: parent_id,
+            turn_id: "turn-347".to_string(),
+            item: CoreTurnItem::UserMessage(UserMessageItem {
+                id: "after-cutoff-private".to_string(),
+                client_id: None,
+                content: vec![codex_protocol::user_input::UserInput::Text {
+                    text: "after cutoff".to_string(),
+                    text_elements: Vec::new(),
+                }],
+            }),
+            started_at_ms: Some(0),
+            completed_at_ms: 1,
+        }));
+        writeln!(
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&parent_path)?,
+            "{}",
+            serde_json::to_string(&RolloutLine {
+                timestamp: "2025-01-03T14:00:00Z".to_string(),
+                ordinal: Some(cutoff.end_ordinal_exclusive),
+                item: private,
+            })?
+        )?;
+    }
+    let mut decoded_bytes = 0_u64;
+    let mut compressed_bytes = 0_u64;
+    for path in &paths {
+        let bytes = std::fs::read(path)?;
+        decoded_bytes += bytes.len() as u64;
+        if default_migration && path == &parent_path {
+            continue;
+        }
+        let compressed = zstd::stream::encode_all(bytes.as_slice(), 1)?;
+        compressed_bytes += compressed.len() as u64;
+        std::fs::write(path.with_extension("jsonl.zst"), compressed)?;
+        std::fs::remove_file(path)?;
+    }
+    let mut child_meta = codex_rollout::read_session_meta_line(&child_path).await?;
+    child_meta.meta.forked_from_id = Some(parent_id);
+    child_meta.meta.history_base = Some(cutoff);
+    std::fs::write(
+        &child_path,
+        format!(
+            "{}\n",
+            serde_json::to_string(&RolloutLine {
+                timestamp: "2025-01-03T14:00:01Z".to_string(),
+                ordinal: Some(cutoff.end_ordinal_exclusive),
+                item: RolloutItem::SessionMeta(Box::new(child_meta)),
+            })?
+        ),
+    )?;
+    Ok(Compressed348Fixture {
+        home,
+        parent_id,
+        child_id,
+        default_migration,
+        contiguous,
+        compressed_bytes,
+        decoded_bytes,
+        paths,
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn compressed_348_fork_cutoff_materializer_and_cursor_diagnostic() -> Result<()> {
+    use codex_protocol::protocol::EventMsg;
+    use codex_rollout::RolloutItem;
+
+    for contiguous in [false, true] {
+        let fixture = build_compressed_348_source_fixture(contiguous, contiguous).await?;
+        let child_path = app_test_support::rollout_path(
+            fixture.home.path(),
+            "2025-01-03T14-00-01",
+            &fixture.child_id.to_string(),
+        );
+        let parent_meta = codex_rollout::read_session_meta_line(&child_path).await?;
+        let cutoff = parent_meta.meta.history_base.expect("fork cutoff");
+        eprintln!(
+            "cutoff contiguous={contiguous} ordinal={} bytes={}",
+            cutoff.end_ordinal_exclusive, cutoff.end_byte_offset
+        );
+        for index in 343..348 {
+            let path = &fixture.paths[index];
+            let bytes = if path.exists() {
+                std::fs::read(path)?
+            } else {
+                zstd::decode_all(std::fs::File::open(path.with_extension("jsonl.zst"))?)?
+            };
+            let lines = std::str::from_utf8(&bytes)?
+                .lines()
+                .map(codex_rollout::parse_rollout_line)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let ordinals = lines.iter().map(|line| line.ordinal).collect::<Vec<_>>();
+            let refs = lines
+                .iter()
+                .filter_map(|line| match &line.item {
+                    RolloutItem::RolloutReference(reference) => Some((
+                        line.ordinal,
+                        reference.rollout_path.clone(),
+                        reference.segment_id,
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            eprintln!(
+                "physical contiguous={contiguous} segment={index} path={} bytes={} ordinals={ordinals:?} refs={refs:?}",
+                path.display(),
+                bytes.len()
+            );
+            assert!(lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::TurnStarted(turn)) if turn.turn_id == format!("turn-{index}"))));
+            if index == 347 {
+                assert!(cutoff.end_byte_offset <= bytes.len() as u64);
+                assert_eq!(bytes[cutoff.end_byte_offset as usize - 1], b'\n');
+                let prefix = std::str::from_utf8(&bytes[..cutoff.end_byte_offset as usize])?;
+                assert!(prefix.lines().all(|line| {
+                    codex_rollout::parse_rollout_line(line)
+                        .unwrap()
+                        .ordinal
+                        .unwrap()
+                        < cutoff.end_ordinal_exclusive
+                }));
+                if contiguous {
+                    assert!(
+                        std::str::from_utf8(&bytes[cutoff.end_byte_offset as usize..])?
+                            .contains("after-cutoff-private")
+                    );
+                    assert!(!prefix.contains("after-cutoff-private"));
+                }
+            }
+        }
+        let mut materializer =
+            codex_rollout::BoundedRolloutMaterializer::new(fixture.home.path(), &child_path);
+        for depth in [2, 4, 5, 6] {
+            let result = materializer.materialize(depth).await?;
+            let turns = result
+                .lines
+                .iter()
+                .filter_map(|line| match &line.item {
+                    RolloutItem::EventMsg(EventMsg::TurnStarted(turn)) => {
+                        Some((turn.turn_id.clone(), line.ordinal))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let late = result.lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::ItemCompleted(item)) if item.item.id() == "late-343"));
+            let private = result.lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::ItemCompleted(item)) if item.item.id() == "after-cutoff-private"));
+            eprintln!(
+                "materialized contiguous={contiguous} depth={depth} older={} turns={turns:?} late={late} private={private}",
+                result.has_older_reference
+            );
+            assert!(!private, "fork cutoff must exclude later parent item");
+            assert_eq!(result.has_older_reference, true);
+            if depth == 4 {
+                assert_eq!(
+                    turns.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+                    ["turn-344", "turn-345", "turn-346", "turn-347"]
+                );
+            }
+            if depth == 5 {
+                assert_eq!(
+                    turns.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+                    ["turn-343", "turn-344", "turn-345", "turn-346", "turn-347"]
+                );
+                if contiguous {
+                    assert!(late);
+                }
+            }
+        }
+        let mut app_server = TestAppServer::builder()
+            .with_codex_home(fixture.home.path())
+            .without_auto_env()
+            .build_initialized()
+            .await?;
+        let request_id = app_server
+            .send_thread_resume_request(ThreadResumeParams {
+                thread_id: fixture.child_id.to_string(),
+                exclude_turns: true,
+                ..Default::default()
+            })
+            .await?;
+        let _ = timeout(
+            std::time::Duration::from_secs(240),
+            app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
+        )
+        .await??;
+        for cursor in [
+            None,
+            Some(r#"{"turnId":"turn-344","includeAnchor":false}"#.to_string()),
+        ] {
+            let request_id = app_server
+                .send_thread_turns_list_request(ThreadTurnsListParams {
+                    thread_id: fixture.child_id.to_string(),
+                    cursor: cursor.clone(),
+                    limit: Some(5),
+                    sort_direction: Some(SortDirection::Desc),
+                    items_view: Some(TurnItemsView::NotLoaded),
+                })
+                .await?;
+            let response = timeout(
+                std::time::Duration::from_secs(240),
+                app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
+            )
+            .await??;
+            let page = to_response::<ThreadTurnsListResponse>(response)?;
+            let turns = page
+                .data
+                .iter()
+                .map(|turn| turn.id.clone())
+                .collect::<Vec<_>>();
+            eprintln!(
+                "cursor contiguous={contiguous} request={cursor:?} turns={turns:?} next={:?} backwards={:?}",
+                page.next_cursor, page.backwards_cursor
+            );
+            if cursor.is_some() {
+                assert!(
+                    turns.iter().any(|turn| turn == "turn-343"),
+                    "explicit historical cursor must reach turn-343"
+                );
+            }
+        }
+        app_server.send_sigterm()?;
+        app_server.wait_for_exit().await?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn measure_compressed_348_sources(
+    fixture: &Compressed348Fixture,
+    program_label: &str,
+    topology: &str,
+    program: Option<&std::path::Path>,
+) -> Result<Vec<String>> {
+    let mut errors = Vec::new();
+    let mut pids = std::collections::HashSet::new();
+    let thread_id = if topology == "rotation" {
+        fixture.parent_id
+    } else {
+        fixture.child_id
+    };
+    for label in ["first", "restart"] {
+        let start = Instant::now();
+        let mut builder = TestAppServer::builder()
+            .with_codex_home(fixture.home.path())
+            .without_auto_env();
+        if let Some(program) = program {
+            builder = builder.with_program(program);
+        }
+        let mut app_server = builder.build_initialized().await?;
+        let pid = app_server.process_id().expect("app-server PID");
+        assert!(pids.insert(pid));
+        let startup = start.elapsed();
+        let request_id = app_server
+            .send_thread_resume_request(ThreadResumeParams {
+                thread_id: thread_id.to_string(),
+                exclude_turns: true,
+                ..Default::default()
+            })
+            .await?;
+        let response: ThreadResumeResponse = timeout(
+            std::time::Duration::from_secs(240),
+            app_server.read_response(request_id),
+        )
+        .await??;
+        let resume = start.elapsed() - startup;
+        assert_eq!(response.thread.id, thread_id.to_string());
+        assert!(response.thread.turns.is_empty());
+        if fixture.default_migration && fixture.contiguous {
+            let original = if topology == "rotation" {
+                fixture.paths[347].clone()
+            } else {
+                app_test_support::rollout_path(
+                    fixture.home.path(),
+                    "2025-01-03T14-00-01",
+                    &fixture.child_id.to_string(),
+                )
+            };
+            let selected = response
+                .thread
+                .path
+                .as_ref()
+                .expect("selected rollout path");
+            eprintln!(
+                "migration program={program_label} topology={topology} run={label} original={} selected={}",
+                original.display(),
+                selected.display()
+            );
+            assert_ne!(
+                selected, &original,
+                "default-on migration must publish a new selected rollout"
+            );
+            let meta = codex_rollout::read_session_meta_line(selected).await?;
+            assert_eq!(meta.meta.id, thread_id);
+            assert!(
+                meta.meta.history_base.is_some(),
+                "migrated selected rollout must name its predecessor"
+            );
+        }
+        let request_id = app_server
+            .send_thread_turns_list_request(ThreadTurnsListParams {
+                thread_id: thread_id.to_string(),
+                cursor: None,
+                limit: Some(5),
+                sort_direction: Some(SortDirection::Desc),
+                items_view: Some(TurnItemsView::NotLoaded),
+            })
+            .await?;
+        let response = timeout(
+            std::time::Duration::from_secs(240),
+            app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
+        )
+        .await??;
+        let page = to_response::<ThreadTurnsListResponse>(response)?;
+        let actual = page
+            .data
+            .iter()
+            .map(|turn| turn.id.clone())
+            .collect::<Vec<_>>();
+        let expected = (343..348)
+            .rev()
+            .map(|index| format!("turn-{index}"))
+            .collect::<Vec<_>>();
+        if actual != expected || page.next_cursor.is_none() {
+            errors.push(format!("program={program_label} topology={topology} run={label}: expected {expected:?} and next cursor, got {actual:?}, next={:?}, backwards={:?}", page.next_cursor, page.backwards_cursor));
+        }
+        if let Some(cursor) = page.next_cursor {
+            let request_id = app_server
+                .send_thread_turns_list_request(ThreadTurnsListParams {
+                    thread_id: thread_id.to_string(),
+                    cursor: Some(cursor),
+                    limit: Some(5),
+                    sort_direction: Some(SortDirection::Desc),
+                    items_view: Some(TurnItemsView::NotLoaded),
+                })
+                .await?;
+            let response = timeout(
+                std::time::Duration::from_secs(240),
+                app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
+            )
+            .await??;
+            let next = to_response::<ThreadTurnsListResponse>(response)?;
+            let actual = next
+                .data
+                .iter()
+                .map(|turn| turn.id.clone())
+                .collect::<Vec<_>>();
+            let expected = (338..343)
+                .rev()
+                .map(|index| format!("turn-{index}"))
+                .collect::<Vec<_>>();
+            if actual != expected || next.next_cursor.is_none() {
+                errors.push(format!("program={program_label} topology={topology} run={label}: continuation expected {expected:?} and next cursor, got {actual:?}, next={:?}", next.next_cursor));
+            }
+        }
+        if fixture.default_migration {
+            for (turn_id, required, forbidden) in [
+                ("turn-343", Some("late-343"), None),
+                (
+                    "turn-347",
+                    Some("user-347"),
+                    (topology == "fork").then_some("after-cutoff-private"),
+                ),
+            ] {
+                let request_id = app_server
+                    .send_thread_items_list_request(ThreadItemsListParams {
+                        thread_id: thread_id.to_string(),
+                        turn_id: Some(turn_id.to_string()),
+                        cursor: None,
+                        limit: Some(100),
+                        sort_direction: Some(SortDirection::Asc),
+                        defer_output: None,
+                    })
+                    .await?;
+                let response = timeout(
+                    std::time::Duration::from_secs(240),
+                    app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
+                )
+                .await??;
+                let items = to_response::<ThreadItemsListResponse>(response)?;
+                let ids = items
+                    .data
+                    .iter()
+                    .map(|item| item.item.id().to_string())
+                    .collect::<Vec<_>>();
+                if required.is_some_and(|id| !ids.iter().any(|actual| actual == id))
+                    || forbidden.is_some_and(|id| ids.iter().any(|actual| actual == id))
+                    || (topology == "rotation"
+                        && turn_id == "turn-347"
+                        && !ids.iter().any(|id| id == "after-cutoff-private"))
+                {
+                    errors.push(format!("program={program_label} topology={topology} run={label} turn={turn_id} item IDs={ids:?}"));
+                }
+            }
+        }
+        let total = start.elapsed();
+        app_server.send_sigterm()?;
+        app_server.wait_for_exit().await?;
+        eprintln!(
+            "app_server program={program_label} topology={topology} run={label} default_migration={} pid={pid} startup_ms={} resume_ms={} total_with_pages_ms={} compressed_bytes={} decoded_bytes={}",
+            fixture.default_migration,
+            startup.as_millis(),
+            resume.as_millis(),
+            total.as_millis(),
+            fixture.compressed_bytes,
+            fixture.decoded_bytes
+        );
+    }
+    Ok(errors)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn uncertified_long_history_with_active_checkpoint_cold_resume_and_item_pages() -> Result<()>
 {
     use std::io::Read;
