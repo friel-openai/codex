@@ -248,8 +248,10 @@ impl LazyRemoteExecServerClient {
                 result: OnceCell::new_with(Some(Ok(client.clone()))),
                 ..Default::default()
             }),
-            current_client: std::sync::Arc::new(std::sync::Mutex::new(Some(client))),
-            initial_recovery_retired: Default::default(),
+            current_client: std::sync::Arc::new(std::sync::Mutex::new(super::RegisteredSession {
+                client: Some(client),
+                ..Default::default()
+            })),
             reconnect: std::sync::Arc::new(std::sync::Mutex::new(None)),
             refresh_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
             retired: Default::default(),
