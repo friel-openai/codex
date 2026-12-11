@@ -555,13 +555,15 @@ impl Session {
         reload_admitted_workers: bool,
         timeout_start: impl Future<Output = ()> + Clone,
     ) -> Vec<ExecutorMcpServers<'a>> {
-        let mut discovered = Vec::new();
+        // Apply the existing per-executor deadline concurrently. Waiting serially
+        // lets each silent worker hold the thread's MCP refresh permit for a full
+        // timeout. Only workers that already need discovery enter this batch.
+        let mut requests = futures::stream::FuturesUnordered::new();
         for selected in environments.turn_environments() {
             let environment = selected.environment();
             if !environment.is_remote() {
                 continue;
             }
-            let environment_id = selected.selection.environment_id.as_str();
             if selected.initial_recovery.as_ref().is_some_and(|recovery| {
                 recovery.requires_empty_mcp()
                     || (!reload_admitted_workers && !recovery.reuse_unrelated_mcp_pending())
@@ -576,12 +578,23 @@ impl Session {
                     .ok()
                     .map(Arc::new)
             };
-            let discovery = environment
-                .discover_http_mcp_servers_with_empty_proof(
-                    selected.cwd().clone(),
-                    timeout_start.clone(),
-                )
-                .await;
+            let timeout_start = timeout_start.clone();
+            requests.push(async move {
+                let result = environment
+                    .discover_http_mcp_servers_with_empty_proof(
+                        selected.cwd().clone(),
+                        timeout_start,
+                    )
+                    .await;
+                (selected, bound, result)
+            });
+        }
+        // Revoke failures as they arrive. Projection still registers successful
+        // configurations in selection order, not response order.
+        let mut discovered = Vec::new();
+        while let Some((selected, bound, discovery)) = futures::StreamExt::next(&mut requests).await
+        {
+            let environment_id = selected.selection.environment_id.as_str();
             let outcome = if discovery.is_ok() {
                 "success"
             } else {
