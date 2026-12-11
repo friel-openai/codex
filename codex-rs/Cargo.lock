@@ -2508,6 +2508,7 @@ dependencies = [
  "dotenvy",
  "insta",
  "pathdiff",
+ "libc",
  "pretty_assertions",
  "tempfile",
  "tokio",
