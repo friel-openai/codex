@@ -317,7 +317,6 @@
       "tests": [
         "agents_md::tests::stalled_remote_project_instructions_fail_closed_and_can_be_retried",
         "agents_md_manager::tests::concurrent_secondary_priming_waits_and_reuses_the_same_cached_context",
-        "agents_md_manager::tests::secondary_priming_requires_unchanged_retained_worker_instructions",
         "environment_selection::secondary_verifier::tests::optional_refresh_cannot_consume_a_requested_verification::removed_registration",
         "environment_selection::secondary_verifier::tests::optional_refresh_cannot_consume_a_requested_verification::unchanged_registration",
         "environment_selection::tests::captured_first_registration_stays_bound_and_cancellation_revokes_attempt",

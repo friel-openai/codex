@@ -1,1 +1,1 @@
-Reject changed instructions for retained workers when priming a secondary
+Match retained worker instructions as well as selections in a single capture
