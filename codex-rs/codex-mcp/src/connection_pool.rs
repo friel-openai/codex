@@ -30,8 +30,6 @@ use codex_rmcp_client::RequestScope;
 use codex_rmcp_client::RmcpClient;
 use codex_rmcp_client::SendElicitation;
 use futures::FutureExt;
-use futures::future::BoxFuture;
-use futures::future::Shared;
 use rmcp::model::ElicitationAction;
 use rmcp::model::ProtocolVersion;
 use tokio::sync::watch;
@@ -386,8 +384,8 @@ impl SharedConnection {
         {
             return Err(anyhow!("shared MCP connection closed"));
         }
-        if let Some(authority) = &self.client.ema_authority {
-            authority.check_new_request()?;
+        if let Some(auth) = &self.client.ema_auth {
+            auth.authority.check_new_request()?;
         }
         Ok(())
     }
@@ -444,8 +442,8 @@ impl SharedConnection {
         }
         self.retire_acquisition();
         self.client.request_router.close();
-        if let Some(authority) = &self.client.ema_authority {
-            authority.revoke();
+        if let Some(auth) = &self.client.ema_auth {
+            auth.authority.revoke();
         }
         self.client.cancel_token.cancel();
         if let Some(client) = self.client.ready_client()
@@ -950,7 +948,7 @@ impl RootConnectionSlot {
         }
         let connection = self.current();
         if connection.check_new_request().is_err()
-            || (desired.is_ema() && connection.client.ema_authority.is_none())
+            || (desired.is_ema() && connection.client.ema_auth.is_none())
             || !connection.client.startup_complete.load(Ordering::Acquire)
         {
             return false;
@@ -2089,7 +2087,7 @@ impl McpPooledBindingClient {
         request_router.register(&route);
         let client = AsyncManagedClient {
             startup_warning_emitted: None,
-            ema_authority: None,
+            ema_auth: None,
             client: futures::future::ready(Ok((*managed).clone()))
                 .boxed()
                 .shared(),
@@ -3050,6 +3048,7 @@ impl McpConnectionLease {
                 {
                     return Err(crate::rmcp_client::StartupOutcomeError::Failed {
                         error: format!("{error:#}"),
+                        http_status: None,
                         is_authentication_required: true,
                         is_ema_authentication_required: true,
                         shutdown: None,
@@ -3070,18 +3069,18 @@ impl McpConnectionLease {
             .is_ok_and(|connection| connection.client.has_cached_tools())
     }
 
-    pub(crate) fn cached_tools_or(
+    pub(crate) async fn cached_tools_or(
         &self,
         fallback: Option<(u64, Vec<ToolInfo>)>,
     ) -> Option<(u64, Vec<ToolInfo>)> {
         let connection = self.current().ok()?;
         // Fallback metadata cannot cross a physical connection replacement.
         let fallback = fallback.and_then(|(id, tools)| (id == connection.id).then_some(tools));
-        let tools = connection.client.cached_tools_or(fallback)?;
+        let tools = connection.client.cached_tools_or(fallback).await?;
         Some((connection.id, tools))
     }
 
-    pub(crate) fn prepared_cached_tools(
+    pub(crate) async fn prepared_cached_tools(
         &self,
         fallback: Option<(u64, Vec<ToolInfo>)>,
         context: &crate::mcp::ToolPluginContext,
@@ -3094,6 +3093,7 @@ impl McpConnectionLease {
         let tools = connection
             .client
             .cached_tools_or(fallback)
+            .await
             .filter(|tools| accepts_cached_tools(tools))?;
         // Measure the same physical catalog before model preparation changes its definitions.
         let raw_definition_json_bytes = measure_raw_tools(&tools);
@@ -3126,7 +3126,12 @@ impl McpConnectionLease {
 
     pub(crate) fn uncached_ready_client(&self) -> Option<ManagedClient> {
         let connection = self.current().ok()?;
-        if connection.client.codex_apps_tools_cache_context.is_some() {
+        if connection
+            .client
+            .codex_apps_tools_cache_context
+            .as_ref()
+            .is_some_and(|context| context.shares_account_snapshot())
+        {
             return None;
         }
         connection.client.ready_client()
@@ -3233,7 +3238,7 @@ impl McpConnectionLease {
 
     pub(crate) fn has_ema_authority(&self) -> bool {
         self.current()
-            .is_ok_and(|connection| connection.client.ema_authority.is_some())
+            .is_ok_and(|connection| connection.client.ema_auth.is_some())
     }
 
     pub(crate) fn ema_startup_route(&self) -> Option<Arc<McpEmaStartupRoute>> {
@@ -3244,8 +3249,9 @@ impl McpConnectionLease {
         let connection = self.current().ok()?;
         connection
             .client
-            .ema_authority
+            .ema_auth
             .as_ref()?
+            .authority
             .check_new_request()
             .ok()?;
         connection.check_new_request().ok()?;
@@ -3531,7 +3537,6 @@ impl McpConnectionLease {
         self.inner.slot.current().client.client().await
     }
 
-    #[cfg(test)]
     pub(crate) fn connection_id(&self) -> u64 {
         self.inner.slot.current().id
     }

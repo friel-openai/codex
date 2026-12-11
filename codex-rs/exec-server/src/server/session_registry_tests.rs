@@ -21,6 +21,23 @@ use crate::rpc::SESSION_ALREADY_ATTACHED_ERROR_CODE;
 use crate::telemetry::ExecServerTelemetry;
 
 #[tokio::test]
+async fn shutdown_wakes_and_rejects_pending_direct_resume() {
+    let fixture = DirectResumeFixture::new();
+    let original = fixture.attach(/*session_id*/ None).await.expect("attach");
+    let mut pending = pin!(fixture.attach(Some(original.session_id().to_string())));
+    assert!(futures::poll!(pending.as_mut()).is_pending());
+
+    fixture.registry.shutdown().await;
+
+    assert!(!original.is_session_attached());
+    assert!(matches!(
+        futures::poll!(pending.as_mut()),
+        Poll::Ready(Err(_))
+    ));
+    assert!(fixture.attach(/*session_id*/ None).await.is_err());
+}
+
+#[tokio::test]
 async fn newest_pending_direct_resume_wins() {
     let fixture = DirectResumeFixture::new();
     let original = fixture

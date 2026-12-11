@@ -35,7 +35,6 @@ use crate::connection_pool::StableMcpConnectionState;
 use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
 use crate::rmcp_client::CODEX_APPS_REFRESH_DURATION_METRIC;
 use crate::rmcp_client::MCP_TOOLS_LIST_DURATION_METRIC;
-use crate::rmcp_client::ManagedClient;
 use crate::rmcp_client::StartupOutcomeError;
 use crate::rmcp_client::list_tools_for_client_uncached;
 use crate::runtime::emit_duration;
@@ -376,7 +375,9 @@ impl McpConnectionSet {
 
         let required = self.required_servers.binary_search(server_name).is_ok();
         // Keep the catalog that lets us skip startup even if it expires during the wait.
-        let cached_tools = view.cached_startup_tools(server_name.name(), /*fallback*/ None);
+        let cached_tools = view
+            .cached_startup_tools(server_name.name(), /*fallback*/ None)
+            .await;
         let has_cached_tools = cached_tools.is_some();
         let must_wait_for_startup = (required
             && (!view.allows_cached_startup() || !has_cached_tools))
@@ -518,7 +519,7 @@ impl McpConnectionSet {
                         self.tool_plugin_context.as_ref(),
                         |tools| view.accepts_cached_tools(server_name.name(), tools),
                         |tools| measure_catalog(tools, "cached"),
-                    )
+                    ).await
                 } else {
                     None
                 };

@@ -1602,11 +1602,17 @@ async fn modern_mode_falls_back_for_plain_404_and_405_discovery_responses() -> a
 
 #[tokio::test]
 async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Result<()> {
-    for (status, error_code, message) in [
-        (400, -32020, "modern discovery rejected"),
-        (403, -32021, "modern discovery rejected"),
-        (200, -32020, "modern discovery rejected"),
-        (200, -32020, "Server not initialized"),
+    let rejection = "modern discovery rejected";
+    for (status, error_code, message, challenge) in [
+        (400, -32020, rejection, None),
+        (403, -32021, rejection, None),
+        (200, -32020, rejection, None),
+        (200, -32020, "Server not initialized", None),
+        (302, -32000, rejection, None),
+        (401, -32000, rejection, None),
+        (403, -32000, rejection, None),
+        (407, -32000, rejection, None),
+        (422, -32000, rejection, Some("Bearer")),
     ] {
         let server = MockServer::start().await;
 

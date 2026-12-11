@@ -12,7 +12,7 @@ use crate::tools::handlers::parse_arguments;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::registry::PostToolUsePayload;
 use codex_protocol::models::AdditionalPermissionProfile;
-use codex_protocol::protocol::EnvironmentConfigState;
+use codex_shell_command::shell_detect::detect_shell_type;
 use codex_utils_path_uri::PathUri;
 use futures::future::BoxFuture;
 use serde::Deserialize;

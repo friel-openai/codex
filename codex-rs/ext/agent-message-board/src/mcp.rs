@@ -165,10 +165,10 @@ impl<C: Sync> McpServerContributor<C> for McpBoards {
             let Some(config) = board_server_config(server) else {
                 return Vec::new();
             };
-            vec![McpServerContribution::Set {
-                name: "codex_message_board".into(),
-                config: Box::new(config),
-            }]
+            vec![McpServerContribution::set(
+                "codex_message_board".into(),
+                Box::new(config),
+            )]
         })
     }
 }

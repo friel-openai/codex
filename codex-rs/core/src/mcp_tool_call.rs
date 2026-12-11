@@ -615,6 +615,11 @@ async fn handle_approved_mcp_tool_call(
         let result = async {
             let result = prepared_call
                 .call_with_admission(/*requested_timeout*/ None, admit, || async {
+                    let needs_search_metadata = crate::search_mcp::admit_model_call(
+                        turn_context,
+                        prepared_call.tool_info(),
+                    )
+                    .inspect_err(|_| crate::search_mcp::record_execution_denied(sess))?;
                     if let Some(expected) = desktop {
                         anyhow::ensure!(
                             sess.get_config().await.mcp_servers.get().get(&server)

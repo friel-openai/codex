@@ -1532,13 +1532,19 @@ impl ThreadRequestProcessor {
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let include_full_items = matches!(params.items_view, Some(TurnItemsView::Full));
         let thread_id = params.thread_id.clone();
-        let mut response = self.thread_turns_list_response_inner(params).await?;
+        let mut response = self
+            .thread_turns_list_response_inner(params, experimental_api_enabled)
+            .await?;
         if include_full_items
-            && SubagentHistoryProjection::applies_to(&response.data)
+            && response.data.iter().any(|entry| {
+                SubagentHistoryProjection::applies_to(std::slice::from_ref(&entry.turn))
+            })
             && let Ok(thread_id) = ThreadId::from_string(&thread_id)
             && let Some(projection) = self.subagent_history_projection(thread_id).await
         {
-            projection.project_turns(&mut response.data);
+            for entry in &mut response.data {
+                projection.project_items(&mut entry.turn.items);
+            }
         }
         Ok(Some(response.into()))
     }
@@ -4230,11 +4236,6 @@ impl ThreadRequestProcessor {
             .load_persisted_thread_for_read(thread_id, /*include_turns*/ false)
             .await?;
         let config_snapshot = loaded_thread.configured_snapshot().await;
-        if include_turns && config_snapshot.ephemeral {
-            return Err(ThreadReadViewError::InvalidRequest(
-                "ephemeral threads do not support includeTurns".to_string(),
-            ));
-        }
         let mut thread = if let Some(mut thread) = persisted {
             if thread.path.is_none() {
                 thread.path = loaded_thread.rollout_path();
@@ -4395,7 +4396,7 @@ impl ThreadRequestProcessor {
                     let active_turn_id = active_turn.id.clone();
                     let active_turn_is_in_page =
                         response.data.iter().any(|turn| turn.id == active_turn_id);
-                    let mut page = codex_app_server_protocol::TurnsPage::from(response);
+                    let mut page = response;
                     if matches!(sort_direction, SortDirection::Desc) {
                         if !active_turn_is_in_page
                             && page.data.len() == thread_turns_page_size(limit)
@@ -4446,14 +4447,10 @@ impl ThreadRequestProcessor {
                             .await,
                         /*has_live_in_progress_turn*/ true,
                     );
-                    response = ThreadTurnsListResponse {
-                        data: page.data,
-                        next_cursor: page.next_cursor,
-                        backwards_cursor: page.backwards_cursor,
-                    };
+                    response = page;
                 }
             }
-            return Ok(response);
+            return Ok(response.into());
         }
         let parsed_cursor = cursor
             .as_deref()
@@ -4514,7 +4511,7 @@ impl ThreadRequestProcessor {
             .lock()
             .await
             .stabilize(thread_uuid, &mut response.data);
-        Ok(response)
+        Ok(response.into())
     }
 
     async fn thread_search_occurrences_response_inner(
@@ -4680,11 +4677,19 @@ impl ThreadRequestProcessor {
                 )
                 .await?
             {
-                return Ok(response);
+                return Ok(response.into());
             }
         }
         let page = if let Some(page) = source_page {
             page
+        } else if experimental_api_enabled
+            && items_view == TurnItemsView::Summary
+            && let Some(store) = self.local_store()
+        {
+            store
+                .list_turns_with_sources(store_params, /*turn_id*/ None)
+                .await
+                .map_err(paginated_history_list_error)?
         } else {
             self.thread_store
                 .list_turns(store_params)
@@ -4729,6 +4734,7 @@ impl ThreadRequestProcessor {
                 "read source-backed turn item batch"
             );
         }
+        let mut cache = self.turn_cache.open_reader(&page.turns).await;
         let mut turns = Vec::with_capacity(page.turns.len());
         for turn in page.turns {
             let metadata = TurnCache::records(
@@ -4755,19 +4761,23 @@ impl ThreadRequestProcessor {
             }
             turns.push(ThreadTurnsListTurn { turn, metadata });
         }
+        drop(cache);
         if let Some(thread) = loaded_thread.as_ref()
             && let Some(active_id) = thread.current_turn_id().await
         {
             // A crash can leave older turns without a terminal event. A new
             // live turn must not make those turns appear active again.
-            interrupt_stale_turns(&mut turns, Some(&active_id));
+            interrupt_stale_turns(
+                turns.iter_mut().map(|entry| &mut entry.turn),
+                Some(&active_id),
+            );
         } else {
             let has_live_running_thread = match loaded_thread.as_ref() {
                 Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
                 None => false,
             };
             normalize_thread_turns_status(
-                &mut turns,
+                turns.iter_mut().map(|entry| &mut entry.turn),
                 self.thread_watch_manager
                     .loaded_status_for_thread(&thread_id.to_string())
                     .await,
@@ -4845,8 +4855,13 @@ impl ThreadRequestProcessor {
         limit: Option<u32>,
         sort_direction: SortDirection,
         items_view: TurnItemsView,
-    ) -> Result<Option<(ThreadTurnsListResponse, ThreadItemTimestampsById)>, JSONRPCErrorError>
-    {
+    ) -> Result<
+        Option<(
+            codex_app_server_protocol::TurnsPage,
+            ThreadItemTimestampsById,
+        )>,
+        JSONRPCErrorError,
+    > {
         if !self
             .thread_store
             .as_any()
@@ -5188,7 +5203,7 @@ impl ThreadRequestProcessor {
         cursor: Option<String>,
         limit: Option<u32>,
         options: ProjectedLegacyThreadTurnsPageOptions,
-    ) -> Result<Option<ThreadTurnsListResponse>, JSONRPCErrorError> {
+    ) -> Result<Option<codex_app_server_protocol::TurnsPage>, JSONRPCErrorError> {
         let ProjectedLegacyThreadTurnsPageOptions {
             sort_direction,
             items_view,
@@ -5277,7 +5292,7 @@ impl ThreadRequestProcessor {
             .lock()
             .await
             .stabilize(thread_id, &mut turns);
-        Ok(Some(ThreadTurnsListResponse {
+        Ok(Some(codex_app_server_protocol::TurnsPage {
             data: turns,
             next_cursor: page.next_cursor,
             backwards_cursor: page.backwards_cursor,
@@ -7041,7 +7056,6 @@ impl ThreadRequestProcessor {
                             },
                         )
                         .await?
-                        .map(codex_app_server_protocol::TurnsPage::from)
                         .ok_or_else(|| {
                             internal_error(format!(
                                 "indexed Legacy history disappeared during resume for thread {thread_id}"
@@ -7575,7 +7589,6 @@ impl ThreadRequestProcessor {
                             },
                         ),
                     ).await?
-                    .map(codex_app_server_protocol::TurnsPage::from)
                     .ok_or_else(|| {
                         internal_error(format!(
                             "indexed Legacy history disappeared during running resume for thread {existing_thread_id}"
@@ -7828,7 +7841,6 @@ impl ThreadRequestProcessor {
                         ),
                     )
                     .await?
-                    .map(codex_app_server_protocol::TurnsPage::from)
                 }
             } else {
                 None
@@ -9877,7 +9889,7 @@ fn build_thread_turns_page_response(
     has_live_running_thread: bool,
     active_turn: Option<Turn>,
     options: ThreadTurnsPageOptions<'_>,
-) -> Result<ThreadTurnsListResponse, JSONRPCErrorError> {
+) -> Result<codex_app_server_protocol::TurnsPage, JSONRPCErrorError> {
     build_thread_turns_page_response_for_history_mode(
         items,
         loaded_status,
@@ -9898,7 +9910,13 @@ fn build_thread_turns_page_response_for_history_mode(
     options: ThreadTurnsPageOptions<'_>,
     history_mode: ThreadHistoryMode,
     live_turn_id: Option<&str>,
-) -> Result<(ThreadTurnsListResponse, ThreadItemTimestampsById), JSONRPCErrorError> {
+) -> Result<
+    (
+        codex_app_server_protocol::TurnsPage,
+        ThreadItemTimestampsById,
+    ),
+    JSONRPCErrorError,
+> {
     let (mut turns, item_timestamps) = match history_mode {
         ThreadHistoryMode::Legacy => (
             reconstruct_thread_turns_for_turns_list(
@@ -9930,7 +9948,7 @@ fn build_thread_turns_page_response_for_history_mode(
         options.has_older_reference,
     )?;
     Ok((
-        ThreadTurnsListResponse {
+        codex_app_server_protocol::TurnsPage {
             data: page.turns,
             next_cursor: page.next_cursor,
             backwards_cursor: page.backwards_cursor,
@@ -10036,7 +10054,6 @@ pub(super) fn build_thread_resume_initial_turns_page(
             has_older_reference,
         },
     )
-    .map(Into::into)
 }
 
 pub(super) fn apply_thread_turns_items_view(turns: &mut [Turn], items_view: TurnItemsView) {
@@ -10078,7 +10095,10 @@ pub(super) fn normalize_thread_turns_status<'a>(
     interrupt_stale_turns(turns, /*active_id*/ None);
 }
 
-fn interrupt_stale_turns(turns: &mut [Turn], active_id: Option<&str>) {
+fn interrupt_stale_turns<'a>(
+    turns: impl IntoIterator<Item = &'a mut Turn>,
+    active_id: Option<&str>,
+) {
     for turn in turns {
         if matches!(turn.status, TurnStatus::InProgress) && Some(turn.id.as_str()) != active_id {
             turn.status = TurnStatus::Interrupted;

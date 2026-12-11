@@ -64,6 +64,7 @@ fn thread_settings() -> ThreadSettingsAppliedEvent {
     ThreadSettingsAppliedEvent {
         thread_id: None,
         thread_settings: ThreadSettingsSnapshot {
+            spawn_environment_ids: None,
             spawn_service_tier_override: None,
             disabled_plugin_ids: Vec::new(),
             guardian_retention: None,

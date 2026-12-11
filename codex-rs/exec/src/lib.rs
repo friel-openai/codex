@@ -1157,6 +1157,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 params: GetAuthStatusParams {
                     include_token: Some(false),
                     refresh_token: Some(false),
+                    allow_retryable_error: false,
                 },
             })
             .await

@@ -58,6 +58,7 @@ fn fixture_bytes(home: &Path, thread_id: ThreadId) -> (SessionMetaLine, Vec<u8>)
     let items = [
         RolloutItem::SessionMeta(Box::new(metadata.clone())),
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "recovery-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -78,6 +79,7 @@ fn fixture_bytes(home: &Path, thread_id: ThreadId) -> (SessionMetaLine, Vec<u8>)
             completed_at_ms: 0,
         })),
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "recovery-turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,

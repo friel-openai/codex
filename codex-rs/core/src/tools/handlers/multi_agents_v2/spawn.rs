@@ -161,6 +161,16 @@ async fn handle_agent_start(
     let (args, fork_mode) = match operation {
         AgentStartOperation::Spawn => {
             let args = parse_arguments::<SpawnAgentArgs>(&arguments)?;
+            if args.environment_ids.is_some()
+                && !turn
+                    .config
+                    .multi_agent_v2
+                    .expose_spawn_agent_environment_ids
+            {
+                return Err(FunctionCallError::RespondToModel(
+                    "environment_ids is disabled".to_string(),
+                ));
+            }
             let fork_mode = args.fork_mode()?;
             (AgentStartArgs::from(args), fork_mode)
         }
@@ -284,6 +294,7 @@ async fn handle_agent_start(
                 reasoning_effort: args.reasoning_effort,
                 service_tier: args.service_tier,
             },
+            args.environment_ids,
         )
         .await
         .map_err(|err| match err {
@@ -422,6 +433,7 @@ struct AgentStartArgs {
     message: String,
     task_name: String,
     existing_thread_id: Option<ThreadId>,
+    environment_ids: Option<Vec<String>>,
     agent_type: Option<String>,
     model: Option<String>,
     reasoning_effort: Option<ReasoningEffort>,
@@ -434,6 +446,7 @@ impl From<SpawnAgentArgs> for AgentStartArgs {
             message: args.message,
             task_name: args.task_name,
             existing_thread_id: None,
+            environment_ids: args.environment_ids,
             agent_type: args.agent_type,
             model: args.model,
             reasoning_effort: args.reasoning_effort,
@@ -448,6 +461,7 @@ impl From<AdoptAgentArgs> for AgentStartArgs {
             message: args.message,
             task_name: args.task_name,
             existing_thread_id: Some(args.existing_thread_id),
+            environment_ids: None,
             agent_type: None,
             model: None,
             reasoning_effort: None,

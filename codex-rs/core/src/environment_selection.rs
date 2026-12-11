@@ -930,9 +930,10 @@ fn matches_initial_rejection(
     original: &InitialDefaultSecondary,
 ) -> bool {
     !original.revoked.is_cancelled()
-        && state.environments.first().is_some_and(|primary| {
-            primary.config_origin == EnvironmentConfigOrigin::Thread
-        })
+        && state
+            .environments
+            .first()
+            .is_some_and(|primary| primary.config_origin == EnvironmentConfigOrigin::Thread)
         && state
             .startup_rejections
             .iter()
@@ -1070,7 +1071,8 @@ impl ThreadEnvironments {
                     continue;
                 }
                 let registration = current.filter(|current| {
-                    startup.cold_resume || !startup.implicit_selection
+                    startup.cold_resume
+                        || !startup.implicit_selection
                         || startup
                             .default_registrations
                             .get(&selection.environment_id)
@@ -3037,7 +3039,7 @@ impl TurnEnvironmentState {
         .then_some(environment)
     }
 
-    fn selection(&self) -> &TurnEnvironmentSelection {
+    pub(crate) fn selection(&self) -> &TurnEnvironmentSelection {
         match self {
             Self::Ready(environment) => &environment.selection,
             Self::Starting(environment) => &environment.selection,
@@ -3879,7 +3881,21 @@ impl TurnEnvironmentSnapshot {
             let environment = ready.resolve_env(Some(id)).map_err(|err| err.to_string())?;
             environments.push(TurnEnvironmentState::Ready(environment.clone()));
         }
-        Ok(Self { environments })
+        // A worker made primary cannot rely on default-secondary recovery.
+        let inherited_default_secondaries = self
+            .inherited_default_secondaries
+            .iter()
+            .filter(|inherited| {
+                ids.iter()
+                    .skip(1)
+                    .any(|id| id == &inherited.selection.environment_id)
+            })
+            .cloned()
+            .collect();
+        Ok(Self {
+            environments,
+            inherited_default_secondaries,
+        })
     }
 
     /// Requests for native children retain ready and starting attachments from their spawning step.

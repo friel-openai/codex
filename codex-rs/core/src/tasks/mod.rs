@@ -506,6 +506,7 @@ impl Session {
         // Stop work on a failed history write without cancelling terminal error delivery.
         let execution = task_cancellation_token.child_token();
         let failure_cancellation = execution.clone();
+        self.bind_input_transcription(&turn_context, &execution);
         // Task-owned turn spans keep a core-owned span open for the
         // full task lifecycle after the submission dispatch span ends.
         let reasoning_effort = turn_context.effective_reasoning_effort_for_tracing();
