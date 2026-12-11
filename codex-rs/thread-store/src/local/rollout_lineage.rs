@@ -2925,7 +2925,7 @@ pub(super) async fn exact_byte_offset_for_ordinal(
     result
 }
 
-async fn exact_decoded_length(path: &Path) -> ThreadStoreResult<u64> {
+pub(super) async fn exact_decoded_length(path: &Path) -> ThreadStoreResult<u64> {
     if !path.to_string_lossy().ends_with(".zst") {
         return tokio::fs::metadata(path)
             .await
