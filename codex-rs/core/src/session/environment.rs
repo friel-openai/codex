@@ -656,6 +656,12 @@ impl Session {
         source: ConfigUpdateSource,
     ) -> CodexResult<()> {
         let mut state = self.state.lock().await;
+        if state.shutting_down {
+            return Err(CodexErr::InvalidRequest(
+                "environment configuration cannot change while the session is shutting down"
+                    .to_string(),
+            ));
+        }
         let mut current = self.services.turn_environments.selections();
         let mut future = state.session_configuration.environments.clone();
         let inherited = matches!(source, ConfigUpdateSource::Inherited);
