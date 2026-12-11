@@ -1959,6 +1959,89 @@ async fn inherited_source_replacement_after_scan_is_rejected() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn inherited_resume_reloads_predecessor_replaced_after_load() {
+    let home = TempDir::new().expect("temp dir");
+    let (thread_id, predecessor, active, _) =
+        write_same_thread_fork_cutoff_fixture(home.path()).await;
+    append_items(&predecessor, [user_message("after cutoff private")]);
+    let store = LocalThreadStore::new(test_config(home.path()), None);
+    let loaded = store
+        .load_latest_model_context(LoadThreadHistoryParams {
+            thread_id,
+            include_archived: false,
+        })
+        .await
+        .expect("load inherited context");
+    let supplied = std::sync::Arc::new(loaded.items);
+    let before = std::fs::read_to_string(&predecessor).expect("read predecessor");
+    let after = before.replace("included context", "modified context");
+    assert_ne!(before, after);
+    assert_eq!(before.len(), after.len());
+    let replacement = home.path().join("replacement.jsonl");
+    std::fs::write(&replacement, after).expect("write replacement");
+    std::fs::rename(&replacement, &predecessor).expect("replace predecessor");
+    let resumed = store
+        .resume_thread(crate::ResumeThreadParams {
+            history_revision: loaded.revision,
+            thread_id,
+            rollout_path: Some(active),
+            history: Some(supplied.clone()),
+            include_archived: false,
+            metadata: crate::ThreadPersistenceMetadata {
+                cwd: Some(home.path().to_path_buf()),
+                model_provider: "test-provider".to_string(),
+                memory_mode: codex_protocol::protocol::ThreadMemoryMode::Enabled,
+            },
+        })
+        .await
+        .expect("resume inherited context");
+    assert!(!std::sync::Arc::ptr_eq(&supplied, &resumed));
+    let items = serde_json::to_string(&*resumed).expect("serialize history");
+    assert!(items.contains("modified context"));
+    assert!(!items.contains("included context"));
+    assert!(!items.contains("after cutoff private"));
+    store.shutdown_thread(thread_id).await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn inherited_resume_preserves_explicit_history_overrides() {
+    for foreign_header in [false, true] {
+        let home = TempDir::new().expect("temp dir");
+        let (thread_id, _, active, _) = write_same_thread_fork_cutoff_fixture(home.path()).await;
+        let store = LocalThreadStore::new(test_config(home.path()), None);
+        let mut items = Vec::new();
+        if foreign_header {
+            let mut meta = codex_rollout::read_session_meta_line(&active)
+                .await
+                .expect("head");
+            meta.meta.id = ThreadId::new();
+            meta.meta.session_id = meta.meta.id.into();
+            items.push(RolloutItem::SessionMeta(Box::new(meta)));
+        }
+        items.push(user_message("explicit override"));
+        let supplied = std::sync::Arc::new(items);
+        let resumed = store
+            .resume_thread(crate::ResumeThreadParams {
+                history_revision: None,
+                thread_id,
+                rollout_path: Some(active),
+                history: Some(supplied.clone()),
+                include_archived: false,
+                metadata: crate::ThreadPersistenceMetadata {
+                    cwd: Some(home.path().to_path_buf()),
+                    model_provider: "test-provider".to_string(),
+                    memory_mode: codex_protocol::protocol::ThreadMemoryMode::Enabled,
+                },
+            })
+            .await
+            .expect("resume explicit override");
+        assert!(std::sync::Arc::ptr_eq(&supplied, &resumed));
+        store.shutdown_thread(thread_id).await.expect("shutdown");
+    }
+}
+
 async fn write_same_thread_fork_cutoff_fixture(
     home: &Path,
 ) -> (ThreadId, PathBuf, PathBuf, HistoryPosition) {
