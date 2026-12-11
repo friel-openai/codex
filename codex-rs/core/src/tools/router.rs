@@ -73,16 +73,25 @@ impl std::fmt::Debug for ToolCall {
 
 impl ToolCall {
     pub(crate) fn direct_source(&self) -> ToolCallSource {
-        if self.tool_name.namespace.as_deref() == Some("collaboration")
-            && matches!(
-                self.tool_name.name.as_str(),
-                "spawn_agent" | "send_message" | "followup_task"
-            )
-            && self
+        let is_plaintext_message = match (
+            self.tool_name.namespace.as_deref(),
+            self.tool_name.name.as_str(),
+        ) {
+            (Some("collaboration"), "spawn_agent" | "send_message" | "followup_task") => self
                 .encrypted_function_args
                 .as_ref()
-                .is_some_and(Vec::is_empty)
-        {
+                .is_some_and(Vec::is_empty),
+            (Some("frodex"), "adopt_agent") => self
+                .encrypted_function_args
+                .as_ref()
+                .is_none_or(Vec::is_empty),
+            (Some("supervisor"), "followup_parent") => self
+                .encrypted_function_args
+                .as_ref()
+                .is_none_or(Vec::is_empty),
+            _ => false,
+        };
+        if is_plaintext_message {
             ToolCallSource::DirectPlaintextMessage
         } else {
             ToolCallSource::Direct
@@ -308,29 +317,20 @@ impl ToolRouter {
             } => {
                 let mut tool_name =
                     ToolName::new(namespace.clone(), name.clone()).with_default_namespace();
-                // Older conversations can still reference the default namespace.
-                if tool_name.is_default_namespace()
-                    && let Some(namespace) = request_tool_namespace(name)
-                    && self.registry.registered_tool(&tool_name).is_none()
+                if tool_name == ToolName::namespaced("supervisor", "followup_parent")
+                    && encrypted_function_args
+                        .as_ref()
+                        .is_some_and(|args| !args.is_empty())
                 {
-                    let current = ToolName::namespaced(namespace, name);
-                    if self
-                        .registry
-                        .registered_tool(&current)
-                        .is_some_and(|tool| tool.is_trusted)
-                    {
-                        tool_name = current;
-                    }
+                    return Err(FunctionCallError::RespondToModel(
+                        "supervisor.followup_parent does not accept encrypted arguments"
+                            .to_string(),
+                    ));
                 }
-                let retain_native_call =
-                    self.registry
-                        .registered_tool(&tool_name)
-                        .is_some_and(|tool| {
-                            tool.native_review == NativeReview::Required
-                                || tool.runtime.mcp_tool_info().is_some_and(|info| {
-                                    codex_tools::has_encrypted_arguments(&info.tool.input_schema)
-                                })
-                        });
+                let retain_native_call = self
+                    .registry
+                    .registered_tool(&tool_name)
+                    .is_some_and(|tool| tool.native_review == NativeReview::Required);
                 let (arguments, encrypted_function_args, call_id) = if retain_native_call {
                     (
                         arguments.clone(),
