@@ -3009,6 +3009,7 @@ mod tests {
         for (history_mode, has_parent, explicit_cutoff, initial_ordinal, expected_cutoff) in [
             (ThreadHistoryMode::Paginated, true, None, 41, Some(41)),
             (ThreadHistoryMode::Paginated, true, Some(7), 41, Some(7)),
+            (ThreadHistoryMode::Paginated, true, Some(1), 41, Some(1)),
             (ThreadHistoryMode::Paginated, true, Some(0), 41, Some(0)),
             (ThreadHistoryMode::Paginated, true, None, 0, None),
             (ThreadHistoryMode::Legacy, true, None, 7, None),
@@ -3023,13 +3024,38 @@ mod tests {
             let mut params = create_thread_params(thread_id);
             params.history_mode = history_mode;
             params.forked_from_id = has_parent.then_some(parent_id);
-            params.history_base = explicit_cutoff.map(|end_ordinal_exclusive| {
-                codex_protocol::protocol::HistoryPosition {
+            if let Some(end_ordinal_exclusive) = explicit_cutoff {
+                let mut parent = create_thread_params(parent_id);
+                parent.history_mode = ThreadHistoryMode::Paginated;
+                first_store.create_thread(parent).await.unwrap();
+                if end_ordinal_exclusive > 1 {
+                    first_store
+                        .append_items(AppendThreadItemsParams {
+                            thread_id: parent_id,
+                            items: vec![
+                                response_user_message_item("parent");
+                                end_ordinal_exclusive as usize - 1
+                            ],
+                        })
+                        .await
+                        .unwrap();
+                }
+                first_store
+                    .persist_thread(parent_id, PersistContext::Standard)
+                    .await
+                    .unwrap();
+                let parent_path = first_store.live_rollout_path(parent_id).await.unwrap();
+                first_store.shutdown_thread(parent_id).await.unwrap();
+                params.history_base = Some(codex_protocol::protocol::HistoryPosition {
                     thread_id: parent_id,
                     end_ordinal_exclusive,
-                    end_byte_offset: 0,
-                }
-            });
+                    end_byte_offset: if end_ordinal_exclusive == 0 {
+                        0
+                    } else {
+                        std::fs::metadata(parent_path).unwrap().len()
+                    },
+                });
+            }
             params.initial_rollout_ordinal = initial_ordinal;
             first_store
                 .create_thread(params)
@@ -3050,7 +3076,7 @@ mod tests {
             drop(first_store);
 
             let resumed_store = LocalThreadStore::new(config, /*state_db*/ None);
-            resumed_store
+            let resumed = resumed_store
                 .resume_thread(ResumeThreadParams {
                     history_revision: None,
                     thread_id,
@@ -3059,8 +3085,17 @@ mod tests {
                     include_archived: false,
                     metadata: thread_metadata(),
                 })
-                .await
-                .expect("cold resume preserves fork provenance");
+                .await;
+            // An explicit zero still takes precedence over the initial ordinal,
+            // but cannot describe a readable prefix containing SessionMeta.
+            if explicit_cutoff == Some(0) {
+                assert!(matches!(
+                    resumed,
+                    Err(ThreadStoreError::InvalidRequest { .. })
+                ));
+            } else {
+                resumed.expect("cold resume preserves fork provenance");
+            }
             let session_meta = codex_rollout::read_session_meta_line(&rollout_path)
                 .await
                 .expect("read durable fork provenance");
@@ -3079,10 +3114,12 @@ mod tests {
                     expected_cutoff
                 )
             );
-            resumed_store
-                .shutdown_thread(thread_id)
-                .await
-                .expect("shutdown resumed writer");
+            if explicit_cutoff != Some(0) {
+                resumed_store
+                    .shutdown_thread(thread_id)
+                    .await
+                    .expect("shutdown resumed writer");
+            }
         }
     }
 
