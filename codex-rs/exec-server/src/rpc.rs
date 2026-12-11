@@ -67,6 +67,7 @@ pub(crate) struct RpcDispatchGuard<'a> {
     pub(crate) can_dispatch: &'a (dyn Fn() -> bool + Sync),
     // Process-start cleanup is only needed after the start was admitted.
     pub(crate) dispatched: Option<&'a AtomicBool>,
+    pub(crate) admission: Option<&'a crate::DispatchAdmission>,
 }
 
 #[path = "rpc_pending_request.rs"]
@@ -704,17 +705,33 @@ impl RpcClient {
         .await
     }
 
+    pub(crate) async fn call_guarded<P, T>(
+        &self,
+        method: &str,
+        params: &P,
+        call_timeout: Option<Duration>,
+        dispatch_guard: RpcDispatchGuard<'_>,
+    ) -> Result<T, RpcCallError>
+    where
+        P: Serialize,
+        T: DeserializeOwned,
+    {
+        self.call_guarded_with_trace_fallback(method, params, call_timeout, None, dispatch_guard)
+            .await
+    }
+
     #[tracing::instrument(
         name = "codex.exec_server.request",
         level = "info",
         skip_all,
         fields(otel.kind = "client", otel.name = method, method)
     )]
-    pub(crate) async fn call_guarded<P, T>(
+    pub(crate) async fn call_guarded_with_trace_fallback<P, T>(
         &self,
         method: &str,
         params: &P,
         call_timeout: Option<Duration>,
+        trace_fallback: Option<W3cTraceContext>,
         dispatch_guard: RpcDispatchGuard<'_>,
     ) -> Result<T, RpcCallError>
     where
@@ -727,7 +744,7 @@ impl RpcClient {
             method,
             params,
             call_timeout.map_or(RpcCallTimeout::None, RpcCallTimeout::After),
-            /*trace_fallback*/ None,
+            trace_fallback,
             Some(dispatch_guard),
         )
         .await
@@ -847,15 +864,24 @@ impl RpcClient {
                 _ = guard.revoked => return Err(RpcCallError::Closed),
                 permit = self.write_tx.reserve() => permit.map_err(|_| RpcCallError::Closed)?,
             };
-            // Authorize at this recheck, after queue reservation. The send does not
-            // yield, and later revocation does not cancel an already admitted request.
-            if !(guard.can_dispatch)() {
+            // Queue admission and revocation are ordered without holding a lock over I/O.
+            let enqueue = || {
+                if !(guard.can_dispatch)() {
+                    return false;
+                }
+                if let Some(dispatched) = guard.dispatched {
+                    dispatched.store(true, Ordering::Relaxed);
+                }
+                permit.send(request);
+                true
+            };
+            let sent = match guard.admission {
+                Some(admission) => admission.dispatch(enqueue),
+                None => enqueue(),
+            };
+            if !sent {
                 return Err(RpcCallError::Closed);
             }
-            if let Some(dispatched) = guard.dispatched {
-                dispatched.store(true, Ordering::Relaxed);
-            }
-            permit.send(request);
         } else if self.write_tx.send(request).await.is_err() {
             return Err(RpcCallError::Closed);
         }

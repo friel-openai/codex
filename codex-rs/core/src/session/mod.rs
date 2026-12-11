@@ -3319,6 +3319,11 @@ impl Session {
                 &updated.default_secondary_environments,
             );
             let updated_defaults = updated.inferred_environment_config();
+            let workspace_roots_changed = state.session_configuration.runtime_workspace_roots
+                != updated.runtime_workspace_roots
+                || ThreadEnvironments::primary_workspace_roots_for(
+                    &state.session_configuration.environments,
+                ) != ThreadEnvironments::primary_workspace_roots_for(&updated.environments);
             if state
                 .session_configuration
                 .default_secondary_environments
@@ -3329,14 +3334,19 @@ impl Session {
                         DefaultSecondaryEnvironment::InitiallyUnavailable(_)
                     )
                 })
-                && state.session_configuration.inferred_environment_config() != updated_defaults
+                && (state.session_configuration.inferred_environment_config() != updated_defaults
+                    || workspace_roots_changed)
             {
                 self.services
                     .turn_environments
                     .revoke_active_initial_recovery();
                 for default in &state.session_configuration.default_secondary_environments {
                     if let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default {
-                        original.revoke_inherited_authority();
+                        if workspace_roots_changed {
+                            original.revoke_for_workspace_root_change();
+                        } else {
+                            original.revoke_inherited_authority();
+                        }
                     }
                 }
             }
@@ -6138,6 +6148,7 @@ impl Session {
             executor_hook_sources,
             mcp,
             required_mcp_servers: required_servers.to_vec(),
+            required_mcp_plugins: required_plugins.clone(),
             dynamic_tools,
             tool_router,
             loaded_agents_md,
