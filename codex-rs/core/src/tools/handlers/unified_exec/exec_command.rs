@@ -19,6 +19,7 @@ use crate::tools::handlers::selected_executor;
 use crate::tools::handlers::updated_hook_command;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::registry::CoreToolRuntime;
+use crate::tools::registry::LiveEnvironmentResolver;
 use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::PreToolUsePayload;
 use crate::tools::registry::ToolExecutor;
@@ -47,6 +48,7 @@ use serde_json::Value;
 use super::super::shell_spec::create_exec_command_tool;
 use super::ExecCommandArgs;
 use super::ExecCommandWorkdirArgs;
+use super::exec_environment_for_input;
 use super::post_unified_exec_tool_use_payload;
 use super::preparation::ExecCommandLifetime;
 use super::preparation::ParsedExecCommand;
@@ -390,6 +392,10 @@ impl CoreToolRuntime for ExecCommandHandler {
     fn telemetry_tags(&self, invocation: &ToolInvocation) -> ToolTelemetryTags {
         let (key, mode) = shell_snapshot_mode_tag(&invocation.session);
         vec![(key, mode.to_string())]
+    }
+
+    fn live_environment_resolver(&self) -> Option<LiveEnvironmentResolver> {
+        Some(exec_environment_for_input)
     }
 
     fn environments_for_input(
