@@ -13650,10 +13650,216 @@ async fn non_attached_rotated_pages_reject_missing_inherited_source() {
         ["last-turn", "first-turn", "older-turn", "parent-turn"]
     );
     fs::remove_file(hidden).unwrap();
+    let error = store.list_turns(params).await;
+    eprintln!("missing inherited source result: {error:?}");
     assert!(matches!(
-        store.list_turns(params).await,
+        error,
         Err(ThreadStoreError::Conflict { message }) if message == "could not resolve rotated history sources"
     ));
+}
+
+#[tokio::test]
+async fn non_attached_corrupt_inherited_source_is_not_reported_missing() {
+    let (_home, store, child, hidden, visible, root, visible_base) =
+        attached_rotated_visibility_fixture().await;
+    update_test_rollout_meta(&visible, |meta| meta.attached_thread = false).await;
+    let base = history_position(
+        &visible,
+        visible_base.thread_id,
+        visible_base.end_ordinal_exclusive,
+    );
+    update_test_rollout_meta(&root, |meta| {
+        meta.attached_thread = false;
+        meta.history_base = Some(base);
+    })
+    .await;
+    fs::write(hidden, b"not a rollout\n").unwrap();
+    let error = store
+        .list_turns(turn_params(
+            child,
+            None,
+            10,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .expect_err("corrupt source must fail closed");
+    assert!(
+        !matches!(&error, ThreadStoreError::Conflict { message } if message == "could not resolve rotated history sources"),
+        "corruption must not be normalized as a missing source: {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn reference_backed_fork_reselects_each_same_rollout_segment() {
+    let (home, store, child) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let parent = ThreadId::new();
+    let root = rollout_path(home.path(), child);
+    let parent_root = rollout_path(home.path(), parent);
+    let ids = [SegmentId::new(), SegmentId::new(), SegmentId::new()];
+    let paths = [0, 1].map(|index| {
+        home.path()
+            .join("rotated_rollout_segments")
+            .join(parent.to_string())
+            .join(ids[index].to_string())
+            .join(parent_root.file_name().unwrap())
+    });
+    let starts = [0, 4, 9];
+    for index in 0..3 {
+        let path = if index == 2 {
+            &parent_root
+        } else {
+            &paths[index]
+        };
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let meta = SessionMeta {
+            id: parent,
+            session_id: parent.into(),
+            history_mode: ThreadHistoryMode::Paginated,
+            segment_id: Some(ids[index]),
+            ..Default::default()
+        };
+        let line = RolloutLine {
+            timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+            ordinal: Some(starts[index]),
+            item: RolloutItem::SessionMeta(Box::new(SessionMetaLine { meta, git: None })),
+        };
+        fs::write(path, format!("{}\n", serde_json::to_string(&line).unwrap())).unwrap();
+        let start = if index == 0 {
+            1
+        } else {
+            append_timeline_record(
+                path,
+                starts[index] + 1,
+                RolloutItem::RolloutReference(RolloutReferenceItem {
+                    rollout_id: Some(parent),
+                    rollout_path: paths[index - 1].clone(),
+                    thread_id: Some(parent),
+                    rollout_timestamp: None,
+                    segment_id: Some(ids[index - 1]),
+                    max_depth: codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH,
+                    nth_user_message: None,
+                    compacted_replacement_history_filter_texts: None,
+                }),
+            );
+            starts[index] + 2
+        };
+        let turn_id = format!("turn-{index}");
+        append_timeline_record(
+            path,
+            start,
+            RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                turn_id: turn_id.clone(),
+                root_turn_id: None,
+                turn_attribution: None,
+                trace_id: None,
+                started_at: Some(10),
+                model_context_window: None,
+                collaboration_mode_kind: Default::default(),
+            })),
+        );
+        append_timeline_record(
+            path,
+            start + 1,
+            timeline_user_item(parent, &turn_id, &format!("item-{index}"), "visible"),
+        );
+        append_timeline_record(
+            path,
+            start + 2,
+            RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+                turn_id,
+                root_turn_id: None,
+                last_agent_message: None,
+                error: None,
+                started_at: Some(10),
+                completed_at: Some(20),
+                duration_ms: Some(10_000),
+                time_to_first_token_ms: None,
+            })),
+        );
+    }
+    let base = history_position(&parent_root, parent, 14);
+    write_rollout(&root, child, Some(base));
+    update_test_rollout_meta(&root, |meta| meta.forked_from_id = Some(parent)).await;
+    for path in &paths {
+        let compressed = path.with_extension("jsonl.zst");
+        fs::write(
+            &compressed,
+            zstd::encode_all(fs::read(path).unwrap().as_slice(), 0).unwrap(),
+        )
+        .unwrap();
+        fs::remove_file(path).unwrap();
+    }
+    let (graph, scan) = uncertified_items::indexed_sources(&store, child)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(graph.lineage.segments().len(), 4);
+    assert_eq!(graph.lineage.segments()[0].rollout_id(), parent);
+    assert_eq!(graph.lineage.segments()[1].rollout_id(), parent);
+    assert_ne!(
+        graph.lineage.segments()[0].segment_id,
+        graph.lineage.segments()[1].segment_id
+    );
+    let page = store
+        .list_turns(turn_params(
+            child,
+            None,
+            2,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(turn_ids(&page), ["turn-2", "turn-1"]);
+    let older = store
+        .list_turns(turn_params(
+            child,
+            page.next_cursor,
+            2,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(turn_ids(&older), ["turn-0"]);
+    assert!(older.next_cursor.is_none());
+    let collision = home
+        .path()
+        .join("sessions")
+        .join(parent_root.file_name().unwrap());
+    fs::copy(&parent_root, &collision).unwrap();
+    assert_eq!(
+        codex_rollout::find_rollout_path_by_rollout_id(home.path(), parent)
+            .await
+            .unwrap(),
+        Some(collision.clone())
+    );
+    assert!(
+        uncertified_items::discover_cached(&store, child, &scan)
+            .await
+            .unwrap()
+            .is_none(),
+        "a new selected root candidate must invalidate the scan"
+    );
+    fs::remove_file(collision).unwrap();
+    let pause = uncertified_items::inject_index_pause(child);
+    let concurrent_store = store.clone();
+    let check = tokio::spawn(async move {
+        uncertified_items::discover_cached(&concurrent_store, child, &scan).await
+    });
+    tokio::time::timeout(Duration::from_secs(5), pause.entered.notified())
+        .await
+        .unwrap();
+    let selected = paths[1].with_extension("jsonl.zst");
+    let replacement = home.path().join("replacement.zst");
+    fs::copy(&selected, &replacement).unwrap();
+    fs::rename(&replacement, &selected).unwrap();
+    pause.release.notify_one();
+    assert!(
+        check.await.unwrap().unwrap().is_none(),
+        "a replaced physical segment must invalidate the scan"
+    );
 }
 
 #[tokio::test]
