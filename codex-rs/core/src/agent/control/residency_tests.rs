@@ -243,6 +243,7 @@ async fn spawn_v2_subagent(
             /*inherited_exec_policy*/ None,
             /*spawn_service_tier*/ None,
             Default::default(),
+            Default::default(),
             /*environments*/ None,
         )
         .await
