@@ -546,6 +546,7 @@ impl Session {
         resolved: &Config,
     ) -> Result<(), &'static str> {
         use crate::config::DesktopMcpUpdate;
+        use codex_config::CloudConfigBundleBindingStatus;
         use codex_protocol::mcp::McpServerConnectionStatus;
 
         const STALE: &str = "thread or policy changed during Desktop MCP attach; retry resume";
@@ -582,33 +583,66 @@ impl Session {
         } else {
             !enabled && unchanged && previous.is_none_or(|server| !server.config().enabled)
         };
+        if self.services.mcp_tool_snapshot.lock().await.is_some() {
+            return Err("Desktop MCP cannot replace an inherited tool catalog");
+        }
+        let latest_policy = resolved.config_layer_stack.cloud_config_binding();
+        let refreshed_owner;
+        // A stale policy revision alone cannot be repaired by another resume.
+        // For an exact echo, use the normal per-thread MCP reload to install
+        // its successor. Never implicitly change requirements or registrations.
+        let can_refresh = unchanged
+            && desired.is_some()
+            && update
+                .owner
+                .config_layer_stack
+                .cloud_config_binding()
+                .is_some_and(|previous| {
+                    previous.read().status == CloudConfigBundleBindingStatus::Stale
+                        && latest_policy.is_some_and(|latest| latest.supersedes(previous))
+                })
+            && resolved.config_layer_stack.requirements()
+                == update.owner.config_layer_stack.requirements()
+            && resolved.mcp_servers.get() == update.owner.mcp_servers.get()
+            && resolved.mcp_enterprise_managed_auth == update.owner.mcp_enterprise_managed_auth;
+        let owner = if can_refresh {
+            refreshed_owner = Box::pin(self.publish_config_refresh(
+                Arc::clone(&update.owner),
+                resolved.clone(),
+                crate::config::RuntimeConfigRefresh::Mcp,
+                Some(update),
+            ))
+            .await
+            .map_err(|_| STALE)?;
+            update.validate_reload(&refreshed_owner)?;
+            &refreshed_owner
+        } else {
+            &update.owner
+        };
         {
-            if self.services.mcp_tool_snapshot.lock().await.is_some() {
-                return Err("Desktop MCP cannot replace an inherited tool catalog");
-            }
             let mut state = self.state.lock().await;
             let current = &state.session_configuration;
             if current.parent_thread_id.is_some() {
                 return Err("Desktop MCP must be configured on the owning thread");
             }
             if state.shutting_down
-                || !Arc::ptr_eq(&current.original_config_do_not_use, &update.owner)
+                || !Arc::ptr_eq(&current.original_config_do_not_use, owner)
                 || current.thread_settings_snapshot(&current.environments) != update.settings
             {
                 return Err(STALE);
             }
-            let active_policy = update.owner.config_layer_stack.cloud_config_binding();
-            let latest_policy = resolved.config_layer_stack.cloud_config_binding();
+            let active_policy = owner.config_layer_stack.cloud_config_binding();
             // The two bindings can share a lock. Hold only the fresh policy through publication.
             if active_policy.is_some_and(|policy| {
-                policy.read().status != codex_config::CloudConfigBundleBindingStatus::Current
+                policy.read().status != CloudConfigBundleBindingStatus::Current
             }) {
                 return Err(STALE);
             }
             let latest_guard = latest_policy.map(codex_config::CloudConfigBundleBinding::read);
-            if latest_guard.as_ref().is_some_and(|guard| {
-                guard.status != codex_config::CloudConfigBundleBindingStatus::Current
-            }) {
+            if latest_guard
+                .as_ref()
+                .is_some_and(|guard| guard.status != CloudConfigBundleBindingStatus::Current)
+            {
                 return Err(STALE);
             }
             if ready && !self.mcp_refresh.is_pending() {
@@ -650,11 +684,7 @@ impl Session {
         } else if registration.is_some_and(|server| server.config().enabled) {
             return Err(UNAVAILABLE);
         }
-        let owner = if unchanged {
-            &update.owner
-        } else {
-            &update.next
-        };
+        let owner = if unchanged { owner } else { &update.next };
         if !Arc::ptr_eq(&self.get_config().await, owner) {
             return Err(STALE);
         }
