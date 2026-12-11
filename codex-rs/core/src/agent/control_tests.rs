@@ -2789,6 +2789,21 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
                 .input_queue
                 .drain_mailbox_input_items()
                 .await;
+            // Unloading the child freed its slot. Reserve it so both reload
+            // routes must evict the parent after capturing its authority.
+            let state = control.runtime.upgrade().unwrap();
+            let membership = control.runtime.admit_start().unwrap();
+            let _pending = control
+                .reserve_agent_residency_slot(
+                    &state,
+                    &harness.config,
+                    MultiAgentVersion::V2,
+                    &membership,
+                    ThreadId::new(),
+                    /*protected_thread_id*/ None,
+                )
+                .await
+                .unwrap();
             let residency_pin = match route {
                 V2ReloadRoute::NestedParent => {
                     harness
@@ -13077,7 +13092,7 @@ while True:
             .filter(|tool| {
                 !matches!(
                     tool.get("name").and_then(serde_json::Value::as_str),
-                    Some("collaboration" | "frodex" | "supervisor")
+                    Some("collaboration" | "frodex" | "supervisor" | "list_agent_models")
                 )
             })
             .cloned()
@@ -13095,6 +13110,7 @@ while True:
         "supervisor.followup_parent".to_string(),
     ]);
     let replaced_collaboration_tool_signatures = std::collections::BTreeSet::from([
+        "list_agent_models".to_string(),
         "collaboration.spawn_agent".to_string(),
         "collaboration.send_message".to_string(),
         "collaboration.followup_task".to_string(),

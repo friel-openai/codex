@@ -128,16 +128,13 @@ fn configure_mcp_with_env_and_timeout(
         .expect("test MCP config should be valid");
 }
 
-fn process_label(response: &ResponseMock, agent: &str) -> String {
+async fn process_label(response: &ResponseMock, agent: &str) -> String {
+    // Completing the root turn doesn't imply that a spawned agent has sent
+    // its first model request. Each mock records only its matching request.
+    tokio::time::timeout(Duration::from_secs(10), response.wait_for_request(0))
+        .await
+        .unwrap_or_else(|_| panic!("missing model request from {agent}"));
     process_label_from_body(&response.single_request().body_json(), agent)
-}
-
-fn process_labels(response: &ResponseMock, agent: &str) -> Vec<String> {
-    response
-        .requests()
-        .iter()
-        .map(|request| process_label_from_body(&request.body_json(), agent))
-        .collect()
 }
 
 fn process_label_from_body(body: &Value, agent: &str) -> String {
@@ -335,17 +332,9 @@ async fn root_and_child_share_one_mcp_server_process() -> Result<()> {
 
     test.submit_turn(ROOT_PROMPT).await?;
 
-    let child_labels = process_labels(&child_response, "child");
-    let root_labels = process_labels(&root_response, "root");
-    assert!(!child_labels.is_empty() && !root_labels.is_empty());
-    // The mock records before evaluating its route predicate, so concurrent
-    // requests may appear in both captures. They must all name one MCP process.
-    assert!(
-        child_labels
-            .iter()
-            .chain(&root_labels)
-            .all(|label| label == &root_labels[0]),
-        "child={child_labels:?}, root={root_labels:?}"
+    assert_eq!(
+        process_label(&child_response, "child").await,
+        process_label(&root_response, "root").await
     );
     Ok(())
 }
@@ -544,7 +533,8 @@ async fn multi_agent_v2_child_shares_the_root_mcp_server_process() -> Result<()>
                 "spawn_agent",
                 &serde_json::to_string(&json!({
                     "message": CHILD,
-                    "task_name": "mcp-child",
+                    "task_name": "mcp_child",
+                    "fork_turns": "none",
                 }))?,
             ),
             ev_completed("v2-root-response"),
@@ -574,9 +564,9 @@ async fn multi_agent_v2_child_shares_the_root_mcp_server_process() -> Result<()>
 
     let command = stdio_server_bin()?;
     let test = test_codex()
-        .with_model("koffing")
         .with_config(move |config| {
             configure_mcp(config, command);
+            config.multi_agent_v2.tool_namespace = Some(MULTI_AGENT_V2_NAMESPACE.to_owned());
             config
                 .features
                 .enable(Feature::MultiAgentV2)
@@ -587,8 +577,8 @@ async fn multi_agent_v2_child_shares_the_root_mcp_server_process() -> Result<()>
     test.submit_turn(ROOT).await?;
 
     assert_eq!(
-        process_label(&child_response, "V2 child"),
-        process_label(&root_response, "root")
+        process_label(&child_response, "V2 child").await,
+        process_label(&root_response, "root").await
     );
     Ok(())
 }
@@ -672,12 +662,11 @@ async fn multiple_direct_children_share_the_root_mcp_process() -> Result<()> {
     test.submit_turn(ROOT).await?;
 
     let processes = [
-        process_labels(&root_response, "root"),
-        process_labels(&first_child_response, "first child"),
-        process_labels(&second_child_response, "second child"),
+        process_label(&root_response, "root").await,
+        process_label(&first_child_response, "first child").await,
+        process_label(&second_child_response, "second child").await,
     ]
     .into_iter()
-    .flatten()
     .collect::<HashSet<_>>();
     assert_eq!(
         processes.len(),
@@ -761,18 +750,20 @@ async fn nested_descendant_reuses_the_root_mcp_process() -> Result<()> {
 
     let command = stdio_server_bin()?;
     let test = test_codex()
-        .with_config(move |config| configure_mcp(config, command))
+        .with_config(move |config| {
+            configure_mcp(config, command);
+            config.agent_max_depth = 2;
+        })
         .build(&server)
         .await?;
     test.submit_turn(ROOT).await?;
 
     let processes = [
-        process_labels(&root_response, "root"),
-        process_labels(&child_response, "child"),
-        process_labels(&grandchild_response, "grandchild"),
+        process_label(&root_response, "root").await,
+        process_label(&child_response, "child").await,
+        process_label(&grandchild_response, "grandchild").await,
     ]
     .into_iter()
-    .flatten()
     .collect::<HashSet<_>>();
     assert_eq!(
         processes.len(),
@@ -825,8 +816,8 @@ async fn unrelated_roots_do_not_share_an_mcp_process() -> Result<()> {
     second.submit_turn(SECOND_ROOT).await?;
 
     assert_ne!(
-        process_label(&first_response, "first root"),
-        process_label(&second_response, "second root")
+        process_label(&first_response, "first root").await,
+        process_label(&second_response, "second root").await
     );
     Ok(())
 }
@@ -1125,14 +1116,9 @@ async fn child_receives_elicitation_from_the_shared_mcp_server(negotiated: bool)
         owner, "child",
         "elicitation must not be delivered to the root"
     );
-    let root_processes = process_labels(&root_spawn, "root");
-    let child_processes = process_labels(&child_search, "child");
-    assert!(!root_processes.is_empty() && !child_processes.is_empty());
-    assert!(
-        root_processes
-            .iter()
-            .chain(&child_processes)
-            .all(|process| process == &root_processes[0]),
+    assert_eq!(
+        process_label(&root_spawn, "root").await,
+        process_label(&child_search, "child").await,
         "the child must use the root's MCP server"
     );
     assert_eq!(request.server_name, MCP_SERVER_NAME);
@@ -1620,17 +1606,9 @@ async fn shared_server_lives_until_the_last_agent_shuts_down() -> Result<()> {
         .expect("child thread should be created")?;
     let child_thread = test.thread_manager.get_thread(child_thread_id).await?;
     let pid = wait_for_pid_file(&pid_file).await?;
-    let child_labels = process_labels(&child_response, "child");
-    let root_labels = process_labels(&root_response, "root");
-    assert!(!child_labels.is_empty() && !root_labels.is_empty());
-    // Match recording happens before the route predicate, so concurrent requests can appear in
-    // both captures. Every observed request must still use the same physical MCP server.
-    assert!(
-        child_labels
-            .iter()
-            .chain(&root_labels)
-            .all(|label| label == &root_labels[0]),
-        "child={child_labels:?}, root={root_labels:?}"
+    assert_eq!(
+        process_label(&child_response, "child").await,
+        process_label(&root_response, "root").await
     );
 
     child_thread.shutdown_and_wait().await?;
