@@ -991,6 +991,2738 @@ async fn verified_source_scan_survives_store_restart_and_root_append() {
 }
 
 #[cfg(target_os = "linux")]
+async fn compressed_fork_fixture(
+    count: usize,
+) -> (
+    TempDir,
+    LocalThreadStore,
+    ThreadId,
+    ThreadId,
+    std::path::PathBuf,
+    Vec<std::path::PathBuf>,
+    ThreadId,
+) {
+    let (home, store, thread_id, root, mut ancestors) = persistent_source_scan_fixture(count).await;
+    let physical_root_id = ThreadId::new();
+    let selected_root =
+        codex_rollout::rollout_path_with_rollout_id(&root, physical_root_id).unwrap();
+    fs::rename(&root, &selected_root).unwrap();
+    select_rollout_path(&store, thread_id, selected_root.clone()).await;
+    let root = selected_root;
+    let ancestor_id = codex_rollout::read_session_meta_line(&ancestors[0])
+        .await
+        .unwrap()
+        .meta
+        .id;
+    let contents = fs::read_to_string(&root).unwrap();
+    let mut lines = contents.lines();
+    let mut meta: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    meta["payload"]["forked_from_id"] = serde_json::to_value(ancestor_id).unwrap();
+    let mut updated = serde_json::to_string(&meta).unwrap();
+    for line in lines {
+        updated.push('\n');
+        updated.push_str(line);
+    }
+    updated.push('\n');
+    fs::write(&root, updated).unwrap();
+    let root_len = fs::metadata(&root).unwrap().len();
+    let updated = sqlx::query("UPDATE thread_history_projection_state SET thread_id = ?, next_rollout_byte_offset = ? WHERE thread_id = ?")
+        .bind(physical_root_id.to_string())
+        .bind(i64::try_from(root_len).unwrap())
+        .bind(thread_id.to_string())
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    for path in &mut ancestors {
+        let compressed = path.with_extension("jsonl.zst");
+        fs::write(
+            &compressed,
+            zstd::encode_all(fs::read(path.as_path()).unwrap().as_slice(), 0).unwrap(),
+        )
+        .unwrap();
+        fs::remove_file(path.as_path()).unwrap();
+        *path = compressed;
+    }
+    (
+        home,
+        store,
+        thread_id,
+        physical_root_id,
+        root,
+        ancestors,
+        ancestor_id,
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn first_fork_history_page_reuses_its_scan_for_migration_and_restart() {
+    use crate::local::thread_history::test_observation;
+
+    let (home, store, thread_id, physical_root_id, _root, ancestors, _) =
+        compressed_fork_fixture(348).await;
+    let params = turn_params(
+        thread_id,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+
+    // Use the same physical files and thread IDs for the migration-off baseline.
+    test_observation::watch(thread_id, &ancestors);
+    let baseline = store.list_turns(params.clone()).await.unwrap();
+    let (off_stages, off_opens) = test_observation::take(thread_id, &ancestors);
+    assert_eq!(off_stages, test_observation::Stages::default());
+    assert!(off_opens.iter().all(|count| *count > 0));
+    let baseline_json = serde_json::to_value(&baseline).unwrap();
+
+    store.uncertified_item_scans.lock().await.clear();
+    sqlx::query("DELETE FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?")
+        .bind(thread_id.to_string())
+        .bind(physical_root_id.to_string())
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+    store.start_automatic_rollout_migration();
+    test_observation::watch(thread_id, &ancestors);
+    let first = store.list_turns(params.clone()).await.unwrap();
+    let (first_stages, first_opens) = test_observation::take(thread_id, &ancestors);
+    assert_eq!(first_stages, test_observation::Stages::default());
+    assert_eq!(first_opens, off_opens);
+    assert_eq!(serde_json::to_value(&first).unwrap(), baseline_json);
+
+    let continuation = store
+        .list_turns(turn_params(
+            thread_id,
+            first.next_cursor.clone(),
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::Summary,
+        ))
+        .await
+        .unwrap();
+    let continuation_json = serde_json::to_value(&continuation).unwrap();
+    let cursors = store.resume_backwards_cursors(thread_id).await.unwrap();
+    drop(store);
+
+    let restarted = reopen_history_store(home.path()).await;
+    restarted.start_automatic_rollout_migration();
+    test_observation::watch(thread_id, &ancestors);
+    let restarted_first = restarted.list_turns(params).await.unwrap();
+    let (restart_stages, restart_opens) = test_observation::take(thread_id, &ancestors);
+    assert_eq!(restart_stages, test_observation::Stages::default());
+    assert!(restart_opens.iter().all(|count| *count == 0));
+    assert_eq!(
+        serde_json::to_value(&restarted_first).unwrap(),
+        baseline_json
+    );
+    let restarted_continuation = restarted
+        .list_turns(turn_params(
+            thread_id,
+            restarted_first.next_cursor.clone(),
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::Summary,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&restarted_continuation).unwrap(),
+        continuation_json
+    );
+    assert_eq!(
+        restarted.resume_backwards_cursors(thread_id).await.unwrap(),
+        cursors
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn resume_index_preparation_avoids_migration_walks_before_cursor_read() {
+    use crate::local::thread_history::test_observation;
+
+    let (_home, store, thread_id, _physical_root_id, _root, ancestors, _) =
+        compressed_fork_fixture(12).await;
+    store.start_automatic_rollout_migration();
+    test_observation::watch(thread_id, &ancestors);
+    store
+        .prepare_paginated_resume_history(thread_id)
+        .await
+        .unwrap();
+    // These are the separate migration checks made by context load and writer startup.
+    store
+        .await_automatic_rollout_migration(thread_id)
+        .await
+        .unwrap();
+    store
+        .await_automatic_rollout_migration(thread_id)
+        .await
+        .unwrap();
+    let cursors = store.resume_backwards_cursors(thread_id).await.unwrap();
+    assert!(cursors.0.is_some());
+    assert!(cursors.1.is_some());
+    let (stages, opens) = test_observation::take(thread_id, &ancestors);
+    assert_eq!(stages, test_observation::Stages::default());
+    assert!(opens.iter().all(|count| *count > 0 && *count <= 3));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn first_fork_scan_rejects_an_ancestor_replaced_during_validation() {
+    let (_home, store, thread_id, physical_root_id, root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let pause = uncertified_items::inject_index_pause(thread_id);
+    let task_store = store.clone();
+    let prepare = tokio::spawn(async move {
+        crate::local::rollout_migration::can_prepare_native_fork_history(&task_store, thread_id)
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(30), pause.entered.notified())
+        .await
+        .unwrap();
+    let replacement = ancestors[0].with_extension("replacement");
+    fs::write(&replacement, fs::read(&ancestors[0]).unwrap()).unwrap();
+    fs::rename(&replacement, &ancestors[0]).unwrap();
+    pause.release.notify_one();
+    assert!(!prepare.await.unwrap());
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+        )
+        .await,
+        "a replaced source must not publish a prepared scan"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn prepared_fork_scan_remains_unpublished_until_native_decision() {
+    let (_home, store, thread_id, physical_root_id, root, _, _) = compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    assert!(
+        crate::local::rollout_migration::can_prepare_native_fork_history(&store, thread_id).await
+    );
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root
+        )
+        .await,
+        "preparing and discarding a scan must not publish it"
+    );
+    store
+        .prepare_paginated_resume_history(thread_id)
+        .await
+        .unwrap();
+    assert!(
+        super::super::has_current_cached_native_lineage(&store, thread_id, physical_root_id, &root)
+            .await,
+        "a successful native decision may publish the scan"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn prepared_fork_scan_revalidates_the_complete_dependency_ids() {
+    let (_home, store, thread_id, physical_root_id, root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    let mut scan =
+        super::super::prepare_native_lineage_scan(&store, thread_id, physical_root_id, &root)
+            .await
+            .unwrap();
+    assert!(
+        super::super::prepared_native_lineage_is_current(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+            &scan,
+        )
+        .await
+    );
+    let physical_id = codex_rollout::rollout_id_from_path(
+        codex_rollout::plain_rollout_path(&ancestors[0]).as_path(),
+    )
+    .unwrap();
+    scan.ids.retain(|id| *id != physical_id);
+    assert!(
+        !super::super::prepared_native_lineage_is_current(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+            &scan,
+        )
+        .await,
+        "a reservation missing an ancestor's physical ID must not validate"
+    );
+    scan.ids.push(physical_id);
+    scan.ids.sort_unstable_by_key(ThreadId::to_string);
+    let owner = codex_rollout::read_session_meta_line(&ancestors[0])
+        .await
+        .unwrap()
+        .meta
+        .id;
+    scan.ids.retain(|id| *id != owner);
+    assert!(
+        !super::super::prepared_native_lineage_is_current(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+            &scan,
+        )
+        .await,
+        "a reservation missing an ancestor owner must not validate"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn prepared_fork_scan_rejects_converter_during_reservation_expansion() {
+    let (home, store, thread_id, physical_root_id, root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let ancestor_rollout_id = codex_rollout::rollout_id_from_path(
+        codex_rollout::plain_rollout_path(&ancestors[0]).as_path(),
+    )
+    .unwrap();
+    let ancestor_owner = codex_rollout::read_session_meta_line(&ancestors[0])
+        .await
+        .unwrap()
+        .meta
+        .id;
+    for id in [ancestor_owner, ancestor_rollout_id] {
+        let barrier =
+            crate::local::rollout_migration::pause_native_scan_reservation(&store, thread_id).await;
+        let task_store = store.clone();
+        let preparing = tokio::spawn(async move {
+            crate::local::rollout_migration::can_prepare_native_fork_history(&task_store, thread_id)
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(30), barrier.wait())
+            .await
+            .unwrap();
+        let converter =
+            codex_rollout::try_acquire_rollout_migration_dependency_lock(home.path(), &[id])
+                .unwrap()
+                .unwrap();
+        let directory = home.path().join("rollout-migrations");
+        fs::create_dir_all(&directory).unwrap();
+        let journal = directory.join(format!("{id}.pending"));
+        fs::write(&journal, b"invalid journal").unwrap();
+        barrier.wait().await;
+        assert!(!preparing.await.unwrap());
+        assert!(
+            !super::super::has_current_cached_native_lineage(
+                &store,
+                thread_id,
+                physical_root_id,
+                &root,
+            )
+            .await,
+            "a converter for {id} must prevent publication"
+        );
+        drop(converter);
+        fs::remove_file(journal).unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn prepared_fork_scan_late_journal_does_not_publish_cache() {
+    assert_late_ancestor_journal_fails_closed(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn prepared_fork_scan_late_owner_journal_fails_closed() {
+    assert_late_ancestor_journal_fails_closed(true).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn late_ancestor_journal_fallback_cache_observation() {
+    for use_owner in [true, false] {
+        let (home, store, thread_id, physical_root_id, root, ancestors, _) =
+            compressed_fork_fixture(4).await;
+        store.start_automatic_rollout_migration();
+        let owner = codex_rollout::read_session_meta_line(&ancestors[0])
+            .await
+            .unwrap()
+            .meta
+            .id;
+        let physical_id = codex_rollout::rollout_id_from_path(
+            codex_rollout::plain_rollout_path(&ancestors[0]).as_path(),
+        )
+        .unwrap();
+        assert_ne!(owner, physical_id);
+        let barrier =
+            crate::local::rollout_migration::pause_prepared_native_scan(&store, thread_id).await;
+        let task_store = store.clone();
+        let preparing =
+            tokio::spawn(
+                async move { task_store.prepare_paginated_resume_history(thread_id).await },
+            );
+        tokio::time::timeout(Duration::from_secs(30), barrier.wait())
+            .await
+            .unwrap();
+        let directory = home.path().join("rollout-migrations");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join(format!(
+                "{}.pending",
+                if use_owner { owner } else { physical_id }
+            )),
+            b"invalid journal",
+        )
+        .unwrap();
+        barrier.wait().await;
+        let prepared = preparing.await.unwrap();
+        let after_prepare = super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+        )
+        .await;
+        let page = store
+            .list_turns(turn_params(
+                thread_id,
+                None,
+                5,
+                SortDirection::Desc,
+                StoredTurnItemsView::NotLoaded,
+            ))
+            .await;
+        let after_page = super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+        )
+        .await;
+        eprintln!(
+            "owner_coordinate={use_owner} prepare_ok={} cache_after_prepare={after_prepare} page_ok={} cache_after_page={after_page}",
+            prepared.is_ok(),
+            page.is_ok(),
+        );
+        assert!(
+            !after_prepare,
+            "fallback must not publish the prepared scan"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preexisting_ancestor_owner_journal_fails_closed() {
+    let (home, store, thread_id, _physical_root_id, _root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    let owner = codex_rollout::read_session_meta_line(&ancestors[0])
+        .await
+        .unwrap()
+        .meta
+        .id;
+    let directory = home.path().join("rollout-migrations");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join(format!("{owner}.pending")),
+        b"invalid journal",
+    )
+    .unwrap();
+    store.start_automatic_rollout_migration();
+    let result = store.prepare_paginated_resume_history(thread_id).await;
+    assert!(
+        result.is_err(),
+        "a corrupt pre-existing ancestor-owner journal must not be treated as native"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preexisting_ancestor_physical_journal_fails_closed() {
+    let (home, store, thread_id, _physical_root_id, _root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    let physical_id = codex_rollout::rollout_id_from_path(
+        codex_rollout::plain_rollout_path(&ancestors[0]).as_path(),
+    )
+    .unwrap();
+    let directory = home.path().join("rollout-migrations");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join(format!("{physical_id}.pending")),
+        b"invalid journal",
+    )
+    .unwrap();
+    store.start_automatic_rollout_migration();
+    assert!(
+        store
+            .prepare_paginated_resume_history(thread_id)
+            .await
+            .is_err(),
+        "a corrupt pre-existing ancestor physical journal must not be treated as native"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn preexisting_ancestor_journal_fallback_cache_observation() {
+    for use_owner in [true, false] {
+        let (home, store, thread_id, physical_root_id, root, ancestors, _) =
+            compressed_fork_fixture(4).await;
+        let owner = codex_rollout::read_session_meta_line(&ancestors[0])
+            .await
+            .unwrap()
+            .meta
+            .id;
+        let physical_id = codex_rollout::rollout_id_from_path(
+            codex_rollout::plain_rollout_path(&ancestors[0]).as_path(),
+        )
+        .unwrap();
+        assert_ne!(owner, physical_id);
+        let directory = home.path().join("rollout-migrations");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join(format!(
+                "{}.pending",
+                if use_owner { owner } else { physical_id }
+            )),
+            b"invalid journal",
+        )
+        .unwrap();
+        store.start_automatic_rollout_migration();
+        let prepared = store.prepare_paginated_resume_history(thread_id).await;
+        let after_prepare = super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+        )
+        .await;
+        let page = store
+            .list_turns(turn_params(
+                thread_id,
+                None,
+                5,
+                SortDirection::Desc,
+                StoredTurnItemsView::NotLoaded,
+            ))
+            .await;
+        let after_page = super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+        )
+        .await;
+        eprintln!(
+            "owner_coordinate={use_owner} prepare_ok={} cache_after_prepare={after_prepare} page_ok={} cache_after_page={after_page}",
+            prepared.is_ok(),
+            page.is_ok(),
+        );
+        assert!(
+            !after_prepare,
+            "fallback must not publish the prepared scan"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn registered_ancestor_with_valid_marker() -> (
+    TempDir,
+    LocalThreadStore,
+    ThreadId,
+    ThreadId,
+    std::path::PathBuf,
+) {
+    let (home, store, thread_id, _physical_root_id, _root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    let selected = ancestors[1].clone();
+    let owner = codex_rollout::read_session_meta_line(&selected)
+        .await
+        .unwrap()
+        .meta
+        .id;
+    let selected_id =
+        codex_rollout::rollout_id_from_path(codex_rollout::plain_rollout_path(&selected).as_path())
+            .unwrap();
+    let decoded_len = zstd::decode_all(fs::read(&selected).unwrap().as_slice())
+        .unwrap()
+        .len();
+    sqlx::query(
+        "INSERT INTO thread_history_projection_state (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, ?, ?)",
+    )
+    .bind(selected_id.to_string())
+    .bind(i64::try_from(decoded_len).unwrap())
+    .bind(6_i64)
+    .execute(history_db(&store).await)
+    .await
+    .unwrap();
+    let metadata =
+        codex_state::ThreadMetadataBuilder::new(owner, selected, Utc::now(), SessionSource::Cli)
+            .with_history_mode(ThreadHistoryMode::Paginated)
+            .build(store.config.default_model_provider_id.as_str());
+    store
+        .state_db()
+        .await
+        .unwrap()
+        .upsert_thread(&metadata)
+        .await
+        .unwrap();
+    let directory = home.path().join("rollout-migrations");
+    fs::create_dir_all(&directory).unwrap();
+    let journal = directory.join(format!("{owner}.pending"));
+    fs::write(&journal, b"").unwrap();
+    store.start_automatic_rollout_migration();
+    (home, store, thread_id, owner, journal)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn selected_ancestor_owner_valid_marker_recovers_when_requested() {
+    let (_home, store, thread_id, owner, journal) = registered_ancestor_with_valid_marker().await;
+    store
+        .await_automatic_rollout_migration(owner)
+        .await
+        .unwrap();
+    assert!(!journal.exists(), "owner recovery must remove the marker");
+    let page = store
+        .list_turns(turn_params(
+            thread_id,
+            None,
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert!(turn_ids(&page).contains(&"turn-0"));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn child_request_recovers_selected_ancestor_owner_marker() {
+    let (_home, store, thread_id, _owner, journal) = registered_ancestor_with_valid_marker().await;
+    store
+        .prepare_paginated_resume_history(thread_id)
+        .await
+        .unwrap();
+    assert!(
+        !journal.exists(),
+        "child access must recover the selected ancestor owner's pending marker"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn registered_selected_ancestor_corrupt_journal_fails_closed() {
+    let (_home, store, thread_id, _owner, journal) = registered_ancestor_with_valid_marker().await;
+    fs::write(&journal, b"invalid journal").unwrap();
+    let result = store.prepare_paginated_resume_history(thread_id).await;
+    assert!(
+        result.is_err(),
+        "a corrupt registered owner journal must fail closed"
+    );
+    assert!(journal.exists(), "corrupt recovery state must be preserved");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn selected_ancestor_owner_corrupt_journal_fails_closed_when_requested() {
+    let (_home, store, _thread_id, owner, journal) = registered_ancestor_with_valid_marker().await;
+    fs::write(&journal, b"invalid journal").unwrap();
+    assert!(
+        store
+            .await_automatic_rollout_migration(owner)
+            .await
+            .is_err()
+    );
+    assert!(journal.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn unrelated_selected_owner_marker_does_not_block_child_history() {
+    let (home, store, thread_id, owner, journal) = registered_ancestor_with_valid_marker().await;
+    let unrelated = selected_rollout_path(home.path(), owner, ThreadId::new());
+    write_rollout(&unrelated, owner, None);
+    select_rollout_path(&store, owner, unrelated).await;
+    store
+        .prepare_paginated_resume_history(thread_id)
+        .await
+        .unwrap();
+    let page = store
+        .list_turns(turn_params(
+            thread_id,
+            None,
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert!(turn_ids(&page).contains(&"turn-0"));
+    assert!(
+        journal.exists(),
+        "the unrelated owner's marker remains pending"
+    );
+}
+
+#[cfg(target_os = "linux")]
+async fn assert_late_ancestor_journal_fails_closed(use_owner: bool) {
+    let (home, store, thread_id, physical_root_id, root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let ancestor_id = codex_rollout::rollout_id_from_path(
+        codex_rollout::plain_rollout_path(&ancestors[0]).as_path(),
+    )
+    .unwrap();
+    let ancestor_owner = codex_rollout::read_session_meta_line(&ancestors[0])
+        .await
+        .unwrap()
+        .meta
+        .id;
+    let barrier =
+        crate::local::rollout_migration::pause_prepared_native_scan(&store, thread_id).await;
+    let task_store = store.clone();
+    let preparing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), barrier.wait())
+        .await
+        .unwrap();
+    for id in [thread_id, physical_root_id, ancestor_owner, ancestor_id] {
+        assert!(
+            codex_rollout::try_acquire_rollout_migration_dependency_lock(home.path(), &[id])
+                .unwrap()
+                .is_none(),
+            "the prepared scan must reserve {id} through the native decision"
+        );
+    }
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root
+        )
+        .await,
+        "the prepared scan must remain unpublished"
+    );
+    let directory = home.path().join("rollout-migrations");
+    fs::create_dir_all(&directory).unwrap();
+    let journal_id = if use_owner {
+        ancestor_owner
+    } else {
+        ancestor_id
+    };
+    let journal = directory.join(format!("{journal_id}.pending"));
+    fs::write(&journal, b"invalid journal").unwrap();
+    barrier.wait().await;
+    let result = tokio::time::timeout(Duration::from_secs(30), preparing)
+        .await
+        .expect("fallback migration must finish")
+        .unwrap();
+    assert!(
+        result.is_err(),
+        "a corrupt pending ancestor journal must not be treated as a native history"
+    );
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root
+        )
+        .await,
+        "a late ancestor journal must not publish the prepared scan"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn prepared_fork_scan_late_projection_change_does_not_publish_cache() {
+    let (_home, store, thread_id, physical_root_id, root, _, _) = compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let barrier =
+        crate::local::rollout_migration::pause_prepared_native_scan(&store, thread_id).await;
+    let task_store = store.clone();
+    let preparing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), barrier.wait())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE thread_history_projection_state SET next_rollout_byte_offset = -1 - next_rollout_byte_offset WHERE thread_id = ?",
+    )
+    .bind(physical_root_id.to_string())
+    .execute(history_db(&store).await)
+    .await
+    .unwrap();
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root
+        )
+        .await
+    );
+    barrier.wait().await;
+    let _result = tokio::time::timeout(Duration::from_secs(30), preparing)
+        .await
+        .expect("projection recovery must finish")
+        .unwrap();
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root
+        )
+        .await,
+        "a changed projection must not publish the prepared scan"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_scan_publish_retains_all_dependencies_before_converter_journal() {
+    let (home, store, thread_id, physical_root_id, _root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let ancestor_id = codex_rollout::rollout_id_from_path(
+        codex_rollout::plain_rollout_path(&ancestors[0]).as_path(),
+    )
+    .unwrap();
+    let ancestor_owner = codex_rollout::read_session_meta_line(&ancestors[0])
+        .await
+        .unwrap()
+        .meta
+        .id;
+    let barrier =
+        crate::local::rollout_migration::pause_native_scan_publish(&store, thread_id).await;
+    let task_store = store.clone();
+    let preparing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), barrier.wait())
+        .await
+        .unwrap();
+    for id in [thread_id, physical_root_id, ancestor_owner, ancestor_id] {
+        assert!(
+            codex_rollout::try_acquire_rollout_migration_dependency_lock(home.path(), &[id])
+                .unwrap()
+                .is_none(),
+            "native publication must retain dependency {id}"
+        );
+    }
+    let directory = home.path().join("rollout-migrations");
+    fs::create_dir_all(&directory).unwrap();
+    let journal = directory.join(format!("{ancestor_owner}.pending"));
+    let converter_home = home.path().to_path_buf();
+    let converter_journal = journal.clone();
+    let (acquired, mut observed) = tokio::sync::oneshot::channel();
+    let converter = tokio::spawn(async move {
+        loop {
+            if let Some(guard) = codex_rollout::try_acquire_rollout_migration_dependency_lock(
+                &converter_home,
+                &[ancestor_owner, ancestor_id],
+            )
+            .unwrap()
+            {
+                fs::write(converter_journal, b"converter journal").unwrap();
+                let _ = acquired.send(());
+                drop(guard);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut observed)
+            .await
+            .is_err()
+    );
+    assert!(!journal.exists());
+    barrier.wait().await;
+    preparing.await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(30), observed)
+        .await
+        .expect("converter acquires its dependencies after publication")
+        .unwrap();
+    converter.await.unwrap();
+    assert!(journal.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_dependency_reservation_subprocess() {
+    let Ok(home) = std::env::var("FRODEX_TEST_CONVERTER_HOME") else {
+        return;
+    };
+    let owner =
+        ThreadId::from_string(&std::env::var("FRODEX_TEST_CONVERTER_OWNER").unwrap()).unwrap();
+    let physical =
+        ThreadId::from_string(&std::env::var("FRODEX_TEST_CONVERTER_PHYSICAL").unwrap()).unwrap();
+    let journal = std::path::Path::new(&home)
+        .join("rollout-migrations")
+        .join(format!("{owner}.pending"));
+    println!("FRODEX_CONVERTER_WAITING");
+    std::io::stdout().flush().unwrap();
+    let mut reported_blocked = false;
+    loop {
+        if let Some(guard) = codex_rollout::try_acquire_rollout_migration_dependency_lock(
+            std::path::Path::new(&home),
+            &[owner, physical],
+        )
+        .unwrap()
+        {
+            fs::create_dir_all(journal.parent().unwrap()).unwrap();
+            fs::write(&journal, b"converter journal").unwrap();
+            println!("FRODEX_CONVERTER_ACQUIRED");
+            std::io::stdout().flush().unwrap();
+            drop(guard);
+            return;
+        }
+        if !reported_blocked {
+            println!("FRODEX_CONVERTER_BLOCKED");
+            std::io::stdout().flush().unwrap();
+            reported_blocked = true;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_scan_publication_blocks_cross_process_reservation_before_journal() {
+    use std::process::Stdio;
+    use tokio::io::AsyncBufReadExt;
+
+    let (home, store, thread_id, _physical_root_id, _root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let physical = codex_rollout::rollout_id_from_path(
+        codex_rollout::plain_rollout_path(&ancestors[0]).as_path(),
+    )
+    .unwrap();
+    let owner = codex_rollout::read_session_meta_line(&ancestors[0])
+        .await
+        .unwrap()
+        .meta
+        .id;
+    let barrier =
+        crate::local::rollout_migration::pause_native_scan_publish(&store, thread_id).await;
+    let task_store = store.clone();
+    let publishing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), barrier.wait())
+        .await
+        .unwrap();
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "local::thread_history::read::tests::native_dependency_reservation_subprocess",
+            "--nocapture",
+        ])
+        .env("FRODEX_TEST_CONVERTER_HOME", home.path())
+        .env("FRODEX_TEST_CONVERTER_OWNER", owner.to_string())
+        .env("FRODEX_TEST_CONVERTER_PHYSICAL", physical.to_string())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if line.contains("FRODEX_CONVERTER_WAITING") {
+                return;
+            }
+        }
+        panic!("converter exited before attempting its reservation");
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if line.contains("FRODEX_CONVERTER_BLOCKED") {
+                return;
+            }
+            if line.contains("FRODEX_CONVERTER_ACQUIRED") {
+                panic!("converter acquired its dependencies before publication");
+            }
+        }
+        panic!("converter exited without reporting a blocked attempt");
+    })
+    .await
+    .expect("converter must attempt and fail to acquire its dependencies");
+    let journal = home
+        .path()
+        .join("rollout-migrations")
+        .join(format!("{owner}.pending"));
+    assert!(!journal.exists());
+    barrier.wait().await;
+    publishing.await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if line.contains("FRODEX_CONVERTER_ACQUIRED") {
+                return;
+            }
+        }
+        panic!("converter exited without acquiring its reservation");
+    })
+    .await
+    .unwrap();
+    assert!(child.wait().await.unwrap().success());
+    assert!(journal.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_scan_publish_rechecks_a_replaced_ancestor_before_caching() {
+    assert_native_scan_publish_rechecks_replaced_ancestor(false).await;
+    assert_native_scan_publish_rechecks_replaced_ancestor(true).await;
+}
+
+#[cfg(target_os = "linux")]
+async fn assert_native_scan_publish_rechecks_replaced_ancestor(after_save: bool) {
+    let (_home, store, thread_id, physical_root_id, root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let pause = if after_save {
+        uncertified_items::inject_native_postsave_pause(thread_id)
+    } else {
+        uncertified_items::inject_native_publication_pause(thread_id)
+    };
+    let task_store = store.clone();
+    let preparing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), pause.entered.notified())
+        .await
+        .unwrap();
+    let decoded = zstd::decode_all(fs::read(&ancestors[0]).unwrap().as_slice()).unwrap();
+    let contents = String::from_utf8(decoded)
+        .unwrap()
+        .replace("turn-0", "turn-x");
+    let replacement = ancestors[0].with_extension("replacement");
+    fs::write(
+        &replacement,
+        zstd::encode_all(contents.as_bytes(), 0).unwrap(),
+    )
+    .unwrap();
+    fs::rename(&replacement, &ancestors[0]).unwrap();
+    pause.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(30), preparing)
+        .await
+        .expect("fallback migration must finish")
+        .unwrap()
+        .unwrap();
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root
+        )
+        .await,
+        "the replaced ancestor must not be cached (after_save={after_save})"
+    );
+    let page = store
+        .list_turns(turn_params(
+            thread_id,
+            None,
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert!(turn_ids(&page).contains(&"turn-x"));
+    assert!(!turn_ids(&page).contains(&"turn-0"));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_scan_publish_removes_its_cache_after_late_projection_change() {
+    let (_home, store, thread_id, physical_root_id, root, _, _) = compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let pause = uncertified_items::inject_native_postsave_pause(thread_id);
+    let task_store = store.clone();
+    let preparing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), pause.entered.notified())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE thread_history_projection_state SET next_rollout_byte_offset = -1 - next_rollout_byte_offset WHERE thread_id = ?",
+    )
+    .bind(physical_root_id.to_string())
+    .execute(history_db(&store).await)
+    .await
+    .unwrap();
+    pause.release.notify_one();
+    let _result = tokio::time::timeout(Duration::from_secs(30), preparing)
+        .await
+        .expect("fallback migration must finish")
+        .unwrap();
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(history_db(&store).await)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows, 0,
+        "the failed decision must remove its persisted scan"
+    );
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root
+        )
+        .await
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn canceled_native_scan_publication_keeps_reservations_until_cleanup() {
+    let (home, store, thread_id, physical_root_id, root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let pause = uncertified_items::inject_native_postsave_pause(thread_id);
+    let task_store = store.clone();
+    let preparing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), pause.entered.notified())
+        .await
+        .unwrap();
+    preparing.abort();
+    assert!(preparing.await.unwrap_err().is_cancelled());
+    assert!(
+        codex_rollout::try_acquire_rollout_migration_dependency_lock(
+            home.path(),
+            &[thread_id, physical_root_id],
+        )
+        .unwrap()
+        .is_none(),
+        "canceling the caller must not release publication's reservations"
+    );
+    let replacement = ancestors[0].with_extension("replacement");
+    fs::write(&replacement, fs::read(&ancestors[0]).unwrap()).unwrap();
+    fs::rename(&replacement, &ancestors[0]).unwrap();
+    pause.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(guard) = codex_rollout::try_acquire_rollout_migration_dependency_lock(
+                home.path(),
+                &[thread_id, physical_root_id],
+            )
+            .unwrap()
+            {
+                drop(guard);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("publication releases reservations after cleanup");
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(history_db(&store).await)
+    .await
+    .unwrap();
+    assert_eq!(rows, 0);
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root
+        )
+        .await
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn make_first_ancestor_plain(ancestors: &mut [std::path::PathBuf]) {
+    let compressed = ancestors[0].clone();
+    let plain = codex_rollout::plain_rollout_path(&compressed);
+    let bytes = zstd::decode_all(fs::read(&compressed).unwrap().as_slice()).unwrap();
+    fs::write(&plain, bytes).unwrap();
+    fs::remove_file(compressed).unwrap();
+    ancestors[0] = plain;
+}
+
+#[cfg(target_os = "linux")]
+fn rewrite_first_ancestor_in_place(path: &std::path::Path) {
+    use std::os::unix::fs::MetadataExt;
+
+    let before = fs::metadata(path).unwrap();
+    let contents = fs::read_to_string(path).unwrap();
+    let changed = contents.replace("turn-0", "turn-x");
+    assert_ne!(changed, contents);
+    assert_eq!(changed.len(), contents.len());
+    fs::write(path, changed).unwrap();
+    let after = fs::metadata(path).unwrap();
+    assert_eq!(
+        (before.dev(), before.ino(), before.len()),
+        (after.dev(), after.ino(), after.len())
+    );
+    assert_ne!(
+        (before.ctime(), before.ctime_nsec()),
+        (after.ctime(), after.ctime_nsec()),
+        "the filesystem must expose the in-place rewrite"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn independent_store_revalidates_a_published_scan_during_late_same_inode_write() {
+    let (home, store, thread_id, physical_root_id, _root, mut ancestors, _) =
+        compressed_fork_fixture(4).await;
+    make_first_ancestor_plain(&mut ancestors);
+    store.start_automatic_rollout_migration();
+    let pause = uncertified_items::inject_native_postsave_pause(thread_id);
+    let task_store = store.clone();
+    let publishing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), pause.entered.notified())
+        .await
+        .unwrap();
+    let row_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(history_db(&store).await)
+    .await
+    .unwrap();
+    assert_eq!(row_count, 1, "the observer must see the published row");
+    let observer = reopen_history_store(home.path()).await;
+    observer.start_automatic_rollout_migration();
+    let params = turn_params(
+        thread_id,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let before = observer.list_turns(params.clone()).await.unwrap();
+    assert!(turn_ids(&before).contains(&"turn-0"));
+    rewrite_first_ancestor_in_place(&ancestors[0]);
+    let changed = observer.list_turns(params.clone()).await.unwrap();
+    assert!(turn_ids(&changed).contains(&"turn-x"));
+    assert!(!turn_ids(&changed).contains(&"turn-0"));
+    pause.release.notify_one();
+    publishing.await.unwrap().unwrap();
+    let after = observer.list_turns(params).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&after).unwrap(),
+        serde_json::to_value(&changed).unwrap()
+    );
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(history_db(&store).await)
+    .await
+    .unwrap();
+    assert_eq!(rows, 1, "cleanup must retain the observer's newer scan");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn independent_store_rejects_journal_added_after_scan_save() {
+    let (home, store, thread_id, physical_root_id, _root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let pause = uncertified_items::inject_native_postsave_pause(thread_id);
+    let task_store = store.clone();
+    let publishing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), pause.entered.notified())
+        .await
+        .unwrap();
+    let row_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(history_db(&store).await)
+    .await
+    .unwrap();
+    assert_eq!(row_count, 1);
+    let owner = codex_rollout::read_session_meta_line(&ancestors[0])
+        .await
+        .unwrap()
+        .meta
+        .id;
+    let directory = home.path().join("rollout-migrations");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join(format!("{owner}.pending")),
+        b"invalid journal",
+    )
+    .unwrap();
+    let observer = reopen_history_store(home.path()).await;
+    observer.start_automatic_rollout_migration();
+    assert!(
+        observer
+            .list_turns(turn_params(
+                thread_id,
+                None,
+                5,
+                SortDirection::Desc,
+                StoredTurnItemsView::NotLoaded,
+            ))
+            .await
+            .is_err(),
+        "the independent reader must not use the persisted scan"
+    );
+    pause.release.notify_one();
+    assert!(publishing.await.unwrap().is_err());
+    let row_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(history_db(&store).await)
+    .await
+    .unwrap();
+    assert_eq!(row_count, 0, "the publisher must remove the exact scan");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn corrupt_ancestor_journal_blocks_turns_and_items_without_publishing_scan() {
+    let (home, store, thread_id, physical_root_id, root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    let owner = codex_rollout::read_session_meta_line(&ancestors[0])
+        .await
+        .unwrap()
+        .meta
+        .id;
+    let directory = home.path().join("rollout-migrations");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join(format!("{owner}.pending")),
+        b"invalid journal",
+    )
+    .unwrap();
+    store.start_automatic_rollout_migration();
+    assert!(
+        store
+            .list_turns(turn_params(
+                thread_id,
+                None,
+                5,
+                SortDirection::Desc,
+                StoredTurnItemsView::NotLoaded,
+            ))
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .list_items(item_params(thread_id, None, None, 5, SortDirection::Desc))
+            .await
+            .is_err()
+    );
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root
+        )
+        .await
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn scan_publisher_death_subprocess() {
+    let Ok(home) = std::env::var("FRODEX_TEST_KILLED_SCAN_HOME") else {
+        return;
+    };
+    let id =
+        ThreadId::from_string(&std::env::var("FRODEX_TEST_KILLED_SCAN_THREAD").unwrap()).unwrap();
+    let store = reopen_history_store(std::path::Path::new(&home)).await;
+    store.start_automatic_rollout_migration();
+    let pause = uncertified_items::inject_native_postsave_pause(id);
+    let task_store = store.clone();
+    let _publishing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(id).await });
+    tokio::time::timeout(Duration::from_secs(30), pause.entered.notified())
+        .await
+        .unwrap();
+    println!("FRODEX_SCAN_PUBLISHER_SAVED");
+    std::io::stdout().flush().unwrap();
+    std::future::pending::<()>().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn independent_store_rejects_stale_scan_after_publisher_process_death() {
+    use std::process::Stdio;
+    use tokio::io::AsyncBufReadExt;
+
+    let (home, store, thread_id, physical_root_id, _root, mut ancestors, _) =
+        compressed_fork_fixture(4).await;
+    make_first_ancestor_plain(&mut ancestors);
+    drop(store);
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "local::thread_history::read::tests::scan_publisher_death_subprocess",
+            "--nocapture",
+        ])
+        .env("FRODEX_TEST_KILLED_SCAN_HOME", home.path())
+        .env("FRODEX_TEST_KILLED_SCAN_THREAD", thread_id.to_string())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let marker = async move {
+        let mut lines = tokio::io::BufReader::new(stdout).lines();
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if line.contains("FRODEX_SCAN_PUBLISHER_SAVED") {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(
+        tokio::time::timeout(Duration::from_secs(30), marker)
+            .await
+            .expect("publisher must signal after persistent save")
+    );
+    rewrite_first_ancestor_in_place(&ancestors[0]);
+    child.kill().await.unwrap();
+    assert!(!child.wait().await.unwrap().success());
+
+    let observer = reopen_history_store(home.path()).await;
+    observer.start_automatic_rollout_migration();
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(history_db(&observer).await)
+    .await
+    .unwrap();
+    assert_eq!(rows, 1, "the killed publisher left a persisted scan");
+    let page = observer
+        .list_turns(turn_params(
+            thread_id,
+            None,
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert!(turn_ids(&page).contains(&"turn-x"));
+    assert!(!turn_ids(&page).contains(&"turn-0"));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn timed_out_scan_save_leaves_readable_history_and_rebuilds_after_restart() {
+    let (home, store, thread_id, physical_root_id, _root, _ancestors, _) =
+        compressed_fork_fixture(4).await;
+    let params = turn_params(
+        thread_id,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let expected = store.list_turns(params.clone()).await.unwrap();
+    store.uncertified_item_scans.lock().await.clear();
+    let pool = history_db(&store).await;
+    sqlx::query("DELETE FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?")
+        .bind(thread_id.to_string())
+        .bind(physical_root_id.to_string())
+        .execute(pool)
+        .await
+        .unwrap();
+    let writer = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    store.start_automatic_rollout_migration();
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        store.prepare_paginated_resume_history(thread_id),
+    )
+    .await
+    .expect("best-effort save must not wait indefinitely")
+    .unwrap();
+    writer.rollback().await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, 0, "a timed-out save must not commit later");
+    drop(store);
+    let restarted = reopen_history_store(home.path()).await;
+    restarted.start_automatic_rollout_migration();
+    let actual = restarted.list_turns(params).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&actual).unwrap(),
+        serde_json::to_value(&expected).unwrap()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn scan_save_timeout_before_commit_does_not_publish_a_row() {
+    let (home, store, thread_id, physical_root_id, _root, _, _) = compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let pause = uncertified_items::inject_before_commit_pause(thread_id);
+    let task_store = store.clone();
+    let preparing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), pause.entered.notified())
+        .await
+        .expect("the scan insertion must reach the pre-commit pause");
+    tokio::time::timeout(Duration::from_secs(30), preparing)
+        .await
+        .expect("the save timeout must release the request")
+        .unwrap()
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let pool = history_db(&store).await;
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'frodex_source_scan_cache')",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    if exists != 0 {
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+        )
+        .bind(thread_id.to_string())
+        .bind(physical_root_id.to_string())
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(rows, 0, "the canceled transaction must not commit later");
+    }
+    drop(store);
+    let restarted = reopen_history_store(home.path()).await;
+    restarted.start_automatic_rollout_migration();
+    let page = restarted
+        .list_turns(turn_params(
+            thread_id,
+            None,
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert!(turn_ids(&page).contains(&"turn-0"));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn timed_out_stale_scan_cleanup_errors_and_observer_revalidates() {
+    let (home, store, thread_id, physical_root_id, _root, mut ancestors, _) =
+        compressed_fork_fixture(4).await;
+    make_first_ancestor_plain(&mut ancestors);
+    store.start_automatic_rollout_migration();
+    let pause = uncertified_items::inject_native_postsave_pause(thread_id);
+    let task_store = store.clone();
+    let publishing =
+        tokio::spawn(async move { task_store.prepare_paginated_resume_history(thread_id).await });
+    tokio::time::timeout(Duration::from_secs(30), pause.entered.notified())
+        .await
+        .unwrap();
+    let pool = history_db(&store).await;
+    let published: Vec<u8> = sqlx::query_scalar(
+        "SELECT scan FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(pool)
+    .await
+    .expect("the candidate scan was published before the writer reservation");
+    let mut writer = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    rewrite_first_ancestor_in_place(&ancestors[0]);
+    pause.release.notify_one();
+    let error = tokio::time::timeout(Duration::from_secs(30), publishing)
+        .await
+        .expect("timed-out cleanup must finish")
+        .unwrap()
+        .expect_err("unconfirmed cache cleanup must fail closed");
+    assert!(
+        error
+            .to_string()
+            .contains("failed to remove a stale prepared history scan")
+    );
+    let still_published: Vec<u8> = sqlx::query_scalar(
+        "SELECT scan FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(&mut *writer)
+    .await
+    .expect("timed-out cleanup must not delete the reserved row");
+    assert_eq!(still_published, published);
+    writer.rollback().await.unwrap();
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .bind(physical_root_id.to_string())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    eprintln!("persisted scan rows after timed-out cleanup: {rows}");
+    let observer = reopen_history_store(home.path()).await;
+    observer.start_automatic_rollout_migration();
+    let page = observer
+        .list_turns(turn_params(
+            thread_id,
+            None,
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert!(turn_ids(&page).contains(&"turn-x"));
+    assert!(!turn_ids(&page).contains(&"turn-0"));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn first_fork_scan_does_not_replace_projection_readiness() {
+    let (_home, store, thread_id, physical_root_id, root, _ancestors, _) =
+        compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let projection = history_db(&store).await;
+    sqlx::query(
+        "UPDATE thread_history_projection_state SET next_rollout_byte_offset = -1 - next_rollout_byte_offset WHERE thread_id = ?",
+    )
+    .bind(physical_root_id.to_string())
+    .execute(projection)
+    .await
+    .unwrap();
+    assert!(
+        !crate::local::rollout_migration::can_prepare_native_fork_history(&store, thread_id).await
+    );
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+        )
+        .await
+    );
+    sqlx::query(
+        "UPDATE thread_history_projection_state SET next_rollout_byte_offset = ? WHERE thread_id = ?",
+    )
+    .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+    .bind(physical_root_id.to_string())
+    .execute(projection)
+    .await
+    .unwrap();
+    assert!(
+        crate::local::rollout_migration::can_prepare_native_fork_history(&store, thread_id).await
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn first_fork_scan_does_not_publish_with_a_missing_source() {
+    let (_home, store, thread_id, physical_root_id, root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    fs::remove_file(&ancestors[0]).unwrap();
+    store.start_automatic_rollout_migration();
+    assert!(
+        !crate::local::rollout_migration::can_prepare_native_fork_history(&store, thread_id).await
+    );
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+        )
+        .await
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn first_fork_scan_rejects_an_inherited_leading_reference() {
+    for ordinal in [None, Some(10)] {
+        let (_home, store, thread_id, physical_root_id, root, ancestors, ancestor_id) =
+            compressed_fork_fixture(4).await;
+        let ancestor = ancestors.last().unwrap();
+        let decoded = zstd::decode_all(fs::read(ancestor).unwrap().as_slice()).unwrap();
+        let contents = String::from_utf8(decoded).unwrap();
+        let (head, rest) = contents.split_once('\n').unwrap();
+        let reference = RolloutLine {
+            timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+            ordinal,
+            item: RolloutItem::RolloutReference(RolloutReferenceItem {
+                rollout_id: Some(ancestor_id),
+                rollout_path: ancestors[0].clone(),
+                thread_id: Some(ancestor_id),
+                rollout_timestamp: None,
+                segment_id: None,
+                max_depth: codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH,
+                nth_user_message: None,
+                compacted_replacement_history_filter_texts: None,
+            }),
+        };
+        let changed = format!(
+            "{head}\n{}\n{rest}",
+            serde_json::to_string(&reference).unwrap()
+        );
+        fs::write(ancestor, zstd::encode_all(changed.as_bytes(), 0).unwrap()).unwrap();
+
+        let root_contents = fs::read_to_string(&root).unwrap();
+        let (head, rest) = root_contents.split_once('\n').unwrap();
+        let mut head: serde_json::Value = serde_json::from_str(head).unwrap();
+        head["payload"]["history_base"]["end_byte_offset"] = serde_json::json!(changed.len());
+        fs::write(
+            &root,
+            format!("{}\n{rest}", serde_json::to_string(&head).unwrap()),
+        )
+        .unwrap();
+        sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = ? WHERE thread_id = ?")
+            .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+            .bind(physical_root_id.to_string())
+            .execute(history_db(&store).await)
+            .await
+            .unwrap();
+        store.start_automatic_rollout_migration();
+        assert!(
+            !crate::local::rollout_migration::can_prepare_native_fork_history(&store, thread_id)
+                .await,
+            "an inherited reference with ordinal {ordinal:?} must not publish a native scan"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn migration_enabled_metadata_read_reuses_persisted_compressed_fork_scan() {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (home, thread_id, physical_root_id, root, ancestors, ancestor_id, expected_turns) =
+        std::thread::spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                let (home, store, thread_id, physical_root_id, root, ancestors, ancestor_id) =
+                    compressed_fork_fixture(348).await;
+                let params = turn_params(
+                    thread_id,
+                    None,
+                    5,
+                    SortDirection::Desc,
+                    StoredTurnItemsView::NotLoaded,
+                );
+                let first = store.list_turns(params).await.unwrap();
+                assert_eq!(
+                    turn_ids(&first),
+                    ["local", "turn-347", "turn-346", "turn-345", "turn-344"]
+                );
+                let rows: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE thread_id = ? AND root_id = ?",
+                )
+                .bind(thread_id.to_string())
+                .bind(physical_root_id.to_string())
+                .fetch_one(history_db(&store).await)
+                .await
+                .unwrap();
+                assert_eq!(rows, 1);
+                let expected_turns = turn_ids(&first)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                drop(store);
+                (home, thread_id, physical_root_id, root, ancestors, ancestor_id, expected_turns)
+            })
+        })
+        .join()
+        .unwrap();
+
+    let store = reopen_history_store(home.path()).await;
+    store.start_automatic_rollout_migration();
+    // SAFETY: The new descriptor is owned by `watch` and each path is NUL-terminated.
+    let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    assert!(fd >= 0);
+    let mut watch = unsafe { fs::File::from_raw_fd(fd) };
+    for path in &ancestors {
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert!(
+            unsafe { libc::inotify_add_watch(watch.as_raw_fd(), path.as_ptr(), libc::IN_OPEN) }
+                >= 0
+        );
+    }
+    let mut events = [0_u8; 65536];
+    let before_validation = watch.read(&mut events);
+    assert!(
+        matches!(&before_validation, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+        "fixture produced ancestor opens before persisted-scan validation: {before_validation:?}"
+    );
+    assert!(
+        super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+        )
+        .await,
+        "the persisted scan must validate after restart"
+    );
+    let after_validation = watch.read(&mut events);
+    assert!(
+        matches!(&after_validation, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+        "validating the persisted scan reopened compressed ancestors: {after_validation:?}"
+    );
+    drop(store);
+    let child = std::process::Command::new("timeout")
+        .args(["--kill-after=5s", "60"])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "local::thread_history::read::tests::migration_enabled_metadata_read_subprocess",
+            "--nocapture",
+        ])
+        .env("FRODEX_TEST_COLD_HOME", home.path())
+        .env("FRODEX_TEST_COLD_THREAD", thread_id.to_string())
+        .env("FRODEX_TEST_COLD_ANCESTOR", ancestor_id.to_string())
+        .env("FRODEX_TEST_FORCE_MIGRATION_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "restart child failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(String::from_utf8_lossy(&child.stdout).contains("running 1 test"));
+    let after_restart = watch.read(&mut events);
+    assert!(
+        matches!(&after_restart, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+        "migration-enabled metadata read reopened compressed ancestors: {after_restart:?}"
+    );
+    let store = reopen_history_store(home.path()).await;
+    store.start_automatic_rollout_migration();
+    let params = turn_params(
+        thread_id,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let restarted = store.list_turns(params.clone()).await.unwrap();
+    assert_eq!(
+        turn_ids(&restarted),
+        expected_turns
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    );
+    fs::remove_file(&ancestors[0]).unwrap();
+    assert!(store.list_turns(params).await.is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn migration_enabled_metadata_read_without_persisted_compressed_fork_scan() {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (home, thread_id, ancestors, ancestor_id) = std::thread::spawn(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (home, store, thread_id, _, _, ancestors, ancestor_id) =
+                compressed_fork_fixture(348).await;
+            let tables: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'frodex_source_scan_cache'",
+            )
+                .fetch_one(history_db(&store).await)
+                .await
+                .unwrap();
+            if tables != 0 {
+                let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM frodex_source_scan_cache")
+                    .fetch_one(history_db(&store).await)
+                    .await
+                    .unwrap();
+                assert_eq!(rows, 0);
+            }
+            drop(store);
+            (home, thread_id, ancestors, ancestor_id)
+        })
+    })
+    .join()
+    .unwrap();
+
+    // SAFETY: The new descriptor is owned by `watch` and each path is NUL-terminated.
+    let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    assert!(fd >= 0);
+    let mut watch = unsafe { fs::File::from_raw_fd(fd) };
+    for path in &ancestors {
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert!(
+            unsafe { libc::inotify_add_watch(watch.as_raw_fd(), path.as_ptr(), libc::IN_OPEN) }
+                >= 0
+        );
+    }
+    let mut events = [0_u8; 65536];
+    let before_read = watch.read(&mut events);
+    assert!(
+        matches!(&before_read, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+        "fixture produced ancestor opens before first metadata read: {before_read:?}"
+    );
+    let child = std::process::Command::new("timeout")
+        .args(["--kill-after=5s", "60"])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "local::thread_history::read::tests::migration_enabled_metadata_read_subprocess",
+            "--nocapture",
+        ])
+        .env("FRODEX_TEST_COLD_HOME", home.path())
+        .env("FRODEX_TEST_COLD_THREAD", thread_id.to_string())
+        .env("FRODEX_TEST_COLD_ANCESTOR", ancestor_id.to_string())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "first-read child failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(String::from_utf8_lossy(&child.stdout).contains("running 1 test"));
+    let after_read = watch.read(&mut events);
+    assert!(
+        matches!(&after_read, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+        "first migration-enabled metadata read reopened compressed ancestors: {after_read:?}"
+    );
+    drop(watch);
+    let store = reopen_history_store(home.path()).await;
+    store.start_automatic_rollout_migration();
+    let mut cursor = None;
+    let mut actual = Vec::new();
+    loop {
+        let page = store
+            .list_turns(turn_params(
+                thread_id,
+                cursor,
+                100,
+                SortDirection::Desc,
+                StoredTurnItemsView::NotLoaded,
+            ))
+            .await
+            .unwrap();
+        actual.extend(turn_ids(&page).into_iter().map(str::to_owned));
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let mut expected = vec!["local".to_string()];
+    expected.extend((0..348).rev().map(|index| format!("turn-{index}")));
+    assert_eq!(actual, expected);
+    fs::remove_file(&ancestors[0]).unwrap();
+    assert!(
+        store
+            .list_turns(turn_params(
+                thread_id,
+                None,
+                5,
+                SortDirection::Desc,
+                StoredTurnItemsView::NotLoaded,
+            ))
+            .await
+            .is_err()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn migration_enabled_metadata_read_subprocess() {
+    use crate::ThreadStore;
+
+    let Ok(home) = std::env::var("FRODEX_TEST_COLD_HOME") else {
+        return;
+    };
+    let thread_id =
+        ThreadId::from_string(&std::env::var("FRODEX_TEST_COLD_THREAD").unwrap()).unwrap();
+    let ancestor_id =
+        ThreadId::from_string(&std::env::var("FRODEX_TEST_COLD_ANCESTOR").unwrap()).unwrap();
+    let store = reopen_history_store(std::path::Path::new(&home)).await;
+    store.start_automatic_rollout_migration();
+    if std::env::var_os("FRODEX_TEST_FORCE_MIGRATION_CHECK").is_some() {
+        store
+            .await_automatic_rollout_migration(thread_id)
+            .await
+            .unwrap();
+    }
+    let metadata = store
+        .read_thread(crate::ReadThreadParams {
+            thread_id,
+            include_archived: true,
+            include_history: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(metadata.forked_from_id, Some(ancestor_id));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn migration_enabled_fork_pages_keep_split_turns_cutoffs_and_cursors() {
+    let (home, store, thread_id, physical_root_id, root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    let parent_id = codex_rollout::read_session_meta_line(&ancestors[0])
+        .await
+        .unwrap()
+        .meta
+        .id;
+    let mut parent = zstd::decode_all(fs::read(&ancestors[0]).unwrap().as_slice()).unwrap();
+    for (ordinal, item_id) in [(3, "after-ordinal"), (2, "after-byte")] {
+        let line = RolloutLine {
+            timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+            ordinal: Some(ordinal),
+            item: timeline_user_item(parent_id, "turn-0", item_id, "excluded"),
+        };
+        parent.extend(serde_json::to_vec(&line).unwrap());
+        parent.push(b'\n');
+    }
+    fs::write(
+        &ancestors[0],
+        zstd::encode_all(parent.as_slice(), 0).unwrap(),
+    )
+    .unwrap();
+
+    let contents = fs::read_to_string(&root).unwrap();
+    let mut lines = contents
+        .lines()
+        .map(|line| codex_rollout::parse_rollout_line_bytes(line.as_bytes()).unwrap())
+        .collect::<Vec<_>>();
+    let base = match &lines[0].item {
+        RolloutItem::SessionMeta(meta) => meta.meta.history_base.unwrap().end_ordinal_exclusive,
+        _ => panic!("fixture starts with session metadata"),
+    };
+    for line in &mut lines {
+        match &mut line.item {
+            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+                event.turn_id = "turn-2".to_string();
+            }
+            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
+                event.turn_id = "turn-2".to_string();
+            }
+            _ => {}
+        }
+    }
+    let mut root_bytes = Vec::new();
+    for line in lines {
+        root_bytes.extend(serde_json::to_vec(&line).unwrap());
+        root_bytes.push(b'\n');
+    }
+    fs::write(&root, root_bytes).unwrap();
+    append_timeline_record(
+        &root,
+        base + 3,
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: "later".to_string(),
+            root_turn_id: None,
+            turn_attribution: None,
+            trace_id: None,
+            started_at: Some(20),
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        })),
+    );
+    append_timeline_record(
+        &root,
+        base + 4,
+        timeline_user_item(thread_id, "later", "later-item", "later"),
+    );
+    let updated = sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = ?, next_rollout_ordinal = ? WHERE thread_id = ?")
+        .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+        .bind(i64::try_from(base + 5).unwrap())
+        .bind(physical_root_id.to_string())
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    store.start_automatic_rollout_migration();
+
+    let first = store
+        .list_turns(turn_params(
+            thread_id,
+            None,
+            1,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(turn_ids(&first), ["later"]);
+    let (_, _, root_scan) = uncertified_items::indexed_sources_with_root(&store, thread_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let (root_only, _) = reduce_aggregate_sources(root_scan.turns).unwrap();
+    let mut root_order = root_only
+        .iter()
+        .map(|(id, turn)| (id.as_str(), turn.ordinal))
+        .collect::<Vec<_>>();
+    root_order.sort_by_key(|(_, ordinal)| std::cmp::Reverse(*ordinal));
+    assert_eq!(
+        root_order.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        ["later", "turn-2"]
+    );
+    let canonical = store
+        .list_turns(turn_params(
+            thread_id,
+            None,
+            2,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(turn_ids(&canonical), ["later", "turn-3"]);
+    let cursor = first.next_cursor.clone().unwrap();
+    let second = store
+        .list_turns(turn_params(
+            thread_id,
+            Some(cursor.clone()),
+            1,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(turn_ids(&second), ["turn-3"]);
+    let third = store
+        .list_turns(turn_params(
+            thread_id,
+            second.next_cursor,
+            1,
+            SortDirection::Desc,
+            StoredTurnItemsView::Summary,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(turn_ids(&third), ["turn-2"]);
+    assert_eq!(third.turns[0].items[0].item_id, "item-2");
+
+    let batch = store
+        .try_source_backed_full_turn_items(thread_id, &["turn-2".to_string()])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        batch["turn-2"]
+            .iter()
+            .map(|item| item.item_id.as_str())
+            .collect::<Vec<_>>(),
+        ["item-2", "local-item"]
+    );
+    let partial = store
+        .list_items(item_params(
+            thread_id,
+            Some("turn-2"),
+            None,
+            1,
+            SortDirection::Asc,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(item_ids(&partial), ["item-2"]);
+    let continued = store
+        .list_items(item_params(
+            thread_id,
+            Some("turn-2"),
+            partial.next_cursor,
+            1,
+            SortDirection::Asc,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(item_ids(&continued), ["local-item"]);
+    let inherited = store
+        .list_items(item_params(
+            thread_id,
+            Some("turn-0"),
+            None,
+            10,
+            SortDirection::Asc,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(item_ids(&inherited), ["item-0"]);
+
+    drop(store);
+    let restarted = reopen_history_store(home.path()).await;
+    restarted.start_automatic_rollout_migration();
+    let second_after_restart = restarted
+        .list_turns(turn_params(
+            thread_id,
+            Some(cursor),
+            1,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(turn_ids(&second_after_restart), ["turn-3"]);
+    fs::remove_file(&ancestors[2]).unwrap();
+    assert!(
+        restarted
+            .list_items(item_params(
+                thread_id,
+                Some("turn-2"),
+                None,
+                10,
+                SortDirection::Asc,
+            ))
+            .await
+            .is_err()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn metadata_only_fork_read_revalidates_root_projection_selection_and_journal() {
+    use crate::ThreadStore;
+
+    for change in [
+        "root",
+        "projection",
+        "selection",
+        "logical journal",
+        "physical journal",
+    ] {
+        let (home, store, thread_id, physical_root_id, root, _, _) =
+            compressed_fork_fixture(4).await;
+        store.start_automatic_rollout_migration();
+        let params = crate::ReadThreadParams {
+            thread_id,
+            include_archived: true,
+            include_history: false,
+        };
+        assert!(
+            crate::local::rollout_migration::try_read_paginated_fork_metadata(&store, &params)
+                .await
+                .is_some(),
+            "eligible fixture for {change}"
+        );
+        let barrier =
+            crate::local::rollout_migration::pause_paginated_fork_metadata_read(&store, thread_id)
+                .await;
+        let reading_store = store.clone();
+        let reading_params = params.clone();
+        let read = tokio::spawn(async move {
+            crate::local::rollout_migration::try_read_paginated_fork_metadata(
+                &reading_store,
+                &reading_params,
+            )
+            .await
+        });
+        tokio::time::timeout(Duration::from_secs(10), barrier.wait())
+            .await
+            .expect("metadata read reached its validation pause");
+        for id in [thread_id, physical_root_id] {
+            assert!(
+                codex_rollout::try_acquire_rollout_migration_dependency_lock(home.path(), &[id])
+                    .unwrap()
+                    .is_none(),
+                "metadata read must reserve {id}"
+            );
+        }
+        assert!(
+            codex_rollout::try_acquire_rollout_maintenance_job_lock(home.path())
+                .unwrap()
+                .is_none(),
+            "metadata read must exclude an exclusive migration"
+        );
+        let unrelated = codex_rollout::try_acquire_rollout_migration_dependency_lock(
+            home.path(),
+            &[ThreadId::new()],
+        )
+        .unwrap()
+        .expect("an unrelated dependency can use the other migration slot");
+        drop(unrelated);
+        match change {
+            "root" => {
+                let replacement = root.with_extension("replacement");
+                fs::write(&replacement, fs::read(&root).unwrap()).unwrap();
+                fs::rename(replacement, &root).unwrap();
+            }
+            "projection" => {
+                sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = -1 WHERE thread_id = ?")
+                    .bind(physical_root_id.to_string())
+                    .execute(history_db(&store).await)
+                    .await
+                    .unwrap();
+            }
+            "selection" => {
+                let next =
+                    codex_rollout::rollout_path_with_rollout_id(&root, ThreadId::new()).unwrap();
+                fs::copy(&root, &next).unwrap();
+                select_rollout_path(&store, thread_id, next).await;
+            }
+            "logical journal" | "physical journal" => {
+                let directory = home.path().join("rollout-migrations");
+                fs::create_dir_all(&directory).unwrap();
+                let journal_id = if change == "logical journal" {
+                    thread_id
+                } else {
+                    physical_root_id
+                };
+                fs::write(
+                    directory.join(format!("{journal_id}.pending")),
+                    b"invalid journal",
+                )
+                .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        barrier.wait().await;
+        assert!(
+            read.await.unwrap().is_none(),
+            "must fall back after {change}"
+        );
+        if change == "logical journal" {
+            let result = tokio::time::timeout(Duration::from_secs(30), store.read_thread(params))
+                .await
+                .expect("pending-journal recovery completes");
+            assert!(result.is_err(), "a corrupt journal must not be bypassed");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn metadata_only_fork_read_falls_back_for_busy_migration_dependency() {
+    let (home, store, thread_id, physical_root_id, root, ancestors, _) =
+        compressed_fork_fixture(4).await;
+    store.start_automatic_rollout_migration();
+    let params = crate::ReadThreadParams {
+        thread_id,
+        include_archived: true,
+        include_history: false,
+    };
+    for id in [thread_id, physical_root_id] {
+        let guard =
+            codex_rollout::try_acquire_rollout_migration_dependency_lock(home.path(), &[id])
+                .unwrap()
+                .unwrap();
+        assert!(
+            crate::local::rollout_migration::try_read_paginated_fork_metadata(&store, &params)
+                .await
+                .is_none(),
+            "busy migration dependency {id} must use the normal path"
+        );
+        assert!(
+            !crate::local::rollout_migration::can_prepare_native_fork_history(&store, thread_id)
+                .await,
+            "busy migration dependency {id} must prevent source-scan preparation"
+        );
+        drop(guard);
+        let directory = home.path().join("rollout-migrations");
+        fs::create_dir_all(&directory).unwrap();
+        let journal = directory.join(format!("{id}.pending"));
+        fs::write(&journal, b"invalid journal").unwrap();
+        assert!(
+            crate::local::rollout_migration::try_read_paginated_fork_metadata(&store, &params)
+                .await
+                .is_none(),
+            "pre-existing journal {id} must use the normal path"
+        );
+        assert!(
+            !crate::local::rollout_migration::can_prepare_native_fork_history(&store, thread_id)
+                .await,
+            "journal {id} must prevent source-scan preparation"
+        );
+        fs::remove_file(journal).unwrap();
+    }
+    let ancestor_id = codex_rollout::rollout_id_from_path(
+        codex_rollout::plain_rollout_path(&ancestors[0]).as_path(),
+    )
+    .unwrap();
+    let guard =
+        codex_rollout::try_acquire_rollout_migration_dependency_lock(home.path(), &[ancestor_id])
+            .unwrap()
+            .unwrap();
+    assert!(
+        !crate::local::rollout_migration::can_prepare_native_fork_history(&store, thread_id).await
+    );
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+        )
+        .await,
+        "a scan must not be published without all physical dependencies"
+    );
+    drop(guard);
+    let journal = home
+        .path()
+        .join("rollout-migrations")
+        .join(format!("{ancestor_id}.pending"));
+    fs::write(&journal, b"invalid journal").unwrap();
+    assert!(
+        !crate::local::rollout_migration::can_prepare_native_fork_history(&store, thread_id).await
+    );
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            physical_root_id,
+            &root,
+        )
+        .await
+    );
+    fs::remove_file(journal).unwrap();
+    assert!(
+        crate::local::rollout_migration::try_read_paginated_fork_metadata(&store, &params)
+            .await
+            .is_some()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn metadata_only_fork_read_rejects_leading_reference() {
+    for ordinal in [None, Some(1)] {
+        let (_home, store, thread_id, physical_root_id, root, ancestors, ancestor_id) =
+            compressed_fork_fixture(4).await;
+        let contents = fs::read_to_string(&root).unwrap();
+        let (head, rest) = contents.split_once('\n').unwrap();
+        let reference = RolloutLine {
+            timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+            ordinal,
+            item: RolloutItem::RolloutReference(RolloutReferenceItem {
+                rollout_id: Some(ancestor_id),
+                rollout_path: ancestors[0].clone(),
+                thread_id: Some(ancestor_id),
+                rollout_timestamp: None,
+                segment_id: None,
+                max_depth: codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH,
+                nth_user_message: None,
+                compacted_replacement_history_filter_texts: None,
+            }),
+        };
+        fs::write(
+            &root,
+            format!(
+                "{head}\n{}\n{rest}",
+                serde_json::to_string(&reference).unwrap()
+            ),
+        )
+        .unwrap();
+        sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = ? WHERE thread_id = ?")
+        .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+        .bind(physical_root_id.to_string())
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+        store.start_automatic_rollout_migration();
+        assert!(
+            crate::local::rollout_migration::try_read_paginated_fork_metadata(
+                &store,
+                &crate::ReadThreadParams {
+                    thread_id,
+                    include_archived: true,
+                    include_history: false,
+                },
+            )
+            .await
+            .is_none(),
+            "a leading reference with ordinal {ordinal:?} must use automatic migration"
+        );
+        assert!(
+            !crate::local::rollout_migration::can_prepare_native_fork_history(&store, thread_id)
+                .await,
+            "a leading reference with ordinal {ordinal:?} must not publish a source scan"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn metadata_only_fork_read_validates_large_compacted_head() {
+    let (_home, store, thread_id, physical_root_id, root, _, _) = compressed_fork_fixture(4).await;
+    let contents = fs::read_to_string(&root).unwrap();
+    let (head, rest) = contents.split_once('\n').unwrap();
+    let compacted = RolloutLine {
+        timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+        ordinal: Some(1),
+        item: RolloutItem::Compacted(Box::new(CompactedItem {
+            message: "x".repeat(3_260_000),
+            replacement_history: None,
+            retained_context: None,
+            retained_context_replay: None,
+            guardian_history: None,
+            mcp_resource_origins: None,
+            window_number: None,
+            first_window_id: None,
+            previous_window_id: None,
+            window_id: None,
+            compaction_response_id: None,
+            latest_token_usage_record: None,
+            resume_metadata: None,
+            segment_state_checkpoint: None,
+        })),
+    };
+    fs::write(
+        &root,
+        format!(
+            "{head}\n{}\n{rest}",
+            serde_json::to_string(&compacted).unwrap()
+        ),
+    )
+    .unwrap();
+    sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = ? WHERE thread_id = ?")
+        .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+        .bind(physical_root_id.to_string())
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+    store.start_automatic_rollout_migration();
+    let start = std::time::Instant::now();
+    assert!(
+        crate::local::rollout_migration::try_read_paginated_fork_metadata(
+            &store,
+            &crate::ReadThreadParams {
+                thread_id,
+                include_archived: true,
+                include_history: false,
+            },
+        )
+        .await
+        .is_some()
+    );
+    eprintln!("3.26 MB compacted metadata read: {:?}", start.elapsed());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn metadata_only_fork_read_falls_back_for_oversized_metadata_record() {
+    let (_home, store, thread_id, physical_root_id, root, _, _) = compressed_fork_fixture(4).await;
+    let contents = fs::read_to_string(&root).unwrap();
+    let (head, rest) = contents.split_once('\n').unwrap();
+    let mut metadata: serde_json::Value = serde_json::from_str(head).unwrap();
+    metadata["payload"]["originator"] = serde_json::json!("x".repeat(70_000));
+    fs::write(
+        &root,
+        format!("{}\n{rest}", serde_json::to_string(&metadata).unwrap()),
+    )
+    .unwrap();
+    sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = ? WHERE thread_id = ?")
+        .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+        .bind(physical_root_id.to_string())
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+    store.start_automatic_rollout_migration();
+    assert!(
+        crate::local::rollout_migration::try_read_paginated_fork_metadata(
+            &store,
+            &crate::ReadThreadParams {
+                thread_id,
+                include_archived: true,
+                include_history: false,
+            },
+        )
+        .await
+        .is_none(),
+        "an oversized metadata record must use the normal migration path"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn metadata_only_fork_read_rejects_unsupported_root_provenance() {
+    for (field, value) in [
+        ("attached_thread", serde_json::json!(true)),
+        ("subagent_history_start_ordinal", serde_json::json!(1)),
+        ("forked_from_id", serde_json::Value::Null),
+        ("history_base", serde_json::Value::Null),
+    ] {
+        let (_home, store, thread_id, physical_root_id, root, _, _) =
+            compressed_fork_fixture(4).await;
+        let contents = fs::read_to_string(&root).unwrap();
+        let (head, rest) = contents.split_once('\n').unwrap();
+        let mut metadata: serde_json::Value = serde_json::from_str(head).unwrap();
+        metadata["payload"][field] = value;
+        fs::write(
+            &root,
+            format!("{}\n{rest}", serde_json::to_string(&metadata).unwrap()),
+        )
+        .unwrap();
+        sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = ? WHERE thread_id = ?")
+            .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+            .bind(physical_root_id.to_string())
+            .execute(history_db(&store).await)
+            .await
+            .unwrap();
+        store.start_automatic_rollout_migration();
+        assert!(
+            crate::local::rollout_migration::try_read_paginated_fork_metadata(
+                &store,
+                &crate::ReadThreadParams {
+                    thread_id,
+                    include_archived: true,
+                    include_history: false,
+                },
+            )
+            .await
+            .is_none(),
+            "unsupported {field} must use automatic migration"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn cached_native_lineage_rejects_concurrent_ancestor_replacement() {
+    let (_home, store, thread_id, root, ancestors) = persistent_source_scan_fixture(4).await;
+    let params = turn_params(
+        thread_id,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let before = store.list_turns(params.clone()).await.unwrap();
+    assert!(
+        super::super::has_current_cached_native_lineage(&store, thread_id, thread_id, &root).await
+    );
+    let pause = uncertified_items::inject_index_pause(thread_id);
+    let concurrent_store = store.clone();
+    let concurrent_root = root.clone();
+    let check = tokio::spawn(async move {
+        super::super::has_current_cached_native_lineage(
+            &concurrent_store,
+            thread_id,
+            thread_id,
+            &concurrent_root,
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), pause.entered.notified())
+        .await
+        .expect("cached lineage reaches the validation pause");
+    let replacement = ancestors[0].with_extension("replacement");
+    fs::write(&replacement, fs::read(&ancestors[0]).unwrap()).unwrap();
+    fs::rename(&replacement, &ancestors[0]).unwrap();
+    pause.release.notify_one();
+    assert!(!check.await.unwrap());
+    let after = store.list_turns(params).await.unwrap();
+    assert_eq!(turn_ids(&after), turn_ids(&before));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn cached_native_lineage_rechecks_selection_and_both_root_cutoffs() {
+    let (_home, store, thread_id, root, _ancestors) = persistent_source_scan_fixture(4).await;
+    store
+        .list_turns(turn_params(
+            thread_id,
+            None,
+            5,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        ))
+        .await
+        .unwrap();
+    assert!(
+        super::super::has_current_cached_native_lineage(&store, thread_id, thread_id, &root).await
+    );
+    assert!(
+        !super::super::has_current_cached_native_lineage(&store, thread_id, ThreadId::new(), &root)
+            .await
+    );
+    assert!(
+        !super::super::has_current_cached_native_lineage(
+            &store,
+            thread_id,
+            thread_id,
+            &root.with_extension("other"),
+        )
+        .await
+    );
+    let original = fs::read_to_string(&root).unwrap();
+    for field in ["end_ordinal_exclusive", "end_byte_offset"] {
+        let mut lines = original.lines();
+        let mut meta: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        let cutoff = &mut meta["payload"]["history_base"][field];
+        *cutoff = serde_json::Value::from(cutoff.as_u64().unwrap() + 1);
+        let mut changed = serde_json::to_string(&meta).unwrap();
+        for line in lines {
+            changed.push('\n');
+            changed.push_str(line);
+        }
+        changed.push('\n');
+        fs::write(&root, changed).unwrap();
+        assert!(
+            !super::super::has_current_cached_native_lineage(&store, thread_id, thread_id, &root)
+                .await,
+            "changed {field} must invalidate the cached predecessor boundary"
+        );
+        fs::write(&root, &original).unwrap();
+        assert!(
+            super::super::has_current_cached_native_lineage(&store, thread_id, thread_id, &root)
+                .await
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn persisted_source_scan_rejects_replaced_ancestor() {
     use std::io::Read;
