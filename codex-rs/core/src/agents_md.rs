@@ -675,6 +675,14 @@ impl LoadedAgentsMd {
             .all(|entry| self.entries.contains(entry))
     }
 
+    /// Remove only the instructions that fresh verification of this worker supersedes.
+    pub(crate) fn remove_project_entries(&mut self, environment_id: &str) {
+        self.entries.retain(|entry| !matches!(
+            &entry.provenance,
+            InstructionProvenance::Project { environment_id: existing, .. } if existing == environment_id
+        ));
+    }
+
     /// Conservatively reserves the shared file budget for complete verified project entries.
     pub(crate) fn can_include_project_entries(
         &self,

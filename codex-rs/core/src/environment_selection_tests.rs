@@ -287,6 +287,53 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
 }
 
 #[tokio::test]
+async fn stale_step_exposes_the_original_rejection_only_for_its_named_worker() {
+    let (envs, rejection) = deferred_retry_worker().await;
+    let id = &rejection.environment_id;
+    let (url, starts, server) = codex_exec_server_test_support::counting_executor()
+        .await
+        .expect("executor");
+    envs.environment_manager
+        .upsert_environment(id.clone(), url, None)
+        .expect("register worker");
+    let worker = envs
+        .environment_manager
+        .get_environment(id)
+        .expect("worker");
+    timeout(Duration::from_secs(5), worker.wait_until_ready())
+        .await
+        .expect("connection timeout")
+        .expect("connection");
+    let dispatch = Arc::new(codex_exec_server::DispatchAdmission::new());
+    let view = worker
+        .connected_requested_worker_view(CancellationToken::new())
+        .expect("connected view")
+        .with_dispatch_admission(Arc::clone(&dispatch))
+        .expect("bound admission");
+    let mut selected = rejection.clone();
+    selected.config = EnvironmentConfigState::FromThread;
+    let mut verified = TurnEnvironment::new(
+        selected,
+        EnvironmentConfigOrigin::Thread,
+        Arc::new(view),
+        /*shell*/ None,
+    );
+    verified.initial_recovery = Some(InitialTurnEnvironmentRecovery::pending_for_test(
+        rejection.clone(),
+        CancellationToken::new(),
+    ));
+    let step = TurnEnvironmentState::Ready(verified);
+    assert_eq!(step.rejection_for_verification(id), None);
+    dispatch.revoke();
+    assert_eq!(step.rejection_for_verification("another-worker"), None);
+    assert_eq!(step.rejection_for_verification(id), Some(&rejection));
+    assert!(step.ready().is_none());
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
 async fn pending_initial_verification_remains_eligible_until_registration_changes() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let manager = Arc::new(EnvironmentManager::default_for_tests());
