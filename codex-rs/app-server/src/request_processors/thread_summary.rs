@@ -3,6 +3,7 @@ use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
 use codex_protocol::config_types::MultiAgentMode;
 #[cfg(test)]
 use codex_protocol::protocol::strip_user_message_prefix;
+use codex_utils_path_uri::LegacyAppPathString;
 
 pub(super) fn with_thread_spawn_agent_metadata(
     source: codex_protocol::protocol::SessionSource,

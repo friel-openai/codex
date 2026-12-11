@@ -478,6 +478,16 @@ async fn agents_md_paths_with_policy(
             default_project_root_markers()
         }
     };
+    let filenames = candidate_filenames(config, cwd);
+    // Batch lookup ignores marker errors. Remote admission must distinguish errors from absence.
+    if error_policy == FindUpErrorPolicy::Ignore {
+        match batched_instruction_paths(fs, cwd, &project_root_markers, &filenames, sandbox).await {
+            Ok(paths) => return Ok(paths),
+            Err(err) if err.kind() == io::ErrorKind::Unsupported => {}
+            Err(err) => return Err(err),
+        }
+    }
+
     let project_root =
         find_nearest_ancestor_with_markers(fs, &dir, project_root_markers, error_policy, sandbox)
             .await?;

@@ -1709,7 +1709,8 @@ impl AppServerSession {
         );
         params.exclude_turns = true;
         // Pane handoffs originate from an active session, whose roots are already resolved.
-        params.runtime_workspace_roots = Some(config.workspace_roots.clone());
+        params.runtime_workspace_roots =
+            Some(LegacyAppPathString::from_abs_paths(&config.workspace_roots));
         self.thread_tool_transport()
             .configure_mcp(&mut params.config);
         let request_id = self.next_request_id();
@@ -1755,7 +1756,13 @@ impl AppServerSession {
             .then(|| response.thread.name.clone())
             .flatten();
         let mut started = self
-            .finish_fork_response(response, local_settings, &config, presentation)
+            .finish_fork_response(
+                response,
+                local_settings,
+                &config,
+                presentation,
+                /*selected_profile*/ None,
+            )
             .await?;
         started.session.fork_parent_title = parent_title;
         Ok(started)
@@ -1909,19 +1916,15 @@ impl AppServerSession {
                 ));
             }
         };
-        // Explicit selections use the server's effective policy, including on local daemons.
-        let selected_permissions = selected_profile.map(|_| {
-            PermissionProfile::from_legacy_sandbox_policy_for_cwd(
-                &response.sandbox.to_core(),
-                response.cwd.as_path(),
-            )
-        });
         let mut started = self
-            .finish_fork_response(response, local_settings, &config, presentation)
+            .finish_fork_response(
+                response,
+                local_settings,
+                &config,
+                presentation,
+                selected_profile,
+            )
             .await?;
-        if let Some(permissions) = selected_permissions {
-            started.session.permission_profile = permissions;
-        }
         started.session.fork_parent_title = fork_parent.and_then(|thread| thread.name);
         if self.task_tools_available(thread_id) {
             started.task_tools_available = true;
@@ -1936,6 +1939,7 @@ impl AppServerSession {
         local_settings: &LocalSettings,
         config: &Config,
         presentation: ForkPresentation,
+        selected_profile: Option<&PermissionProfileSelection>,
     ) -> Result<AppServerStartedThread> {
         if presentation == ForkPresentation::Regular
             && !response.thread.ephemeral
@@ -1956,6 +1960,11 @@ impl AppServerSession {
                 "preserving the created fork after bounded history hydration failed"
             );
         }
+        // Explicit selections use the server's effective policy, including on local daemons.
+        let cwd = decode_thread_cwd(&response.cwd, self.path_convention())?;
+        let selected_permissions = selected_profile
+            .map(|_| response.sandbox.permission_profile_for_cwd(&cwd))
+            .transpose()?;
         let mut started = started_thread_from_fork_response(
             response,
             local_settings,
@@ -1964,6 +1973,9 @@ impl AppServerSession {
             cwd,
         )
         .await?;
+        if let Some(permissions) = selected_permissions {
+            started.session.permission_profile = permissions;
+        }
         if presentation != ForkPresentation::Regular {
             started.session.daybreak_enabled = false;
         }
@@ -2912,10 +2924,10 @@ fn apply_selected_fork_permission_profile(
     params: &mut ThreadForkParams,
     selected_profile: &PermissionProfileSelection,
     thread_params_mode: ThreadParamsMode,
-    config_source: ForkConfigSource,
+    config_source: ForkConfigSource<'_>,
 ) {
     let preserve_local_session_roots = thread_params_mode == ThreadParamsMode::Embedded
-        && config_source == ForkConfigSource::Session
+        && matches!(config_source, ForkConfigSource::Session { .. })
         && matches!(
             selected_profile.profile_id.as_str(),
             BUILT_IN_PERMISSION_PROFILE_READ_ONLY
@@ -4922,9 +4934,15 @@ model = "gpt-5.1-codex"
 
     #[test]
     fn selected_fork_profiles_preserve_roots_only_for_local_session_builtins() {
-        let roots = vec![test_path_buf("/workspace/destination").abs()];
+        let roots =
+            LegacyAppPathString::from_abs_paths(&[test_path_buf("/workspace/destination").abs()]);
         for mode in [ThreadParamsMode::Embedded, ThreadParamsMode::Remote] {
-            for source in [ForkConfigSource::Session, ForkConfigSource::Local] {
+            for source in [
+                ForkConfigSource::Session {
+                    workspace_roots: None,
+                },
+                ForkConfigSource::Local,
+            ] {
                 for (profile_id, builtin) in [
                     (BUILT_IN_PERMISSION_PROFILE_READ_ONLY, true),
                     (BUILT_IN_PERMISSION_PROFILE_WORKSPACE, true),
@@ -4962,7 +4980,7 @@ model = "gpt-5.1-codex"
                     apply_selected_fork_permission_profile(&mut params, &selection, mode, source);
 
                     let preserve_roots = mode == ThreadParamsMode::Embedded
-                        && source == ForkConfigSource::Session
+                        && matches!(source, ForkConfigSource::Session { .. })
                         && builtin;
                     assert_eq!(
                         params.runtime_workspace_roots,

@@ -158,9 +158,17 @@ const MIN_COMPACTED_SUMMARY_FAST_PATH_BYTES: usize = 64 * 1024;
 const COMPACTED_SUMMARY_RECORD_TYPE_HINT: &str = "\"type\":\"compacted\"";
 const COMPACTED_SUMMARY_RECORD_TYPE_HINT_EDGE_BYTES: usize = 256;
 
-// A Unicode escape can spell part of the event tag. Either marker requires a full decode.
-static EVENT_MSG_MARKERS: LazyLock<[Finder<'static>; 2]> =
-    LazyLock::new(|| [Finder::new(br#""event_msg""#), Finder::new(br"\u")]);
+// A reference or compaction can supply the preview before the first local event.
+// Escaped tags and the legacy reference spelling must still reach the decoder.
+static SUMMARY_MARKERS: LazyLock<[Finder<'static>; 5]> = LazyLock::new(|| {
+    [
+        Finder::new(br#""event_msg""#),
+        Finder::new(br#""rollout_reference""#),
+        Finder::new(br#""fork_reference""#),
+        Finder::new(br#""compacted""#),
+        Finder::new(br"\u"),
+    ]
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadSortKey {
@@ -411,8 +419,6 @@ pub(crate) async fn get_positioned_threads_in_root_with_state_db(
         });
     }
 
-    let anchor = cursor.cloned();
-
     let filters = Arc::new(SummaryFilters {
         allowed_sources: config.allowed_sources.to_vec(),
         provider_matcher: config
@@ -421,84 +427,13 @@ pub(crate) async fn get_positioned_threads_in_root_with_state_db(
         cwd_filters: config.cwd_filters.map(<[PathBuf]>::to_vec),
         include_attached_threads: config.include_attached_threads,
     });
-
-    let result = match config.layout {
-        ThreadListLayout::NestedByDate => {
-            traverse_directories_for_paths(
-                root.clone(),
-                page_size,
-                anchor,
-                sort_key,
-                config,
-                provider_matcher.as_ref(),
-                state_db,
-                selected_archived,
-            )
-            .await?
-        }
-        ThreadListLayout::Flat => {
-            traverse_flat_paths(
-                root.clone(),
-                page_size,
-                anchor,
-                sort_key,
-                config,
-                provider_matcher.as_ref(),
-                state_db,
-                selected_archived,
-            )
-            .await?
-        }
-    };
-    Ok(result)
-}
-
-/// Load thread file paths from disk using directory traversal.
-///
-/// Directory layout: `~/.codex/sessions/YYYY/MM/DD/rollout-YYYY-MM-DDThh-mm-ss-<uuid>.jsonl`
-/// Returned newest (based on sort key) first.
-async fn traverse_directories_for_paths(
-    root: PathBuf,
-    page_size: usize,
-    anchor: Option<Cursor>,
-    sort_key: ThreadSortKey,
-    config: ThreadListConfig<'_>,
-    provider_matcher: Option<&ProviderMatcher<'_>>,
-    state_db: Option<&codex_state::StateRuntime>,
-    selected_archived: Option<bool>,
-) -> io::Result<PositionedThreadsPage> {
     traverse_bounded_thread_candidates(
         root,
-        ThreadListLayout::NestedByDate,
+        config.layout,
         page_size,
-        anchor,
+        cursor.cloned(),
         sort_key,
-        config,
-        provider_matcher,
-        state_db,
-        selected_archived,
-    )
-    .await
-}
-
-async fn traverse_flat_paths(
-    root: PathBuf,
-    page_size: usize,
-    anchor: Option<Cursor>,
-    sort_key: ThreadSortKey,
-    config: ThreadListConfig<'_>,
-    provider_matcher: Option<&ProviderMatcher<'_>>,
-    state_db: Option<&codex_state::StateRuntime>,
-    selected_archived: Option<bool>,
-) -> io::Result<PositionedThreadsPage> {
-    traverse_bounded_thread_candidates(
-        root,
-        ThreadListLayout::Flat,
-        page_size,
-        anchor,
-        sort_key,
-        config,
-        provider_matcher,
+        filters,
         state_db,
         selected_archived,
     )
@@ -512,8 +447,7 @@ async fn traverse_bounded_thread_candidates(
     page_size: usize,
     anchor: Option<Cursor>,
     sort_key: ThreadSortKey,
-    config: ThreadListConfig<'_>,
-    provider_matcher: Option<&ProviderMatcher<'_>>,
+    filters: Arc<SummaryFilters>,
     state_db: Option<&codex_state::StateRuntime>,
     selected_archived: Option<bool>,
 ) -> io::Result<PositionedThreadsPage> {
@@ -582,12 +516,9 @@ async fn traverse_bounded_thread_candidates(
         let summaries = build_bounded_candidate_summaries(
             batch,
             metadata,
-            config.allowed_sources,
-            provider_matcher,
-            config.cwd_filters,
+            &filters,
             preview_filter,
             !sort_by_updated_at,
-            config.include_attached_threads,
         )
         .await?;
         for (candidate, item) in batch.iter().zip(summaries) {
@@ -695,20 +626,13 @@ enum PreviewFilter {
 
 async fn build_thread_item(
     path: PathBuf,
-    filters: Arc<SummaryFilters>,
+    filters: &SummaryFilters,
     updated_at: Option<String>,
     preview_filter: PreviewFilter,
-    include_attached_threads: bool,
     indexed_preview: bool,
 ) -> Option<ThreadItem> {
     // Read head and detect preview-bearing events; goal previews can appear before
     // the first normal user message.
-    let filters = SummaryFilters {
-        allowed_sources,
-        provider_matcher,
-        cwd_filters,
-        include_attached_threads,
-    };
     let summary = read_head_summary(&path, HEAD_RECORD_LIMIT, indexed_preview, filters)
         .await
         .ok()??;
@@ -783,15 +707,9 @@ async fn build_thread_item(
 pub async fn read_thread_item_from_rollout(path: PathBuf) -> Option<ThreadItem> {
     build_thread_item(
         path,
-        Arc::new(SummaryFilters {
-            allowed_sources: Vec::new(),
-            provider_matcher: None,
-            cwd_filters: None,
-            include_attached_threads: true,
-        }),
+        &SummaryFilters::single_rollout(),
         /*updated_at*/ None,
         PreviewFilter::RequirePreview,
-        /*include_attached_threads*/ true,
         /*indexed_preview*/ false,
     )
     .await
@@ -806,12 +724,9 @@ pub async fn read_thread_item_from_rollout_with_indexed_preview(
 ) -> Option<ThreadItem> {
     build_thread_item(
         path,
-        &[],
-        /*provider_matcher*/ None,
-        /*cwd_filters*/ None,
+        &SummaryFilters::single_rollout(),
         /*updated_at*/ None,
         PreviewFilter::RequirePreview,
-        /*include_attached_threads*/ true,
         /*indexed_preview*/ true,
     )
     .await
@@ -905,37 +820,20 @@ async fn read_listing_session_meta_line(path: &Path) -> io::Result<SessionMetaLi
 async fn build_bounded_candidate_summaries(
     candidates: &[BoundedThreadCandidate],
     metadata: Vec<io::Result<SessionMetaLine>>,
-    allowed_sources: &[SessionSource],
-    provider_matcher: Option<&ProviderMatcher<'_>>,
-    cwd_filters: Option<&[PathBuf]>,
+    filters: &Arc<SummaryFilters>,
     preview_filter: PreviewFilter,
     load_candidate_mtime: bool,
-    include_attached_threads: bool,
 ) -> io::Result<Vec<Option<ThreadItem>>> {
     let mut tasks = tokio::task::JoinSet::new();
     for (index, (candidate, metadata)) in candidates.iter().zip(metadata).enumerate() {
         let path = candidate.path.clone();
         let candidate_thread_id = ThreadId::from_string(&candidate.id.to_string()).ok();
         let candidate_updated_at = candidate.updated_at;
-        let allowed_sources = allowed_sources.to_vec();
-        let provider_filters = provider_matcher.map(|matcher| matcher.filters.to_vec());
-        let matches_default_provider =
-            provider_matcher.is_some_and(|matcher| matcher.matches_default_provider);
-        let cwd_filters = cwd_filters.map(<[PathBuf]>::to_vec);
+        let filters = Arc::clone(filters);
         tasks.spawn(async move {
-            let provider_matcher = provider_filters.as_deref().map(|filters| ProviderMatcher {
-                filters,
-                matches_default_provider,
-            });
             if let Ok(metadata) = metadata {
                 if candidate_thread_id != Some(metadata.meta.id)
-                    || !session_metadata_matches_filters(
-                        &metadata,
-                        allowed_sources.as_slice(),
-                        provider_matcher.as_ref(),
-                        cwd_filters.as_deref(),
-                        include_attached_threads,
-                    )
+                    || !session_metadata_matches_filters(&metadata, &filters)
                 {
                     return (index, None);
                 }
@@ -949,12 +847,9 @@ async fn build_bounded_candidate_summaries(
             .and_then(format_rfc3339);
             let item = build_thread_item(
                 path,
-                allowed_sources.as_slice(),
-                provider_matcher.as_ref(),
-                cwd_filters.as_deref(),
+                &filters,
                 updated_at,
                 preview_filter,
-                include_attached_threads,
                 /*indexed_preview*/ false,
             )
             .await;
@@ -970,27 +865,23 @@ async fn build_bounded_candidate_summaries(
     Ok(results.into_iter().map(|(_, item)| item).collect())
 }
 
-fn session_metadata_matches_filters(
-    metadata: &SessionMetaLine,
-    allowed_sources: &[SessionSource],
-    provider_matcher: Option<&ProviderMatcher<'_>>,
-    cwd_filters: Option<&[PathBuf]>,
-    include_attached_threads: bool,
-) -> bool {
+fn session_metadata_matches_filters(metadata: &SessionMetaLine, filters: &SummaryFilters) -> bool {
     if metadata.meta.attached_thread
-        && (!include_attached_threads || metadata.meta.forked_from_id.is_none())
+        && (!filters.include_attached_threads || metadata.meta.forked_from_id.is_none())
     {
         return false;
     }
-    if !allowed_sources.is_empty() && !allowed_sources.contains(&metadata.meta.source) {
+    if !filters.allowed_sources.is_empty()
+        && !filters.allowed_sources.contains(&metadata.meta.source)
+    {
         return false;
     }
-    if let Some(matcher) = provider_matcher
+    if let Some(matcher) = &filters.provider_matcher
         && !matcher.matches(metadata.meta.model_provider.as_deref())
     {
         return false;
     }
-    if let Some(cwd_filters) = cwd_filters
+    if let Some(cwd_filters) = &filters.cwd_filters
         && !cwd_filters
             .iter()
             .any(|filter| path_utils::paths_match_after_normalization(&metadata.meta.cwd, filter))
@@ -1373,6 +1264,15 @@ struct SummaryFilters {
 }
 
 impl SummaryFilters {
+    fn single_rollout() -> Self {
+        Self {
+            allowed_sources: Vec::new(),
+            provider_matcher: None,
+            cwd_filters: None,
+            include_attached_threads: true,
+        }
+    }
+
     /// Filters only the rollout's first session metadata; copied fork metadata cannot override it.
     fn matches(&self, summary: &HeadTailSummary) -> bool {
         (!summary.attached_thread
@@ -1400,7 +1300,7 @@ async fn read_head_summary(
     path: &Path,
     head_limit: usize,
     indexed_preview: bool,
-    filters: SummaryFilters<'_>,
+    filters: &SummaryFilters,
 ) -> io::Result<Option<HeadTailSummary>> {
     let mut remaining_reference_files = MAX_SUMMARY_REFERENCE_FILES;
     read_head_summary_with_references(
@@ -1409,7 +1309,7 @@ async fn read_head_summary(
         /*reference_depth*/ 0,
         &mut remaining_reference_files,
         indexed_preview,
-        Some(&filters),
+        Some(filters),
     )
     .await
 }
@@ -1427,26 +1327,32 @@ async fn read_head_summary_with_references(
     reference_depth: usize,
     remaining_reference_files: &mut usize,
     indexed_preview: bool,
-    filters: Option<&SummaryFilters<'_>>,
+    filters: Option<&SummaryFilters>,
 ) -> io::Result<Option<HeadTailSummary>> {
     let mut lines = compression::open_rollout_line_reader(path).await?;
     let mut summary = HeadTailSummary::default();
     let mut lines_scanned = 0usize;
-    let event_msg_markers = LazyLock::force(&EVENT_MSG_MARKERS);
 
-    while lines_scanned < HEAD_RECORD_LIMIT
+    while lines_scanned < head_limit
         || (summary.saw_session_meta
             && (summary.preview.is_none() || summary.first_user_message.is_none())
-            && lines_scanned < HEAD_RECORD_LIMIT + USER_EVENT_SCAN_LIMIT)
+            && lines_scanned < head_limit + USER_EVENT_SCAN_LIMIT)
     {
-        let Some(line) = lines.next().transpose()? else {
-            break;
-        };
+        let line_opt = lines.next_line().await?;
+        let Some(line) = line_opt else { break };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         lines_scanned += 1;
+
+        if summary.saw_session_meta
+            && !SUMMARY_MARKERS
+                .iter()
+                .any(|marker| marker.find(trimmed.as_bytes()).is_some())
+        {
+            continue;
+        }
 
         if indexed_preview
             && trimmed.len() >= MIN_COMPACTED_SUMMARY_FAST_PATH_BYTES

@@ -1397,7 +1397,10 @@ impl ModelClient {
         }
         let is_openai = self.state.provider.info().is_openai();
         // Unchanged forks must reuse the parent's prompt item IDs for response continuation.
-        let request_ids = self.state.context_ids.request_ids(self.fork_prompt_cache_key());
+        let request_ids = self
+            .state
+            .context_ids
+            .request_ids(self.fork_prompt_cache_key());
         let mut prefix = Vec::new();
         let replay_tool = responses_metadata.guardian_replay_tool.as_deref();
         if replay_tool.is_some() && !is_openai {
