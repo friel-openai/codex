@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/compression.rs b/codex-rs/rollout/src/compression.rs
-index f8019236fa799ba825ef932c0a493bee51628d7a..f6400a445ea9bf0878538a9cd7e9d45d85667e72 100644
+index 2d2425d1027bcd94587e1af8214fd31d41113a8a..260edff779afdc6e9cb3e7964b2f3ca468072b6d 100644
 --- a/codex-rs/rollout/src/compression.rs
 +++ b/codex-rs/rollout/src/compression.rs
-@@ -192,7 +192,8 @@ pub(crate) fn materialize_rollout_for_append_blocking(path: &Path) -> io::Result
+@@ -191,7 +191,8 @@ pub(crate) fn materialize_rollout_for_append_blocking(path: &Path) -> io::Result
          stage = "set_metadata";
          access_metadata::copy(&input, output.as_file())?;
          stage = "verify";
@@ -13,10 +13,10 @@ index f8019236fa799ba825ef932c0a493bee51628d7a..f6400a445ea9bf0878538a9cd7e9d45d
          output.as_file().sync_all()?;
          stage = "publish";
 diff --git a/codex-rs/rollout/src/recorder.rs b/codex-rs/rollout/src/recorder.rs
-index a40477b3e10743c9edbafbf55617854dc4dc2150..1e9cb79e4f536f67692bf3560d0f15c3ac6690b7 100644
+index 0a0fa84dd273a03ff4c73bda448b15010c0c8d5a..ce7a3e7339b5a2c022c0ba85d75fcc320d399749 100644
 --- a/codex-rs/rollout/src/recorder.rs
 +++ b/codex-rs/rollout/src/recorder.rs
-@@ -1355,9 +1355,9 @@ impl RolloutRecorder {
+@@ -1345,9 +1345,9 @@ impl RolloutRecorder {
          }))
      }
 
@@ -28,7 +28,7 @@ index a40477b3e10743c9edbafbf55617854dc4dc2150..1e9cb79e4f536f67692bf3560d0f15c3
      pub async fn shutdown(&self) -> std::io::Result<()> {
          let (tx_done, rx_done) = oneshot::channel();
          match self.tx.send(RolloutCmd::Shutdown { ack: tx_done }).await {
-@@ -1966,7 +1966,7 @@ struct RolloutWriterState {
+@@ -1957,7 +1957,7 @@ struct RolloutWriterState {
      pending_items: Vec<RolloutItem>,
      /// A sealed V1 event requires a disk barrier, even if background append drained its item.
      realtime_sync_pending: bool,
@@ -37,7 +37,7 @@ index a40477b3e10743c9edbafbf55617854dc4dc2150..1e9cb79e4f536f67692bf3560d0f15c3
      #[cfg(unix)]
      directories_to_sync: Vec<PathBuf>,
      meta: Option<SessionMeta>,
-@@ -2002,18 +2002,8 @@ impl RolloutWriterState {
+@@ -2021,18 +2021,8 @@ impl RolloutWriterState {
              return Ok(());
          }
          self.write_pending_with_recovery("flush").await?;
@@ -58,7 +58,7 @@ index a40477b3e10743c9edbafbf55617854dc4dc2150..1e9cb79e4f536f67692bf3560d0f15c3
          }
          Ok(())
      }
-@@ -2022,7 +2012,27 @@ impl RolloutWriterState {
+@@ -2041,7 +2031,27 @@ impl RolloutWriterState {
          if self.is_deferred() && self.pending_items.is_empty() {
              return Ok(());
          }
@@ -87,7 +87,7 @@ index a40477b3e10743c9edbafbf55617854dc4dc2150..1e9cb79e4f536f67692bf3560d0f15c3
      }
 
      async fn write_pending_with_recovery(&mut self, operation: &str) -> std::io::Result<()> {
-@@ -2266,20 +2276,50 @@ async fn open_rollout_for_append(
+@@ -2288,20 +2298,50 @@ async fn open_rollout_for_append(
  }
 
  fn ensure_rollout_is_newline_terminated(file: &mut File) -> std::io::Result<()> {
@@ -147,7 +147,7 @@ index a40477b3e10743c9edbafbf55617854dc4dc2150..1e9cb79e4f536f67692bf3560d0f15c3
      file: tokio::fs::File,
  }
 diff --git a/codex-rs/rollout/src/recorder_tests.rs b/codex-rs/rollout/src/recorder_tests.rs
-index 275cc1cce20a59ca1a0b66ec616d5cae855383e2..42a9581ac3f916aef68389d0f3caa0f20c6c182a 100644
+index 0bdbc1ce0a5a2463972e784367bc8e00d0c1c3ac..46ae2d4df99cddce35acb95964890eec1f5f40c1 100644
 --- a/codex-rs/rollout/src/recorder_tests.rs
 +++ b/codex-rs/rollout/src/recorder_tests.rs
 @@ -1547,6 +1547,70 @@ async fn first_realtime_seal_requires_directory_sync_after_ordinary_writes() ->
@@ -219,9 +219,9 @@ index 275cc1cce20a59ca1a0b66ec616d5cae855383e2..42a9581ac3f916aef68389d0f3caa0f2
 +}
 +
  #[tokio::test]
- async fn writer_state_retries_write_error_before_reporting_flush_success() -> std::io::Result<()> {
-     let home = TempDir::new().expect("temp dir");
-@@ -1672,6 +1736,76 @@ async fn resumed_paginated_rollout_continues_after_decimal_token_count() -> std:
+ async fn creation_meta_is_ready_only_after_the_first_line_is_flushed() -> std::io::Result<()> {
+     let home = TempDir::new()?;
+@@ -1696,6 +1760,76 @@ async fn resumed_paginated_rollout_continues_after_decimal_token_count() -> std:
      Ok(())
  }
 
@@ -299,7 +299,7 @@ index 275cc1cce20a59ca1a0b66ec616d5cae855383e2..42a9581ac3f916aef68389d0f3caa0f2
  async fn resumed_paginated_rollout_repairs_unsafe_tail() -> std::io::Result<()> {
      let valid_unterminated = serde_json::to_string(&RolloutLine {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 04e52f6123b0012b348a81cfb749659a881d73ad..93c63b954108dc0962b274fd42556ec81d403012 100644
+index f810e2f3d631f3503c0044634b7b098c200db7aa..c0fca3a407fb5f69212a5437b51e4b77e110e997 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -911,6 +911,91 @@ async fn missing_predecessor_item_page_requires_canonical_creation_and_lookahead

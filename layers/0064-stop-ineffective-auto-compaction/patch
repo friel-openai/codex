@@ -169,10 +169,10 @@ index 0000000000000000000000000000000000000000..01af73336a1252086ba3dacea298209b
 +    }
 +}
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index d82b271948a51b8fe2b2a514deaf0154cfb3fcc0..7beb97a05a950c0cb8e373e486f3b3b5a2e3d6f7 100644
+index 71de1d31a6313143823c934713a550ea2138a04e..9e49633438e2e87f6b0cac4460d4fe44e0321475 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -280,6 +280,7 @@ pub(crate) mod file_audio;
+@@ -281,6 +281,7 @@ pub(crate) mod file_audio;
  pub(crate) use file_audio::FileAudioDurations;
 
  mod approved_plan;
@@ -181,10 +181,10 @@ index d82b271948a51b8fe2b2a514deaf0154cfb3fcc0..7beb97a05a950c0cb8e373e486f3b3b5
  mod compaction_replacement;
  mod config_refresh;
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index be1a8ea1907e66f9c5ea3495661a82e9ebbc3694..f3805dd3af8696d17cc5e3717980a8a7eb4accbe 100644
+index 734a24ec79ed533b708432fd1b8442602f3b458e..3bca4529fab0af0da12507b09f03876a01379605 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
-@@ -2432,6 +2432,44 @@ async fn run_auto_compact(
+@@ -2466,6 +2466,44 @@ async fn run_auto_compact(
      {
          return Ok(false);
      }
@@ -229,7 +229,7 @@ index be1a8ea1907e66f9c5ea3495661a82e9ebbc3694..f3805dd3af8696d17cc5e3717980a8a7
      let world_state = Arc::new(
          sess.build_world_state_for_step(&replacement_step_context, /*new_window*/ true)
              .await?,
-@@ -2452,15 +2490,29 @@ async fn run_auto_compact(
+@@ -2486,15 +2524,29 @@ async fn run_auto_compact(
          // instead of consuming a pending `new_context` tool request.
          crate::compact_token_budget::run_inline_auto_compact_task(
              Arc::clone(sess),
@@ -261,7 +261,7 @@ index be1a8ea1907e66f9c5ea3495661a82e9ebbc3694..f3805dd3af8696d17cc5e3717980a8a7
          RemoteCompactionSupport::V2 => {
              let has_candidate = candidate.is_some();
              if !has_candidate {
-@@ -2490,7 +2542,7 @@ async fn run_auto_compact(
+@@ -2524,7 +2576,7 @@ async fn run_auto_compact(
              let installed = run_inline_remote_auto_compact_task_v2(
                  Arc::clone(sess),
                  step_context,
@@ -270,7 +270,7 @@ index be1a8ea1907e66f9c5ea3495661a82e9ebbc3694..f3805dd3af8696d17cc5e3717980a8a7
                  client_session,
                  world_state,
                  reason,
-@@ -2507,7 +2559,7 @@ async fn run_auto_compact(
+@@ -2541,7 +2593,7 @@ async fn run_auto_compact(
                      /*manual*/ false,
                  );
              }
@@ -279,7 +279,7 @@ index be1a8ea1907e66f9c5ea3495661a82e9ebbc3694..f3805dd3af8696d17cc5e3717980a8a7
          }
          RemoteCompactionSupport::Unsupported => {
              emit_compact_metric(
-@@ -2518,16 +2570,103 @@ async fn run_auto_compact(
+@@ -2552,15 +2604,102 @@ async fn run_auto_compact(
              run_inline_auto_compact_task(
                  Arc::clone(sess),
                  step_context,
@@ -293,7 +293,7 @@ index be1a8ea1907e66f9c5ea3495661a82e9ebbc3694..f3805dd3af8696d17cc5e3717980a8a7
              )
 -            .await
 +            .await?
-+        }
+         }
 +    };
 +    if installed {
 +        let replacement_turn = &replacement_step_context.turn;
@@ -335,8 +335,8 @@ index be1a8ea1907e66f9c5ea3495661a82e9ebbc3694..f3805dd3af8696d17cc5e3717980a8a7
 +                "The retained context is still above the model's context window after compaction. Reduce context or use a model with a larger context window before retrying.".to_string(),
 +            )
 +            .await);
-         }
-     }
++        }
++    }
 +    Ok(installed)
 +}
 +
@@ -381,7 +381,6 @@ index be1a8ea1907e66f9c5ea3495661a82e9ebbc3694..f3805dd3af8696d17cc5e3717980a8a7
 +        post_turn_percent: config.model_post_turn_compact_threshold_percent,
 +        window_number: sess.current_auto_compact_window_number().await,
 +        tools: step.tool_router.model_visible_specs(),
-+    }
+     }
  }
 
- pub(super) fn collect_explicit_app_ids_from_skill_items(

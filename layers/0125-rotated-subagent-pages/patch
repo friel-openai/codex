@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 6849ee2226dc12d6c5bd7fd5c283fed8510c308e..eebe0d2a8ceef189dfbbede5c38369ba866e3614 100644
+index b1c575daed02a4bad59b596d94e2c6aeeda4a0a7..168fb7a125d07f8985661edb6bb0eebbceb2c908 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4585,9 +4585,14 @@ impl ThreadRequestProcessor {
+@@ -4655,9 +4655,14 @@ impl ThreadRequestProcessor {
                  )))
              })?
              .meta;
@@ -104,10 +104,10 @@ index a24109640385aa1401e741428d14137d1cd4af04..ee7e262193e9cccb6e48a83a161bbe0b
          if let Some(identity) = identity {
              self.deferred_identities.push(identity);
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8fb397b995 100644
+index a14875dd60790a4ba50041e0b892f63c6238f199..dfb6acc9dfe6dfa8e1a499cf4f238537a967c03a 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -467,7 +467,7 @@ async fn source_backed_turns(
+@@ -470,7 +470,7 @@ async fn source_backed_turns(
          return Ok(None);
      }
      let (initial, _) = reduce_aggregate_sources(events.clone())?;
@@ -116,7 +116,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
          if graph.lineage.segments().len() > 900 {
              return Ok(None);
          }
-@@ -781,7 +781,7 @@ async fn source_resume_cursors(
+@@ -784,7 +784,7 @@ async fn source_resume_cursors(
              .or_insert(anchor.ordinal);
      }
      let newest_item = creations.values().copied().max();
@@ -125,7 +125,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
          return Ok(None);
      }
      let turn_cursor = newest_turn
-@@ -1065,11 +1065,44 @@ async fn source_backed_items_for_turns(
+@@ -1085,11 +1085,44 @@ async fn source_backed_items_for_turns(
          return Ok(None);
      }
      let turn_id = params.turn_id.as_deref();
@@ -174,7 +174,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
      }
      if let Some(ListItemsPosition::ItemAnchor { item_id }) = params.position.as_ref()
          && (turn_id.is_none_or(str::is_empty) || item_id.is_empty())
-@@ -1082,6 +1115,16 @@ async fn source_backed_items_for_turns(
+@@ -1102,6 +1135,16 @@ async fn source_backed_items_for_turns(
      else {
          return Ok(None);
      };
@@ -191,7 +191,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
      let cursor_text = match params.position.as_ref() {
          Some(ListItemsPosition::Cursor(cursor)) => Some(cursor.as_str()),
          _ => None,
-@@ -1090,7 +1133,7 @@ async fn source_backed_items_for_turns(
+@@ -1110,7 +1153,7 @@ async fn source_backed_items_for_turns(
          cursor_text,
          params.thread_id,
          graph.lineage.root_rollout_id(),
@@ -200,7 +200,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
      )?;
      if cursor.as_ref().is_some_and(|cursor| {
          graph
-@@ -1109,6 +1152,12 @@ async fn source_backed_items_for_turns(
+@@ -1129,6 +1172,12 @@ async fn source_backed_items_for_turns(
          turns.clone()
      } else if let Some(turn) = turn_id {
          [turn.to_string()].into_iter().collect()
@@ -213,7 +213,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
      } else {
          let mut first: HashMap<(ThreadId, &str, &str), u64> = HashMap::new();
          for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
-@@ -1141,7 +1190,7 @@ async fn source_backed_items_for_turns(
+@@ -1161,7 +1210,7 @@ async fn source_backed_items_for_turns(
              .collect()
      };
      if selected_turns.is_empty() {
@@ -222,7 +222,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
              return Ok(None);
          }
          if !uncertified_items::sources_still_current(
-@@ -1200,7 +1249,7 @@ async fn source_backed_items_for_turns(
+@@ -1220,7 +1269,7 @@ async fn source_backed_items_for_turns(
              return Ok(None);
          }
      }
@@ -231,7 +231,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
          // Only an active root-only turn with no SQLite items can be answered
          // from an empty source scan; other empty scans may hide legacy rows.
          if let Some(turn_id) = turn_id
-@@ -1308,6 +1357,11 @@ async fn source_backed_items_for_turns(
+@@ -1328,6 +1377,11 @@ async fn source_backed_items_for_turns(
          .saturating_add(selected_turns.len())
          > 900
      {
@@ -243,7 +243,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
          if requested_turns.is_some() || params.item_ids.is_some() || anchor_ordinal.is_some() {
              return Ok(None);
          }
-@@ -1376,6 +1430,15 @@ async fn source_backed_items_for_turns(
+@@ -1396,6 +1450,15 @@ async fn source_backed_items_for_turns(
      let mut selected = all
          .into_iter()
          .filter(|item| {
@@ -259,7 +259,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
              if params
                  .item_ids
                  .as_ref()
-@@ -1389,17 +1452,37 @@ async fn source_backed_items_for_turns(
+@@ -1409,17 +1472,37 @@ async fn source_backed_items_for_turns(
                      crate::SortDirection::Desc => item.ordinal < anchor,
                  };
              }
@@ -302,7 +302,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
      if params.sort_direction == crate::SortDirection::Desc {
          selected.reverse();
      }
-@@ -1411,8 +1494,8 @@ async fn source_backed_items_for_turns(
+@@ -1431,8 +1514,8 @@ async fn source_backed_items_for_turns(
              serialize_cursor(
                  params.thread_id,
                  graph.lineage.root_rollout_id(),
@@ -313,7 +313,7 @@ index 37a3cdde7032d35b1109996cb894fb7c19373c54..26c905d0708ba322a6603d0913fc0c8f
                  true,
              )
          })
-@@ -1424,8 +1507,8 @@ async fn source_backed_items_for_turns(
+@@ -1444,8 +1527,8 @@ async fn source_backed_items_for_turns(
                  serialize_cursor(
                      params.thread_id,
                      graph.lineage.root_rollout_id(),

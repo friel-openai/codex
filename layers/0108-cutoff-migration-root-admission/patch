@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1dff6e924 100644
+index ec6267f29d8a2cb951927a12919e8b03397bc985..6ffd86946b062a91651a37093a2a3cbae78a8c63 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -163,6 +163,8 @@ use std::sync::atomic::Ordering;
@@ -11,7 +11,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
  use tokio::sync::RwLock;
  use tokio::sync::broadcast;
  use tokio::sync::watch;
-@@ -666,6 +668,61 @@ pub struct StartThreadOptions {
+@@ -676,6 +678,61 @@ pub struct StartThreadOptions {
      pub disabled_plugin_ids: Option<Vec<String>>,
  }
 
@@ -73,7 +73,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
  /// Startup admission policy for an app-server start or cold resume.
  pub(crate) struct StartupEnvironmentDiscovery {
      pub(crate) implicit_selection: bool,
-@@ -1053,8 +1110,12 @@ pub(crate) struct ThreadManagerState {
+@@ -1065,8 +1122,12 @@ pub(crate) struct ThreadManagerState {
      /// The target's first published persistence setting survives eviction and caller-config drift.
      thread_ephemeral_intent: std::sync::Mutex<HashMap<ThreadId, bool>>,
      shared_thread_instructions: shared_instructions::SharedThreadInstructionsProviders,
@@ -88,7 +88,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
      /// Threads fenced while archive or delete commits current membership.
      temporary_membership_eviction_thread_ids: std::sync::Mutex<HashMap<ThreadId, usize>>,
      /// Root registries with cold current members but no loaded runtime carrying the control.
-@@ -1218,7 +1279,13 @@ impl ThreadManager {
+@@ -1231,7 +1292,13 @@ impl ThreadManager {
                  threads: Arc::new(RwLock::new(HashMap::new())),
                  thread_ephemeral_intent: std::sync::Mutex::new(HashMap::new()),
                  shared_thread_instructions: Default::default(),
@@ -103,7 +103,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
                  temporary_membership_eviction_thread_ids: std::sync::Mutex::new(HashMap::new()),
                  retained_agent_controls: std::sync::Mutex::new(HashMap::new()),
                  thread_created_tx,
-@@ -1459,7 +1526,13 @@ impl ThreadManager {
+@@ -1483,7 +1550,13 @@ impl ThreadManager {
                  threads: Arc::new(RwLock::new(HashMap::new())),
                  thread_ephemeral_intent: std::sync::Mutex::new(HashMap::new()),
                  shared_thread_instructions: Default::default(),
@@ -118,7 +118,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
                  temporary_membership_eviction_thread_ids: std::sync::Mutex::new(HashMap::new()),
                  retained_agent_controls: std::sync::Mutex::new(HashMap::new()),
                  thread_created_tx,
-@@ -2100,11 +2173,16 @@ impl ThreadManager {
+@@ -2125,11 +2198,16 @@ impl ThreadManager {
      ) -> CodexResult<NewThread> {
          // An explicit subagent spawn supplies its parent's MCP pool and agent registry.
          // Other startup callers retain root selection under the lifecycle mutation guard.
@@ -136,7 +136,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
                      .await?;
                  (AgentControlInit::Local(local), lifecycle_mutation)
              }
-@@ -2310,7 +2388,7 @@ impl ThreadManager {
+@@ -2335,7 +2413,7 @@ impl ThreadManager {
          let environments =
              persisted_root_environment_requests(&config, initial_history.get_rollout_items());
          let (agent_control, _lifecycle_mutation) = self
@@ -145,7 +145,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
              .await?;
          let (session_source, thread_source) = initial_history
              .get_resumed_session_sources()
-@@ -2362,7 +2440,7 @@ impl ThreadManager {
+@@ -2387,7 +2465,7 @@ impl ThreadManager {
              .legacy_initial_history_from_rollout_path(rollout_path)
              .await?;
          let (agent_control, _lifecycle_mutation) = self
@@ -154,7 +154,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
              .await?;
          let (session_source, thread_source) = initial_history
              .get_resumed_session_sources()
-@@ -3080,6 +3158,49 @@ impl ThreadManager {
+@@ -3101,6 +3179,49 @@ impl ThreadManager {
          )
      }
 
@@ -204,7 +204,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
      /// Select the retained registry when a root is resumed after partial archive or delete.
      ///
      /// Selection and root creation share `lifecycle_mutation` with membership eviction so a
-@@ -3088,7 +3209,8 @@ impl ThreadManager {
+@@ -3109,7 +3230,8 @@ impl ThreadManager {
          &self,
          config: &Config,
          initial_history: &InitialHistory,
@@ -214,7 +214,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
          let root_thread_id = match initial_history {
              InitialHistory::Resumed(resumed)
                  if initial_history.get_resumed_parent_thread_id().is_none() =>
-@@ -3101,6 +3223,39 @@ impl ThreadManager {
+@@ -3122,6 +3244,39 @@ impl ThreadManager {
          let Some(root_thread_id) = root_thread_id else {
              return Ok((self.agent_control_for_config(config), None));
          };
@@ -254,7 +254,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
          let lifecycle_mutation = self.state.lock_lifecycle_mutation().await;
          self.state
              .ensure_current_membership_mutation_allowed([root_thread_id])?;
-@@ -3108,7 +3263,13 @@ impl ThreadManager {
+@@ -3129,7 +3284,13 @@ impl ThreadManager {
              .state
              .retained_agent_control(root_thread_id)
              .unwrap_or_else(|| self.agent_control_for_config(config));
@@ -269,7 +269,7 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
      }
 
      #[cfg(test)]
-@@ -3188,8 +3349,31 @@ impl ThreadManagerState {
+@@ -3209,8 +3370,31 @@ impl ThreadManagerState {
              .for_root(root_thread_id, provider)
      }
 
@@ -303,8 +303,8 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
      }
 
      /// Updates metadata without requiring a public `ThreadManager` handle.
-@@ -4546,20 +4730,18 @@ impl ThreadManagerState {
-                 thread.session.services.mcp_runtime.revoke_ema();
+@@ -4572,20 +4756,18 @@ impl ThreadManagerState {
+                 ThreadRegistry::remove(&mut threads, &resumed.conversation_id);
              }
          }
 -        if !session_source.is_internal()
@@ -337,10 +337,10 @@ index 3e031a500a7a8158acd11d871ba5b9f4b1662d03..afcdcac9237810b4095310fac14a92a1
          let supplied_thread_instructions =
              thread_extension_init.remove::<InheritedThreadInstructions>();
 diff --git a/codex-rs/core/src/thread_manager_tests.rs b/codex-rs/core/src/thread_manager_tests.rs
-index c1bc0ce7b846b1ecc0c1bfeb0d26899537ba47e0..074cfed208d90a423d055e1a4c7c15b995103783 100644
+index abfc3503470327d4f5f640f27399a02915bff32b..99813f17206ff1523b4a731bcf86407089e99467 100644
 --- a/codex-rs/core/src/thread_manager_tests.rs
 +++ b/codex-rs/core/src/thread_manager_tests.rs
-@@ -839,7 +839,7 @@ async fn resumed_root_reuses_retained_agent_control() {
+@@ -891,7 +891,7 @@ async fn resumed_root_reuses_retained_agent_control() {
      });
 
      let (selected, lifecycle_mutation) = manager
@@ -349,7 +349,7 @@ index c1bc0ce7b846b1ecc0c1bfeb0d26899537ba47e0..074cfed208d90a423d055e1a4c7c15b9
          .await
          .expect("select retained root control");
 
-@@ -847,6 +847,639 @@ async fn resumed_root_reuses_retained_agent_control() {
+@@ -899,6 +899,639 @@ async fn resumed_root_reuses_retained_agent_control() {
      assert!(lifecycle_mutation.is_some());
  }
 
@@ -1690,10 +1690,10 @@ index 66075e70e5ec319c9ee04ca951011969b56a6789..519e08d07c2fd39b8792a93a48afef07
                  match super::ordinal_rewrite::OrdinalRecord::from_canonical(raw.as_bytes()) {
                      Some(envelope) => envelope,
 diff --git a/codex-rs/thread-store/src/local/rollout_migration_tests.rs b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-index d66e2090c5185989a3d2c3964cdbddad87a62b62..02e21d63ede44bd052db0bf6ce537aa88cf4c285 100644
+index 8b82f45d33c936553a2c1bc42380d5743096b177..d19e3758a49ddee4d99c6f61285947c3556c3c0e 100644
 --- a/codex-rs/thread-store/src/local/rollout_migration_tests.rs
 +++ b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-@@ -2281,6 +2281,32 @@ async fn old_durable_native_parent_journals_keep_their_recorded_targets() {
+@@ -2283,6 +2283,32 @@ async fn old_durable_native_parent_journals_keep_their_recorded_targets() {
                  .acquire_migration_locks_for_test(child_id)
                  .await
                  .expect("reserve selected writer for publication");
@@ -1726,7 +1726,7 @@ index d66e2090c5185989a3d2c3964cdbddad87a62b62..02e21d63ede44bd052db0bf6ce537aa8
              super::lineage_publish::publish_lineage_targets(&journal_path, &mut journal, &locks)
                  .await
                  .expect("publish before phase update");
-@@ -3546,6 +3572,130 @@ async fn automatic_migration_rewrites_reference_behind_native_history_base() {
+@@ -3548,6 +3574,130 @@ async fn automatic_migration_rewrites_reference_behind_native_history_base() {
      );
  }
 

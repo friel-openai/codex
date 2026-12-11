@@ -124,7 +124,7 @@ index a31e337e4ddca199b597451bba6618262eee399a..93b38b0a17d98812165d52e7ca96ed51
              discard_staging(store, staging_thread_id, staging_guard).await?;
              return Err(error);
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 9fc5e3440059f4d37cb8e4f73715896155a8ad5c..920c47d881619c39de267d7a7bdd5079f90f261c 100644
+index 22c3fb96cc518ec9073fc7ea93bc030736e4ff17..d60872c89f7e64d09947d2dc5afb411af32ce28d 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -796,27 +796,46 @@ async fn explicit_rebuild_preserves_ahead_rows_after_aligned_padding() {

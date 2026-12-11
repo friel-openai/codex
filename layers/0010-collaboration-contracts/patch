@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server-protocol/schema/json/ServerNotification.json b/codex-rs/app-server-protocol/schema/json/ServerNotification.json
-index c3d46fc96d505970d26c80731bd2d8e9c45c7f2d..9ef3717730aad2d6a62e5986ee1213cf171306a5 100644
+index d4609834d50afe3b28f025c2ca6ae5d05c353d61..2871254e930fca8738213a6deb954b9c8a0a7b2a 100644
 --- a/codex-rs/app-server-protocol/schema/json/ServerNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/ServerNotification.json
 @@ -2889,6 +2889,70 @@
@@ -73,7 +73,7 @@ index c3d46fc96d505970d26c80731bd2d8e9c45c7f2d..9ef3717730aad2d6a62e5986ee1213cf
      "ItemCompletedNotification": {
        "properties": {
          "completedAtMs": {
-@@ -5173,6 +5237,30 @@
+@@ -5176,6 +5240,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -105,10 +105,10 @@ index c3d46fc96d505970d26c80731bd2d8e9c45c7f2d..9ef3717730aad2d6a62e5986ee1213cf
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
-index a0dca298fdab4f38cae03087c355b1000df03276..91fcd45ce9afb16593e0716fae29d4d036bada55 100644
+index 19283b47dfbd82d987cd048b6c6e062f3feeb5de..8d95dbcb4879152b6650db3d514566a42ce7db55 100644
 --- a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
 +++ b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
-@@ -15081,6 +15081,58 @@
+@@ -15123,6 +15123,58 @@
          ],
          "type": "object"
        },
@@ -167,7 +167,7 @@ index a0dca298fdab4f38cae03087c355b1000df03276..91fcd45ce9afb16593e0716fae29d4d0
        "InternalChatMessageMetadataPassthrough": {
          "description": "Internal Responses API passthrough metadata copied into underlying chat messages.\n\nResponses API strongly types this payload. Do not modify it without first getting API approval and making the corresponding Responses API change.",
          "properties": {
-@@ -24367,6 +24419,30 @@
+@@ -24426,6 +24478,30 @@
              "title": "FunctionCallOutputThreadItem",
              "type": "object"
            },
@@ -199,10 +199,10 @@ index a0dca298fdab4f38cae03087c355b1000df03276..91fcd45ce9afb16593e0716fae29d4d0
              "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
              "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
-index ebb7c328a3b670b33570f097996778306724f54f..0a068d90c4775c9498a0850cb039c49108b02952 100644
+index c14e1b5912ba85e2b945e8ab24105f58b28205fd..077ed35c49e73a311aa9cb3077af7e85cf399e6b 100644
 --- a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
 +++ b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
-@@ -10921,6 +10921,58 @@
+@@ -10966,6 +10966,58 @@
        ],
        "type": "object"
      },
@@ -261,7 +261,7 @@ index ebb7c328a3b670b33570f097996778306724f54f..0a068d90c4775c9498a0850cb039c491
      "InternalChatMessageMetadataPassthrough": {
        "description": "Internal Responses API passthrough metadata copied into underlying chat messages.\n\nResponses API strongly types this payload. Do not modify it without first getting API approval and making the corresponding Responses API change.",
        "properties": {
-@@ -21989,6 +22041,30 @@
+@@ -22051,6 +22103,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -293,7 +293,7 @@ index ebb7c328a3b670b33570f097996778306724f54f..0a068d90c4775c9498a0850cb039c491
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
-index b07494a92cb06e1a967c32b396c8a844f52b6137..1c630911060fab1470cc19ebbb8d38dae913fe7c 100644
+index d9306aad39247ef441e5f923605868112f294cc4..f1af176c5a87b3ebafaf89b74a6928477095c022 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
 @@ -1030,6 +1030,70 @@
@@ -399,7 +399,7 @@ index b07494a92cb06e1a967c32b396c8a844f52b6137..1c630911060fab1470cc19ebbb8d38da
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
-index f20b1523d48d300fe7423ddd65ca33c68e43207d..e72e0190305e9b3bc557e54a40e9aa0073ee0084 100644
+index 13b7747e8b1b18514835ae4b498ec9b691b3f71e..1293b9332dffd77e2cad1fc1d4003f78d58897c2 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
 @@ -952,6 +952,70 @@
@@ -505,7 +505,7 @@ index f20b1523d48d300fe7423ddd65ca33c68e43207d..e72e0190305e9b3bc557e54a40e9aa00
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
-index f19f40feead942c471b3dd33b432a24d25f7ac86..e8ca4c1a92fdc7614855dd67ca044b4da55be93e 100644
+index b35b1051f51a66308ff28a97504ebf75f3991338..7012559624ef47b38ca8746c8611ff38ddf1f2b6 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
 @@ -952,6 +952,70 @@
@@ -611,7 +611,7 @@ index f19f40feead942c471b3dd33b432a24d25f7ac86..e8ca4c1a92fdc7614855dd67ca044b4d
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
-index d6bd8c863e63cd9eecd6db61dded31222bad0bb0..cc9f2dfd17f3b4e8de4957fbfafe6d108f90fa41 100644
+index ea9c97e3f612191497aa10540fd008407b94d096..1e2c2145fd99ffcf10e3af30d1c57778ce97a0db 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
 @@ -952,6 +952,70 @@
@@ -717,7 +717,7 @@ index d6bd8c863e63cd9eecd6db61dded31222bad0bb0..cc9f2dfd17f3b4e8de4957fbfafe6d10
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
-index 3bead06b18c46514ccdc4e0e96fa79f1c753fc57..08d0a00aa6797e33fcc4195e7aadbe4c0ca89fb1 100644
+index 3e48d20ec1feb5c15fc278c4b20db1b7db6dacbf..06b6b1382ba0a17b6593aabfeaafed6eca1c5ae4 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
 @@ -1046,6 +1046,70 @@
@@ -823,7 +823,7 @@ index 3bead06b18c46514ccdc4e0e96fa79f1c753fc57..08d0a00aa6797e33fcc4195e7aadbe4c
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadRevertResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadRevertResponse.json
-index 3f97da5d5e6e7a0d17c40aeafe758c5280720cb1..b5ad54352da60c687a4cb62e5d46417216f28ad0 100644
+index 23cdfe85281773742cc30a4b4f0d8f67254edf6d..87e71a5cc21bbd5168b5b8ffe58a3306e0620d1a 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadRevertResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadRevertResponse.json
 @@ -952,6 +952,70 @@
@@ -959,7 +959,7 @@ index 3f97da5d5e6e7a0d17c40aeafe758c5280720cb1..b5ad54352da60c687a4cb62e5d464172
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
-index 4ee508e5b19101435ea2dd9f7e2e6a9e661e285d..e29243f925b7b163a0ff9d0bf97f36ac1db98bb5 100644
+index 2707e5c7a34d1eb8ec8bff51f3a94285021af950..4ede6aa6748c4e5f61c92e364fdc1798053c993c 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
 @@ -1030,6 +1030,70 @@
@@ -1065,7 +1065,7 @@ index 4ee508e5b19101435ea2dd9f7e2e6a9e661e285d..e29243f925b7b163a0ff9d0bf97f36ac
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
-index 67f9bfbb9032d75f37a915e0b1044be06e8adcdd..b3b2735fde4da0e2eb6ae762df3081ec1c49ae97 100644
+index 483a46850e33ec0d552d7850e64503bee33a3cad..601203f5b3206fda1c71ea098d9b65404c6d4195 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
 @@ -952,6 +952,70 @@
@@ -1171,7 +1171,7 @@ index 67f9bfbb9032d75f37a915e0b1044be06e8adcdd..b3b2735fde4da0e2eb6ae762df3081ec
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
-index 901989563e079329f2d9160a66d543a0d6e00f8a..da3bddf97f60d0d9b2bb809e5656e72d9cb8ca88 100644
+index d729c95a0b2f637a12a42642b8f2666bd5324a23..ffeae52da6feab316387fdf83d44e0ad75d37367 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
 @@ -952,6 +952,70 @@
@@ -1303,10 +1303,10 @@ index 3135f430e9c08aeb265034da85e1913bb81b282d..74c4409093ca93451f7244fae424fd5a
  export type { InternalSessionSource } from "./InternalSessionSource";
  export type { LegacyAppPathString } from "./LegacyAppPathString";
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index 375fbf9ad6a85adf8713ef54cb6a33d3e2d004a3..d02cebd61ffa56b9194fb01c035ecf6579d3a771 100644
+index e4fc47150b9911fdf1ddc07311c8cb8c67704a01..1ed112f5e5883f6766c9f23ce6bcff5df628616d 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -1198,14 +1198,15 @@ pub(crate) async fn apply_bespoke_event_handling(
+@@ -1220,14 +1220,15 @@ pub(crate) async fn apply_bespoke_event_handling(
          EventMsg::RawResponseItem(mut raw_response_item_event) => {
              // Keep warehouse metadata out of app-server notifications.
              raw_response_item_event.item.clear_executed_tool_calls();
@@ -1327,7 +1327,7 @@ index 375fbf9ad6a85adf8713ef54cb6a33d3e2d004a3..d02cebd61ffa56b9194fb01c035ecf65
          }
          EventMsg::RawResponseCompleted(raw_response_completed_event) => {
              let notification = RawResponseCompletedNotification {
-@@ -1532,31 +1533,27 @@ async fn complete_command_execution_item(
+@@ -1557,31 +1558,27 @@ async fn complete_command_execution_item(
          .await;
  }
 
@@ -1372,7 +1372,7 @@ index 375fbf9ad6a85adf8713ef54cb6a33d3e2d004a3..d02cebd61ffa56b9194fb01c035ecf65
  }
 
  pub(crate) fn is_inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> bool {
-@@ -4037,14 +4034,12 @@ mod tests {
+@@ -4041,14 +4038,12 @@ mod tests {
          );
          let item = communication.to_model_input_item();
 
@@ -1393,7 +1393,7 @@ index 375fbf9ad6a85adf8713ef54cb6a33d3e2d004a3..d02cebd61ffa56b9194fb01c035ecf65
 
          let msg = recv_broadcast_notification(&mut rx).await?;
          match msg {
-@@ -4104,14 +4099,12 @@ mod tests {
+@@ -4108,14 +4103,12 @@ mod tests {
          );
          let item = communication.to_model_input_item();
 
@@ -1415,10 +1415,10 @@ index 375fbf9ad6a85adf8713ef54cb6a33d3e2d004a3..d02cebd61ffa56b9194fb01c035ecf65
          let msg = recv_broadcast_notification(&mut rx).await?;
          match msg {
 diff --git a/codex-rs/app-server/tests/common/test_app_server.rs b/codex-rs/app-server/tests/common/test_app_server.rs
-index 4ed3ada5a6bece82157e14993e63fc75be02b8f0..3cd5389adbb9cd66c58930b8c6e6c9f714d35c5f 100644
+index 20779c2590a6bd48756f3c26438df90361a4a624..8d9057847297472f723f5fbb9f48afa0ca567ac4 100644
 --- a/codex-rs/app-server/tests/common/test_app_server.rs
 +++ b/codex-rs/app-server/tests/common/test_app_server.rs
-@@ -2026,43 +2026,39 @@ impl TestAppServerBuilder {
+@@ -2045,43 +2045,39 @@ impl TestAppServerBuilder {
                  )
              }
          };
@@ -1495,10 +1495,10 @@ index 4ed3ada5a6bece82157e14993e63fc75be02b8f0..3cd5389adbb9cd66c58930b8c6e6c9f7
              TestAppServerEnvironment::Auto => {
                  let environments_toml = codex_home.join("environments.toml");
 diff --git a/codex-rs/core/BUILD.bazel b/codex-rs/core/BUILD.bazel
-index c315ffe388f5a0137410c20b9a6e1c0e7dd79fd5..bad99dacc81729ebd4ccfc65e91f9ed473f42bb8 100644
+index b3facb560f18c05f086c7a0763b993e2cffe0e85..3537e5696b13c533a4d50ceb8f72a6b1bf8e2054 100644
 --- a/codex-rs/core/BUILD.bazel
 +++ b/codex-rs/core/BUILD.bazel
-@@ -42,7 +42,11 @@ codex_rust_crate(
+@@ -43,7 +43,11 @@ codex_rust_crate(
      test_data_extra = [
          "//codex-rs/message-board-mcp:package-files",
          "config.schema.json",
@@ -1661,7 +1661,7 @@ index af3e0fcfdc5370d62b19caf577067aacef1ed427..ff51d90a2189dd2bb600cb750cc2f289
 -    assert!(paginate_live_agents(vec![agent], None, None).is_err());
  }
 diff --git a/codex-rs/core/src/agent/control.rs b/codex-rs/core/src/agent/control.rs
-index 696f8aac87df280d579ee9a3b9f03d2529f9c4a5..1c1b76e1dab9599ea6e965523694fe7631aa0853 100644
+index 2b2e84ca5fdf6de19d56752a908c6bb2fdc6e425..33da11aa60cddfb2fd9310ba3b4ede81c8ca09dd 100644
 --- a/codex-rs/core/src/agent/control.rs
 +++ b/codex-rs/core/src/agent/control.rs
 @@ -132,10 +132,10 @@ pub struct ListedAgent {
@@ -1679,7 +1679,7 @@ index 696f8aac87df280d579ee9a3b9f03d2529f9c4a5..1c1b76e1dab9599ea6e965523694fe76
  }
 
  /// Result of a supervisor request to compact its authenticated direct parent.
-@@ -764,6 +764,83 @@ impl LocalAgentControl {
+@@ -762,6 +762,83 @@ impl LocalAgentControl {
          Ok(agents)
      }
 
@@ -1832,7 +1832,7 @@ index 625533bb685af686a50a6a8d58f782307e800478..690fa7a6af3525794124811549a36d0d
                  (receiver, submission_id)
              }
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index da993c7bd86a44305d45b4da43e3dce30b8a8e86..0276f62fbcf414dcded0f7fd6422e5ad3d6e3504 100644
+index b30ac2402667e426efa6423d2943443064685d47..13506173a4769a9f761e6bcd6358b92e2d212347 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -1447,15 +1447,31 @@ async fn list_agents_pages_are_byte_bounded_and_complete() {
@@ -1885,10 +1885,10 @@ index 7664cf302fbc586697738863718ff428ecc7debf..a28e534251bf0f921dec7fc2dedfe2d8
 
      fn role(&self) -> &'static str {
 diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
-index 09768f71350e29be6df47ec4dae21831cbd0f371..5bd1f782bf17ba1634ab6e4d52edd4debdd095d9 100644
+index cabdca6cb2e437197ee39709c3e117b981683c4d..ca93179d5488ceda5b6cd64b809d4f90d877ef99 100644
 --- a/codex-rs/core/src/lib.rs
 +++ b/codex-rs/core/src/lib.rs
-@@ -88,7 +88,6 @@ pub use agent::api::DeliveryReceipt;
+@@ -89,7 +89,6 @@ pub use agent::api::DeliveryReceipt;
  pub use agent::api::SendRequest;
  pub use agent::api::SpawnRequest;
  pub use agent::control::ListedAgent;
@@ -2188,10 +2188,10 @@ index 0000000000000000000000000000000000000000..4f92f91d26222e500c2f20a8d79d75ce
 +    assert!(session.active_turn.lock().await.is_none());
 +}
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index acd2e02cad75c0370c4719d0529d6991c5ef541d..859313597c8457426dc8b82184af02e1db934334 100644
+index fc8ad72f54457a34bf806e04c558e71de1839f82..268f4627b371c3f000a864446be96ceac8a1bbe2 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -1279,7 +1279,9 @@ impl Session {
+@@ -1314,7 +1314,9 @@ impl Session {
              resolve_multi_agent_version(&conversation_history, inherited_multi_agent_version);
          // The feature selects the shared runtime. A fresh root's first turn selects
          // its tool version, which may differ from the startup model's preference.
@@ -2228,10 +2228,10 @@ index 09f5f7f0d19e5b26841f6824e0c7fe35cda8282a..1879eaf2db97eea2ea51838a1bc1feeb
          .services
          .models_manager
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 63c0bb23295f9b8b9deac8b42056a5b3c8fd37d4..62aec2a6265e4e7e4289ec137537c80ac226dab6 100644
+index d530a60c767648d63c55996013cb9895c9ef3f08..271b0d4279e584d3b2a5ca12cd9e1c95f06e2b3d 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -14014,6 +14014,9 @@ async fn abort_gracefully_emits_marker_before_turn_aborted() {
+@@ -14079,6 +14079,9 @@ async fn abort_gracefully_emits_marker_before_turn_aborted() {
      assert!(rx.try_recv().is_err());
  }
 
@@ -2241,7 +2241,7 @@ index 63c0bb23295f9b8b9deac8b42056a5b3c8fd37d4..62aec2a6265e4e7e4289ec137537c80a
  pub(super) async fn submit_steer_only(
      sess: &Arc<Session>,
      input: Vec<ResolvedUserInput>,
-@@ -14666,9 +14669,18 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
+@@ -14731,9 +14734,18 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
      );
  }
 
@@ -2262,7 +2262,7 @@ index 63c0bb23295f9b8b9deac8b42056a5b3c8fd37d4..62aec2a6265e4e7e4289ec137537c80a
      let input = vec![TurnInput::UserInput {
          metadata: Default::default(),
          content: vec![ResolvedUserInput::text("start review".to_string())],
-@@ -14727,14 +14739,14 @@ async fn abort_review_task_emits_exited_then_aborted_and_records_history() {
+@@ -14792,14 +14804,14 @@ async fn abort_review_task_emits_exited_then_aborted_and_records_history() {
              let ResponseItem::Message { role, content, .. } = item else {
                  return false;
              };
@@ -2280,10 +2280,10 @@ index 63c0bb23295f9b8b9deac8b42056a5b3c8fd37d4..62aec2a6265e4e7e4289ec137537c80a
          }),
          "expected a model-visible turn aborted marker in history after interrupt"
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index ff84f0e9ed8d365b8a2b2dc0b6fe3bbeae8fceab..4ba49375039ac9dc93f88243c8164ff1dca3e680 100644
+index 7d40511557dfee7d4e6797b39895af29bbf5e491..8bd2bc81224ecaf29ac78cf14f8091f13018bce6 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
-@@ -447,6 +447,7 @@ pub struct TurnContext {
+@@ -452,6 +452,7 @@ pub struct TurnContext {
      // TODO(anp): Reconcile this parallel turn snapshot with TurnEnvironment::sandbox_context
      // so owner-provided environment settings govern the remaining sandbox decisions.
      pub(crate) windows_sandbox_level: WindowsSandboxLevel,
@@ -2291,7 +2291,7 @@ index ff84f0e9ed8d365b8a2b2dc0b6fe3bbeae8fceab..4ba49375039ac9dc93f88243c8164ff1
      pub(crate) available_models: Vec<ModelPreset>,
      pub(crate) final_output_json_schema: Option<Value>,
      pub(crate) prompt_cache_ttl: Option<crate::PromptCacheTtl>,
-@@ -963,7 +964,7 @@ impl TurnContext {
+@@ -974,7 +975,7 @@ impl TurnContext {
          };
          config.model_reasoning_effort = reasoning_effort.clone();
 
@@ -2300,7 +2300,7 @@ index ff84f0e9ed8d365b8a2b2dc0b6fe3bbeae8fceab..4ba49375039ac9dc93f88243c8164ff1
              .list_models(
                  RefreshStrategy::OnlineIfUncached,
                  config.http_client_factory(),
-@@ -983,6 +984,9 @@ impl TurnContext {
+@@ -994,6 +995,9 @@ impl TurnContext {
          ));
          config.service_tier = step_settings.service_tier.clone();
          let session_telemetry = step_settings.telemetry(&self.session_telemetry);
@@ -2310,7 +2310,7 @@ index ff84f0e9ed8d365b8a2b2dc0b6fe3bbeae8fceab..4ba49375039ac9dc93f88243c8164ff1
 
          Self {
              sub_id: self.sub_id.clone(),
-@@ -1356,7 +1360,9 @@ impl Session {
+@@ -1368,7 +1372,9 @@ impl Session {
          let model_info = &step_settings.model_info;
          let session_telemetry_for_context = step_settings.telemetry(session_telemetry);
          let session_source = session_configuration.session_source.clone();
@@ -2322,7 +2322,7 @@ index ff84f0e9ed8d365b8a2b2dc0b6fe3bbeae8fceab..4ba49375039ac9dc93f88243c8164ff1
          let mut per_turn_config = per_turn_config;
          let configured_token_budget = per_turn_config.token_budget.clone();
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 2b86379e634cd9d72b40237b70e557554c647488..7f662ea412b04d8b3b3353f6890c5d1e2b6262a9 100644
+index 1d8f0023bcb663575de5eed12618aa5b027bbfbc..ac26a564216a869a3115c7c898446bbacc3f15ae 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
 @@ -96,6 +96,13 @@ pub(crate) fn ends_turn_as_interrupted(error: &CodexErr) -> bool {
@@ -2405,7 +2405,7 @@ index 2b86379e634cd9d72b40237b70e557554c647488..7f662ea412b04d8b3b3353f6890c5d1e
  }
 
  impl Session {
-@@ -461,8 +513,7 @@ impl Session {
+@@ -464,8 +516,7 @@ impl Session {
          let storage_originator = AuthStorageOriginator::from_client_name(&turn_context.originator);
          let span_link = codex_otel::SpanLink::capture(&task_span);
          let task_future = async move {
@@ -2415,7 +2415,7 @@ index 2b86379e634cd9d72b40237b70e557554c647488..7f662ea412b04d8b3b3353f6890c5d1e
              let mut task_result = async {
                  let input = match host_admission {
                      Some(provider) => admission::admit(
-@@ -474,14 +525,7 @@ impl Session {
+@@ -477,14 +528,7 @@ impl Session {
                      ).await?,
                      None => task_input,
                  };
@@ -2431,7 +2431,7 @@ index 2b86379e634cd9d72b40237b70e557554c647488..7f662ea412b04d8b3b3353f6890c5d1e
                      .run(
                          Arc::clone(&session),
                          ctx,
-@@ -513,21 +557,22 @@ impl Session {
+@@ -516,21 +560,22 @@ impl Session {
                  if task_cancellation_token.is_cancelled() {
                      break;
                  }
@@ -2468,7 +2468,7 @@ index 2b86379e634cd9d72b40237b70e557554c647488..7f662ea412b04d8b3b3353f6890c5d1e
              }
              done_clone.notify_waiters();
          }
-@@ -861,7 +906,8 @@ impl Session {
+@@ -864,7 +909,8 @@ impl Session {
          self: &Arc<Self>,
          turn_context: Arc<TurnContext>,
          task_result: SessionTaskResult,
@@ -2478,7 +2478,7 @@ index 2b86379e634cd9d72b40237b70e557554c647488..7f662ea412b04d8b3b3353f6890c5d1e
          let (regular_output, abort, task_error) = match task_result {
              Ok(output) => (output, None, None),
              Err(err) if ends_turn_as_interrupted(&err) => {
-@@ -874,7 +920,7 @@ impl Session {
+@@ -877,7 +923,7 @@ impl Session {
              }
          };
          // A late steer cannot reopen the stopped rollout after the turn loop has finished.
@@ -2487,7 +2487,7 @@ index 2b86379e634cd9d72b40237b70e557554c647488..7f662ea412b04d8b3b3353f6890c5d1e
              && turn_context.terminal_error.lock().await.is_none()
              && !self.work_budget().is_exhausted();
          let finishing = CancellationToken::new();
-@@ -888,23 +934,38 @@ impl Session {
+@@ -891,23 +937,38 @@ impl Session {
              sampling_interrupted,
          ) = {
              let mut active = self.active_turn.lock().await;
@@ -2533,7 +2533,7 @@ index 2b86379e634cd9d72b40237b70e557554c647488..7f662ea412b04d8b3b3353f6890c5d1e
              task.handle.detach();
              active_turn.finishing = Some(finishing);
              let initial_input = turn_context.take_initial_input();
-@@ -1189,7 +1250,7 @@ impl Session {
+@@ -1194,7 +1255,7 @@ impl Session {
          if cleared_active_turn {
              self.maybe_start_turn_for_pending_work().await;
          }
@@ -18009,10 +18009,10 @@ index 0000000000000000000000000000000000000000..3556a38ede5a86a9ae065e5a63925001
 +    );
 +}
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_spec.rs b/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
-index 91a000987ad87369b46a755dde6d6a9e4b8564eb..f61e5a8b02cae1d098dedcb342cc861a66155b84 100644
+index 61c149ff01962f1c9e073a63e865c4d183e183a1..17822f4b518d0405c0c90504a949e4291096b6e2 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
-@@ -382,32 +382,19 @@ pub fn create_wait_agent_tool_v2(options: WaitAgentTimeoutOptions) -> ToolSpec {
+@@ -397,32 +397,19 @@ pub fn create_wait_agent_tool_v2(options: WaitAgentTimeoutOptions) -> ToolSpec {
  }
 
  pub fn create_list_agents_tool() -> ToolSpec {
@@ -18055,7 +18055,7 @@ index 91a000987ad87369b46a755dde6d6a9e4b8564eb..f61e5a8b02cae1d098dedcb342cc861a
          strict: false,
          defer_loading: None,
          parameters: JsonSchema::object(properties, /*required*/ None, Some(false.into())),
-@@ -512,6 +499,39 @@ pub fn create_supervisor_close_self_tool() -> ToolSpec {
+@@ -527,6 +514,39 @@ pub fn create_supervisor_close_self_tool() -> ToolSpec {
      })
  }
 
@@ -18095,7 +18095,7 @@ index 91a000987ad87369b46a755dde6d6a9e4b8564eb..f61e5a8b02cae1d098dedcb342cc861a
  pub fn create_supervisor_compact_parent_context_tool() -> ToolSpec {
      let properties = BTreeMap::from([
          (
-@@ -728,44 +748,18 @@ fn list_agents_output_schema() -> Value {
+@@ -743,44 +763,18 @@ fn list_agents_output_schema() -> Value {
                              "type": "string",
                              "description": "Canonical task name for the agent when available, otherwise the agent id."
                          },
@@ -18250,7 +18250,7 @@ index 77c0f8a4098438b5e6042b0fb0206eaad5d63bdf..08ffbe7b090049474b20a71698ed6b4c
  }
 
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385a0a079f9 100644
+index fa5760c458764d58d1ecc87db2cf9c965eb7cc12..6d04cac3b5a95a54ee8f0220e98b331d4a012946 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
 @@ -24,6 +24,7 @@ use crate::session::tests::update_turn_settings_for_test;
@@ -18680,7 +18680,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
      let child_thread = manager
          .get_thread(agent_id)
          .await
-@@ -1988,6 +2181,8 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
+@@ -1989,6 +2182,8 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
          )
          .await;
 
@@ -18689,7 +18689,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
      let output = ListAgentsHandlerV2
          .handle(invocation(
              session,
-@@ -1998,6 +2193,20 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
+@@ -1999,6 +2194,20 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
          .await
          .expect("list_agents should succeed");
      let (content, success) = expect_text_output(output);
@@ -18710,7 +18710,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
      let result: ListAgentsResult =
          serde_json::from_str(&content).expect("list_agents result should be json");
 
-@@ -2006,18 +2215,13 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
+@@ -2007,18 +2216,13 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
          .iter()
          .map(|agent| agent.agent_name.as_str())
          .collect::<Vec<_>>();
@@ -18730,7 +18730,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
      assert_eq!(success, Some(true));
  }
 
-@@ -2160,9 +2364,8 @@ async fn multi_agent_v2_list_agents_omits_closed_agents() {
+@@ -2161,9 +2365,8 @@ async fn multi_agent_v2_list_agents_omits_closed_agents() {
      let result: ListAgentsResult =
          serde_json::from_str(&content).expect("list_agents result should be json");
 
@@ -18742,7 +18742,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
  }
 
  #[tokio::test]
-@@ -2234,8 +2437,19 @@ async fn multi_agent_v2_list_agents_keeps_interrupted_resident_agents() {
+@@ -2235,8 +2438,19 @@ async fn multi_agent_v2_list_agents_keeps_interrupted_resident_agents() {
      let result: ListAgentsResult =
          serde_json::from_str(&content).expect("list_agents result should be json");
 
@@ -18764,7 +18764,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
  }
 
  #[tokio::test]
-@@ -3351,35 +3565,32 @@ async fn resume_agent_noops_for_active_agent() {
+@@ -3355,35 +3569,32 @@ async fn resume_agent_noops_for_active_agent() {
  }
 
  #[tokio::test]
@@ -18824,7 +18824,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
      let _ = manager
          .agent_control()
          .shutdown_live_agent(agent_id)
-@@ -3389,9 +3600,6 @@ async fn resume_agent_restores_closed_agent_and_accepts_send_input() {
+@@ -3393,9 +3604,6 @@ async fn resume_agent_restores_closed_agent_and_accepts_send_input() {
          manager.agent_control().get_status(agent_id).await,
          AgentStatus::NotFound
      );
@@ -18834,7 +18834,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
      let resume_invocation = invocation(
          session.clone(),
          turn.clone(),
-@@ -5303,6 +5511,10 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
+@@ -5307,6 +5515,10 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
      )
      .await;
      let mut config = turn.config.as_ref().clone();
@@ -18845,7 +18845,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
      config.agent_max_depth = 3;
      config
          .permissions
-@@ -5404,20 +5616,12 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
+@@ -5408,20 +5620,12 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
      );
      assert_eq!(grandchild_success, Some(true));
 
@@ -18871,7 +18871,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
      assert_eq!(
          manager.agent_control().get_status(child_thread_id).await,
          AgentStatus::NotFound
-@@ -5458,6 +5662,29 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
+@@ -5462,6 +5666,29 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
              .permission_profile,
          owner_permission_profile
      );
@@ -18901,7 +18901,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
      assert_ne!(
          manager
              .agent_control()
-@@ -5493,6 +5720,24 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
+@@ -5497,6 +5724,24 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
          AgentStatus::NotFound
      );
 
@@ -18926,7 +18926,7 @@ index 3078835a78254aeebed90fdab32ad329926b979c..1105afb0e0cde0bb4cad8ce891b3f385
      let _ = manager
          .agent_control()
          .shutdown_live_agent(parent_thread_id)
-@@ -5510,13 +5755,35 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
+@@ -5514,13 +5759,35 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
              "resume_agent",
              function_payload(json!({"id": parent_thread_id.to_string()})),
          ))
@@ -19185,7 +19185,7 @@ index 9aae65bd10dc562e57c97286ed78306de0df9612..d20a453718e46df720bd52f7d5f4c5c0
 
  fn direct_parent_thread_id(session_source: &SessionSource) -> Option<ThreadId> {
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
-index b59cb71d78a482f1dac3df6e98a035309373ae15..7b689c685ae50818607e373fc6434ba17dc3463b 100644
+index 7d0418eb15b955a47811cff7673d5c3db996a390..de26108665c56927085a4a38e54aeced39c36714 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
 @@ -158,7 +158,17 @@ async fn handle_agent_start(
@@ -19260,7 +19260,7 @@ index b59cb71d78a482f1dac3df6e98a035309373ae15..7b689c685ae50818607e373fc6434ba1
      agent_type: Option<String>,
      model: Option<String>,
      reasoning_effort: Option<ReasoningEffort>,
-@@ -370,22 +369,6 @@ struct SpawnAgentArgs {
+@@ -379,22 +378,6 @@ fn deserialize_environment_ids<'de, D: serde::Deserializer<'de>>(
  }
 
  impl SpawnAgentArgs {
@@ -19283,7 +19283,7 @@ index b59cb71d78a482f1dac3df6e98a035309373ae15..7b689c685ae50818607e373fc6434ba1
      fn fork_mode(&self) -> Result<Option<SpawnAgentForkMode>, FunctionCallError> {
          if self.fork_context.is_some() {
              return Err(FunctionCallError::RespondToModel(
-@@ -414,6 +397,50 @@ impl SpawnAgentArgs {
+@@ -423,6 +406,50 @@ impl SpawnAgentArgs {
      }
  }
 
@@ -19334,7 +19334,7 @@ index b59cb71d78a482f1dac3df6e98a035309373ae15..7b689c685ae50818607e373fc6434ba1
  #[derive(Debug, Serialize)]
  #[serde(untagged)]
  pub(crate) enum SpawnAgentResult {
-@@ -443,3 +470,40 @@ impl ToolOutput for SpawnAgentResult {
+@@ -452,3 +479,40 @@ impl ToolOutput for SpawnAgentResult {
          tool_output_code_mode_result(self, "spawn_agent")
      }
  }
@@ -19491,10 +19491,10 @@ index 0000000000000000000000000000000000000000..99bfc94d81d128d7ac46945559c967d3
 +    );
 +}
 diff --git a/codex-rs/core/src/tools/spec_plan.rs b/codex-rs/core/src/tools/spec_plan.rs
-index 617ba897311df97360e25daf64ea919b3602a840..0795df31464064627529172727a86320a8b32672 100644
+index 66fc723a468fcf8aada558e0916d874dc2386581..3606fd234cbc890d254836a66314dc5e2e24126c 100644
 --- a/codex-rs/core/src/tools/spec_plan.rs
 +++ b/codex-rs/core/src/tools/spec_plan.rs
-@@ -40,6 +40,7 @@ use crate::tools::handlers::multi_agents::ResumeAgentHandler;
+@@ -44,6 +44,7 @@ use crate::tools::handlers::multi_agents::ResumeAgentHandler;
  use crate::tools::handlers::multi_agents::SendInputHandler;
  use crate::tools::handlers::multi_agents::SpawnAgentHandler;
  use crate::tools::handlers::multi_agents::SupervisorCompactParentContextHandler;
@@ -19502,7 +19502,7 @@ index 617ba897311df97360e25daf64ea919b3602a840..0795df31464064627529172727a86320
  use crate::tools::handlers::multi_agents::SupervisorSelfCloseHandler;
  use crate::tools::handlers::multi_agents::SupervisorSnoozeHandler;
  use crate::tools::handlers::multi_agents::WaitAgentHandler;
-@@ -799,10 +800,7 @@ fn collab_tools_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> b
+@@ -943,10 +944,7 @@ fn collab_tools_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> b
              // Even workers without delegation support need to report results and stop themselves.
              !turn_context.config.multi_agent_v2.disable_native_tools
                  && (turn_context.session_source.get_agent_path().is_none()
@@ -19514,7 +19514,7 @@ index 617ba897311df97360e25daf64ea919b3602a840..0795df31464064627529172727a86320
          }
      }
  }
-@@ -1711,6 +1709,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
+@@ -1997,6 +1995,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
      }
      if crate::goal_supervisor::is_goal_supervisor_helper_source(&turn_context.session_source) {
          registry.add(SupervisorSelfCloseHandler);
@@ -19522,16 +19522,18 @@ index 617ba897311df97360e25daf64ea919b3602a840..0795df31464064627529172727a86320
          registry.add(SupervisorSnoozeHandler);
          registry.add(SupervisorCompactParentContextHandler);
      }
-@@ -1827,3 +1826,7 @@ fn code_mode_namespace_name<'a>(
+@@ -2114,4 +2113,8 @@ fn code_mode_namespace_name<'a>(
+
  #[cfg(test)]
  #[path = "spec_plan_tests.rs"]
- mod tests;
+-pub(super) mod tests;
++mod tests;
 +
 +#[cfg(test)]
 +#[path = "collaboration_contract_tests.rs"]
 +mod collaboration_contract_tests;
 diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
-index 813aaa9d3d833cbd66bd7e89d7493d0664d1e1bf..9e4666d56c4a102b4bab72f10263604745630c25 100644
+index 2ad0830121860c7f0307de39f73cf1f26bd5061b..6ca7b297440e22fd17035f949c53ccbfe05d784b 100644
 --- a/codex-rs/core/src/tools/spec_plan_tests.rs
 +++ b/codex-rs/core/src/tools/spec_plan_tests.rs
 @@ -279,8 +279,30 @@ async fn supervisor_tools_are_visible_only_to_goal_supervisor_helpers() {
@@ -19598,7 +19600,7 @@ index 813aaa9d3d833cbd66bd7e89d7493d0664d1e1bf..9e4666d56c4a102b4bab72f102636047
  }
 
  fn set_feature(turn: &mut TurnContext, feature: Feature, enabled: bool) {
-@@ -3385,7 +3419,7 @@ async fn multi_agent_catalog_code_mode_follows_tool_mode_and_preserves_runtime_f
+@@ -3663,7 +3697,7 @@ async fn multi_agent_catalog_code_mode_follows_tool_mode_and_preserves_runtime_f
  }
 
  #[tokio::test]
@@ -19607,7 +19609,7 @@ index 813aaa9d3d833cbd66bd7e89d7493d0664d1e1bf..9e4666d56c4a102b4bab72f102636047
      let plan = probe(|turn| {
          set_feature(turn, Feature::MultiAgentV2, /*enabled*/ true);
          update_turn_settings_for_test(turn, |settings| {
-@@ -3404,11 +3438,20 @@ async fn goal_supervisor_keeps_collaboration_tools_when_model_does_not_advertise
+@@ -3682,11 +3716,20 @@ async fn goal_supervisor_keeps_collaboration_tools_when_model_does_not_advertise
      })
      .await;
 
@@ -19630,11 +19632,32 @@ index 813aaa9d3d833cbd66bd7e89d7493d0664d1e1bf..9e4666d56c4a102b4bab72f102636047
  }
 
  #[tokio::test]
-@@ -3465,6 +3508,46 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
-     }
+@@ -3744,300 +3787,43 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
  }
 
-+#[tokio::test]
+ #[tokio::test]
+-async fn search_mcp_keeps_native_for_api_keys_and_required_standalone() {
+-    let (_session, mut turn) = make_session_and_context().await;
+-    set_feature(&mut turn, Feature::Apps, /*enabled*/ true);
+-    update_config(&mut turn, |config| config.use_search_mcp = Some(true));
+-    assert!(!super::suppress_native_search(&turn, turn.apps_enabled()));
+-
+-    use_chatgpt_auth(&mut turn);
+-    assert!(super::suppress_native_search(&turn, turn.apps_enabled()));
+-    assert!(!super::suppress_native_search(
+-        &turn, /*apps_enabled*/ false
+-    ));
+-    set_web_search_mode(&mut turn, WebSearchMode::Live);
+-    update_config(&mut turn, |config| {
+-        config.features = crate::config::ManagedFeatures::from_configured(
+-            config.features.get().clone(),
+-            Some(codex_config::Sourced {
+-                value: toml::from_str("standalone_web_search = true").unwrap(),
+-                source: codex_config::RequirementSource::Unknown,
+-            }),
+-        )
+-        .unwrap();
+-    });
 +async fn encrypted_multi_agent_tools_stay_out_of_nested_code_mode() {
 +    let plan = probe(|turn| {
 +        set_features(turn, &[Feature::CodeMode, Feature::MultiAgentV2]);
@@ -19644,7 +19667,18 @@ index 813aaa9d3d833cbd66bd7e89d7493d0664d1e1bf..9e4666d56c4a102b4bab72f102636047
 +        });
 +    })
 +    .await;
-+
+
+-    for standalone_available in [false, true] {
+-        let mut inputs = ToolPlanInputs::default();
+-        if standalone_available {
+-            inputs
+-                .extension_tool_executors
+-                .push(Arc::new(TestNamespaceExtensionTool {
+-                    namespace: "web",
+-                    tool_name: "run",
+-                }));
+-        }
+-        let plan = ToolPlanProbe::from_router(plan_with_model(&turn, turn.model_info(), inputs));
 +    assert_eq!(
 +        plan.namespace_function_names("agents"),
 +        &[
@@ -19657,11 +19691,75 @@ index 813aaa9d3d833cbd66bd7e89d7493d0664d1e1bf..9e4666d56c4a102b4bab72f102636047
 +        ]
 +    );
 +    for tool_name in ["spawn_agent", "send_message", "followup_task"] {
-+        assert_eq!(
+         assert_eq!(
+-            (
+-                plan.visible_names.iter().any(|name| name == "web_search"),
+-                plan.registered_names.iter().any(|name| name == "webrun"),
+-            ),
+-            (!standalone_available, standalone_available),
+-            "standalone_available={standalone_available}"
 +            plan.exposure(&ToolName::namespaced("agents", tool_name).to_string()),
 +            ToolExposure::Direct
-+        );
-+    }
+         );
+     }
+-}
+-
+-#[tokio::test]
+-async fn search_mcp_assignment_skips_native_tools_without_discovery() {
+-    for standalone in [false, true] {
+-        for choice in [None, Some(false), Some(true)] {
+-            let plan = probe_with(
+-                |turn| {
+-                    use_chatgpt_auth(turn);
+-                    set_feature(turn, Feature::Apps, /*enabled*/ true);
+-                    set_feature(turn, Feature::StandaloneWebSearch, standalone);
+-                    set_web_search_mode(turn, WebSearchMode::Live);
+-                    update_config(turn, |config| config.use_search_mcp = choice);
+-                },
+-                ToolPlanInputs {
+-                    extension_tool_executors: vec![Arc::new(TestNamespaceExtensionTool {
+-                        namespace: "web",
+-                        tool_name: "run",
+-                    })],
+-                    ..Default::default()
+-                },
+-            )
+-            .await;
+-            assert_eq!(
+-                (
+-                    plan.visible_names.iter().any(|name| name == "web_search"),
+-                    plan.registered_names.iter().any(|name| name == "webrun"),
+-                ),
+-                (
+-                    choice != Some(true) && !standalone,
+-                    choice != Some(true) && standalone,
+-                ),
+-                "standalone={standalone}, use_search_mcp={choice:?}"
+-            );
+-        }
+-    }
+-}
+-
+-#[tokio::test]
+-async fn search_mcp_respects_explicit_apps_policy() -> anyhow::Result<()> {
+-    core_test_support::skip_if_no_network!(Ok(()));
+-    let server = core_test_support::responses::start_mock_server().await;
+-    let apps =
+-        core_test_support::apps_test_server::AppsTestServer::mount_search_mcp(&server, "web_run")
+-            .await?;
+-    for (policy, expected_exposure) in [
+-        (None, None),
+-        (Some("enabled = false"), None),
+-        (Some("tools.web_run.enabled = false"), None),
+-        (Some("open_world_enabled = false"), None),
+-        (
+-            Some("open_world_enabled = false\ntools.web_run.enabled = true"),
+-            Some(ToolExposure::Direct),
+-        ),
+-        (
+-            Some(r#"omit_tools_from = ["direct", "code_mode"]"#),
+-            Some(ToolExposure::DeferredModelOnly),
+-        ),
 +    let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
 +        panic!("expected exec tool");
 +    };
@@ -19669,14 +19767,203 @@ index 813aaa9d3d833cbd66bd7e89d7493d0664d1e1bf..9e4666d56c4a102b4bab72f102636047
 +        "agents__spawn_agent",
 +        "agents__send_message",
 +        "agents__followup_task",
-+    ] {
+     ] {
+-        let step = search_mcp_plan(&apps.chatgpt_base_url, ToolMode::Direct, |config| {
+-            if let Some(policy) = policy {
+-                let connector = codex_api::SEARCH_MCP_CONNECTOR_ID;
+-                let layer = toml::from_str(&format!("[apps.{connector}]\n{policy}"))
+-                    .expect("valid Search app policy");
+-                config.config_layer_stack = config
+-                    .config_layer_stack
+-                    .clone()
+-                    .with_session_config(layer)
+-                    .expect("apply Search app policy");
+-            } else {
+-                config
+-                    .features
+-                    .disable(Feature::Apps)
+-                    .expect("disable Apps");
+-            }
+-        })
+-        .await?;
+-        let tool = registered_search_web_run(&step);
+-        assert!(
+-            policy.is_none() || tool.is_some(),
+-            "discovery for {policy:?}"
+-        );
+-        assert_eq!(
+-            tool.filter(|name| step.tool_router.exposes_tool(name))
+-                .and_then(|name| step.tool_router.tool_exposure_for_test(&name)),
+-            expected_exposure,
+-            "Search MCP exposure for {policy:?}"
+-        );
+-        if policy.is_none() {
+-            assert!(
+-                step.tool_router
+-                    .exposes_tool(&ToolName::namespaced("web", "run"))
+-            );
+-        } else {
+-            assert_search_mcp_plan_has_no_native_search(&step);
+-        }
+-    }
+-    Ok(())
+-}
+-
+-#[tokio::test]
+-async fn search_mcp_code_mode_defers_only_in_strict_mode() -> anyhow::Result<()> {
+-    core_test_support::skip_if_no_network!(Ok(()));
+-    let server = core_test_support::responses::start_mock_server().await;
+-    let apps =
+-        core_test_support::apps_test_server::AppsTestServer::mount_search_mcp(&server, "web_run")
+-            .await?;
+-    for strict in [false, true] {
+-        let step = search_mcp_plan(&apps.chatgpt_base_url, ToolMode::CodeModeOnly, |config| {
+-            for feature in [Feature::CodeMode, Feature::CodeModeOnly] {
+-                config.features.enable(feature).expect("enable Code Mode");
+-            }
+-            if strict {
+-                config
+-                    .features
+-                    .enable(Feature::CodeModeOnlyStrictThirdPartyTools)
+-                    .expect("enable strict third-party tool exposure");
+-            } else {
+-                config
+-                    .features
+-                    .disable(Feature::CodeModeOnlyStrictThirdPartyTools)
+-                    .expect("disable strict third-party tool exposure");
+-            }
+-        })
+-        .await?;
+-        let tool = registered_search_web_run(&step).expect("official Search registration");
+-        let router = &step.tool_router;
+-        assert_eq!(router.tool_mode(), ToolMode::CodeModeOnly);
+-        assert_eq!(
+-            router
+-                .tool_exposure_for_test(&tool)
+-                .map(ToolExposure::is_deferred),
+-            Some(strict),
+-            "ordinary Search deferral with strict={strict}"
+-        );
+-        assert!(
+-            router
+-                .code_mode_tool_names()
+-                .values()
+-                .any(|name| name == &tool),
+-            "{tool} must be callable through Code Mode with strict={strict}"
+-        );
+-        assert_search_mcp_plan_has_no_native_search(&step);
+-    }
+-    Ok(())
+-}
+-
+-async fn search_mcp_plan(
+-    apps_base_url: &str,
+-    mode: ToolMode,
+-    configure: impl FnOnce(&mut crate::config::Config),
+-) -> anyhow::Result<Arc<StepContext>> {
+-    let home = tempfile::tempdir()?;
+-    let (mut session, _, _) =
+-        crate::session::tests::make_session_and_context_with_auth_config_home_and_rx(
+-            CodexAuth::create_dummy_chatgpt_auth_for_testing(),
+-            Vec::new(),
+-            home.path(),
+-            |config| {
+-                config.chatgpt_base_url = apps_base_url.to_owned();
+-                config.features.enable(Feature::Apps).expect("enable Apps");
+-                config.use_search_mcp = Some(true);
+-                config
+-                    .web_search_mode
+-                    .set(WebSearchMode::Live)
+-                    .expect("enable ordinary web search");
+-                config
+-                    .features
+-                    .enable(Feature::StandaloneWebSearch)
+-                    .expect("enable the native extension for the fixture");
+-                configure(config);
+-            },
+-        )
+-        .await;
+-    let mut extensions = codex_extension_api::ExtensionRegistryBuilder::new();
+-    extensions.tool_contributor(Arc::new(NativeSearchPlanContributor));
+-    Arc::get_mut(&mut session)
+-        .expect("new test session")
+-        .services
+-        .extensions = Arc::new(extensions.build());
+-
+-    let mut turn = session.new_default_turn().await;
+-    let context = Arc::get_mut(&mut turn).expect("new test turn");
+-    context.code_mode_available = true;
+-    update_turn_settings_for_test(context, |settings| {
+-        let model = Arc::make_mut(&mut settings.model_info);
+-        model.supports_search_tool = true;
+-        model.tool_mode = Some(mode);
+-    });
+-    if turn.apps_enabled() {
+-        session
+-            .wait_for_mcp_server(&McpServerKey::unscoped(
+-                codex_mcp::CODEX_APPS_MCP_SERVER_NAME,
+-            ))
+-            .await;
 +        assert!(!exec.description.contains(encrypted_tool));
-+    }
-+}
-+
+     }
+-    let step = session
+-        .capture_step_context_with_required_mcp_servers(
+-            turn,
+-            &tokio_util::sync::CancellationToken::new(),
+-            &[],
+-            &Default::default(),
+-        )
+-        .await?;
+-    session.services.mcp_runtime.shutdown().await;
+-    Ok(step)
+-}
+-
+-struct NativeSearchPlanContributor;
+-
+-impl codex_extension_api::ToolContributor for NativeSearchPlanContributor {
+-    fn tools(
+-        &self,
+-        _session_store: &codex_extension_api::ExtensionData,
+-        _thread_store: &codex_extension_api::ExtensionData,
+-    ) -> Vec<Arc<dyn ToolExecutor>> {
+-        vec![Arc::new(TestNamespaceExtensionTool {
+-            namespace: "web",
+-            tool_name: "run",
+-        })]
+-    }
+-}
+-
+-fn registered_search_web_run(step: &StepContext) -> Option<ToolName> {
+-    let server = McpServerKey::unscoped(codex_mcp::CODEX_APPS_MCP_SERVER_NAME);
+-    let registration = step.mcp.prepare_call(&server, "search_service.web_run")?;
+-    assert!(registration.is_host_owned_apps());
+-    let tool = registration.tool_info();
+-    assert_eq!(
+-        tool.connector_id.as_deref(),
+-        Some(codex_api::SEARCH_MCP_CONNECTOR_ID)
+-    );
+-    Some(tool.canonical_tool_name())
+-}
+-
+-fn assert_search_mcp_plan_has_no_native_search(step: &StepContext) {
+-    let router = &step.tool_router;
+-    assert!(step.turn.provider.capabilities().web_search);
+-    assert!(
+-        router
+-            .registered_tool(&ToolName::namespaced("web", "run"))
+-            .is_none(),
+-        "native standalone search must not register for an assigned MCP route"
+-    );
+-    assert!(
+-        !router
+-            .model_visible_specs()
+-            .iter()
+-            .any(|spec| matches!(spec, ToolSpec::WebSearch { .. })),
+-        "native hosted search must not appear for an assigned MCP route"
+-    );
+ }
+
  #[tokio::test]
- async fn hosted_web_search_fallback_follows_winning_browser_runtime() {
-     let plan = probe_with(
 diff --git a/codex-rs/core/supervisor_agent_prompt.md b/codex-rs/core/supervisor_agent_prompt.md
 index 39737be60dadac7f67089b7d7501e5b73affa773..11c4968d1a47ed572b2a6314af25718b1944f2f3 100644
 --- a/codex-rs/core/supervisor_agent_prompt.md
@@ -19722,10 +20009,10 @@ index 39737be60dadac7f67089b7d7501e5b73affa773..11c4968d1a47ed572b2a6314af25718b
  Use `supervisor.snooze` when useful work is already underway and no parent decision is needed. Do not snooze if an agent is waiting on parent input, has become unblocked, or needs coordination to keep working.
 
 diff --git a/codex-rs/core/tests/common/responses.rs b/codex-rs/core/tests/common/responses.rs
-index 6dac409e52d6a462cee411f1ad6b8edcb9b19ee8..f49ab8d0d929083ee95eb56e8bd1ff062bd2f2c5 100644
+index 378a9bd92e0b86cda1eb523decef751f2914ae9c..ffcae3a2b9e5b9c6d33f64eedcb36c71ec530677 100644
 --- a/codex-rs/core/tests/common/responses.rs
 +++ b/codex-rs/core/tests/common/responses.rs
-@@ -1271,6 +1271,8 @@ pub async fn start_mock_server() -> MockServer {
+@@ -1268,6 +1268,8 @@ pub async fn start_mock_server() -> MockServer {
      // Provide a default `/models` response so tests remain hermetic when the client queries it.
      let _ = mount_models_once(&server, ModelsResponse { models: Vec::new() }).await;
 
@@ -19734,7 +20021,7 @@ index 6dac409e52d6a462cee411f1ad6b8edcb9b19ee8..f49ab8d0d929083ee95eb56e8bd1ff06
      server
  }
 
-@@ -1287,6 +1289,21 @@ pub async fn start_sse_server() -> MockServer {
+@@ -1284,6 +1286,21 @@ pub async fn start_sse_server() -> MockServer {
      server
  }
 
@@ -20220,10 +20507,10 @@ index 0000000000000000000000000000000000000000..70947b9789c34acd2bf7718f79b657f9
 +    Ok(())
 +}
 diff --git a/codex-rs/core/tests/suite/mod.rs b/codex-rs/core/tests/suite/mod.rs
-index 62dabd0512d433069be905b3e3cbffad5f7db0ff..b94dcd2ce66d9dee6b34dbf0136b0e54e83c0193 100644
+index abc49dd262783c9d622c2f047aabf9c068102bc3..9a84f524da3413cbcd4ddaa0610854682c63a7f8 100644
 --- a/codex-rs/core/tests/suite/mod.rs
 +++ b/codex-rs/core/tests/suite/mod.rs
-@@ -75,6 +75,7 @@ mod code_mode_elicitation;
+@@ -76,6 +76,7 @@ mod code_mode_elicitation;
  mod code_mode_model_messages;
  mod codex_apps_protocol;
  mod codex_delegate;
@@ -20232,15 +20519,10 @@ index 62dabd0512d433069be905b3e3cbffad5f7db0ff..b94dcd2ce66d9dee6b34dbf0136b0e54
  mod compact;
  mod compact_remote;
 diff --git a/codex-rs/core/tests/suite/subagent_notifications.rs b/codex-rs/core/tests/suite/subagent_notifications.rs
-index 0f8b930044dc00fbe7f3aa830526bf328632794f..ce1d797d604d6e2cab5645868794e6c4ecbee18f 100644
+index ce5e36fdebd3d372c4c5557ed832b15fc14fc12b..7677827966d4177ea33abf2483d9aa4385525a5e 100644
 --- a/codex-rs/core/tests/suite/subagent_notifications.rs
 +++ b/codex-rs/core/tests/suite/subagent_notifications.rs
-@@ -1,3 +1,4 @@
-+use anyhow::Context;
- use anyhow::Result;
- use assert_matches::assert_matches;
- use codex_agent_graph_store::AgentGraphStore;
-@@ -629,6 +630,11 @@ async fn setup_turn_one_with_custom_spawned_child(
+@@ -565,6 +565,11 @@ async fn setup_turn_one_with_spawned_child(
 
      let configured_reasoning_effort = turn_reasoning_effort.clone();
      let mut builder = configure_test(test_codex().with_config(move |config| {
@@ -20252,7 +20534,7 @@ index 0f8b930044dc00fbe7f3aa830526bf328632794f..ce1d797d604d6e2cab5645868794e6c4
          config
              .features
              .enable(Feature::Collab)
-@@ -1269,6 +1275,10 @@ async fn spawned_child_receives_forked_parent_context(
+@@ -1200,6 +1205,10 @@ async fn spawned_child_receives_forked_parent_context(
          .with_model_info_override(INHERITED_MODEL, |model| model.comp_hash = None)
          .with_history_mode(history_mode)
          .with_config(|config| {
@@ -20263,7 +20545,7 @@ index 0f8b930044dc00fbe7f3aa830526bf328632794f..ce1d797d604d6e2cab5645868794e6c4
              config
                  .features
                  .enable(Feature::Collab)
-@@ -1550,15 +1560,27 @@ async fn grandchild_full_fork_preserves_context_baseline(
+@@ -1490,15 +1499,27 @@ async fn grandchild_full_fork_preserves_context_baseline(
          ]),
      )
      .await;
@@ -20293,11 +20575,33 @@ index 0f8b930044dc00fbe7f3aa830526bf328632794f..ce1d797d604d6e2cab5645868794e6c4
          .mount(&server)
          .await;
      let test = test_codex()
-@@ -1609,19 +1631,32 @@ async fn grandchild_full_fork_preserves_context_baseline(
-                 sleep(Duration::from_millis(/*millis*/ 10)).await;
-             }
-         })
+@@ -1534,26 +1555,47 @@ async fn grandchild_full_fork_preserves_context_baseline(
+         (&child_log, "/root/child"),
+         (&grandchild_log, "/root/child/grandchild"),
+     ] {
+-        let request = timeout(
+-            Duration::from_secs(/*secs*/ 10),
+-            mock.wait_for_request(/*index*/ 0),
+-        )
 -        .await?;
+-        if compact_parent {
+-            assert!(request.body_contains_text(COMPACT_SUMMARY));
+-        }
++        let request = timeout(Duration::from_secs(/*secs*/ 10), async {
++            loop {
++                let request = mock.requests().into_iter().find(|request| {
++                    request.body_json()["client_metadata"]["x-codex-turn-metadata"]
++                        .as_str()
++                        .and_then(|text| serde_json::from_str::<Value>(text).ok())
++                        .is_some_and(|metadata| metadata["agent_name"] == agent_name)
++                        && (!compact_parent || request.body_contains_text(COMPACT_SUMMARY))
++                });
++                if let Some(request) = request {
++                    break request;
++                }
++                sleep(Duration::from_millis(/*millis*/ 10)).await;
++            }
++        })
 +        .await
 +        .with_context(|| format!("waiting for {agent_name} first request"))?;
          let thread_id = ThreadId::from_string(
@@ -20330,7 +20634,7 @@ index 0f8b930044dc00fbe7f3aa830526bf328632794f..ce1d797d604d6e2cab5645868794e6c4
          if agent_name == "/root/child/grandchild" {
              assert_eq!(
                  thread.agent_status().await,
-@@ -1977,20 +2012,19 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -1910,20 +1952,19 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
          let proactive_developer_messages = proactive_request.message_input_text_groups("developer");
          assert!(
              proactive_developer_messages.iter().any(|message| {
@@ -20357,7 +20661,7 @@ index 0f8b930044dc00fbe7f3aa830526bf328632794f..ce1d797d604d6e2cab5645868794e6c4
          );
      }
      test.submit_turn(TURN_1_PROMPT).await?;
-@@ -4004,6 +4038,10 @@ async fn spawn_agent_rejects_reasoning_effort_unsupported_by_role_model() -> Res
+@@ -3920,6 +3961,10 @@ async fn spawn_agent_rejects_reasoning_effort_unsupported_by_role_model() -> Res
                  .features
                  .enable(Feature::Collab)
                  .expect("test config should allow feature update");
@@ -20368,7 +20672,7 @@ index 0f8b930044dc00fbe7f3aa830526bf328632794f..ce1d797d604d6e2cab5645868794e6c4
              let role_path = config.codex_home.join("model-only-role.toml");
              std::fs::write(&role_path, format!("model = \"{ROLE_MODEL}\"\n"))
                  .expect("write role config");
-@@ -4071,6 +4109,7 @@ async fn spawn_agent_tool_description_mentions_role_locked_settings() -> Result<
+@@ -3987,6 +4032,7 @@ async fn spawn_agent_tool_description_mentions_role_locked_settings() -> Result<
              .enable(Feature::Collab)
              .expect("test config should allow feature update");
          config.multi_agent_v2.hide_spawn_agent_metadata = false;
@@ -20532,13 +20836,13 @@ index a919d80b6c423c9fcc0874523d6f5f4c2d29f7a5..aa6a075052443b24338867594068c6e1
 
  #[test]
 diff --git a/codex-rs/tools/src/code_mode.rs b/codex-rs/tools/src/code_mode.rs
-index 601e3b96cbf35a6bbf01eb1a9dc519cc6bf028c2..43faa2044dfa79bcffd32c5da86650c252c9d16e 100644
+index e14085c4492331ebd1609cabf1789c2cda4ed293..881395749c6589e4aaaa6d1f04ceeab9aaa1e481 100644
 --- a/codex-rs/tools/src/code_mode.rs
 +++ b/codex-rs/tools/src/code_mode.rs
-@@ -173,6 +173,16 @@ fn effective_input_schema_max_bytes(
+@@ -205,6 +205,16 @@ fn effective_input_schema_max_bytes(
  fn code_mode_tool_definitions_for_spec(
      spec: &ToolSpec,
-     code_mode_input_schema_max_bytes: Option<usize>,
+     schema_options: CodeModeSchemaOptions,
 +) -> Vec<CodeModeToolDefinition> {
 +    code_mode_tool_definitions_for_spec_unfiltered(spec, code_mode_input_schema_max_bytes)
 +        .into_iter()
@@ -20552,7 +20856,7 @@ index 601e3b96cbf35a6bbf01eb1a9dc519cc6bf028c2..43faa2044dfa79bcffd32c5da86650c2
  ) -> Vec<CodeModeToolDefinition> {
      match spec {
          ToolSpec::Function(tool) => {
-@@ -275,6 +285,27 @@ fn code_mode_tool_definitions_for_spec(
+@@ -307,6 +317,27 @@ fn code_mode_tool_definitions_for_spec(
      }
  }
 
@@ -20581,7 +20885,7 @@ index 601e3b96cbf35a6bbf01eb1a9dc519cc6bf028c2..43faa2044dfa79bcffd32c5da86650c2
      if tool_name.is_default_namespace() {
          return tool_name.name.clone();
 diff --git a/codex-rs/tools/src/code_mode_tests.rs b/codex-rs/tools/src/code_mode_tests.rs
-index 6b6794243b7b612445f4ee8d9496e366ca0720da..3795d536529f2b718b8e1838648a1f217ec7e507 100644
+index 8df8b91424403d29a04baa43f9c386a32e42702b..b3ba1570596e157e556b0b65b40be197eae24fef 100644
 --- a/codex-rs/tools/src/code_mode_tests.rs
 +++ b/codex-rs/tools/src/code_mode_tests.rs
 @@ -1,5 +1,6 @@
@@ -20591,7 +20895,7 @@ index 6b6794243b7b612445f4ee8d9496e366ca0720da..3795d536529f2b718b8e1838648a1f21
  use super::tool_spec_to_code_mode_tool_definition;
  use crate::AdditionalProperties;
  use crate::FreeformTool;
-@@ -289,3 +290,71 @@ fn tool_search_spec_converts_to_a_callable_code_mode_definition() {
+@@ -391,3 +392,71 @@ fn tool_search_spec_converts_to_a_callable_code_mode_definition() {
      );
      assert!(!definition.description.contains("Native tool discovery"));
  }
@@ -20664,10 +20968,10 @@ index 6b6794243b7b612445f4ee8d9496e366ca0720da..3795d536529f2b718b8e1838648a1f21
 +    assert_eq!(augment_tool_spec_for_code_mode(spec.clone()), spec);
 +}
 diff --git a/codex-rs/tui/src/dynamic_tools.rs b/codex-rs/tui/src/dynamic_tools.rs
-index 824092947c8cf4d420a9268ce432a17bafda8c7b..c6b25deaf83d5b0a3e0bd635d70dccf5ce58ef6f 100644
+index f45695e97e7a47249db52ccac0454e962bffac56..0ea26fa603b313f2922fdc5cbdde8e4b2fab08df 100644
 --- a/codex-rs/tui/src/dynamic_tools.rs
 +++ b/codex-rs/tui/src/dynamic_tools.rs
-@@ -1457,10 +1457,14 @@ fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usize) -> Valu
+@@ -1456,10 +1456,14 @@ fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usize) -> Valu
              }),
              ThreadItemPayload::InterAgentCommunication { id, communication } => json!({
                  "type": "interAgentCommunication", "id": id,

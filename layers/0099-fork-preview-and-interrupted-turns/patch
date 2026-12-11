@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index e827761a7d4b699c4085e1d9bb1696daab2803a5..0b6f4cfc24d444ca47f94981c239dacaf04615c0 100644
+index 39cf628d0101b498009552638524626758c2195d..d537499e15485d384ce974e5af8e5b2ec98a7b8a 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -8563,10 +8563,8 @@ impl ThreadRequestProcessor {
+@@ -8640,10 +8640,8 @@ impl ThreadRequestProcessor {
          )
          .await?;
          if session_configured.rollout_path.is_some() {
@@ -14,7 +14,7 @@ index e827761a7d4b699c4085e1d9bb1696daab2803a5..0b6f4cfc24d444ca47f94981c239daca
              } else {
                  preview_from_rollout_items(&response_history_items)
              };
-@@ -8677,10 +8675,8 @@ impl ThreadRequestProcessor {
+@@ -8754,10 +8752,8 @@ impl ThreadRequestProcessor {
                  &config_snapshot,
                  /*path*/ None,
              );
@@ -61,10 +61,10 @@ index 5fb44c23da0fe9374604cbff2a03fbf21ec9f493..5c24c3a6563b64c7c0c4bc07528d4280
          let mut copied = model_context::load_full_for_fork(lineage.clone(), history_base).await?;
          if let Some(RolloutItem::SessionMeta(meta)) = copied.first_mut() {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 9f7266bce85869ef78ad6fb96008c1647d5936c2..51e877a21a936c6b36b4bb8bf508e9fcfab3a59c 100644
+index 296d4c65ec236c493356dc51f263e7ec0f4e176f..69296b6f5e7f6cc8cad4ae7116c332c222df17e8 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -398,6 +398,25 @@ async fn source_backed_turns(
+@@ -401,6 +401,25 @@ async fn source_backed_turns(
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);
@@ -91,7 +91,7 @@ index 9f7266bce85869ef78ad6fb96008c1647d5936c2..51e877a21a936c6b36b4bb8bf508e9fc
      if initial.is_empty() && !scan.attached {
          if graph.lineage.segments().len() > 900 {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 585111cd83cee3ebd42050c51f4102e655018fcd..f4c682f3fc7c1ba49b66bb888634be6c4adbf4e9 100644
+index 93dcc226a3fe5d8596589165e6411dbc0edcf51e..726128610aae065be7138879dcba3918c2ee5029 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -10414,6 +10414,48 @@ async fn complete_root_search_preserves_latest_visible_duplicate_turn() {
@@ -188,7 +188,7 @@ index 2da91082513d00f5d5f175892ee3ae90e57e529d..ebe3319f012739671ce72a1baba26227
          && lineage.segments().len() == 1
          && !lineage.segments()[0].filters_items()
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 033a04bb97ef7e36f5ee4d11cf902cb00efa9a34..a155d62b9585c64d66be1939ac21090a0ce45dfd 100644
+index b65a16bd2db520bd580e7c7f11482acfd34d4f2c..fee34c9d672d7a26f7fdb42988d15661c1a9f606 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 @@ -3316,6 +3316,76 @@ async fn paginated_fork_without_response_history_reuses_bounded_model_context()

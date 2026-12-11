@@ -1,8 +1,8 @@
 diff --git a/codex-rs/ext/goal/src/extension.rs b/codex-rs/ext/goal/src/extension.rs
-index 61ed1f7d037703f121a354630e820a8e501d9ba5..ddddb339b60220366f0ad828cb81ac2015167613 100644
+index cef30ab1e7cc08d98d2e69697654ac15ab463786..3650dbace658b8a6152f47421e26ab52b2f4bbf0 100644
 --- a/codex-rs/ext/goal/src/extension.rs
 +++ b/codex-rs/ext/goal/src/extension.rs
-@@ -39,6 +39,7 @@ use crate::analytics::GoalAnalytics;
+@@ -48,6 +48,7 @@ use crate::analytics::GoalAnalytics;
  use crate::api::GoalService;
  use crate::events::GoalEventEmitter;
  use crate::metrics::GoalMetrics;
@@ -10,7 +10,7 @@ index 61ed1f7d037703f121a354630e820a8e501d9ba5..ddddb339b60220366f0ad828cb81ac20
  use crate::runtime::ActiveGoalStopReason;
  use crate::runtime::GoalRuntimeConfig;
  use crate::runtime::GoalRuntimeHandle;
-@@ -148,6 +149,7 @@ where
+@@ -156,6 +157,7 @@ where
                          enabled,
                          tools_available_for_thread,
                          tools_visible_for_thread,
@@ -18,7 +18,7 @@ index 61ed1f7d037703f121a354630e820a8e501d9ba5..ddddb339b60220366f0ad828cb81ac20
                          root_accounting_state,
                      },
                  )
-@@ -593,13 +595,21 @@ where
+@@ -619,14 +621,22 @@ where
                  self.metrics.clone(),
              ),
          ];
@@ -27,6 +27,7 @@ index 61ed1f7d037703f121a354630e820a8e501d9ba5..ddddb339b60220366f0ad828cb81ac20
              .into_iter()
              .map(|mut tool| {
                  tool.execution_allowed = runtime.tools_available();
+                 tool.exposure = exposure;
                  Arc::new(tool) as Arc<dyn ToolExecutor>
              })
 -            .collect()
@@ -43,7 +44,7 @@ index 61ed1f7d037703f121a354630e820a8e501d9ba5..ddddb339b60220366f0ad828cb81ac20
  }
 
 diff --git a/codex-rs/ext/goal/src/lib.rs b/codex-rs/ext/goal/src/lib.rs
-index 7e6022441cd81f356bb868b921c8dba36e0a890a..5f3f00aa117db8d85d59f41cb01fdaed04a45d95 100644
+index b8bd45364be7c8e8e7d83bc963ee0d6581f145f7..ab4433d5a776fc46f3df9763307add5e34593c8f 100644
 --- a/codex-rs/ext/goal/src/lib.rs
 +++ b/codex-rs/ext/goal/src/lib.rs
 @@ -8,6 +8,7 @@ mod api;
@@ -247,7 +248,7 @@ index 04f62577817f07070aae9f2c54b9e98d9e36093d..13b095cd74279fb5bcc1c16bb5acb814
          self.inner.thread_id
      }
 diff --git a/codex-rs/ext/goal/tests/goal_extension_backend.rs b/codex-rs/ext/goal/tests/goal_extension_backend.rs
-index ce3e7294a02105c1f773ef09686f9e9f3dd831ce..b526633370d45a9ac65646aeed839a41c2b5d0f8 100644
+index ae80371c40133d0eb53326b6bf330eff014ea779..ddeb81e1efd162e5210ec5143412a2b3651528ca 100644
 --- a/codex-rs/ext/goal/tests/goal_extension_backend.rs
 +++ b/codex-rs/ext/goal/tests/goal_extension_backend.rs
 @@ -53,6 +53,9 @@ use pretty_assertions::assert_eq;
@@ -260,7 +261,7 @@ index ce3e7294a02105c1f773ef09686f9e9f3dd831ce..b526633370d45a9ac65646aeed839a41
  #[tokio::test]
  async fn installed_goal_tools_create_goal_and_fill_empty_preview() -> anyhow::Result<()> {
      let runtime = test_runtime().await?;
-@@ -320,6 +323,7 @@ async fn ephemeral_goal_tools_preserve_specs_but_reject_execution() -> anyhow::R
+@@ -321,6 +324,7 @@ async fn ephemeral_goal_tools_preserve_specs_but_reject_execution() -> anyhow::R
          tools.iter().map(|tool| tool.spec()).collect::<Vec<_>>(),
          parent_tools
              .iter()

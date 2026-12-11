@@ -70,10 +70,10 @@ index 4d4e927fb65aaa38380f63fffe24286c7c4a5df8..c34331d75f50b70067a44d1066815f99
 -<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Do not spawn sub-agents unless the user or applicable AGENTS.md/skill instructions explicitly ask for sub-agents, delegation, or parallel agent work.</multi_agent_mode>
 +<multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. Complete your assigned work directly. Spawn sub-agents only when the user, your parent, or applicable AGENTS.md/skill instructions explicitly assign scoped work requiring further delegation. General encouragement to parallelize is not permission to subdivide your assignment.</multi_agent_mode>
 diff --git a/codex-rs/core/src/session/multi_agents.rs b/codex-rs/core/src/session/multi_agents.rs
-index 3236e57a65f91ae2090b7529fffb14dd90ebdfe1..0098d68ab17b065a5ae247238c9de6cf3d33b1de 100644
+index 5b86bcc979042df9f059dbce1432d781fcca78c3..e8334e134bb7501a0a97bdaa31d540302e2927d2 100644
 --- a/codex-rs/core/src/session/multi_agents.rs
 +++ b/codex-rs/core/src/session/multi_agents.rs
-@@ -94,6 +94,14 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
+@@ -109,6 +109,14 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
          return None;
      }
 
@@ -88,7 +88,7 @@ index 3236e57a65f91ae2090b7529fffb14dd90ebdfe1..0098d68ab17b065a5ae247238c9de6cf
      let config = &turn_context.config.multi_agent_v2;
      let model_messages = if config.disable_native_tools {
          ResolvedModelMessages::bundled()
-@@ -136,8 +144,7 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
+@@ -151,8 +159,7 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
      }
 
      match &turn_context.session_source {
@@ -336,10 +336,10 @@ index 0000000000000000000000000000000000000000..32aa1bafcb90060bb24a6453da18563f
 +    Ok(())
 +}
 diff --git a/codex-rs/core/tests/suite/mod.rs b/codex-rs/core/tests/suite/mod.rs
-index 070ffafc3c246f1f76198384663bf7758a1caa43..1a495f0978fd8867740e494a6fcf3decc699ea09 100644
+index 156f727a95175ae9319dd089a2c4ed5cc6aa83e5..5570651d35dbc2f30301c276da61ec0a7db50b3c 100644
 --- a/codex-rs/core/tests/suite/mod.rs
 +++ b/codex-rs/core/tests/suite/mod.rs
-@@ -107,6 +107,7 @@ mod reasoning_replay_metrics;
+@@ -108,6 +108,7 @@ mod reasoning_replay_metrics;
  // Uses the same command-approval harness as guardian_review below.
  mod builtin_model_catalog;
  mod canonical_plugin_connectors;
@@ -362,17 +362,19 @@ index ebfba79d85093e6f3bdd600f8e57bf8f2f5f7059..61a98cca6f2cb7c44c1e21737be65455
  const CUSTOM_MODE_HINT_TEXT: &str = "Use the configured delegation policy.";
  const CATALOG_MODE_HINT_TEXT: &str = "Use the model catalog delegation policy.";
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap b/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
-index e8fe231a4af33f2d6d01b0333178f7f8fad588c5..66bd74ce84d2ff910b5ce7351b2c69b49273a1ed 100644
+index 35f25c35beb83088737aaa350d8b10306fee2250..66bd74ce84d2ff910b5ce7351b2c69b49273a1ed 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
-@@ -8,18 +8,35 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
- -- request 1 (turn) --
+@@ -9,21 +9,34 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
  00:message/developer:
      <MODEL_INSTRUCTIONS>
--01:message/developer[2]:
+ 01:message/developer[3]:
 -    [01] <PERMISSIONS_INSTRUCTIONS>
 -    [02] <COLLABORATION_MODE>
-+01:message/developer[3]:
+-    [03] <tools>
+-        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
+-        </tools>
 +    [01] # You are the Root Agent
 +
 +        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -406,14 +408,16 @@ index e8fe231a4af33f2d6d01b0333178f7f8fad588c5..66bd74ce84d2ff910b5ce7351b2c69b4
      <OMITTED 16 LINES; ~255 TOKENS; hash=11494f97b79ee64e>
      - All agents use the same current working directory.
      - As a result, edits made by one agent are immediately visible to all other agents.
-@@ -38,11 +55,44 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
- -- request 2 (compaction) --
+@@ -43,14 +56,43 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
  00:message/developer:
      <MODEL_INSTRUCTIONS>
--01:message/developer[2]:
+ 01:message/developer[3]:
 -    [01] <PERMISSIONS_INSTRUCTIONS>
 -    [02] <COLLABORATION_MODE>
-+01:message/developer[3]:
+-    [03] <tools>
+-        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
+-        </tools>
 +    [01] # You are the Root Agent
 +
 +        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -455,14 +459,16 @@ index e8fe231a4af33f2d6d01b0333178f7f8fad588c5..66bd74ce84d2ff910b5ce7351b2c69b4
  03:message/developer:
      <MULTI_AGENT_MODE>
  04:message/user:
-@@ -56,11 +106,44 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
- -- request 3 (turn) --
+@@ -65,14 +107,43 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
  00:message/developer:
      <MODEL_INSTRUCTIONS>
--01:message/developer[2]:
+ 01:message/developer[3]:
 -    [01] <PERMISSIONS_INSTRUCTIONS>
 -    [02] <COLLABORATION_MODE>
-+01:message/developer[3]:
+-    [03] <tools>
+-        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
+-        </tools>
 +    [01] # You are the Root Agent
 +
 +        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -505,7 +511,7 @@ index e8fe231a4af33f2d6d01b0333178f7f8fad588c5..66bd74ce84d2ff910b5ce7351b2c69b4
      <MULTI_AGENT_MODE>
  04:message/user:
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__model_visible_layout__model_visible_layout_resume_override_matches_rollout_model.snap b/codex-rs/core/tests/suite/snapshots/all__suite__model_visible_layout__model_visible_layout_resume_override_matches_rollout_model.snap
-index 698c1d5bca7d9cf017073692cfbcb03319edaa2b..1d0467ab796b7c5da56931e29f0ba1ef2323102a 100644
+index 12d1b4e42adba6ff364c13a1c959e607314143a3..bfa3f6730663ab4c2b92d5266397d4ab7c1f7ddc 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__model_visible_layout__model_visible_layout_resume_override_matches_rollout_model.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__model_visible_layout__model_visible_layout_resume_override_matches_rollout_model.snap
 @@ -8,12 +8,49 @@ Scenario: First post-resume turn where pre-turn override sets model to rollout m
@@ -561,8 +567,8 @@ index 698c1d5bca7d9cf017073692cfbcb03319edaa2b..1d0467ab796b7c5da56931e29f0ba1ef
 -03:message/user:
 +05:message/user:
      seed resume history
-
- ## Window 2 (after request 1: settings changed (tools))
+ -- request 2 (turn; First Request After Resume + Override) --
+ 04:message/assistant:
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__pending_input__pending_input_queued_mail_after_commentary.snap b/codex-rs/core/tests/suite/snapshots/all__suite__pending_input__pending_input_queued_mail_after_commentary.snap
 index 5811b895af2ac33029059f36750b35e31353104a..a639bd4c0dc0551c580de8d731531dc584629080 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__pending_input__pending_input_queued_mail_after_commentary.snap
@@ -753,16 +759,17 @@ index 2ffaedb0d6e78643d6fdda3afce90cd96ea31999..cfc175e49989c75111ae304b287985d5
 +10:message/user:
      second prompt
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__audio_file__unsupported_steered_audio_follow_up_and_resume.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__audio_file__unsupported_steered_audio_follow_up_and_resume.snap
-index 9d29212c2ea36ef3d4c9c3ee059d6c8fe4860d35..a85cc7acb421970b7e6e6ab7aec15f5b97842083 100644
+index 9376b56d6d47efa4dd5a60bea1a6bd7691992c0d..a85cc7acb421970b7e6e6ab7aec15f5b97842083 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__audio_file__unsupported_steered_audio_follow_up_and_resume.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__audio_file__unsupported_steered_audio_follow_up_and_resume.snap
-@@ -9,24 +9,55 @@ Scenario: Unsupported audio queued during an active turn is never forwarded or p
+@@ -9,25 +9,55 @@ Scenario: Unsupported audio queued during an active turn is never forwarded or p
  00:message/developer:
      <MODEL_INSTRUCTIONS>
  01:message/developer[2]:
 -    [01] <PERMISSIONS_INSTRUCTIONS>
 -    [02] <tools>
 -        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
 -        - multi_agent_v1: Tools for spawning and managing sub-agents.
 -        </tools>
 -02:message/user:
@@ -826,24 +833,26 @@ index 9d29212c2ea36ef3d4c9c3ee059d6c8fe4860d35..a85cc7acb421970b7e6e6ab7aec15f5b
 +09:message/user:
      Continue after restart.
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
-index da2bb900676e371c20c02cecc6d4e2bfbc5aea34..6918bab5b4d64d97360e09b1019164319b7fd814 100644
+index 098afc8cf893dfbf5b3f0559c0893d69cd39ff85..dce9a4744d489619298d72772d882fec7d837c70 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
-@@ -15,10 +15,12 @@ Settings:
+@@ -15,11 +15,12 @@ Settings:
    stream: true
    stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
    tool_choice: "auto"
--  tools (6; hash=6d27d4ee152c61c9):
+-  tools (6; hash=c062fbb703fe0485):
 +  tools (7; hash=c95f91442f992620):
      - function/exec_command: Runs a command in a PTY, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=24f4b6739dd5d940
      - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
-     - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
+-    - namespace/message_user: Ask the user questions.; hash=153f54647537e468
+-      - function/request_user_input
++    - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
 +    - namespace/workspace: Tools for changing the working directory used by the active thread.; hash=d05f60cc92935a0f
 +      - function/set_cwd
      - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
      - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=94c598b3c6ca141b
        - function/close_agent
-@@ -30,12 +32,29 @@ Settings:
+@@ -31,12 +32,29 @@ Settings:
  -- request 1 (turn) --
  00:message/developer:
      Test model instructions.
@@ -869,7 +878,7 @@ index da2bb900676e371c20c02cecc6d4e2bfbc5aea34..6918bab5b4d64d97360e09b101916431
 +
 +    [02] <permissions instructions>
          Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+         Approval policy is currently never.
          </permissions instructions>
 -    [02] <model_catalog>
 +    [03] <model_catalog>
@@ -877,10 +886,10 @@ index da2bb900676e371c20c02cecc6d4e2bfbc5aea34..6918bab5b4d64d97360e09b101916431
          </model_catalog>
  02:message/user:
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__token_budget__token_budget_new_context_window_tool_full_context.snap b/codex-rs/core/tests/suite/snapshots/all__suite__token_budget__token_budget_new_context_window_tool_full_context.snap
-index 66378384f28faff32e207a3ade47873214a86b47..5d664ff45463b739bc951dcc7f2472c0165403c8 100644
+index a635a17f72b8a2057eabaaa62443878d4200cc1f..5d664ff45463b739bc951dcc7f2472c0165403c8 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__token_budget__token_budget_new_context_window_tool_full_context.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__token_budget__token_budget_new_context_window_tool_full_context.snap
-@@ -9,12 +9,25 @@ Scenario: New context window tool installs fresh full context before the next fo
+@@ -9,13 +9,25 @@ Scenario: New context window tool installs fresh full context before the next fo
  00:message/developer:
      <MODEL_INSTRUCTIONS>
  01:message/developer[3]:
@@ -888,6 +897,7 @@ index 66378384f28faff32e207a3ade47873214a86b47..5d664ff45463b739bc951dcc7f2472c0
 -    [02] <PERMISSIONS_INSTRUCTIONS>
 -    [03] <tools>
 -        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
 -        - multi_agent_v1: Tools for spawning and managing sub-agents.
 -        </tools>
 +    [01] # You are the Root Agent
@@ -912,7 +922,7 @@ index 66378384f28faff32e207a3ade47873214a86b47..5d664ff45463b739bc951dcc7f2472c0
  02:message/developer[3]:
      [01] <context_window>
      [02]
-@@ -24,7 +37,27 @@ Scenario: New context window tool installs fresh full context before the next fo
+@@ -25,7 +37,27 @@ Scenario: New context window tool installs fresh full context before the next fo
          Previous context window id: <UUID 1>
 
      [03] </context_window>
@@ -944,10 +954,10 @@ index 66378384f28faff32e207a3ade47873214a86b47..5d664ff45463b739bc951dcc7f2472c0
 +06:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Continue in the new context window"}]}
 +07:function_call_output:Plan updated
 diff --git a/codex-rs/core/tests/suite/subagent_notifications.rs b/codex-rs/core/tests/suite/subagent_notifications.rs
-index ce1d797d604d6e2cab5645868794e6c4ecbee18f..ee85c5c4d050143e5012b9c07def659568e7faf3 100644
+index 7677827966d4177ea33abf2483d9aa4385525a5e..42aed888f97e6fd5e2d4ee36bacd43acbcfe5c64 100644
 --- a/codex-rs/core/tests/suite/subagent_notifications.rs
 +++ b/codex-rs/core/tests/suite/subagent_notifications.rs
-@@ -143,7 +143,7 @@ const FULL_HISTORY_SHARED_USAGE_HINT: &str = "Shared delegation guidance.";
+@@ -145,7 +145,7 @@ const FULL_HISTORY_SHARED_USAGE_HINT: &str = "Shared delegation guidance.";
  const FULL_HISTORY_PROACTIVE_PROMPT: &str = "switch to proactive delegation";
  const FULL_HISTORY_EXPLICIT_PROMPT: &str = "restore explicit-only delegation";
  const FULL_HISTORY_PROACTIVE_POLICY: &str = "Proactive multi-agent delegation is active.";
@@ -956,7 +966,7 @@ index ce1d797d604d6e2cab5645868794e6c4ecbee18f..ee85c5c4d050143e5012b9c07def6595
 
  fn body_contains(req: &wiremock::Request, text: &str) -> bool {
      decoded_body(req)
-@@ -1734,7 +1734,7 @@ enum FullHistoryV2ModelSelection {
+@@ -1674,7 +1674,7 @@ enum FullHistoryV2ModelSelection {
  #[test_case(FullHistoryV2ModelSelection::WorldStateIdentity; "world state appends context window when agent identity changes")]
  #[test_case(FullHistoryV2ModelSelection::CurrentTimeReminders; "full fork appends current-time reminders after inherited notices")]
  #[test_case(FullHistoryV2ModelSelection::MultiAgentModeInstructions; "full fork appends child multi-agent mode instructions")]
@@ -965,7 +975,7 @@ index ce1d797d604d6e2cab5645868794e6c4ecbee18f..ee85c5c4d050143e5012b9c07def6595
  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
  async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_context(
      selection: FullHistoryV2ModelSelection,
-@@ -2107,8 +2107,15 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -2047,8 +2047,15 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
              (
                  mode_instruction_count(&parent_request.message_input_texts("developer")),
                  mode_instruction_count(&child_developer_messages),
@@ -982,7 +992,7 @@ index ce1d797d604d6e2cab5645868794e6c4ecbee18f..ee85c5c4d050143e5012b9c07def6595
          );
      }
      if matches!(
-@@ -2119,10 +2126,10 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -2059,10 +2066,10 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
              .message_input_texts("developer")
              .into_iter()
              .rfind(|message| message.starts_with(MULTI_AGENT_MODE_OPEN_TAG))
@@ -995,7 +1005,7 @@ index ce1d797d604d6e2cab5645868794e6c4ecbee18f..ee85c5c4d050143e5012b9c07def6595
          assert_eq!(
              (
                  child_developer_messages
-@@ -2142,7 +2149,7 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -2082,7 +2089,7 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
                      .filter(|message| message.contains(FULL_HISTORY_SHARED_USAGE_HINT))
                      .count(),
              ),
@@ -1005,7 +1015,7 @@ index ce1d797d604d6e2cab5645868794e6c4ecbee18f..ee85c5c4d050143e5012b9c07def6595
      }
      if matches!(selection, FullHistoryV2ModelSelection::CurrentTimeReminders) {
 diff --git a/codex-rs/prompts/src/model_messages/multi_agent.rs b/codex-rs/prompts/src/model_messages/multi_agent.rs
-index 51b552f0333771b2245d6c27323674491b8ab469..05c151510dcd0e753a37158e1223519412cb5966 100644
+index d4783eed0654532f12e52e58626b7c55bf9477eb..e113eb02becb8240faef9a4e3a719724228a00d1 100644
 --- a/codex-rs/prompts/src/model_messages/multi_agent.rs
 +++ b/codex-rs/prompts/src/model_messages/multi_agent.rs
 @@ -9,11 +9,11 @@ use codex_protocol::protocol::MultiAgentVersion;

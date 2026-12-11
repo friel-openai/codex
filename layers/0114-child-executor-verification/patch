@@ -742,10 +742,10 @@ index bf8d365459a6b94fe2d10afd6e249779d688c9d7..80c67513dbd6a9ecfd320151eba3c133
              }
              _ => {
 diff --git a/codex-rs/core/src/agent/control/residency.rs b/codex-rs/core/src/agent/control/residency.rs
-index 24e01cabfc1e97484145619fabfbf3fcc9b07553..fda85a36b0fd409e15896ceaf5bfe70750def9a6 100644
+index a858cea4b67bae3117081c21fcce01b6a8f0a094..f765ab89aa792219353ea7b2449ddd03d383dbc9 100644
 --- a/codex-rs/core/src/agent/control/residency.rs
 +++ b/codex-rs/core/src/agent/control/residency.rs
-@@ -76,20 +76,17 @@ impl ThreadManagerState {
+@@ -78,20 +78,17 @@ impl ThreadManagerState {
              let _residency_guard = residency_guard;
              thread.ensure_rollout_materialized().await;
              // Retain configured bindings before shutdown can cancel pending initialization.
@@ -771,7 +771,7 @@ index 24e01cabfc1e97484145619fabfbf3fcc9b07553..fda85a36b0fd409e15896ceaf5bfe707
              };
              let ephemeral = thread.config_snapshot().await.ephemeral;
              let status = thread.agent_status().await;
-@@ -130,11 +127,17 @@ impl ThreadManagerState {
+@@ -132,11 +129,17 @@ impl ThreadManagerState {
                      thread.multi_agent_version() == Some(MultiAgentVersion::V2),
                  );
              }
@@ -790,7 +790,7 @@ index 24e01cabfc1e97484145619fabfbf3fcc9b07553..fda85a36b0fd409e15896ceaf5bfe707
              Ok(if removed {
                  ThreadEvictionOutcome::Evicted
 diff --git a/codex-rs/core/src/agent/control/residency_tests.rs b/codex-rs/core/src/agent/control/residency_tests.rs
-index 70f444103e19c8bba4d21dfa42e909f690cb2ef5..940106d537ac6abd26b8bfb41270125b5750e5e8 100644
+index 0bbefcb2e9ba7e303ea25409786e37a2c45d31e2..2169097c8a2c8a2a43b75a1ab494fa7d7cdf18ac 100644
 --- a/codex-rs/core/src/agent/control/residency_tests.rs
 +++ b/codex-rs/core/src/agent/control/residency_tests.rs
 @@ -4,6 +4,7 @@ use crate::ThreadManager;
@@ -853,7 +853,7 @@ index 70f444103e19c8bba4d21dfa42e909f690cb2ef5..940106d537ac6abd26b8bfb41270125b
  async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
      assert_residency_slot_unloads_oldest_idle_agent(MultiAgentVersion::V2).await;
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 69b4d165163410a83617389ebc4782685a8c241a..bb28e5014369c9d7e275313bee0519f0134d7390 100644
+index 354110d8d602e8ea13782230ce0f8d037f84f60c..5226b834b70639e4c21a768dbdad64f4f1abf2af 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -6,6 +6,8 @@ use std::sync::Arc;
@@ -865,7 +865,7 @@ index 69b4d165163410a83617389ebc4782685a8c241a..bb28e5014369c9d7e275313bee0519f0
  use std::time::Duration;
 
  use async_channel::Receiver;
-@@ -451,7 +453,14 @@ pub(crate) struct InitialDefaultSecondary {
+@@ -453,7 +455,14 @@ pub(crate) struct InitialDefaultSecondary {
      pub(crate) revoked: CancellationToken,
      background: Option<BackgroundSecondaryVerification>,
      on_demand: tokio::sync::Mutex<()>,
@@ -881,7 +881,7 @@ index 69b4d165163410a83617389ebc4782685a8c241a..bb28e5014369c9d7e275313bee0519f0
      inherited_config: Option<EnvironmentConfig>,
      owns_registration_capture: bool,
  }
-@@ -480,7 +489,10 @@ impl InitialDefaultSecondary {
+@@ -482,7 +491,10 @@ impl InitialDefaultSecondary {
              revoked,
              background,
              on_demand: tokio::sync::Mutex::new(()),
@@ -893,7 +893,7 @@ index 69b4d165163410a83617389ebc4782685a8c241a..bb28e5014369c9d7e275313bee0519f0
              inherited_config,
              owns_registration_capture: true,
          }
-@@ -493,7 +505,11 @@ impl InitialDefaultSecondary {
+@@ -495,7 +507,11 @@ impl InitialDefaultSecondary {
              .lock()
              .unwrap_or_else(PoisonError::into_inner);
          authority.cancel();
@@ -906,7 +906,7 @@ index 69b4d165163410a83617389ebc4782685a8c241a..bb28e5014369c9d7e275313bee0519f0
      }
  }
 
-@@ -1854,6 +1870,34 @@ impl ThreadEnvironments {
+@@ -1877,6 +1893,34 @@ impl ThreadEnvironments {
          Self::snapshot_state(&configured)
      }
 
@@ -941,7 +941,7 @@ index 69b4d165163410a83617389ebc4782685a8c241a..bb28e5014369c9d7e275313bee0519f0
      /// Inheritance must not restore authority excluded from the active turn.
      pub(crate) fn inherited_snapshot_now(&self) -> TurnEnvironmentSnapshot {
          let active = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-@@ -2707,6 +2751,46 @@ pub(crate) struct InheritedDefaultSecondary {
+@@ -2764,6 +2808,46 @@ pub(crate) struct InheritedDefaultSecondary {
      original: Arc<InitialDefaultSecondary>,
      selection: TurnEnvironmentSelection,
      authority: CancellationToken,
@@ -988,7 +988,7 @@ index 69b4d165163410a83617389ebc4782685a8c241a..bb28e5014369c9d7e275313bee0519f0
  }
 
  impl InheritedDefaultSecondary {
-@@ -2723,8 +2807,37 @@ impl InheritedDefaultSecondary {
+@@ -2780,8 +2864,37 @@ impl InheritedDefaultSecondary {
              original,
              selection,
              authority,
@@ -1026,7 +1026,7 @@ index 69b4d165163410a83617389ebc4782685a8c241a..bb28e5014369c9d7e275313bee0519f0
  }
 
  impl TurnEnvironmentSnapshot {
-@@ -2749,6 +2862,10 @@ impl TurnEnvironmentSnapshot {
+@@ -2806,6 +2919,10 @@ impl TurnEnvironmentSnapshot {
          Ok(ids)
      }
 
@@ -1037,7 +1037,7 @@ index 69b4d165163410a83617389ebc4782685a8c241a..bb28e5014369c9d7e275313bee0519f0
      pub(crate) fn has_verified_secondary_instructions(&self) -> bool {
          self.turn_environments().any(|environment| {
              environment.environment().is_remote()
-@@ -2801,8 +2918,14 @@ impl TurnEnvironmentSnapshot {
+@@ -2858,8 +2975,14 @@ impl TurnEnvironmentSnapshot {
                      return None;
                  };
                  let original = &inherited.original;
@@ -1054,7 +1054,7 @@ index 69b4d165163410a83617389ebc4782685a8c241a..bb28e5014369c9d7e275313bee0519f0
                      return None;
                  }
                  let mut child = InitialDefaultSecondary::new(
-@@ -2816,6 +2939,16 @@ impl TurnEnvironmentSnapshot {
+@@ -2873,6 +2996,16 @@ impl TurnEnvironmentSnapshot {
                      }),
                      Some(config.clone()),
                  );
@@ -1223,10 +1223,10 @@ index d0d4b8b5296203f25944a0a69beba20527973e03..a611c21e80b5d464715f190a2d0f86de
          inherited_snapshot
              .child_default_secondaries(&environments.environment_manager)
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index f142a19f09d4f1a4b6a25a99dee9057fd6869346..eac95e5af1ec071f7f51b666eff453c94247bc6e 100644
+index 8cdcf8eac99ee2a210003717af37c9ad9973eb30..e33abff6fb075874338edad177d9809f2dc3aa04 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
-@@ -647,6 +647,12 @@ impl Session {
+@@ -656,6 +656,12 @@ impl Session {
          source: ConfigUpdateSource,
      ) -> CodexResult<()> {
          let mut state = self.state.lock().await;
@@ -1240,7 +1240,7 @@ index f142a19f09d4f1a4b6a25a99dee9057fd6869346..eac95e5af1ec071f7f51b666eff453c9
          let mut future = state.session_configuration.environments.clone();
          let inherited = matches!(source, ConfigUpdateSource::Inherited);
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index b6b735acf61c994a94d4413e27b5137ccfb11747..68c52318fd1c08b4264ce4b8490feb8c8bd5f13e 100644
+index db5b58028232b4e2a5dfb9ab9448b5fd59e7d77f..adb71e76879c3b130a24df019155cecc5b0a7a69 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
 @@ -16,8 +16,8 @@ use tracing::Instrument;
@@ -1253,7 +1253,7 @@ index b6b735acf61c994a94d4413e27b5137ccfb11747..68c52318fd1c08b4264ce4b8490feb8c
  use crate::session::thread_settings;
  use crate::session::turn_input;
 
-@@ -493,10 +493,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -474,10 +474,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
          // Stop admission and take the current warmup together so resume cannot replace it.
          state.shutting_down = true;
          // Unload must stop optional executor discovery even if session handles outlive shutdown.
@@ -1270,10 +1270,10 @@ index b6b735acf61c994a94d4413e27b5137ccfb11747..68c52318fd1c08b4264ce4b8490feb8c
      };
      if let Some(startup_prewarm) = startup_prewarm {
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 9f83e52088bed712b511800ea3d8b6c1995fe215..23c95289bdc2fd00c96588819cf9e83255431c89 100644
+index d524653a7f29242ec479634776033ccdbe441cfd..ebf89153d808f894ab3a21a0c60ccc06682efb9a 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3209,6 +3209,14 @@ impl Session {
+@@ -3255,6 +3255,14 @@ impl Session {
              credential_masking_warning,
          ) = {
              let mut state = self.state.lock().await;
@@ -1288,7 +1288,7 @@ index 9f83e52088bed712b511800ea3d8b6c1995fe215..23c95289bdc2fd00c96588819cf9e832
              if self.persistence_restart_required() {
                  return Err(crate::config::ConstraintError::empty_field(
                      "thread_settings_restart_required",
-@@ -3439,6 +3447,32 @@ impl Session {
+@@ -3485,6 +3493,32 @@ impl Session {
          snapshot.await.without_initial_recovery()
      }
 
@@ -1322,7 +1322,7 @@ index 9f83e52088bed712b511800ea3d8b6c1995fe215..23c95289bdc2fd00c96588819cf9e832
          let state = self.state.lock().await;
          state.session_configuration.environments.clone()
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 5511dd280a251dd36acb4a00bbcebc0f906cb51c..1cdda884598179f187010629dd082d4f6e581f00 100644
+index 95775183220ad3e197a6757f1aec47317aec9569..a3c1f321896aeac1fa05887565a8c46cbac59dc1 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
 @@ -63,6 +63,8 @@ use codex_protocol::protocol::CodexErrorInfo;
@@ -1349,7 +1349,7 @@ index 5511dd280a251dd36acb4a00bbcebc0f906cb51c..1cdda884598179f187010629dd082d4f
  pub(crate) type SessionTaskResult = CodexResult<Option<regular::RegularTaskOutput>>;
 
  /// Whether task completion should publish an interrupted turn.
-@@ -697,6 +707,11 @@ impl Session {
+@@ -700,6 +710,11 @@ impl Session {
          let wake_options = self.input_queue.pending_wake_options().await;
          let triggered = wake_options.is_some();
          let start_options = wake_options.unwrap_or(previous_options);
@@ -1361,7 +1361,7 @@ index 5511dd280a251dd36acb4a00bbcebc0f906cb51c..1cdda884598179f187010629dd082d4f
          let options = NewTurnContextOptions {
              client_turn_id: None,
              direct_only_tool_namespaces: start_options.direct_only_tool_namespaces,
-@@ -705,7 +720,7 @@ impl Session {
+@@ -708,7 +723,7 @@ impl Session {
              cyber_access_program: start_options.cyber_access_program,
              helper_admission: triggered.then_some(helper_admission).flatten(),
              goal_daybreak: None,

@@ -1704,7 +1704,7 @@ index 80c67513dbd6a9ecfd320151eba3c133a9e00817..3f27af10aee55ef27bd3dc4bca7a56c2
                      InstructionDiscoveryExecutor::ReadyWithAnyProcess { instructions, .. } => {
                          instructions.lock().unwrap().len()
 diff --git a/codex-rs/core/src/agent/control/completion.rs b/codex-rs/core/src/agent/control/completion.rs
-index cd91de55ed2a05277b93e74d85d8f15069ad901d..bfe8fdfc0dd6116bb94f019b43343623b3dc386e 100644
+index a3614ecf8732735699f1bd947c977249e1ba58c3..a9601bc3f7f673a577f9ed777f0f94688ffa7bcc 100644
 --- a/codex-rs/core/src/agent/control/completion.rs
 +++ b/codex-rs/core/src/agent/control/completion.rs
 @@ -296,9 +296,32 @@ impl LocalAgentControl {
@@ -2329,7 +2329,7 @@ index 49d16f484f642f56caa2e54d7d2c01a441376c21..96ef74483003daacd66d6a0dd9a0fcbd
 +    }
 +}
 diff --git a/codex-rs/core/src/agent/control/spawn.rs b/codex-rs/core/src/agent/control/spawn.rs
-index df0b9ad70b47274162bd2b38cc12586541cb3d5e..0d3c3d54d5b8079893e5cee713fc7f7b6671fd3d 100644
+index 9ad48cdcbead45de9c03437cff932303a89e8756..29b424f433a4d63ddf03f666864d6e20fc8838c4 100644
 --- a/codex-rs/core/src/agent/control/spawn.rs
 +++ b/codex-rs/core/src/agent/control/spawn.rs
 @@ -135,7 +135,7 @@ impl LocalAgentControl {
@@ -2341,7 +2341,7 @@ index df0b9ad70b47274162bd2b38cc12586541cb3d5e..0d3c3d54d5b8079893e5cee713fc7f7b
          &self,
          thread: &CodexThread,
          parent_thread_id: ThreadId,
-@@ -292,6 +292,16 @@ impl LocalAgentControl {
+@@ -337,6 +337,16 @@ impl LocalAgentControl {
          } else {
              None
          };
@@ -2448,10 +2448,10 @@ index 5dcb3947138176e4615ebcbefe601f4ab04d68f5..c8385c51e8ffb5161a1a899dd960f6bb
  async fn completion_watcher_finish_wakes_all_waiters() {
      let lifecycle = Arc::new(AgentLifecycle::default());
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index bb28e5014369c9d7e275313bee0519f0134d7390..4834ca775e5cd4007d730b64bf406f09d12919c5 100644
+index 5226b834b70639e4c21a768dbdad64f4f1abf2af..f2cf0571421366e86ab2f88661cc0383cdea157d 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -27,6 +27,7 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
+@@ -28,6 +28,7 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
  use codex_protocol::error::CodexErr;
  use codex_protocol::error::Result as CodexResult;
  use codex_protocol::models::PermissionProfile;
@@ -2459,7 +2459,7 @@ index bb28e5014369c9d7e275313bee0519f0134d7390..4834ca775e5cd4007d730b64bf406f09
  use codex_protocol::protocol::AskForApproval;
  use codex_protocol::protocol::EnvironmentConfig;
  use codex_protocol::protocol::EnvironmentConfigState;
-@@ -444,6 +445,55 @@ impl DefaultSecondaryEnvironment {
+@@ -446,6 +447,55 @@ impl DefaultSecondaryEnvironment {
              Self::InitiallyUnavailable(original) => original.rejection == *current,
          }
      }
@@ -2515,7 +2515,7 @@ index bb28e5014369c9d7e275313bee0519f0134d7390..4834ca775e5cd4007d730b64bf406f09
  }
 
  /// The rejected selection and the single registration eligible for later verification.
-@@ -2862,6 +2912,54 @@ impl TurnEnvironmentSnapshot {
+@@ -2919,6 +2969,54 @@ impl TurnEnvironmentSnapshot {
          Ok(ids)
      }
 
@@ -2807,7 +2807,7 @@ index a611c21e80b5d464715f190a2d0f86de0fa51a3a..962a630a275f4c686688c8d8d7326368
  async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
      let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index eac95e5af1ec071f7f51b666eff453c94247bc6e..f495504b71bcd4eadf2959a22e2bb5de384030da 100644
+index e33abff6fb075874338edad177d9809f2dc3aa04..aafd6d2f0b59c9a1ac02504615fb2684efdaddf7 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -18,6 +18,7 @@ use codex_protocol::permissions::NetworkSandboxPolicy;
@@ -2826,7 +2826,7 @@ index eac95e5af1ec071f7f51b666eff453c94247bc6e..f495504b71bcd4eadf2959a22e2bb5de
  use crate::session::session::Session;
  use crate::session::session::SessionConfiguration;
  use crate::session::session::SessionSettingsUpdate;
-@@ -243,6 +245,31 @@ enum ConfigUpdateSource {
+@@ -252,6 +254,31 @@ enum ConfigUpdateSource {
  }
 
  impl Session {
@@ -2859,10 +2859,10 @@ index eac95e5af1ec071f7f51b666eff453c94247bc6e..f495504b71bcd4eadf2959a22e2bb5de
      pub(crate) async fn verify_requested_default_secondary(
          &self,
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 23c95289bdc2fd00c96588819cf9e83255431c89..bf1f0193bc4cf794337ef143483e716d214688b3 100644
+index ebf89153d808f894ab3a21a0c60ccc06682efb9a..48bb42b584e9ca4aeb31dc0ebdfd83d6517426c8 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3447,6 +3447,26 @@ impl Session {
+@@ -3493,6 +3493,26 @@ impl Session {
          snapshot.await.without_initial_recovery()
      }
 

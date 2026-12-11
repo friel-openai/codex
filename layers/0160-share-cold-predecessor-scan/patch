@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 189fab6234bc277aed443e900d1b5b4e1a02c5b1..690b7ca29b16d47307fb7f9dd5c1089e14a7bb67 100644
+index 7d47984c1b89435c515815fe264a4a926471620b..b328980caa694b5f396491cf02c471a8d0774a04 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4249,15 +4249,22 @@ impl ThreadRequestProcessor {
+@@ -4309,15 +4309,22 @@ impl ThreadRequestProcessor {
              .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
          let loaded_thread =
              get_loaded_thread_for_persistence(&self.thread_manager, thread_uuid).await?;
@@ -33,10 +33,10 @@ index 189fab6234bc277aed443e900d1b5b4e1a02c5b1..690b7ca29b16d47307fb7f9dd5c1089e
                  return self
                      .paginated_thread_turns_list_response(
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 7a3a1fc201a9b6a115f13f078cb63271907bf9ab..cf0d1e14123c24efb1e0de2f3e0eb2843e5cd336 100644
+index ba6264a7708311a75489fd681dc479524d6fff38..51cde06ad6becf78961ee1bce3fac93c48610a75 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1637,6 +1637,27 @@ impl LocalThreadStore {
+@@ -1644,6 +1644,27 @@ impl LocalThreadStore {
          thread_history::resume_backwards_cursors(self, thread_id).await
      }
 
@@ -193,7 +193,7 @@ index 1fd5f4955f25517b490ac829ed7811d1a633d044..d5d09f0066a97a25fba23bfb8d6c1dc2
          };
          #[cfg(test)]
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 8b31b4909b9468a66a4b4e8335b9b4950ad8872f..b94c94eef4bdd023724ee2c3360489f1604dd713 100644
+index 226c503cc8b5b32dd5b26b8b562d44ad90522f9b..651c1f9aea868e4d56e0641a6ab51eec783a27d0 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -1118,22 +1118,27 @@ async fn projected_root_pages_verify_padding_and_the_captured_prefix() {

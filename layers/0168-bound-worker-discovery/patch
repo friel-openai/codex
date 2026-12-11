@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 0368c640d2d75c5a17ca643da2e69b3fa165cbcc..fb89a5a4928ded33b3ccc1e41a1b9f1ac36cb754 100644
+index c06f508139c75d549f5bef92e8e14f7c454edc2f..040d13778ae49bf804bea346c620ec72d1548f6d 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -957,6 +957,136 @@ async fn interrupting_regular_turn_waiting_on_startup_prewarm_emits_turn_aborted
@@ -225,7 +225,7 @@ index 75cffe6d5781afefddde6b64ae9194a772a47cd8..85fd00675ace79fff988b35355de4c7f
                      && let Some(uuid) = metadata.realtime_handoff_id
                  {
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index ac3ef9881cc14059807b8a41e551a58fa31a869d..bab52190d402b0eb299efbdc23a2d2688f673495 100644
+index 455be21ed8dffd3241055be033c4b80135a3c4b2..04803fa86d5a5501f85f1ae63baf3becda3312da 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
 @@ -32,13 +32,11 @@ use crate::codex_thread::BackgroundTerminalInfo;
@@ -242,7 +242,7 @@ index ac3ef9881cc14059807b8a41e551a58fa31a869d..bab52190d402b0eb299efbdc23a2d268
  use crate::session::turn::run_hooks_and_record_input_entries;
  use crate::session::turn_context::NewTurnContextOptions;
  use crate::session::turn_context::TurnContext;
-@@ -1444,43 +1442,35 @@ impl Session {
+@@ -1449,43 +1447,35 @@ impl Session {
              .await;
 
          if reason == TurnAbortReason::Interrupted {

@@ -36,10 +36,10 @@ index cd650df9ec20b32d8ad09466ae561024f666840c..4b2f7ae918fffbc3d0423cd594b2fe4f
                      == super::history_revision::read(&rollout_path).await =>
          {
 diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
-index 15cb41fc1b2aee0b91095712e9184dba80c61fc7..e5a88e898abbf378803a92ccf499a8c53169f5db 100644
+index 726f4d74a49d630df09d8f7b125abe94696c0c44..e1b7d58b7196f8d644cda738f3c0de2125ab2a18 100644
 --- a/codex-rs/thread-store/src/local/model_context_tests.rs
 +++ b/codex-rs/thread-store/src/local/model_context_tests.rs
-@@ -1958,6 +1958,89 @@ async fn inherited_source_replacement_after_scan_is_rejected() {
+@@ -1959,6 +1959,89 @@ async fn inherited_source_replacement_after_scan_is_rejected() {
      );
  }
 

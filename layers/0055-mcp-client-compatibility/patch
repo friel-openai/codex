@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 8147265b7524d616226b0d81775872c8b99d0f0e..434cb063fd648c856ab2f3343e1955976e6a53e9 100644
+index e544ab4d29dabcadee94b99b8661bbd1350ee8c0..730b551a896304d2939f93b8ef58dcdb436179bf 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -1549,8 +1549,16 @@ impl ThreadRequestProcessor {
+@@ -1573,8 +1573,16 @@ impl ThreadRequestProcessor {
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
      ) -> Result<(), JSONRPCErrorError> {
@@ -20,7 +20,7 @@ index 8147265b7524d616226b0d81775872c8b99d0f0e..434cb063fd648c856ab2f3343e195597
              .await
              .map_err(|err| internal_error(format!("failed to set app server client info: {err}")))
      }
-@@ -8933,7 +8941,7 @@ fn legacy_page_next_turn_id(
+@@ -9010,7 +9018,7 @@ fn legacy_page_next_turn_id(
          .map(|turn| turn.id.clone())
  }
 
@@ -30,10 +30,10 @@ index 8147265b7524d616226b0d81775872c8b99d0f0e..434cb063fd648c856ab2f3343e195597
      client_version: Option<&str>,
  ) -> bool {
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index c80b4a753c951c923b83c833201201be3b93bbaf..1d35fadc533c77ee213277c37f1278ba3e816bed 100644
+index b50b7bdec443639ff6e220b2cc4a70cc66939511..6234d420fd053520553fe6b602ba2ca33eae953b 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
-@@ -1381,8 +1381,17 @@ impl TurnRequestProcessor {
+@@ -1483,8 +1483,17 @@ impl TurnRequestProcessor {
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
      ) -> Result<(), JSONRPCErrorError> {
@@ -153,7 +153,7 @@ index d7e89a2dd6181fb8272e2ef1793ae173753fd9bd..d591281fa6532e84694f7183d33cb103
  async fn user_verification_requires_the_app_even_when_policy_would_approve_or_decline() {
      for approval_policy in [AskForApproval::Never, AskForApproval::OnRequest] {
 diff --git a/codex-rs/codex-mcp/src/runtime.rs b/codex-rs/codex-mcp/src/runtime.rs
-index df49e7e41550d0c79c3b84f02df13a25aa3414ae..164a5b53c82df839f24b2bd51a6287e6d3622c0b 100644
+index 8d26c78fb9476520266c3fd7f316b4ef8c8cd8d5..295e98ae4c1b8a536c77984c4d5ca9d9b0a36f45 100644
 --- a/codex-rs/codex-mcp/src/runtime.rs
 +++ b/codex-rs/codex-mcp/src/runtime.rs
 @@ -981,6 +981,14 @@ impl McpRuntime {
@@ -172,10 +172,10 @@ index df49e7e41550d0c79c3b84f02df13a25aa3414ae..164a5b53c82df839f24b2bd51a6287e6
          self.elicitation_router.enable_full_access_form_input();
      }
 diff --git a/codex-rs/core/src/codex_delegate_tests.rs b/codex-rs/core/src/codex_delegate_tests.rs
-index b413fc82c688b79d4bff43f8318441da3c1d6924..65b958e5ecdc213d0992f082e586d1d9cf04084f 100644
+index f8402f7575e2ceb267cdc0d262c8784e952fe839..fe7dc32f9bce4d033345e39b598481461f60dcab 100644
 --- a/codex-rs/core/src/codex_delegate_tests.rs
 +++ b/codex-rs/core/src/codex_delegate_tests.rs
-@@ -266,7 +266,11 @@ async fn delegate_start_analytics_honors_child_opt_out_with_enabled_parent() {
+@@ -267,7 +267,11 @@ async fn delegate_start_analytics_honors_child_opt_out_with_enabled_parent() {
          .services
          .analytics_events_client = client.clone();
      parent_session
@@ -189,10 +189,10 @@ index b413fc82c688b79d4bff43f8318441da3c1d6924..65b958e5ecdc213d0992f082e586d1d9
          .expect("set parent client metadata");
 
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 99e33e9ed092f18fafc4b17afda29074a35e4e98..756a155d6f613f9d9e13d8e02077434b641fac76 100644
+index cc17949e0618287d9344fa8efef035aba7779d24..cc9806ed083871498974cf99009cb14b930a6fdf 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1113,9 +1113,14 @@ impl CodexThread {
+@@ -1121,9 +1121,14 @@ impl CodexThread {
          &self,
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
@@ -209,11 +209,11 @@ index 99e33e9ed092f18fafc4b17afda29074a35e4e98..756a155d6f613f9d9e13d8e02077434b
      }
 
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 104da437bac00b49b61e142308268cb7e24f6f5f..d92a1de76b8bfdd711ae8e15ad0d760a2f493227 100644
+index 3b1ce680d06dda5c2f06dcd382a00224b19158fd..8b280a83cbe1e2a671362d60b019128d5c347f2f 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
-@@ -824,6 +824,13 @@ impl Session {
-         request: ElicitationRequest,
+@@ -848,6 +848,13 @@ impl Session {
+         expected_task: Option<&LiveTurn>,
      ) -> Option<ElicitationResponse> {
          let server_name = server_key.name().to_owned();
 +        if self.services.mcp_runtime.elicitations_auto_deny() {
@@ -227,10 +227,10 @@ index 104da437bac00b49b61e142308268cb7e24f6f5f..d92a1de76b8bfdd711ae8e15ad0d760a
          // Do not report its human wait as ordinary tool execution.
          if turn_context
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 92ae46da97cb6532e7a833bc7fff23e95f641008..c82b8a6c0f1b0a5ce96306b6fcab9d8680bc2c55 100644
+index c0cc5b20830ae01a9d7b74bf7f2e3135d5555075..4b5f53476154d135d6604f2e8a9018b5caaa7c30 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3482,16 +3482,17 @@ impl Session {
+@@ -3528,16 +3528,17 @@ impl Session {
          &self,
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
@@ -258,7 +258,7 @@ index 92ae46da97cb6532e7a833bc7fff23e95f641008..c82b8a6c0f1b0a5ce96306b6fcab9d86
      }
 
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index a62f1fdb8fd9a782448d449b5982fdfed3b9c489..f3c32094d76acc87f6dbe389dd27ba379835a98e 100644
+index d09fbff49ecc10b136e594ae4557aab7d99c10fe..b3e857f995b55e30e1d056801eff305e1660f8c4 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -860,6 +860,37 @@ async fn timed_out_startup_prewarm_keeps_its_span_link() -> anyhow::Result<()> {

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 2b8eb68bddc135990296c27254141d8a6ed91315..111b1ea054fa994b03f554eb8dbd78c0d2651135 100644
+index 44c59d80c5bcff0a2f3b61a4dd7cba8200e76cc4..7925ba17e927018d3b2b1a1b4ce82249f28ce765 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-@@ -2703,6 +2703,30 @@ async fn compacted_paginated_fork_rollout_file_opens_are_bounded() -> Result<()>
+@@ -2693,6 +2693,30 @@ async fn compacted_paginated_fork_rollout_file_opens_are_bounded() -> Result<()>
          .await
  }
 
@@ -33,7 +33,7 @@ index 2b8eb68bddc135990296c27254141d8a6ed91315..111b1ea054fa994b03f554eb8dbd78c0
  #[test_case::test_case(8, IndexedForkPresentation::Durable; "durable_8")]
  #[test_case::test_case(32, IndexedForkPresentation::Durable; "durable_32")]
  #[test_case::test_case(128, IndexedForkPresentation::Durable; "durable_128")]
-@@ -2764,6 +2788,7 @@ async fn segmented_paginated_explicit_fork_near_tip_opens_are_bounded(
+@@ -2754,6 +2778,7 @@ async fn segmented_paginated_explicit_fork_near_tip_opens_are_bounded(
          presentation,
          Some(5),
          /*production_checkpoints*/ true,
@@ -41,7 +41,7 @@ index 2b8eb68bddc135990296c27254141d8a6ed91315..111b1ea054fa994b03f554eb8dbd78c0
      )
      .await?;
      assert!(
-@@ -2785,6 +2810,7 @@ async fn native_history_base_latest_fork_without_turns_opens_are_bounded() -> Re
+@@ -2775,6 +2800,7 @@ async fn native_history_base_latest_fork_without_turns_opens_are_bounded() -> Re
              IndexedForkPresentation::DurableWithoutTurnsAfterWarmup,
              /*boundary_from_tip*/ None,
              /*production_checkpoints*/ true,
@@ -49,7 +49,7 @@ index 2b8eb68bddc135990296c27254141d8a6ed91315..111b1ea054fa994b03f554eb8dbd78c0
          )
          .await?;
          assert!(
-@@ -2893,6 +2919,7 @@ async fn paginated_fork_rollout_file_open_count(
+@@ -2883,6 +2909,7 @@ async fn paginated_fork_rollout_file_open_count(
          presentation,
          /*boundary_from_tip*/ None,
          /*production_checkpoints*/ false,
@@ -57,7 +57,7 @@ index 2b8eb68bddc135990296c27254141d8a6ed91315..111b1ea054fa994b03f554eb8dbd78c0
      )
      .await
  }
-@@ -2903,6 +2930,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
+@@ -2893,6 +2920,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
      presentation: IndexedForkPresentation,
      boundary_from_tip: Option<usize>,
      production_checkpoints: bool,
@@ -65,7 +65,7 @@ index 2b8eb68bddc135990296c27254141d8a6ed91315..111b1ea054fa994b03f554eb8dbd78c0
  ) -> Result<usize> {
      let server = create_mock_responses_server_repeating_assistant("Done").await;
      let codex_home = TempDir::new()?;
-@@ -3078,6 +3106,18 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
+@@ -3068,6 +3096,18 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
          }
      }
      store.shutdown_thread(source_thread_id).await?;

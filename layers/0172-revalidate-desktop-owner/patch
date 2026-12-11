@@ -1,5 +1,5 @@
 diff --git a/codex-rs/config/src/cloud_config_bundle.rs b/codex-rs/config/src/cloud_config_bundle.rs
-index fa40786bbd78a0782dd31c72e5f268c7a9192832..4ade08df79d2352f52d55ff89d82d78eaec422f8 100644
+index a9e2d316a2171e6088f5b519fdad779da439cc18..6fdfd4304fb228e19a1f1dc2a0d8d906e5e302a5 100644
 --- a/codex-rs/config/src/cloud_config_bundle.rs
 +++ b/codex-rs/config/src/cloud_config_bundle.rs
 @@ -361,6 +361,13 @@ pub enum CloudConfigBundleBindingStatus {
@@ -239,7 +239,7 @@ index e85f6037d6f540fb917dc3d45e1a30ad717cbf50..5c168db87a51267da4faf21fa1f9fb03
  async fn guardian_refresh_reports_a_suspended_live_update() -> anyhow::Result<()> {
      struct TestPolicyLoader {
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 413cb361fc56b6eaf20e58ce84fa3e3494a6c444..1a1284928d0c37a13c38da62d317551b421d0009 100644
+index 29a5a614c0d1b268062301348a297470384ca0a2..6616fc9beb6865c797d0f57c685e51c185c5ff5c 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
 @@ -546,6 +546,7 @@ impl Session {

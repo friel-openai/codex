@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/compression.rs b/codex-rs/rollout/src/compression.rs
-index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee51628d7a 100644
+index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d41113a8a 100644
 --- a/codex-rs/rollout/src/compression.rs
 +++ b/codex-rs/rollout/src/compression.rs
-@@ -375,8 +375,6 @@ mod worker {
+@@ -374,8 +374,6 @@ mod worker {
      use std::fs::Permissions;
      use std::io;
      use std::io::Write;
@@ -11,7 +11,7 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
      use std::path::Path;
      use std::path::PathBuf;
      use std::sync::Arc;
-@@ -391,6 +389,8 @@ mod worker {
+@@ -390,6 +388,8 @@ mod worker {
      use tokio::task::JoinSet;
 
      use crate::ARCHIVED_SESSIONS_SUBDIR;
@@ -20,7 +20,7 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
      use crate::SESSIONS_SUBDIR;
 
      use super::RolloutCompressionTrigger;
-@@ -607,6 +607,7 @@ mod worker {
+@@ -559,6 +559,7 @@ mod worker {
              for root in [
                  codex_home.join(ARCHIVED_SESSIONS_SUBDIR),
                  codex_home.join(SESSIONS_SUBDIR),
@@ -28,7 +28,7 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
              ] {
                  if started_at.elapsed() >= WORKER_MAX_RUNTIME {
                      stats.time_budget_exhausted = true;
-@@ -718,6 +719,13 @@ mod worker {
+@@ -689,6 +690,13 @@ mod worker {
          let mut stack = vec![root.to_path_buf()];
          let mut jobs = JoinSet::new();
          while let Some(dir) = stack.pop() {
@@ -42,7 +42,7 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
              if started_at.elapsed() >= WORKER_MAX_RUNTIME {
                  stats.time_budget_exhausted = true;
                  break;
-@@ -786,27 +794,39 @@ mod worker {
+@@ -757,27 +765,39 @@ mod worker {
                      metrics::file(trigger, "skipped_unreadable_meta");
                      continue;
                  };
@@ -101,15 +101,17 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
                      Err(err) => {
                          stats.scan_errors = true;
                          let reason = err
-@@ -862,6 +882,7 @@ mod worker {
+@@ -833,7 +853,8 @@ mod worker {
                      // Blocking work retains maintenance ownership even if the async worker exits.
                      let result = compress_rollout_if_cold_blocking(
                          path.as_path(),
+-                        &pass,
 +                        before,
-                         &writer_locks,
++                        &writer_locks,
                          thread_id,
                          &maintenance,
-@@ -878,6 +899,31 @@ mod worker {
+                         trigger,
+@@ -849,6 +870,31 @@ mod worker {
 
      type CompressionJobResult = (PathBuf, Duration, io::Result<CompressionMeasurement>);
 
@@ -141,15 +143,17 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
      #[derive(Debug, Clone, Copy, PartialEq, Eq)]
      enum CompressionOutcome {
          Compressed,
-@@ -964,6 +1010,7 @@ mod worker {
+@@ -935,7 +981,8 @@ mod worker {
 
      fn compress_rollout_if_cold_blocking(
          path: &Path,
+-        pass: &CompressionPass,
 +        before: FileState,
-         writer_locks: &Arc<crate::WriterLockCoordinator>,
++        writer_locks: &Arc<crate::WriterLockCoordinator>,
          thread_id: codex_protocol::ThreadId,
          maintenance: &crate::maintenance::RolloutCompressionMaintenanceGuard,
-@@ -976,21 +1023,18 @@ mod worker {
+         trigger: RolloutCompressionTrigger,
+@@ -947,21 +994,18 @@ mod worker {
                  /*compressed_bytes*/ None,
              ));
          }
@@ -180,7 +184,7 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
              return Ok(CompressionMeasurement::new(
                  CompressionOutcome::SkippedAlreadyCompressed,
                  source_bytes,
-@@ -1022,7 +1066,7 @@ mod worker {
+@@ -993,7 +1037,7 @@ mod worker {
                  let _ = resume.recv();
              }
          }
@@ -189,18 +193,21 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
              .inspect_err(|err| FailureMetric::File(trigger).record("encode_and_write", err))?
          {
              return Ok(CompressionMeasurement::new(
-@@ -1068,7 +1112,9 @@ mod worker {
+@@ -1039,9 +1083,10 @@ mod worker {
              .len();
 
          // Encoding and verification do not block writers. Coordination prevents writer
 -        // acquisition while we recheck, publish, and remove the original file.
+-        let Some(_publication_guard) = pass
+-            .writer_locks
 +        // acquisition while we recheck, publish, and remove the original file. Keep
 +        // this reservation for sealed segments too: repair, deletion, and immutable
 +        // fork readers use the same thread lock even when no append is possible.
-         let Some(_publication_guard) = writer_locks
++        let Some(_publication_guard) = writer_locks
              .try_acquire_for_publication(thread_id)
              .inspect_err(|err| FailureMetric::File(trigger).record("writer_lock", err))?
-@@ -1120,8 +1166,14 @@ mod worker {
+         else {
+@@ -1092,8 +1137,14 @@ mod worker {
                  /*compressed_bytes*/ None,
              ));
          }
@@ -215,7 +222,7 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
          Ok(CompressionMeasurement::new(
              CompressionOutcome::Compressed,
              source_bytes,
-@@ -1129,16 +1181,18 @@ mod worker {
+@@ -1101,16 +1152,18 @@ mod worker {
          ))
      }
 
@@ -236,7 +243,7 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
              Ok(metadata) => metadata,
              Err(err) if err.kind() == io::ErrorKind::NotFound => {
                  return Ok(ColdFileState::NotCold(None));
-@@ -1148,13 +1202,21 @@ mod worker {
+@@ -1120,13 +1173,21 @@ mod worker {
          if !metadata.is_file() {
              return Ok(ColdFileState::NotCold(None));
          }
@@ -259,7 +266,7 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
          };
          if !is_cold(modified) {
              return Ok(ColdFileState::NotCold(Some(state)));
-@@ -1167,29 +1229,58 @@ mod worker {
+@@ -1139,29 +1200,58 @@ mod worker {
      }
 
      fn same_file_state(path: &Path, expected: &FileState) -> io::Result<bool> {
@@ -330,7 +337,7 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
          // Preserve fast byte-bound checks for paginated history without decoding the whole file.
          encoder.set_pledged_src_size(Some(input.metadata()?.len()))?;
          if !copy_until_foreground(&mut input, &mut encoder, maintenance)? {
-@@ -1236,6 +1327,7 @@ mod worker {
+@@ -1208,6 +1298,7 @@ mod worker {
          for root in [
              codex_home.join(SESSIONS_SUBDIR),
              codex_home.join(ARCHIVED_SESSIONS_SUBDIR),
@@ -338,7 +345,7 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
          ] {
              if maintenance.should_yield()? {
                  break;
-@@ -1263,6 +1355,12 @@ mod worker {
+@@ -1235,6 +1326,12 @@ mod worker {
          }
          let mut stack = vec![root.to_path_buf()];
          while let Some(dir) = stack.pop() {
@@ -351,11 +358,15 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
              if maintenance.should_yield()? {
                  return Ok(errors);
              }
-@@ -1303,7 +1401,12 @@ mod worker {
-                     && path
-                         .file_name()
-                         .and_then(OsStr::to_str)
--                        .is_some_and(|name| name.ends_with(TEMP_SUFFIX))
+@@ -1272,8 +1369,15 @@ mod worker {
+                     continue;
+                 }
+                 if file_type.is_file()
+-                    && let Some(name) = path.file_name().and_then(OsStr::to_str)
+-                    && name.ends_with(TEMP_SUFFIX)
++                    && path
++                        .file_name()
++                        .and_then(OsStr::to_str)
 +                        .is_some_and(|name| {
 +                            name.ends_with(TEMP_SUFFIX)
 +                                && (root.file_name()
@@ -363,8 +374,8 @@ index 2a44c28506b6410228b2151b6a42568adde89b67..f8019236fa799ba825ef932c0a493bee
 +                                    || name.starts_with("rollout-compress-"))
 +                        })
                  {
-                     let stale = entry
-                         .metadata()
+                     let stale = name.starts_with(LOCKED_TEMP_PREFIX)
+                         || entry
 diff --git a/codex-rs/rollout/src/compression/segment_tests.rs b/codex-rs/rollout/src/compression/segment_tests.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..553346d9b969605db647d39d95f4b3e3d7d407ca
@@ -764,7 +775,7 @@ index 0000000000000000000000000000000000000000..553346d9b969605db647d39d95f4b3e3
 +    Ok(())
 +}
 diff --git a/codex-rs/rollout/src/compression_tests.rs b/codex-rs/rollout/src/compression_tests.rs
-index 3214b615e5fcd92bbefe40db4170da0ab4821ef9..2cfeac465b9965654b2957fc7a7f4030d80d4336 100644
+index 8ddf76a2d9e8bcfc50565d82da07003e2369526f..045486ce0fa1b65de55a933ebdcf0d3b65397cf0 100644
 --- a/codex-rs/rollout/src/compression_tests.rs
 +++ b/codex-rs/rollout/src/compression_tests.rs
 @@ -32,6 +32,9 @@ use crate::append_rollout_item_to_path;
@@ -1862,7 +1873,7 @@ index e833c6bb9835abaa2cd84af150b3b243b3fbe0f3..004e7cb666bb02af8e455d0c914b7dcd
      if before.len() != after.len() || before.modified()? != after.modified()? {
          return Ok(false);
 diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
-index c6cece5b04d64c835920b1daebe341b2cf7c8648..71adb06b6cb5799e4638d67085d30db1c79b4928 100644
+index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb527210ba6c 100644
 --- a/codex-rs/thread-store/src/local/model_context_tests.rs
 +++ b/codex-rs/thread-store/src/local/model_context_tests.rs
 @@ -311,6 +311,15 @@ async fn active_scan_limit_yields_to_unmarked_paginated_compatibility_reader() {
@@ -2325,10 +2336,10 @@ index 498316084f3f0a2234b68a2932ea5b5fc35ddf23..ff07073e6e2ed0f1745d629db02d9d30
      })
      .collect::<Vec<_>>();
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 78ae92cfd45060365ff8d24f25777f1a6e468a5d..35cdacfffcf1cc05eeafa750be262f3f669c0ea6 100644
+index a0b4fe334178700fa62d0ffb36d2eec1cd5cdc60..7f8a26543a8ba1ba0946328f8db9a9b6eddc4c25 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -542,10 +542,11 @@ async fn existing_legacy_projection(
+@@ -562,10 +562,11 @@ async fn existing_legacy_projection(
          break;
      }
 
@@ -2345,7 +2356,7 @@ index 78ae92cfd45060365ff8d24f25777f1a6e468a5d..35cdacfffcf1cc05eeafa750be262f3f
      let db_path = store.config.sqlite.thread_history_db_path();
      let db_exists = tokio::fs::try_exists(db_path)
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 1f0ccaf2a8e4704f76aac7d65cc2397ce8192934..a0206fd5907c23e0ce96ae48bfb007fb04b69560 100644
+index c2f11a67cadd39e4889a2a3c7817f37c28d40523..d11746b69b7f9a9396a4ef3da273cb31ea733c6f 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -519,6 +519,11 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
@@ -2463,10 +2474,10 @@ index 1f0ccaf2a8e4704f76aac7d65cc2397ce8192934..a0206fd5907c23e0ce96ae48bfb007fb
      let mut creation_order_params =
          updated_item_params(child_id, /*after_updated_at_ordinal*/ 0);
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index 3e41d0afd60d5c85f089806c3786975ee52300f4..7bfa5d3d61a26b5fadeaeec63fb53d1eebfcdb76 100644
+index 424d635bdc0dd5b5fb33f50c0f9de1cef3bdbee7..3a5508a1ebb204f775323869e461bf8778d62db7 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -245,6 +245,7 @@ pub(super) async fn page_indexed_turn_rows(
+@@ -265,6 +265,7 @@ pub(super) async fn page_indexed_turn_rows(
          r#"
  SELECT
      turn_id,
@@ -2475,10 +2486,10 @@ index 3e41d0afd60d5c85f089806c3786975ee52300f4..7bfa5d3d61a26b5fadeaeec63fb53d1e
      status,
      error_json,
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization.rs b/codex-rs/thread-store/src/local/thread_history_materialization.rs
-index f7cf5fd8d7460bf5341e84554df5585ab44dff8b..42e77fe2409faa5f2f1740a2a0e113c94ee2485b 100644
+index 98ef3fb5c521867ec6aa3af2f3c1c6fc4f7461c0..d8ca18674bb2d28728bf113ca2187dadeecd91da 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization.rs
-@@ -808,7 +808,7 @@ fn thread_history_error(err: impl std::fmt::Display) -> ThreadStoreError {
+@@ -810,7 +810,7 @@ fn thread_history_error(err: impl std::fmt::Display) -> ThreadStoreError {
      }
  }
 
@@ -2487,7 +2498,7 @@ index f7cf5fd8d7460bf5341e84554df5585ab44dff8b..42e77fe2409faa5f2f1740a2a0e113c9
      batches: tokio::sync::mpsc::Receiver<Vec<Vec<u8>>>,
      pending_lines: std::vec::IntoIter<Vec<u8>>,
      worker: Option<tokio::task::JoinHandle<io::Result<()>>>,
-@@ -816,7 +816,7 @@ struct LegacyProjectionReader {
+@@ -818,7 +818,7 @@ struct LegacyProjectionReader {
  }
 
  impl LegacyProjectionReader {
@@ -2496,7 +2507,7 @@ index f7cf5fd8d7460bf5341e84554df5585ab44dff8b..42e77fe2409faa5f2f1740a2a0e113c9
          loop {
              if let Some(line) = self.pending_lines.next() {
                  return Ok(Some(line));
-@@ -836,7 +836,7 @@ impl LegacyProjectionReader {
+@@ -838,7 +838,7 @@ impl LegacyProjectionReader {
      }
  }
 

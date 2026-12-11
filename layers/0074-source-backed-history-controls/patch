@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 64d6ba2808460acaf876b90d747539eb04a556ff..6afafb53cf3c1943df629709ec86fb30814039aa 100644
+index 5c5e1643de0c4d961bfb4f4347dc7b0ca04b7f06..6d289cb8118bcb5cacf650fba00326c9ba7d1435 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -220,6 +220,71 @@ async fn descending_turn_page_depends_on_ancestor_start_not_root_checkpoint() {

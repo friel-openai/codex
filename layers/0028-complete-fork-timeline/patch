@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 1f5d3ce0046c776851371bfbe1bf801177ca98ed..837ebf23cf6ffd314ccad2d155b0cbbf600c587e 100644
+index 9b6f89f7b3d856858f3ae4619ededd2bb5b1a22e..9dd9d0d88a9782229e3b1be236f0a2d513a5d4c2 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-@@ -3739,6 +3739,7 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
+@@ -3731,6 +3731,7 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
          for (method, field) in [
              ("thread/revert", "beforeTurnId"),
              ("thread/fork", "lastTurnId"),
@@ -11,7 +11,7 @@ index 1f5d3ce0046c776851371bfbe1bf801177ca98ed..837ebf23cf6ffd314ccad2d155b0cbbf
              let id = mcp
                  .send_raw_request(
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-index 02e54c90d2e3bcf57a991cdd89d50bc7927e3953..fdd89ef49d95686b4926ee0f634386679a36c3db 100644
+index d02b613a7f5f9902af6e63b08ff543e9cd1403d1..9b696f9026490123db1501e0d93406dd4b65876f 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 @@ -4,17 +4,24 @@ use app_test_support::TestAppServer;
@@ -39,7 +39,7 @@ index 02e54c90d2e3bcf57a991cdd89d50bc7927e3953..fdd89ef49d95686b4926ee0f63438667
  use codex_protocol::protocol::EventMsg;
  use codex_protocol::protocol::ItemCompletedEvent;
  use codex_protocol::protocol::SessionSource;
-@@ -391,3 +398,206 @@ async fn realtime_list_reads_only_frames_sealed_on_the_paginated_fork() -> Resul
+@@ -393,3 +400,206 @@ async fn realtime_list_reads_only_frames_sealed_on_the_paginated_fork() -> Resul
      }
      Ok(())
  }
@@ -247,12 +247,12 @@ index 02e54c90d2e3bcf57a991cdd89d50bc7927e3953..fdd89ef49d95686b4926ee0f63438667
 +    Ok(())
 +}
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap b/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
-index 7c63f21e1555232896fcf8a29b678615e46f34be..e8fe231a4af33f2d6d01b0333178f7f8fad588c5 100644
+index 5d3b9d2984d96df3bede5cd72be1e5df482800f1..35f25c35beb83088737aaa350d8b10306fee2250 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__compact__compaction_cold_resume_after_completion.snap
-@@ -12,7 +12,23 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
-     [01] <PERMISSIONS_INSTRUCTIONS>
-     [02] <COLLABORATION_MODE>
+@@ -16,7 +16,23 @@ Scenario: Real paginated mid-turn compaction and cold resume from the bounded su
+         - message_user: Ask the user questions.
+         </tools>
  02:message/developer:
 -    <MULTI_AGENT_ROLE>
 +    You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
@@ -788,10 +788,10 @@ index e524ac584236b0473589cb8441ce31af857402e5..03e7b6fca6e7bb3ba3525297598499a8
  }
 
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 3849df6fa6ec0be572cc899004952ecbacd8ce70..cf876de926502ebbbc948c9cb569043aef83067b 100644
+index 81e90378ea6fafa724002f2253691e33d807482e..73d0562c54f525ad7472cb11279ab297d6520a34 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -129,6 +129,51 @@ WHERE next_rollout_byte_offset >= 0
+@@ -138,6 +138,51 @@ WHERE next_rollout_byte_offset >= 0
          .await
          .map_err(thread_history_error)?;
      }
@@ -843,7 +843,7 @@ index 3849df6fa6ec0be572cc899004952ecbacd8ce70..cf876de926502ebbbc948c9cb569043a
      for statement in [
          r#"
  CREATE TRIGGER IF NOT EXISTS frodex_thread_turns_projection_insert
-@@ -214,6 +259,61 @@ BEGIN
+@@ -223,6 +268,61 @@ BEGIN
          ELSE next_rollout_byte_offset
      END
      WHERE thread_id = OLD.thread_id;
@@ -905,7 +905,7 @@ index 3849df6fa6ec0be572cc899004952ecbacd8ce70..cf876de926502ebbbc948c9cb569043a
  END
          "#,
      ] {
-@@ -396,9 +496,11 @@ pub(super) async fn publish_staged_projection(
+@@ -405,9 +505,11 @@ pub(super) async fn publish_staged_projection(
              ),
          });
      }
@@ -981,7 +981,7 @@ index 82050a69f55b48ac15806b44ad3ddd732587cd10..26a2a78d70f16adb607a0858cc3d5874
                          class,
                      },
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 9a1b83b8f573d19ba764f930d08a8d037531dc08..1f0ccaf2a8e4704f76aac7d65cc2397ce8192934 100644
+index 2c25cf5453d07da6e79e0c5d583a2609325ba15c..c2f11a67cadd39e4889a2a3c7817f37c28d40523 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -41,6 +41,8 @@ use crate::SortDirection;
@@ -1946,7 +1946,7 @@ index 9a1b83b8f573d19ba764f930d08a8d037531dc08..1f0ccaf2a8e4704f76aac7d65cc2397c
      );
  }
 
-@@ -4339,6 +5246,59 @@ fn rollout_path(home: &std::path::Path, thread_id: ThreadId) -> std::path::PathB
+@@ -4344,6 +5251,59 @@ fn rollout_path(home: &std::path::Path, thread_id: ThreadId) -> std::path::PathB
      ))
  }
 
@@ -2815,12 +2815,12 @@ index 0000000000000000000000000000000000000000..df7a7bdebb66cb789fc04ef923d0f4c2
 +    })
 +}
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index ef061e585f4fce6e84156766f07844387ae784dd..3e41d0afd60d5c85f089806c3786975ee52300f4 100644
+index b440180efc96a1f70ad5e717c4cf0c0090d4df6f..424d635bdc0dd5b5fb33f50c0f9de1cef3bdbee7 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -130,7 +130,11 @@ WHERE thread_id =
-         );
-         query.push_bind(segment.rollout_id().to_string());
+@@ -147,7 +147,11 @@ pub(super) async fn page_turn_rows(
+             query.push(" AND turn_id = ").push_bind(turn_id);
+         }
          push_segment_range(&mut query, segment, ordinal_column)?;
 -        push_newer_turn_shadow_predicates(&mut query, segment, &lineage.segments()[segment_index + 1..])?;
 +        push_newer_turn_shadow_predicates(
@@ -2831,7 +2831,7 @@ index ef061e585f4fce6e84156766f07844387ae784dd..3e41d0afd60d5c85f089806c3786975e
          push_cursor_clause(&mut query, direction, segment_cursor, ordinal_column)?;
          push_order_and_limit(&mut query, direction, remaining, ordinal_column);
          if matches!(items_view, StoredTurnItemsView::Summary) {
-@@ -645,13 +649,30 @@ WHERE thread_id =
+@@ -665,13 +669,30 @@ WHERE thread_id =
              segment_cursor,
              ordinal_column,
          )?;
@@ -2866,7 +2866,7 @@ index ef061e585f4fce6e84156766f07844387ae784dd..3e41d0afd60d5c85f089806c3786975e
              }
          }
      }
-@@ -671,7 +692,11 @@ fn segments_from_cursor<'a>(
+@@ -691,7 +712,11 @@ fn segments_from_cursor<'a>(
  ) -> ThreadStoreResult<Vec<(usize, &'a RolloutLineageSegment, Option<&'a HistoryCursor>)>> {
      let segments = lineage.segments();
      if segments.is_empty() {
@@ -2879,7 +2879,7 @@ index ef061e585f4fce6e84156766f07844387ae784dd..3e41d0afd60d5c85f089806c3786975e
      }
      let cursor_index = cursor
          .map(|cursor| {
-@@ -945,10 +970,15 @@ mod tests {
+@@ -965,10 +990,15 @@ mod tests {
      #[test]
      fn cursor_selects_same_thread_segment_by_ordinal_range() {
          let thread_id = ThreadId::default();
@@ -2897,7 +2897,7 @@ index ef061e585f4fce6e84156766f07844387ae784dd..3e41d0afd60d5c85f089806c3786975e
          let cursor = HistoryCursor {
              requested_thread_id: thread_id,
              root_rollout_id: thread_id,
-@@ -968,10 +998,15 @@ mod tests {
+@@ -988,10 +1018,15 @@ mod tests {
      #[test]
      fn cursor_rejects_overlapping_same_thread_segments() {
          let thread_id = ThreadId::default();

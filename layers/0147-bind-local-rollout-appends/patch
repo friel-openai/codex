@@ -442,10 +442,10 @@ index 9b71d08f340e3cc43ecd0a744d2020efa267d439..2d09e7e4ab95a9adcc643aff1a44be67
      let is_flush = matches!(&write_op, RolloutWriteOp::Flush);
      let write_op = match write_op {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 7fc1d66d8c1d0b3bdba9a0fc1471dbb262bd089e..63ad83b18a0189743322b62e4233f051e32b9db3 100644
+index 150f230aa0c60a1125bcff7c092bbb5d5e896b4a..e608271d14fa8d62b883f2e41f8bee231144ab34 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -223,6 +223,9 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
+@@ -226,6 +226,9 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
 
  type WriterLockGuard = Arc<codex_rollout::WriterLockGuard>;
 
@@ -455,7 +455,7 @@ index 7fc1d66d8c1d0b3bdba9a0fc1471dbb262bd089e..63ad83b18a0189743322b62e4233f051
  fn writer_lock_error(error: std::io::Error) -> ThreadStoreError {
      if error.kind() == std::io::ErrorKind::WouldBlock {
          ThreadStoreError::Conflict {
-@@ -1314,6 +1317,37 @@ impl LocalThreadStore {
+@@ -1321,6 +1324,37 @@ impl LocalThreadStore {
          Ok((lifecycle, reader))
      }
 
@@ -493,7 +493,7 @@ index 7fc1d66d8c1d0b3bdba9a0fc1471dbb262bd089e..63ad83b18a0189743322b62e4233f051
      pub(crate) async fn live_persistence_mode(
          &self,
          thread_id: ThreadId,
-@@ -1728,22 +1762,14 @@ impl ThreadStore for LocalThreadStore {
+@@ -1735,22 +1769,14 @@ impl ThreadStore for LocalThreadStore {
      }
 
      fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
@@ -518,7 +518,7 @@ index 7fc1d66d8c1d0b3bdba9a0fc1471dbb262bd089e..63ad83b18a0189743322b62e4233f051
      }
 
      fn stage_pending_thread_metadata(
-@@ -1791,14 +1817,14 @@ impl ThreadStore for LocalThreadStore {
+@@ -1798,14 +1824,14 @@ impl ThreadStore for LocalThreadStore {
          params: ResumeThreadParams,
      ) -> ThreadStoreFuture<'_, Arc<Vec<RolloutItem>>> {
          Box::pin(async move {

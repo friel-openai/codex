@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/message_processor.rs b/codex-rs/app-server/src/message_processor.rs
-index 7725241a457b5555dccc6a333a25d1705ec5b9b1..52c89c0ddff47841e1d39204e741fef922caeef9 100644
+index 9bcc66d3d1c8378c17bab600bbb0fd12c901d761..037073839d79fd733d7189628620b722075c8422 100644
 --- a/codex-rs/app-server/src/message_processor.rs
 +++ b/codex-rs/app-server/src/message_processor.rs
-@@ -1185,6 +1185,7 @@ impl MessageProcessor {
+@@ -1187,6 +1187,7 @@ impl MessageProcessor {
              _ => None,
          };
          let serialization_scope = codex_request.serialization_scope();
@@ -10,7 +10,7 @@ index 7725241a457b5555dccc6a333a25d1705ec5b9b1..52c89c0ddff47841e1d39204e741fef9
          let error_request_id = connection_request_id.clone();
          let rpc_gate = Arc::clone(&session.rpc_gate);
          let processor = Arc::clone(self);
-@@ -1221,7 +1222,8 @@ impl MessageProcessor {
+@@ -1223,7 +1224,8 @@ impl MessageProcessor {
                  }
              }
              .instrument(span),
@@ -21,14 +21,18 @@ index 7725241a457b5555dccc6a333a25d1705ec5b9b1..52c89c0ddff47841e1d39204e741fef9
          if let Some(scope) = serialization_scope {
              let (key, access) = RequestSerializationQueueKey::from_scope(connection_id, scope);
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 735ff874857db37ce8c96954acb4d1837f4fb661..9985f73644845d6773e2b97f142a6e54a1362cfb 100644
+index 500a7973d4176ff8c068a1d6f778146829e8d010..d7402e5f10e152a2e57ccc05e8df5531150cac9a 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -3936,18 +3936,20 @@ impl ThreadRequestProcessor {
-                 "ephemeral threads do not support includeTurns".to_string(),
-             ));
-         }
--
+@@ -3990,17 +3990,25 @@ impl ThreadRequestProcessor {
+             .load_persisted_thread_for_read(thread_id, /*include_turns*/ false)
+             .await?;
+         let config_snapshot = loaded_thread.configured_snapshot().await;
++        if include_turns && config_snapshot.ephemeral {
++            return Err(ThreadReadViewError::InvalidRequest(
++                "ephemeral threads do not support includeTurns".to_string(),
++            ));
++        }
 +        let fallback_thread =
 +            build_thread_from_loaded_snapshot(thread_id, &config_snapshot, loaded_thread);
          let mut thread = if let Some(mut thread) = persisted {
@@ -54,7 +58,7 @@ index 735ff874857db37ce8c96954acb4d1837f4fb661..9985f73644845d6773e2b97f142a6e54
              if !include_turns {
                  if let Some(title) = display_thread_title(
                      thread.history_mode,
-@@ -3960,9 +3962,9 @@ impl ThreadRequestProcessor {
+@@ -4013,9 +4021,9 @@ impl ThreadRequestProcessor {
              }
              thread
          } else {
@@ -66,7 +70,7 @@ index 735ff874857db37ce8c96954acb4d1837f4fb661..9985f73644845d6773e2b97f142a6e54
          self.attach_thread_name(thread_id, &mut thread).await;
          if include_turns {
              thread.turns = match thread.history_mode {
-@@ -5040,6 +5042,15 @@ impl ThreadRequestProcessor {
+@@ -5106,6 +5114,15 @@ impl ThreadRequestProcessor {
          thread_store: &dyn ThreadStore,
          thread_id: ThreadId,
      ) -> Result<(Option<String>, Option<String>), JSONRPCErrorError> {
@@ -155,10 +159,10 @@ index b520927c25671ecb23944416e1cea9671748b7fb..18b61b46a2a708dc88a9828c7770b0f0
                  RequestSerializationQueueKey::Thread { thread_id } => Some(thread_id.as_str()),
                  _ => None,
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index a9ca130a13dd039f153f44eda15fe06749c9a63e..b99b04aac2d7d7a8894cb57a6518a480718bc81a 100644
+index 2c78c347526a370b9f8602bdb5c8e267e9d1e6e6..a646e30048c6ab73eef9451178945396e8b3279f 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1298,6 +1298,16 @@ impl LocalThreadStore {
+@@ -1305,6 +1305,16 @@ impl LocalThreadStore {
          .await
      }
 
@@ -176,10 +180,10 @@ index a9ca130a13dd039f153f44eda15fe06749c9a63e..b99b04aac2d7d7a8894cb57a6518a480
      pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
          self.await_automatic_rollout_migration(params.thread_id)
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index cf876de926502ebbbc948c9cb569043aef83067b..cd1721ce67c853f28b7eab87333132fb86c769dd 100644
+index 73d0562c54f525ad7472cb11279ab297d6520a34..75685502834f4551214266d17294ca580af88a25 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -29,6 +29,7 @@ pub(super) use read::list_items;
+@@ -31,6 +31,7 @@ pub(super) use read::list_items;
  pub(super) use read::list_segmented_legacy_items;
  pub(super) use read::list_segmented_legacy_turns;
  pub(super) use read::list_turns;
@@ -188,10 +192,10 @@ index cf876de926502ebbbc948c9cb569043aef83067b..cd1721ce67c853f28b7eab87333132fb
  pub(super) use realtime::list_timeline;
  pub(super) use realtime_stream::has_canonical_realtime_session;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 35cdacfffcf1cc05eeafa750be262f3f669c0ea6..0d222ad6763fa08ddbd1d20a18ce537604a17727 100644
+index 7f8a26543a8ba1ba0946328f8db9a9b6eddc4c25..a80c7ae43bd9dcd45e6770099bca7e5cb8fb232c 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -143,6 +143,49 @@ pub(in crate::local) async fn list_turns(
+@@ -146,6 +146,49 @@ pub(in crate::local) async fn list_turns(
      list_turns_from_lineage(store, params, &lineage).await
  }
 
@@ -242,7 +246,7 @@ index 35cdacfffcf1cc05eeafa750be262f3f669c0ea6..0d222ad6763fa08ddbd1d20a18ce5376
      store: &LocalThreadStore,
      params: ListTurnsParams,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index a0206fd5907c23e0ce96ae48bfb007fb04b69560..6e3d1807fc7cd9c2beeb74437f66632ea265b324 100644
+index d11746b69b7f9a9396a4ef3da273cb31ea733c6f..214e0ea02bdb4645311626ac7dd9ea6fbbf0cce5 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -2893,6 +2893,27 @@ async fn list_items_update_ordinals_use_selected_rollout_id() {

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index 06e5b2391bd625ce32afd5e56816242847471ac2..420c21e88220cdf4fc0296d881357063bc792659 100644
+index 43ee1d2b3a9c80d70852536ae7386a72d49440b3..a28ff2cde7e3e9e43df39eb07404a90da2a3fd83 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
-@@ -32,6 +32,10 @@ unreadable, or blank. It never falls back to the other memory version.
+@@ -108,6 +108,10 @@ A single record can be large, so the response size in bytes varies.
  Pass `currentAccountOnly: true` on `thread/list` or `thread/search` to scope local
  discovery to the current ChatGPT login. Newly created threads record that discovery
  is account-scoped, and each recorded creator user or account ID must match.

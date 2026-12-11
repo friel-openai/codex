@@ -1,5 +1,5 @@
 diff --git a/codex-rs/ext/goal/tests/goal_extension_backend.rs b/codex-rs/ext/goal/tests/goal_extension_backend.rs
-index b526633370d45a9ac65646aeed839a41c2b5d0f8..5a2d4a69c0355c57946482f13cc6ce0bb399ca6e 100644
+index ddeb81e1efd162e5210ec5143412a2b3651528ca..72bcf9259faa90145305e07189e0ec00358b57df 100644
 --- a/codex-rs/ext/goal/tests/goal_extension_backend.rs
 +++ b/codex-rs/ext/goal/tests/goal_extension_backend.rs
 @@ -135,7 +135,7 @@ async fn installed_goal_tools_accept_full_sixteen_thousand_character_objective()
@@ -11,7 +11,7 @@ index b526633370d45a9ac65646aeed839a41c2b5d0f8..5a2d4a69c0355c57946482f13cc6ce0b
      assert_eq!(result["goal"]["objective"], objective);
      assert_eq!(
          result["goal"]["objective"]
-@@ -165,7 +165,7 @@ async fn installed_goal_tools_ignore_legacy_maximum_token_budget() -> anyhow::Re
+@@ -166,7 +166,7 @@ async fn installed_goal_tools_ignore_legacy_maximum_token_budget() -> anyhow::Re
      );
 
      let output = create_tool.handle(invocation.clone()).await?;
@@ -20,7 +20,7 @@ index b526633370d45a9ac65646aeed839a41c2b5d0f8..5a2d4a69c0355c57946482f13cc6ce0b
      assert_eq!(None, result["goal"].get("tokenBudget"));
      assert_eq!(None, result.get("remainingTokens"));
      assert_eq!(
-@@ -246,7 +246,7 @@ async fn installed_get_goal_reads_legacy_budget() -> anyhow::Result<()> {
+@@ -247,7 +247,7 @@ async fn installed_get_goal_reads_legacy_budget() -> anyhow::Result<()> {
      let invocation = tool_call("get_goal", "call-get-goal", json!({}));
 
      let output = get_tool.handle(invocation.clone()).await?;
@@ -29,7 +29,7 @@ index b526633370d45a9ac65646aeed839a41c2b5d0f8..5a2d4a69c0355c57946482f13cc6ce0b
      assert_eq!(
          result,
          json!({
-@@ -288,7 +288,7 @@ async fn completed_unbudgeted_goal_omits_budget_output_fields() -> anyhow::Resul
+@@ -289,7 +289,7 @@ async fn completed_unbudgeted_goal_omits_budget_output_fields() -> anyhow::Resul
      );
 
      let output = update_tool.handle(invocation.clone()).await?;

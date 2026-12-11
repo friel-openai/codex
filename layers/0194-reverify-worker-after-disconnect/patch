@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/agents_md.rs b/codex-rs/core/src/agents_md.rs
-index 81456cb6f92e7f093e9c346630aa98ba61cedbcc..fd0d7a87537f49e28c41bb0fe268442b3f94cd6a 100644
+index 80c88bafd5f1a5bddb0eca4cb2f87769c9901e51..04011f58353af9196a659b9e8de5fdc2209fb2ed 100644
 --- a/codex-rs/core/src/agents_md.rs
 +++ b/codex-rs/core/src/agents_md.rs
-@@ -676,6 +676,14 @@ impl LoadedAgentsMd {
+@@ -675,6 +675,14 @@ impl LoadedAgentsMd {
              .all(|entry| self.entries.contains(entry))
      }
 
@@ -90,10 +90,10 @@ index e9b650501652a6356388fb3fbce6884bbae847bd..a184220309ca77be3efe145896f4b067
              return false;
          }
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 676c6082bb6b22decf82175a04794406bd8d688b..b2e8f7a00a768bf14c660563891f69996ceb9f29 100644
+index 27c06ad0d3ef6de1fa2581f44c1c69c23f9df7c6..8e91972cef9eb349acf66b10aa728c6d7ca0110a 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -2998,6 +2998,22 @@ impl TurnEnvironmentState {
+@@ -3055,6 +3055,22 @@ impl TurnEnvironmentState {
              .map(|recovery| &recovery.rejection)
      }
 
@@ -175,10 +175,10 @@ index 42982b944ac694d0e4c53fbf03e5b8dc4f3e500b..11f405c984287ffc7a8db363c3d84136
  async fn pending_initial_verification_remains_eligible_until_registration_changes() {
      let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 4b4c99c1967f070df96784d3dcf17fde4fc5c843..af640662d6ab54d49e03ee55c4c67b10dec83d40 100644
+index 7bb8fb26edf2848dc57f5e52e7df7cfe01e9fe41..77afc7710e79a5511b1af5005d9cd2240dcc0da1 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
-@@ -432,11 +432,19 @@ impl Session {
+@@ -441,11 +441,19 @@ impl Session {
              return Ok(false);
          };
          let empty = crate::agents_md::LoadedAgentsMd::default();
@@ -204,7 +204,7 @@ index 4b4c99c1967f070df96784d3dcf17fde4fc5c843..af640662d6ab54d49e03ee55c4c67b10
                  environment_id: rejection.environment_id.clone(),
              }
 diff --git a/codex-rs/core/src/tools/handlers/unified_exec.rs b/codex-rs/core/src/tools/handlers/unified_exec.rs
-index 4e3ebf577c9bdc8227d75bae0c72ccf6b95fe3dc..63b6e6d6924d3e911ac9673eb2f838c568584626 100644
+index 17be16ac5acd413b4e2a7710947f6182a633e9ab..106ff3fcf2ad563aecd11ecff0b6d8777baea8e2 100644
 --- a/codex-rs/core/src/tools/handlers/unified_exec.rs
 +++ b/codex-rs/core/src/tools/handlers/unified_exec.rs
 @@ -1,4 +1,3 @@

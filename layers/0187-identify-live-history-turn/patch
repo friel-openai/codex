@@ -1,17 +1,17 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index db2bd083fe8a1515bcb5a86d66f35a3b5b929b69..b979ff31f2e2cc49d0daa91cf3c2930451199fc4 100644
+index 7266befcbc6251678732f1f12e11213bbdb48a98..6441d3991738c84a3552fced52d847c9645773b4 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4685,17 +4685,25 @@ impl ThreadRequestProcessor {
+@@ -4755,17 +4755,25 @@ impl ThreadRequestProcessor {
              }
-             turns.push(turn);
+             turns.push(ThreadTurnsListTurn { turn, metadata });
          }
 -        let has_live_running_thread = match loaded_thread.as_ref() {
 -            Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
 -            None => false,
 -        };
 -        normalize_thread_turns_status(
--            &mut turns,
+-            turns.iter_mut().map(|entry| &mut entry.turn),
 -            self.thread_watch_manager
 -                .loaded_status_for_thread(&thread_id.to_string())
 -                .await,
@@ -39,7 +39,7 @@ index db2bd083fe8a1515bcb5a86d66f35a3b5b929b69..b979ff31f2e2cc49d0daa91cf3c29304
          Ok(ThreadTurnsListResponse {
              data: turns,
              next_cursor: page.next_cursor,
-@@ -9972,8 +9980,12 @@ pub(super) fn normalize_thread_turns_status(
+@@ -10049,8 +10057,12 @@ pub(super) fn normalize_thread_turns_status<'a>(
      if matches!(status, ThreadStatus::Active { .. }) {
          return;
      }
@@ -54,13 +54,19 @@ index db2bd083fe8a1515bcb5a86d66f35a3b5b929b69..b979ff31f2e2cc49d0daa91cf3c29304
          }
      }
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-index 366d64523ca26bc3d25452760783233abbafbacf..3f21dcaaffacb4b9c0a9381d206f904aaa68e0dd 100644
+index e4663d07982842cf7f4c9870edd17f9090f9eedc..96e2d1cea88c507ae7a306d23482b57d96e3912c 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-@@ -2,6 +2,41 @@ use codex_app_server_protocol::JSONRPCErrorError;
+@@ -2,12 +2,39 @@ use codex_app_server_protocol::JSONRPCErrorError;
  use codex_thread_store::ThreadStoreError;
  use pretty_assertions::assert_eq;
 
+-impl super::ThreadRequestProcessor {
+-    pub(crate) async fn block_connection_registration(&self) -> impl Drop + '_ {
+-        self.thread_state_manager
+-            .block_connection_registration()
+-            .await
+-    }
 +#[test]
 +fn a_running_thread_does_not_revive_previously_unfinished_turns() {
 +    use codex_app_server_protocol::Turn;
@@ -94,8 +100,6 @@ index 366d64523ca26bc3d25452760783233abbafbacf..3f21dcaaffacb4b9c0a9381d206f904a
 +    assert_eq!(page, expected);
 +    super::interrupt_stale_turns(&mut page, Some("current"));
 +    assert_eq!(page, expected);
-+}
-+
+ }
+
  #[cfg(unix)]
- #[test]
- fn thread_cwd_rejects_invalid_utf8() {

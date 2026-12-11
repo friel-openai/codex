@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 111b1ea054fa994b03f554eb8dbd78c0d2651135..f50c26cb7c7fb905a28c3270b29ffb1560353db7 100644
+index 7925ba17e927018d3b2b1a1b4ce82249f28ce765..bf589a88a50c2cee1658ea16bf97307c0b49f703 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-@@ -3335,7 +3335,105 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
+@@ -3325,7 +3325,105 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                  cursor = page.next_cursor;
              }
              assert_eq!(turns, source_response.thread.turns);
@@ -109,7 +109,7 @@ index 111b1ea054fa994b03f554eb8dbd78c0d2651135..f50c26cb7c7fb905a28c3270b29ffb15
                  .request(|request_id| ClientRequest::ThreadResume {
                      request_id,
                      params: ThreadResumeParams {
-@@ -3345,6 +3443,41 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
+@@ -3335,6 +3433,41 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                      },
                  })
                  .await?;
@@ -152,7 +152,7 @@ index 111b1ea054fa994b03f554eb8dbd78c0d2651135..f50c26cb7c7fb905a28c3270b29ffb15
          mcp.start_turn_and_wait_for_completion(TurnStartParams {
              thread_id: forked_thread.id,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index f4c682f3fc7c1ba49b66bb888634be6c4adbf4e9..fad7cc55993232b857a0e5c1b78bd02c2a559b2a 100644
+index 726128610aae065be7138879dcba3918c2ee5029..3b4375a518fbf9d7d0d056ee903afd8dc2e51243 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -46,6 +46,112 @@ use crate::local::test_support::test_config;

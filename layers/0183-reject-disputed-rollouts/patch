@@ -19,10 +19,10 @@ index 384e268f7917b9dff37798dfcf70b22837ce72c5..4b5d13bd4e5a29ea745aef1066059fcd
          return Err(io::Error::new(
              io::ErrorKind::InvalidData,
 diff --git a/codex-rs/rollout/src/recorder_tests.rs b/codex-rs/rollout/src/recorder_tests.rs
-index cad428cc1cb33d939d3f463f149202be2e215436..1f9d51a8ea5ead6de50b5e1d727874fd2a323479 100644
+index 74dc528b34d05b18b9f7e888e2fca9d27894dec7..c18e38d3dcf8d12c83937352c8dd220bc9d846ed 100644
 --- a/codex-rs/rollout/src/recorder_tests.rs
 +++ b/codex-rs/rollout/src/recorder_tests.rs
-@@ -1821,7 +1821,7 @@ async fn ahead_checkpoint_preserves_plain_and_compressed_rollouts() -> std::io::
+@@ -1845,7 +1845,7 @@ async fn ahead_checkpoint_preserves_plain_and_compressed_rollouts() -> std::io::
              fs::write(source, &compressed)?;
          }
          let before = fs::read(source)?;
@@ -361,7 +361,7 @@ index cc9b6bb53c499c00efd40b88b68717ef71ea6d7a..71f05d9a6ba7f0e97d0836eb8eaa82d8
 +    assert_eq!(std::fs::read(&path).unwrap(), b"prefix");
 +}
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index e5a6e7b0f288848e9c63592fc6e686cafb32e81a..e8021ce39e2463525019a3a175621f54965f9f24 100644
+index f57f81d0b70a24d3b921ca483ea2ca9cc2298ec1..3b9108a27cb1d4c5d25f7d5c5d22de027639cb82 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 @@ -2912,13 +2912,7 @@ async fn latest_fork_reads_frozen_ancestor_cutoff_owned_by_another_store() {
@@ -404,7 +404,7 @@ index e5a6e7b0f288848e9c63592fc6e686cafb32e81a..e8021ce39e2463525019a3a175621f54
      assert_eq!(
          store
              .rebuild_history_projection(thread_id)
-@@ -7615,6 +7616,20 @@ SELECT
+@@ -7687,6 +7688,20 @@ SELECT
      assert_eq!(counts, (0, 0, 0));
  }
 
@@ -425,7 +425,7 @@ index e5a6e7b0f288848e9c63592fc6e686cafb32e81a..e8021ce39e2463525019a3a175621f54
  async fn projection_store(codex_home: &Path) -> LocalThreadStore {
      let config = test_config(codex_home);
      let state_db = codex_state::StateRuntime::init(
-@@ -8114,12 +8129,7 @@ async fn paginated_fork_reads_compressed_legacy_reference_without_materializing(
+@@ -8188,12 +8203,7 @@ async fn paginated_fork_reads_compressed_legacy_reference_without_materializing(
          panic!("source must start with metadata");
      };
      meta.meta.history_base = None;

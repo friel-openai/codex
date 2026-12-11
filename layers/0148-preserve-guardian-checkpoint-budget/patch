@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/context_manager/history.rs b/codex-rs/core/src/context_manager/history.rs
-index 96623d33808c01278a653705c259808e90ccf7b6..df9108a92a3da421c07a44613d0caa0aef454870 100644
+index c9deb9600f6f3d03364d19aba101cfc573b351d9..a5f89c5a87439a913aba9159514cccc32512ffb9 100644
 --- a/codex-rs/core/src/context_manager/history.rs
 +++ b/codex-rs/core/src/context_manager/history.rs
-@@ -478,6 +478,22 @@ impl ContextManager {
+@@ -572,6 +572,22 @@ impl ContextManager {
          retained_context: Option<&RetainedContext>,
          checkpoint: Option<&GuardianHistoryCheckpoint>,
          reviewer_compaction_hash: Option<&str>,
@@ -25,7 +25,7 @@ index 96623d33808c01278a653705c259808e90ccf7b6..df9108a92a3da421c07a44613d0caa0a
      ) {
          // A previously promoted checkpoint may have discarded the only complete transcript.
          // Unless independent review was explicitly selected, keep requiring parent context;
-@@ -542,11 +558,10 @@ impl ContextManager {
+@@ -636,11 +652,10 @@ impl ContextManager {
          if let Some(checkpoint) = checkpoint {
              history.reset(checkpoint.0.iter());
          } else {
@@ -40,7 +40,7 @@ index 96623d33808c01278a653705c259808e90ccf7b6..df9108a92a3da421c07a44613d0caa0a
                      .iter()
                      .filter(|entry| !is_guardian_context_message(&entry.item)),
              );
-@@ -854,12 +869,13 @@ impl ContextManager {
+@@ -948,12 +963,13 @@ impl ContextManager {
              item: Self::process_response_item_for_history(item, metadata, policy),
              metadata: metadata.cloned(),
          };
@@ -73,10 +73,10 @@ index c37e9306bb503f3ea1fd278490059dad74c809c8..a50eea74d5d14a5374d618091f1b9525
              }
          }
 diff --git a/codex-rs/core/src/session/rollout_reconstruction_tests.rs b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
-index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822751ce68d 100644
+index 26c0e7197ba97a5759d3ae5c878cbba4702f0b13..0f4e9560bfd5ae2261a775fab316e42f41e08a4e 100644
 --- a/codex-rs/core/src/session/rollout_reconstruction_tests.rs
 +++ b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
-@@ -455,19 +455,17 @@ fn assistant_message(text: &str) -> ResponseItem {
+@@ -464,19 +464,17 @@ fn assistant_message(text: &str) -> ResponseItem {
  }
 
  fn annotated(items: Vec<ResponseItem>) -> Vec<ResponseItemEnvelope> {
@@ -105,7 +105,7 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
  }
 
  fn retained_user_message(turn_id: &str, text: &str, order: u64) -> ResponseItemEnvelope {
-@@ -1116,12 +1114,17 @@ async fn modern_certified_checkpoint_rollback_preserves_authoritative_metadata(
+@@ -1178,12 +1176,17 @@ async fn modern_certified_checkpoint_rollback_preserves_authoritative_metadata(
      } else {
          kept
      };
@@ -125,7 +125,7 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
      if guardian_mode == GuardianContextMode::ThreadOwned {
          assert_eq!(bounded.retained_context, expected_retained);
          assert!(bounded.retained_context.user_messages_complete());
-@@ -2843,16 +2846,20 @@ async fn bounded_replay_matches_full_replay_after_empty_turn_compactions(
+@@ -2545,16 +2548,20 @@ async fn bounded_replay_matches_full_replay_after_empty_turn_compactions(
          bounded.guardian_history.as_ref(),
          Some(&codex_history::GuardianHistoryCheckpoint(vec![
              user_message("original task").into(),
@@ -154,7 +154,7 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
      if current {
          assert_eq!(
              bounded
-@@ -5174,7 +5181,12 @@ async fn assert_migration_checkpoint_reconstruction_after_rollback(
+@@ -4667,7 +4674,12 @@ async fn assert_migration_checkpoint_reconstruction_after_rollback(
          "a root retains the backup when checkpoint metadata omitted user evidence",
      );
      assert_eq!(before.retained_context, expected_retained);
@@ -168,7 +168,7 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
      assert_eq!(before.previous_turn_settings, previous_settings);
      assert_eq!(
          before.last_started_turn_id.as_deref(),
-@@ -5620,7 +5632,10 @@ async fn migration_preserves_post_completion_checkpoint_reconstruction() {
+@@ -5113,7 +5125,10 @@ async fn migration_preserves_post_completion_checkpoint_reconstruction() {
          let original = session
              .reconstruct_history_from_rollout(&turn_context, &items)
              .await;
@@ -180,7 +180,7 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
          assert_eq!(
              original.last_started_turn_id.as_deref(),
              Some("temporary-turn")
-@@ -5792,7 +5807,7 @@ async fn migration_preserves_worker_checkpoint_after_root_fork(
+@@ -5285,7 +5300,7 @@ async fn migration_preserves_worker_checkpoint_after_root_fork(
          } else {
              Vec::new()
          };
@@ -189,7 +189,7 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
          assert_eq!(
              serde_json::to_value(&before.retained_context).expect("serialize retained state"),
              json!({
-@@ -5933,7 +5948,8 @@ async fn migration_preserves_opaque_checkpoint_reviewer_fallback(producer_hash:
+@@ -5426,7 +5441,8 @@ async fn migration_preserves_opaque_checkpoint_reviewer_fallback(producer_hash:
      let before = session
          .reconstruct_history_from_rollout(&turn_context, &items)
          .await;
@@ -199,7 +199,7 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
      assert_eq!(before.guardian_history, Some(fallback.clone()),);
      assert_eq!(
          serde_json::to_value(&before.retained_context).expect("serialize retained context"),
-@@ -5968,7 +5984,7 @@ async fn migration_preserves_opaque_checkpoint_reviewer_fallback(producer_hash:
+@@ -5461,7 +5477,7 @@ async fn migration_preserves_opaque_checkpoint_reviewer_fallback(producer_hash:
                  ),
                  None,
              );
@@ -208,7 +208,7 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
              assert_eq!(state.history.retained_context(), &before.retained_context);
              assert_eq!(
                  state
-@@ -6225,11 +6241,30 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
+@@ -5718,11 +5734,30 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
          encrypted_content: "opaque".to_string(),
          internal_chat_message_metadata_passthrough: None,
      };
@@ -244,7 +244,7 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
      let guardian_baseline =
          codex_history::GuardianHistoryCheckpoint(vec![baseline_output.clone().into()]);
      let baseline = vec![opaque, baseline_output];
-@@ -6265,11 +6300,6 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
+@@ -5758,11 +5793,6 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
          })),
          RolloutItem::Compacted(Box::new(checkpoint)),
      ];
@@ -256,7 +256,7 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
      let mut context = turn_context.to_turn_context_item();
      context.turn_id = Some("C".to_string());
      items.extend(migration_user_turn_rollout(
-@@ -6282,14 +6312,14 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
+@@ -5775,14 +5805,14 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
      )));
      let (_, full, bounded) =
          migrate_checkpoint_fixture(home.path(), session.thread_id, &items).await;
@@ -274,10 +274,10 @@ index 339e1eee041e36dd0e30ced04461508e069a0705..a397e79610b6374eedd0cee7d6d5e822
          } else {
              codex_history::GuardianHistoryCheckpoint(Vec::new())
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 30588b124d94d98d7089d04b41cf47d4485c3b6c..ac857e68e70ccf3998730a3951762ba62fc8816a 100644
+index eaac789fbe7ce8a2abac3a761ea8754e305badda..861e2adec0d83d8c1b5502a308ea9d7f369a543b 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -5574,6 +5574,7 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren
+@@ -5589,6 +5589,7 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren
  -> anyhow::Result<()> {
      let home = tempfile::tempdir()?;
      let mut config = crate::config::test_config().await;

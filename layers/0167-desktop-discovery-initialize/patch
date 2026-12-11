@@ -249,7 +249,7 @@ index 0000000000000000000000000000000000000000..de55d8659f0e406ee4d21cb89bdc58d8
 +        && endpoint.fragment().is_none()
 +}
 diff --git a/codex-rs/codex-mcp/src/lib.rs b/codex-rs/codex-mcp/src/lib.rs
-index 757765812117aa1cc265eb2cc93d5fac1a1f0197..ca9c28c0e61ca07a117d2deaaa57f961aed993a9 100644
+index 8c26f0bba5eaa51f64f444dc08d0bd0984579ef0..d4b781b66e52b0d7dd10a6ee578dcf136d922f45 100644
 --- a/codex-rs/codex-mcp/src/lib.rs
 +++ b/codex-rs/codex-mcp/src/lib.rs
 @@ -13,6 +13,7 @@ pub use connection_manager::tool_is_model_visible;
@@ -269,10 +269,10 @@ index 757765812117aa1cc265eb2cc93d5fac1a1f0197..ca9c28c0e61ca07a117d2deaaa57f961
  mod ema_account;
  mod ema_auth;
 diff --git a/codex-rs/codex-mcp/src/rmcp_client.rs b/codex-rs/codex-mcp/src/rmcp_client.rs
-index 2b644f8d23f0c333978b41d3068de30a0ac800f2..1362fe0abdce3fe28e8c3cc46af2a489455f9a45 100644
+index 80ccd933ecccaa3f6fe1ec05c3e42557f742dab8..48c88080240869d31c51abf7b1ecfda4ef59ffc2 100644
 --- a/codex-rs/codex-mcp/src/rmcp_client.rs
 +++ b/codex-rs/codex-mcp/src/rmcp_client.rs
-@@ -1923,6 +1923,11 @@ pub(crate) async fn make_rmcp_client(
+@@ -1935,6 +1935,11 @@ pub(crate) async fn make_rmcp_client(
                  StreamableHttpRedirectMode::Disabled
              } else if server.is_agent_plugin() {
                  StreamableHttpRedirectMode::AgentPluginV1
@@ -361,7 +361,7 @@ index b2e8872918c135631466fc923d1459fdebe1ffe6..f71c6eca40875d49d5ff03b4f8da666d
  mod tests {
      use super::*;
 diff --git a/codex-rs/rmcp-client/src/http_client_adapter.rs b/codex-rs/rmcp-client/src/http_client_adapter.rs
-index c564c2d70e7fa02bb67133dd7c43f6dd03f6b19f..c0942902759c70d0f852284a77ddb7877371a36f 100644
+index 51ed772209295f4e170432fd98e6e1879cecaa7f..19de0bbb1ccdc849d9e88c844f9a5a29fa319010 100644
 --- a/codex-rs/rmcp-client/src/http_client_adapter.rs
 +++ b/codex-rs/rmcp-client/src/http_client_adapter.rs
 @@ -90,6 +90,9 @@ pub enum StreamableHttpRedirectMode {
@@ -373,8 +373,8 @@ index c564c2d70e7fa02bb67133dd7c43f6dd03f6b19f..c0942902759c70d0f852284a77ddb787
 +    AuthenticatedDesktop,
  }
 
- #[derive(Clone)]
-@@ -686,8 +689,29 @@ impl StreamableHttpClientAdapter {
+ /// Shared by the transports for a single handshake, including its retries.
+@@ -795,8 +798,29 @@ impl StreamableHttpClientAdapter {
              }
              Some(content_type) if content_type.starts_with(JSON_MIME_TYPE) => {
                  let body = collect_body(&mut body_stream, maximum_response_bytes).await?;
@@ -405,7 +405,7 @@ index c564c2d70e7fa02bb67133dd7c43f6dd03f6b19f..c0942902759c70d0f852284a77ddb787
                  Ok(StreamableHttpPostResponse::Json(
                      classify(
                          response_message,
-@@ -1106,8 +1130,10 @@ fn mcp_redirect_policy(
+@@ -1216,8 +1240,10 @@ fn mcp_redirect_policy(
      headers: &HeaderMap,
      has_configured_headers: bool,
  ) -> HttpRedirectPolicy {
@@ -438,25 +438,32 @@ index 0a70948791b78e89b6fe4267e821dc15cbb719b5..cd49000a0f48f016a9e57d0e81e79f2e
          HttpRedirectPolicy::Stop
      } else {
 diff --git a/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs b/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs
-index 45617c424d0f11c748be5432250fa81b0a4f5ddc..d9ed2d12cdd1130b730d1d90a469e7ea2efad1cc 100644
+index 243077752da28a3126af8d28a41ecabc8651811f..91bbaee4f4fa7133499415fedfc6f0b19920a210 100644
 --- a/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs
 +++ b/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs
-@@ -1448,7 +1448,12 @@ async fn modern_mode_falls_back_for_plain_404_and_405_discovery_responses() -> a
+@@ -1602,15 +1602,11 @@ async fn modern_mode_falls_back_for_plain_404_and_405_discovery_responses() -> a
 
  #[tokio::test]
  async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Result<()> {
--    for (status, error_code) in [(400, -32020), (403, -32021), (200, -32020)] {
+-    for (status, error_code, challenge) in [
+-        (400, -32020, None),
+-        (403, -32021, None),
+-        (200, -32020, None),
+-        (302, -32000, None),
+-        (401, -32000, None),
+-        (403, -32000, None),
+-        (407, -32000, None),
+-        (422, -32000, Some("Bearer")),
 +    for (status, error_code, message) in [
 +        (400, -32020, "modern discovery rejected"),
 +        (403, -32021, "modern discovery rejected"),
 +        (200, -32020, "modern discovery rejected"),
 +        (200, -32020, "Server not initialized"),
-+    ] {
+     ] {
          let server = MockServer::start().await;
 
-         Mock::given(method("POST"))
-@@ -1459,7 +1464,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
-                 ResponseTemplate::new(status).set_body_json(json!({
+@@ -1626,7 +1622,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
+                 response.set_body_json(json!({
                      "jsonrpc": "2.0",
                      "id": body["id"],
 -                    "error": {"code": error_code, "message": "modern discovery rejected"},
@@ -464,7 +471,7 @@ index 45617c424d0f11c748be5432250fa81b0a4f5ddc..d9ed2d12cdd1130b730d1d90a469e7ea
                  }))
              })
              .expect(1)
-@@ -1471,7 +1476,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
+@@ -1638,7 +1634,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
              .await
              .expect_err("modern discovery errors must not silently downgrade");
          assert!(

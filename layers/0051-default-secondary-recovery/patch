@@ -370,7 +370,7 @@ index 004f7eacf91aab4a9adbc254bf46317211c9c9ea..6be6ea3b255ddbd1fe9baffd39efdded
      assert_eq!(command["params"]["metadata"]["threadId"], thread_id);
      assert_eq!(command["params"]["metadata"]["toolCallId"], LATER_CALL);
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 24c033bf34cbcacb34c56eaa06c74000744892eb..29fd8b903e65e3bb2d12a4267d67a397928bdc70 100644
+index e83f2fbf87f891c0d45af1b441211be996be1ad1..d0f34e42e2840b3f39c9d287ffe83b6e54458e8c 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -6,6 +6,7 @@ use std::sync::Arc;
@@ -381,7 +381,7 @@ index 24c033bf34cbcacb34c56eaa06c74000744892eb..29fd8b903e65e3bb2d12a4267d67a397
 
  use async_channel::Receiver;
  use async_channel::Sender;
-@@ -39,8 +40,8 @@ use futures::StreamExt;
+@@ -40,8 +41,8 @@ use futures::StreamExt;
  use futures::future::BoxFuture;
  use futures::future::Shared;
  use futures::stream::BoxStream;
@@ -391,7 +391,7 @@ index 24c033bf34cbcacb34c56eaa06c74000744892eb..29fd8b903e65e3bb2d12a4267d67a397
  use tokio::sync::watch;
  use tokio::time::Instant;
  use tokio_util::sync::CancellationToken;
-@@ -64,11 +65,16 @@ use crate::shell_snapshot::SnapshotCredentialBrokerState;
+@@ -65,11 +66,16 @@ use crate::shell_snapshot::SnapshotCredentialBrokerState;
  use crate::thread_manager::StartupEnvironmentDiscovery;
 
  mod attachment;
@@ -408,7 +408,7 @@ index 24c033bf34cbcacb34c56eaa06c74000744892eb..29fd8b903e65e3bb2d12a4267d67a397
  /// Records whether a normalized config should follow later thread setting updates.
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
  pub(crate) enum EnvironmentConfigOrigin {
-@@ -444,9 +450,10 @@ pub(crate) struct InitialDefaultSecondary {
+@@ -446,9 +452,10 @@ pub(crate) struct InitialDefaultSecondary {
  }
 
  /// The registration present at startup, or the first registration captured while it was absent.
@@ -420,7 +420,7 @@ index 24c033bf34cbcacb34c56eaa06c74000744892eb..29fd8b903e65e3bb2d12a4267d67a397
  }
 
  impl InitialSecondaryRegistration {
-@@ -456,111 +463,12 @@ impl InitialSecondaryRegistration {
+@@ -458,111 +465,12 @@ impl InitialSecondaryRegistration {
              Self::First(capture) => capture.get(),
          }
      }
@@ -536,7 +536,7 @@ index 24c033bf34cbcacb34c56eaa06c74000744892eb..29fd8b903e65e3bb2d12a4267d67a397
      }
  }
 
-@@ -794,7 +702,8 @@ impl ThreadEnvironments {
+@@ -796,7 +704,8 @@ impl ThreadEnvironments {
                      Some(registration) => Some(InitialSecondaryRegistration::Existing(
                          Arc::downgrade(registration),
                      )),
@@ -546,7 +546,7 @@ index 24c033bf34cbcacb34c56eaa06c74000744892eb..29fd8b903e65e3bb2d12a4267d67a397
                  };
                  if let Some(recovery_registration) = recovery_registration {
                      let original = Arc::new(InitialDefaultSecondary {
-@@ -803,13 +712,11 @@ impl ThreadEnvironments {
+@@ -805,13 +714,11 @@ impl ThreadEnvironments {
                          revoked: CancellationToken::new(),
                          background: Some(BackgroundSecondaryVerification {
                              limit: Arc::clone(&limit),
@@ -562,7 +562,7 @@ index 24c033bf34cbcacb34c56eaa06c74000744892eb..29fd8b903e65e3bb2d12a4267d67a397
                      initially_unavailable
                          .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
                  }
-@@ -1907,12 +1814,8 @@ impl ThreadEnvironments {
+@@ -1930,12 +1837,8 @@ impl ThreadEnvironments {
                          if attempt.original.background.is_some() {
                              let original = Arc::clone(&attempt.original);
                              if let Some(config) = background_config
@@ -849,7 +849,7 @@ index c757db9187f0d82378556e7527a660e61e579ab3..12be9f1bd57be0efb58233f40041ff99
          background: None,
      });
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index 82f2b1c6f858ea5f036ee83fbc1ed97dfcca882b..39b84e24d185a526e728032c71ed8439fd64e86d 100644
+index 35f17808b915563959df9d27bfa6ae326774c48f..0b74428f2228ad3d85592284957d38a82c46b512 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
 @@ -17,6 +17,7 @@ use tracing::debug_span;
@@ -860,7 +860,7 @@ index 82f2b1c6f858ea5f036ee83fbc1ed97dfcca882b..39b84e24d185a526e728032c71ed8439
  use crate::session::thread_settings;
  use crate::session::turn_input;
 
-@@ -491,6 +492,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -472,6 +473,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
          let mut state = sess.state.lock().await;
          // Stop admission and take the current warmup together so resume cannot replace it.
          state.shutting_down = true;
@@ -873,10 +873,10 @@ index 82f2b1c6f858ea5f036ee83fbc1ed97dfcca882b..39b84e24d185a526e728032c71ed8439
      };
      if let Some(startup_prewarm) = startup_prewarm {
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index d6e11fb9181d49fff474747415f9accda8a7e2fd..ab7bd9b2d2ff601d26bbefd46d950b8f0090cde3 100644
+index 28c2f119f4e18a2d16a4838f9ab7cd59691eec04..d1c4e0dd84ead40bf5eddb4d113083d89e60090d 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -505,7 +505,7 @@ impl SessionConfiguration {
+@@ -513,7 +513,7 @@ impl SessionConfiguration {
                          if Arc::ptr_eq(previous, current))
                  })
              {

@@ -14,10 +14,10 @@ index 2724c88ad5b1a741f22e8582658a6efb38bd2b7d..88894a0eb77f266b550cf1f2186d0ddf
          .send_thread_read_request(ThreadReadParams {
              thread_id,
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 840a6af500a006b0c6b4751530b3ef4ac139c993..41b604c09e981d7e2180e4bba119bdbf3351c37c 100644
+index cde1090a8fa3defd604731b42d77326433851f79..d420577cc007c4c49cb3fac9c8c4fb7059df2d98 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -615,12 +615,22 @@ impl InitialSecondaryRegistration {
+@@ -617,12 +617,22 @@ impl InitialSecondaryRegistration {
      }
  }
 
@@ -42,7 +42,7 @@ index 840a6af500a006b0c6b4751530b3ef4ac139c993..41b604c09e981d7e2180e4bba119bdbf
      environment.user_home_dir = info.user_home_dir;
      environment.temporary_directories = info.temporary_directories;
      environment.executor_platform_os = info.platform_os;
-@@ -628,10 +638,13 @@ async fn verify_secondary_instructions(
+@@ -630,10 +640,13 @@ async fn verify_secondary_instructions(
      environment.shell_snapshot_v2_supported = info.capabilities.shell_snapshot_v2;
      let docs = verify_remote_project_instructions(config, environment)
          .await
@@ -59,7 +59,7 @@ index 840a6af500a006b0c6b4751530b3ef4ac139c993..41b604c09e981d7e2180e4bba119bdbf
  }
 
  /// The current turn's verification may be revoked independently of future eligibility.
-@@ -2253,6 +2266,30 @@ impl ThreadEnvironments {
+@@ -2276,6 +2289,30 @@ impl ThreadEnvironments {
          rejection: &TurnEnvironmentSelection,
          turn_id: &str,
          cancelled: &CancellationToken,
@@ -90,7 +90,7 @@ index 840a6af500a006b0c6b4751530b3ef4ac139c993..41b604c09e981d7e2180e4bba119bdbf
      ) -> Option<OnDemandGrantGuard> {
          let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
          let candidate = {
-@@ -2375,9 +2412,17 @@ impl ThreadEnvironments {
+@@ -2398,9 +2435,17 @@ impl ThreadEnvironments {
                  .and_then(OnDemandGrant::acquire);
          }
          let verified = if original.background.is_some() {
@@ -109,7 +109,7 @@ index 840a6af500a006b0c6b4751530b3ef4ac139c993..41b604c09e981d7e2180e4bba119bdbf
          } else {
              let attempt = admission
                  .initial_recovery
-@@ -2402,13 +2447,27 @@ impl ThreadEnvironments {
+@@ -2425,13 +2470,27 @@ impl ThreadEnvironments {
                          Arc::new(bound),
                          /*shell*/ None,
                      );
@@ -140,7 +140,7 @@ index 840a6af500a006b0c6b4751530b3ef4ac139c993..41b604c09e981d7e2180e4bba119bdbf
          };
          let Some((mut environment, revoked)) = verified else {
              return None;
-@@ -2611,7 +2670,7 @@ impl ThreadEnvironments {
+@@ -2634,7 +2693,7 @@ impl ThreadEnvironments {
                              environment.attachment.bind_environment(Arc::new(bound));
                          environment
                      };
@@ -290,7 +290,7 @@ index 4a1e5087c803009c9e73a8a4be66e22a462d06d4..8a8156d294ec0743cdab46c89199dd84
          "a replacement registration must not receive the derived profile"
      );
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index dd70ce53377261cdb7bd68fbda3a743a6e7eaaa8..67c5ad4918ddda11bb2f5a509c48d86c0ce77172 100644
+index 56bdc217fe6f8ccc782b4e2b4cf8ad813f54ba86..4770823bc597137a3981fa7d4d0d5ff7ea751f26 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -44,6 +44,40 @@ pub(crate) struct ThreadEnvironmentDefaults {
@@ -334,7 +334,7 @@ index dd70ce53377261cdb7bd68fbda3a743a6e7eaaa8..67c5ad4918ddda11bb2f5a509c48d86c
  impl ThreadEnvironmentDefaults {
      pub(crate) fn new(common: EnvironmentConfig, local_windows_sandbox_type: SandboxType) -> Self {
          Self {
-@@ -291,6 +325,13 @@ impl Session {
+@@ -300,6 +334,13 @@ impl Session {
              .turn_environments
              .verify_requested_default_secondary(&turn.config, rejection, &turn.sub_id, cancelled)
              .await;

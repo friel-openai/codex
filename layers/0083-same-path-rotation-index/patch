@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 94d172c54913ec6ed5f0818b2f601ae0a905761b..8bc1ed3a8a5dc81cc3db37754974f5606a1f0b0b 100644
+index ff70f2e2ab6a2261a9340a8649318dbd6b4011ce..1800b7bb05feff4d2e656db2337594b41dcc6565 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -295,6 +295,20 @@ async fn persistent_source_scan_fixture(

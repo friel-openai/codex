@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ceb7a5b7b6 100644
+index 2b619f0ac9d87dd700a265ed36dd556be570268a..8239bf35a30d5a7a3f6060572e5ccf544872e903 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -294,7 +294,7 @@ checksum = "2a4385e2e34eb35d6b3efe798b9eb88096925d87726c0798709bf56d9ed84af3"
+@@ -295,7 +295,7 @@ checksum = "2a4385e2e34eb35d6b3efe798b9eb88096925d87726c0798709bf56d9ed84af3"
 
  [[package]]
  name = "app_test_support"
@@ -11,7 +11,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -1950,7 +1950,7 @@ dependencies = [
+@@ -1951,7 +1951,7 @@ dependencies = [
 
  [[package]]
  name = "codex-agent-graph-store"
@@ -20,7 +20,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-protocol",
   "codex-state",
-@@ -1965,7 +1965,7 @@ dependencies = [
+@@ -1966,7 +1966,7 @@ dependencies = [
 
  [[package]]
  name = "codex-agent-identity"
@@ -29,7 +29,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -1985,7 +1985,7 @@ dependencies = [
+@@ -1986,7 +1986,7 @@ dependencies = [
 
  [[package]]
  name = "codex-agent-message-board-client"
@@ -38,7 +38,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "chrono",
-@@ -2008,7 +2008,7 @@ dependencies = [
+@@ -2009,7 +2009,7 @@ dependencies = [
 
  [[package]]
  name = "codex-agent-message-board-extension"
@@ -47,7 +47,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-agent-message-board-client",
   "codex-config",
-@@ -2027,7 +2027,7 @@ dependencies = [
+@@ -2028,7 +2028,7 @@ dependencies = [
 
  [[package]]
  name = "codex-agent-message-board-host"
@@ -56,7 +56,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "chrono",
   "codex-agent-message-board-client",
-@@ -2044,7 +2044,7 @@ dependencies = [
+@@ -2045,7 +2045,7 @@ dependencies = [
 
  [[package]]
  name = "codex-agent-roles"
@@ -65,7 +65,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-config",
   "codex-file-system",
-@@ -2057,7 +2057,7 @@ dependencies = [
+@@ -2058,7 +2058,7 @@ dependencies = [
 
  [[package]]
  name = "codex-analytics"
@@ -74,7 +74,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-app-server-protocol",
   "codex-features",
-@@ -2086,7 +2086,7 @@ dependencies = [
+@@ -2087,7 +2087,7 @@ dependencies = [
 
  [[package]]
  name = "codex-ansi-escape"
@@ -83,7 +83,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "ansi-to-tui",
   "pretty_assertions",
-@@ -2097,7 +2097,7 @@ dependencies = [
+@@ -2098,7 +2098,7 @@ dependencies = [
 
  [[package]]
  name = "codex-api"
@@ -92,7 +92,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "assert_matches",
-@@ -2138,7 +2138,7 @@ dependencies = [
+@@ -2139,7 +2139,7 @@ dependencies = [
 
  [[package]]
  name = "codex-app-server"
@@ -101,7 +101,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "app_test_support",
-@@ -2264,7 +2264,7 @@ dependencies = [
+@@ -2266,7 +2266,7 @@ dependencies = [
 
  [[package]]
  name = "codex-app-server-client"
@@ -110,7 +110,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-api",
   "codex-app-server",
-@@ -2301,7 +2301,7 @@ dependencies = [
+@@ -2306,7 +2306,7 @@ dependencies = [
 
  [[package]]
  name = "codex-app-server-daemon"
@@ -119,7 +119,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "blake3",
-@@ -2333,7 +2333,7 @@ dependencies = [
+@@ -2339,7 +2339,7 @@ dependencies = [
 
  [[package]]
  name = "codex-app-server-protocol"
@@ -128,7 +128,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -2368,7 +2368,7 @@ dependencies = [
+@@ -2374,7 +2374,7 @@ dependencies = [
 
  [[package]]
  name = "codex-app-server-protocol-noop-macros"
@@ -137,7 +137,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
 
  [[package]]
  name = "codex-app-server-remote-client"
-@@ -2392,7 +2392,7 @@ dependencies = [
+@@ -2398,7 +2398,7 @@ dependencies = [
 
  [[package]]
  name = "codex-app-server-test-client"
@@ -146,7 +146,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "clap",
-@@ -2415,7 +2415,7 @@ dependencies = [
+@@ -2421,7 +2421,7 @@ dependencies = [
 
  [[package]]
  name = "codex-app-server-transport"
@@ -155,7 +155,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "axum",
-@@ -2466,7 +2466,7 @@ dependencies = [
+@@ -2472,7 +2472,7 @@ dependencies = [
 
  [[package]]
  name = "codex-apply-patch"
@@ -164,7 +164,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "assert_cmd",
-@@ -2486,7 +2486,7 @@ dependencies = [
+@@ -2493,7 +2493,7 @@ dependencies = [
 
  [[package]]
  name = "codex-arg0"
@@ -173,7 +173,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-apply-patch",
-@@ -2510,7 +2510,7 @@ dependencies = [
+@@ -2518,7 +2518,7 @@ dependencies = [
 
  [[package]]
  name = "codex-async-utils"
@@ -182,7 +182,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "pretty_assertions",
   "rand 0.9.3",
-@@ -2520,7 +2520,7 @@ dependencies = [
+@@ -2528,7 +2528,7 @@ dependencies = [
 
  [[package]]
  name = "codex-attachment-store"
@@ -191,7 +191,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "pretty_assertions",
   "serde",
-@@ -2530,7 +2530,7 @@ dependencies = [
+@@ -2538,7 +2538,7 @@ dependencies = [
 
  [[package]]
  name = "codex-aws-auth"
@@ -200,7 +200,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "aws-config",
   "aws-credential-types",
-@@ -2556,7 +2556,7 @@ dependencies = [
+@@ -2564,7 +2564,7 @@ dependencies = [
 
  [[package]]
  name = "codex-backend-client"
@@ -209,7 +209,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -2583,7 +2583,7 @@ dependencies = [
+@@ -2591,7 +2591,7 @@ dependencies = [
 
  [[package]]
  name = "codex-backend-openapi-models"
@@ -218,7 +218,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "serde",
   "serde_json",
-@@ -2592,7 +2592,7 @@ dependencies = [
+@@ -2600,7 +2600,7 @@ dependencies = [
 
  [[package]]
  name = "codex-build-info"
@@ -227,7 +227,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-install-context",
   "pretty_assertions",
-@@ -2605,7 +2605,7 @@ dependencies = [
+@@ -2613,7 +2613,7 @@ dependencies = [
 
  [[package]]
  name = "codex-bwrap"
@@ -236,7 +236,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "cc",
   "libc",
-@@ -2614,7 +2614,7 @@ dependencies = [
+@@ -2622,7 +2622,7 @@ dependencies = [
 
  [[package]]
  name = "codex-chatgpt"
@@ -245,7 +245,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -2638,7 +2638,7 @@ dependencies = [
+@@ -2646,7 +2646,7 @@ dependencies = [
 
  [[package]]
  name = "codex-cli"
@@ -254,7 +254,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "app_test_support",
-@@ -2742,7 +2742,7 @@ dependencies = [
+@@ -2750,7 +2750,7 @@ dependencies = [
 
  [[package]]
  name = "codex-client"
@@ -263,7 +263,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-http-client",
   "eventsource-stream",
-@@ -2756,7 +2756,7 @@ dependencies = [
+@@ -2764,7 +2764,7 @@ dependencies = [
 
  [[package]]
  name = "codex-cloud-client"
@@ -272,7 +272,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "async-stream",
-@@ -2786,7 +2786,7 @@ dependencies = [
+@@ -2795,7 +2795,7 @@ dependencies = [
 
  [[package]]
  name = "codex-cloud-config"
@@ -281,7 +281,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "chrono",
-@@ -2816,7 +2816,7 @@ dependencies = [
+@@ -2825,7 +2825,7 @@ dependencies = [
 
  [[package]]
  name = "codex-code-mode"
@@ -290,7 +290,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-code-mode-protocol",
   "codex-http-client",
-@@ -2840,7 +2840,7 @@ dependencies = [
+@@ -2849,7 +2849,7 @@ dependencies = [
 
  [[package]]
  name = "codex-code-mode-host"
@@ -299,7 +299,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "axum",
-@@ -2872,7 +2872,7 @@ dependencies = [
+@@ -2881,7 +2881,7 @@ dependencies = [
 
  [[package]]
  name = "codex-code-mode-protocol"
@@ -308,7 +308,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-protocol",
   "glob",
-@@ -2891,7 +2891,7 @@ dependencies = [
+@@ -2900,7 +2900,7 @@ dependencies = [
 
  [[package]]
  name = "codex-code-mode-runtime"
@@ -317,7 +317,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "codex-code-mode-protocol",
-@@ -2915,11 +2915,11 @@ dependencies = [
+@@ -2924,11 +2924,11 @@ dependencies = [
 
  [[package]]
  name = "codex-collaboration-mode-templates"
@@ -331,7 +331,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -2974,7 +2974,7 @@ dependencies = [
+@@ -2983,7 +2983,7 @@ dependencies = [
 
  [[package]]
  name = "codex-config-schema"
@@ -340,7 +340,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "clap",
-@@ -2983,7 +2983,7 @@ dependencies = [
+@@ -2992,7 +2992,7 @@ dependencies = [
 
  [[package]]
  name = "codex-connectors"
@@ -348,8 +348,8 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
 +version = "0.171.0"
  dependencies = [
   "anyhow",
-  "arc-swap",
-@@ -3005,7 +3005,7 @@ dependencies = [
+  "codex-config",
+@@ -3014,7 +3014,7 @@ dependencies = [
 
  [[package]]
  name = "codex-connectors-extension"
@@ -358,7 +358,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-connectors",
   "codex-core-plugins",
-@@ -3019,7 +3019,7 @@ dependencies = [
+@@ -3028,7 +3028,7 @@ dependencies = [
 
  [[package]]
  name = "codex-context-fragments"
@@ -367,7 +367,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-protocol",
   "codex-protocol-test-support",
-@@ -3030,7 +3030,7 @@ dependencies = [
+@@ -3039,7 +3039,7 @@ dependencies = [
 
  [[package]]
  name = "codex-core"
@@ -376,7 +376,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "arc-swap",
-@@ -3195,7 +3195,7 @@ dependencies = [
+@@ -3205,7 +3205,7 @@ dependencies = [
 
  [[package]]
  name = "codex-core-api"
@@ -385,7 +385,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-analytics",
   "codex-app-server-protocol",
-@@ -3219,7 +3219,7 @@ dependencies = [
+@@ -3229,7 +3229,7 @@ dependencies = [
 
  [[package]]
  name = "codex-core-plugin-common"
@@ -394,7 +394,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-utils-absolute-path",
   "semver",
-@@ -3230,7 +3230,7 @@ dependencies = [
+@@ -3240,7 +3240,7 @@ dependencies = [
 
  [[package]]
  name = "codex-core-plugins"
@@ -403,7 +403,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -3292,7 +3292,7 @@ dependencies = [
+@@ -3302,7 +3302,7 @@ dependencies = [
 
  [[package]]
  name = "codex-diagnostics"
@@ -412,7 +412,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "libc",
   "pretty_assertions",
-@@ -3300,7 +3300,7 @@ dependencies = [
+@@ -3310,7 +3310,7 @@ dependencies = [
 
  [[package]]
  name = "codex-direct-tool-timing"
@@ -421,7 +421,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-utils-critical-path",
   "pretty_assertions",
-@@ -3325,7 +3325,7 @@ dependencies = [
+@@ -3335,7 +3335,7 @@ dependencies = [
 
  [[package]]
  name = "codex-exec"
@@ -430,7 +430,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "assert_cmd",
-@@ -3380,7 +3380,7 @@ dependencies = [
+@@ -3391,7 +3391,7 @@ dependencies = [
 
  [[package]]
  name = "codex-exec-server"
@@ -439,7 +439,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "arc-swap",
-@@ -3455,7 +3455,7 @@ dependencies = [
+@@ -3466,7 +3466,7 @@ dependencies = [
 
  [[package]]
  name = "codex-exec-server-cli"
@@ -448,7 +448,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "assert_matches",
-@@ -3499,7 +3499,7 @@ dependencies = [
+@@ -3510,7 +3510,7 @@ dependencies = [
 
  [[package]]
  name = "codex-exec-server-protocol"
@@ -457,7 +457,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "codex-file-system",
-@@ -3517,7 +3517,7 @@ dependencies = [
+@@ -3528,7 +3528,7 @@ dependencies = [
 
  [[package]]
  name = "codex-exec-server-test-support"
@@ -466,7 +466,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-exec-server",
-@@ -3532,7 +3532,7 @@ dependencies = [
+@@ -3543,7 +3543,7 @@ dependencies = [
 
  [[package]]
  name = "codex-execpolicy"
@@ -475,7 +475,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "clap",
-@@ -3564,7 +3564,7 @@ dependencies = [
+@@ -3575,7 +3575,7 @@ dependencies = [
 
  [[package]]
  name = "codex-experimental-api-macros"
@@ -484,7 +484,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "proc-macro2",
   "quote",
-@@ -3573,7 +3573,7 @@ dependencies = [
+@@ -3584,7 +3584,7 @@ dependencies = [
 
  [[package]]
  name = "codex-extension-api"
@@ -493,7 +493,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-api",
   "codex-config",
-@@ -3596,7 +3596,7 @@ dependencies = [
+@@ -3607,7 +3607,7 @@ dependencies = [
 
  [[package]]
  name = "codex-extension-items"
@@ -501,8 +501,8 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
 +version = "0.171.0"
  dependencies = [
   "codex-utils-absolute-path",
-  "pretty_assertions",
-@@ -3609,7 +3609,7 @@ dependencies = [
+  "codex-utils-path-uri",
+@@ -3621,7 +3621,7 @@ dependencies = [
 
  [[package]]
  name = "codex-external-agent-migration"
@@ -511,7 +511,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "chrono",
   "codex-analytics",
-@@ -3640,7 +3640,7 @@ dependencies = [
+@@ -3652,7 +3652,7 @@ dependencies = [
 
  [[package]]
  name = "codex-features"
@@ -520,7 +520,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-network-policy-types",
   "codex-protocol",
-@@ -3654,7 +3654,7 @@ dependencies = [
+@@ -3666,7 +3666,7 @@ dependencies = [
 
  [[package]]
  name = "codex-feedback"
@@ -529,7 +529,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "bytes",
-@@ -3682,7 +3682,7 @@ dependencies = [
+@@ -3694,7 +3694,7 @@ dependencies = [
 
  [[package]]
  name = "codex-file-search"
@@ -538,7 +538,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "clap",
-@@ -3699,7 +3699,7 @@ dependencies = [
+@@ -3711,7 +3711,7 @@ dependencies = [
 
  [[package]]
  name = "codex-file-system"
@@ -547,7 +547,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "bytes",
   "codex-protocol",
-@@ -3713,7 +3713,7 @@ dependencies = [
+@@ -3725,7 +3725,7 @@ dependencies = [
 
  [[package]]
  name = "codex-file-watcher"
@@ -556,7 +556,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "notify",
   "pretty_assertions",
-@@ -3724,7 +3724,7 @@ dependencies = [
+@@ -3736,7 +3736,7 @@ dependencies = [
 
  [[package]]
  name = "codex-git-attribution"
@@ -565,7 +565,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-backend-client",
   "codex-extension-api",
-@@ -3741,7 +3741,7 @@ dependencies = [
+@@ -3753,7 +3753,7 @@ dependencies = [
 
  [[package]]
  name = "codex-git-utils"
@@ -574,7 +574,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "chrono",
-@@ -3769,7 +3769,7 @@ dependencies = [
+@@ -3781,7 +3781,7 @@ dependencies = [
 
  [[package]]
  name = "codex-goal-extension"
@@ -583,7 +583,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "chrono",
-@@ -3794,7 +3794,7 @@ dependencies = [
+@@ -3806,7 +3806,7 @@ dependencies = [
 
  [[package]]
  name = "codex-guardian-context"
@@ -592,7 +592,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-context-fragments",
   "codex-history",
-@@ -3810,7 +3810,7 @@ dependencies = [
+@@ -3822,7 +3822,7 @@ dependencies = [
 
  [[package]]
  name = "codex-guardian-reviewer"
@@ -601,7 +601,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-analytics",
-@@ -3848,7 +3848,7 @@ dependencies = [
+@@ -3860,7 +3860,7 @@ dependencies = [
 
  [[package]]
  name = "codex-guardian-v2"
@@ -610,7 +610,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -3893,7 +3893,7 @@ dependencies = [
+@@ -3905,7 +3905,7 @@ dependencies = [
 
  [[package]]
  name = "codex-guardian-v3"
@@ -619,7 +619,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "chrono",
-@@ -3934,7 +3934,7 @@ dependencies = [
+@@ -3947,7 +3947,7 @@ dependencies = [
 
  [[package]]
  name = "codex-history"
@@ -628,7 +628,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-protocol",
-@@ -3950,7 +3950,7 @@ dependencies = [
+@@ -3963,7 +3963,7 @@ dependencies = [
 
  [[package]]
  name = "codex-history-notes-extension"
@@ -637,7 +637,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-analytics",
   "codex-client",
-@@ -3978,7 +3978,7 @@ dependencies = [
+@@ -3991,7 +3991,7 @@ dependencies = [
 
  [[package]]
  name = "codex-home"
@@ -646,7 +646,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-extension-api",
   "codex-utils-absolute-path",
-@@ -3990,7 +3990,7 @@ dependencies = [
+@@ -4003,7 +4003,7 @@ dependencies = [
 
  [[package]]
  name = "codex-hooks"
@@ -655,7 +655,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "async-channel",
-@@ -4020,7 +4020,7 @@ dependencies = [
+@@ -4033,7 +4033,7 @@ dependencies = [
 
  [[package]]
  name = "codex-http-client"
@@ -664,7 +664,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "bytes",
   "codex-utils-cargo-bin",
-@@ -4061,7 +4061,7 @@ dependencies = [
+@@ -4074,7 +4074,7 @@ dependencies = [
 
  [[package]]
  name = "codex-http-headers-helper"
@@ -673,7 +673,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-utils-process",
-@@ -4074,7 +4074,7 @@ dependencies = [
+@@ -4087,7 +4087,7 @@ dependencies = [
 
  [[package]]
  name = "codex-image-generation-extension"
@@ -682,7 +682,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "codex-api",
-@@ -4105,7 +4105,7 @@ dependencies = [
+@@ -4118,7 +4118,7 @@ dependencies = [
 
  [[package]]
  name = "codex-install-context"
@@ -691,7 +691,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-utils-absolute-path",
   "codex-utils-home-dir",
-@@ -4118,7 +4118,7 @@ dependencies = [
+@@ -4131,7 +4131,7 @@ dependencies = [
 
  [[package]]
  name = "codex-keyring-store"
@@ -700,7 +700,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "keyring",
   "pretty_assertions",
-@@ -4129,7 +4129,7 @@ dependencies = [
+@@ -4142,7 +4142,7 @@ dependencies = [
 
  [[package]]
  name = "codex-linux-sandbox"
@@ -709,7 +709,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "async-lock",
   "clap",
-@@ -4165,7 +4165,7 @@ dependencies = [
+@@ -4178,7 +4178,7 @@ dependencies = [
 
  [[package]]
  name = "codex-lmstudio"
@@ -718,7 +718,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-core",
   "codex-http-client",
-@@ -4180,7 +4180,7 @@ dependencies = [
+@@ -4193,7 +4193,7 @@ dependencies = [
 
  [[package]]
  name = "codex-login"
@@ -727,7 +727,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -4229,7 +4229,7 @@ dependencies = [
+@@ -4242,7 +4242,7 @@ dependencies = [
 
  [[package]]
  name = "codex-mcp"
@@ -736,7 +736,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "arc-swap",
-@@ -4285,7 +4285,7 @@ dependencies = [
+@@ -4298,7 +4298,7 @@ dependencies = [
 
  [[package]]
  name = "codex-mcp-extension"
@@ -745,7 +745,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "axum",
-@@ -4318,7 +4318,7 @@ dependencies = [
+@@ -4331,7 +4331,7 @@ dependencies = [
 
  [[package]]
  name = "codex-memories-extension"
@@ -754,7 +754,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-core",
   "codex-extension-api",
-@@ -4340,7 +4340,7 @@ dependencies = [
+@@ -4353,7 +4353,7 @@ dependencies = [
 
  [[package]]
  name = "codex-memories-read"
@@ -763,7 +763,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-protocol",
   "codex-shell-command",
-@@ -4350,7 +4350,7 @@ dependencies = [
+@@ -4363,7 +4363,7 @@ dependencies = [
 
  [[package]]
  name = "codex-memories-write"
@@ -772,7 +772,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -4390,7 +4390,7 @@ dependencies = [
+@@ -4403,7 +4403,7 @@ dependencies = [
 
  [[package]]
  name = "codex-mermaid"
@@ -781,7 +781,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "insta",
   "pretty_assertions",
-@@ -4399,7 +4399,7 @@ dependencies = [
+@@ -4412,7 +4412,7 @@ dependencies = [
 
  [[package]]
  name = "codex-message-board"
@@ -790,7 +790,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "caseless",
-@@ -4425,7 +4425,7 @@ dependencies = [
+@@ -4438,7 +4438,7 @@ dependencies = [
 
  [[package]]
  name = "codex-message-board-mcp"
@@ -799,7 +799,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "axum",
-@@ -4458,7 +4458,7 @@ dependencies = [
+@@ -4471,7 +4471,7 @@ dependencies = [
 
  [[package]]
  name = "codex-message-history"
@@ -808,7 +808,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-config",
   "memchr",
-@@ -4472,7 +4472,7 @@ dependencies = [
+@@ -4485,7 +4485,7 @@ dependencies = [
 
  [[package]]
  name = "codex-model-provider"
@@ -817,7 +817,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -4512,7 +4512,7 @@ dependencies = [
+@@ -4525,7 +4525,7 @@ dependencies = [
 
  [[package]]
  name = "codex-model-provider-info"
@@ -826,7 +826,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-client",
   "codex-http-client",
-@@ -4530,7 +4530,7 @@ dependencies = [
+@@ -4543,7 +4543,7 @@ dependencies = [
 
  [[package]]
  name = "codex-models-manager"
@@ -835,7 +835,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "arc-swap",
   "chrono",
-@@ -4552,7 +4552,7 @@ dependencies = [
+@@ -4565,7 +4565,7 @@ dependencies = [
 
  [[package]]
  name = "codex-multi-env-copy-file"
@@ -844,7 +844,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-config",
-@@ -4578,7 +4578,7 @@ dependencies = [
+@@ -4591,7 +4591,7 @@ dependencies = [
 
  [[package]]
  name = "codex-mxc-sandbox"
@@ -853,7 +853,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-network-proxy",
-@@ -4606,7 +4606,7 @@ dependencies = [
+@@ -4619,7 +4619,7 @@ dependencies = [
 
  [[package]]
  name = "codex-network-proxy"
@@ -862,7 +862,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "aws-credential-types",
-@@ -4660,7 +4660,7 @@ dependencies = [
+@@ -4673,7 +4673,7 @@ dependencies = [
 
  [[package]]
  name = "codex-ollama"
@@ -871,7 +871,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "assert_matches",
   "async-stream",
-@@ -4681,7 +4681,7 @@ dependencies = [
+@@ -4694,7 +4694,7 @@ dependencies = [
 
  [[package]]
  name = "codex-otel"
@@ -880,7 +880,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "arc-swap",
   "bytes",
-@@ -4724,7 +4724,7 @@ dependencies = [
+@@ -4738,7 +4738,7 @@ dependencies = [
 
  [[package]]
  name = "codex-otel-trace-websocket"
@@ -889,7 +889,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "axum",
-@@ -4735,7 +4735,7 @@ dependencies = [
+@@ -4749,7 +4749,7 @@ dependencies = [
 
  [[package]]
  name = "codex-plugin"
@@ -898,7 +898,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-config",
   "codex-core-plugin-common",
-@@ -4779,7 +4779,7 @@ dependencies = [
+@@ -4793,7 +4793,7 @@ dependencies = [
 
  [[package]]
  name = "codex-plugin-host"
@@ -907,7 +907,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-utils-cargo-bin",
   "codex-utils-process",
-@@ -4796,7 +4796,7 @@ dependencies = [
+@@ -4810,7 +4810,7 @@ dependencies = [
 
  [[package]]
  name = "codex-process-hardening"
@@ -916,7 +916,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "libc",
   "pretty_assertions",
-@@ -4804,7 +4804,7 @@ dependencies = [
+@@ -4818,7 +4818,7 @@ dependencies = [
 
  [[package]]
  name = "codex-prompts"
@@ -925,7 +925,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-collaboration-mode-templates",
-@@ -4824,7 +4824,7 @@ dependencies = [
+@@ -4838,7 +4838,7 @@ dependencies = [
 
  [[package]]
  name = "codex-protocol"
@@ -934,7 +934,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "chardetng",
-@@ -4872,14 +4872,14 @@ dependencies = [
+@@ -4886,14 +4886,14 @@ dependencies = [
 
  [[package]]
  name = "codex-protocol-test-support"
@@ -951,7 +951,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-core",
-@@ -4901,7 +4901,7 @@ dependencies = [
+@@ -4915,7 +4915,7 @@ dependencies = [
 
  [[package]]
  name = "codex-realtime-webrtc"
@@ -960,7 +960,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-build-info",
-@@ -4920,7 +4920,7 @@ dependencies = [
+@@ -4934,7 +4934,7 @@ dependencies = [
 
  [[package]]
  name = "codex-response-debug-context"
@@ -969,7 +969,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "codex-api",
-@@ -4932,7 +4932,7 @@ dependencies = [
+@@ -4946,7 +4946,7 @@ dependencies = [
 
  [[package]]
  name = "codex-responses-api-proxy"
@@ -978,7 +978,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "bytes",
-@@ -4956,7 +4956,7 @@ dependencies = [
+@@ -4970,7 +4970,7 @@ dependencies = [
 
  [[package]]
  name = "codex-rmcp-client"
@@ -987,7 +987,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "axum",
-@@ -5009,7 +5009,7 @@ dependencies = [
+@@ -5023,7 +5023,7 @@ dependencies = [
 
  [[package]]
  name = "codex-rollout"
@@ -996,7 +996,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "chrono",
-@@ -5043,7 +5043,7 @@ dependencies = [
+@@ -5057,7 +5057,7 @@ dependencies = [
 
  [[package]]
  name = "codex-rollout-trace"
@@ -1005,7 +1005,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-code-mode",
-@@ -5062,7 +5062,7 @@ dependencies = [
+@@ -5076,7 +5076,7 @@ dependencies = [
 
  [[package]]
  name = "codex-runtime-agent-instance"
@@ -1014,7 +1014,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "bytes",
-@@ -5091,7 +5091,7 @@ dependencies = [
+@@ -5105,7 +5105,7 @@ dependencies = [
 
  [[package]]
  name = "codex-sandboxing"
@@ -1023,7 +1023,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-mxc-sandbox",
-@@ -5119,7 +5119,7 @@ dependencies = [
+@@ -5133,7 +5133,7 @@ dependencies = [
 
  [[package]]
  name = "codex-secrets"
@@ -1032,7 +1032,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "age",
   "anyhow",
-@@ -5140,7 +5140,7 @@ dependencies = [
+@@ -5154,7 +5154,7 @@ dependencies = [
 
  [[package]]
  name = "codex-shell-command"
@@ -1041,7 +1041,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -5163,7 +5163,7 @@ dependencies = [
+@@ -5178,7 +5178,7 @@ dependencies = [
 
  [[package]]
  name = "codex-skills"
@@ -1050,7 +1050,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-protocol",
   "codex-shell-command",
-@@ -5180,7 +5180,7 @@ dependencies = [
+@@ -5195,7 +5195,7 @@ dependencies = [
 
  [[package]]
  name = "codex-skills-extension"
@@ -1059,7 +1059,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "assert_matches",
   "blake3",
-@@ -5219,7 +5219,7 @@ dependencies = [
+@@ -5234,7 +5234,7 @@ dependencies = [
 
  [[package]]
  name = "codex-state"
@@ -1068,7 +1068,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "chrono",
-@@ -5273,7 +5273,7 @@ dependencies = [
+@@ -5289,7 +5289,7 @@ dependencies = [
 
  [[package]]
  name = "codex-tcp-tunnel"
@@ -1077,7 +1077,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "bytes",
-@@ -5299,7 +5299,7 @@ dependencies = [
+@@ -5315,7 +5315,7 @@ dependencies = [
 
  [[package]]
  name = "codex-terminal-detection"
@@ -1086,7 +1086,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "pretty_assertions",
   "supports-color 3.0.2",
-@@ -5308,7 +5308,7 @@ dependencies = [
+@@ -5324,7 +5324,7 @@ dependencies = [
 
  [[package]]
  name = "codex-test-binary-support"
@@ -1095,7 +1095,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-arg0",
   "tempfile",
-@@ -5333,7 +5333,7 @@ dependencies = [
+@@ -5349,7 +5349,7 @@ dependencies = [
 
  [[package]]
  name = "codex-thread-manager-sample"
@@ -1104,7 +1104,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "clap",
-@@ -5344,7 +5344,7 @@ dependencies = [
+@@ -5360,7 +5360,7 @@ dependencies = [
 
  [[package]]
  name = "codex-thread-store"
@@ -1113,7 +1113,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "caseless",
-@@ -5352,8 +5352,11 @@ dependencies = [
+@@ -5368,8 +5368,11 @@ dependencies = [
   "codex-app-server-protocol",
   "codex-extension-items",
   "codex-git-utils",
@@ -1125,7 +1125,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
   "codex-protocol",
   "codex-rollout",
   "codex-state",
-@@ -5388,7 +5391,7 @@ dependencies = [
+@@ -5404,7 +5407,7 @@ dependencies = [
 
  [[package]]
  name = "codex-tools"
@@ -1134,7 +1134,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "bitflags 2.13.1",
   "codex-attachment-store",
-@@ -5414,7 +5417,7 @@ dependencies = [
+@@ -5430,7 +5433,7 @@ dependencies = [
 
  [[package]]
  name = "codex-tui"
@@ -1143,7 +1143,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "app_test_support",
-@@ -5566,7 +5569,7 @@ dependencies = [
+@@ -5584,7 +5587,7 @@ dependencies = [
 
  [[package]]
  name = "codex-uds"
@@ -1152,7 +1152,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "async-io",
   "libc",
-@@ -5580,7 +5583,7 @@ dependencies = [
+@@ -5598,7 +5601,7 @@ dependencies = [
 
  [[package]]
  name = "codex-user-input"
@@ -1161,7 +1161,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-protocol",
-@@ -5594,7 +5597,7 @@ dependencies = [
+@@ -5612,7 +5615,7 @@ dependencies = [
 
  [[package]]
  name = "codex-user-verification"
@@ -1170,7 +1170,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "block2",
-@@ -5615,7 +5618,7 @@ dependencies = [
+@@ -5633,7 +5636,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-absolute-path"
@@ -1179,7 +1179,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "dirs",
   "dunce",
-@@ -5629,14 +5632,14 @@ dependencies = [
+@@ -5647,14 +5650,14 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-approval-presets"
@@ -1196,7 +1196,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "codex-protocol",
-@@ -5650,7 +5653,7 @@ dependencies = [
+@@ -5669,7 +5672,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-cache"
@@ -1205,7 +1205,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "lru",
   "sha1 0.10.6",
-@@ -5670,7 +5673,7 @@ dependencies = [
+@@ -5689,7 +5692,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-cargo-bin"
@@ -1214,7 +1214,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "assert_cmd",
   "runfiles",
-@@ -5679,7 +5682,7 @@ dependencies = [
+@@ -5698,7 +5701,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-cli"
@@ -1223,7 +1223,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "clap",
   "codex-protocol",
-@@ -5691,14 +5694,14 @@ dependencies = [
+@@ -5710,14 +5713,14 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-critical-path"
@@ -1240,7 +1240,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
 
  [[package]]
  name = "codex-utils-fuzzy-match"
-@@ -5709,7 +5712,7 @@ dependencies = [
+@@ -5728,7 +5731,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-git-discovery"
@@ -1249,7 +1249,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-git-utils",
   "codex-utils-absolute-path",
-@@ -5722,14 +5725,14 @@ dependencies = [
+@@ -5741,14 +5744,14 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-head-tail-buffer"
@@ -1266,7 +1266,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-utils-absolute-path",
   "dirs",
-@@ -5739,7 +5742,7 @@ dependencies = [
+@@ -5758,7 +5761,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-image"
@@ -1275,7 +1275,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "blake3",
-@@ -5755,7 +5758,7 @@ dependencies = [
+@@ -5774,7 +5777,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-json-to-toml"
@@ -1284,7 +1284,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "pretty_assertions",
   "serde_json",
-@@ -5764,7 +5767,7 @@ dependencies = [
+@@ -5783,7 +5786,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-model-facing-id"
@@ -1293,7 +1293,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "blake3",
   "pretty_assertions",
-@@ -5777,7 +5780,7 @@ dependencies = [
+@@ -5796,7 +5799,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-oss"
@@ -1302,7 +1302,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-http-client",
   "codex-lmstudio",
-@@ -5789,7 +5792,7 @@ dependencies = [
+@@ -5808,7 +5811,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-output-truncation"
@@ -1311,7 +1311,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-protocol",
   "codex-utils-string",
-@@ -5799,7 +5802,7 @@ dependencies = [
+@@ -5818,7 +5821,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-path"
@@ -1320,7 +1320,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-utils-absolute-path",
   "dunce",
-@@ -5810,7 +5813,7 @@ dependencies = [
+@@ -5829,7 +5832,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-path-uri"
@@ -1329,7 +1329,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "codex-utils-absolute-path",
-@@ -5826,7 +5829,7 @@ dependencies = [
+@@ -5845,7 +5848,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-plugins"
@@ -1338,7 +1338,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-exec-server-protocol",
   "codex-utils-absolute-path",
-@@ -5836,7 +5839,7 @@ dependencies = [
+@@ -5855,7 +5858,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-process"
@@ -1347,7 +1347,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "pretty_assertions",
   "tokio",
-@@ -5844,7 +5847,7 @@ dependencies = [
+@@ -5863,7 +5866,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-pty"
@@ -1356,7 +1356,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-utils-cargo-bin",
-@@ -5864,7 +5867,7 @@ dependencies = [
+@@ -5883,7 +5886,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-redacted-string"
@@ -1365,7 +1365,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "schemars 0.8.22",
   "serde",
-@@ -5872,14 +5875,14 @@ dependencies = [
+@@ -5891,14 +5894,14 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-rustls-provider"
@@ -1382,7 +1382,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-protocol",
   "codex-utils-absolute-path",
-@@ -5889,7 +5892,7 @@ dependencies = [
+@@ -5908,7 +5911,7 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-sleep-inhibitor"
@@ -1391,7 +1391,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "core-foundation 0.9.4",
   "libc",
-@@ -5899,14 +5902,14 @@ dependencies = [
+@@ -5918,14 +5921,14 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-stream-parser"
@@ -1408,7 +1408,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "pretty_assertions",
   "regex-lite",
-@@ -5916,14 +5919,14 @@ dependencies = [
+@@ -5935,14 +5938,14 @@ dependencies = [
 
  [[package]]
  name = "codex-utils-template"
@@ -1425,7 +1425,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "pretty_assertions",
   "v8",
-@@ -5931,7 +5934,7 @@ dependencies = [
+@@ -5950,7 +5953,7 @@ dependencies = [
 
  [[package]]
  name = "codex-voice-host"
@@ -1434,7 +1434,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-install-context",
-@@ -5958,7 +5961,7 @@ dependencies = [
+@@ -5979,7 +5982,7 @@ dependencies = [
 
  [[package]]
  name = "codex-web-search-extension"
@@ -1443,7 +1443,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-api",
   "codex-core",
-@@ -5982,7 +5985,7 @@ dependencies = [
+@@ -6003,7 +6006,7 @@ dependencies = [
 
  [[package]]
  name = "codex-websocket-auth"
@@ -1452,7 +1452,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -6001,7 +6004,7 @@ dependencies = [
+@@ -6022,7 +6025,7 @@ dependencies = [
 
  [[package]]
  name = "codex-websocket-client"
@@ -1461,7 +1461,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "codex-http-client",
   "codex-utils-rustls-provider",
-@@ -6018,7 +6021,7 @@ dependencies = [
+@@ -6039,7 +6042,7 @@ dependencies = [
 
  [[package]]
  name = "codex-windows-sandbox"
@@ -1470,7 +1470,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "base64 0.22.1",
-@@ -6048,7 +6051,7 @@ dependencies = [
+@@ -6069,7 +6072,7 @@ dependencies = [
 
  [[package]]
  name = "codex-windows-sandbox-service"
@@ -1479,7 +1479,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-cloud-config",
-@@ -6066,14 +6069,14 @@ dependencies = [
+@@ -6087,14 +6090,14 @@ dependencies = [
 
  [[package]]
  name = "codex-windows-sandbox-test-support"
@@ -1496,7 +1496,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "base64 0.22.1",
   "codex-http-client",
-@@ -6095,7 +6098,7 @@ dependencies = [
+@@ -6116,7 +6119,7 @@ dependencies = [
 
  [[package]]
  name = "codex-worktree"
@@ -1505,7 +1505,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
  dependencies = [
   "anyhow",
   "codex-git-utils",
-@@ -6370,7 +6373,7 @@ dependencies = [
+@@ -6391,7 +6394,7 @@ dependencies = [
 
  [[package]]
  name = "core_test_support"
@@ -1515,7 +1515,7 @@ index 87914975fda3e5e042d9cc783f7b20379b17ce61..c12610aa105dc74d25f3a5dfeb4b89ce
   "anyhow",
   "assert_cmd",
 diff --git a/codex-rs/app-server-protocol/src/export.rs b/codex-rs/app-server-protocol/src/export.rs
-index a5c447b0c53f6cc4c418abfac4edf4c64c6eba96..ac1857c0f76496090bd049a7d9d58efddfd9f950 100644
+index 2ce35ad9dd17c6a1811cebd2aa935088922552fe..59fb84134b115dd17b13710c94b07ea07054be5a 100644
 --- a/codex-rs/app-server-protocol/src/export.rs
 +++ b/codex-rs/app-server-protocol/src/export.rs
 @@ -3035,6 +3035,50 @@ permissionProfile?: string | null};
@@ -1570,10 +1570,10 @@ index a5c447b0c53f6cc4c418abfac4edf4c64c6eba96..ac1857c0f76496090bd049a7d9d58efd
              definitions["ServerNotification"]["oneOf"]
                  .as_array()
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index dfdadbbfe67df0327a190c079f0b3fc58e8309e7..4e01f52909c5449eaeb10181a21c02fb94eb0577 100644
+index b81d64d801b1740fdf6167086efb87a8496d5bf2..726e90af92694c7f773a9c7a1389d888c3d06872 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -16758,6 +16758,7 @@ async fn session_start_hooks_only_load_from_trusted_project_layers() -> std::io:
+@@ -16823,6 +16823,7 @@ async fn session_start_hooks_only_load_from_trusted_project_layers() -> std::io:
      let config = ConfigBuilder::default()
          .codex_home(codex_home)
          .fallback_cwd(Some(nested))
@@ -1581,7 +1581,7 @@ index dfdadbbfe67df0327a190c079f0b3fc58e8309e7..4e01f52909c5449eaeb10181a21c02fb
          .build()
          .await?;
 
-@@ -16818,6 +16819,7 @@ async fn session_start_hooks_require_project_trust_without_config_toml() -> std:
+@@ -16883,6 +16884,7 @@ async fn session_start_hooks_require_project_trust_without_config_toml() -> std:
          let config = ConfigBuilder::default()
              .codex_home(codex_home)
              .fallback_cwd(Some(nested.clone()))
@@ -1590,10 +1590,10 @@ index dfdadbbfe67df0327a190c079f0b3fc58e8309e7..4e01f52909c5449eaeb10181a21c02fb
              .await?;
 
 diff --git a/codex-rs/core/src/shell_snapshot_tests.rs b/codex-rs/core/src/shell_snapshot_tests.rs
-index 88dc10d07a71f2fd6ec256f6c18b98a5256c5906..e081a961c57c5178f08d13bd3ee7630c3d6c5993 100644
+index 6b0a44eca83ad6f7a411186fbba46406fae18f0d..91af7e30418ba1e9a2fc35c23c1ca7751ad3c348 100644
 --- a/codex-rs/core/src/shell_snapshot_tests.rs
 +++ b/codex-rs/core/src/shell_snapshot_tests.rs
-@@ -1807,7 +1807,7 @@ async fn snapshot_shell_does_not_inherit_stdin() -> Result<()> {
+@@ -1819,7 +1819,7 @@ async fn snapshot_shell_does_not_inherit_stdin() -> Result<()> {
 
      let home_display = home.display();
      let script = format!(
@@ -1603,10 +1603,10 @@ index 88dc10d07a71f2fd6ec256f6c18b98a5256c5906..e081a961c57c5178f08d13bd3ee7630c
              ShellType::Bash,
              SnapshotCaptureOptions {
 diff --git a/sdk/python/src/openai_codex/generated/v2_all.py b/sdk/python/src/openai_codex/generated/v2_all.py
-index 9637b878682196356a92171b44a1ee9f0326182a..1042ae77c244489031570d7b3abfee92f0cdb302 100644
+index c40aed50df4787a295454ce6e54ffc0c0a220877..83897344a932889f16bf65b3f75e2c29d1db98fd 100644
 --- a/sdk/python/src/openai_codex/generated/v2_all.py
 +++ b/sdk/python/src/openai_codex/generated/v2_all.py
-@@ -6294,6 +6294,13 @@ class ThreadLoadedListParams(BaseModel):
+@@ -6209,6 +6209,13 @@ class ThreadLoadedListParams(BaseModel):
      model_config = ConfigDict(
          populate_by_name=True,
      )
@@ -1620,14 +1620,20 @@ index 9637b878682196356a92171b44a1ee9f0326182a..1042ae77c244489031570d7b3abfee92
      cursor: Annotated[
          str | None, Field(description="Opaque pagination cursor returned by a previous call.")
      ] = None
-@@ -9604,6 +9611,20 @@ class HooksListResponse(BaseModel):
+@@ -9552,15 +9559,18 @@ class HooksListResponse(BaseModel):
      data: list[HooksListEntry]
 
 
+-class ImageGenerationInputImage(BaseModel):
 +class InterAgentCommunication(BaseModel):
-+    model_config = ConfigDict(
-+        populate_by_name=True,
-+    )
+     model_config = ConfigDict(
+         populate_by_name=True,
+     )
+-    path: LegacyAppPathString
+-    sha256: Annotated[
+-        str,
+-        Field(description="Lowercase SHA-256 of the file bytes read before image normalization."),
+-    ]
 +    author: AgentPath
 +    content: str
 +    encrypted_content: str | None = None
@@ -1636,12 +1642,10 @@ index 9637b878682196356a92171b44a1ee9f0326182a..1042ae77c244489031570d7b3abfee92
 +    other_recipients: Annotated[list[AgentPath] | None, Field(validate_default=True)] = []
 +    recipient: AgentPath
 +    trigger_turn: bool
-+
-+
+
+
  class ListMcpServerStatusParams(BaseModel):
-     model_config = ConfigDict(
-         populate_by_name=True,
-@@ -11166,6 +11187,31 @@ class UserMessageThreadItem(BaseModel):
+@@ -11134,6 +11144,31 @@ class UserMessageThreadItem(BaseModel):
      type: Annotated[Literal["userMessage"], Field(title="UserMessageThreadItemType")]
 
 
@@ -1673,7 +1677,7 @@ index 9637b878682196356a92171b44a1ee9f0326182a..1042ae77c244489031570d7b3abfee92
  class CommandExecutionThreadItem(BaseModel):
      model_config = ConfigDict(
          populate_by_name=True,
-@@ -11293,6 +11339,20 @@ class CollabAgentToolCallThreadItem(BaseModel):
+@@ -11261,6 +11296,20 @@ class CollabAgentToolCallThreadItem(BaseModel):
              description="Reasoning effort requested for the spawned agent, when applicable.",
          ),
      ] = None
@@ -1694,7 +1698,7 @@ index 9637b878682196356a92171b44a1ee9f0326182a..1042ae77c244489031570d7b3abfee92
      receiver_thread_ids: Annotated[
          list[str],
          Field(
-@@ -11359,7 +11419,7 @@ class ThreadListParams(BaseModel):
+@@ -11428,7 +11477,7 @@ class ThreadListParams(BaseModel):
      archived: Annotated[
          bool | None,
          Field(
@@ -1703,7 +1707,7 @@ index 9637b878682196356a92171b44a1ee9f0326182a..1042ae77c244489031570d7b3abfee92
          ),
      ] = None
      current_account_only: Annotated[
-@@ -12989,6 +13049,7 @@ class ThreadItem(
+@@ -13106,6 +13155,7 @@ class ThreadItem(
          | HookPromptThreadItem
          | AgentMessageThreadItem
          | FunctionCallOutputThreadItem
@@ -1711,7 +1715,7 @@ index 9637b878682196356a92171b44a1ee9f0326182a..1042ae77c244489031570d7b3abfee92
          | PlanThreadItem
          | ReasoningThreadItem
          | CommandExecutionThreadItem
-@@ -13012,6 +13073,7 @@ class ThreadItem(
+@@ -13129,6 +13179,7 @@ class ThreadItem(
          | HookPromptThreadItem
          | AgentMessageThreadItem
          | FunctionCallOutputThreadItem
@@ -1719,7 +1723,7 @@ index 9637b878682196356a92171b44a1ee9f0326182a..1042ae77c244489031570d7b3abfee92
          | PlanThreadItem
          | ReasoningThreadItem
          | CommandExecutionThreadItem
-@@ -13771,7 +13833,7 @@ class Thread(BaseModel):
+@@ -13992,7 +14043,7 @@ class Thread(BaseModel):
          str | None,
          Field(
              alias="parentThreadId",

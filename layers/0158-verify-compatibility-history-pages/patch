@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 96d3a30aa4257d76c39bf3ad5681305cd5524bd7..189fab6234bc277aed443e900d1b5b4e1a02c5b1 100644
+index 0170417db3a43c700bf4612d8b2270c98c79aba9..7d47984c1b89435c515815fe264a4a926471620b 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5836,8 +5836,8 @@ impl ThreadRequestProcessor {
+@@ -5908,8 +5908,8 @@ impl ThreadRequestProcessor {
          // Resume already tolerates rejected ordinary records in the mutable root. History pages
          // must use the same records rather than failing while constructing resume cursors.
          // Reference expansion still validates ancestors; publication readers remain strict.
@@ -14,10 +14,10 @@ index 96d3a30aa4257d76c39bf3ad5681305cd5524bd7..189fab6234bc277aed443e900d1b5b4e
              matches!(&line.item, RolloutItem::SessionMeta(meta)
                  if meta.meta.forked_from_id.is_some()
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index 7e44a4c11dd23a7e5d6e1533737bcfbebe4f1e27..4a351022b886c344e9674176b5172b5127cdce29 100644
+index 58503098363e2150b16f4da299c22f731a826a32..d15d77506cd878de5e2d8d450ada7489f88d8367 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-@@ -613,6 +613,90 @@ async fn paginated_stored_thread_reads_unprojected_turns_through_read_apis() ->
+@@ -612,6 +612,90 @@ async fn paginated_stored_thread_reads_unprojected_turns_through_read_apis() ->
      Ok(())
  }
 

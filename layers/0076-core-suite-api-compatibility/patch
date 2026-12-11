@@ -165,10 +165,10 @@ index 965ba89630ed6c9e8259527d0c76fbc190d44b8c..cd8f0527ddf293208985af3287c46f45
                      Some(json!({
                          "label": "child",
 diff --git a/codex-rs/core/tests/suite/mcp_turn_metadata.rs b/codex-rs/core/tests/suite/mcp_turn_metadata.rs
-index 1bc8b9f6974577b84f078a5c43af759f5b6814f2..476c52341fba60b80c4f9a66e9179a8c8f087518 100644
+index 71c44fb79474b9ab03ef28eda56f98036e499034..ffd3db97d4add7adcc7608ddeb711b6152f84b69 100644
 --- a/codex-rs/core/tests/suite/mcp_turn_metadata.rs
 +++ b/codex-rs/core/tests/suite/mcp_turn_metadata.rs
-@@ -66,7 +66,6 @@ use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
+@@ -67,7 +67,6 @@ use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
  use core_test_support::apps_test_server::recorded_apps_tool_call_by_call_id;
  use core_test_support::apps_test_server::recorded_apps_tool_calls;
  use core_test_support::apps_test_server::search_capable_apps_builder;
@@ -219,10 +219,10 @@ index a29602de624382615281face50004c26719fbe32..5f444ebf6cd1473d1abe4ae32b66313a
 
      fn sleep(&self, _thread_id: ThreadId, duration: Duration) -> SleepFuture<'_> {
 diff --git a/codex-rs/core/tests/suite/multi_agent_resume.rs b/codex-rs/core/tests/suite/multi_agent_resume.rs
-index 4e074544db71d96340f2ec8ee6c2b0b67a5e7238..09c317d8f70c4ac776a014651331686538afb2f7 100644
+index a29afeb6456325342792bdd1ac61ac07f09e8cc3..8568db06ecdca16fbff8f6da894c3a5685081ccd 100644
 --- a/codex-rs/core/tests/suite/multi_agent_resume.rs
 +++ b/codex-rs/core/tests/suite/multi_agent_resume.rs
-@@ -485,7 +485,11 @@ async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Resu
+@@ -470,7 +470,11 @@ async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Resu
      let resumed = resume_builder.restart(&server, &initial).await?;
      resumed
          .codex
@@ -249,10 +249,10 @@ index 764404b37524bbe31e7fdef0e547d9c7b0933655..8502e8afebde3c3d7ef4e35dfe34e189
          .fork_prepared_thread(
              StartThreadOptions {
 diff --git a/codex-rs/core/tests/suite/scenarios.rs b/codex-rs/core/tests/suite/scenarios.rs
-index 2473292eba918a7f5afbe871cf78a24f540d1665..d448ae545eaeaa8152fb54a9f074b01498d59ec6 100644
+index e849fae2b6f177785fb1e0ee3d28365961e62a1c..82886151eae6f79b81faa4a58b0cc9140c62d8d0 100644
 --- a/codex-rs/core/tests/suite/scenarios.rs
 +++ b/codex-rs/core/tests/suite/scenarios.rs
-@@ -3822,7 +3822,7 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
+@@ -4045,7 +4045,7 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
      );
      let mut resume_options = StartThreadOptions::new(options.config.clone());
      resume_options.environments = options.environments.clone();

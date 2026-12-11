@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 0f2f755443f47d07ded9da0e2ca0b8db34a9c732..0305798aa6905ba461505bdff5a549b18bc0609f 100644
+index d45584c6d26822c943a4978e988c062a3e102400..af07b8b60fa5a6d8a765b2174c6fb621995540e6 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5522,7 +5522,10 @@ impl ThreadRequestProcessor {
+@@ -5594,7 +5594,10 @@ impl ThreadRequestProcessor {
              .lock()
              .await
              .contains(&thread_id);
@@ -14,7 +14,7 @@ index 0f2f755443f47d07ded9da0e2ca0b8db34a9c732..0305798aa6905ba461505bdff5a549b1
              let result = match self
                  .thread_store
                  .as_any()
-@@ -5543,6 +5546,9 @@ impl ThreadRequestProcessor {
+@@ -5615,6 +5618,9 @@ impl ThreadRequestProcessor {
                  Some(Err(ThreadStoreError::Unsupported {
                      operation: "list_items",
                  })) => None,
@@ -25,10 +25,10 @@ index 0f2f755443f47d07ded9da0e2ca0b8db34a9c732..0305798aa6905ba461505bdff5a549b1
                      return Err(internal_error(format!(
                          "failed to check thread item sources: {err}"
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 46044b22504fd1d67a555dba36510d030723e9c4..c0f7b664a045e2ba9804f072cbec94312b7abe4b 100644
+index cd44e78c41da8d7831243633ffc30018b9ea8840..7994cad3ee6898db42a12cad5841660bd5b6d342 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -1187,6 +1187,15 @@ async fn source_backed_items_for_turns(
+@@ -1207,6 +1207,15 @@ async fn source_backed_items_for_turns(
          || params.after_updated_at_ordinal.is_some()
          || params.before_updated_at_ordinal.is_some();
      if update_query {
@@ -44,7 +44,7 @@ index 46044b22504fd1d67a555dba36510d030723e9c4..c0f7b664a045e2ba9804f072cbec9431
          if !uncertified_items::selected_has_subagent_boundary(store, params.thread_id).await? {
              return Ok(None);
          }
-@@ -1203,15 +1212,6 @@ async fn source_backed_items_for_turns(
+@@ -1223,15 +1232,6 @@ async fn source_backed_items_for_turns(
                  message: "update-ordinal item sorting requires an update boundary".to_string(),
              });
          }
@@ -61,7 +61,7 @@ index 46044b22504fd1d67a555dba36510d030723e9c4..c0f7b664a045e2ba9804f072cbec9431
              params.after_updated_at_ordinal,
              params.before_updated_at_ordinal,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index a37491b941ead058aad0173f7861e8e8b7d96cc4..ec96a255a93db05a3df3705528d1a8f527295342 100644
+index 441c05aa3411cc013b2bde3321df0fbd3fef0cff..474bc3b60b6bede899a232774cd012372a5401ec 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -384,6 +384,19 @@ async fn oversized_source_turn_can_page_updates_and_display_a_summary() {

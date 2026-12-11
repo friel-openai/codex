@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 1347fce15017bc35742009db45fc41755ee75379..228487c09a7832f40c62866a239a821bcc5a877c 100644
+index ce9a0dd4f073a3185efa643fc11fcd98b2546d99..ed13445d50fd07ae82ce830bef0035189d3ac450 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -6283,6 +6283,8 @@ async fn source_index_survives_append_during_revalidation() {

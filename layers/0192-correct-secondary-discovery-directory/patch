@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index fb488c917daf2d8255b01ce2153a7271e15bf0b2..380c467eb60db453910c2941e03807a975405aa6 100644
+index 2edb994ce8cd2ef28403eb4e6f1446a4f10cf726..da51a9da7d25e2d8657f025ad8f9da83f4f821f2 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -444,6 +444,47 @@ pub(crate) enum DefaultSecondaryEnvironment {
+@@ -446,6 +446,47 @@ pub(crate) enum DefaultSecondaryEnvironment {
  }
 
  impl DefaultSecondaryEnvironment {
@@ -51,10 +51,10 @@ index fb488c917daf2d8255b01ce2153a7271e15bf0b2..380c467eb60db453910c2941e03807a9
          match self {
              Self::Ready(original) => {
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 18e6ffc840969d14f3e88fe6cb4941afe2b21b93..4b4c99c1967f070df96784d3dcf17fde4fc5c843 100644
+index 7dd8083b8397694a097a74679b634a70af1a4c11..7bb8fb26edf2848dc57f5e52e7df7cfe01e9fe41 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
-@@ -165,6 +165,75 @@ pub(super) fn ensure_configs_stay_owner_provided(
+@@ -174,6 +174,75 @@ pub(super) fn ensure_configs_stay_owner_provided(
      Ok(())
  }
 
@@ -130,7 +130,7 @@ index 18e6ffc840969d14f3e88fe6cb4941afe2b21b93..4b4c99c1967f070df96784d3dcf17fde
  fn update_local_workspace(
      current: &SessionConfiguration,
      requested: &TurnEnvironmentSelections,
-@@ -562,6 +631,9 @@ impl Session {
+@@ -571,6 +640,9 @@ impl Session {
              updates
          };
          if let Some(environments) = &updates.environments {
@@ -141,10 +141,10 @@ index 18e6ffc840969d14f3e88fe6cb4941afe2b21b93..4b4c99c1967f070df96784d3dcf17fde
          }
 
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 648ca0c732bdfbbe60f9b5bf5f7d99fa21943b40..d33c927190ab656a10065e99321eabdf3109bce1 100644
+index 3e75f9bbed04618fe5b19a51c6afaf1e203001cd..ab0d366c67c45553e500d5216e155a7af5fba841 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -8599,6 +8599,101 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
+@@ -8624,6 +8624,101 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
      );
  }
 

@@ -1,5 +1,5 @@
 diff --git a/codex-rs/codex-mcp/src/connection_manager_tests.rs b/codex-rs/codex-mcp/src/connection_manager_tests.rs
-index 572d02616a9be883581c1628e7290b9b74a57904..5c8de93fd6c6bb15730ceb4e5bdb5774b9531121 100644
+index 2075b8d252ccf6ee7db327067e54012a8c6486d1..1b198b1a62834b36c8625768edf9c0accdb098ed 100644
 --- a/codex-rs/codex-mcp/src/connection_manager_tests.rs
 +++ b/codex-rs/codex-mcp/src/connection_manager_tests.rs
 @@ -8,6 +8,7 @@ mod startup_wait_tests;
@@ -10,7 +10,7 @@ index 572d02616a9be883581c1628e7290b9b74a57904..5c8de93fd6c6bb15730ceb4e5bdb5774
  use crate::elicitation::ElicitationLifecycle;
  use crate::elicitation::ElicitationRequestManager;
  use crate::elicitation::ElicitationRequestRouter;
-@@ -3708,6 +3709,77 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
+@@ -3748,6 +3749,77 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
      );
  }
 
@@ -88,7 +88,7 @@ index 572d02616a9be883581c1628e7290b9b74a57904..5c8de93fd6c6bb15730ceb4e5bdb5774
  #[tokio::test(start_paused = true)]
  async fn capture_binding_waits_for_optional_startup_when_shared_grace_is_disabled() {
      let approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
-@@ -6967,6 +7039,305 @@ fn start_early_ema_request(
+@@ -7013,6 +7085,305 @@ fn start_early_ema_request(
      })
  }
 

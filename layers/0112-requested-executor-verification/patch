@@ -538,7 +538,7 @@ index 134b7347175ca562925e883ea6db6d7744c7eeab..bf8d365459a6b94fe2d10afd6e249779
              }
              _ => {
 diff --git a/codex-rs/core/src/agents_md.rs b/codex-rs/core/src/agents_md.rs
-index e1b151b0721e46eae5e51ab6be4fd9952e26d9c8..e3586e0bbfc02c94d043fa282afa3cbccf73bc9a 100644
+index 3225fd202304e56963abb2142ec810fef229eb6a..ceb24551bc22da1ee32033904974b1221c6c0a5c 100644
 --- a/codex-rs/core/src/agents_md.rs
 +++ b/codex-rs/core/src/agents_md.rs
 @@ -56,6 +56,24 @@ const AGENTS_MD_SEPARATOR: &str = "\n\n--- project-doc ---\n\n";
@@ -566,7 +566,7 @@ index e1b151b0721e46eae5e51ab6be4fd9952e26d9c8..e3586e0bbfc02c94d043fa282afa3cbc
  // Metadata probes are cheap and the exec-server transport already bounds total in-flight calls.
  // This covers typical project hierarchies in one remote round trip without monopolizing that
  // transport when independent startup discovery runs concurrently.
-@@ -84,13 +102,35 @@ pub(crate) async fn load_project_instructions_with_startup(
+@@ -87,14 +105,35 @@ pub(crate) async fn load_project_instructions_with_startup(
      warnings: &mut Vec<String>,
  ) -> io::Result<LoadedAgentsMd> {
      let mut loaded = LoadedAgentsMd::default();
@@ -586,6 +586,7 @@ index e1b151b0721e46eae5e51ab6be4fd9952e26d9c8..e3586e0bbfc02c94d043fa282afa3cbc
      }
 
      let mut remaining = config.project_doc_max_bytes;
+-    let deadline = Instant::now() + PROJECT_INSTRUCTIONS_TIMEOUT;
 -    for turn_environment in environments.turn_environments() {
 +    let mut turn_environments = environments.turn_environments();
 +    while let Some(turn_environment) = turn_environments.next() {
@@ -604,7 +605,7 @@ index e1b151b0721e46eae5e51ab6be4fd9952e26d9c8..e3586e0bbfc02c94d043fa282afa3cbc
              warnings.push(format!(
                  "The {}-byte project instruction budget was exhausted before checking environment `{}` or any later environments. {PROJECT_DOC_BUDGET_GUIDANCE}",
                  config.project_doc_max_bytes,
-@@ -132,16 +172,20 @@ pub(crate) async fn load_project_instructions_with_startup(
+@@ -136,16 +175,20 @@ pub(crate) async fn load_project_instructions_with_startup(
          }
 
          if let Some(verified) = &turn_environment.verified_project_instructions {
@@ -632,7 +633,7 @@ index e1b151b0721e46eae5e51ab6be4fd9952e26d9c8..e3586e0bbfc02c94d043fa282afa3cbc
                  }
              }
              continue;
-@@ -242,9 +286,14 @@ pub(crate) async fn verify_remote_project_instructions(
+@@ -246,9 +289,14 @@ pub(crate) async fn verify_remote_project_instructions(
      if config.active_project.is_untrusted() {
          return Ok(LoadedAgentsMd::default());
      }
@@ -648,7 +649,7 @@ index e1b151b0721e46eae5e51ab6be4fd9952e26d9c8..e3586e0bbfc02c94d043fa282afa3cbc
          config,
          environment.environment().get_filesystem().as_ref(),
          &environment.selection.environment_id,
-@@ -254,8 +303,11 @@ pub(crate) async fn verify_remote_project_instructions(
+@@ -258,8 +306,11 @@ pub(crate) async fn verify_remote_project_instructions(
          FindUpErrorPolicy::Propagate,
          &mut warnings,
      )
@@ -662,7 +663,7 @@ index e1b151b0721e46eae5e51ab6be4fd9952e26d9c8..e3586e0bbfc02c94d043fa282afa3cbc
  }
 
  async fn read_environment_agents_md(
-@@ -606,6 +658,68 @@ pub struct LoadedAgentsMd {
+@@ -606,6 +657,68 @@ pub struct LoadedAgentsMd {
  }
 
  impl LoadedAgentsMd {
@@ -731,7 +732,7 @@ index e1b151b0721e46eae5e51ab6be4fd9952e26d9c8..e3586e0bbfc02c94d043fa282afa3cbc
      /// Creates loaded instructions containing one user-level AGENTS.md entry.
      pub fn new_user(contents: String, path: AbsolutePathBuf) -> Self {
          if contents.trim().is_empty() {
-@@ -652,7 +766,7 @@ impl LoadedAgentsMd {
+@@ -652,7 +765,7 @@ impl LoadedAgentsMd {
          }
      }
 
@@ -1145,10 +1146,10 @@ index d4a4e9c24ca5831b3a84f394a7cdd65f9f6a104d..58e79a4ac0c8dded92a5fab0898b9750
 +    }
 +}
 diff --git a/codex-rs/core/src/agents_md_tests.rs b/codex-rs/core/src/agents_md_tests.rs
-index d954a7bb1bb57c9eb8b79fb64c6dfa5314297240..7eb6313776e6c37ba7dc7ec9c0056c9c2ccfb327 100644
+index 3e47b8c236e208a8233bc8fa7ab15b7b3597547a..2b9761ee46cad0af819ca1d70c0952370145a23f 100644
 --- a/codex-rs/core/src/agents_md_tests.rs
 +++ b/codex-rs/core/src/agents_md_tests.rs
-@@ -431,6 +431,7 @@ fn resolved_local_environments<const N: usize>(
+@@ -448,6 +448,7 @@ fn resolved_local_environments<const N: usize>(
                  ))
              })
              .collect(),
@@ -1156,7 +1157,7 @@ index d954a7bb1bb57c9eb8b79fb64c6dfa5314297240..7eb6313776e6c37ba7dc7ec9c0056c9c
      }
  }
 
-@@ -1486,6 +1487,68 @@ async fn project_doc_byte_limit_is_shared_across_environments() {
+@@ -1473,6 +1474,68 @@ async fn project_doc_byte_limit_is_shared_across_environments() {
      );
  }
 
@@ -1226,10 +1227,10 @@ index d954a7bb1bb57c9eb8b79fb64c6dfa5314297240..7eb6313776e6c37ba7dc7ec9c0056c9c
  async fn exhausted_instruction_budget_skips_later_files_and_environments() {
      const LIMIT: usize = 8;
 diff --git a/codex-rs/core/src/context/world_state/environment_tests.rs b/codex-rs/core/src/context/world_state/environment_tests.rs
-index cbc28f0008b86709fc83eb74d207047d4083ac01..2890def9ab5da0d682f9a0c984abebd36f23ed0a 100644
+index aea20c90833fac1c0bb46225572933e5f9f0f52f..b25eacd39b8741d4da0e5b69bbb62d649d8d078d 100644
 --- a/codex-rs/core/src/context/world_state/environment_tests.rs
 +++ b/codex-rs/core/src/context/world_state/environment_tests.rs
-@@ -617,6 +617,7 @@ fn failure_context_limits_total_detail_bytes_at_utf8_boundaries() {
+@@ -809,6 +809,7 @@ fn failure_context_limits_total_detail_bytes_at_utf8_boundaries() {
                  error: error.to_owned(),
              })
              .collect(),
@@ -1238,10 +1239,10 @@ index cbc28f0008b86709fc83eb74d207047d4083ac01..2890def9ab5da0d682f9a0c984abebd3
      let states: Vec<_> = environment_states(
          &snapshot,
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc4782685a8c241a 100644
+index 1166bd017d4fa9553fd1c5ad92381b0b1770e015..354110d8d602e8ea13782230ce0f8d037f84f60c 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -74,6 +74,8 @@ const MAX_TURN_ENVIRONMENT_CWD_BYTES: usize = 8 * 1024;
+@@ -75,6 +75,8 @@ const MAX_TURN_ENVIRONMENT_CWD_BYTES: usize = 8 * 1024;
 
  // Retry work across all loaded threads must not create unbounded concurrent connections.
  static OPTIONAL_SECONDARY_VERIFICATION_LIMIT: Semaphore = Semaphore::const_new(64);
@@ -1250,7 +1251,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
 
  /// Records whether a normalized config should follow later thread setting updates.
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-@@ -420,6 +422,7 @@ struct ThreadEnvironmentsState {
+@@ -422,6 +424,7 @@ struct ThreadEnvironmentsState {
  pub(crate) struct DefaultSecondaryAdmissions {
      turn: Arc<()>,
      secondaries: Vec<DefaultSecondaryAdmission>,
@@ -1258,7 +1259,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
  }
 
  /// Server-owned eligibility for a secondary selected by ordinary local conversation.
-@@ -447,6 +450,51 @@ pub(crate) struct InitialDefaultSecondary {
+@@ -449,6 +452,51 @@ pub(crate) struct InitialDefaultSecondary {
      registration: InitialSecondaryRegistration,
      pub(crate) revoked: CancellationToken,
      background: Option<BackgroundSecondaryVerification>,
@@ -1310,7 +1311,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
  }
 
  /// The registration present at startup, or the first registration captured while it was absent.
-@@ -495,9 +543,27 @@ async fn verify_secondary_instructions(
+@@ -497,9 +545,27 @@ async fn verify_secondary_instructions(
  #[derive(Clone)]
  struct InitialDefaultSecondaryAttempt {
      original: Arc<InitialDefaultSecondary>,
@@ -1338,7 +1339,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
  /// The inherited denial and the lifetime of a verified active-turn execution view.
  pub(crate) struct InitialTurnEnvironmentRecovery {
      rejection: TurnEnvironmentSelection,
-@@ -518,6 +584,79 @@ struct DefaultSecondaryAdmission {
+@@ -520,6 +586,79 @@ struct DefaultSecondaryAdmission {
      registration: Arc<Environment>,
      verified: Option<TurnEnvironment>,
      initial_recovery: Option<InitialDefaultSecondaryAttempt>,
@@ -1418,7 +1419,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
  }
 
  impl DefaultSecondaryAdmission {
-@@ -553,29 +692,38 @@ impl DefaultSecondaryAdmission {
+@@ -555,29 +694,38 @@ impl DefaultSecondaryAdmission {
          let Some(attempt) = &self.initial_recovery else {
              return false;
          };
@@ -1477,7 +1478,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
  /// Forwards the active attachments' streams to their thread's event channel.
  struct ConnectionEventStreams {
      streams: Sender<BoxStream<'static, Event>>,
-@@ -706,16 +854,17 @@ impl ThreadEnvironments {
+@@ -708,16 +856,17 @@ impl ThreadEnvironments {
                          .map(|capture| InitialSecondaryRegistration::First(Arc::new(capture))),
                  };
                  if let Some(recovery_registration) = recovery_registration {
@@ -1501,7 +1502,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
                      let _ = original.take_verified_or_start(&config, &normalized);
                      initially_unavailable
                          .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
-@@ -837,12 +986,13 @@ impl ThreadEnvironments {
+@@ -839,12 +988,13 @@ impl ThreadEnvironments {
                      .is_some_and(|environment| environment.supports_initial_default_recovery())
              {
                  initially_unavailable.push(DefaultSecondaryEnvironment::InitiallyUnavailable(
@@ -1521,7 +1522,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
                  ));
              }
          }
-@@ -855,7 +1005,10 @@ impl ThreadEnvironments {
+@@ -857,7 +1007,10 @@ impl ThreadEnvironments {
              environments.push(TurnEnvironmentState::Ready(environment));
          }
          Ok(Some(StartupEnvironmentAdmission {
@@ -1533,7 +1534,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
              instructions,
              initially_unavailable,
              deferred_on_resume,
-@@ -1267,9 +1420,9 @@ impl ThreadEnvironments {
+@@ -1290,9 +1443,9 @@ impl ThreadEnvironments {
          if let Some(admissions) = &state.default_secondary_admissions {
              for admission in &admissions.secondaries {
                  if let Some(attempt) = &admission.initial_recovery
@@ -1545,7 +1546,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
                  }
              }
          }
-@@ -1412,7 +1565,7 @@ impl ThreadEnvironments {
+@@ -1435,7 +1588,7 @@ impl ThreadEnvironments {
          if let Some(admissions) = admissions {
              for admission in &admissions.secondaries {
                  if let Some(attempt) = &admission.initial_recovery {
@@ -1554,7 +1555,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
                  }
              }
          }
-@@ -1671,6 +1824,22 @@ impl ThreadEnvironments {
+@@ -1694,6 +1847,22 @@ impl ThreadEnvironments {
              &state,
              state.default_secondary_admissions.as_ref(),
              /*include_initial_recovery*/ true,
@@ -1577,7 +1578,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
          )
          .refresh_readiness()
      }
-@@ -1696,6 +1865,7 @@ impl ThreadEnvironments {
+@@ -1719,6 +1888,7 @@ impl ThreadEnvironments {
              &configured,
              active.default_secondary_admissions.as_ref(),
              /*include_initial_recovery*/ false,
@@ -1585,7 +1586,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
          )
      }
 
-@@ -1730,38 +1900,53 @@ impl ThreadEnvironments {
+@@ -1753,38 +1923,53 @@ impl ThreadEnvironments {
                  registration: Arc::clone(&environment.attachment.environment),
                  verified: None,
                  initial_recovery: None,
@@ -1657,7 +1658,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
          state.default_secondary_admissions = admissions.clone();
          admissions
      }
-@@ -1772,6 +1957,293 @@ impl ThreadEnvironments {
+@@ -1795,6 +1980,293 @@ impl ThreadEnvironments {
              .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
      }
 
@@ -1951,7 +1952,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
      pub(crate) async fn verify_default_secondaries(
          &self,
          config: &Config,
-@@ -1902,9 +2374,10 @@ impl ThreadEnvironments {
+@@ -1925,9 +2397,10 @@ impl ThreadEnvironments {
              } else {
                  for admission in &mut admissions.secondaries {
                      let still_selected = if admission.initial_recovery.is_some() {
@@ -1963,7 +1964,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
                                  environment.environment().check_connected_view().is_ok()
                              })
                      } else {
-@@ -1918,7 +2391,7 @@ impl ThreadEnvironments {
+@@ -1941,7 +2414,7 @@ impl ThreadEnvironments {
                      };
                      if !still_selected {
                          if let Some(attempt) = &admission.initial_recovery {
@@ -1972,7 +1973,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
                          }
                          admission.verified = None;
                      }
-@@ -1939,6 +2412,7 @@ impl ThreadEnvironments {
+@@ -1962,6 +2435,7 @@ impl ThreadEnvironments {
                      &state,
                      state.default_secondary_admissions.as_ref(),
                      /*include_initial_recovery*/ true,
@@ -1980,7 +1981,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
                  )
              }
          };
-@@ -1949,10 +2423,35 @@ impl ThreadEnvironments {
+@@ -1972,10 +2446,35 @@ impl ThreadEnvironments {
          state: &ThreadEnvironmentsState,
          admissions: Option<&DefaultSecondaryAdmissions>,
          include_initial_recovery: bool,
@@ -2016,7 +2017,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
                  if let Some(environment) = snapshot.environments.iter_mut().find(|environment| {
                      let selection = match environment {
                          TurnEnvironmentState::Starting(starting) => &starting.selection,
-@@ -1962,6 +2461,12 @@ impl ThreadEnvironments {
+@@ -1985,6 +2484,12 @@ impl ThreadEnvironments {
                      selection.environment_id == admission.selection.environment_id
                  }) {
                      let verified = admission.verified.as_ref().filter(|verified| {
@@ -2029,7 +2030,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
                          if admission.initial_recovery.is_some() {
                              return include_initial_recovery
                                  && admission.matches_initial_rejection(state)
-@@ -2028,7 +2533,10 @@ impl ThreadEnvironments {
+@@ -2051,7 +2556,10 @@ impl ThreadEnvironments {
                  },
              );
          }
@@ -2041,7 +2042,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
      }
 
      /// Applies the same startup policy to an already captured selection without adopting newer ones.
-@@ -2189,6 +2697,34 @@ impl TurnEnvironmentState {
+@@ -2246,6 +2754,34 @@ impl TurnEnvironmentState {
  pub struct TurnEnvironmentSnapshot {
      // Keep every selected environment, including failures, in its original order.
      pub(crate) environments: Vec<TurnEnvironmentState>,
@@ -2076,7 +2077,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
  }
 
  impl TurnEnvironmentSnapshot {
-@@ -2213,6 +2749,81 @@ impl TurnEnvironmentSnapshot {
+@@ -2270,6 +2806,81 @@ impl TurnEnvironmentSnapshot {
          Ok(ids)
      }
 
@@ -2158,7 +2159,7 @@ index 6362abd119f2ba01d6d2297bc6dfb56e93d9ff11..69b4d165163410a83617389ebc478268
      pub(crate) fn without_initial_recovery(mut self) -> Self {
          for state in &mut self.environments {
              if let Some(rejection) = state.initial_recovery_rejection().cloned() {
-@@ -2313,7 +2924,10 @@ impl TurnEnvironmentSnapshot {
+@@ -2370,7 +2981,10 @@ impl TurnEnvironmentSnapshot {
                  TurnEnvironmentState::Failed { .. } => environment.clone(),
              })
              .collect();
@@ -3066,7 +3067,7 @@ index 12be9f1bd57be0efb58233f40041ff992462ecd5..d0d4b8b5296203f25944a0a69beba205
 
      assert_eq!(snapshot.local_environment_cwd(), Some(cwd));
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index f03d7244afac6f2e93a815568211b9b230109678..4e9360ebc6a083aaa1e2e9bbe753184a77234650 100644
+index 95bf860f093288f7ff976b196dead4f0790fd164..6867f94a7b6e16b7225faf63b41477d60a4dec16 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
 @@ -810,6 +810,7 @@ async fn guardian_mcp_uses_thread_permissions_for_an_unavailable_captured_enviro
@@ -3078,7 +3079,7 @@ index f03d7244afac6f2e93a815568211b9b230109678..4e9360ebc6a083aaa1e2e9bbe753184a
      let turn = Arc::new(turn);
      let context = GuardianReviewContext::from_resolved_settings(
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index d3f0b9c44b17a3d7393c5f52e171be764a56eaab..f142a19f09d4f1a4b6a25a99dee9057fd6869346 100644
+index e670938a30938b0c722a26036cc0e6f40c70bdde..8cdcf8eac99ee2a210003717af37c9ad9973eb30 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -21,6 +21,7 @@ use codex_protocol::protocol::EnvironmentConfigState;
@@ -3089,7 +3090,7 @@ index d3f0b9c44b17a3d7393c5f52e171be764a56eaab..f142a19f09d4f1a4b6a25a99dee9057f
 
  use crate::config::ConstraintError;
  use crate::config::ConstraintResult;
-@@ -242,8 +243,97 @@ enum ConfigUpdateSource {
+@@ -251,8 +252,97 @@ enum ConfigUpdateSource {
  }
 
  impl Session {
@@ -3189,10 +3190,10 @@ index d3f0b9c44b17a3d7393c5f52e171be764a56eaab..f142a19f09d4f1a4b6a25a99dee9057f
          }
      }
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index bc0cc8986c8b925c6091ebf6594511e0b36905e5..9f83e52088bed712b511800ea3d8b6c1995fe215 100644
+index 83a67c7bb8ee2059241b4a2a3ca35f82b026f237..d524653a7f29242ec479634776033ccdbe441cfd 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -1521,6 +1521,12 @@ impl Session {
+@@ -1558,6 +1558,12 @@ impl Session {
              dynamic_tools: Arc::from(dynamic_tools),
              user_shell_override,
          };
@@ -3205,7 +3206,7 @@ index bc0cc8986c8b925c6091ebf6594511e0b36905e5..9f83e52088bed712b511800ea3d8b6c1
          session_configuration
              .validate(&environment_selections)
              .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
-@@ -3274,6 +3280,11 @@ impl Session {
+@@ -3320,6 +3326,11 @@ impl Session {
                  self.services
                      .turn_environments
                      .revoke_active_initial_recovery();
@@ -3217,7 +3218,7 @@ index bc0cc8986c8b925c6091ebf6594511e0b36905e5..9f83e52088bed712b511800ea3d8b6c1
              }
              self.services
                  .turn_environments
-@@ -5754,16 +5765,57 @@ impl Session {
+@@ -5743,16 +5754,57 @@ impl Session {
              settings.model_info.as_ref(),
          );
          let session_telemetry = settings.telemetry(&turn_context.session_telemetry);
@@ -3278,10 +3279,10 @@ index bc0cc8986c8b925c6091ebf6594511e0b36905e5..9f83e52088bed712b511800ea3d8b6c1
                  .services
                  .agents_md_manager
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 805d2e1de2f1044617b7a975212ae0db2c360301..b1cbe07e9b3f616da32ec70e85f10afcafcba45d 100644
+index 3c24f66576faaacaf9742a3d82500249455c3702..0d13c4ce52441c0ad482d58d261cb4bef90d6757 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -13618,6 +13618,7 @@ async fn capability_roots_require_turn_environment_selection() {
+@@ -13683,6 +13683,7 @@ async fn capability_roots_require_turn_environment_selection() {
      );
      let selected_environments = TurnEnvironmentSnapshot {
          environments: vec![TurnEnvironmentState::Ready(environment)],
@@ -3289,7 +3290,7 @@ index 805d2e1de2f1044617b7a975212ae0db2c360301..b1cbe07e9b3f616da32ec70e85f10afc
      };
 
      let unselected_roots = session
-@@ -13686,6 +13687,7 @@ async fn conflicting_ready_environment_root_ids_keep_first_location() {
+@@ -13751,6 +13752,7 @@ async fn conflicting_ready_environment_root_ids_keep_first_location() {
              .into_iter()
              .map(TurnEnvironmentState::Ready)
              .collect(),
@@ -3298,7 +3299,7 @@ index 805d2e1de2f1044617b7a975212ae0db2c360301..b1cbe07e9b3f616da32ec70e85f10afc
 
      let resolved_roots = session
 diff --git a/codex-rs/core/src/tools/handlers/unified_exec.rs b/codex-rs/core/src/tools/handlers/unified_exec.rs
-index 59643b38233833a1306e79853a30f466b84e5cf3..7c708bb6096a707917f3b6acabd181e82ec9801e 100644
+index c15a8d931f1328c09ef41c50a92b652b41ab79e0..7aae2825a52d9d2f86a7be2cc99e997c621d5918 100644
 --- a/codex-rs/core/src/tools/handlers/unified_exec.rs
 +++ b/codex-rs/core/src/tools/handlers/unified_exec.rs
 @@ -28,6 +28,70 @@ pub use exec_command::ExecCommandHandler;
@@ -3404,7 +3405,7 @@ index b935579ded68248ee9a73a7880bb7c056bff21e7..70d14c5175c08e1a50b9467776520b0d
          &self,
          invocation: &ToolInvocation,
 diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
-index f56fd296a89334cdabf60c2eb6da3f9f081ff24b..11031cfb8c7bf4d4dc6e17703d102e64eebc5fe8 100644
+index 858d3373e9a4f138c985ec6beb2aa6d341dad09c..e516fc731c14e2927559bda7f377cda665488390 100644
 --- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
 @@ -513,6 +513,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:

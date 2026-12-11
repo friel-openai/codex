@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 380c467eb60db453910c2941e03807a975405aa6..676c6082bb6b22decf82175a04794406bd8d688b 100644
+index da51a9da7d25e2d8657f025ad8f9da83f4f821f2..27c06ad0d3ef6de1fa2581f44c1c69c23f9df7c6 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -905,6 +905,13 @@ impl DefaultSecondaryAdmission {
+@@ -907,6 +907,13 @@ impl DefaultSecondaryAdmission {
          }
      }
 
@@ -16,7 +16,7 @@ index 380c467eb60db453910c2941e03807a975405aa6..676c6082bb6b22decf82175a04794406
      fn matches_initial_rejection(&self, state: &ThreadEnvironmentsState) -> bool {
          let Some(attempt) = &self.initial_recovery else {
              return false;
-@@ -2269,6 +2276,35 @@ impl ThreadEnvironments {
+@@ -2292,6 +2299,35 @@ impl ThreadEnvironments {
              .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
      }
 
@@ -52,7 +52,7 @@ index 380c467eb60db453910c2941e03807a975405aa6..676c6082bb6b22decf82175a04794406
      fn retry_rolled_back_grant(
          &self,
          state: &mut ThreadEnvironmentsState,
-@@ -2302,13 +2338,7 @@ impl ThreadEnvironments {
+@@ -2325,13 +2361,7 @@ impl ThreadEnvironments {
              .as_mut()
              .expect("matched admissions")
              .secondaries[index];

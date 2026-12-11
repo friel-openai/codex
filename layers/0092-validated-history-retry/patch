@@ -26,10 +26,10 @@ index 3e0dce02fde3c8ca05e9eed91dd18dccae23e592..f479fc031480318151a4cb37e629fef9
  mod tests {
      use super::strict_source_records;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 3a4d201cd015d892a2aa2651f5ff69a1d6236e20..e1fe8b326e20c6622af6ebbb687377820faa9937 100644
+index d2eccb1d0eaac5186af9e41768bd1417aeefdabb..d58f809cfa4781b2bc8d5f7e5c00f2aa3762f5b3 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -1416,11 +1416,40 @@ pub(in crate::local) async fn has_complete_root_projection_for_resolved(
+@@ -1436,11 +1436,40 @@ pub(in crate::local) async fn has_complete_root_projection_for_resolved(
      thread_id: ThreadId,
      resolved: ResolvedThreadRollout,
  ) -> ThreadStoreResult<bool> {
@@ -75,7 +75,7 @@ index 3a4d201cd015d892a2aa2651f5ff69a1d6236e20..e1fe8b326e20c6622af6ebbb68737782
 
  /// Read an existing segmented legacy projection without exposing indexed cursors.
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 21347efec32a8784eb6707e0761463f5df9781e3..01da6df8de56df7782bbf9e69e55bdb0a39ccf48 100644
+index ec04b7c6a4bb938808b2a5dcab06e226c01fe240..3c32aa68957658289e8c7bc5a3bb127e9eeb53da 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -4729,6 +4729,16 @@ async fn certified_split_turn_pages_do_not_open_unneeded_ancestors() {

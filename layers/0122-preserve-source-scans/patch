@@ -239,10 +239,10 @@ index 4431154ab4df072cb8f3f4c5378462ae2b2efb24..c2bc17d42323c2d19e27db23229a793a
                          child_meta.runtime_workspace_roots.as_ref().map(Vec::len),
                          Some(workspace_roots.len())
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 9d07a61d46562619fc068a2649add14887c7c055..481af8f56a19a2ac5d513a089ccf759e8583129e 100644
+index dc5ee36843a745b0983659eaf77296f766cde784..acadc99762963cf0436c38c0e3f8406a341c202b 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -644,6 +644,24 @@ pub(super) async fn publish_staged_projection(
+@@ -652,6 +652,24 @@ pub(super) async fn publish_staged_projection(
              message: "staged history projection reuses the selected rollout identity".to_string(),
          });
      }
@@ -267,7 +267,7 @@ index 9d07a61d46562619fc068a2649add14887c7c055..481af8f56a19a2ac5d513a089ccf759e
      let pool = store.thread_history_db().await?;
      let mut transaction = pool
          .begin_with("BEGIN IMMEDIATE")
-@@ -714,6 +732,23 @@ pub(super) async fn publish_staged_projection(
+@@ -722,6 +740,23 @@ pub(super) async fn publish_staged_projection(
      transaction.commit().await.map_err(thread_history_error)?;
      #[cfg(test)]
      super::projection_rebuild::crash_at_boundary(selected_thread_id, "after_projection_commit");
@@ -292,7 +292,7 @@ index 9d07a61d46562619fc068a2649add14887c7c055..481af8f56a19a2ac5d513a089ccf759e
  }
 
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index d9a195514612d9294db7f5527176d6e041919b45..b74863faae18a42f6b1369622dad6d16e3e9d06e 100644
+index 863afc259bfcdc1397f8fef4b8c196e474cb4422..7ff9e69d6ec749d0252c585d5f363d8e33494265 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -1052,6 +1052,889 @@ async fn reopen_history_store(home: &std::path::Path) -> LocalThreadStore {

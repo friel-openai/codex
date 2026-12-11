@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 8bc1ed3a8a5dc81cc3db37754974f5606a1f0b0b..21347efec32a8784eb6707e0761463f5df9781e3 100644
+index 1800b7bb05feff4d2e656db2337594b41dcc6565..ec04b7c6a4bb938808b2a5dcab06e226c01fe240 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -1086,10 +1086,13 @@ fn copy_same_path_rotation(

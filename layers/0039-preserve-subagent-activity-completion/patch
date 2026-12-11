@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/rollout_migration/canonicalizer.rs b/codex-rs/thread-store/src/local/rollout_migration/canonicalizer.rs
-index 8214fc667dfdc37e2184ae3cedb9b009ae0a4b5c..00ff5eec6eda71e7c2055c5b0fa146d4ee35d44f 100644
+index cd59cd374a39aab8be1591dae5299a71a326ae7b..df220ca65958fe4290a2d765987d37bd839e8c6e 100644
 --- a/codex-rs/thread-store/src/local/rollout_migration/canonicalizer.rs
 +++ b/codex-rs/thread-store/src/local/rollout_migration/canonicalizer.rs
 @@ -309,7 +309,7 @@ impl LegacyRolloutCanonicalizer {
@@ -96,7 +96,7 @@ index 8214fc667dfdc37e2184ae3cedb9b009ae0a4b5c..00ff5eec6eda71e7c2055c5b0fa146d4
                          }
                      }
                  } else {
-@@ -625,6 +655,7 @@ impl LegacyRolloutCanonicalizer {
+@@ -627,6 +657,7 @@ impl LegacyRolloutCanonicalizer {
          writer: &mut W,
          timestamp: &str,
          item: TurnItem,
@@ -104,7 +104,7 @@ index 8214fc667dfdc37e2184ae3cedb9b009ae0a4b5c..00ff5eec6eda71e7c2055c5b0fa146d4
      ) -> ThreadStoreResult<()>
      where
          W: AsyncWrite + Unpin,
-@@ -634,7 +665,7 @@ impl LegacyRolloutCanonicalizer {
+@@ -636,7 +667,7 @@ impl LegacyRolloutCanonicalizer {
              .as_ref()
              .map(|turn| turn.id.clone())
              .ok_or_else(|| migration_error("completed rollout item has no active turn"))?;
@@ -113,7 +113,7 @@ index 8214fc667dfdc37e2184ae3cedb9b009ae0a4b5c..00ff5eec6eda71e7c2055c5b0fa146d4
              .await
      }
 
-@@ -644,6 +675,7 @@ impl LegacyRolloutCanonicalizer {
+@@ -646,6 +677,7 @@ impl LegacyRolloutCanonicalizer {
          timestamp: &str,
          turn_id: String,
          item: TurnItem,
@@ -121,7 +121,7 @@ index 8214fc667dfdc37e2184ae3cedb9b009ae0a4b5c..00ff5eec6eda71e7c2055c5b0fa146d4
      ) -> ThreadStoreResult<()>
      where
          W: AsyncWrite + Unpin,
-@@ -657,8 +689,7 @@ impl LegacyRolloutCanonicalizer {
+@@ -659,8 +691,7 @@ impl LegacyRolloutCanonicalizer {
                  turn_id,
                  item,
                  started_at_ms: None,
@@ -131,7 +131,7 @@ index 8214fc667dfdc37e2184ae3cedb9b009ae0a4b5c..00ff5eec6eda71e7c2055c5b0fa146d4
              })),
          )
          .await
-@@ -695,7 +726,7 @@ impl LegacyRolloutCanonicalizer {
+@@ -697,7 +728,7 @@ impl LegacyRolloutCanonicalizer {
          if self.record_generated_items {
              self.pending_generated_item_id = Some(item.id.clone());
          }
@@ -141,10 +141,10 @@ index 8214fc667dfdc37e2184ae3cedb9b009ae0a4b5c..00ff5eec6eda71e7c2055c5b0fa146d4
      }
 
 diff --git a/codex-rs/thread-store/src/local/rollout_migration_tests.rs b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-index 6c120911cce8344f0bb934d9b98a2624b99f7226..ba2a74510a12eb18dd468fac4685b4fd04a0fcac 100644
+index 89f476ea96131714ecc738e86081ccb11f63bb3a..7933c8659d02bcd18cbc050e897aae37a7320a64 100644
 --- a/codex-rs/thread-store/src/local/rollout_migration_tests.rs
 +++ b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-@@ -7656,6 +7656,86 @@ async fn migration_refuses_archived_compressed_malformed_reference_without_mater
+@@ -7658,6 +7658,86 @@ async fn migration_refuses_archived_compressed_malformed_reference_without_mater
      assert_no_migration_artifacts(home.path(), &compressed, thread_id).await;
  }
 

@@ -74,7 +74,7 @@ index 1dab4cbb950662a71d7bbd3b98b69d237ba7fb9b..84cace36003f101154d98ae9ead382a6
          return Err(io::Error::new(
              io::ErrorKind::Interrupted,
 diff --git a/codex-rs/thread-store/src/local/rollout_migration.rs b/codex-rs/thread-store/src/local/rollout_migration.rs
-index 1e79b7dfe69284e2e93d918e6c883e2644b54e3e..7496348f49d6152970a4d84a8caccd79b1396607 100644
+index 5382a36d257cd968954138b0a404dc0520ef0e00..b508ebb4d594291c38d820862836e6c2e6beaf24 100644
 --- a/codex-rs/thread-store/src/local/rollout_migration.rs
 +++ b/codex-rs/thread-store/src/local/rollout_migration.rs
 @@ -108,7 +108,8 @@ mod lineage_projection_tests;

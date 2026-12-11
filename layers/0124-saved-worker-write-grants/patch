@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index cdf8851daaabf8c7709c8087feec2820bbdcb4cc..747d649c1612f23cede7de906ec48b793a5e0bd4 100644
+index b914f9287b53a2f56606de6753bcfcf9d0c535ab..20d155527b614261e76a22fb6ff4b4cf8de1b5d8 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -3100,6 +3100,11 @@ fn restricted_workspace_worker_profile(
+@@ -3157,6 +3157,11 @@ fn restricted_workspace_worker_profile(
      }
      let profile = live.permission_profile();
      let network = profile.network_sandbox_policy();
@@ -14,7 +14,7 @@ index cdf8851daaabf8c7709c8087feec2820bbdcb4cc..747d649c1612f23cede7de906ec48b79
      if ![false, true].into_iter().any(|exclude_tmpdir| {
          [false, true].into_iter().any(|exclude_slash_tmp| {
              let template = PermissionProfile::workspace_write_with(
-@@ -3116,12 +3121,21 @@ fn restricted_workspace_worker_profile(
+@@ -3173,12 +3178,21 @@ fn restricted_workspace_worker_profile(
              }
              let template_policy = template.file_system_sandbox_policy();
              let mut comparison = profile.file_system_sandbox_policy();
@@ -41,7 +41,7 @@ index cdf8851daaabf8c7709c8087feec2820bbdcb4cc..747d649c1612f23cede7de906ec48b79
              });
              PermissionProfile::from_runtime_permissions(&comparison, network) == template
          })
-@@ -3131,15 +3145,10 @@ fn restricted_workspace_worker_profile(
+@@ -3188,15 +3202,10 @@ fn restricted_workspace_worker_profile(
      let worker = profile
          .clone()
          .materialize_project_roots_with_path_uris(roots);

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 8a15ea4a95f3fd2e9e1b024068e9c6e490ba4de8..f8d727be6a316627121256af768a68c23fef62d1 100644
+index 643c4875b3778cd400df44995187c54558dcbb2a..774ba34e10331507cc5041d7e826049703e0f295 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2365,7 +2365,7 @@ impl ThreadRequestProcessor {
+@@ -2391,7 +2391,7 @@ impl ThreadRequestProcessor {
                          "archive failed for thread {thread_id}; prior archived identities were retired, but runtime shutdown reported an error: {cleanup_err}"
                      );
                  }
@@ -11,7 +11,7 @@ index 8a15ea4a95f3fd2e9e1b024068e9c6e490ba4de8..f8d727be6a316627121256af768a68c2
              }
          };
          let mut current_agent_ids_to_evict = already_archived_thread_ids;
-@@ -7211,6 +7211,28 @@ impl ThreadRequestProcessor {
+@@ -7279,6 +7279,28 @@ impl ThreadRequestProcessor {
          &self,
          stored_thread: &StoredThread,
      ) -> Result<(), JSONRPCErrorError> {
@@ -41,10 +41,10 @@ index 8a15ea4a95f3fd2e9e1b024068e9c6e490ba4de8..f8d727be6a316627121256af768a68c2
              .thread_store
              .read_thread(StoreReadThreadParams {
 diff --git a/codex-rs/app-server/tests/suite/v2/mod.rs b/codex-rs/app-server/tests/suite/v2/mod.rs
-index 9a60aa050247abe41af1d2a91c4cead8dbc4850a..b6abf644b1cd38c9e2e7ef7fb1184fd33c8f2652 100644
+index 7e8e9210b7ec004749b92678adfe10ec46abaedf..7679921322a4b1041b919f5e584fbc152a1074ed 100644
 --- a/codex-rs/app-server/tests/suite/v2/mod.rs
 +++ b/codex-rs/app-server/tests/suite/v2/mod.rs
-@@ -154,6 +154,7 @@ mod skills_list;
+@@ -156,6 +156,7 @@ mod skills_list;
  mod sleep;
  mod sqlite_recovery;
  mod thread_archive;
@@ -53,7 +53,7 @@ index 9a60aa050247abe41af1d2a91c4cead8dbc4850a..b6abf644b1cd38c9e2e7ef7fb1184fd3
  mod thread_delete;
  mod thread_environments;
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_archive.rs b/codex-rs/app-server/tests/suite/v2/thread_archive.rs
-index 842e69711a65ad772301ec730af88efd74b9bc3d..5f46d78180192766593e36777a0454751dcac2c1 100644
+index 7409728a3c63ec5da5a7f1e23aa39f1b797fec0c..e563c0b59dc0be517ddfa23e64931e18a5adc579 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_archive.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_archive.rs
 @@ -209,6 +209,7 @@ async fn thread_archive_shuts_down_resumed_archived_descendant() -> Result<()> {
@@ -349,7 +349,7 @@ index b54365b2dd62c9a1ecc7fc9864d8140b00feaecc..bd9230d956217062583a97ed72d18ad0
      Ok(())
  }
 diff --git a/codex-rs/rollout/src/compression_tests.rs b/codex-rs/rollout/src/compression_tests.rs
-index 9a1f09bec74d872bf8833b223852a059ca3a247a..3214b615e5fcd92bbefe40db4170da0ab4821ef9 100644
+index e53ac994244cee8a31359134572e571419ce94b0..8ddf76a2d9e8bcfc50565d82da07003e2369526f 100644
 --- a/codex-rs/rollout/src/compression_tests.rs
 +++ b/codex-rs/rollout/src/compression_tests.rs
 @@ -826,6 +826,7 @@ async fn worker_preserves_inherited_acl_through_append() -> anyhow::Result<()> {
@@ -976,10 +976,10 @@ index 06c5330733b15d575fc99641ebe1006844e8b1ba..247c9cf657466ffa76d41075fbacd6e2
  mod tests {
      use std::time::Duration;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index df4505ad1ddb032affe0d790671715e48414cf4d..b6b93f0705fe1f69d62f9283e59b14894d8c0f98 100644
+index eeb3e41f4041d50f09f7d62e5edb18a44d9199ee..c238329bfd7df5089f0046d7d637368e7680de3d 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1847,8 +1847,6 @@ impl ThreadStore for LocalThreadStore {
+@@ -1854,8 +1854,6 @@ impl ThreadStore for LocalThreadStore {
 
      fn archive_thread(&self, params: ArchiveThreadParams) -> ThreadStoreFuture<'_, ()> {
          Box::pin(async move {
@@ -988,7 +988,7 @@ index df4505ad1ddb032affe0d790671715e48414cf4d..b6b93f0705fe1f69d62f9283e59b1489
              archive_thread::archive_threads(
                  self,
                  ArchiveThreadsParams {
-@@ -1865,12 +1863,7 @@ impl ThreadStore for LocalThreadStore {
+@@ -1872,12 +1870,7 @@ impl ThreadStore for LocalThreadStore {
          &self,
          params: ArchiveThreadsParams,
      ) -> ThreadStoreFuture<'_, Vec<ThreadId>> {
@@ -1003,7 +1003,7 @@ index df4505ad1ddb032affe0d790671715e48414cf4d..b6b93f0705fe1f69d62f9283e59b1489
 
      fn unarchive_thread(&self, params: ArchiveThreadParams) -> ThreadStoreFuture<'_, StoredThread> {
 diff --git a/codex-rs/thread-store/src/local/rollout_migration.rs b/codex-rs/thread-store/src/local/rollout_migration.rs
-index abbc95faf6ffd0a0f59d9382941a2effa5bade74..1e79b7dfe69284e2e93d918e6c883e2644b54e3e 100644
+index 3fd40d5b00f6a4be5aed1870cd2b7adc215fc7e8..5382a36d257cd968954138b0a404dc0520ef0e00 100644
 --- a/codex-rs/thread-store/src/local/rollout_migration.rs
 +++ b/codex-rs/thread-store/src/local/rollout_migration.rs
 @@ -53,6 +53,7 @@ use super::thread_history::RolloutProjectionStep;
@@ -1156,7 +1156,7 @@ index abbc95faf6ffd0a0f59d9382941a2effa5bade74..1e79b7dfe69284e2e93d918e6c883e26
          let kind = RolloutMigrationKind::from_sources(&session_source, thread_source.as_ref());
 
          let canonicalization_source = CanonicalizationSource {
-@@ -2079,6 +2065,16 @@ async fn find_current_rollout_path(
+@@ -2080,6 +2066,16 @@ async fn find_current_rollout_path(
          }))
  }
 

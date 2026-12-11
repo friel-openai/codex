@@ -14,10 +14,10 @@ index f185a4371815992bbdf1b154a0c4509e63346c5f..b09f67f87fda05754fe26477ee9c514e
 + */
 +allowRetryableError?: boolean, };
 diff --git a/codex-rs/app-server-protocol/src/protocol/common.rs b/codex-rs/app-server-protocol/src/protocol/common.rs
-index c03bf8ca5eb96af63902a6943c834511aa25ed2c..8485bd6c4ccb6de1eba844cefac1bc39846859b5 100644
+index 464bd137f5a99221a16b5df0a9880bcd4458d685..7ee913031f8e400054ca14ef8ee97a63c106c7e9 100644
 --- a/codex-rs/app-server-protocol/src/protocol/common.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/common.rs
-@@ -3096,6 +3096,33 @@ mod tests {
+@@ -3115,6 +3115,33 @@ mod tests {
          Ok(())
      }
 
@@ -67,10 +67,10 @@ index cdf6ca20a48c9c23447cf17311f0762c846d9281..a361090a4f71d65360ffbd882e0835bf
 
  #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index 420c21e88220cdf4fc0296d881357063bc792659..36f397d8c8baabfff4715fdfc083179bbeaf1a11 100644
+index a28ff2cde7e3e9e43df39eb07404a90da2a3fd83..52aacbfc7775a0884d12ecf579bde6cf14ce2895 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
-@@ -802,6 +802,16 @@ API-key and explicitly external-auth providers bypass discovery. Custom ChatGPT-
+@@ -897,6 +897,16 @@ API-key and explicitly external-auth providers bypass discovery. Custom ChatGPT-
  require discovery before being treated as independent. Changing a workspace-bound thread's
  bootstrap origin requires a new thread.
 
@@ -108,10 +108,10 @@ index ce5e1947d2fdce7ddbe0acba5820071ed6049a99..3eecaca2ae1612a6f9531a8a1c301a89
      error(INVALID_REQUEST_ERROR_CODE, message)
  }
 diff --git a/codex-rs/app-server/src/message_processor.rs b/codex-rs/app-server/src/message_processor.rs
-index 52c89c0ddff47841e1d39204e741fef922caeef9..1acdbe61ce03563eeb4e9f1ae4e6c201bdc39367 100644
+index 037073839d79fd733d7189628620b722075c8422..d5c41a17ad4655e45bd9a067ed539cc81041c949 100644
 --- a/codex-rs/app-server/src/message_processor.rs
 +++ b/codex-rs/app-server/src/message_processor.rs
-@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
+@@ -8,6 +8,7 @@ use std::sync::Weak;
  use crate::attestation::app_server_attestation_provider;
  use crate::config_manager::ConfigManager;
  use crate::connection_rpc_gate::ConnectionRpcGate;
@@ -119,7 +119,7 @@ index 52c89c0ddff47841e1d39204e741fef922caeef9..1acdbe61ce03563eeb4e9f1ae4e6c201
  use crate::error_code::internal_error;
  use crate::error_code::invalid_params;
  use crate::error_code::invalid_request;
-@@ -56,6 +57,7 @@ use crate::request_processors::account_processor::handle_gcp_setup;
+@@ -54,6 +55,7 @@ use crate::request_processors::account_processor::handle_gcp_setup;
  use crate::request_processors::read_server_diagnostics;
  use crate::request_processors::thread_list_state::ThreadListState;
  use crate::request_serialization::QueuedInitializedRequest;
@@ -127,7 +127,7 @@ index 52c89c0ddff47841e1d39204e741fef922caeef9..1acdbe61ce03563eeb4e9f1ae4e6c201
  use crate::request_serialization::RequestSerializationQueueKey;
  use crate::request_serialization::RequestSerializationQueues;
  use crate::skills_watcher::SkillsWatcher;
-@@ -72,6 +74,7 @@ use codex_app_server_protocol::ClientRequest;
+@@ -73,6 +75,7 @@ use codex_app_server_protocol::ClientRequest;
  use codex_app_server_protocol::ClientResponsePayload;
  use codex_app_server_protocol::ConfigWarningNotification;
  use codex_app_server_protocol::ExperimentalApi;
@@ -135,7 +135,7 @@ index 52c89c0ddff47841e1d39204e741fef922caeef9..1acdbe61ce03563eeb4e9f1ae4e6c201
  use codex_app_server_protocol::JSONRPCError;
  use codex_app_server_protocol::JSONRPCErrorError;
  use codex_app_server_protocol::JSONRPCNotification;
-@@ -114,6 +117,7 @@ use codex_thread_store::ThreadStoreError;
+@@ -117,6 +120,7 @@ use codex_thread_store::ThreadStoreError;
  use tokio::sync::Mutex;
  use tokio::sync::broadcast;
  use tokio::sync::mpsc;
@@ -143,7 +143,7 @@ index 52c89c0ddff47841e1d39204e741fef922caeef9..1acdbe61ce03563eeb4e9f1ae4e6c201
  use tokio::sync::watch;
  use tokio::time::Duration;
  use tokio::time::timeout;
-@@ -124,6 +128,7 @@ use crate::models_refresh_worker::ModelsRefreshWorker;
+@@ -127,6 +131,7 @@ use crate::models_refresh_worker::ModelsRefreshWorker;
  use crate::turn_admission::TurnAdmission;
 
  const CONNECTION_RPC_DRAIN_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);
@@ -151,7 +151,7 @@ index 52c89c0ddff47841e1d39204e741fef922caeef9..1acdbe61ce03563eeb4e9f1ae4e6c201
 
  /// Erases a selected handler's future so the dispatcher does not retain every request variant.
  type InitializedRequestFuture = Pin<
-@@ -1125,6 +1130,21 @@ impl MessageProcessor {
+@@ -1126,6 +1131,21 @@ impl MessageProcessor {
              &codex_request,
          );
 
@@ -173,7 +173,7 @@ index 52c89c0ddff47841e1d39204e741fef922caeef9..1acdbe61ce03563eeb4e9f1ae4e6c201
          let (turn_admission, recheck_turn_admission) = match &codex_request {
              ClientRequest::ThreadStart { .. }
              | ClientRequest::ThreadFork { .. }
-@@ -1264,6 +1284,82 @@ impl MessageProcessor {
+@@ -1266,6 +1286,82 @@ impl MessageProcessor {
          }))
      }
 
@@ -1238,10 +1238,10 @@ index 4f8118ec2b8053041f1c75bbb04011fb57b4886d..955c6476cf2357534e5aa041f356e348
          .await?;
 
 diff --git a/codex-rs/app-server/tests/suite/v2/account.rs b/codex-rs/app-server/tests/suite/v2/account.rs
-index 422f23869418f1fb819c9392249313890c6d4a28..1a0bc5bc9a3a9df3bcb4d0ea101d4d8f083e438e 100644
+index 67fdac042d8881cb5f0456303c948cc05b8d1f82..1f9645e4fb3457384a25d9f0030aa4eb90c75238 100644
 --- a/codex-rs/app-server/tests/suite/v2/account.rs
 +++ b/codex-rs/app-server/tests/suite/v2/account.rs
-@@ -2576,6 +2576,7 @@ async fn login_survives_same_owner_token_refresh(
+@@ -2555,6 +2555,7 @@ async fn login_survives_same_owner_token_refresh(
                  .send_get_auth_status_request(GetAuthStatusParams {
                      include_token: Some(true),
                      refresh_token: Some(true),
@@ -1249,7 +1249,7 @@ index 422f23869418f1fb819c9392249313890c6d4a28..1a0bc5bc9a3a9df3bcb4d0ea101d4d8f
                  })
                  .await?;
              // getAuthStatus reloads config before replying, which can wait for
-@@ -3517,6 +3518,7 @@ region = "us-west-2"
+@@ -3475,6 +3476,7 @@ region = "us-west-2"
          .send_get_auth_status_request(GetAuthStatusParams {
              include_token: Some(false),
              refresh_token: Some(false),
@@ -1257,7 +1257,7 @@ index 422f23869418f1fb819c9392249313890c6d4a28..1a0bc5bc9a3a9df3bcb4d0ea101d4d8f
          })
          .await?;
      let response = timeout(
-@@ -3790,6 +3792,7 @@ async fn get_account_omits_chatgpt_after_permanent_refresh_failure() -> Result<(
+@@ -3748,6 +3750,7 @@ async fn get_account_omits_chatgpt_after_permanent_refresh_failure() -> Result<(
          .send_get_auth_status_request(GetAuthStatusParams {
              include_token: Some(true),
              refresh_token: Some(true),

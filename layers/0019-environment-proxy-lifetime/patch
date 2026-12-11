@@ -1,34 +1,35 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index a3691ec08791e248b8544d42d4a00e2efe0aa0f0..4e65426347528e9b6559d2c1a654c7e834412d47 100644
+index 61293709d6d20768a5f34b1aa0372f271bd4db9d..65ff2d0dede55c166de40a37d2eca19e196d8861 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -2499,6 +2499,7 @@ dependencies = [
-  "codex-windows-sandbox",
+@@ -2508,6 +2508,7 @@ dependencies = [
   "dotenvy",
+  "insta",
   "pathdiff",
 + "libc",
   "pretty_assertions",
   "tempfile",
   "tokio",
 diff --git a/codex-rs/arg0/Cargo.toml b/codex-rs/arg0/Cargo.toml
-index fad5169ffa9e150e70fbe725b853f68594ee38bc..7fe78523622a0358bd568b8744620a3cf95ef1f7 100644
+index e147b0fb58d486052c287bafc86e57f36eba4d42..235f19f052ec14f19d8761ef165a78e188d23bfd 100644
 --- a/codex-rs/arg0/Cargo.toml
 +++ b/codex-rs/arg0/Cargo.toml
-@@ -27,6 +27,9 @@ dotenvy = { workspace = true }
+@@ -27,8 +27,8 @@ dotenvy = { workspace = true }
  tempfile = { workspace = true }
  tokio = { workspace = true, features = ["rt-multi-thread"] }
 
+-[target.'cfg(target_os = "linux")'.dependencies]
+-codex-process-hardening = { workspace = true }
 +[target.'cfg(unix)'.dependencies]
 +libc = { workspace = true }
-+
+
  [target.'cfg(windows)'.dependencies]
  codex-windows-sandbox = { workspace = true }
- pathdiff = { workspace = true }
 diff --git a/codex-rs/arg0/src/lib.rs b/codex-rs/arg0/src/lib.rs
-index 74d41d1c1277fe69c5eb0e94b6d287aad3a9aec5..ddada2148c4792acb68fca577e068094984d51c5 100644
+index 6da9f5a2928166d9b345c69768af13e1ca3b642d..1dcbe58c46611a922a84a84d53d189ba39541bee 100644
 --- a/codex-rs/arg0/src/lib.rs
 +++ b/codex-rs/arg0/src/lib.rs
-@@ -129,6 +129,9 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
+@@ -161,6 +161,9 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
          std::process::exit(exit_code);
      }
 
@@ -38,7 +39,7 @@ index 74d41d1c1277fe69c5eb0e94b6d287aad3a9aec5..ddada2148c4792acb68fca577e068094
      // This modifies the environment, which is not thread-safe, so do this
      // before creating any threads/the Tokio runtime.
      load_dotenv();
-@@ -148,6 +151,38 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
+@@ -180,6 +183,38 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
      path_entry_guard
  }
 
@@ -78,7 +79,7 @@ index 74d41d1c1277fe69c5eb0e94b6d287aad3a9aec5..ddada2148c4792acb68fca577e068094
      install_context: &InstallContext,
      existing_path: Option<OsString>,
 diff --git a/codex-rs/core/src/exec.rs b/codex-rs/core/src/exec.rs
-index 252d3de41a1829fbf607ecafef86555296c5a69b..cfe47e3fc47faf3bbf64f097bab2c29176adc1d0 100644
+index 10e5a5ccea4f74cea5c21925e170e7bd66766e85..b2fd79bdb489d23e26e71786a8c4b4f2806d0198 100644
 --- a/codex-rs/core/src/exec.rs
 +++ b/codex-rs/core/src/exec.rs
 @@ -349,6 +349,20 @@ pub async fn build_exec_request(
@@ -288,10 +289,10 @@ index fa05e254c565d005c1693ff992e3113bb21394b1..510af0af637fbeebb0dd7651def2a05e
              capture_policy,
              windows_sandbox_workspace_roots,
 diff --git a/codex-rs/core/src/shell_snapshot_sandbox.rs b/codex-rs/core/src/shell_snapshot_sandbox.rs
-index add51a1ba2c679c0d0b0e325eac2429d65ab4de2..86e171d4da8404b2c1423f606b03c523f6081653 100644
+index a04a1ea4af7f47310399fb36e1c955a84f86c202..cb8c781b8033e33c491662859e886bf0be102159 100644
 --- a/codex-rs/core/src/shell_snapshot_sandbox.rs
 +++ b/codex-rs/core/src/shell_snapshot_sandbox.rs
-@@ -149,15 +149,19 @@ impl ShellSnapshotSandbox {
+@@ -150,15 +150,19 @@ impl ShellSnapshotSandbox {
              bail!("shell snapshot sandbox cannot be enforced on this host");
          }
 
@@ -320,7 +321,7 @@ index add51a1ba2c679c0d0b0e325eac2429d65ab4de2..86e171d4da8404b2c1423f606b03c523
          let (program, args) = args
              .split_first()
              .ok_or_else(|| anyhow!("shell snapshot command is empty"))?;
-@@ -184,7 +188,7 @@ impl ShellSnapshotSandbox {
+@@ -185,7 +189,7 @@ impl ShellSnapshotSandbox {
              self.additional_permissions.as_ref(),
              snapshot_permissions.as_ref(),
          );
@@ -329,7 +330,7 @@ index add51a1ba2c679c0d0b0e325eac2429d65ab4de2..86e171d4da8404b2c1423f606b03c523
              &self.manager,
              SandboxTransformRequest {
                  command: SandboxCommand {
-@@ -216,6 +220,7 @@ impl ShellSnapshotSandbox {
+@@ -217,6 +221,7 @@ impl ShellSnapshotSandbox {
          )
          .await
          .context("failed to prepare shell snapshot sandbox")?;
@@ -533,7 +534,7 @@ index 9ffd19ac47654da717ea6d75c0587177ee80ad47..04c8affaa9331a006321cee3e690aeb8
      }
  }
 diff --git a/codex-rs/core/src/unified_exec/async_watcher.rs b/codex-rs/core/src/unified_exec/async_watcher.rs
-index 4efef810bc90dc51e063611d44898cc5cc53dd62..1b6da6d97333629cf0405139c38e8c12df3fffdf 100644
+index de85534b492414828a782db7791621d6690a0f79..28574958f2eac18e8b2d6d4bbc39e6bf167be350 100644
 --- a/codex-rs/core/src/unified_exec/async_watcher.rs
 +++ b/codex-rs/core/src/unified_exec/async_watcher.rs
 @@ -22,6 +22,7 @@ use crate::tools::events::ToolEventCtx;
@@ -560,7 +561,7 @@ index 4efef810bc90dc51e063611d44898cc5cc53dd62..1b6da6d97333629cf0405139c38e8c12
 +        let _environment_proxy_lease = environment_proxy_lease;
          exit_token.cancelled().await;
          output_drained.notified().await;
-         // Deferred network denial deliberately remains observable for a short
+         process.wait_for_graceful_termination().await;
 diff --git a/codex-rs/core/src/unified_exec/async_watcher_tests.rs b/codex-rs/core/src/unified_exec/async_watcher_tests.rs
 index bf841c9863c9366a5c961eea25ed725c1b76b67f..5c3e632dbe2937b407fa186b3eb5b47f840e6cac 100644
 --- a/codex-rs/core/src/unified_exec/async_watcher_tests.rs
@@ -582,7 +583,7 @@ index bf841c9863c9366a5c961eea25ed725c1b76b67f..5c3e632dbe2937b407fa186b3eb5b47f
 
      let exited_at = Instant::now();
 diff --git a/codex-rs/core/src/unified_exec/process_manager.rs b/codex-rs/core/src/unified_exec/process_manager.rs
-index 43689f4422e6a5d75bc22dd4a75216b1c501f59d..cb2db8b8cffa2c0704a829ef29a9a79c5386fb4d 100644
+index 02be8ecdd441c7ba4d12199831ea0cbc396e2785..06d004b42c51115e49ebf5bd0eb5c88f8d18ff1a 100644
 --- a/codex-rs/core/src/unified_exec/process_manager.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager.rs
 @@ -75,6 +75,8 @@ use codex_core_plugins::PluginCommandAttribution;
@@ -594,7 +595,7 @@ index 43689f4422e6a5d75bc22dd4a75216b1c501f59d..cb2db8b8cffa2c0704a829ef29a9a79c
  use codex_network_proxy::NetworkProxy;
  use codex_protocol::config_types::ShellEnvironmentPolicy;
  use codex_protocol::error::CodexErr;
-@@ -542,6 +544,7 @@ impl UnifiedExecProcessManager {
+@@ -585,6 +587,7 @@ impl UnifiedExecProcessManager {
              process,
              mut metrics_sidecar,
              permissions,
@@ -602,7 +603,7 @@ index 43689f4422e6a5d75bc22dd4a75216b1c501f59d..cb2db8b8cffa2c0704a829ef29a9a79c
          } = attempt;
          let process = Arc::new(process);
          if let Some(completion) = completion.as_ref() {
-@@ -682,6 +685,7 @@ impl UnifiedExecProcessManager {
+@@ -732,6 +735,7 @@ impl UnifiedExecProcessManager {
                      .metrics_sidecar
                      .take()
                      .filter(|_| !stopped),
@@ -610,7 +611,7 @@ index 43689f4422e6a5d75bc22dd4a75216b1c501f59d..cb2db8b8cffa2c0704a829ef29a9a79c
                  Arc::clone(&output_buffer),
                  Arc::clone(&initial_exec_command_active),
              );
-@@ -1301,6 +1305,7 @@ impl UnifiedExecProcessManager {
+@@ -1368,6 +1372,7 @@ impl UnifiedExecProcessManager {
          network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
          publication: Option<TaskTrackerToken>,
          metrics_sidecar: Option<PluginMetricsSidecar>,
@@ -618,7 +619,7 @@ index 43689f4422e6a5d75bc22dd4a75216b1c501f59d..cb2db8b8cffa2c0704a829ef29a9a79c
          output_buffer: Arc<tokio::sync::Mutex<OutputBuffers>>,
          initial_exec_command_active: Arc<AtomicBool>,
      ) {
-@@ -1340,6 +1345,7 @@ impl UnifiedExecProcessManager {
+@@ -1407,6 +1412,7 @@ impl UnifiedExecProcessManager {
              network_denial_monitor,
              publication,
              plugin_metrics_sidecar,
@@ -627,7 +628,7 @@ index 43689f4422e6a5d75bc22dd4a75216b1c501f59d..cb2db8b8cffa2c0704a829ef29a9a79c
          if stopped {
              let session = Arc::clone(&context.session);
 diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
-index d2ea39264a17fa37cbad75daa1a5f62f854b7140..f56fd296a89334cdabf60c2eb6da3f9f081ff24b 100644
+index 2f2bc5fde3680fd54d79a63279629ecc8ec5dc8e..858d3373e9a4f138c985ec6beb2aa6d341dad09c 100644
 --- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
 @@ -214,9 +214,13 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
@@ -648,7 +649,7 @@ index d2ea39264a17fa37cbad75daa1a5f62f854b7140..f56fd296a89334cdabf60c2eb6da3f9f
          arg0: None,
      };
 diff --git a/codex-rs/network-proxy/src/connection_lifecycle/lifecycle_tests.rs b/codex-rs/network-proxy/src/connection_lifecycle/lifecycle_tests.rs
-index 09c4606b629f0cab7c3952c01b73468700d99d54..7ba1faacbd3e977c4c454e8ab986e0101e91f8b3 100644
+index 93e385c3822046b03e9847a8bf8a52ab87b59c8c..7ba1faacbd3e977c4c454e8ab986e0101e91f8b3 100644
 --- a/codex-rs/network-proxy/src/connection_lifecycle/lifecycle_tests.rs
 +++ b/codex-rs/network-proxy/src/connection_lifecycle/lifecycle_tests.rs
 @@ -52,6 +52,7 @@ enum StopProxy {
@@ -671,18 +672,24 @@ index 09c4606b629f0cab7c3952c01b73468700d99d54..7ba1faacbd3e977c4c454e8ab986e010
  async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
      let mut config = NetworkProxyConfig {
          allow_local_binding: Some(true),
-@@ -77,17 +83,20 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
+@@ -77,20 +83,20 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
          ..NetworkProxyConfig::default()
      };
      config.set_allowed_domains(vec![Ipv4Addr::LOCALHOST.to_string()]);
--    let proxy = NetworkProxy::builder()
+-    let builder = NetworkProxy::builder().state(Arc::new(network_proxy_state_for_policy(config)));
+-    let proxy = if cfg!(target_os = "windows") {
+-        builder
+-            .http_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+-            .socks_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+-            .build_standalone()
+-            .await?
+-    } else {
+-        builder.build().await?
+-    };
 +    let mut builder = NetworkProxy::builder()
-         .state(Arc::new(network_proxy_state_for_policy(config)))
-         .managed_by_codex(!cfg!(target_os = "windows"))
-         .http_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
--        .socks_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
--        .build()
--        .await?;
++        .state(Arc::new(network_proxy_state_for_policy(config)))
++        .managed_by_codex(!cfg!(target_os = "windows"))
++        .http_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
 +        .socks_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
 +    if matches!(stop, StopProxy::IdleRetirement) {
 +        builder = builder.environment_proxy_idle_timeout(Duration::from_millis(25));
@@ -696,7 +703,7 @@ index 09c4606b629f0cab7c3952c01b73468700d99d54..7ba1faacbd3e977c4c454e8ab986e010
      let scopes = [
          ("environment", prepared.env),
          #[cfg(not(target_os = "windows"))]
-@@ -99,7 +108,11 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
+@@ -102,7 +108,11 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
          ),
      ];
      let mut connections = Vec::new();
@@ -708,7 +715,7 @@ index 09c4606b629f0cab7c3952c01b73468700d99d54..7ba1faacbd3e977c4c454e8ab986e010
          for kind in [
              ConnectionKind::HttpConnect(TunnelState::Open),
              ConnectionKind::HttpConnect(TunnelState::ClientWriteClosed),
-@@ -119,6 +132,9 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
+@@ -122,6 +132,9 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
                  .strip_prefix(prefix)
                  .context("proxy URL scheme")?
                  .parse()?;
@@ -718,7 +725,7 @@ index 09c4606b629f0cab7c3952c01b73468700d99d54..7ba1faacbd3e977c4c454e8ab986e010
              let connection = timeout(Duration::from_secs(5), open_connection(kind, addr))
                  .await
                  .with_context(|| format!("{scope} {kind:?} connection did not become ready"))??;
-@@ -126,6 +142,7 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
+@@ -129,6 +142,7 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
          }
      }
 
@@ -726,7 +733,7 @@ index 09c4606b629f0cab7c3952c01b73468700d99d54..7ba1faacbd3e977c4c454e8ab986e010
      match stop {
          StopProxy::Shutdown => timeout(Duration::from_secs(2), handle.shutdown())
              .await
-@@ -140,6 +157,15 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
+@@ -143,6 +157,15 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
              );
              drop(wait);
          }
@@ -742,7 +749,7 @@ index 09c4606b629f0cab7c3952c01b73468700d99d54..7ba1faacbd3e977c4c454e8ab986e010
      }
 
      // Retain every endpoint until all checks finish: dropping a test peer could
-@@ -171,6 +197,24 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
+@@ -174,6 +197,24 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
              }
          }
      }
@@ -768,22 +775,23 @@ index 09c4606b629f0cab7c3952c01b73468700d99d54..7ba1faacbd3e977c4c454e8ab986e010
  }
 
 diff --git a/codex-rs/network-proxy/src/lib.rs b/codex-rs/network-proxy/src/lib.rs
-index 7feeb090ec5d8b569768d78a36a2b18bc6e3c508..6f9370a62e9fd6fa96892c70868db8459d6dbf62 100644
+index 6f3a56e83e0391c441bef9fd5d0e4842004a4b72..bdea473e612cf34aba862f3b81114ebd1b482248 100644
 --- a/codex-rs/network-proxy/src/lib.rs
 +++ b/codex-rs/network-proxy/src/lib.rs
-@@ -108,6 +108,7 @@ pub use proxy::Args;
+@@ -108,7 +108,7 @@ pub use proxy::Args;
  #[cfg(target_os = "macos")]
  pub use proxy::CODEX_PROXY_GIT_SSH_COMMAND_MARKER;
  pub use proxy::DEFAULT_NO_PROXY_VALUE;
+-pub use proxy::LocalNetworkProxy;
 +pub use proxy::EnvironmentProxyLease;
  pub use proxy::ManagedNetworkSandboxContext;
+ pub use proxy::ManagedProxyLaunch;
  pub use proxy::ManagedProxyRouting;
- pub use proxy::NO_PROXY_ENV_KEYS;
 diff --git a/codex-rs/network-proxy/src/proxy.rs b/codex-rs/network-proxy/src/proxy.rs
-index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a399f985d2f 100644
+index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d514f833c 100644
 --- a/codex-rs/network-proxy/src/proxy.rs
 +++ b/codex-rs/network-proxy/src/proxy.rs
-@@ -41,6 +41,12 @@ use std::ops::RangeInclusive;
+@@ -42,6 +42,12 @@ use std::ops::RangeInclusive;
  use std::sync::Arc;
  use std::sync::Mutex;
  use std::sync::RwLock;
@@ -796,7 +804,7 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
  use tracing::warn;
 
  use self::execution_scope::ExecutionScope;
-@@ -50,6 +56,12 @@ const WINDOWS_MANAGED_HTTP_PROXY_PORTS: RangeInclusive<u16> = 3128..=3159;
+@@ -51,6 +57,12 @@ const WINDOWS_MANAGED_HTTP_PROXY_PORTS: RangeInclusive<u16> = 3128..=3159;
  #[cfg(target_os = "windows")]
  const WINDOWS_MANAGED_SOCKS_PROXY_PORTS: RangeInclusive<u16> = 8081..=8112;
 
@@ -809,7 +817,7 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
  #[derive(Debug, Clone, Parser)]
  #[command(name = "codex-network-proxy", about = "Codex network sandbox proxy")]
  pub struct Args {}
-@@ -146,6 +158,7 @@ pub struct NetworkProxyBuilder {
+@@ -190,6 +202,7 @@ pub struct NetworkProxyBuilder {
      managed_proxy_routing: ManagedProxyRouting,
      policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
      blocked_request_observer: Option<Arc<dyn BlockedRequestObserver>>,
@@ -817,7 +825,7 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
  }
 
  impl Default for NetworkProxyBuilder {
-@@ -158,6 +171,7 @@ impl Default for NetworkProxyBuilder {
+@@ -203,6 +216,7 @@ impl Default for NetworkProxyBuilder {
              managed_proxy_routing: ManagedProxyRouting::default(),
              policy_decider: None,
              blocked_request_observer: None,
@@ -825,28 +833,48 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
          }
      }
  }
-@@ -217,6 +231,12 @@ impl NetworkProxyBuilder {
+@@ -265,27 +279,12 @@ impl NetworkProxyBuilder {
          self
      }
 
+-    const MISSING_STATE: &str =
+-        "NetworkProxyBuilder requires a state; supply one via builder.state(...)";
+-
+-    /// Keep policy and approval callbacks on the controller. Only the executor hosts listeners.
+-    /// Use [`NetworkProxyState::from_executor_policy`] to avoid loading a CA on the controller.
+-    pub fn build_for_executor(self) -> Result<NetworkProxy> {
+-        Ok(NetworkProxy {
+-            state: self.state.context(Self::MISSING_STATE)?,
+-            policy_decider: self.policy_decider,
+-            execution_scope: None,
+-            local_runtime: None,
+-        })
+-    }
+-
+-    /// Build a local proxy at the configured addresses without reserving managed listeners.
+-    pub async fn build_standalone(mut self) -> Result<NetworkProxy> {
+-        self.managed_by_codex = false;
+-        self.build().await
 +    #[cfg(test)]
 +    pub(crate) fn environment_proxy_idle_timeout(mut self, idle_timeout: Duration) -> Self {
 +        self.environment_proxy_idle_timeout = idle_timeout;
 +        self
-+    }
-+
+     }
+
+-    /// Build a local proxy with Codex-managed listeners by default.
      pub async fn build(self) -> Result<NetworkProxy> {
-         let state = self.state.ok_or_else(|| {
-             anyhow::anyhow!(
-@@ -325,6 +345,7 @@ impl NetworkProxyBuilder {
-             managed_proxy_routing: self.managed_proxy_routing,
+         let state = self.state.context(Self::MISSING_STATE)?;
+         state
+@@ -384,6 +383,8 @@ impl NetworkProxyBuilder {
+         Ok(NetworkProxy {
+             state,
              policy_decider: self.policy_decider,
-             environment_proxies: Arc::new(Mutex::new(HashMap::new())),
++            environment_proxies: Arc::new(Mutex::new(HashMap::new())),
 +            environment_proxy_idle_timeout: self.environment_proxy_idle_timeout,
              execution_scope: None,
-             #[cfg(target_os = "windows")]
-             windows_runtime,
-@@ -512,6 +533,8 @@ pub struct PreparedManagedNetwork {
+             local_runtime: Some(Arc::new(LocalNetworkProxy {
+                 http_addr,
+@@ -585,6 +586,8 @@ pub struct PreparedManagedNetwork {
      pub env: HashMap<String, String>,
      /// Matching sandbox policy and executor-local CA grant.
      pub sandbox_context: PreparedNetworkRoute,
@@ -855,7 +883,7 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
  }
 
  /// Sandbox inputs captured together when the proxy prepares a command environment.
-@@ -570,6 +593,140 @@ impl From<ManagedNetworkSandboxContext> for PreparedNetworkRoute {
+@@ -643,6 +646,140 @@ impl From<ManagedNetworkSandboxContext> for PreparedNetworkRoute {
  struct EnvironmentProxy {
      addrs: EnvironmentProxyAddrs,
      runtime: ProxyRuntime,
@@ -996,49 +1024,75 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
  }
 
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-@@ -636,6 +793,7 @@ pub struct NetworkProxy {
+@@ -715,6 +852,8 @@ pub struct LocalNetworkProxy {
+     reserved_listeners: Option<Arc<ReservedListeners>>,
      managed_proxy_routing: ManagedProxyRouting,
-     policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
      environment_proxies: Arc<Mutex<HashMap<String, EnvironmentProxy>>>,
 +    environment_proxy_idle_timeout: Duration,
-     execution_scope: Option<Arc<ExecutionScope>>,
++    execution_scope: Option<Arc<ExecutionScope>>,
      #[cfg(target_os = "windows")]
      windows_runtime: Option<Arc<WindowsSharedProxyRuntime>>,
-@@ -1235,6 +1393,7 @@ impl NetworkProxy {
+ }
+@@ -1347,7 +1486,9 @@ impl NetworkProxy {
+
+     fn prepare_for_client(
          &self,
-         mut env: HashMap<String, String>,
-         addrs: EnvironmentProxyAddrs,
+-        env: &mut HashMap<String, String>,
++        mut env: HashMap<String, String>,
++        addrs: EnvironmentProxyAddrs,
 +        environment_proxy_lease: Option<EnvironmentProxyLease>,
          client: EnvironmentProxyClient,
          environment_id: Option<&str>,
-     ) -> PreparedManagedNetwork {
-@@ -1337,6 +1496,7 @@ impl NetworkProxy {
-                         .dangerously_allow_all_unix_sockets,
-                 },
+     ) -> Result<PreparedNetworkRoute> {
+@@ -1454,11 +1595,35 @@ impl NetworkProxy {
+                 dangerously_allow_all_unix_sockets: runtime_settings
+                     .dangerously_allow_all_unix_sockets,
              },
+-        })
 +            environment_proxy_lease,
-         }
++        }
      }
 
-@@ -1349,6 +1509,7 @@ impl NetworkProxy {
-         let prepared = self.prepare_for_addrs(
-             std::mem::take(env),
-             addrs,
+-    pub fn apply_to_env(&self, env: &mut HashMap<String, String>) -> Result<()> {
+-        self.apply_to_env_for_optional_environment(env, /*environment_id*/ None)
++    fn apply_to_env_for_addrs(
++        &self,
++        env: &mut HashMap<String, String>,
++        addrs: EnvironmentProxyAddrs,
++        environment_id: Option<&str>,
++    ) {
++        let prepared = self.prepare_for_addrs(
++            std::mem::take(env),
++            addrs,
 +            /*environment_proxy_lease*/ None,
-             EnvironmentProxyClient::SandboxedProcess,
-             environment_id,
-         );
-@@ -1484,23 +1645,25 @@ impl NetworkProxy {
++            EnvironmentProxyClient::SandboxedProcess,
++            environment_id,
++        );
++        *env = prepared.env;
++    }
++
++    pub fn apply_to_env(&self, env: &mut HashMap<String, String>) {
++        self.apply_to_env_for_addrs(
++            env,
++            EnvironmentProxyAddrs {
++                http_addr: self.http_addr,
++                socks_addr: self.socks_addr,
++            },
++            /*environment_id*/ None,
++        );
+     }
+
+     /// Prepares a snapshot for redaction, retaining dummies even for destinations that bypass
+@@ -1580,21 +1745,27 @@ impl NetworkProxy {
          &self,
          env: &mut HashMap<String, String>,
          environment_id: &str,
 -    ) -> Result<()> {
--        let addrs =
+-        self.apply_to_env_for_optional_environment(env, Some(environment_id))
 +    ) -> Result<EnvironmentProxyLease> {
 +        let (addrs, lease) =
-             self.environment_proxy_addrs(environment_id, EnvironmentProxyClient::SandboxedProcess)?;
-         self.apply_to_env_for_addrs(env, addrs, Some(environment_id));
--        Ok(())
++            self.environment_proxy_addrs(environment_id, EnvironmentProxyClient::SandboxedProcess)?;
++        self.apply_to_env_for_addrs(env, addrs, Some(environment_id));
 +        Ok(lease)
      }
 
@@ -1047,32 +1101,31 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
          env: &mut HashMap<String, String>,
          environment_id: Option<&str>,
 -    ) -> Result<()> {
+-        self.prepare_for_client(
+-            env,
+-            EnvironmentProxyClient::SandboxedProcess,
+-            environment_id,
+-        )?;
+-        Ok(())
 +    ) -> Result<Option<EnvironmentProxyLease>> {
-         match environment_id {
--            Some(environment_id) => self.apply_to_env_for_environment(env, environment_id),
++        match environment_id {
 +            Some(environment_id) => self
 +                .apply_to_env_for_environment(env, environment_id)
 +                .map(Some),
-             None => {
-                 self.apply_to_env(env);
--                Ok(())
++            None => {
++                self.apply_to_env(env);
 +                Ok(None)
-             }
-         }
++            }
++        }
      }
-@@ -1512,19 +1675,26 @@ impl NetworkProxy {
-         env: HashMap<String, String>,
+
+     /// Applies the environment-specific proxy settings and returns the matching portable sandbox
+@@ -1604,8 +1775,26 @@ impl NetworkProxy {
+         mut env: HashMap<String, String>,
          environment_id: Option<&str>,
      ) -> Result<PreparedManagedNetwork> {
--        let addrs = match environment_id {
--            Some(environment_id) => self.environment_proxy_addrs(
--                environment_id,
--                EnvironmentProxyClient::SandboxedProcess,
--            )?,
--            None => EnvironmentProxyAddrs {
--                http_addr: self.http_addr,
--                socks_addr: self.socks_addr,
--            },
+-        let sandbox_context = self.prepare_for_client(
+-            &mut env,
 +        let (addrs, lease) = match environment_id {
 +            Some(environment_id) => {
 +                let (addrs, lease) = self.environment_proxy_addrs(
@@ -1088,29 +1141,30 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
 +                },
 +                None,
 +            ),
-         };
-         Ok(self.prepare_for_addrs(
-             env,
-             addrs,
++        };
++        Ok(self.prepare_for_addrs(
++            env,
++            addrs,
 +            lease,
              EnvironmentProxyClient::SandboxedProcess,
              environment_id,
-         ))
-@@ -1537,11 +1707,12 @@ impl NetworkProxy {
-         env: HashMap<String, String>,
+         )?;
+@@ -1622,8 +1811,12 @@ impl NetworkProxy {
+         mut env: HashMap<String, String>,
          environment_id: &str,
      ) -> Result<PreparedManagedNetwork> {
--        let addrs =
+-        let sandbox_context = self.prepare_for_client(
+-            &mut env,
 +        let (addrs, lease) =
-             self.environment_proxy_addrs(environment_id, EnvironmentProxyClient::TrustedBridge)?;
-         Ok(self.prepare_for_addrs(
-             env,
-             addrs,
++            self.environment_proxy_addrs(environment_id, EnvironmentProxyClient::TrustedBridge)?;
++        Ok(self.prepare_for_addrs(
++            env,
++            addrs,
 +            Some(lease),
              EnvironmentProxyClient::TrustedBridge,
              Some(environment_id),
-         ))
-@@ -1552,7 +1723,7 @@ impl NetworkProxy {
+         )?;
+@@ -1639,7 +1832,7 @@ impl NetworkProxy {
          environment_id: &str,
          #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
          client: EnvironmentProxyClient,
@@ -1119,7 +1173,7 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
          if let Some(execution_scope) = self.execution_scope.as_ref() {
              anyhow::ensure!(
                  execution_scope.environment_id == environment_id,
-@@ -1578,9 +1749,13 @@ impl NetworkProxy {
+@@ -1665,9 +1858,13 @@ impl NetworkProxy {
                  ),
                  "network proxy for environment `{environment_id}` was prepared for a different client type"
              );
@@ -1133,10 +1187,10 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
 +
          #[cfg(target_os = "windows")]
          if client == EnvironmentProxyClient::SandboxedProcess
-             && let Some(windows_runtime) = self.windows_runtime.as_ref()
-@@ -1612,19 +1787,27 @@ impl NetworkProxy {
-                 http_addr: self.http_addr,
-                 socks_addr: self.socks_addr,
+             && let Some(windows_runtime) = local.windows_runtime.as_ref()
+@@ -1699,19 +1896,27 @@ impl NetworkProxy {
+                 http_addr: local.http_addr,
+                 socks_addr: local.socks_addr,
              };
 +            let lease_state = Arc::new(EnvironmentProxyLeaseState {
 +                environment_id: environment_id.clone(),
@@ -1164,9 +1218,9 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
 -            format!("failed to create network proxy for environment `{environment_id}`")
 -        })?;
          let listeners =
-             reserve_loopback_ephemeral_listeners(self.socks_enabled).with_context(|| {
+             reserve_loopback_ephemeral_listeners(local.socks_enabled).with_context(|| {
                  format!("failed to reserve network proxy for environment `{environment_id}`")
-@@ -1646,6 +1829,16 @@ impl NetworkProxy {
+@@ -1733,6 +1938,16 @@ impl NetworkProxy {
 
          let mut listeners = ProxyListeners::new();
          let environment_id = environment_id.to_string();
@@ -1183,7 +1237,7 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
          let http_state = self.state.clone();
          let http_decider = self.policy_decider.clone();
          let http_environment_id = Some(environment_id.clone());
-@@ -1685,9 +1878,10 @@ impl NetworkProxy {
+@@ -1772,9 +1987,10 @@ impl NetworkProxy {
              EnvironmentProxy {
                  addrs,
                  runtime: ProxyRuntime::Listeners(listeners),
@@ -1195,7 +1249,7 @@ index c41be76f47c6193f1d9958b78edcb23209f136d2..7019dffc1560090654b9e14eda871a39
      }
 
      /// Verifies that an in-place reload preserves the running proxy's listeners.
-@@ -2535,6 +2729,237 @@ mod tests {
+@@ -2632,6 +2848,237 @@ mod tests {
          Ok(())
      }
 

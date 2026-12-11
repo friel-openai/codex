@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index 1b2086992d13d22ec3c95ebfe77bf6b988923cc1..b4461cb2bf16b6fb662ba3cc590076c0938c50fe 100644
+index 206be03920cdc90d7140a9e0994d5d397d2821cf..2c9ab57577f63ec112e9a9a0e448d0cf768dca64 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -4055,6 +4055,7 @@ mod tests {
+@@ -4059,6 +4059,7 @@ mod tests {
                      id,
                      text,
                      phase,
@@ -10,7 +10,7 @@ index 1b2086992d13d22ec3c95ebfe77bf6b988923cc1..b4461cb2bf16b6fb662ba3cc590076c0
                      delivery,
                      questions,
                      memory_citation,
-@@ -4068,6 +4069,7 @@ mod tests {
+@@ -4072,6 +4073,7 @@ mod tests {
                      "Agent message: ready for review from /root/goal_supervisor"
                  );
                  assert_eq!(phase, Some(MessagePhase::Commentary));
@@ -50,10 +50,10 @@ index 91c490021b1b73afd48c2f06a04c85d99e4e5193..d702636cfd496bd906f26f4516ad0a0a
          preview: "source".to_string(),
          name: None,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-index 37e39ad60f60e9ee4c997c09c1b52a241e7924eb..8af3383c3edb99a948f7e46b8b89716e0a08bbee 100644
+index a3f277c5d3ce24a39f351880ba7b99f1d40b8c3a..c4eb66c97214cb12b4d6d3ea4d906264fe9a96c1 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-@@ -142,7 +142,6 @@ mod persisted_resume_approval_policy_tests {
+@@ -150,7 +150,6 @@ mod persisted_resume_approval_policy_tests {
      use codex_protocol::models::PermissionProfile;
      use codex_protocol::protocol::AskForApproval;
      use codex_protocol::protocol::EventMsg;
@@ -61,7 +61,7 @@ index 37e39ad60f60e9ee4c997c09c1b52a241e7924eb..8af3383c3edb99a948f7e46b8b89716e
      use codex_protocol::protocol::ThreadSettingsAppliedEvent;
      use codex_protocol::protocol::ThreadSettingsSnapshot;
      use codex_protocol::protocol::TurnContextItem;
-@@ -166,6 +165,7 @@ mod persisted_resume_approval_policy_tests {
+@@ -174,6 +173,7 @@ mod persisted_resume_approval_policy_tests {
                      service_tier: None,
                      approval_policy,
                      approvals_reviewer: ApprovalsReviewer::User,
@@ -69,7 +69,7 @@ index 37e39ad60f60e9ee4c997c09c1b52a241e7924eb..8af3383c3edb99a948f7e46b8b89716e
                      permission_profile: PermissionProfile::read_only(),
                      active_permission_profile: None,
                      cwd: cwd(),
-@@ -207,14 +207,13 @@ mod persisted_resume_approval_policy_tests {
+@@ -215,14 +215,13 @@ mod persisted_resume_approval_policy_tests {
          RolloutItem::TurnContext(TurnContextItem {
              turn_id: Some(turn_id.to_string()),
              root_turn_id: None,
@@ -87,10 +87,10 @@ index 37e39ad60f60e9ee4c997c09c1b52a241e7924eb..8af3383c3edb99a948f7e46b8b89716e
              comp_hash: None,
              collaboration_mode: None,
 diff --git a/codex-rs/app-server/src/thread_state.rs b/codex-rs/app-server/src/thread_state.rs
-index 56cc0fac4d62c5aaef821485c136f7104e4476d1..99074d8b5754247f752578b1e877ad90247e03e2 100644
+index 3aba52dc4fa8203b7ea6b869461d4c6859f3c329..df4310270d565b73a58ba798687b6bf2ac1f9e69 100644
 --- a/codex-rs/app-server/src/thread_state.rs
 +++ b/codex-rs/app-server/src/thread_state.rs
-@@ -665,6 +665,7 @@ mod tests {
+@@ -765,6 +765,7 @@ mod tests {
              &EventMsg::Error(codex_protocol::protocol::ErrorEvent {
                  message: "settings rejected".into(),
                  codex_error_info: None,

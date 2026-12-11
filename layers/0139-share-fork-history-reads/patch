@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 5229291d19f7974cad9be0c8b5c8dbe5e8b5476a..6bbad6589f9b894d421ba06d1e50b102b7a8ba0d 100644
+index ac4109340bf392148b64ddb4174c69b75b0f1193..148419171d91dbff1979a5057d4be4635c149f14 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-@@ -3274,6 +3274,15 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
+@@ -3264,6 +3264,15 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                  && event["fields"]["thread.id"] == forked_thread.id
          })
          .expect("fork completion event for child thread");
@@ -77,10 +77,10 @@ index 5c24c3a6563b64c7c0c4bc07528d4280113bee42..a33713ab23cff7211a0aa22799d909df
              .entry(item.turn_id.clone())
              .or_insert_with(Vec::new)
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 481af8f56a19a2ac5d513a089ccf759e8583129e..ca2cfd1c4186b4f50b41fdcc0fc8113d68913ea5 100644
+index acadc99762963cf0436c38c0e3f8406a341c202b..bfbaa9f0c0bd54156b94f3ab3a4d4d7929a72965 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -29,6 +29,7 @@ pub(super) use projection_certificate::ProjectionCertificate;
+@@ -30,6 +30,7 @@ pub(super) use projection_certificate::ProjectionCertificate;
  pub(super) use projection_certificate::certificate_is_current;
  pub(super) use projection_certificate::leaf_identity as projection_leaf_identity;
 
@@ -89,7 +89,7 @@ index 481af8f56a19a2ac5d513a089ccf759e8583129e..ca2cfd1c4186b4f50b41fdcc0fc8113d
  pub(super) use read::has_complete_segmented_legacy_projection;
  pub(super) use read::indexed_same_thread_lineage;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db795c6881 100644
+index dfb6acc9dfe6dfa8e1a499cf4f238537a967c03a..4a00b7fdcc53e6bd3a73c6db0c664811cfc74998 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
 @@ -1,5 +1,6 @@
@@ -119,7 +119,7 @@ index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db
  use crate::ItemPage;
  use crate::ListItemsParams;
  use crate::ListItemsPosition;
-@@ -455,8 +460,37 @@ async fn source_backed_turns(
+@@ -458,8 +463,37 @@ async fn source_backed_turns(
      else {
          return Ok(None);
      };
@@ -158,7 +158,7 @@ index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db
      events.sort_by_key(SourceTurnEvent::ordinal);
      if !normalize_inherited_fork_interruptions(
          &mut events,
-@@ -572,7 +606,7 @@ async fn source_backed_turns(
+@@ -575,7 +609,7 @@ async fn source_backed_turns(
          }
          let ids = selected.iter().map(|(id, _)| id.clone()).collect();
          let Some(item_events) =
@@ -167,7 +167,7 @@ index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db
                  .await?
          else {
              return Err(ThreadStoreError::Conflict {
-@@ -585,21 +619,6 @@ async fn source_backed_turns(
+@@ -588,21 +622,6 @@ async fn source_backed_turns(
      } else {
          (initial, HashMap::new())
      };
@@ -189,7 +189,7 @@ index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db
      let mut output = Vec::with_capacity(selected.len());
      for (id, _) in selected {
          let Some(source) = turns.get(&id) else {
-@@ -1000,6 +1019,93 @@ pub(super) async fn source_backed_items(
+@@ -1020,6 +1039,93 @@ pub(super) async fn source_backed_items(
      source_backed_items_for_turns(store, params, None).await
  }
 
@@ -283,7 +283,7 @@ index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db
  /// Tries one source-verified snapshot for every turn in a Full compatibility page.
  pub(in crate::local) async fn try_source_backed_full_turn_items(
      store: &LocalThreadStore,
-@@ -1011,9 +1117,6 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
+@@ -1031,9 +1137,6 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
          return Ok(None);
      }
      validate_thread_for_paginated_reads(store, thread_id, true, "list_items").await?;
@@ -293,7 +293,7 @@ index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db
      let params = ListItemsParams {
          item_ids: None,
          thread_id,
-@@ -1026,6 +1129,9 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
+@@ -1046,6 +1149,9 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
          after_updated_at_ordinal: None,
          before_updated_at_ordinal: None,
      };
@@ -303,7 +303,7 @@ index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db
      let page = match source_backed_items_for_turns(store, &params, Some(&selected_turns)).await {
          Ok(Some(page)) if page.next_cursor.is_none() => page,
          Ok(_) => return Ok(None),
-@@ -1064,7 +1170,6 @@ async fn source_backed_items_for_turns(
+@@ -1084,7 +1190,6 @@ async fn source_backed_items_for_turns(
      if params.turn_id.as_deref() == Some("") {
          return Ok(None);
      }
@@ -311,7 +311,7 @@ index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db
      let update_query = params.sort_key != crate::ItemSortKey::CreatedAtOrdinal
          || params.after_updated_at_ordinal.is_some()
          || params.before_updated_at_ordinal.is_some();
-@@ -1105,7 +1210,7 @@ async fn source_backed_items_for_turns(
+@@ -1125,7 +1230,7 @@ async fn source_backed_items_for_turns(
          }
      }
      if let Some(ListItemsPosition::ItemAnchor { item_id }) = params.position.as_ref()
@@ -320,7 +320,7 @@ index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db
      {
          // Preserve the compatibility reader's request validation for malformed anchors.
          return Ok(None);
-@@ -1115,6 +1220,28 @@ async fn source_backed_items_for_turns(
+@@ -1135,6 +1240,28 @@ async fn source_backed_items_for_turns(
      else {
          return Ok(None);
      };
@@ -350,7 +350,7 @@ index 26c905d0708ba322a6603d0913fc0c8fb397b995..cf8cd1a5c9da7f594ad7771c28f7e2db
          return Err(ThreadStoreError::Conflict {
              message: "selected subagent rollout changed".to_string(),
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 03f98df2ae612b00f9749760f5ec4e82766ac094..8153ee6828c553d28962d705a5cbedea57441536 100644
+index d7dfef87a812e40d964e98773d605950b2678e98..220309e086bb7bfb2fabc2d3d9eb02c937975fa9 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -2385,6 +2385,47 @@ async fn compressed_fork_fixture(
@@ -402,7 +402,7 @@ index 03f98df2ae612b00f9749760f5ec4e82766ac094..8153ee6828c553d28962d705a5cbedea
  #[tokio::test]
  async fn first_fork_history_page_reuses_its_scan_for_migration_and_restart() {
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index dfe05b09aae0994e6f31fa23c77089412fd3f482..b8c1694b3660d5480b73f079fc2c40ba45c03e7f 100644
+index 316e9ea2bc21c9474ac465930bfaefb4e71b1adc..5ca06495e6c01d8b467be586a62a22f062af2f55 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 @@ -1,3 +1,5 @@
@@ -411,15 +411,15 @@ index dfe05b09aae0994e6f31fa23c77089412fd3f482..b8c1694b3660d5480b73f079fc2c40ba
  use codex_protocol::RolloutId;
  use codex_protocol::ThreadId;
  use sqlx::FromRow;
-@@ -25,6 +27,7 @@ use crate::ItemSortKey;
- use crate::ListItemsParams;
+@@ -26,6 +28,7 @@ use crate::ListItemsParams;
  use crate::ListItemsPosition;
+ use crate::ListTurnsParams;
  use crate::SortDirection;
 +use crate::StoredThreadItem;
  use crate::StoredTurnItemsView;
  use crate::StoredTurnStatus;
  use crate::ThreadStoreError;
-@@ -172,6 +175,54 @@ pub(super) async fn page_certified_single_owner_turn_rows(
+@@ -173,6 +176,54 @@ pub(super) async fn page_certified_single_owner_turn_rows(
      Ok(Some(LazyPage::Page(page, lineage)))
  }
 

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index ea3686fcdc04e3ecd1a4bc3df5e33ff8932a1cba..cf607931499bd74045bed46d1c00252ab11ca54d 100644
+index 6721d872bbd4469eb3f0c67fc0ef3404e25f582c..c869ddfe8609fc553c568d0a208f01f564a7b47a 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3894,6 +3894,11 @@ impl Session {
+@@ -3941,6 +3941,11 @@ impl Session {
 
      /// Persist the event to rollout and send it to clients.
      pub(crate) async fn send_event(&self, turn_context: &TurnContext, msg: EventMsg) {
@@ -14,7 +14,7 @@ index ea3686fcdc04e3ecd1a4bc3df5e33ff8932a1cba..cf607931499bd74045bed46d1c00252a
          crate::agent::turn_metrics::record_terminal_event(turn_context, &msg);
          if let Some((item_id, started_at_ms)) = msg.guardian_command_start() {
              // The client can see the command before execution. Keep its first start
-@@ -3966,7 +3971,7 @@ impl Session {
+@@ -4013,7 +4018,7 @@ impl Session {
          {
              let observation = Box::pin(self.send_event_raw_with_persistence(
                  event,
@@ -23,7 +23,7 @@ index ea3686fcdc04e3ecd1a4bc3df5e33ff8932a1cba..cf607931499bd74045bed46d1c00252a
                  metadata,
                  || matched.capture(timing, self.thread_id, &turn_context.sub_id),
              ))
-@@ -3977,7 +3982,7 @@ impl Session {
+@@ -4024,7 +4029,7 @@ impl Session {
          } else {
              Box::pin(self.send_event_raw_with_persistence(
                  event,
@@ -32,7 +32,7 @@ index ea3686fcdc04e3ecd1a4bc3df5e33ff8932a1cba..cf607931499bd74045bed46d1c00252a
                  metadata,
                  || (),
              ))
-@@ -7951,16 +7956,59 @@ impl Session {
+@@ -7967,16 +7972,59 @@ impl Session {
          // Existing clients use this accepted input item to identify delegated turns.
          // The realtime receipt adds provenance without changing that live contract.
          user_message_item.client_id = client_id;
@@ -102,10 +102,10 @@ index ea3686fcdc04e3ecd1a4bc3df5e33ff8932a1cba..cf607931499bd74045bed46d1c00252a
      }
 
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index d33c927190ab656a10065e99321eabdf3109bce1..9550a357e229fb18d717dd64b9101d50e630a61a 100644
+index ab0d366c67c45553e500d5216e155a7af5fba841..74daa224c4d5d600e82852cd61ac6536e0a4f9af 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -7186,6 +7186,76 @@ async fn open_thread_persistence_with_history_mode(
+@@ -7210,6 +7210,76 @@ async fn open_thread_persistence_with_history_mode(
          .expect("thread should have rollout path")
  }
 

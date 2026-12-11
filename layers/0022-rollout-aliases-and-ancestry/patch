@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 1461a293833650f6961bc941cea8922dfa212f10..87914975fda3e5e042d9cc783f7b20379b17ce61 100644
+index eaec38b5a10fddc3310217c710aab335fd198e0c..2b619f0ac9d87dd700a265ed36dd556be570268a 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -2259,6 +2259,7 @@ dependencies = [
+@@ -2261,6 +2261,7 @@ dependencies = [
   "uuid",
   "wiremock",
   "zip",
@@ -11,19 +11,19 @@ index 1461a293833650f6961bc941cea8922dfa212f10..87914975fda3e5e042d9cc783f7b2037
 
  [[package]]
 diff --git a/codex-rs/app-server/Cargo.toml b/codex-rs/app-server/Cargo.toml
-index d35d4ace29458ee73c545cc010b8820daeb1b4dc..be03813db122e6804d4383062c9add74a5226c00 100644
+index 98bdd16a962a8f9b8e589a05eb99715c053d6128..f9db71f6cbe4a48011e944e7cb93355b676904d5 100644
 --- a/codex-rs/app-server/Cargo.toml
 +++ b/codex-rs/app-server/Cargo.toml
-@@ -174,3 +174,4 @@ tokio-rustls = { workspace = true }
+@@ -175,3 +175,4 @@ tokio-rustls = { workspace = true }
  tokio-tungstenite = { workspace = true }
  tracing-opentelemetry = { workspace = true }
  wiremock = { workspace = true }
 +zstd = { workspace = true }
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 4343e5138f0aa759ea29705de2059f18da0dee05..6007627e8838a1868d1e6f96b39d20ec977af70f 100644
+index a05610d4cc2ce21349cb3682b441f74a94cc424d..90341880b895447adc83deb82e076330da6babe9 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -7173,10 +7173,7 @@ impl ThreadRequestProcessor {
+@@ -7241,10 +7241,7 @@ impl ThreadRequestProcessor {
                  .await
                  .map_err(thread_store_resume_read_error)?;
              if let Some(current_path) = current_thread.rollout_path.as_ref()
@@ -35,7 +35,7 @@ index 4343e5138f0aa759ea29705de2059f18da0dee05..6007627e8838a1868d1e6f96b39d20ec
              {
                  return Err(invalid_request(format!(
                      "cannot resume paginated thread {} with stale path: requested {}, current {}; omit path and resume by thread id",
-@@ -7217,7 +7214,16 @@ impl ThreadRequestProcessor {
+@@ -7285,7 +7282,16 @@ impl ThreadRequestProcessor {
              .rollout_path
              .as_deref()
              .map(codex_rollout::plain_rollout_path);
@@ -54,10 +54,10 @@ index 4343e5138f0aa759ea29705de2059f18da0dee05..6007627e8838a1868d1e6f96b39d20ec
                  "rollout path does not select the current rollout for thread {}",
                  stored_thread.thread_id
 diff --git a/codex-rs/app-server/tests/suite/v2/mod.rs b/codex-rs/app-server/tests/suite/v2/mod.rs
-index fc7bfaf3dc2d4207215c052ba1c0fda5bf5ebec5..9a60aa050247abe41af1d2a91c4cead8dbc4850a 100644
+index 327a0e9038cea7123f52555ca4a805101dadbe00..7e8e9210b7ec004749b92678adfe10ec46abaedf 100644
 --- a/codex-rs/app-server/tests/suite/v2/mod.rs
 +++ b/codex-rs/app-server/tests/suite/v2/mod.rs
-@@ -158,6 +158,7 @@ mod thread_attachments;
+@@ -160,6 +160,7 @@ mod thread_attachments;
  mod thread_delete;
  mod thread_environments;
  mod thread_fork;
@@ -259,10 +259,10 @@ index 0000000000000000000000000000000000000000..ca55a1b98181fb2a2723e180dae824a9
 +    Ok(())
 +}
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index b1aa137ae11041edc3c90536d597f8d0e5cfd449..935fa45b47d548689672b7277c242a93d1e37e19 100644
+index e08f588b1dceb8bc472494fb9509258c6868a9b1..8a5bbefbbb7b177fd5e82a11accbdbe5a1c75657 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -10975,6 +10975,7 @@ fn failed_goal_supervisor_waits_for_one_persisted_retry() -> anyhow::Result<()>
+@@ -11047,6 +11047,7 @@ fn failed_goal_supervisor_waits_for_one_persisted_retry() -> anyhow::Result<()>
  }
 
  #[derive(Clone, Copy)]
@@ -271,10 +271,10 @@ index b1aa137ae11041edc3c90536d597f8d0e5cfd449..935fa45b47d548689672b7277c242a93
      Startup,
      Running,
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 79ec6debaf5c616a0db1563ea9c9f387591da4bd..f38f4792c569b4943ea93ca82630f0efb1b668f0 100644
+index 412ee298c466a3141d892e59d725c3994105e9a4..8c372aa7a2fe6c62cccbd7822218495bd7475e48 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -3773,7 +3773,11 @@ fn configured_multi_agent_v2_preserves_persisted_v1_history() {
+@@ -3788,7 +3788,11 @@ fn configured_multi_agent_v2_preserves_persisted_v1_history() {
  async fn empty_reference_prefix_continues_after_physical_metadata_ordinal() {
      let codex_home = tempfile::tempdir().expect("create Codex home");
      let source_thread_id = ThreadId::default();
@@ -288,10 +288,10 @@ index 79ec6debaf5c616a0db1563ea9c9f387591da4bd..f38f4792c569b4943ea93ca82630f0ef
      ));
      let source_meta = SessionMetaLine {
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 3a833b2c7dd58d51baa26279cdd62bf46ad7c51d..53e1b2f20daa556ed897eeda3201e0823469d545 100644
+index 04264dead5f738ed22ce23c4069bdc1f13d474c2..baca890b0a9a47cd2f04983cdef801162c74d337 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -2340,7 +2340,6 @@ impl ThreadManager {
+@@ -2361,7 +2361,6 @@ impl ThreadManager {
          &self,
          rollout_path: PathBuf,
      ) -> CodexResult<InitialHistory> {
@@ -299,7 +299,7 @@ index 3a833b2c7dd58d51baa26279cdd62bf46ad7c51d..53e1b2f20daa556ed897eeda3201e082
          let stored_thread = self
              .state
              .thread_store
-@@ -2351,7 +2350,7 @@ impl ThreadManager {
+@@ -2372,7 +2371,7 @@ impl ThreadManager {
              })
              .await
              .map_err(thread_store_rollout_read_error)?;
@@ -1009,10 +1009,10 @@ index fff3fed4574d8ad1c772dfcffc0de6ece365788e..352bd9da078b2ea211430cd49edd3ff7
              history: None,
              include_archived: false,
 diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
-index a993885b156041bda5adfc19983fb2ef860ebccf..a040797389b4b46c41a90321bbe6344189320574 100644
+index 1b9a34a4892cc70cb3d034754f3492553630c738..bc1ee8b2a23c224514ebd370a0249288555a6c95 100644
 --- a/codex-rs/thread-store/src/local/model_context_tests.rs
 +++ b/codex-rs/thread-store/src/local/model_context_tests.rs
-@@ -1475,10 +1475,11 @@ async fn assert_same_thread_fork_fast_path_preserves_native_byte_cutoff(compress
+@@ -1476,10 +1476,11 @@ async fn assert_same_thread_fork_fast_path_preserves_native_byte_cutoff(compress
          .expect("reserve source");
 
      let prepared = store
@@ -1025,7 +1025,7 @@ index a993885b156041bda5adfc19983fb2ef860ebccf..a040797389b4b46c41a90321bbe63441
              /*include_full_history*/ true,
          )
          .await
-@@ -1576,10 +1577,11 @@ async fn same_thread_fork_fast_path_rejects_invalid_native_byte_cutoffs() {
+@@ -1577,10 +1578,11 @@ async fn same_thread_fork_fast_path_rejects_invalid_native_byte_cutoffs() {
                  .await
                  .expect("reserve source");
              let error = match store
@@ -1038,7 +1038,7 @@ index a993885b156041bda5adfc19983fb2ef860ebccf..a040797389b4b46c41a90321bbe63441
                      /*include_full_history*/ true,
                  )
                  .await
-@@ -1620,10 +1622,11 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
+@@ -1621,10 +1623,11 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
 
          assert!(
              store
@@ -1983,7 +1983,7 @@ index 765f64e024719b309bac013e402256c8ddbfe567..25b6dbe6792fc9145cffe6ebefb996ed
  async fn deferred_live_thread_stays_pathless_until_freeze_materializes_its_canonical_journal() {
      let home = TempDir::new().expect("temp dir");
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index cd24e50a6772f9937a5df14b56dd6c046e1d974f..9a1b83b8f573d19ba764f930d08a8d037531dc08 100644
+index e32d79dfc429ceeb587ccc133e42fbb671185014..2c25cf5453d07da6e79e0c5d583a2609325ba15c 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -417,8 +417,17 @@ async fn fork_marked_projection_requires_ancestry_without_history_base() {
@@ -2016,7 +2016,7 @@ index cd24e50a6772f9937a5df14b56dd6c046e1d974f..9a1b83b8f573d19ba764f930d08a8d03
      .await
      .expect("seed complete projection checkpoint");
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 68dab4247bd6c0c328350b5dd734050f7e513ba2..03ac39b9d0a01974832c2bb10828ab0383143640 100644
+index b64c37452cb5c83be3356ecc6a1ae842e53072d8..98d9da135d13ca66eff957f8627303c86cf16f63 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 @@ -2779,6 +2779,130 @@ async fn referenced_paginated_rollout_projects_inherited_ordinal_range() {

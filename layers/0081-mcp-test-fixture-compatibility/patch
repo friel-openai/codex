@@ -1,8 +1,8 @@
 diff --git a/codex-rs/codex-mcp/src/connection_manager_tests.rs b/codex-rs/codex-mcp/src/connection_manager_tests.rs
-index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b74a57904 100644
+index 12cd2291428054f7a40ac8c5375d281165418d2d..2075b8d252ccf6ee7db327067e54012a8c6486d1 100644
 --- a/codex-rs/codex-mcp/src/connection_manager_tests.rs
 +++ b/codex-rs/codex-mcp/src/connection_manager_tests.rs
-@@ -3241,17 +3241,17 @@ async fn selected_server_lists_do_not_start_unrelated_servers() {
+@@ -3281,17 +3281,17 @@ async fn selected_server_lists_do_not_start_unrelated_servers() {
      let (trigger, _receiver) = watch::channel(/*init*/ false);
      manager
          .servers
@@ -23,7 +23,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
                  .await;
              (server_infos, tools)
          })
-@@ -3260,7 +3260,7 @@ async fn selected_server_lists_do_not_start_unrelated_servers() {
+@@ -3300,7 +3300,7 @@ async fn selected_server_lists_do_not_start_unrelated_servers() {
 
      assert_eq!(
          server_infos,
@@ -32,7 +32,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
      );
      assert_eq!(errors, HashMap::new());
      assert_eq!(
-@@ -3610,31 +3610,6 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
+@@ -3650,31 +3650,6 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
          "explicitly requested servers must wait"
      );
 
@@ -64,7 +64,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
      for server_name in ["pending-one", "pending-selected"] {
          let required_servers = vec![McpServerKey::in_environment(
              codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID,
-@@ -3706,6 +3681,31 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
+@@ -3746,6 +3721,31 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
          .is_err(),
          "configured-required selected plugin servers must wait beyond the optional grace"
      );
@@ -96,7 +96,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
  }
 
  #[tokio::test(start_paused = true)]
-@@ -4004,7 +4004,9 @@ fn create_test_manager_with_catalog_ready_client(
+@@ -4045,7 +4045,9 @@ fn create_test_manager_with_catalog_ready_client(
          .get_mut(&McpServerKey::unscoped("cached"))
          .unwrap()
          .startup_readiness = config.startup_readiness;
@@ -107,7 +107,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
      manager
  }
 
-@@ -4901,7 +4903,7 @@ async fn catalog_listing_preserves_legacy_apps_tools_during_failed_startup() {
+@@ -4942,7 +4944,7 @@ async fn catalog_listing_preserves_legacy_apps_tools_during_failed_startup() {
          client.request_router = Default::default();
          manager
              .servers
@@ -116,7 +116,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
              .expect("Apps server")
              .connection = client.into();
 
-@@ -5978,7 +5980,7 @@ async fn executor_owned_chatgpt_mcp_accepts_only_safe_explicit_authorization() -
+@@ -6021,7 +6023,7 @@ async fn executor_owned_chatgpt_mcp_accepts_only_safe_explicit_authorization() -
          .await;
          let error = match manager
              .servers
@@ -125,7 +125,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
              .expect("fake first-party server")
              .connection
              .run(Arc::clone(&manager.session_route), |client| async move {
-@@ -6809,7 +6811,7 @@ async fn reconcile_ema_server(
+@@ -6855,7 +6857,7 @@ async fn reconcile_ema_server(
              plugins_available: false,
              ready_selected_capability_roots: Vec::new(),
              mcp_servers: HashMap::from([(
@@ -134,7 +134,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
                  EffectiveMcpServer::from_host_config(config),
              )]),
              submit_id: "refresh-ema".to_string(),
-@@ -6822,6 +6824,7 @@ async fn reconcile_ema_server(
+@@ -6868,6 +6870,7 @@ async fn reconcile_ema_server(
              tool_catalog_cache: McpToolCatalogCache::default(),
              codex_apps_tools_cache_key: ConnectorRuntimeContextKey::personal(None, None),
              client_mcp_extensions: ClientMcpExtensions::default(),
@@ -142,7 +142,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
              auth: None,
              auth_manager: None,
              elicitation_reviewer: None,
-@@ -8425,7 +8428,11 @@ async fn reconciliation_reuses_active_pending_connection_when_identity_is_unchan
+@@ -8472,7 +8475,11 @@ async fn reconciliation_reuses_active_pending_connection_when_identity_is_unchan
      let previous = Arc::new(previous);
      let startup = {
          let previous = Arc::clone(&previous);
@@ -155,7 +155,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
      };
      tokio::time::timeout(Duration::from_secs(1), startup_started)
          .await
-@@ -8544,7 +8551,7 @@ async fn reconciliation_replaces_dormant_connection_when_protocol_mode_changes()
+@@ -8591,7 +8598,7 @@ async fn reconciliation_replaces_dormant_connection_when_protocol_mode_changes()
          .connection_id();
      let codex_home = tempdir().expect("tempdir");
      let mut mcp_config = crate::mcp::tests::test_mcp_config(codex_home.path().to_path_buf());
@@ -164,7 +164,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
 
      let reconciled = McpConnectionSet::new(
          /*ema_auth*/ Arc::new(OnceLock::new()),
-@@ -8561,7 +8568,7 @@ async fn reconciliation_replaces_dormant_connection_when_protocol_mode_changes()
+@@ -8608,7 +8615,7 @@ async fn reconciliation_replaces_dormant_connection_when_protocol_mode_changes()
              plugins_available: false,
              ready_selected_capability_roots: Vec::new(),
              mcp_servers: HashMap::from([(
@@ -173,7 +173,7 @@ index 8ac7eb6d70c8bdb15042243f7ce7562e2a823dbf..572d02616a9be883581c1628e7290b9b
                  EffectiveMcpServer::from_host_config(config),
              )]),
              submit_id: "refresh".to_string(),
-@@ -8576,6 +8583,7 @@ async fn reconciliation_replaces_dormant_connection_when_protocol_mode_changes()
+@@ -8623,6 +8630,7 @@ async fn reconciliation_replaces_dormant_connection_when_protocol_mode_changes()
                  /*account_id*/ None, /*chatgpt_user_id*/ None,
              ),
              client_mcp_extensions: ClientMcpExtensions::default(),
@@ -312,10 +312,10 @@ index e8fd176e4a61f0b349ee0a063a98a6eb64d29eeb..420e011e9e2467f57c2742c28548b150
 
      drop(call);
 diff --git a/codex-rs/codex-mcp/src/rmcp_client/apps_startup_tests.rs b/codex-rs/codex-mcp/src/rmcp_client/apps_startup_tests.rs
-index 700defd61a8f41f7a14476365ab087a8efea3b7f..4bb8770100312d31f2688b9c0b4827d1c06d0bbf 100644
+index 355b513d0f8695ead4081dc6e8a8b4ab4d2f4ef7..2ed61bdc347c512a739624cddb9e1ced2675045c 100644
 --- a/codex-rs/codex-mcp/src/rmcp_client/apps_startup_tests.rs
 +++ b/codex-rs/codex-mcp/src/rmcp_client/apps_startup_tests.rs
-@@ -133,7 +133,7 @@ async fn overlapping_apps_startups_share_tools_and_keep_their_own_connections()
+@@ -134,7 +134,7 @@ async fn overlapping_apps_startups_share_tools_and_keep_their_own_connections()
              /*arguments*/ None,
              |_| Ok(None),
              Some(DEFAULT_TOOL_TIMEOUT),

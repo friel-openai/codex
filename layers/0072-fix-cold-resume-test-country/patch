@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/thread_manager_tests.rs b/codex-rs/core/src/thread_manager_tests.rs
-index ab4ce599f5cacd507ded2505e1e8125346a9f6e9..c1bc0ce7b846b1ecc0c1bfeb0d26899537ba47e0 100644
+index cfdce94a82fd9169a17cf417a4041ebd42283e2c..abfc3503470327d4f5f640f27399a02915bff32b 100644
 --- a/codex-rs/core/src/thread_manager_tests.rs
 +++ b/codex-rs/core/src/thread_manager_tests.rs
-@@ -1603,7 +1603,7 @@ async fn cold_child_resume_keeps_saved_locations_and_inherits_fresh_owner_config
+@@ -1655,7 +1655,7 @@ async fn cold_child_resume_keeps_saved_locations_and_inherits_fresh_owner_config
      let resumed = manager
          .state
          .resume_thread_with_history_with_source(ResumeThreadWithHistoryOptions {

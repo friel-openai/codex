@@ -507,10 +507,10 @@ index 7f3d2f229e6e131302f947fbf4626f2ad6bb5fcb..4cfac1164b71c92e9771e7aaf1aece91
              codex_rollout::materialize_rollout_items(home.path(), stable_path.as_path())
                  .await
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 66e99dae5397ed12e7901826941a13f4cfff6b21..6939f2232c84a429f3aa9e3c4f38203548b91686 100644
+index dfd485c01929eca9fb357211e9eade6d7e765c44..3e57fa77af3f6d020a0b1dd9d25ebc7465b462a6 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -28,6 +28,7 @@ pub(super) use projection_certificate::FileIdentity as ProjectionLeafIdentity;
+@@ -29,6 +29,7 @@ pub(super) use projection_certificate::FileIdentity as ProjectionLeafIdentity;
  pub(super) use projection_certificate::ProjectionCertificate;
  pub(super) use projection_certificate::certificate_is_current;
  pub(super) use projection_certificate::leaf_identity as projection_leaf_identity;
@@ -518,7 +518,7 @@ index 66e99dae5397ed12e7901826941a13f4cfff6b21..6939f2232c84a429f3aa9e3c4f382035
  pub(super) use read::has_complete_root_projection_for_resolved;
  pub(super) use read::has_complete_segmented_legacy_projection;
  pub(super) use read::indexed_same_thread_lineage;
-@@ -436,15 +437,60 @@ pub(super) async fn reset_projection_for_replacement(
+@@ -444,15 +445,60 @@ pub(super) async fn reset_projection_for_replacement(
      store: &LocalThreadStore,
      thread_id: ThreadId,
      next_rollout_ordinal: u64,
@@ -582,7 +582,7 @@ index 66e99dae5397ed12e7901826941a13f4cfff6b21..6939f2232c84a429f3aa9e3c4f382035
      .await
      .map_err(thread_history_error)?;
      if existing_state
-@@ -453,10 +499,31 @@ pub(super) async fn reset_projection_for_replacement(
+@@ -461,10 +507,31 @@ pub(super) async fn reset_projection_for_replacement(
      {
          return Err(ThreadStoreError::Conflict {
              message: format!(
@@ -615,7 +615,7 @@ index 66e99dae5397ed12e7901826941a13f4cfff6b21..6939f2232c84a429f3aa9e3c4f382035
      let lineage_complete = existing_state
          .map(|(encoded_offset, _)| decode_paginated_projection_offset(encoded_offset))
          .transpose()?
-@@ -473,15 +540,19 @@ ON CONFLICT(thread_id) DO UPDATE SET
+@@ -481,15 +548,19 @@ ON CONFLICT(thread_id) DO UPDATE SET
      next_rollout_ordinal = excluded.next_rollout_ordinal
          "#,
      )
@@ -637,7 +637,7 @@ index 66e99dae5397ed12e7901826941a13f4cfff6b21..6939f2232c84a429f3aa9e3c4f382035
      Ok(())
  }
 
-@@ -716,6 +787,7 @@ WHERE thread_id = ?
+@@ -734,6 +805,7 @@ WHERE thread_id = ?
      .fetch_optional(&mut *transaction)
      .await
      .map_err(thread_history_error)?;
@@ -645,7 +645,7 @@ index 66e99dae5397ed12e7901826941a13f4cfff6b21..6939f2232c84a429f3aa9e3c4f382035
      // Deletion removes the rollout before clearing this checkpoint. Once the checkpoint
      // is gone, a batch already read from the deleted file must not recreate history.
      if projection_state.is_none()
-@@ -755,9 +827,10 @@ WHERE thread_id = ?
+@@ -775,9 +847,10 @@ WHERE thread_id = ?
      }
 
      let mut next_ordinal = committed_ordinal;
@@ -657,7 +657,7 @@ index 66e99dae5397ed12e7901826941a13f4cfff6b21..6939f2232c84a429f3aa9e3c4f382035
                  &mut transaction,
                  &thread_id,
                  path,
-@@ -774,6 +847,28 @@ WHERE thread_id = ?
+@@ -794,6 +867,28 @@ WHERE thread_id = ?
      } else {
          None
      };

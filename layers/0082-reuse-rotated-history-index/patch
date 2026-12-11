@@ -15,7 +15,7 @@ index c9a5818a25aaddcd30cc588a0c38806534a4fc4d..f54541db4d978a048caf781622dae370
          let mut segments = self.segments.clone();
          segments.reverse();
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 9f2052d10ea9ec785015ad8fe5a94a701c09deb1..94d172c54913ec6ed5f0818b2f601ae0a905761b 100644
+index 7f2911c0e8493512340b4069afc1b3155ca8cbdf..ff70f2e2ab6a2261a9340a8649318dbd6b4011ce 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -827,6 +827,221 @@ async fn repeated_cursorless_turn_pages_reuse_scan_until_rotation() {

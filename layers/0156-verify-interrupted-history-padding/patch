@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index d5c703f1a062d24b04cced7e581c6631e5049ae4..04e52f6123b0012b348a81cfb749659a881d73ad 100644
+index 5615eae61520751ac70ca122ec2736dd2cc1e132..f810e2f3d631f3503c0044634b7b098c200db7aa 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -911,6 +911,185 @@ async fn missing_predecessor_item_page_requires_canonical_creation_and_lookahead

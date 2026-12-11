@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_archive.rs b/codex-rs/app-server/tests/suite/v2/thread_archive.rs
-index 5f46d78180192766593e36777a0454751dcac2c1..b3e55734a874cf3c2d76626eb9a9f53891422933 100644
+index e563c0b59dc0be517ddfa23e64931e18a5adc579..8fe9aa5fb7f6ae4d6ce5f460a0fdc270092d6ea5 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_archive.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_archive.rs
 @@ -235,6 +235,16 @@ async fn thread_archive_shuts_down_resumed_archived_descendant() -> Result<()> {

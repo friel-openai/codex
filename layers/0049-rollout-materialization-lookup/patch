@@ -63,7 +63,7 @@ index 6ea0d0deee7dd0c9d7e9ec75c5d29b9ee9e4b5b7..9cd85b46b4235c536faa063e14fe3aac
 +    }
  }
 diff --git a/codex-rs/rollout/src/compression_tests.rs b/codex-rs/rollout/src/compression_tests.rs
-index 2cfeac465b9965654b2957fc7a7f4030d80d4336..522ce9f87740fffa3d7307c441b01be8fcf08b25 100644
+index 045486ce0fa1b65de55a933ebdcf0d3b65397cf0..bd8e0e7af3551943d099ad6b250c9627b3e561e7 100644
 --- a/codex-rs/rollout/src/compression_tests.rs
 +++ b/codex-rs/rollout/src/compression_tests.rs
 @@ -90,6 +90,106 @@ async fn load_rollout_items_reads_compressed_rollout() -> anyhow::Result<()> {

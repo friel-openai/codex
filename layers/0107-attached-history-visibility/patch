@@ -41,7 +41,7 @@ index 33ebca09975be53a5f5686cf406e0b9e6f4f0273..9eeaceff7eb9944641324284c658cdfa
                      thread_id: expected_thread_id,
                      rollout_id: expected_rollout_id,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 1cb12c0c251657724e3ae2b6b6390956dce84392..794f500812e5b3aba4ddffc4ec9d4440f7462e41 100644
+index 364f001c03d6c5b003fbaa96a34b91c68411fe40..e04ebc765df7f657bcbb31a35a0d536de029fda3 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -727,6 +727,234 @@ async fn missing_predecessor_cannot_determine_descending_parent_page() {

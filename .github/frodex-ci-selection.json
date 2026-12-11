@@ -628,8 +628,8 @@
         "tools::executed_tool_calls::request_metadata::tests::large_direct_and_code_mode_metadata_survive_sampling_and_compaction",
         "tools::parallel::tests::cancellation_before_dispatch_admission_logs_dispatch_only_timing::dynamic_capture_disabled",
         "tools::parallel::tests::cancellation_before_dispatch_admission_logs_dispatch_only_timing::dynamic_capture_enabled",
-        "tools::parallel::tests::cancellation_before_dispatch_admission_logs_dispatch_only_timing::ordinary_capture_disabled",
-        "tools::parallel::tests::cancellation_before_dispatch_admission_logs_dispatch_only_timing::ordinary_capture_enabled",
+        "tools::parallel::tests::cancellation_before_dispatch_admission_logs_dispatch_only_timing::code_mode_wait_capture_disabled",
+        "tools::parallel::tests::cancellation_before_dispatch_admission_logs_dispatch_only_timing::code_mode_wait_capture_enabled",
         "tools::parallel::tests::completed_and_budget_stopped_tools_report_their_own_lifecycle::ordinary_response",
         "tools::parallel::tests::completed_and_budget_stopped_tools_report_their_own_lifecycle::terminal_response",
         "tools::parallel::tests::terminal_tool_result_does_not_create_response_item",
@@ -770,9 +770,9 @@
         "suite::scenarios::retained_tool_outputs::retained_tool_output_retention_disabled",
         "suite::scenarios::retained_tool_outputs::retained_tool_output_survives_compaction_and_resume",
         "suite::skills_extension::production_turn_keeps_rebalanced_catalogs_stable_after_compaction_and_resume",
-        "suite::spawn_agent_description::model_catalog_flag_controls_refresh::v1_default",
+        "suite::spawn_agent_description::model_catalog_flag_controls_refresh::v1_description",
         "suite::spawn_agent_description::model_catalog_flag_controls_refresh::v2_context",
-        "suite::spawn_agent_description::model_catalog_flag_controls_refresh::v2_default",
+        "suite::spawn_agent_description::model_catalog_flag_controls_refresh::v2_description",
         "suite::subagent_notifications::spawned_child_inherits_parent_app_server_client_tool_filters",
         "suite::subagent_notifications::spawned_full_history_v2_child_uses_model_precedence_without_dropping_context::full_fork_appends_child_multi_agent_mode_instructions",
         "suite::subagent_notifications::spawned_full_history_v2_child_uses_model_precedence_without_dropping_context::full_fork_replaces_parent_proactive_policy_after_effort_changes",
@@ -1008,14 +1008,14 @@
       "kind": "lib",
       "target": null,
       "tests": [
-        "gcp::tests::configured_vertex_models_filter_catalog_and_normalize_tool_metadata_without_cache",
+        "gcp::tests::configured_vertex_models_preserve_catalog_tool_mode_and_response_format",
         "models_endpoint::tests::catalog_safety_failed_guard_is_limited_to_the_first_party_provider",
         "models_endpoint::originator_tests::originator_catalogs_are_isolated_and_reused_from_disk",
         "provider::tests::amazon_bedrock_provider_creates_static_models_manager",
         "provider::tests::configured_bedrock_catalog_preserves_service_tiers",
         "provider::tests::configured_catalog_preserves_origins_and_custom_aliases",
         "provider::tests::configured_provider_resolves_default_and_explicit_endpoints",
-        "gcp::tests::bundled_vertex_models_filter_catalog_and_normalize_unsupported_tool_metadata"
+        "gcp::tests::bundled_vertex_models_filter_catalog_and_normalize_tool_metadata"
       ]
     },
     {

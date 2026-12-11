@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 69f20ac28630fc81f3a64517219605d419ca4238..385b4a3512b036dc6adf52b06a11b786ef91a366 100644
+index 50825dd1beed42f30d230be88d414595e57cd990..349ff9cd002e21b77c0b3d2bb429bde9c6779684 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -14476,7 +14476,11 @@ async fn child_source_snapshot_revalidates_cutoff_and_selected_root() {

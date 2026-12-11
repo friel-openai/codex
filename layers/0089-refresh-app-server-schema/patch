@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ItemCompletedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/ItemCompletedNotification.json
-index 587bf3720e291872dc9e1b67597df321022f735c..2723d4be4ee4b26f8929fcf31e83f572d54340b8 100644
+index 241e011a2a44b67aad95389cbb6309be5dfe54b9..d9e858e5d5c049569aa57f9afe168925a8a2351c 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ItemCompletedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ItemCompletedNotification.json
 @@ -137,6 +137,9 @@
@@ -115,7 +115,7 @@ index 587bf3720e291872dc9e1b67597df321022f735c..2723d4be4ee4b26f8929fcf31e83f572
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ItemStartedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/ItemStartedNotification.json
-index db8adb5a71fa12ccddfac4b94d25071ab6a1dbb8..05ca785ed363cdafc3365ba0ddf32cecaf56f903 100644
+index 9999704a0b0d4a2b5a3a2e9eff7d844f34b68137..2912f531c22fb496fa2daba69cd39f9a9fd5896e 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ItemStartedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ItemStartedNotification.json
 @@ -137,6 +137,9 @@
@@ -231,7 +231,7 @@ index db8adb5a71fa12ccddfac4b94d25071ab6a1dbb8..05ca785ed363cdafc3365ba0ddf32cec
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json
-index 6348e0749bbeea18dcf5ac37f2e92a9a583ee380..55bd434a9f09073579781cc1f3d31317c5dd4cc8 100644
+index 59662b666f18902139a3ba9da50715b0890d68e4..6b55c5a3d197b7d9c4a789b8a7f4e6253fd79aa3 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json
 @@ -137,6 +137,9 @@
@@ -347,7 +347,7 @@ index 6348e0749bbeea18dcf5ac37f2e92a9a583ee380..55bd434a9f09073579781cc1f3d31317
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadItemsListResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadItemsListResponse.json
-index 5a3bff2468d69063ed5d644d15248adf42f7ea09..e7e11de120aa21d70ce53b4f6bff3efd8c8d2805 100644
+index 0dacc1c3a35a461e5f2b68d4f3dcf20ae2b05254..7509beaae81703701e2b00fa44ea16d032f3ba81 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadItemsListResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadItemsListResponse.json
 @@ -137,6 +137,9 @@
@@ -484,7 +484,7 @@ index 5a3bff2468d69063ed5d644d15248adf42f7ea09..e7e11de120aa21d70ce53b4f6bff3efd
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadSearchPartialNotification.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadSearchPartialNotification.json
-index 98ea60256994c8f5a08c800bbcfccb6b956c598c..9408948ce17dd816109261a7f5bbd0216af06d58 100644
+index c099ae74d7a9e3d5080112204c576ef155bf1ae3..0aa59e06c57f007c63a5ea4ae7deffdecc41b4be 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadSearchPartialNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadSearchPartialNotification.json
 @@ -952,6 +952,70 @@
@@ -620,7 +620,7 @@ index 98ea60256994c8f5a08c800bbcfccb6b956c598c..9408948ce17dd816109261a7f5bbd021
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadTurnsListResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadTurnsListResponse.json
-index f2751899d5865faac99844cdaa8fd582b62c295d..4423963ddc656ad7f6c60909299e538f3d339149 100644
+index 931b1eb4c494cce8546654012c137d3cec1f3dcd..c43273cc16d6adbdcbee9be8be65d2faed53f373 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadTurnsListResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadTurnsListResponse.json
 @@ -137,6 +137,9 @@
@@ -757,7 +757,7 @@ index f2751899d5865faac99844cdaa8fd582b62c295d..4423963ddc656ad7f6c60909299e538f
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json
-index a56d4c81c34542a93bec8896f5cc75c706fec35d..2bdf9e8294e4a326cc6e28789478aa6788bc3ef2 100644
+index 7533a863b370f50400e5c40aa976a9129828eee2..4168a3d04fd6614cb690c00ab46292697a179950 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json
 @@ -137,6 +137,9 @@
@@ -873,7 +873,7 @@ index a56d4c81c34542a93bec8896f5cc75c706fec35d..2bdf9e8294e4a326cc6e28789478aa67
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json b/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json
-index 6ea3702bbab39a887c99ca4dd24b786c76ea6472..1c63b564997b07d023df16511949da7297dde535 100644
+index 67934da4e4726eabcca7395103403db001e793e7..4266fccb88cc7db67caba29a42c8b94c431b4393 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json
 @@ -137,6 +137,9 @@
@@ -989,7 +989,7 @@ index 6ea3702bbab39a887c99ca4dd24b786c76ea6472..1c63b564997b07d023df16511949da72
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json
-index 6f115670c5624653dee876817ad4574000b4f52a..8ba22d2b50ab0193b5af179961d8bcd41b40689a 100644
+index 760051aa90c88fb6606e913c506db4a2f40b884f..be8472dea8379f3791d50e22918cb2ef7e870664 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json
 @@ -137,6 +137,9 @@

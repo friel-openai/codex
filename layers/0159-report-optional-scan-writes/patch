@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 93c63b954108dc0962b274fd42556ec81d403012..8b31b4909b9468a66a4b4e8335b9b4950ad8872f 100644
+index c0fca3a407fb5f69212a5437b51e4b77e110e997..226c503cc8b5b32dd5b26b8b562d44ad90522f9b 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -4085,6 +4085,68 @@ async fn independent_store_rejects_stale_scan_after_publisher_process_death() {

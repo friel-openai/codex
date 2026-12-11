@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 6bbad6589f9b894d421ba06d1e50b102b7a8ba0d..2a830d9cfa54acf9fe2333aa6928ffea3d69493d 100644
+index 148419171d91dbff1979a5057d4be4635c149f14..feef0b5fed53147a7eb17583433bbabc648dccc4 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 @@ -958,6 +958,76 @@ async fn paginated_thread_fork_at_named_boundaries_keeps_only_terminal_prefix()
@@ -80,10 +80,10 @@ index 6bbad6589f9b894d421ba06d1e50b102b7a8ba0d..2a830d9cfa54acf9fe2333aa6928ffea
      history_mode: ThreadHistoryMode,
  ) -> Result<()> {
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index fafbfcc6673b9853127f02ee49da882977a45edf..61dc25bf7ad82a6808152de4753588f1b9baff7e 100644
+index aa3942ca39b149c353ad39bef06ce306ee9866cb..c6d0785f5110e1e264bec9f0db2ad3ec19dc3ce8 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -2578,8 +2578,11 @@ impl Session {
+@@ -2647,8 +2647,11 @@ impl Session {
                      initial_auto_compact_window_ids,
                  );
              }

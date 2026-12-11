@@ -1870,10 +1870,10 @@ index e1363da5ef175f3b6faab0164d6d1d0b35601476..eb54993195ab0b6eff0f1bfdb307de6f
  }
 
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index ce7a91a58694191b8fe42d083e35e77a787b24e5..01e0c0a3bddeaa05a6aafa449741c553d4e835fb 100644
+index beff43d6f19a9a1c4d1ab435889d914f50812ac9..fdd0fd64315ac873004376bb884ec62dcc593a53 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -1662,6 +1662,11 @@ impl ThreadManager {
+@@ -1687,6 +1687,11 @@ impl ThreadManager {
          self.state.thread_created_tx.subscribe()
      }
 
@@ -1886,10 +1886,10 @@ index ce7a91a58694191b8fe42d083e35e77a787b24e5..01e0c0a3bddeaa05a6aafa449741c553
          let thread = self.state.get_thread(thread_id).await?;
          if !thread.has_persistence() && self.state.is_saved_target(thread_id) {
 diff --git a/codex-rs/core/src/tools/handlers/dynamic.rs b/codex-rs/core/src/tools/handlers/dynamic.rs
-index c106a5c8792b7c3fdde2fb171fe963c307a1b7b2..877132843ce2600c0643842e672d39719c4b6814 100644
+index 9c52a16fe16675c525528bf4bd7274a2aa74d821..960d403764f94ea717df10fb6e18e2ec514962df 100644
 --- a/codex-rs/core/src/tools/handlers/dynamic.rs
 +++ b/codex-rs/core/src/tools/handlers/dynamic.rs
-@@ -321,7 +321,7 @@ impl CoreToolRuntime for DynamicToolHandler {
+@@ -295,7 +295,7 @@ impl CoreToolRuntime for DynamicToolHandler {
      clippy::await_holding_invalid_type,
      reason = "active turn checks and dynamic tool response registration must remain atomic"
  )]
@@ -1899,14 +1899,15 @@ index c106a5c8792b7c3fdde2fb171fe963c307a1b7b2..877132843ce2600c0643842e672d3971
      turn_context: &TurnContext,
      call_id: String,
 diff --git a/codex-rs/core/src/tools/handlers/mod.rs b/codex-rs/core/src/tools/handlers/mod.rs
-index 68cf2bb7048f9a8ee78a61bc26a0bba4c18917e6..8059e7a5b314fc2436a0147bed4a2dd3d3dab77d 100644
+index df049b85d9ae15f916c59587b27a98ce57189199..3cd183311dfc097d37090ffd728009d6b14a020a 100644
 --- a/codex-rs/core/src/tools/handlers/mod.rs
 +++ b/codex-rs/core/src/tools/handlers/mod.rs
-@@ -1,7 +1,7 @@
- pub(crate) mod apply_patch;
+@@ -2,8 +2,7 @@ pub(crate) mod apply_patch;
  pub(crate) mod apply_patch_spec;
+ mod config;
  mod current_time;
 -mod dynamic;
+-mod environment_info;
 +pub(crate) mod dynamic;
  pub(crate) mod extension_tools;
  mod get_context_remaining;

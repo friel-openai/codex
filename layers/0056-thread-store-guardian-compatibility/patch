@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 434cb063fd648c856ab2f3343e1955976e6a53e9..c6ee775db574174788ad9f1a6630792cc04456e7 100644
+index 730b551a896304d2939f93b8ef58dcdb436179bf..f7b15e75163d817ca288a4e24c153ab7c8054e04 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4877,6 +4877,7 @@ impl ThreadRequestProcessor {
+@@ -4947,6 +4947,7 @@ impl ThreadRequestProcessor {
                      sort_direction: StoreSortDirection::Asc,
                      sort_key: StoreItemSortKey::CreatedAtOrdinal,
                      after_updated_at_ordinal: None,
@@ -10,7 +10,7 @@ index 434cb063fd648c856ab2f3343e1955976e6a53e9..c6ee775db574174788ad9f1a6630792c
                  })
                  .await
                  .map_err(paginated_history_list_error)?
-@@ -4932,6 +4933,7 @@ impl ThreadRequestProcessor {
+@@ -5002,6 +5003,7 @@ impl ThreadRequestProcessor {
                      sort_direction: StoreSortDirection::Asc,
                      sort_key: StoreItemSortKey::CreatedAtOrdinal,
                      after_updated_at_ordinal: None,
@@ -19,10 +19,10 @@ index 434cb063fd648c856ab2f3343e1955976e6a53e9..c6ee775db574174788ad9f1a6630792c
                  .await
                  .map_err(paginated_history_list_error)?;
 diff --git a/codex-rs/ext/guardian-v3/src/evidence.rs b/codex-rs/ext/guardian-v3/src/evidence.rs
-index d4020f6d3927fc78619129b14b0e871bd6bfab9e..d76cb4f7c548ccbbee99df90a5564764e7dd85fe 100644
+index 5bf9c203f65113b154d51aa8a6011fd99330d392..d8a64596864c465d318365d0334c7f39588b08f3 100644
 --- a/codex-rs/ext/guardian-v3/src/evidence.rs
 +++ b/codex-rs/ext/guardian-v3/src/evidence.rs
-@@ -378,6 +378,7 @@ fn review_original(
+@@ -377,6 +377,7 @@ fn review_original(
              message.complete
          }
          RolloutItem::SessionMeta(_)
@@ -30,7 +30,7 @@ index d4020f6d3927fc78619129b14b0e871bd6bfab9e..d76cb4f7c548ccbbee99df90a5564764
          | RolloutItem::EventMsg {
              event: EventMsg::ThreadRolledBack(_),
              ..
-@@ -433,3 +434,24 @@ fn review_original(
+@@ -432,3 +433,24 @@ fn review_original(
      }
      Ok(Some(item))
  }
@@ -388,10 +388,10 @@ index 59c7827851332d3cc3b9ca224785379d9357e095..d8966021c1f0132ceb5c28315689dc25
      preserve_certified_immutable_reference: bool,
  ) -> ThreadStoreResult<FrozenRolloutSegment> {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 0d222ad6763fa08ddbd1d20a18ce537604a17727..5bf93422fa528ae7f0ca22d52dd2dd97094485ff 100644
+index a80c7ae43bd9dcd45e6770099bca7e5cb8fb232c..f0acb566d9f26cc7ba7ffdae9c63f99a0dece016 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -180,6 +180,7 @@ pub(in crate::local) async fn resume_backwards_cursors(
+@@ -183,6 +183,7 @@ pub(in crate::local) async fn resume_backwards_cursors(
              sort_direction: crate::SortDirection::Desc,
              sort_key: crate::ItemSortKey::CreatedAtOrdinal,
              after_updated_at_ordinal: None,
@@ -400,7 +400,7 @@ index 0d222ad6763fa08ddbd1d20a18ce537604a17727..5bf93422fa528ae7f0ca22d52dd2dd97
      )
      .await?;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 6e3d1807fc7cd9c2beeb74437f66632ea265b324..f44ca2fab2757328fa1e0d79b3cf3254ad152bc6 100644
+index 214e0ea02bdb4645311626ac7dd9ea6fbbf0cce5..9b41d3753cf74b0ecc2bf6c275651e5aff666f3c 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -3489,6 +3489,28 @@ async fn segmented_legacy_projection_pages_full_turn_items() {
@@ -433,10 +433,10 @@ index 6e3d1807fc7cd9c2beeb74437f66632ea265b324..f44ca2fab2757328fa1e0d79b3cf3254
 
  #[tokio::test]
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index 7bfa5d3d61a26b5fadeaeec63fb53d1eebfcdb76..15139625fe025aefefe65d4c805e858d3c7f6072 100644
+index 3a5508a1ebb204f775323869e461bf8778d62db7..fed24e3be62fd9fc9b2789043fa9bf24fd5b0e05 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -273,11 +273,17 @@ WHERE thread_id =
+@@ -293,11 +293,17 @@ WHERE thread_id =
   )
          "#,
      );
@@ -455,7 +455,7 @@ index 7bfa5d3d61a26b5fadeaeec63fb53d1eebfcdb76..15139625fe025aefefe65d4c805e858d
      );
      let rows = query
          .build()
-@@ -302,6 +308,15 @@ pub(super) async fn page_indexed_item_rows(
+@@ -322,6 +328,15 @@ pub(super) async fn page_indexed_item_rows(
      rollout_id: RolloutId,
      params: &ListItemsParams,
  ) -> ThreadStoreResult<SegmentPage<StoredThreadItemRow>> {
@@ -471,7 +471,7 @@ index 7bfa5d3d61a26b5fadeaeec63fb53d1eebfcdb76..15139625fe025aefefe65d4c805e858d
      let scope = CursorScope::ItemsByCreatedAtOrdinal;
      let cursor = if let Some((turn_id, item_id)) = item_anchor(params)? {
          let ordinal = sqlx::query_scalar::<_, i64>(
-@@ -343,11 +358,17 @@ WHERE thread_id =
+@@ -363,11 +378,17 @@ WHERE thread_id =
      if let Some(turn_id) = params.turn_id.as_deref() {
          query.push(" AND turn_id = ").push_bind(turn_id);
      }
@@ -490,7 +490,7 @@ index 7bfa5d3d61a26b5fadeaeec63fb53d1eebfcdb76..15139625fe025aefefe65d4c805e858d
      );
      let rows = query
          .build()
-@@ -876,7 +897,9 @@ fn item_anchor(params: &ListItemsParams) -> ThreadStoreResult<Option<(&str, &str
+@@ -896,7 +917,9 @@ fn item_anchor(params: &ListItemsParams) -> ThreadStoreResult<Option<(&str, &str
      let Some(ListItemsPosition::ItemAnchor { item_id }) = params.position.as_ref() else {
          return Ok(None);
      };

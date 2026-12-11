@@ -58,7 +58,7 @@ index aa49b4e9d6d724ffe583f49fd9dad7c479b71b9d..d0ae698b54aa951994ac61d4f89a45c2
          repair_compatibility_history_before_access(&store, child_thread_id, child_path.as_path())
              .await
 diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
-index d309da23d37b57a1333d4586cc81741190daf8cb..e22d1ad9cb4749071507f826c54e270e76523471 100644
+index 76131e0d3abdae49d780f4875bb6e16d7bb5559c..05209f864d8bb00a76716d297c8dc337799048e2 100644
 --- a/codex-rs/thread-store/src/local/model_context_tests.rs
 +++ b/codex-rs/thread-store/src/local/model_context_tests.rs
 @@ -346,15 +346,16 @@ async fn active_scan_limit_yields_to_unmarked_paginated_compatibility_reader() {
@@ -125,7 +125,7 @@ index d309da23d37b57a1333d4586cc81741190daf8cb..e22d1ad9cb4749071507f826c54e270e
      let actual = store
          .load_latest_model_context(LoadThreadHistoryParams {
              thread_id,
-@@ -1870,7 +1882,7 @@ async fn same_thread_fork_fast_path_rejects_invalid_native_byte_cutoffs() {
+@@ -1871,7 +1883,7 @@ async fn same_thread_fork_fast_path_rejects_invalid_native_byte_cutoffs() {
  }
 
  #[tokio::test]
@@ -134,7 +134,7 @@ index d309da23d37b57a1333d4586cc81741190daf8cb..e22d1ad9cb4749071507f826c54e270e
      for compressed in [false, true] {
          let home = TempDir::new().expect("temp dir");
          let (thread_id, predecessor, active, history_base) =
-@@ -1901,9 +1913,26 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
+@@ -1902,9 +1914,26 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
                      /*include_full_history*/ true
                  )
                  .await
@@ -162,7 +162,7 @@ index d309da23d37b57a1333d4586cc81741190daf8cb..e22d1ad9cb4749071507f826c54e270e
          let (lineage, _) = store
              .resolve_rollout_lineage_for_reference_reserved(
                  thread_id,
-@@ -1913,7 +1942,7 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
+@@ -1914,7 +1943,7 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
                  /*original*/ None,
              )
              .await
@@ -243,7 +243,7 @@ index 78a6a2405e5e3d4f9b58fa83d6d3a1eb754606ff..35b459accfc81775fd76fb9daae45309
                  thread_id,
                  path,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 8153ee6828c553d28962d705a5cbedea57441536..63576efd588014c379ef11fbb8bdc1403f8e5699 100644
+index 220309e086bb7bfb2fabc2d3d9eb02c937975fa9..8c0a6a2e6c9b8f20b688c8ba942907e2019b5a3e 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -12202,24 +12202,9 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal

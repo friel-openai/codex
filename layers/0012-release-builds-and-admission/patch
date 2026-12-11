@@ -255,10 +255,10 @@ index bf354e108948bf10924b80dd62eea44a6c9e4356..68605dad185dd405b3261168f39eb1e4
          cwd=workspace_root,
          env=env,
 diff --git a/codex-rs/app-server/tests/common/test_app_server.rs b/codex-rs/app-server/tests/common/test_app_server.rs
-index 3cd5389adbb9cd66c58930b8c6e6c9f714d35c5f..a0778c1215a9e2a7a9b55e4dd38cb8d91ea31d3f 100644
+index 8d9057847297472f723f5fbb9f48afa0ca567ac4..28cfc12530272f883e27e147e41d6dd49d95c13f 100644
 --- a/codex-rs/app-server/tests/common/test_app_server.rs
 +++ b/codex-rs/app-server/tests/common/test_app_server.rs
-@@ -189,6 +189,7 @@ impl TestAppServer {
+@@ -190,6 +190,7 @@ impl TestAppServer {
              codex_home: None,
              environment: TestAppServerEnvironment::Auto,
              program: None,
@@ -266,7 +266,7 @@ index 3cd5389adbb9cd66c58930b8c6e6c9f714d35c5f..a0778c1215a9e2a7a9b55e4dd38cb8d9
              env_overrides: Vec::new(),
              args: DEFAULT_APP_SERVER_TEST_ARGS.map(str::to_owned).into(),
              exec_server_delay: None,
-@@ -1902,12 +1903,21 @@ pub struct TestAppServerBuilder {
+@@ -1921,12 +1922,21 @@ pub struct TestAppServerBuilder {
      codex_home: Option<PathBuf>,
      environment: TestAppServerEnvironment,
      program: Option<PathBuf>,
@@ -288,7 +288,7 @@ index 3cd5389adbb9cd66c58930b8c6e6c9f714d35c5f..a0778c1215a9e2a7a9b55e4dd38cb8d9
  enum TestAppServerEnvironment {
      Auto,
      None,
-@@ -1934,6 +1944,20 @@ impl TestAppServerBuilder {
+@@ -1953,6 +1963,20 @@ impl TestAppServerBuilder {
      /// Uses this app-server binary instead of the standard test binary.
      pub fn with_program(mut self, program: &Path) -> Self {
          self.program = Some(program.to_path_buf());
@@ -309,7 +309,7 @@ index 3cd5389adbb9cd66c58930b8c6e6c9f714d35c5f..a0778c1215a9e2a7a9b55e4dd38cb8d9
          self
      }
 
-@@ -2011,6 +2035,7 @@ impl TestAppServerBuilder {
+@@ -2030,6 +2054,7 @@ impl TestAppServerBuilder {
              codex_home,
              environment,
              program,
@@ -317,7 +317,7 @@ index 3cd5389adbb9cd66c58930b8c6e6c9f714d35c5f..a0778c1215a9e2a7a9b55e4dd38cb8d9
              mut env_overrides,
              args,
              exec_server_delay,
-@@ -2176,7 +2201,7 @@ impl TestAppServerBuilder {
+@@ -2195,7 +2220,7 @@ impl TestAppServerBuilder {
              .iter()
              .map(|(key, value)| (key.as_str(), value.as_deref()))
              .collect::<Vec<_>>();
@@ -326,7 +326,7 @@ index 3cd5389adbb9cd66c58930b8c6e6c9f714d35c5f..a0778c1215a9e2a7a9b55e4dd38cb8d9
          let mut app_server = TestAppServer::new_with_program_env_and_args(
              &codex_home,
              &program,
-@@ -2193,6 +2218,10 @@ impl TestAppServerBuilder {
+@@ -2212,6 +2237,10 @@ impl TestAppServerBuilder {
      }
  }
 
@@ -338,15 +338,45 @@ index 3cd5389adbb9cd66c58930b8c6e6c9f714d35c5f..a0778c1215a9e2a7a9b55e4dd38cb8d9
      fn drop(&mut self) {
          // These tests spawn a `codex-app-server` child process.
 diff --git a/codex-rs/app-server/tests/common/test_app_server_tests.rs b/codex-rs/app-server/tests/common/test_app_server_tests.rs
-new file mode 100644
-index 0000000000000000000000000000000000000000..4a31a28a6f09f17c12db0a55ab17a7eeb613ef45
---- /dev/null
+index 0f3a62df5aa264f701eee9a1217e61b5c7696457..4a31a28a6f09f17c12db0a55ab17a7eeb613ef45 100644
+--- a/codex-rs/app-server/tests/common/test_app_server_tests.rs
 +++ b/codex-rs/app-server/tests/common/test_app_server_tests.rs
-@@ -0,0 +1,33 @@
+@@ -1,35 +1,33 @@
+-#![cfg(test)]
+-//! Regression coverage for cancellation while reading app-server stdout.
 +use std::path::Path;
-+
-+use pretty_assertions::assert_eq;
-+
+
+-use super::TestAppServer;
+-use codex_app_server_protocol::ClientNotification;
+ use pretty_assertions::assert_eq;
+-use std::path::Path;
+-use std::time::Duration;
+-use tempfile::TempDir;
+
+-#[tokio::test]
+-async fn notification_timeout_preserves_partial_messages() -> anyhow::Result<()> {
+-    let home = TempDir::new()?;
+-    // Hold the rest of the line until the timed read has been cancelled.
+-    let script = r#"
+-        printf '%s' '{"method":"thread/closed","params":{"threadId":"ab'
+-        read -r _
+-        echo 'cd"}}'
+-    "#;
+-    let mut app = TestAppServer::new_with_program_env_and_args(
+-        home.path(),
+-        Path::new("/bin/sh"),
+-        &[],
+-        &["-c", script],
+-    )
+-    .await?;
+-    assert!(!app.peek_stdout().await?.is_empty());
+-    app.assert_no_notification("turn/started", Duration::from_millis(10))
+-        .await?;
+-    app.send_notification(ClientNotification::Initialized)
+-        .await?;
+-    let params: serde_json::Value = app.read_notification("thread/closed").await?;
+-    assert_eq!(params, serde_json::json!({"threadId": "abcd"}));
+-    Ok(())
 +use super::DISABLE_PLUGIN_STARTUP_TASKS_ARG;
 +use super::TestAppServer;
 +use super::command_arguments;
@@ -375,7 +405,7 @@ index 0000000000000000000000000000000000000000..4a31a28a6f09f17c12db0a55ab17a7ee
 +        builder.args,
 +        vec![DISABLE_PLUGIN_STARTUP_TASKS_ARG.to_string()]
 +    );
-+}
+ }
 diff --git a/codex-rs/app-server/tests/suite/v2/frodex_runtime_recovery.rs b/codex-rs/app-server/tests/suite/v2/frodex_runtime_recovery.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..8dc623b1ec1df1279b1e2722bc5426aae2c25d01
@@ -730,10 +760,10 @@ index 0000000000000000000000000000000000000000..8dc623b1ec1df1279b1e2722bc5426aa
 +    Ok(())
 +}
 diff --git a/codex-rs/app-server/tests/suite/v2/mod.rs b/codex-rs/app-server/tests/suite/v2/mod.rs
-index 35467c8fd206f2ddcaa0f61a952361a67b04ef28..20cd6bc1d568f6ed33d86341be66cd3455bf152c 100644
+index ca4d37f6f8fbc774a5b9d1b29f6cac6534444084..ceea24abea67549dcd33e71ec128fc6488bc2d38 100644
 --- a/codex-rs/app-server/tests/suite/v2/mod.rs
 +++ b/codex-rs/app-server/tests/suite/v2/mod.rs
-@@ -72,6 +72,7 @@ mod external_agent_config;
+@@ -73,6 +73,7 @@ mod external_agent_config;
  mod external_agent_import_sync;
  mod external_agent_memory_concurrency;
  mod feedback;
@@ -742,7 +772,7 @@ index 35467c8fd206f2ddcaa0f61a952361a67b04ef28..20cd6bc1d568f6ed33d86341be66cd34
  mod fs;
  #[path = "gateway_oauth_tests.rs"]
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index f46c9bb42b36a08402da8c1348e301ff8afd7c2b..b6e94a8d65a1d1f7df5437b5b1db70213283671c 100644
+index b9514d06e2f3c1b2789c8b3deedc4cf8af7ade35..107d14612c9ec0db35cf41c78920b1dde326a143 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
 @@ -1,3 +1,6 @@

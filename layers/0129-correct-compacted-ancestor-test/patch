@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index af22d001c332cb3f2824d12e1ec651e26ccbd7c8..9fb62e73ed57049663ea18ee3c6f1f6f45316603 100644
+index 5a0038ca19c1137f94cf51e679636649c7ce1f44..1ec57c44a852681a8b8d00b6f0b26984785b6fcb 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -988,7 +988,7 @@ async fn rotated_source_verification_distinguishes_valid_rollback_from_missing_a

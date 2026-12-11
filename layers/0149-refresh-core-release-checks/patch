@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 20cd1d30b0240d1d633bcb257188cceac1ebdb95..996b1978423f2f162f5dc34546ec0a47b2d44ed8 100644
+index 4afa9316a7ee9c532d269326c61dddea91a19133..72bb5c70cdec38ee29e5797a0fed44cb85bb027b 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -236,6 +236,11 @@ async fn test_config_with_cli_overrides(
@@ -14,7 +14,7 @@ index 20cd1d30b0240d1d633bcb257188cceac1ebdb95..996b1978423f2f162f5dc34546ec0a47
      let config = ConfigBuilder::without_managed_config_for_tests()
          .codex_home(home.path().to_path_buf())
          .cli_overrides(cli_overrides)
-@@ -5044,20 +5049,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5109,20 +5114,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
              &[spawn_agent_call(&parent_spawn_call_id)],
          )
          .await;
@@ -47,7 +47,7 @@ index 20cd1d30b0240d1d633bcb257188cceac1ebdb95..996b1978423f2f162f5dc34546ec0a47
              RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
                  content_token_count: None,
                  thread_id: parent_thread_id,
-@@ -5176,11 +5182,26 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5242,11 +5248,26 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
          copied_idless_context.id().is_some_and(|id| !id.is_empty()),
          "copied model context should receive response item ids before persistence"
      );
@@ -77,7 +77,7 @@ index 20cd1d30b0240d1d633bcb257188cceac1ebdb95..996b1978423f2f162f5dc34546ec0a47
      );
      let copied_parent_context_count = lines
          .iter()
-@@ -5222,13 +5243,18 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5288,13 +5309,18 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
          .get_thread(resumed_thread_id)
          .await
          .expect("resumed copied-prefix child should be registered");
@@ -100,7 +100,7 @@ index 20cd1d30b0240d1d633bcb257188cceac1ebdb95..996b1978423f2f162f5dc34546ec0a47
 
      let _ = harness
          .control
-@@ -5970,6 +5996,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
+@@ -6036,6 +6062,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
          .cloned()
          .collect::<Vec<_>>();
      assert_eq!(recorded_parent_items.len(), items.len());
@@ -200,10 +200,10 @@ index 9c20d8ca49839d2bac1c594b4e7b55aaf11151c7..4a1e5087c803009c9e73a8a4be66e22a
  }
 
 diff --git a/codex-rs/core/src/session/rollout_reconstruction_tests.rs b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
-index a397e79610b6374eedd0cee7d6d5e822751ce68d..9e59e2d476030fbaa24b6bd326769cca7ef8538b 100644
+index 0f4e9560bfd5ae2261a775fab316e42f41e08a4e..d679ee22faa4e12b5d2f8c495bd792efb71277e6 100644
 --- a/codex-rs/core/src/session/rollout_reconstruction_tests.rs
 +++ b/codex-rs/core/src/session/rollout_reconstruction_tests.rs
-@@ -6229,10 +6229,14 @@ async fn reconstruction_preserves_legacy_only_review_input_applicability() {
+@@ -5722,10 +5722,14 @@ async fn reconstruction_preserves_legacy_only_review_input_applicability() {
      assert_eq!(predecessor.retained_context, thread_owned);
  }
 
@@ -221,7 +221,7 @@ index a397e79610b6374eedd0cee7d6d5e822751ce68d..9e59e2d476030fbaa24b6bd326769cca
      let home = tempfile::tempdir().expect("isolated CODEX_HOME");
      let (session, mut turn_context) = make_session_and_context().await;
      turn_context.history_mode = ThreadHistoryMode::Paginated;
-@@ -6254,21 +6258,28 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
+@@ -5747,21 +5751,28 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
          None,
          codex_protocol::openai_models::TruncationPolicyConfig::bytes(small_budget).into(),
      );
@@ -813,10 +813,10 @@ index b9eb689dd72f3835462bc69884527bf31556dd27..042bb9335694886d9064a73fd5f31b65
          "parameters": {
            "additionalProperties": false,
 diff --git a/codex-rs/core/tests/suite/compact.rs b/codex-rs/core/tests/suite/compact.rs
-index 5cb507cfc86ca58249c49ed9c439b1fbf4c2345f..2312979a5bb7a344ab2fbe7c44fd91b303a2740a 100644
+index a392271359a4cd8143fbff8dccabf9cb88380fe9..81aad58443c81c745bb71bbfe3ffbdcf800e7727 100644
 --- a/codex-rs/core/tests/suite/compact.rs
 +++ b/codex-rs/core/tests/suite/compact.rs
-@@ -5222,7 +5222,8 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5362,7 +5362,8 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
          config.model_provider = model_provider;
          set_test_compact_prompt(config);
      });
@@ -826,7 +826,7 @@ index 5cb507cfc86ca58249c49ed9c439b1fbf4c2345f..2312979a5bb7a344ab2fbe7c44fd91b3
 
      codex
          .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-@@ -5238,8 +5239,10 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5378,8 +5379,10 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
          "author": "/root/worker", "recipient": "/root",
          "content": [{"type": "input_text", "text": "Message Type: FINAL_ANSWER\nThe worker found a release blocker."}],
      });
@@ -838,7 +838,7 @@ index 5cb507cfc86ca58249c49ed9c439b1fbf4c2345f..2312979a5bb7a344ab2fbe7c44fd91b3
          .await
          .unwrap();
 
-@@ -5268,16 +5271,18 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5408,16 +5411,18 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
      wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
      let requests = responses_mock.requests();
@@ -1158,7 +1158,7 @@ index 931302ead474f9289d400850514bcc27a13c66f3..48d8bc151f7e40c465639621fc8940a1
              configure_mcp_with_env_and_timeout(
                  config,
 diff --git a/codex-rs/core/tests/suite/mcp_tool_cache.rs b/codex-rs/core/tests/suite/mcp_tool_cache.rs
-index fe47ac7e2393fab13a92741135a0cf65df128779..92dbab87ff324b493ea890d1177a85966582b152 100644
+index a1489cb15378961184b51a900770f6cde8e1c56b..0cae17b8b09b8fe4d9bcdf552e271a3e8bb14b1a 100644
 --- a/codex-rs/core/tests/suite/mcp_tool_cache.rs
 +++ b/codex-rs/core/tests/suite/mcp_tool_cache.rs
 @@ -55,6 +55,7 @@ use test_case::test_case;
@@ -1169,7 +1169,7 @@ index fe47ac7e2393fab13a92741135a0cf65df128779..92dbab87ff324b493ea890d1177a8596
 
  const SERVER_NAME: &str = "cached_rmcp";
  const NAMESPACE: &str = "mcp__cached_rmcp";
-@@ -613,14 +614,11 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
+@@ -615,14 +616,11 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
      let responses_server = responses::start_mock_server().await;
      let command = remote_aware_stdio_server_bin()?;
      let environment_id = remote_aware_environment_id();
@@ -1187,10 +1187,10 @@ index fe47ac7e2393fab13a92741135a0cf65df128779..92dbab87ff324b493ea890d1177a8596
              config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
              config
 diff --git a/codex-rs/core/tests/suite/rmcp_client.rs b/codex-rs/core/tests/suite/rmcp_client.rs
-index 9e80f12fbe9e3e8877617e0403592c8d42f70d6e..0c124a72d18449d0fb6cfad7e08b65b462f09dfd 100644
+index 02c9aaa3311ae3c272b968f1f2b36049a000c75d..d5035207d4ba92316097e665adf0c3bd90bcae4f 100644
 --- a/codex-rs/core/tests/suite/rmcp_client.rs
 +++ b/codex-rs/core/tests/suite/rmcp_client.rs
-@@ -113,6 +113,7 @@ use core_test_support::skip_if_wine_exec;
+@@ -114,6 +114,7 @@ use core_test_support::skip_if_wine_exec;
  use core_test_support::stdio_server_bin;
  use core_test_support::submit_thread_settings;
  use core_test_support::test_codex::TestCodex;
@@ -1198,7 +1198,7 @@ index 9e80f12fbe9e3e8877617e0403592c8d42f70d6e..0c124a72d18449d0fb6cfad7e08b65b4
  use core_test_support::test_codex::test_codex;
  use core_test_support::test_codex::test_env;
  use core_test_support::test_codex::turn_permission_fields;
-@@ -227,6 +228,18 @@ enum McpCallEvent {
+@@ -228,6 +229,18 @@ enum McpCallEvent {
 
  const REMOTE_MCP_ENVIRONMENT: &str = "remote";
 
@@ -1218,16 +1218,17 @@ index 9e80f12fbe9e3e8877617e0403592c8d42f70d6e..0c124a72d18449d0fb6cfad7e08b65b4
      if is_remote_test_environment() {
          REMOTE_MCP_ENVIRONMENT.to_string()
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__compact__manual_compact_with_history_shapes.snap b/codex-rs/core/tests/suite/snapshots/all__suite__compact__manual_compact_with_history_shapes.snap
-index 724b037da93e15ff6f96125e602b3a084c1973b7..fb3a1ac2d7054554caf139d185fada92c1ff1a1f 100644
+index aadde4a89413dff92e6f74d586bb4a20cd6a5502..fb3a1ac2d7054554caf139d185fada92c1ff1a1f 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__compact__manual_compact_with_history_shapes.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__compact__manual_compact_with_history_shapes.snap
-@@ -9,14 +9,31 @@ Scenario: Manual /compact with prior user history compacts existing history and
+@@ -9,15 +9,31 @@ Scenario: Manual /compact with prior user history compacts existing history and
  00:message/developer:
      <MODEL_INSTRUCTIONS>
  01:message/developer[2]:
 -    [01] <PERMISSIONS_INSTRUCTIONS>
 -    [02] <tools>
 -        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
 -        - multi_agent_v1: Tools for spawning and managing sub-agents.
 -        </tools>
 -02:message/user:
@@ -1260,13 +1261,14 @@ index 724b037da93e15ff6f96125e602b3a084c1973b7..fb3a1ac2d7054554caf139d185fada92
      first manual turn
 
  ## Window 2 (after request 1: settings changed (parallel_tool_calls, tools))
-@@ -24,40 +41,74 @@ Scenario: Manual /compact with prior user history compacts existing history and
+@@ -25,42 +41,74 @@ Scenario: Manual /compact with prior user history compacts existing history and
  00:message/developer:
      <MODEL_INSTRUCTIONS>
  01:message/developer[2]:
 -    [01] <PERMISSIONS_INSTRUCTIONS>
 -    [02] <tools>
 -        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
 -        - multi_agent_v1: Tools for spawning and managing sub-agents.
 -        </tools>
 -02:message/user:
@@ -1315,6 +1317,7 @@ index 724b037da93e15ff6f96125e602b3a084c1973b7..fb3a1ac2d7054554caf139d185fada92
 -    [01] <PERMISSIONS_INSTRUCTIONS>
 -    [02] <tools>
 -        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
 -        - multi_agent_v1: Tools for spawning and managing sub-agents.
 -        </tools>
 -02:message/user:
@@ -1356,13 +1359,14 @@ index 724b037da93e15ff6f96125e602b3a084c1973b7..fb3a1ac2d7054554caf139d185fada92
      second manual turn
 
  ## Window 4 (after request 3: settings changed (parallel_tool_calls, tools))
-@@ -65,24 +116,41 @@ Scenario: Manual /compact with prior user history compacts existing history and
+@@ -68,25 +116,41 @@ Scenario: Manual /compact with prior user history compacts existing history and
  00:message/developer:
      <MODEL_INSTRUCTIONS>
  01:message/developer[2]:
 -    [01] <PERMISSIONS_INSTRUCTIONS>
 -    [02] <tools>
 -        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
 -        - multi_agent_v1: Tools for spawning and managing sub-agents.
 -        </tools>
 -02:message/user:
@@ -1410,13 +1414,14 @@ index 724b037da93e15ff6f96125e602b3a084c1973b7..fb3a1ac2d7054554caf139d185fada92
      <SUMMARIZATION_PROMPT>
 
  ## Window 5 (after request 4: input diverged at item 01, settings changed (parallel_tool_calls, tools))
-@@ -92,17 +160,34 @@ Scenario: Manual /compact with prior user history compacts existing history and
+@@ -96,18 +160,34 @@ Scenario: Manual /compact with prior user history compacts existing history and
  01:message/user:
      first manual turn
  02:message/developer[2]:
 -    [01] <PERMISSIONS_INSTRUCTIONS>
 -    [02] <tools>
 -        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
 -        - multi_agent_v1: Tools for spawning and managing sub-agents.
 -        </tools>
 -03:message/user:
@@ -1484,26 +1489,29 @@ index a85cc7acb421970b7e6e6ab7aec15f5b97842083..2942dd644e8c8cf40688d024d529052a
      <MULTI_AGENT_MODE>
  04:message/user:
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__cached_stdio_stays_dormant_in_a_new_chat_until_first_use.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__cached_stdio_stays_dormant_in_a_new_chat_until_first_use.snap
-index bab33bef8e94d0aaa1a76c43760cbc5e9be14845..dd4eb6b9c48ec0786189455da950bd60bfbecbcd 100644
+index 3919fd7f147d6e7592b7a72ce0987868ef023de7..dd4eb6b9c48ec0786189455da950bd60bfbecbcd 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__cached_stdio_stays_dormant_in_a_new_chat_until_first_use.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__cached_stdio_stays_dormant_in_a_new_chat_until_first_use.snap
-@@ -15,7 +15,7 @@ Settings:
+@@ -15,23 +15,28 @@ Settings:
    stream: true
    stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}
    tool_choice: "auto"
--  tools (11; hash=067d271a36f2eb01):
+-  tools (12; hash=84a0d7f3248c52c9):
 +  tools (13; hash=a015a4fb6f7da353):
      - function/exec_command: Runs a command in a PTY, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=24f4b6739dd5d940
      - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
      - function/list_mcp_resources: Lists resources provided by MCP servers. Resources allow servers to share data that provides cont...; args=[cursor, server]; hash=6792edaff13561bd
-@@ -23,13 +23,20 @@ Settings:
+     - function/list_mcp_resource_templates: Lists resource templates provided by MCP servers. Parameterized resource templates allow servers ...; args=[cursor, server]; hash=60f17c90ef7a4ebb
      - function/read_mcp_resource: Read a specific resource from an MCP server given the server name and resource URI.; args=[server, uri]; hash=24246896b39008ae
      - function/update_plan: Updates the task plan. Provide an optional explanation and a list of plan items, each with a step...; args=[explanation, plan]; hash=cbba5ed302a9c0eb
-     - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
+-    - namespace/message_user: Ask the user questions.; hash=153f54647537e468
+-      - function/request_user_input
++    - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
 +    - namespace/workspace: Tools for changing the working directory used by the active thread.; hash=d05f60cc92935a0f
 +      - function/set_cwd
      - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
--    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=c041c3bd4f63167c
+-    - function/list_agent_models: List currently available spawn_agent models, descriptions, supported reasoning efforts, defaults,...; args=[]; hash=dbf997f288246fa8
+-    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=0fa86590d898695f
 -      - function/close_agent
 -      - function/resume_agent
 -      - function/send_input
@@ -1521,7 +1529,7 @@ index bab33bef8e94d0aaa1a76c43760cbc5e9be14845..dd4eb6b9c48ec0786189455da950bd60
      - namespace/mcp__cached_rmcp: Use the tools from cached-helper.; hash=504240b4b47f91f5
        - function/cwd
        - function/echo
-@@ -37,47 +44,89 @@ Settings:
+@@ -39,47 +44,89 @@ Settings:
  -- request 1 (request) --
  00:message/developer:
      <MODEL_INSTRUCTIONS>
@@ -1571,7 +1579,7 @@ index bab33bef8e94d0aaa1a76c43760cbc5e9be14845..dd4eb6b9c48ec0786189455da950bd60
 
  ## Window 2 (after request 3)
  Settings: relative to window 1
--  tools (11; hash=b70335ec6452062c):
+-  tools (12; hash=b3de4eb8c4da42c4):
 +  tools (13; hash=d48db63191c397ea):
      ~ namespace/mcp__cached_rmcp: Use the tools from live-helper.; hash=36249b57679444b8
        - function/echo
@@ -1635,26 +1643,29 @@ index bab33bef8e94d0aaa1a76c43760cbc5e9be14845..dd4eb6b9c48ec0786189455da950bd60
 -13:function_call_output:Plan updated
 +15:function_call_output:Plan updated
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__mcp_sharing__shared_mcp_keeps_tools_and_model_requested_input_per_chat.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__mcp_sharing__shared_mcp_keeps_tools_and_model_requested_input_per_chat.snap
-index 37588d2f710733278e108b287570adb84f4a6ad1..f4d3675e49cca0d0358d18a450c573accd8e3b6d 100644
+index 035a03624b670517e295202ebeda427f67b2fa4b..f4d3675e49cca0d0358d18a450c573accd8e3b6d 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__mcp_sharing__shared_mcp_keeps_tools_and_model_requested_input_per_chat.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__mcp_sharing__shared_mcp_keeps_tools_and_model_requested_input_per_chat.snap
-@@ -15,54 +15,103 @@ Settings:
+@@ -15,56 +15,103 @@ Settings:
    stream: true
    text: {"verbosity":"low"}
    tool_choice: "auto"
--  tools (11; hash=d5473b1cfe0a4e6f):
+-  tools (12; hash=3dcb6726cd807295):
 +  tools (13; hash=33effa5d8031e30f):
      - function/exec_command: Runs a command in a PTY, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=24f4b6739dd5d940
      - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
      - function/list_mcp_resources: Lists resources provided by MCP servers. Resources allow servers to share data that provides cont...; args=[cursor, server]; hash=6792edaff13561bd
      - function/list_mcp_resource_templates: Lists resource templates provided by MCP servers. Parameterized resource templates allow servers ...; args=[cursor, server]; hash=60f17c90ef7a4ebb
      - function/read_mcp_resource: Read a specific resource from an MCP server given the server name and resource URI.; args=[server, uri]; hash=24246896b39008ae
-     - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
+-    - namespace/message_user: Ask the user questions.; hash=153f54647537e468
+-      - function/request_user_input
++    - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
 +    - namespace/workspace: Tools for changing the working directory used by the active thread.; hash=d05f60cc92935a0f
 +      - function/set_cwd
      - custom/apply_patch: The `apply_patch` tool can be used to edit files. This is a FREEFORM tool, so do not wrap the pat...; hash=dea9f12b0111a4ba
      - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
--    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=c041c3bd4f63167c
+-    - function/list_agent_models: List currently available spawn_agent models, descriptions, supported reasoning efforts, defaults,...; args=[]; hash=dbf997f288246fa8
+-    - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=0fa86590d898695f
 -      - function/close_agent
 -      - function/resume_agent
 -      - function/send_input
@@ -1717,7 +1728,7 @@ index 37588d2f710733278e108b287570adb84f4a6ad1..f4d3675e49cca0d0358d18a450c573ac
 +## Window 2 (after request 2: input diverged at item 05)
  Settings: relative to window 1
    prompt_cache_key: "<PROMPT_CACHE_KEY 2>"
--  tools (11; hash=2c008bdfc102c512):
+-  tools (12; hash=73a0de1bb65d499c):
 +  tools (13; hash=5523572aac6bd2f2):
      ~ namespace/mcp__shared: Use these tools to exercise the rmcp test server.; hash=a9e155b340098fac
        - function/echo_tool
@@ -1762,7 +1773,7 @@ index 37588d2f710733278e108b287570adb84f4a6ad1..f4d3675e49cca0d0358d18a450c573ac
 +07:function_call_output:Wall time: <DURATION> seconds
      Output: | Sora
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
-index 6918bab5b4d64d97360e09b1019164319b7fd814..69c139d2a1d9f317bd07b9d31065d31e3636db13 100644
+index dce9a4744d489619298d72772d882fec7d837c70..a5e1cfb7c2dddcfbd4da23d51f0acccd1ee66dab 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__model_catalog_refresh_preserves_tools_and_history.snap
 @@ -15,7 +15,7 @@ Settings:
@@ -1775,21 +1786,21 @@ index 6918bab5b4d64d97360e09b1019164319b7fd814..69c139d2a1d9f317bd07b9d31065d31e
      - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
      - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap
-index 8670ae0067f03c1080e6ffd203cfe0c44b18de25..38f7a30df85d9c5eedfe02f3513b29a4d02cea2e 100644
+index 80fe920e105d1576ba9b3475415962d82ac107ae..9a08c1c9825467f6614341f8c5b5317c15ed0ba6 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap
 @@ -6,8 +6,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
 
  ## Window 1
  -- request 1 (turn) --
--00:additional_tools/developer (3; hash=a7c46a0959d54866):
--        - namespace/functions; hash=81846de5bc4e7474
+-00:additional_tools/developer (3; hash=8ca66568be8108a5):
+-        - namespace/functions; hash=9ddca5e8a8f1647a
 +00:additional_tools/developer (4; hash=e543d68ee01c511d):
 +        - namespace/functions; hash=0c29d7be36cf5f78
            - custom/exec
            - function/wait
-           - function/request_user_input
-@@ -21,10 +21,31 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+           - function/request_user_input_async
+@@ -21,14 +21,31 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
            - function/send_message
            - function/spawn_agent
            - function/wait_agent
@@ -1799,9 +1810,12 @@ index 8670ae0067f03c1080e6ffd203cfe0c44b18de25..38f7a30df85d9c5eedfe02f3513b29a4
 +          - function/promote_agent
  01:message/developer:
      <MODEL_INSTRUCTIONS>
--02:message/developer:
--    <PERMISSIONS_INSTRUCTIONS>
-+02:message/developer[2]:
+ 02:message/developer[2]:
+-    [01] <PERMISSIONS_INSTRUCTIONS>
+-    [02] <tools>
+-        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
+-        </tools>
 +    [01] # You are the Root Agent
 +
 +        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -1823,18 +1837,18 @@ index 8670ae0067f03c1080e6ffd203cfe0c44b18de25..38f7a30df85d9c5eedfe02f3513b29a4
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -44,8 +65,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -48,8 +65,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
 
  ## Window 2 (after request 3: input diverged at item 11)
  -- request 4 (compaction) --
--00:additional_tools/developer (3; hash=a7c46a0959d54866):
--        - namespace/functions; hash=81846de5bc4e7474
+-00:additional_tools/developer (3; hash=8ca66568be8108a5):
+-        - namespace/functions; hash=9ddca5e8a8f1647a
 +00:additional_tools/developer (4; hash=e543d68ee01c511d):
 +        - namespace/functions; hash=0c29d7be36cf5f78
            - custom/exec
            - function/wait
-           - function/request_user_input
-@@ -59,10 +80,31 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+           - function/request_user_input_async
+@@ -63,14 +80,31 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
            - function/send_message
            - function/spawn_agent
            - function/wait_agent
@@ -1844,9 +1858,12 @@ index 8670ae0067f03c1080e6ffd203cfe0c44b18de25..38f7a30df85d9c5eedfe02f3513b29a4
 +          - function/promote_agent
  01:message/developer:
      <MODEL_INSTRUCTIONS>
--02:message/developer:
--    <PERMISSIONS_INSTRUCTIONS>
-+02:message/developer[2]:
+ 02:message/developer[2]:
+-    [01] <PERMISSIONS_INSTRUCTIONS>
+-    [02] <tools>
+-        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
+-        </tools>
 +    [01] # You are the Root Agent
 +
 +        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -1868,18 +1885,18 @@ index 8670ae0067f03c1080e6ffd203cfe0c44b18de25..38f7a30df85d9c5eedfe02f3513b29a4
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -82,8 +124,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -90,8 +124,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
 
  ## Window 3 (after request 4: input diverged at item 06)
  -- request 5 (turn) --
--00:additional_tools/developer (3; hash=a7c46a0959d54866):
--        - namespace/functions; hash=81846de5bc4e7474
+-00:additional_tools/developer (3; hash=8ca66568be8108a5):
+-        - namespace/functions; hash=9ddca5e8a8f1647a
 +00:additional_tools/developer (4; hash=e543d68ee01c511d):
 +        - namespace/functions; hash=0c29d7be36cf5f78
            - custom/exec
            - function/wait
-           - function/request_user_input
-@@ -97,10 +139,31 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+           - function/request_user_input_async
+@@ -105,14 +139,31 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
            - function/send_message
            - function/spawn_agent
            - function/wait_agent
@@ -1889,9 +1906,12 @@ index 8670ae0067f03c1080e6ffd203cfe0c44b18de25..38f7a30df85d9c5eedfe02f3513b29a4
 +          - function/promote_agent
  01:message/developer:
      <MODEL_INSTRUCTIONS>
--02:message/developer:
--    <PERMISSIONS_INSTRUCTIONS>
-+02:message/developer[2]:
+ 02:message/developer[2]:
+-    [01] <PERMISSIONS_INSTRUCTIONS>
+-    [02] <tools>
+-        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
+-        </tools>
 +    [01] # You are the Root Agent
 +
 +        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -1913,7 +1933,7 @@ index 8670ae0067f03c1080e6ffd203cfe0c44b18de25..38f7a30df85d9c5eedfe02f3513b29a4
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -109,7 +172,5 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -121,7 +172,5 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
      <ENVIRONMENT_CONTEXT>
  06:compaction:encrypted=true; chars=31; hash=dc1cfb1784ca88e3
  07:message/user:
@@ -1923,21 +1943,21 @@ index 8670ae0067f03c1080e6ffd203cfe0c44b18de25..38f7a30df85d9c5eedfe02f3513b29a4
 -09:configuration_update:reasoning={"effort":"low"}
 +08:configuration_update:reasoning={"effort":"low"}
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap
-index b3319f304bf456f197e882cbea1ee59825946ae8..6290aa3367aaaa28f99512391c76613ba7ad1300 100644
+index cf2a61ed8b375c9b1fffcca1afaeaad92e9351d4..eb92c4d2e6f02d33e5c7621b8dc964e5ec44f85a 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap
 @@ -6,8 +6,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
 
  ## Window 1
  -- request 1 (turn) --
--00:additional_tools/developer (3; hash=a7c46a0959d54866):
--        - namespace/functions; hash=81846de5bc4e7474
+-00:additional_tools/developer (3; hash=8ca66568be8108a5):
+-        - namespace/functions; hash=9ddca5e8a8f1647a
 +00:additional_tools/developer (4; hash=e543d68ee01c511d):
 +        - namespace/functions; hash=0c29d7be36cf5f78
            - custom/exec
            - function/wait
-           - function/request_user_input
-@@ -21,10 +21,31 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
+           - function/request_user_input_async
+@@ -21,14 +21,31 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
            - function/send_message
            - function/spawn_agent
            - function/wait_agent
@@ -1947,9 +1967,12 @@ index b3319f304bf456f197e882cbea1ee59825946ae8..6290aa3367aaaa28f99512391c76613b
 +          - function/promote_agent
  01:message/developer:
      <MODEL_INSTRUCTIONS>
--02:message/developer:
--    <PERMISSIONS_INSTRUCTIONS>
-+02:message/developer[2]:
+ 02:message/developer[2]:
+-    [01] <PERMISSIONS_INSTRUCTIONS>
+-    [02] <tools>
+-        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
+-        </tools>
 +    [01] # You are the Root Agent
 +
 +        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -1971,18 +1994,18 @@ index b3319f304bf456f197e882cbea1ee59825946ae8..6290aa3367aaaa28f99512391c76613b
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -47,8 +68,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
+@@ -51,8 +68,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
 
  ## Window 2 (after request 4: input diverged at item 06)
  -- request 5 (turn) --
--00:additional_tools/developer (3; hash=a7c46a0959d54866):
--        - namespace/functions; hash=81846de5bc4e7474
+-00:additional_tools/developer (3; hash=8ca66568be8108a5):
+-        - namespace/functions; hash=9ddca5e8a8f1647a
 +00:additional_tools/developer (4; hash=e543d68ee01c511d):
 +        - namespace/functions; hash=0c29d7be36cf5f78
            - custom/exec
            - function/wait
-           - function/request_user_input
-@@ -62,10 +83,31 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
+           - function/request_user_input_async
+@@ -66,14 +83,31 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
            - function/send_message
            - function/spawn_agent
            - function/wait_agent
@@ -1992,9 +2015,12 @@ index b3319f304bf456f197e882cbea1ee59825946ae8..6290aa3367aaaa28f99512391c76613b
 +          - function/promote_agent
  01:message/developer:
      <MODEL_INSTRUCTIONS>
--02:message/developer:
--    <PERMISSIONS_INSTRUCTIONS>
-+02:message/developer[2]:
+ 02:message/developer[2]:
+-    [01] <PERMISSIONS_INSTRUCTIONS>
+-    [02] <tools>
+-        Deferred tool namespaces:
+-        - message_user: Ask the user questions.
+-        </tools>
 +    [01] # You are the Root Agent
 +
 +        You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -2016,7 +2042,7 @@ index b3319f304bf456f197e882cbea1ee59825946ae8..6290aa3367aaaa28f99512391c76613b
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -75,7 +117,5 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
+@@ -83,7 +117,5 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
  06:function_call_output/codex_app.send_message_to_thread:Report your findings without changing files.
  07:compaction:encrypted=true; chars=31; hash=dc1cfb1784ca88e3
  08:message/user:

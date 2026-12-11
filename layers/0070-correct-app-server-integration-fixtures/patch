@@ -11,10 +11,10 @@ index c0a2d6dace5b55541d9db88c82119d0b2f888c3c..d0b76d03f8d91702ab5bed081dfb3db4
              cursor: None,
              limit: Some(10),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index ffcc29e1bd3979cfcf3055072cb77afdb432e79a..2b8eb68bddc135990296c27254141d8a6ed91315 100644
+index 49e350b7a61cc5e8658d006a359da118fffcedbd..44c59d80c5bcff0a2f3b61a4dd7cba8200e76cc4 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-@@ -4337,6 +4337,7 @@ async fn thread_fork_system_ephemeral_stays_unpersisted_with_debug_materializati
+@@ -4329,6 +4329,7 @@ async fn thread_fork_system_ephemeral_stays_unpersisted_with_debug_materializati
              .send_thread_list_request(ThreadListParams {
                  include_attached_threads: false,
                  current_account_only: false,
@@ -131,10 +131,10 @@ index 48787f9dc52d15a9a619f3f29e5f52fd41131580..e5251d62ec07cebee4953cfb9ead9f1e
                  cursor: None,
                  limit: Some(50),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-index c32ba98e806a43e9c0a2bfce1900112dd8d94728..60e910d3913c5474d4df782fd3dc11c5e7250f58 100644
+index cb75e2a59bb433ea24d59ce44a8d65734c614af9..0b58306b37f062ae7ce3aca6f9c63eaf2f472cba 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-@@ -448,7 +448,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -450,7 +450,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
              TurnItem::AgentMessage(AgentMessageItem {
                  moderation: None,
                  id: format!("agent-{index}"),
@@ -142,7 +142,7 @@ index c32ba98e806a43e9c0a2bfce1900112dd8d94728..60e910d3913c5474d4df782fd3dc11c5
                  questions: None,
                  content: vec![AgentMessageContent::Text {
                      text: format!("recent answer {index}"),
-@@ -568,7 +567,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -570,7 +569,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
                      cursor: None,
                      limit: Some(10),
                      sort_direction: Some(SortDirection::Asc),

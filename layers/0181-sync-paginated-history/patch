@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/compression.rs b/codex-rs/rollout/src/compression.rs
-index 36c24bf6583747e36de12ce07c1148bed9007be3..e5e515a4d9d212c4fdda7a20eaaf6c2025c55455 100644
+index 1c6e259cc0fd7d6adacbc34f804c270ee0ad0f70..3b2167255024ea0af77d4276f9d658532179b9b6 100644
 --- a/codex-rs/rollout/src/compression.rs
 +++ b/codex-rs/rollout/src/compression.rs
-@@ -125,7 +125,6 @@ pub async fn open_rollout_line_reader_exact(path: &Path) -> io::Result<RolloutLi
+@@ -124,7 +124,6 @@ pub async fn open_rollout_line_reader_exact(path: &Path) -> io::Result<RolloutLi
  }
 
  /// Returns the compressed `.jsonl.zst` path for a rollout path.
@@ -10,7 +10,7 @@ index 36c24bf6583747e36de12ce07c1148bed9007be3..e5e515a4d9d212c4fdda7a20eaaf6c20
  pub(crate) fn compressed_rollout_path(path: &Path) -> PathBuf {
      path::compressed_rollout_path(path)
  }
-@@ -203,14 +202,15 @@ pub(crate) fn materialize_rollout_with_checkpoint(
+@@ -202,14 +201,15 @@ pub(crate) fn materialize_rollout_with_checkpoint(
          {
              let mut staged = File::open(output.path())?;
              crate::recorder::rollout_needs_newline_for_append(&mut staged)?;
@@ -102,10 +102,10 @@ index 489cdde68600869796ca75db64d40d6cd665a8ab..384e268f7917b9dff37798dfcf70b228
          let next = ordinal.saturating_add(1);
          check_rollout_checkpoint(checkpoint, first, meta.history_base, len, next)?;
 diff --git a/codex-rs/rollout/src/recorder.rs b/codex-rs/rollout/src/recorder.rs
-index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba29aee22d7 100644
+index 3a0f04a618546c6e322c9834e423f03faf66d0bd..7948e56909eba5fa74ab453ff57944d469b841d7 100644
 --- a/codex-rs/rollout/src/recorder.rs
 +++ b/codex-rs/rollout/src/recorder.rs
-@@ -1038,7 +1038,7 @@ impl RolloutRecorder {
+@@ -1034,7 +1034,7 @@ impl RolloutRecorder {
                      writer: None,
                      deferred_creation: true,
                      pending_items: Vec::new(),
@@ -114,7 +114,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
                      #[cfg(unix)]
                      directories_to_sync: Vec::new(),
                      meta: Some(session_meta),
-@@ -1046,6 +1046,7 @@ impl RolloutRecorder {
+@@ -1042,6 +1042,7 @@ impl RolloutRecorder {
                      rollout_path: path,
                      ordinal_state,
                      last_logged_error: None,
@@ -122,7 +122,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
                  }
              }
              RolloutRecorderParams::CreateAtPath {
-@@ -1073,7 +1074,7 @@ impl RolloutRecorder {
+@@ -1069,7 +1070,7 @@ impl RolloutRecorder {
                      writer: None,
                      deferred_creation: true,
                      pending_items: Vec::new(),
@@ -131,7 +131,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
                      #[cfg(unix)]
                      directories_to_sync: Vec::new(),
                      meta: Some(session_meta),
-@@ -1081,6 +1082,7 @@ impl RolloutRecorder {
+@@ -1077,6 +1078,7 @@ impl RolloutRecorder {
                      rollout_path: path,
                      ordinal_state,
                      last_logged_error: None,
@@ -156,29 +156,30 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
                  }
              }
          };
-@@ -1114,20 +1117,8 @@ impl RolloutRecorder {
+@@ -1112,19 +1115,10 @@ impl RolloutRecorder {
+         // Spawn a Tokio task that owns the file handle and performs async
+         // writes. Using `tokio::fs::File` keeps everything on the async I/O
          // driver instead of blocking the runtime.
-         let writer_task = Arc::new(RolloutWriterTask::new(writer_lock));
-         let writer_task_for_spawn = Arc::clone(&writer_task);
--        let rollout_path_for_spawn = rollout_path.clone();
++        let writer_task = Arc::new(RolloutWriterTask::new(writer_lock));
++        let writer_task_for_spawn = Arc::clone(&writer_task);
          let handle = tokio::task::spawn(async move {
--            let result = rollout_writer(state, rx).await;
+-            let result = rollout_writer(&mut state, rx).await;
 -            if let Err(err) = result {
 -                // This is the terminal background-task failure path. Normal I/O failures stay inside
 -                // `rollout_writer`, are reported through command acks, and leave items buffered for retry.
 -                error!(
 -                    "rollout writer task failed for {}: {err}; error_kind={:?}; raw_os_error={:?}",
--                    rollout_path_for_spawn.display(),
+-                    state.rollout_path.display(),
 -                    err.kind(),
 -                    err.raw_os_error()
 -                );
--                writer_task_for_spawn.mark_failed(&err);
+-                state.writer_task.mark_failed(&err);
 -            }
 +            rollout_writer(state, rx, &writer_task_for_spawn).await;
          });
          writer_task.set_handle(handle);
 
-@@ -1139,6 +1130,11 @@ impl RolloutRecorder {
+@@ -1136,6 +1130,11 @@ impl RolloutRecorder {
          })
      }
 
@@ -190,7 +191,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
      pub fn rollout_path(&self) -> &Path {
          self.rollout_path.as_path()
      }
-@@ -1161,6 +1157,7 @@ impl RolloutRecorder {
+@@ -1163,6 +1162,7 @@ impl RolloutRecorder {
          result.await.map_err(IoError::other)
      }
 
@@ -198,7 +199,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
      pub async fn record_canonical_items(&self, items: &[RolloutItem]) -> std::io::Result<()> {
          if items.is_empty() {
              return Ok(());
-@@ -1200,8 +1197,7 @@ impl RolloutRecorder {
+@@ -1202,8 +1202,7 @@ impl RolloutRecorder {
 
      /// Materialize the rollout file and persist all buffered items.
      ///
@@ -208,7 +209,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
      pub async fn persist(&self) -> std::io::Result<()> {
          let (tx, rx) = oneshot::channel();
          self.tx
-@@ -1219,11 +1215,8 @@ impl RolloutRecorder {
+@@ -1221,11 +1220,8 @@ impl RolloutRecorder {
          })?
      }
 
@@ -222,7 +223,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
      pub async fn flush(&self) -> std::io::Result<()> {
          let (tx, rx) = oneshot::channel();
          self.tx
-@@ -1365,7 +1358,7 @@ impl RolloutRecorder {
+@@ -1367,7 +1363,7 @@ impl RolloutRecorder {
 
      /// Drain pending items and sync the materialized rollout before stopping the writer task.
      ///
@@ -231,7 +232,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
      pub async fn shutdown(&self) -> std::io::Result<()> {
          let (tx_done, rx_done) = oneshot::channel();
          match self.tx.send(RolloutCmd::Shutdown { ack: tx_done }).await {
-@@ -1920,9 +1913,22 @@ fn rollout_directories_to_sync(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+@@ -1922,9 +1918,22 @@ fn rollout_directories_to_sync(path: &Path) -> std::io::Result<Vec<PathBuf>> {
      // Creating the file changes its parent. Creating a date directory changes its parent too.
      let mut directories = Vec::new();
      if let Some(parent) = path.parent() {
@@ -255,7 +256,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
                  break;
              }
          }
-@@ -1930,9 +1936,28 @@ fn rollout_directories_to_sync(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+@@ -1932,9 +1941,28 @@ fn rollout_directories_to_sync(path: &Path) -> std::io::Result<Vec<PathBuf>> {
      Ok(directories)
  }
 
@@ -286,7 +287,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
      let Some(parent) = path.parent() else {
          return Err(IoError::other(format!(
              "rollout path has no parent: {}",
-@@ -1940,11 +1965,18 @@ fn open_log_file(path: &Path) -> std::io::Result<File> {
+@@ -1942,11 +1970,18 @@ fn open_log_file(path: &Path) -> std::io::Result<File> {
          )));
      };
      fs::create_dir_all(parent)?;
@@ -307,7 +308,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
      if refresh_modified_time {
          refresh_rollout_modified_time(&file)?;
      }
-@@ -1965,14 +1997,14 @@ fn refresh_rollout_modified_time(file: &File) -> std::io::Result<()> {
+@@ -1967,15 +2002,15 @@ fn refresh_rollout_modified_time(file: &File) -> std::io::Result<()> {
  /// Mutable state owned by the background rollout writer.
  ///
  /// Items are first appended to `pending_items`; persist/flush/shutdown remove each item from that
@@ -316,6 +317,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
 +/// queue only after it is written successfully. Paginated writes cannot be replayed if a
 +/// write or sync has an ambiguous outcome.
  struct RolloutWriterState {
+     writer_task: Arc<RolloutWriterTask>,
      writer: Option<JsonlWriter>,
      /// True until a newly created rollout is first materialized.
      deferred_creation: bool,
@@ -325,7 +327,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
      sync_pending: bool,
      /// Directory entries to sync before acknowledging the first disk barrier.
      #[cfg(unix)]
-@@ -1982,20 +2014,23 @@ struct RolloutWriterState {
+@@ -1985,6 +2020,8 @@ struct RolloutWriterState {
      rollout_path: PathBuf,
      ordinal_state: RolloutOrdinalState,
      last_logged_error: Option<String>,
@@ -334,6 +336,9 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
  }
 
  impl RolloutWriterState {
+@@ -2017,16 +2054,17 @@ impl RolloutWriterState {
+     }
+
      fn add_items(&mut self, items: Vec<RolloutItem>) {
 -        self.sync_pending |= items.iter().any(|item| {
 -            item.realtime_observed_at_ms().is_some()
@@ -359,7 +364,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
          self.pending_items.extend(items);
      }
 
-@@ -2003,9 +2038,7 @@ impl RolloutWriterState {
+@@ -2034,9 +2072,7 @@ impl RolloutWriterState {
          if self.is_deferred() {
              return;
          }
@@ -370,7 +375,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
      }
 
      async fn persist(&mut self) -> std::io::Result<()> {
-@@ -2032,9 +2065,10 @@ impl RolloutWriterState {
+@@ -2063,9 +2099,10 @@ impl RolloutWriterState {
              return Ok(());
          }
          self.write_pending_with_recovery("shutdown").await?;
@@ -384,7 +389,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
      }
 
      async fn sync_rollout(&mut self) -> std::io::Result<()> {
-@@ -2042,11 +2076,24 @@ impl RolloutWriterState {
+@@ -2073,11 +2110,24 @@ impl RolloutWriterState {
              .writer
              .as_ref()
              .ok_or_else(|| IoError::other("rollout not open after flush"))?;
@@ -411,7 +416,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
              }
              self.directories_to_sync.clear();
          }
-@@ -2055,6 +2102,17 @@ impl RolloutWriterState {
+@@ -2086,6 +2136,17 @@ impl RolloutWriterState {
      }
 
      async fn write_pending_with_recovery(&mut self, operation: &str) -> std::io::Result<()> {
@@ -429,7 +434,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
          match self.write_pending_once().await {
              Ok(()) => {
                  self.last_logged_error = None;
-@@ -2109,7 +2167,10 @@ impl RolloutWriterState {
+@@ -2140,7 +2201,10 @@ impl RolloutWriterState {
          if self.directories_to_sync.is_empty() {
              self.directories_to_sync = rollout_directories_to_sync(&self.rollout_path)?;
          }
@@ -441,9 +446,9 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
          self.writer = Some(JsonlWriter {
              file: tokio::fs::File::from_std(file),
          });
-@@ -2179,10 +2240,11 @@ impl RolloutWriterState {
+@@ -2213,10 +2277,11 @@ impl RolloutWriterState {
  async fn rollout_writer(
-     mut state: RolloutWriterState,
+     state: &mut RolloutWriterState,
      mut rx: mpsc::Receiver<RolloutCmd>,
 -) -> std::io::Result<()> {
 -    // Process rollout commands
@@ -456,7 +461,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
              RolloutCmd::ReadUnpersistedSessionMeta { ack } => {
                  let metadata = if state.is_deferred() {
                      state.meta.clone()
-@@ -2190,37 +2252,39 @@ async fn rollout_writer(
+@@ -2224,37 +2289,39 @@ async fn rollout_writer(
                      None
                  };
                  let _ = ack.send(metadata);
@@ -513,7 +518,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
  }
 
  async fn write_session_meta(
-@@ -2269,7 +2333,15 @@ pub async fn append_rollout_item_to_path(
+@@ -2303,7 +2370,15 @@ pub async fn append_rollout_item_to_path(
      .await?;
      let ordinal = ordinal_state.current()?;
      let mut writer = JsonlWriter { file };
@@ -531,7 +536,7 @@ index 85b44e8c9093ce63900bed2c44f6daa48b4b0b94..11eb29c2e88a5729ecf0167891067ba2
 
  async fn open_rollout_for_append(
 diff --git a/codex-rs/rollout/src/recorder_tests.rs b/codex-rs/rollout/src/recorder_tests.rs
-index 04c8bde6b2870bce889835970cff1b70d658c801..cad428cc1cb33d939d3f463f149202be2e215436 100644
+index 46c935ac72cfe48cf4afbf77fd5569205ca0abd0..74dc528b34d05b18b9f7e888e2fca9d27894dec7 100644
 --- a/codex-rs/rollout/src/recorder_tests.rs
 +++ b/codex-rs/rollout/src/recorder_tests.rs
 @@ -158,8 +158,8 @@ fn append_repair_terminates_nonempty_rollout_tail() -> std::io::Result<()> {
@@ -614,7 +619,7 @@ index 04c8bde6b2870bce889835970cff1b70d658c801..cad428cc1cb33d939d3f463f149202be
      };
      state.flush().await?;
      state
-@@ -1688,6 +1697,7 @@ async fn writer_state_retries_write_error_before_reporting_flush_success() -> st
+@@ -1712,6 +1721,7 @@ async fn writer_state_retries_write_error_before_reporting_flush_success() -> st
          rollout_path: rollout_path.clone(),
          ordinal_state: RolloutOrdinalState::Legacy,
          last_logged_error: None,
@@ -622,7 +627,7 @@ index 04c8bde6b2870bce889835970cff1b70d658c801..cad428cc1cb33d939d3f463f149202be
      };
      state.add_items(vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
          AgentMessageEvent {
-@@ -1913,7 +1923,8 @@ async fn writer_preserves_unresolved_zero_tails_on_resume_and_reopen() -> std::i
+@@ -1937,7 +1947,8 @@ async fn writer_preserves_unresolved_zero_tails_on_resume_and_reopen() -> std::i
                  .contains(&format!("NUL at byte {}", end - 1))
          );
          assert_eq!(fs::read(&path)?, bytes);
@@ -632,7 +637,7 @@ index 04c8bde6b2870bce889835970cff1b70d658c801..cad428cc1cb33d939d3f463f149202be
          assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
          assert_eq!(fs::read(&path)?, bytes);
      }
-@@ -1929,7 +1940,8 @@ fn reopened_writer_rejects_zero_inside_a_multi_buffer_record() -> std::io::Resul
+@@ -1953,7 +1964,8 @@ fn reopened_writer_rejects_zero_inside_a_multi_buffer_record() -> std::io::Resul
      bytes.resize(20_000, b'b');
      bytes.extend_from_slice(b"\"}\n\r\n");
      fs::write(&path, &bytes)?;
@@ -642,7 +647,7 @@ index 04c8bde6b2870bce889835970cff1b70d658c801..cad428cc1cb33d939d3f463f149202be
      assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
      assert!(err.to_string().contains(&format!("NUL at byte {offset}")));
      assert_eq!(fs::read(path)?, bytes);
-@@ -1945,7 +1957,8 @@ fn rejected_compressed_tail_preserves_the_original_archive() -> std::io::Result<
+@@ -1969,7 +1981,8 @@ fn rejected_compressed_tail_preserves_the_original_archive() -> std::io::Result<
      raw.resize(8200, b'\n');
      let compressed = zstd::stream::encode_all(raw.as_slice(), 1)?;
      fs::write(&archive, &compressed)?;
@@ -652,7 +657,7 @@ index 04c8bde6b2870bce889835970cff1b70d658c801..cad428cc1cb33d939d3f463f149202be
      assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
      assert!(err.to_string().contains("NUL at byte 4"));
      assert_eq!(fs::read(archive)?, compressed);
-@@ -1959,7 +1972,7 @@ fn reopened_writer_appends_at_physical_eof_after_escaped_zero() -> std::io::Resu
+@@ -1983,7 +1996,7 @@ fn reopened_writer_appends_at_physical_eof_after_escaped_zero() -> std::io::Resu
      let path = home.path().join("rollout.jsonl");
      let record = br#"{"text":"\u0000"}"#;
      fs::write(&path, record)?;
@@ -661,7 +666,7 @@ index 04c8bde6b2870bce889835970cff1b70d658c801..cad428cc1cb33d939d3f463f149202be
      // Truncation leaves the file cursor past EOF. Append must not create a hole.
      writer.set_len(record.len() as u64)?;
      writer.write_all(b"\n{}\n")?;
-@@ -1974,47 +1987,28 @@ async fn resumed_paginated_rollout_repairs_unsafe_tail() -> std::io::Result<()>
+@@ -1998,47 +2011,28 @@ async fn resumed_paginated_rollout_repairs_unsafe_tail() -> std::io::Result<()>
          ordinal: Some(5),
          item: agent_message_item("valid unterminated"),
      })?;
@@ -731,7 +736,7 @@ index 04c8bde6b2870bce889835970cff1b70d658c801..cad428cc1cb33d939d3f463f149202be
      Ok(())
  }
 
-@@ -3340,3 +3334,142 @@ async fn create_at_path_starts_at_explicit_paginated_ordinal() -> std::io::Resul
+@@ -3364,3 +3358,142 @@ async fn create_at_path_starts_at_explicit_paginated_ordinal() -> std::io::Resul
      assert!(meta.meta.segment_id.is_some());
      Ok(())
  }
@@ -924,10 +929,10 @@ index 68b1a1a1440205e43d77e69ebb9e81c3685c6dc2..3ee65bba3d61f91cfb1be956d03a03ba
              Some(recovery) => (recovery, Arc::clone(&entry.writer_lock)),
              None => {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index fde18e7cf1cdc32a24c17cdcc36c9d81497e2d32..f0a5681b446311804afae813df856325024acc21 100644
+index 0bf0ac64edcc1bb1b76c6a995d3caccc3cc8c4ad..f62ed982a8b112350e467e291060dbf7331ed0bf 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -245,6 +245,8 @@ struct LiveRecorderEntry {
+@@ -248,6 +248,8 @@ struct LiveRecorderEntry {
      /// Segment rotation installs this before shutting down the previous recorder so cancellation
      /// or a transient post-commit reopen failure cannot reuse a recorder whose task has exited.
      recovery: Option<LiveRecorderRecovery>,
@@ -936,7 +941,7 @@ index fde18e7cf1cdc32a24c17cdcc36c9d81497e2d32..f0a5681b446311804afae813df856325
      // Rollout projection rows are keyed by immutable rollout ID, not the stable thread ID used
      // to find this live writer.
      rollout_id: ThreadId,
-@@ -268,6 +270,21 @@ struct LiveRecorderEntry {
+@@ -271,6 +273,21 @@ struct LiveRecorderEntry {
      legacy_history_builder_needs_rebuild: bool,
  }
 
@@ -958,7 +963,7 @@ index fde18e7cf1cdc32a24c17cdcc36c9d81497e2d32..f0a5681b446311804afae813df856325
  #[derive(Default)]
  struct RealtimeSeals {
      pending: Option<String>,
-@@ -1526,6 +1543,7 @@ impl LocalThreadStore {
+@@ -1533,6 +1550,7 @@ impl LocalThreadStore {
                  entry.insert(LiveRecorderEntry {
                      recorder,
                      recovery: None,
@@ -1286,7 +1291,7 @@ index 5af952b1443be57e3fefab40aa886f285392951c..cc9b6bb53c499c00efd40b88b68717ef
 +    assert_eq!(std::fs::read(&path).unwrap(), before);
 +}
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization.rs b/codex-rs/thread-store/src/local/thread_history_materialization.rs
-index 42f8158b8db148c39b8ccaa2df8c85280fd8a33a..ae7130266597b7a7dde1611b4c08918fd4be101e 100644
+index 4662da9735ef7aff8104b547ee2b3087db3de207..faf247bf0beaff289dac27e97dd32c37367f1907 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization.rs
 @@ -199,21 +199,6 @@ async fn materialize_to_sqlite_with_state_db(

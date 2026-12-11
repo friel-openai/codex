@@ -1,16 +1,17 @@
 diff --git a/codex-rs/core/src/agent/child_config.rs b/codex-rs/core/src/agent/child_config.rs
-index 328b3fece9a1d8b984d0dfea49034cb6b1f6884c..35eead7876fb222b1382e3b09ec31515bb51cf36 100644
+index 67b186125bb516beb613bb2fc7976713cd93cddd..b2c2bfc29173559c26f122b7b7bada3da587acdf 100644
 --- a/codex-rs/core/src/agent/child_config.rs
 +++ b/codex-rs/core/src/agent/child_config.rs
-@@ -14,7 +14,6 @@ use codex_features::Feature;
+@@ -14,8 +14,6 @@ use codex_features::Feature;
  use codex_models_manager::manager::RefreshStrategy;
  use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
  use codex_protocol::models::BaseInstructions;
+-use codex_protocol::openai_models::ModelInfo;
 -use codex_protocol::openai_models::ModelOrigin;
  use codex_protocol::openai_models::ModelPreset;
  use codex_protocol::openai_models::ReasoningEffort;
- use codex_protocol::openai_models::ReasoningEffortPreset;
-@@ -366,7 +365,7 @@ async fn apply_spawn_agent_role(
+ use codex_protocol::openai_models::ensure_reasoning_effort_supported;
+@@ -371,7 +369,7 @@ async fn apply_spawn_agent_role(
          .models_manager
          .get_model_info(&model, &config.to_models_manager_config())
          .await;
@@ -85,18 +86,19 @@ index 1879eaf2db97eea2ea51838a1bc1feeb9161ff5c..9b25c7bc80304642dc0e144bc519be6f
              .supported_reasoning_levels
              .iter()
 diff --git a/codex-rs/core/src/session/step_activation.rs b/codex-rs/core/src/session/step_activation.rs
-index 27e4bd2c7699918d5cb0be34c8732b6814b8b728..e203ba93e0beff1957897c5efea644034450c547 100644
+index df41852f4b4ad49822faa0509aa399c7b4cfa155..a88087f4bfdd25d6ca93c1e1f1741b49e94d644a 100644
 --- a/codex-rs/core/src/session/step_activation.rs
 +++ b/codex-rs/core/src/session/step_activation.rs
-@@ -22,7 +22,6 @@ use codex_protocol::openai_models::GuardianV2ModelConfig;
+@@ -23,8 +23,6 @@ use codex_protocol::openai_models::GuardianV2ModelConfig;
  use codex_protocol::openai_models::GuardianV2TranscriptModelConfig;
  use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
  use codex_protocol::openai_models::ModelInfo;
 -use codex_protocol::openai_models::ModelOrigin;
+-use codex_protocol::protocol::MultiAgentVersion;
  use codex_protocol::protocol::TurnEnvironmentSelection;
  use codex_protocol::protocol::TurnSettingsUpdate;
  use codex_protocol::protocol::TurnSettingsUpdateOutcome;
-@@ -106,10 +105,10 @@ fn check_legacy_model_safety(
+@@ -113,10 +111,10 @@ fn check_legacy_model_safety(
      admitted_config: &Config,
      live_config: &Config,
  ) -> Result<(), String> {
@@ -110,7 +112,7 @@ index 27e4bd2c7699918d5cb0be34c8732b6814b8b728..e203ba93e0beff1957897c5efea64403
      }
      let retained_models = [admitted, current];
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index f3805dd3af8696d17cc5e3717980a8a7eb4accbe..c680a566b5fac2bb808499d23bf08d6bbf0cea89 100644
+index 3bca4529fab0af0da12507b09f03876a01379605..7b7e50546342430a2a9592080ff4c30a0b3a90cd 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
 @@ -85,6 +85,7 @@ use crate::tools::router::ToolSuggestCandidates;
@@ -121,7 +123,7 @@ index f3805dd3af8696d17cc5e3717980a8a7eb4accbe..c680a566b5fac2bb808499d23bf08d6b
  use crate::turn_diff_tracker::TurnDiffTracker;
  use crate::util::error_or_panic;
  use codex_analytics::AppInvocation;
-@@ -3101,13 +3102,21 @@ impl PreparedToolRecommendations {
+@@ -3201,13 +3202,21 @@ impl PreparedToolRecommendations {
  pub(super) async fn built_tools(
      sess: &Session,
      turn_context: &TurnContext,
@@ -144,10 +146,11 @@ index f3805dd3af8696d17cc5e3717980a8a7eb4accbe..c680a566b5fac2bb808499d23bf08d6b
      let apps_enabled = turn_context.apps_enabled();
      let tool_suggest_candidates = match prepared_recommendations {
          Some(PreparedToolRecommendations::Endpoint(tools)) => Some(ToolSuggestCandidates {
-@@ -4217,7 +4226,15 @@ async fn try_run_sampling_request(
+@@ -4315,8 +4324,15 @@ async fn try_run_sampling_request(
      let prompt = Arc::new(prompt);
      let mut resampling = crate::guardian::ResponseResampling::new(&sess, &prompt);
      let interrupt_at_boundary = SamplingInterrupt::enabled(&turn_context);
+-    let wait_for_output = audio_recovery.wait_for_output();
 -    let mut stream_request = async |prompt: Arc<Prompt>| {
 +    let mut stream_request = async |prompt: &Arc<Prompt>| {
 +        if sess
@@ -162,10 +165,10 @@ index f3805dd3af8696d17cc5e3717980a8a7eb4accbe..c680a566b5fac2bb808499d23bf08d6b
              .open_model_response(
                  &prompt,
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index cd7fa81a69f01129ae4e4d0d91ced651cdcd2621..18c157e6978f556920275c49fd8420bc8451f765 100644
+index e0c6010ade382723fb08fa6c8883b46ba720bbe4..62ee06970b614aac5ca7c790f974b45cd41ad5a8 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
-@@ -39,7 +39,6 @@ use codex_protocol::config_types::ShellEnvironmentPolicy;
+@@ -42,7 +42,6 @@ use codex_protocol::config_types::ShellEnvironmentPolicy;
  use codex_protocol::models::AdditionalPermissionProfile;
  use codex_protocol::openai_models::CatalogModel;
  use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
@@ -173,7 +176,7 @@ index cd7fa81a69f01129ae4e4d0d91ced651cdcd2621..18c157e6978f556920275c49fd8420bc
  use codex_protocol::openai_models::ModelServiceTier;
  use codex_protocol::protocol::EnvironmentConfig;
  use codex_protocol::protocol::EnvironmentConfigState;
-@@ -1139,7 +1138,7 @@ impl TurnContext {
+@@ -1151,7 +1150,7 @@ impl TurnContext {
              );
              Arc::make_mut(&mut model_info).model = overridden.into();
          }
@@ -182,7 +185,7 @@ index cd7fa81a69f01129ae4e4d0d91ced651cdcd2621..18c157e6978f556920275c49fd8420bc
 
          let reasoning_effort = if let Some(reasoning_effort) = candidate.reasoning_effort.as_ref() {
              let supports_effort = model_info
-@@ -1864,7 +1863,7 @@ impl Session {
+@@ -1885,7 +1884,7 @@ impl Session {
      }
 
      pub(crate) async fn maybe_emit_model_warnings_for_turn(&self, tc: &TurnContext) {
@@ -192,10 +195,10 @@ index cd7fa81a69f01129ae4e4d0d91ced651cdcd2621..18c157e6978f556920275c49fd8420bc
                  tc,
                  EventMsg::Warning(WarningEvent {
 diff --git a/codex-rs/core/src/tools/spec_plan.rs b/codex-rs/core/src/tools/spec_plan.rs
-index 13b96cc60125c934fd327b0ddc8ec07114665d78..6d7040917caabdb1e221a54ce886a0b69ad7aec7 100644
+index 1ae4d30e8946ccf21407493d2261df91e2362be3..1f51c12343b1054d6cd1963c5d94b78fdfbbfc3c 100644
 --- a/codex-rs/core/src/tools/spec_plan.rs
 +++ b/codex-rs/core/src/tools/spec_plan.rs
-@@ -84,9 +84,11 @@ use codex_protocol::account::PlanType;
+@@ -93,9 +93,11 @@ use codex_protocol::account::PlanType;
  use codex_protocol::config_types::WebSearchMode;
  use codex_protocol::dynamic_tools::DynamicToolNamespaceTool;
  use codex_protocol::dynamic_tools::DynamicToolSpec;
@@ -207,7 +210,7 @@ index 13b96cc60125c934fd327b0ddc8ec07114665d78..6d7040917caabdb1e221a54ce886a0b6
  use codex_protocol::openai_models::ConfigShellToolType;
  use codex_protocol::openai_models::InputModality;
  use codex_protocol::openai_models::ModelInfo;
-@@ -148,7 +150,7 @@ impl CoreToolPlanContext<'_> {
+@@ -168,7 +170,7 @@ impl CoreToolPlanContext<'_> {
  pub(crate) fn build_tool_router(
      session: &Session,
      turn_context: &TurnContext,
@@ -216,7 +219,7 @@ index 13b96cc60125c934fd327b0ddc8ec07114665d78..6d7040917caabdb1e221a54ce886a0b6
      environments: &TurnEnvironmentSnapshot,
      mcp: &Arc<codex_mcp::McpBinding>,
      apps_enabled: bool,
-@@ -156,6 +158,9 @@ pub(crate) fn build_tool_router(
+@@ -176,6 +178,9 @@ pub(crate) fn build_tool_router(
      tool_suggest_candidates: Option<&crate::tools::router::ToolSuggestCandidates>,
      dynamic_tools: &[DynamicToolSpec],
  ) -> CodexResult<ToolRouter> {
@@ -226,8 +229,8 @@ index 13b96cc60125c934fd327b0ddc8ec07114665d78..6d7040917caabdb1e221a54ce886a0b6
      let default_agent_type_description =
          crate::agent::role::spawn_tool_spec::build(&std::collections::BTreeMap::new());
      let wait_for_environment_tool_config = session
-@@ -216,6 +221,12 @@ pub(crate) fn build_tool_router(
-     )
+@@ -268,6 +273,12 @@ pub(crate) fn build_tool_router(
+     Ok(router)
  }
 
 +pub(crate) fn model_catalog_unavailable() -> CodexErr {
@@ -240,10 +243,10 @@ index 13b96cc60125c934fd327b0ddc8ec07114665d78..6d7040917caabdb1e221a54ce886a0b6
  fn code_mode_only_strict_3p_tools(turn_context: &TurnContext, model_info: &ModelInfo) -> bool {
      effective_tool_mode(turn_context, model_info) == ToolMode::CodeModeOnly
 diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
-index 75012b3eced6b252b978a804b6e23201957851ff..43a5dd231ca8b87eac71077819c22b8215ff02c6 100644
+index 723494b9124f37cbb1c09589e39d112552671ea2..4e44715e2e733497c6fc713476b7f83c1bcf06ef 100644
 --- a/codex-rs/core/src/tools/spec_plan_tests.rs
 +++ b/codex-rs/core/src/tools/spec_plan_tests.rs
-@@ -669,6 +669,52 @@ async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
+@@ -670,6 +670,52 @@ async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
      }
  }
 
@@ -297,7 +300,7 @@ index 75012b3eced6b252b978a804b6e23201957851ff..43a5dd231ca8b87eac71077819c22b82
  async fn reviewer_tool_policy_exclude_optional_core_tools() {
      let (mut session, mut turn) = make_session_and_context().await;
 diff --git a/codex-rs/guardian-context/src/budget.rs b/codex-rs/guardian-context/src/budget.rs
-index 1447f506fbbc2a55c0c9dad663e3a8818792106c..e3db15b56e4bbd95320815914bab308f67685fe2 100644
+index 49d13f379c7fa767dcead334878711f29128e201..1f8315338488b6c78f224b1938965b411e665b35 100644
 --- a/codex-rs/guardian-context/src/budget.rs
 +++ b/codex-rs/guardian-context/src/budget.rs
 @@ -4,7 +4,6 @@
@@ -997,10 +1000,10 @@ index 3c90536aaac875be5eccd8dc6335ebe9d965c892..78fd21b5eb958c4f318a09f0309968a0
 
      fn has_command_auth(&self) -> bool {
 diff --git a/codex-rs/protocol/src/openai_models.rs b/codex-rs/protocol/src/openai_models.rs
-index 41ce2012d24a63589a8665662ca3dc1e2434a157..70e28f43fdd08c6c84dec031b52cc043c7680803 100644
+index 0640f391ec82edecdbdd68da8dc0d87e744ec289..500a19d44bb8e06934135fb46bb80cb14878c2db 100644
 --- a/codex-rs/protocol/src/openai_models.rs
 +++ b/codex-rs/protocol/src/openai_models.rs
-@@ -543,6 +543,36 @@ pub enum ModelOrigin {
+@@ -552,6 +552,36 @@ pub enum ModelOrigin {
      ExplicitConfig,
      /// Generic metadata synthesized when no catalog entry matches the requested model.
      Synthetic,

@@ -17,10 +17,10 @@ index de4c912d54ee5895a199bad3589a168f4594c088..f611d07a8514e415667be8f7d58aa46d
                          self.selection.clone(),
                          EnvironmentConfigOrigin::Thread,
 diff --git a/codex-rs/exec-server/src/client.rs b/codex-rs/exec-server/src/client.rs
-index 8c768c2c18239729d70892d8521e7893e20a89a6..816af4456210ab388ca6a03103e3f603fbb4261a 100644
+index a1b1b7e4570899f9458d4ff960f800d8a429b445..083299bd7a0fa4cf67b5577f89906c7f201890bb 100644
 --- a/codex-rs/exec-server/src/client.rs
 +++ b/codex-rs/exec-server/src/client.rs
-@@ -427,6 +427,39 @@ type ConnectionResult = Result<ExecServerClient, Arc<ExecServerError>>;
+@@ -431,6 +431,39 @@ const ENVIRONMENT_CONNECTION_RETIRED: &str = "exec-server environment connection
  pub(super) type ConnectionObserver =
      Arc<dyn Fn(Duration, crate::ConnectionAttemptOutcome) + Send + Sync>;
 
@@ -60,7 +60,7 @@ index 8c768c2c18239729d70892d8521e7893e20a89a6..816af4456210ab388ca6a03103e3f603
  #[derive(Clone)]
  pub(crate) struct LazyRemoteExecServerClient {
      transport_params: Option<ExecServerTransportParams>,
-@@ -436,9 +469,7 @@ pub(crate) struct LazyRemoteExecServerClient {
+@@ -440,9 +473,7 @@ pub(crate) struct LazyRemoteExecServerClient {
      // Saves the first startup result so callers share it; retryable failures use reconnect.
      startup: Arc<ConnectionAttempt>,
      // The latest successful client, replaced whenever reconnecting succeeds.
@@ -70,8 +70,8 @@ index 8c768c2c18239729d70892d8521e7893e20a89a6..816af4456210ab388ca6a03103e3f603
 +    current_client: Arc<StdMutex<RegisteredSession>>,
      reconnect: Arc<StdMutex<Option<Arc<ConnectionAttempt>>>>,
      refresh_lock: Arc<Mutex<()>>,
-     pub(super) connection_observer: Arc<OnceLock<ConnectionObserver>>,
-@@ -456,8 +487,7 @@ impl LazyRemoteExecServerClient {
+     retired: CancellationToken,
+@@ -462,8 +493,7 @@ impl LazyRemoteExecServerClient {
              recovery_policy: RecoveryPolicy::Wait,
              bound_client: None,
              startup: Arc::new(ConnectionAttempt::default()),
@@ -80,8 +80,8 @@ index 8c768c2c18239729d70892d8521e7893e20a89a6..816af4456210ab388ca6a03103e3f603
 +            current_client: Arc::default(),
              reconnect: Arc::new(StdMutex::new(None)),
              refresh_lock: Arc::new(Mutex::new(())),
-             connection_observer: Default::default(),
-@@ -564,18 +594,27 @@ impl LazyRemoteExecServerClient {
+             retired: CancellationToken::new(),
+@@ -574,18 +604,27 @@ impl LazyRemoteExecServerClient {
      }
 
      pub(crate) fn supports_initial_default_recovery(&self) -> bool {
@@ -112,7 +112,7 @@ index 8c768c2c18239729d70892d8521e7893e20a89a6..816af4456210ab388ca6a03103e3f603
      }
 
      pub(crate) fn connected_initial_default_recovery_view(
-@@ -585,26 +624,34 @@ impl LazyRemoteExecServerClient {
+@@ -595,26 +634,34 @@ impl LazyRemoteExecServerClient {
          if !self.supports_initial_default_recovery() || self.is_attachment_bound() {
              return Err(bound_transport_unavailable());
          }
@@ -153,7 +153,7 @@ index 8c768c2c18239729d70892d8521e7893e20a89a6..816af4456210ab388ca6a03103e3f603
                      dispatch_admission: None,
                  }))?,
              ),
-@@ -767,6 +814,7 @@ impl LazyRemoteExecServerClient {
+@@ -781,6 +828,7 @@ impl LazyRemoteExecServerClient {
          self.current_client
              .lock()
              .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -161,7 +161,7 @@ index 8c768c2c18239729d70892d8521e7893e20a89a6..816af4456210ab388ca6a03103e3f603
              .clone()
      }
 
-@@ -2755,6 +2803,85 @@ mod tests {
+@@ -2834,6 +2882,85 @@ mod tests {
          );
      }
 
@@ -247,7 +247,7 @@ index 8c768c2c18239729d70892d8521e7893e20a89a6..816af4456210ab388ca6a03103e3f603
      #[tokio::test]
      async fn initial_recovery_revokes_cached_new_io_but_allows_process_cleanup() {
          let factory = HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault);
-@@ -2781,7 +2908,7 @@ mod tests {
+@@ -2860,7 +2987,7 @@ mod tests {
 
          let (client, _peer) = connected_view_test_peer("initial-recovery").await;
          let original_rpc = client.rpc_client_without_recovery().unwrap();
@@ -256,7 +256,7 @@ index 8c768c2c18239729d70892d8521e7893e20a89a6..816af4456210ab388ca6a03103e3f603
          let view = environment
              .connected_initial_default_recovery_view(revoked.clone())
              .unwrap();
-@@ -2852,7 +2979,7 @@ mod tests {
+@@ -2931,7 +3058,7 @@ mod tests {
              .lock()
              .unwrap()
              .set_status(ConnectionStatus::Connected(original_rpc));
@@ -266,7 +266,7 @@ index 8c768c2c18239729d70892d8521e7893e20a89a6..816af4456210ab388ca6a03103e3f603
          assert!(registry_view.check_connected_view().is_err());
          assert!(
 diff --git a/codex-rs/exec-server/src/client/accepted.rs b/codex-rs/exec-server/src/client/accepted.rs
-index c44d1d0e33e3690015173c95fb66bf296a862f95..6a6310917cedb4084a18faace86dd1360cc2edc0 100644
+index 99bfd83ecc4fd07c20b23962da059767a445963d..f37471998dd52172696cd1e76a14a06ffd7c8e99 100644
 --- a/codex-rs/exec-server/src/client/accepted.rs
 +++ b/codex-rs/exec-server/src/client/accepted.rs
 @@ -248,8 +248,10 @@ impl LazyRemoteExecServerClient {
@@ -281,12 +281,12 @@ index c44d1d0e33e3690015173c95fb66bf296a862f95..6a6310917cedb4084a18faace86dd136
 +            })),
              reconnect: std::sync::Arc::new(std::sync::Mutex::new(None)),
              refresh_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
-             environment_connection_state_tx,
+             retired: Default::default(),
 diff --git a/codex-rs/exec-server/src/client_refresh.rs b/codex-rs/exec-server/src/client_refresh.rs
-index 8555a347c3678308c044a28b85da181d777971a1..a25036df9ee29bd6c6fc2e531249f7e40ac9c684 100644
+index b97e74ce05107143ab92ba1d3006f6e825dd5035..16b957e06d93d531a732fc314773e1b816eb4011 100644
 --- a/codex-rs/exec-server/src/client_refresh.rs
 +++ b/codex-rs/exec-server/src/client_refresh.rs
-@@ -158,14 +158,14 @@ impl LazyRemoteExecServerClient {
+@@ -218,14 +218,14 @@ impl LazyRemoteExecServerClient {
                  .unwrap_or_else(std::sync::PoisonError::into_inner);
              // A new client makes the lookup stale. Recovery can also renew the
              // registration on the same client, so compare it under the connection lock.
@@ -303,7 +303,7 @@ index 8555a347c3678308c044a28b85da181d777971a1..a25036df9ee29bd6c6fc2e531249f7e4
                  let connection = client
                      .inner
                      .connection
-@@ -185,7 +185,7 @@ impl LazyRemoteExecServerClient {
+@@ -245,7 +245,7 @@ impl LazyRemoteExecServerClient {
                          }) if key == &executor_public_key
                      )
                  {
@@ -312,7 +312,7 @@ index 8555a347c3678308c044a28b85da181d777971a1..a25036df9ee29bd6c6fc2e531249f7e4
                  }
                  // Claim retirement before recovery can install another registration.
                  // Transport shutdown and pending-work cleanup happen outside these locks.
-@@ -204,7 +204,7 @@ impl LazyRemoteExecServerClient {
+@@ -264,7 +264,7 @@ impl LazyRemoteExecServerClient {
                  ..Default::default()
              });
              *reconnect = Some(Arc::clone(&attempt));
@@ -321,7 +321,7 @@ index 8555a347c3678308c044a28b85da181d777971a1..a25036df9ee29bd6c6fc2e531249f7e4
          };
          let client = match attempt {
              Some(attempt) => {
-@@ -313,13 +313,12 @@ impl LazyRemoteExecServerClient {
+@@ -373,13 +373,12 @@ impl LazyRemoteExecServerClient {
                      .lock()
                      .unwrap_or_else(std::sync::PoisonError::into_inner);
                  if !attempt.cancelled.is_cancelled() {
@@ -338,7 +338,7 @@ index 8555a347c3678308c044a28b85da181d777971a1..a25036df9ee29bd6c6fc2e531249f7e4
                      observation.outcome = ConnectionAttemptOutcome::Success;
                      return Ok(client);
                  }
-@@ -332,6 +331,34 @@ impl LazyRemoteExecServerClient {
+@@ -392,6 +391,34 @@ impl LazyRemoteExecServerClient {
      }
  }
 
@@ -374,10 +374,10 @@ index 8555a347c3678308c044a28b85da181d777971a1..a25036df9ee29bd6c6fc2e531249f7e4
      result.as_ref().is_err_and(|error| {
          !is_retryable_registry_error(error)
 diff --git a/codex-rs/exec-server/src/client_refresh_tests.rs b/codex-rs/exec-server/src/client_refresh_tests.rs
-index 551a9ecadde780960fc0c62ae71a02bafb852d40..44359d727ecc72a8a3af63623d04e106e5d4412a 100644
+index 3b10c0ccc993c6baf62916b1fde6ebf01f43f2db..f460720c1efe6b40c9026e0415f223a5dc860498 100644
 --- a/codex-rs/exec-server/src/client_refresh_tests.rs
 +++ b/codex-rs/exec-server/src/client_refresh_tests.rs
-@@ -31,6 +31,31 @@ use crate::server::ConnectionProcessor;
+@@ -32,6 +32,31 @@ use crate::server::ConnectionProcessor;
  use codex_http_client::HttpClientFactory;
  use codex_http_client::OutboundProxyPolicy;
 
@@ -409,7 +409,7 @@ index 551a9ecadde780960fc0c62ae71a02bafb852d40..44359d727ecc72a8a3af63623d04e106
  // These tests exercise real sockets, not keepalive deadlines. The shared unit-test
  // Pong timeout is only 100 ms and can expire during Noise handshakes under load.
  // A blocking task prevents paused time from auto-advancing while socket I/O is
-@@ -1235,7 +1260,14 @@ async fn late_recovery_callback_cannot_overwrite_retirement() -> Result<()> {
+@@ -1458,7 +1483,14 @@ async fn late_recovery_callback_cannot_overwrite_retirement() -> Result<()> {
      let mut state = client.subscribe_connection_state();
      let rpc = {
          let current = client.current_client.lock().unwrap();
@@ -426,7 +426,7 @@ index 551a9ecadde780960fc0c62ae71a02bafb852d40..44359d727ecc72a8a3af63623d04e106
              panic!("expected connected session");
          };
 diff --git a/codex-rs/exec-server/src/environment.rs b/codex-rs/exec-server/src/environment.rs
-index 1f8ec6ad5b7ec0baec62029ea680322bf4194a7f..ede40bd116601236572e4cd1da68f2a638827d93 100644
+index 45eca075bcb2e27089fe7deec3cdb7db522595d2..e17e5b36e8eee861601513cfb2529dbc2a3d9017 100644
 --- a/codex-rs/exec-server/src/environment.rs
 +++ b/codex-rs/exec-server/src/environment.rs
 @@ -663,7 +663,7 @@ impl EnvironmentManager {
@@ -438,7 +438,7 @@ index 1f8ec6ad5b7ec0baec62029ea680322bf4194a7f..ede40bd116601236572e4cd1da68f2a6
              }
              replaced
          };
-@@ -1318,13 +1318,28 @@ impl Environment {
+@@ -1331,13 +1331,28 @@ impl Environment {
      pub fn connected_registry_view(
          &self,
          revoked: CancellationToken,

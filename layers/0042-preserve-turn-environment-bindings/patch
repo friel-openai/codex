@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index 8701539fcc7f780a8d1c1f14e389b3ea9b60d6b2..d3e4b7cd4b034d034d94f6ff1fa89d335b061acc 100644
+index e2a331d9b0f8f6a173ddcfe66c715baa31656b87..f3f10281bc182f9be891d9dc6ca2e4fc42869c90 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
-@@ -201,6 +201,42 @@ struct ThreadEnvironmentOverride {
+@@ -203,6 +203,42 @@ struct ThreadEnvironmentOverride {
      runtime_workspace_roots: Option<Vec<AbsolutePathBuf>>,
  }
 
@@ -45,7 +45,7 @@ index 8701539fcc7f780a8d1c1f14e389b3ea9b60d6b2..d3e4b7cd4b034d034d94f6ff1fa89d33
  struct ThreadSettingsBuildParams {
      method: &'static str,
      disabled_plugin_ids: Option<Vec<String>>,
-@@ -938,7 +974,7 @@ impl TurnRequestProcessor {
+@@ -973,7 +1009,7 @@ impl TurnRequestProcessor {
              return ThreadEnvironmentOverride::default();
          }
 
@@ -54,7 +54,7 @@ index 8701539fcc7f780a8d1c1f14e389b3ea9b60d6b2..d3e4b7cd4b034d034d94f6ff1fa89d33
          // `runtimeWorkspaceRoots` is only a compatibility input for default environments.
          if let Some(environment_requests) = environment_requests {
              let legacy_fallback_cwd = match cwd {
-@@ -952,11 +988,31 @@ impl TurnRequestProcessor {
+@@ -987,11 +1023,31 @@ impl TurnRequestProcessor {
                      None => thread.config_snapshot().await.cwd().clone(),
                  },
              };
@@ -311,10 +311,10 @@ index 93dc7a932d0e6db2c7d7ca50fec0716b3f1a239f..73d3ae04b99f956b921813be0aaa295f
          })
          .await?;
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 21c3cf3aa36d77dc41d65eacb9b5358d206cabab..f8b13d787191ef0ed9d7c8b8abee3b8c7695fdaf 100644
+index ad9222d0f3c1339a1503d64580bf1302914160dd..042877eecbca72b7b76783f76e0416bf9c313172 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1233,6 +1233,9 @@ impl CodexThread {
+@@ -1241,6 +1241,9 @@ impl CodexThread {
                  approval_policy,
                  approvals_reviewer,
              },
@@ -325,7 +325,7 @@ index 21c3cf3aa36d77dc41d65eacb9b5358d206cabab..f8b13d787191ef0ed9d7c8b8abee3b8c
                  .map(|requests| requests.select(&self.session.services.selected_capability_roots)),
              runtime_workspace_roots,
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 3f83db7e8dc527b560c150dfbf4122a2dbe7f568..e106bb8f61d52c7fc520c384f71b8a8df4fb5b0d 100644
+index fe989219f87704bfa548b5600e58242ffb2c9e5c..a5bf1ff13a361f62d0c908ecb1a0fe004f3a5505 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -19,6 +19,7 @@ use codex_protocol::protocol::AgentStatus;
@@ -336,7 +336,7 @@ index 3f83db7e8dc527b560c150dfbf4122a2dbe7f568..e106bb8f61d52c7fc520c384f71b8a8d
  use codex_protocol::sandbox::SandboxType;
 
  use crate::config::ConstraintError;
-@@ -125,6 +126,43 @@ pub(super) fn ensure_configs_stay_owner_provided(
+@@ -134,6 +135,43 @@ pub(super) fn ensure_configs_stay_owner_provided(
      Ok(())
  }
 
@@ -380,7 +380,7 @@ index 3f83db7e8dc527b560c150dfbf4122a2dbe7f568..e106bb8f61d52c7fc520c384f71b8a8d
  fn validate_environment_config(
      selection: &TurnEnvironmentSelection,
      config: &EnvironmentConfig,
-@@ -208,6 +246,19 @@ impl Session {
+@@ -217,6 +255,19 @@ impl Session {
          updates: &SessionSettingsUpdate,
      ) -> ConstraintResult<SessionConfiguration> {
          let current_environments = &current.environments;
@@ -401,10 +401,10 @@ index 3f83db7e8dc527b560c150dfbf4122a2dbe7f568..e106bb8f61d52c7fc520c384f71b8a8d
              ensure_configs_stay_owner_provided(current_environments, &environments.environments)?;
          }
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 1f3d6a06db7ad3cde99e5593e96e4eeac6a85ee4..6ee03f7bf2915310e21e9e24fdf798bbc44072ab 100644
+index a2cd9878c23adeb1782c426015a3cb04e302acfe..52237ffff0b906c462fd92310a143005e7561ed1 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -657,6 +657,8 @@ pub(crate) struct SessionSettingsUpdate {
+@@ -691,6 +691,8 @@ pub(crate) struct SessionSettingsUpdate {
      /// Omission preserves the current data; an empty initializer clears it.
      pub(crate) turn_extension_init: Option<ExtensionDataInit>,
      pub(crate) environments: Option<TurnEnvironmentSelections>,
@@ -414,10 +414,10 @@ index 1f3d6a06db7ad3cde99e5593e96e4eeac6a85ee4..6ee03f7bf2915310e21e9e24fdf798bb
      pub(crate) profile_workspace_roots: Option<Vec<ProfileWorkspaceRoot>>,
      /// Compatibility input consumed when normalizing settings at admission.
 diff --git a/codex-rs/core/src/session/thread_settings.rs b/codex-rs/core/src/session/thread_settings.rs
-index 871584b35c138b2ff83dc626b344bacb76789ae7..35e6733822d51bf6e876b2a6b33ef6388804fd60 100644
+index f3921b8de3e64706dc4f033bf896403d4d04dee0..d710db9b8f4736b83ee65e72465e1ac51784fda6 100644
 --- a/codex-rs/core/src/session/thread_settings.rs
 +++ b/codex-rs/core/src/session/thread_settings.rs
-@@ -149,6 +149,9 @@ pub(super) fn prepare_update(
+@@ -151,6 +151,9 @@ pub(super) fn prepare_update(
              approval_policy,
              approvals_reviewer,
          },

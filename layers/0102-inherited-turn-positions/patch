@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index ccbfd28d238bfc8a86b7a4404ab71124c17a805f..5e539af7209c6cbfa891558ce5c86b9ed75c5b13 100644
+index f09781066b4b72be50597a2e76f232d7ea70eb20..877b58597e2df48d84e720100aca1cea8e4d4134 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
 @@ -1,4 +1,5 @@
@@ -16,7 +16,7 @@ index ccbfd28d238bfc8a86b7a4404ab71124c17a805f..5e539af7209c6cbfa891558ce5c86b9e
  use super::uncertified_items::SourceTurnEvent;
  use crate::ItemPage;
  use crate::ListItemsParams;
-@@ -385,6 +387,64 @@ fn reduce_aggregate_sources(
+@@ -388,6 +390,64 @@ fn reduce_aggregate_sources(
      Ok((turns, items))
  }
 
@@ -81,7 +81,7 @@ index ccbfd28d238bfc8a86b7a4404ab71124c17a805f..5e539af7209c6cbfa891558ce5c86b9e
  /// Pages canonical turn records when SQLite projections span multiple physical rollout IDs.
  async fn source_backed_turns(
      store: &LocalThreadStore,
-@@ -398,26 +458,13 @@ async fn source_backed_turns(
+@@ -401,26 +461,13 @@ async fn source_backed_turns(
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);
@@ -115,7 +115,7 @@ index ccbfd28d238bfc8a86b7a4404ab71124c17a805f..5e539af7209c6cbfa891558ce5c86b9e
      }
      let (initial, _) = reduce_aggregate_sources(events.clone())?;
      if initial.is_empty() && !scan.attached {
-@@ -712,6 +759,14 @@ async fn source_resume_cursors(
+@@ -715,6 +762,14 @@ async fn source_resume_cursors(
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);
