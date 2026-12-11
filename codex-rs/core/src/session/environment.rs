@@ -68,7 +68,7 @@ pub(super) fn environment_has_full_disk_write(
             config.permission_profile.permission_profile(),
             &config.workspace_roots,
         ),
-        EnvironmentConfigState::Pending | EnvironmentConfigState::Failed(_) => return None,
+        EnvironmentConfigState::Pending | EnvironmentConfigState::Failed(_) | EnvironmentConfigState::StartupUnavailable => return None,
     };
     Some(
         profile
@@ -96,7 +96,8 @@ pub(super) fn validate_environment_configs(
         match &selection.config {
             EnvironmentConfigState::FromThread
             | EnvironmentConfigState::Pending
-            | EnvironmentConfigState::Failed(_) => {}
+            | EnvironmentConfigState::Failed(_)
+            | EnvironmentConfigState::StartupUnavailable => {}
             EnvironmentConfigState::Ready(config) => {
                 validate_environment_config(selection, config, features).map_err(|error| {
                     ConstraintError::InvalidValue {
