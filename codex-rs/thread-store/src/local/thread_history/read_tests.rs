@@ -912,6 +912,91 @@ async fn missing_predecessor_item_page_requires_canonical_creation_and_lookahead
 }
 
 #[tokio::test]
+async fn projected_root_reads_settings_after_zero_padding() {
+    check_projected_settings_after_zeros(3_911_809, 3_915_776).await;
+}
+
+#[tokio::test]
+async fn projected_root_rejects_unterminated_zeros_before_an_append() {
+    check_projected_settings_after_zeros(6_650_746, 6_651_904).await;
+    check_projected_settings_after_zeros(3_854_895, 3_856_473).await;
+}
+
+async fn check_projected_settings_after_zeros(start: usize, end: usize) {
+    let (home, store, id, _predecessor, root, _) = missing_predecessor_item_fixture().await;
+    let token = serde_json::json!({
+        "timestamp": "2026-07-16T00:00:00.000Z", "ordinal": 6, "type": "event_msg",
+        "payload": {"type": "token_count", "info": null, "rate_limits": null}
+    });
+    let settings = serde_json::json!({
+        "timestamp": "2026-07-16T00:00:00.000Z", "ordinal": 7, "type": "event_msg",
+        "payload": {"type": "thread_settings_applied", "thread_settings": {
+            "model": "test", "model_provider_id": "test",
+            "approval_policy": "never", "approvals_reviewer": "user",
+            "permission_profile": codex_protocol::models::PermissionProfile::workspace_write(),
+            "cwd": home.path(),
+            "collaboration_mode": {"mode": "default", "settings": {"model": "test"}}
+        }}
+    });
+    // The checkpoint covers the token count, not the later settings or item.
+    let mut bytes = fs::read(&root).unwrap();
+    serde_json::to_writer(&mut bytes, &token).unwrap();
+    bytes.resize(start - 1, b' ');
+    bytes.push(b'\n');
+    fs::write(&root, bytes).unwrap();
+    assert!(store.rebuild_history_projection(id).await.unwrap());
+    let mut file = fs::OpenOptions::new().append(true).open(&root).unwrap();
+    file.write_all(&vec![0; end - start]).unwrap();
+    let params = turn_params(
+        id,
+        None,
+        1,
+        SortDirection::Desc,
+        StoredTurnItemsView::Summary,
+    );
+    let items = item_params(id, Some("turn"), None, 1, SortDirection::Desc);
+    let before = fs::read(&root).unwrap();
+    assert_eq!(before.len(), end);
+    assert!(!store.has_current_history_certificate(id).await.unwrap());
+    for error in [
+        store
+            .try_list_projected_source_turns(&params)
+            .await
+            .unwrap_err(),
+        store.list_turns(params.clone()).await.unwrap_err(),
+        store.list_items(items.clone()).await.unwrap_err(),
+    ] {
+        assert!(
+            matches!(&error, ThreadStoreError::Conflict { message } if
+            message.contains(&format!("JSONL byte {start}"))
+            && message.contains("unterminated zero bytes")
+            && message.contains(&end.to_string())
+            && !message.contains("token_count")),
+            "{error:?}"
+        );
+    }
+    assert_eq!(fs::read(&root).unwrap(), before);
+
+    writeln!(file, "\n{settings}").unwrap();
+    drop(file);
+    append_timeline_record(&root, 8, timeline_user_item(id, "turn", "after", "after"));
+    let before = fs::read(&root).unwrap();
+    let page = store.try_list_projected_source_turns(&params).await;
+    let items = store.list_items(items).await;
+    if end.is_multiple_of(4096) {
+        assert!(page.unwrap().is_some());
+        assert_eq!(item_ids(&items.unwrap()), ["after"]);
+    } else {
+        for error in [page.unwrap_err(), items.unwrap_err()] {
+            assert!(matches!(error, ThreadStoreError::Conflict { message } if
+                message.contains(&format!("JSONL byte {start}"))
+                && message.contains("not a blank line or aligned zero padding")));
+        }
+    }
+    assert_eq!(fs::read(&root).unwrap(), before);
+}
+
+#[tokio::test]
 async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
     let (_home, store, id, _predecessor, root, _) = missing_predecessor_item_fixture().await;
     assert!(store.rebuild_history_projection(id).await.unwrap());
