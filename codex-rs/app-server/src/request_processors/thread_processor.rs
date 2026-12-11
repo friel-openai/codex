@@ -4309,15 +4309,22 @@ impl ThreadRequestProcessor {
             .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
         let loaded_thread =
             get_loaded_thread_for_persistence(&self.thread_manager, thread_uuid).await?;
-        let legacy_rollout_path = match self
+        let metadata = if let Some(store) = self
             .thread_store
-            .read_thread(StoreReadThreadParams {
-                thread_id: thread_uuid,
-                include_archived: true,
-                include_history: false,
-            })
-            .await
+            .as_any()
+            .downcast_ref::<codex_thread_store::LocalThreadStore>()
         {
+            store.read_thread_metadata_for_turn_page(thread_uuid).await
+        } else {
+            self.thread_store
+                .read_thread(StoreReadThreadParams {
+                    thread_id: thread_uuid,
+                    include_archived: true,
+                    include_history: false,
+                })
+                .await
+        };
+        let legacy_rollout_path = match metadata {
             Ok(thread) if thread.history_mode == ThreadHistoryMode::Paginated => {
                 return self
                     .paginated_thread_turns_list_response(
