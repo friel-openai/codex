@@ -138,8 +138,7 @@ async fn on_demand_grant_rolls_back_cancelled_request_without_revoking_a_success
     assert!(revoked.is_cancelled());
 }
 
-#[tokio::test]
-async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
+async fn deferred_retry_worker() -> (Arc<ThreadEnvironments>, TurnEnvironmentSelection) {
     let manager = Arc::new(EnvironmentManager::default_for_tests());
     manager
         .upsert_environment(
@@ -177,6 +176,60 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
             &[DefaultSecondaryEnvironment::InitiallyUnavailable(original)],
         )
         .expect("admission");
+    (environments, rejection)
+}
+
+#[tokio::test]
+async fn failed_discovery_invalidates_only_its_current_verified_view() {
+    let (environments, rejection) = deferred_retry_worker().await;
+    let install = || {
+        let mut state = environments.state.lock().expect("state");
+        let admission = &mut state
+            .default_secondary_admissions
+            .as_mut()
+            .expect("admissions")
+            .secondaries[0];
+        let attempt = admission.initial_recovery.as_ref().expect("attempt");
+        assert!(admission.verified.is_none());
+        assert!(!attempt.revoked.is_cancelled());
+        let recovery = InitialTurnEnvironmentRecovery::pending_for_test(
+            rejection.clone(),
+            attempt.revoked.clone(),
+        );
+        let mut view = TurnEnvironment::new(
+            admission.selection.clone(),
+            EnvironmentConfigOrigin::Thread,
+            Arc::clone(&admission.registration),
+            /*shell*/ None,
+        );
+        view.initial_recovery = Some(Arc::clone(&recovery));
+        admission.verified = Some(view);
+        recovery
+    };
+    let first = install();
+    environments.revoke_failed_discovery(&first);
+    assert!(first.cancellation().is_cancelled());
+    let second = install();
+    environments.revoke_failed_discovery(&first);
+    assert!(!second.cancellation().is_cancelled());
+
+    second.revoke();
+    environments.revoke_failed_discovery(&second);
+    let state = environments.state.lock().expect("state");
+    let admission = &state
+        .default_secondary_admissions
+        .as_ref()
+        .expect("admissions")
+        .secondaries[0];
+    assert!(
+        !admission.matches_initial_rejection(&state),
+        "a failed read must not re-arm an already revoked view"
+    );
+}
+
+#[tokio::test]
+async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
+    let (environments, rejection) = deferred_retry_worker().await;
     let mut state = environments.state.lock().expect("state");
     let admission = &mut state
         .default_secondary_admissions
