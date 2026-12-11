@@ -1,9 +1,8 @@
 //! Handles reply-bearing turn-input operations.
 //!
 //! This is the one place Core decides whether submitted input starts a turn,
-//! steers an active turn, or is rejected. It replies after that decision; it
-//! does not wait for user-prompt hooks, updating the in-memory model context,
-//! rollout persistence, or sampling.
+//! steers an active turn, or is rejected. A steer with an eligible display
+//! receipt waits for that receipt, not model context or sampling.
 //!
 //! Persistent thread settings apply on Started and Steered. Turn start
 //! options only update turn context on Started; input provenance follows each request.
@@ -578,16 +577,15 @@ async fn start_or_steer(
             responsesapi_client_metadata.clone(),
             input_metadata.clone(),
         )
-        .await
+        .await?
     {
-        Ok((turn_id, root_turn_id)) => {
+        steered @ TurnInputSubmission::Steered { .. } => {
             settings.apply_steered(session, submission_id).await?;
-            Ok(TurnInputSubmission::Steered {
-                turn_id,
-                root_turn_id,
-            })
+            Ok(steered)
         }
-        Err(NotSubmittedReason::NoActiveTurn) => {
+        TurnInputSubmission::NotSubmitted {
+            reason: NotSubmittedReason::NoActiveTurn,
+        } => {
             // MAv1 sends explicit input to spawned agents as part of an existing
             // parent's work. Client RPCs are gated separately by the host.
             let is_delegated_input = settings.start_options.parent_turn_id.is_some()
@@ -645,7 +643,7 @@ async fn start_or_steer(
                 .spawn_task(turn_context, task_input, RegularTask::new())
                 .await)
         }
-        Err(reason) => Ok(TurnInputSubmission::NotSubmitted { reason }),
+        outcome => Ok(outcome),
     }
 }
 
@@ -886,20 +884,100 @@ async fn steer(
             responsesapi_client_metadata,
             input_metadata,
         )
-        .await
+        .await?
     {
-        Ok((turn_id, root_turn_id)) => {
+        steered @ TurnInputSubmission::Steered { .. } => {
             settings.apply_steered(session, submission_id).await?;
-            Ok(TurnInputSubmission::Steered {
-                turn_id,
-                root_turn_id,
-            })
+            Ok(steered)
         }
-        Err(reason) => Ok(TurnInputSubmission::NotSubmitted { reason }),
+        outcome => Ok(outcome),
     }
 }
 
+/// Ordered display receipts for plain-text follow-ups in this turn. A receipt
+/// never places the input in model context or authorizes replay after a crash.
+#[derive(Default)]
+pub(super) struct TextSteerReceipts {
+    /// Don't move a later steer ahead of a prompt still awaiting its hook or attachments.
+    pub(super) last_displayed: Option<u64>,
+    /// Server-assigned order to displayed item ID and admission time (Unix milliseconds).
+    pub(super) pending: BTreeMap<u64, (String, i64)>,
+}
+
 impl Session {
+    async fn save_text_steer_receipt(
+        self: &Arc<Self>,
+        turn: &Arc<TurnContext>,
+        input: &TurnInput,
+    ) -> CodexResult<()> {
+        let TurnInput::UserInput {
+            content,
+            client_id,
+            metadata,
+        } = input
+        else {
+            return Ok(());
+        };
+        let Some(order) = metadata.acceptance_order else {
+            return Ok(());
+        };
+        if !matches!(turn.history_mode, super::ThreadHistoryMode::Paginated)
+            || matches!(&turn.session_source, SessionSource::SubAgent(_))
+            || !metadata.origin.is_user()
+            || !matches!(metadata.native_realtime_origin, NativeRealtimeOrigin::Typed)
+            || metadata.realtime_handoff_id.is_some()
+            || !content
+                .iter()
+                .all(|part| matches!(part, ResolvedUserInput::Text { .. }))
+            || self.live_thread().is_none()
+            || crate::hook_environment_executor::with_environment_hooks(
+                self,
+                turn,
+                &turn.initial_environments.refresh_readiness(),
+            )
+            .execution_mode_for_event(codex_protocol::protocol::HookEventName::UserPromptSubmit)
+            .is_some()
+        {
+            return Ok(());
+        }
+        let receipts = turn
+            .extension_data
+            .get_or_init(tokio::sync::Mutex::<TextSteerReceipts>::default);
+        let mut receipts = receipts.lock().await;
+        if receipts.last_displayed.and_then(|last| last.checked_add(1)) != Some(order) {
+            return Ok(());
+        }
+        let display = content
+            .iter()
+            .map(ResolvedUserInput::to_user_input)
+            .collect::<Vec<_>>();
+        let mut item = super::UserMessageItem::new(&display);
+        item.client_id = client_id.clone();
+        let id = item.id.clone();
+        let now = super::now_unix_timestamp_ms();
+        let record = super::RolloutItem::EventMsg {
+            event: super::EventMsg::ItemCompleted(super::ItemCompletedEvent {
+                thread_id: self.thread_id,
+                turn_id: turn.sub_id.clone(),
+                item: super::TurnItem::UserMessage(item),
+                started_at_ms: Some(now),
+                completed_at_ms: now,
+                content_token_count: None,
+            }),
+            metadata: None,
+        };
+        if !self.persist_rollout_items(&[record]).await || self.flush_rollout().await.is_err() {
+            return Err(CodexErr::Fatal(
+                "Could not save the follow-up. It was not submitted for execution.".to_string(),
+            ));
+        }
+        if let Some(error) = self.history_write_error() {
+            return Err(error);
+        }
+        receipts.pending.insert(order, (id, now));
+        receipts.last_displayed = Some(order);
+        Ok(())
+    }
     #[expect(
         clippy::await_holding_invalid_type,
         reason = "deliver context atomically to its originating turn"
@@ -1108,7 +1186,7 @@ impl Session {
         reason = "sender evidence is prepared separately before acquiring the admission lock"
     )]
     async fn steer_input(
-        &self,
+        self: &Arc<Self>,
         dispatch_span: &tracing::Span,
         input: &mut SubmittedTurnInput,
         sender_messages: Option<&GuardianSenderMessages>,
@@ -1117,7 +1195,8 @@ impl Session {
         required_final_output_json_schema: Option<&Value>,
         responsesapi_client_metadata: ResponsesApiClientMetadataUpdate,
         input_metadata: UserInputMetadata,
-    ) -> Result<(String, String), NotSubmittedReason> {
+    ) -> CodexResult<TurnInputSubmission> {
+        let reject = |reason| Ok(TurnInputSubmission::NotSubmitted { reason });
         let mut active = loop {
             let active = self.active_turn.lock().await;
             let Some(interrupt) = active
@@ -1128,29 +1207,29 @@ impl Session {
                 break active;
             };
             if expected_turn_id.is_some() {
-                return Err(NotSubmittedReason::NoActiveTurn);
+                return reject(NotSubmittedReason::NoActiveTurn);
             }
             // Start-or-steer can open a new turn once the old terminal event is published.
             let finished = interrupt.finished.clone();
             drop(active);
             tokio::select! {
                 () = finished.cancelled() => {}
-                () = self.services.local_agent_runtime.shutdown.cancelled() => return Err(NotSubmittedReason::ServerDraining),
+                () = self.services.local_agent_runtime.shutdown.cancelled() => return reject(NotSubmittedReason::ServerDraining),
             }
         };
         let Some(active_turn) = active.as_mut() else {
-            return Err(NotSubmittedReason::NoActiveTurn);
+            return reject(NotSubmittedReason::NoActiveTurn);
         };
 
         let Some(active_task) = active_turn.task.as_ref() else {
-            return Err(NotSubmittedReason::NoActiveTurn);
+            return reject(NotSubmittedReason::NoActiveTurn);
         };
         let active_turn_id = &active_task.turn_context.sub_id;
 
         if let Some(expected_turn_id) = expected_turn_id
             && expected_turn_id != active_turn_id
         {
-            return Err(NotSubmittedReason::ExpectedTurnMismatch {
+            return reject(NotSubmittedReason::ExpectedTurnMismatch {
                 expected: expected_turn_id.to_string(),
                 actual: active_turn_id.clone(),
             });
@@ -1159,19 +1238,19 @@ impl Session {
         match active_task.kind {
             crate::state::TaskKind::Regular => {}
             crate::state::TaskKind::Review => {
-                return Err(NotSubmittedReason::ActiveTurnNotSteerable {
+                return reject(NotSubmittedReason::ActiveTurnNotSteerable {
                     turn_kind: NonSteerableTurnKind::Review,
                 });
             }
             crate::state::TaskKind::Compact => {
-                return Err(NotSubmittedReason::ActiveTurnNotSteerable {
+                return reject(NotSubmittedReason::ActiveTurnNotSteerable {
                     turn_kind: NonSteerableTurnKind::Compact,
                 });
             }
         }
 
         if matches!(input, SubmittedTurnInput::UserInput { content, .. } if content.is_empty()) {
-            return Err(NotSubmittedReason::EmptyInput);
+            return reject(NotSubmittedReason::EmptyInput);
         }
         // Compare JSON values directly instead of serialized schema text.
         // Value equality ignores object key order while preserving array and
@@ -1179,12 +1258,8 @@ impl Session {
         if let Some(required_schema) = required_final_output_json_schema
             && active_task.turn_context.final_output_json_schema.as_ref() != Some(required_schema)
         {
-            return Err(NotSubmittedReason::ActiveTurnOutputSchemaMismatch);
+            return reject(NotSubmittedReason::ActiveTurnOutputSchemaMismatch);
         }
-        active_task
-            .turn_context
-            .turn_metadata_state
-            .update_responsesapi_client_metadata(responsesapi_client_metadata);
 
         let input = match input {
             SubmittedTurnInput::UserInput { content, client_id } => TurnInput::UserInput {
@@ -1206,6 +1281,12 @@ impl Session {
                 .await
             }
         };
+        self.save_text_steer_receipt(&active_task.turn_context, &input)
+            .await?;
+        active_task
+            .turn_context
+            .turn_metadata_state
+            .update_responsesapi_client_metadata(responsesapi_client_metadata);
         self.bind_realtime_handoffs_to_turn(std::slice::from_ref(&input), active_turn_id)
             .await;
         self.input_queue
@@ -1220,10 +1301,10 @@ impl Session {
         if let Some(link) = active_task.span_link.clone() {
             link.add_to(dispatch_span);
         }
-        Ok((
-            active_turn_id.clone(),
-            active_task.turn_context.root_turn_id(),
-        ))
+        Ok(TurnInputSubmission::Steered {
+            turn_id: active_turn_id.clone(),
+            root_turn_id: active_task.turn_context.root_turn_id(),
+        })
     }
 }
 
