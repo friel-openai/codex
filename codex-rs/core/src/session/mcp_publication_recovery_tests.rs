@@ -23,16 +23,20 @@ async fn unrelated_refresh_never_rereads_an_admitted_worker() {
     check_late_publication(None).await;
 }
 
-async fn check_late_publication(disabled_required: Option<bool>) {
+async fn paused_executor(
+    read_started: &Arc<Notify>,
+    release_read: &Arc<Notify>,
+    process_starts: &Arc<AtomicUsize>,
+) -> (
+    Arc<codex_exec_server::Environment>,
+    tokio::task::JoinHandle<()>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let address = listener.local_addr().expect("address");
-    let read_started = Arc::new(Notify::new());
-    let release_read = Arc::new(Notify::new());
-    let process_starts = Arc::new(AtomicUsize::new(0));
     let server = {
-        let read_started = Arc::clone(&read_started);
-        let release_read = Arc::clone(&release_read);
-        let process_starts = Arc::clone(&process_starts);
+        let read_started = Arc::clone(read_started);
+        let release_read = Arc::clone(release_read);
+        let process_starts = Arc::clone(process_starts);
         tokio::spawn(async move {
             let (stream, _) = listener.accept().await.expect("connection");
             let mut websocket = accept_async(stream).await.expect("websocket");
@@ -72,6 +76,16 @@ async fn check_late_publication(disabled_required: Option<bool>) {
             }
         })
     };
+    let remote = Arc::new(
+        codex_exec_server::Environment::create_for_tests(Some(format!("ws://{address}")))
+            .expect("remote environment"),
+    );
+    remote.wait_until_ready().await.expect("remote connection");
+    (remote, server)
+}
+
+#[tokio::test]
+async fn executor_config_reads_overlap_during_mcp_refresh() {
     let (session, turn) = make_session_and_context().await;
     let session = Arc::new(session);
     let _refresh = session
@@ -80,11 +94,65 @@ async fn check_late_publication(disabled_required: Option<bool>) {
         .await
         .expect("refresh permit");
     let _ = session.mcp_refresh.take_pending();
-    let remote = Arc::new(
-        codex_exec_server::Environment::create_for_tests(Some(format!("ws://{address}")))
-            .expect("remote environment"),
-    );
-    remote.wait_until_ready().await.expect("remote connection");
+    let local = turn.initial_environments.primary().expect("local").clone();
+    let mut environments = TurnEnvironmentSnapshot {
+        environments: vec![TurnEnvironmentState::Ready(local.clone())],
+        ..Default::default()
+    };
+    let process_starts = Arc::new(AtomicUsize::new(0));
+    let mut peers = Vec::new();
+    for name in ["first", "second"] {
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let (remote, server) = paused_executor(&started, &release, &process_starts).await;
+        let mut selection = local.selection.clone();
+        selection.environment_id = name.to_string();
+        environments
+            .environments
+            .push(TurnEnvironmentState::Ready(TurnEnvironment::new(
+                selection,
+                EnvironmentConfigOrigin::Thread,
+                remote,
+                None,
+            )));
+        peers.push((started, release, server));
+    }
+    let publication = publish(&session, &environments);
+    // Both requests must start before either response. A serial reader instead
+    // holds the refresh permit until every executor times out in turn.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for (started, _, _) in &peers {
+            started.notified().await;
+        }
+    })
+    .await
+    .expect("both executor reads started");
+    for (_, release, _) in peers.iter().rev() {
+        release.notify_one();
+    }
+    assert!(matches!(
+        publication.await.unwrap(),
+        McpPublishOutcome::Published
+    ));
+    std::assert_eq!(process_starts.load(Ordering::Relaxed), 0);
+    for (_, _, server) in peers {
+        server.abort();
+    }
+}
+
+async fn check_late_publication(disabled_required: Option<bool>) {
+    let read_started = Arc::new(Notify::new());
+    let release_read = Arc::new(Notify::new());
+    let process_starts = Arc::new(AtomicUsize::new(0));
+    let (remote, server) = paused_executor(&read_started, &release_read, &process_starts).await;
+    let (session, turn) = make_session_and_context().await;
+    let session = Arc::new(session);
+    let _refresh = session
+        .mcp_refresh
+        .acquire("test")
+        .await
+        .expect("refresh permit");
+    let _ = session.mcp_refresh.take_pending();
     let revoked = CancellationToken::new();
     let bound = remote
         .connected_initial_default_recovery_view(revoked.clone())
@@ -109,40 +177,7 @@ async fn check_late_publication(disabled_required: Option<bool>) {
         ],
         ..Default::default()
     };
-    let publish = || {
-        let session = Arc::clone(&session);
-        let environments = environments.clone();
-        tokio::spawn(async move {
-            let selections = environments.all_selections();
-            let desired = session
-                .latest_mcp_desired_state(session.services.auth_manager.auth_cached(), environments)
-                .await;
-            let projection = session.services.mcp_manager.runtime_config_for_step(
-                &desired.config,
-                &session.services.mcp_thread_init,
-                &session.services.thread_extension_data,
-                McpThreadIdentity {
-                    auth_changed: false,
-                    session_source: &desired.session_source,
-                    originator: &desired.originator,
-                    disabled_plugin_ids: &desired.disabled_plugin_ids,
-                    environments: McpEnvironmentScope::Selected(&selections),
-                },
-                Vec::new(),
-                None,
-                None,
-            );
-            session
-                .publish_mcp_runtime(
-                    &desired,
-                    Box::pin(projection),
-                    None,
-                    codex_mcp::McpConnectionPoolMode::Reuse,
-                )
-                .await
-        })
-    };
-    let publication = publish();
+    let publication = publish(&session, &environments);
     tokio::time::timeout(Duration::from_secs(5), read_started.notified())
         .await
         .expect("target config read started");
@@ -156,7 +191,7 @@ async fn check_late_publication(disabled_required: Option<bool>) {
         // The executor is connected but will never answer another config read.
         tokio::select! {
             _ = read_started.notified() => panic!("refresh contacted the admitted worker"),
-            result = publish() => assert!(matches!(result.unwrap(), McpPublishOutcome::Published)),
+            result = publish(&session, &environments) => assert!(matches!(result.unwrap(), McpPublishOutcome::Published)),
         }
         assert!(!revoked.is_cancelled());
         std::assert_eq!(process_starts.load(Ordering::Relaxed), 0);
@@ -203,4 +238,41 @@ async fn check_late_publication(disabled_required: Option<bool>) {
     assert!(environments.resolve_env(Some("late-worker")).is_err());
     std::assert_eq!(process_starts.load(Ordering::Relaxed), 0);
     server.abort();
+}
+
+fn publish(
+    session: &Arc<Session>,
+    environments: &TurnEnvironmentSnapshot,
+) -> tokio::task::JoinHandle<McpPublishOutcome> {
+    let session = Arc::clone(session);
+    let environments = environments.clone();
+    tokio::spawn(async move {
+        let selections = environments.all_selections();
+        let desired = session
+            .latest_mcp_desired_state(session.services.auth_manager.auth_cached(), environments)
+            .await;
+        let projection = session.services.mcp_manager.runtime_config_for_step(
+            &desired.config,
+            &session.services.mcp_thread_init,
+            &session.services.thread_extension_data,
+            McpThreadIdentity {
+                auth_changed: false,
+                session_source: &desired.session_source,
+                originator: &desired.originator,
+                disabled_plugin_ids: &desired.disabled_plugin_ids,
+                environments: McpEnvironmentScope::Selected(&selections),
+            },
+            Vec::new(),
+            None,
+            None,
+        );
+        session
+            .publish_mcp_runtime(
+                &desired,
+                Box::pin(projection),
+                None,
+                codex_mcp::McpConnectionPoolMode::Reuse,
+            )
+            .await
+    })
 }
