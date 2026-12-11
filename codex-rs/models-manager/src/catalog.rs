@@ -31,6 +31,10 @@ pub(crate) struct CatalogState {
     // Distinguishes a successfully loaded empty catalog from the initial bundled seed.
     pub initialized: bool,
     pub generation: u64,
+    /// First-party identities whose most recent refresh failed.
+    pub failed_first_party_identities: HashSet<Option<String>>,
+    /// Changes when any first-party identity's catalog refresh fails.
+    pub first_party_failure_revision: u64,
 }
 
 impl CatalogState {
@@ -40,6 +44,8 @@ impl CatalogState {
             provider_model_ids: HashSet::new(),
             initialized: false,
             generation: 0,
+            failed_first_party_identities: HashSet::new(),
+            first_party_failure_revision: 0,
         }
     }
 
@@ -55,6 +61,8 @@ impl CatalogState {
             provider_model_ids,
             initialized: true,
             generation: 0,
+            failed_first_party_identities: HashSet::new(),
+            first_party_failure_revision: 0,
         }
     }
 
