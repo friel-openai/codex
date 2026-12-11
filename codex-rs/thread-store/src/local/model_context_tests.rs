@@ -346,15 +346,16 @@ async fn active_scan_limit_yields_to_unmarked_paginated_compatibility_reader() {
             .expect("yield to compatibility reader")
             .is_none()
     );
-    let expected = scan_model_context_from_lineage(
+    let mut expected = scan_model_context_from_lineage(
         store
             .resolve_rollout_lineage(thread_id)
             .await
             .expect("resolve complete lineage"),
-        session_meta,
+        session_meta.clone(),
     )
     .await
     .expect("scan complete compatibility lineage");
+    expected.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
     let actual = store
         .load_latest_model_context(LoadThreadHistoryParams {
             thread_id,
@@ -407,7 +408,17 @@ async fn assert_certified_active_checkpoint_skips_predecessor(compressed: bool) 
     let compressed_bytes = compressed.then(|| compress_fixture(&path));
     let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
 
-    let (physical_path, mut access) = prepare_history_access(&store, thread_id, path.clone())
+    if compressed {
+        assert!(matches!(
+            prepare_history_access(&store, thread_id, path.clone()).await,
+            Err(crate::ThreadStoreError::Conflict { .. })
+        ));
+    }
+    let selected = super::super::thread_rollout_resolver::resolve_current(&store, thread_id)
+        .await
+        .expect("resolve checkpoint")
+        .expect("selected rollout");
+    let (physical_path, mut access) = prepare_history_access(&store, thread_id, selected.path)
         .await
         .expect("repair preflight must also avoid ancestors");
     let snapshot = access
@@ -431,7 +442,7 @@ async fn assert_certified_active_checkpoint_skips_predecessor(compressed: bool) 
             if compacted.message == "active checkpoint"
                 && compacted.segment_state_checkpoint.is_some()
     ));
-    read_thread::load_history_items(home.path(), path.as_path())
+    read_thread::load_history_items(home.path(), physical_path.as_path())
         .await
         .expect_err("complete history still requires the predecessor");
     if let Some(bytes) = compressed_bytes {
@@ -1375,7 +1386,7 @@ async fn unmarked_active_compaction_uses_compatibility_lineage() {
     let session_meta = codex_rollout::read_session_meta_line(&path)
         .await
         .expect("read active metadata");
-    let expected = scan_model_context_from_lineage(
+    let mut expected = scan_model_context_from_lineage(
         store
             .resolve_rollout_lineage(thread_id)
             .await
@@ -1390,6 +1401,7 @@ async fn unmarked_active_compaction_uses_compatibility_lineage() {
             .expect("scan active rollout")
             .is_none()
     );
+    expected.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
     let actual = store
         .load_latest_model_context(LoadThreadHistoryParams {
             thread_id,
@@ -1871,7 +1883,7 @@ async fn same_thread_fork_fast_path_rejects_invalid_native_byte_cutoffs() {
 }
 
 #[tokio::test]
-async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility() {
+async fn same_thread_fork_rejects_partial_record_cutoff_until_both_coordinates_match() {
     for compressed in [false, true] {
         let home = TempDir::new().expect("temp dir");
         let (thread_id, predecessor, active, history_base) =
@@ -1902,9 +1914,26 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
                     /*include_full_history*/ true
                 )
                 .await
-                .expect("inspect stabilized offset")
+                .expect("defer incomplete prefix to compatibility validation")
                 .is_none()
         );
+        let error = store
+            .resolve_rollout_lineage_for_reference_reserved(
+                thread_id,
+                Some(thread_id),
+                &reservation,
+                /*excluded*/ &[],
+                /*original*/ None,
+            )
+            .await
+            .expect_err("an ordinal cannot authorize bytes beyond the recorded cutoff");
+        let reason = if compressed {
+            "cutoff byte offset does not match its ordinal boundary"
+        } else {
+            "cutoff byte offset is not a complete record boundary"
+        };
+        assert!(error.to_string().contains(reason), "{error}");
+        set_history_base(&active, history_base);
         let (lineage, _) = store
             .resolve_rollout_lineage_for_reference_reserved(
                 thread_id,
@@ -1914,7 +1943,7 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
                 /*original*/ None,
             )
             .await
-            .expect("recover stale offset through compatibility validator");
+            .expect("accept the exact ordinal and record boundary");
         assert_eq!(
             lineage.segments()[0].jsonl_end_byte_offset,
             Some(history_base.end_byte_offset)
