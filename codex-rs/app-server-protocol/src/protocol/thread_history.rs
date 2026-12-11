@@ -572,7 +572,11 @@ impl ThreadHistoryBuilder {
     pub fn handle_paginated_rollout_item(&mut self, item: &RolloutItem) {
         self.current_rollout_index = self.next_rollout_index;
         self.next_rollout_index += 1;
-        if let RolloutItem::EventMsg(EventMsg::ItemCompleted(payload)) = item {
+        if let RolloutItem::EventMsg {
+            event: EventMsg::ItemCompleted(payload),
+            ..
+        } = item
+        {
             let item = ThreadItemPayload::from(payload.item.clone());
             if matches!(
                 payload.item,
@@ -590,12 +594,14 @@ impl ThreadHistoryBuilder {
                 (payload.completed_at_ms != 0).then_some(payload.completed_at_ms),
                 ThreadHistoryMode::Paginated,
             );
-        } else if let RolloutItem::EventMsg(
-            event @ (EventMsg::TurnStarted(_)
-            | EventMsg::TurnComplete(_)
-            | EventMsg::TurnAborted(_)
-            | EventMsg::ThreadRolledBack(_)),
-        ) = item
+        } else if let RolloutItem::EventMsg {
+            event:
+                event @ (EventMsg::TurnStarted(_)
+                | EventMsg::TurnComplete(_)
+                | EventMsg::TurnAborted(_)
+                | EventMsg::ThreadRolledBack(_)),
+            ..
+        } = item
         {
             self.handle_event(event);
         }

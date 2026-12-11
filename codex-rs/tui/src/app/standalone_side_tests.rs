@@ -86,6 +86,7 @@ async fn standalone_side_starts_real_fork_and_returns_blank_replay_inner(
             .disable(Feature::BackgroundPaginatedRolloutMigration)?;
     }
     let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
+    let local_settings = crate::test_support::client_settings(&config);
     let parent_thread_id = match history_mode {
         ThreadHistoryMode::Paginated => app_server.start_thread(&config).await?.session.thread_id,
         ThreadHistoryMode::Legacy => {
@@ -101,7 +102,7 @@ async fn standalone_side_starts_real_fork_and_returns_blank_replay_inner(
             let parent_thread_id = ThreadId::from_string(&parent_thread_id)?;
             app_server
                 .resume_thread(
-                    &crate::local_settings::LocalSettings::from(&config),
+                    &local_settings,
                     config.clone(),
                     parent_thread_id,
                     ResumeModelSettings::RestoreFromThread,
@@ -134,7 +135,7 @@ async fn standalone_side_starts_real_fork_and_returns_blank_replay_inner(
     let mut handoff = match history_mode {
         ThreadHistoryMode::Paginated => Some((
             app_server
-                .prepare_fork_handoff(side_config.clone(), parent_thread_id)
+                .prepare_fork_handoff(&local_settings, side_config.clone(), parent_thread_id)
                 .await?,
             crate::start_embedded_app_server_for_picker(&config).await?,
         )),
@@ -151,8 +152,14 @@ async fn standalone_side_starts_real_fork_and_returns_blank_replay_inner(
         cwd: None,
         history_mode: None,
     };
-    let side =
-        App::start_standalone_side(side_server, side_config, &target, handoff_socket).await?;
+    let side = App::start_standalone_side(
+        side_server,
+        &local_settings,
+        side_config,
+        &target,
+        handoff_socket,
+    )
+    .await?;
     let child_thread_id = side.session.thread_id;
 
     assert!(side.turns.is_empty());

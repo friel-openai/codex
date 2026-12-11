@@ -3031,29 +3031,42 @@ async fn trim_before_nth_user_message(
                 rollout_ordinal: ordinal,
             });
             match line.item {
-                RolloutItem::EventMsg(EventMsg::TurnStarted(_)) => {
+                RolloutItem::EventMsg {
+                    event: EventMsg::TurnStarted(_),
+                    ..
+                } => {
                     active_turn_start = Some(UserBoundary {
                         segment_index,
                         rollout_ordinal: ordinal,
                     });
                 }
-                RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
+                RolloutItem::EventMsg {
+                    event: EventMsg::UserMessage(_),
+                    ..
+                } => {
                     event_boundaries.push(boundary);
                 }
-                RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
-                    if matches!(event.item, codex_protocol::items::TurnItem::UserMessage(_))
-                        && canonical_user_items
-                            .insert((event.turn_id.clone(), event.item.id())) =>
+                RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(event),
+                    ..
+                } if matches!(event.item, codex_protocol::items::TurnItem::UserMessage(_))
+                    && canonical_user_items.insert((event.turn_id.clone(), event.item.id())) =>
                 {
                     event_boundaries.push(boundary);
                 }
                 RolloutItem::ResponseItem(item) if item.is_user_message() => {
                     response_boundaries.push(boundary);
                 }
-                RolloutItem::EventMsg(EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_)) => {
+                RolloutItem::EventMsg {
+                    event: EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
+                    ..
+                } => {
                     active_turn_start = None;
                 }
-                RolloutItem::EventMsg(EventMsg::ThreadRolledBack(rollback)) => {
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadRolledBack(rollback),
+                    ..
+                } => {
                     let count = usize::try_from(rollback.num_turns).unwrap_or(usize::MAX);
                     event_boundaries.truncate(event_boundaries.len().saturating_sub(count));
                     response_boundaries.truncate(response_boundaries.len().saturating_sub(count));

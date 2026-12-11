@@ -1677,9 +1677,10 @@ async fn foreground_access_interrupts_compression_without_losing_appends() -> an
         let messages = materialized
             .iter()
             .filter_map(|item| match item {
-                RolloutItem::EventMsg(EventMsg::UserMessage(message)) => {
-                    Some(message.message.as_str())
-                }
+                RolloutItem::EventMsg {
+                    event: EventMsg::UserMessage(message),
+                    ..
+                } => Some(message.message.as_str()),
                 _ => None,
             })
             .collect::<Vec<_>>();
