@@ -1,0 +1,127 @@
+diff --git a/codex-rs/core/src/agents_md_manager.rs b/codex-rs/core/src/agents_md_manager.rs
+index a184220309ca77be3efe145896f4b0674a5cd39e..5b2a7c7e7e50c3231e556ad536599f23d0c21614 100644
+--- a/codex-rs/core/src/agents_md_manager.rs
++++ b/codex-rs/core/src/agents_md_manager.rs
+@@ -122,28 +122,35 @@ impl AgentsMdManager {
+             previous_selections.push(environment.selection.clone());
+             previous_verified.push(environment.verified_project_instructions.clone());
+         }
+-        let next_selections = next
+-            .turn_environments()
+-            .map(|environment| environment.selection.clone())
+-            .collect::<Vec<_>>();
+-        let next_verified = next
+-            .turn_environments()
+-            .map(|environment| environment.verified_project_instructions.clone())
+-            .collect::<Vec<_>>();
+-        let retained = next_selections
++        // Only the target's text is replaced below. Another worker may have
++        // been reverified with different instructions under the same selection.
++        let mut retained = previous_selections
+             .iter()
+-            .filter(|selection| selection.environment_id != environment_id);
+-        let previous_retained = previous_selections
+-            .iter()
+-            .filter(|selection| selection.environment_id != environment_id);
+-        let target_matches = next.turn_environments().any(|environment| {
+-            environment.selection.environment_id == environment_id
+-                && replacing.is_none_or(|old| old == &environment.selection)
+-                && environment.verified_project_instructions.as_deref() == Some(verified)
+-        });
++            .zip(&previous_verified)
++            .filter(|(selection, _)| selection.environment_id != environment_id);
++        let mut next_selections = Vec::new();
++        let mut next_verified = Vec::new();
++        let mut target_matches = false;
++        for environment in next.turn_environments() {
++            let selection = &environment.selection;
++            let instructions = &environment.verified_project_instructions;
++            if selection.environment_id == environment_id {
++                if target_matches
++                    || replacing.is_some_and(|old| old != selection)
++                    || instructions.as_deref() != Some(verified)
++                {
++                    return false;
++                }
++                target_matches = true;
++            } else if retained.next() != Some((selection, instructions)) {
++                return false;
++            }
++            next_selections.push(selection.clone());
++            next_verified.push(instructions.clone());
++        }
+         if state.instructions.project_snapshot.is_some()
+             || !target_matches
+-            || !retained.eq(previous_retained)
++            || retained.next().is_some()
+         {
+             return false;
+         }
+@@ -452,8 +459,7 @@ mod tests {
+     use codex_utils_path_uri::PathUri;
+     use std::time::Duration;
+
+-    #[tokio::test]
+-    async fn concurrent_secondary_priming_waits_and_reuses_the_same_cached_context() {
++    async fn local_context() -> (tempfile::TempDir, Config, TurnEnvironment) {
+         let home = tempfile::tempdir().expect("codex home");
+         std::fs::write(home.path().join("AGENTS.md"), "old local instructions")
+             .expect("local instructions");
+@@ -492,6 +498,57 @@ mod tests {
+             Arc::new(Environment::default_for_tests()),
+             None,
+         );
++        (home, config, primary)
++    }
++
++    #[tokio::test]
++    async fn secondary_priming_requires_unchanged_retained_worker_instructions() {
++        let (_home, config, primary) = local_context().await;
++        let worker = |id: &str, instructions: &LoadedAgentsMd| {
++            let mut environment = primary.clone();
++            environment.selection.environment_id = id.to_string();
++            environment.verified_project_instructions = Some(Arc::new(instructions.clone()));
++            TurnEnvironmentState::Ready(environment)
++        };
++        let original = LoadedAgentsMd::from_text_for_testing("original worker instructions");
++        let changed = LoadedAgentsMd::from_text_for_testing("changed worker instructions");
++        let target = LoadedAgentsMd::from_text_for_testing("target instructions");
++        let previous = TurnEnvironmentSnapshot {
++            environments: vec![
++                TurnEnvironmentState::Ready(primary.clone()),
++                worker("retained", &original),
++            ],
++            ..Default::default()
++        };
++        let manager = AgentsMdManager::new(SessionInstructions::default());
++        let (loaded, _) = manager.refresh(&config, &previous).await;
++        let loaded = loaded
++            .expect("initial refresh")
++            .expect("initial instructions");
++        assert!(loaded.includes_project_entries(&original));
++        let mut next = previous.clone();
++        next.environments.push(worker("target", &target));
++        for (instructions, accepted) in [(&changed, false), (&original, true)] {
++            next.environments[1] = worker("retained", instructions);
++            assert_eq!(
++                manager
++                    .prime_verified_secondary(
++                        &config,
++                        &previous,
++                        Some(&loaded),
++                        &next,
++                        "target",
++                        &target
++                    )
++                    .await,
++                accepted
++            );
++        }
++    }
++
++    #[tokio::test]
++    async fn concurrent_secondary_priming_waits_and_reuses_the_same_cached_context() {
++        let (home, config, primary) = local_context().await;
+         let previous = TurnEnvironmentSnapshot {
+             environments: vec![TurnEnvironmentState::Ready(primary.clone())],
+             ..Default::default()

@@ -1,0 +1,243 @@
+diff --git a/codex-rs/core/src/agents_md.rs b/codex-rs/core/src/agents_md.rs
+index 81456cb6f92e7f093e9c346630aa98ba61cedbcc..fd0d7a87537f49e28c41bb0fe268442b3f94cd6a 100644
+--- a/codex-rs/core/src/agents_md.rs
++++ b/codex-rs/core/src/agents_md.rs
+@@ -676,6 +676,14 @@ impl LoadedAgentsMd {
+             .all(|entry| self.entries.contains(entry))
+     }
+
++    /// Remove only the instructions that fresh verification of this worker supersedes.
++    pub(crate) fn remove_project_entries(&mut self, environment_id: &str) {
++        self.entries.retain(|entry| !matches!(
++            &entry.provenance,
++            InstructionProvenance::Project { environment_id: existing, .. } if existing == environment_id
++        ));
++    }
++
+     /// Conservatively reserves the shared file budget for complete verified project entries.
+     pub(crate) fn can_include_project_entries(
+         &self,
+diff --git a/codex-rs/core/src/agents_md_manager.rs b/codex-rs/core/src/agents_md_manager.rs
+index e9b650501652a6356388fb3fbce6884bbae847bd..a184220309ca77be3efe145896f4b0674a5cd39e 100644
+--- a/codex-rs/core/src/agents_md_manager.rs
++++ b/codex-rs/core/src/agents_md_manager.rs
+@@ -102,14 +102,26 @@ impl AgentsMdManager {
+             return false;
+         };
+         let mut state = self.state.lock().await;
+-        let previous_selections = previous
+-            .turn_environments()
+-            .map(|environment| environment.selection.clone())
+-            .collect::<Vec<_>>();
+-        let previous_verified = previous
+-            .turn_environments()
+-            .map(|environment| environment.verified_project_instructions.clone())
+-            .collect::<Vec<_>>();
++        // Match the instructions disclosed at capture, not the subset of connections
++        // that are still alive. A captured selection never authorizes execution.
++        let mut previous_selections = Vec::new();
++        let mut previous_verified = Vec::new();
++        let mut replacing = None;
++        for slot in &previous.environments {
++            let crate::environment_selection::TurnEnvironmentState::Ready(environment) = slot
++            else {
++                continue;
++            };
++            if environment.selection.environment_id == environment_id {
++                if replacing.is_some() || slot.rejection_for_verification(environment_id).is_none()
++                {
++                    return false;
++                }
++                replacing = Some(&environment.selection);
++            }
++            previous_selections.push(environment.selection.clone());
++            previous_verified.push(environment.verified_project_instructions.clone());
++        }
+         let next_selections = next
+             .turn_environments()
+             .map(|environment| environment.selection.clone())
+@@ -120,22 +132,27 @@ impl AgentsMdManager {
+             .collect::<Vec<_>>();
+         let retained = next_selections
+             .iter()
+-            .filter(|selection| selection.environment_id != environment_id)
+-            .cloned()
+-            .collect::<Vec<_>>();
++            .filter(|selection| selection.environment_id != environment_id);
++        let previous_retained = previous_selections
++            .iter()
++            .filter(|selection| selection.environment_id != environment_id);
+         let target_matches = next.turn_environments().any(|environment| {
+             environment.selection.environment_id == environment_id
++                && replacing.is_none_or(|old| old == &environment.selection)
+                 && environment.verified_project_instructions.as_deref() == Some(verified)
+         });
+         if state.instructions.project_snapshot.is_some()
+             || !target_matches
+-            || retained != previous_selections
++            || !retained.eq(previous_retained)
+         {
+             return false;
+         }
+-        let prior = previous_loaded
++        let mut prior = previous_loaded
+             .map(|loaded| loaded.as_ref().clone())
+             .unwrap_or_default();
++        if replacing.is_some() {
++            prior.remove_project_entries(environment_id);
++        }
+         if !prior.can_include_project_entries(verified, config.project_doc_max_bytes) {
+             return false;
+         }
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index 676c6082bb6b22decf82175a04794406bd8d688b..b2e8f7a00a768bf14c660563891f69996ceb9f29 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -2998,6 +2998,22 @@ impl TurnEnvironmentState {
+             .map(|recovery| &recovery.rejection)
+     }
+
++    /// The connection can be lost between sampling and an explicit request.
++    /// Return only the original rejection; no unverified view is executable.
++    pub(crate) fn rejection_for_verification(
++        &self,
++        environment_id: &str,
++    ) -> Option<&TurnEnvironmentSelection> {
++        if self.selection().environment_id != environment_id {
++            return None;
++        }
++        match self {
++            Self::Failed { selection, .. } => Some(selection),
++            Self::Ready(_) if self.ready().is_none() => self.initial_recovery_rejection(),
++            Self::Ready(_) | Self::Starting(_) => None,
++        }
++    }
++
+     fn inheritance_rejection(&self) -> Option<&TurnEnvironmentSelection> {
+         match self {
+             Self::Failed { selection, .. }
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index 42982b944ac694d0e4c53fbf03e5b8dc4f3e500b..11f405c984287ffc7a8db363c3d84136500cdbe4 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -286,6 +286,53 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
+     );
+ }
+
++#[tokio::test]
++async fn stale_step_exposes_the_original_rejection_only_for_its_named_worker() {
++    let (envs, rejection) = deferred_retry_worker().await;
++    let id = &rejection.environment_id;
++    let (url, starts, server) = codex_exec_server_test_support::counting_executor()
++        .await
++        .expect("executor");
++    envs.environment_manager
++        .upsert_environment(id.clone(), url, None)
++        .expect("register worker");
++    let worker = envs
++        .environment_manager
++        .get_environment(id)
++        .expect("worker");
++    timeout(Duration::from_secs(5), worker.wait_until_ready())
++        .await
++        .expect("connection timeout")
++        .expect("connection");
++    let dispatch = Arc::new(codex_exec_server::DispatchAdmission::new());
++    let view = worker
++        .connected_requested_worker_view(CancellationToken::new())
++        .expect("connected view")
++        .with_dispatch_admission(Arc::clone(&dispatch))
++        .expect("bound admission");
++    let mut selected = rejection.clone();
++    selected.config = EnvironmentConfigState::FromThread;
++    let mut verified = TurnEnvironment::new(
++        selected,
++        EnvironmentConfigOrigin::Thread,
++        Arc::new(view),
++        /*shell*/ None,
++    );
++    verified.initial_recovery = Some(InitialTurnEnvironmentRecovery::pending_for_test(
++        rejection.clone(),
++        CancellationToken::new(),
++    ));
++    let step = TurnEnvironmentState::Ready(verified);
++    assert_eq!(step.rejection_for_verification(id), None);
++    dispatch.revoke();
++    assert_eq!(step.rejection_for_verification("another-worker"), None);
++    assert_eq!(step.rejection_for_verification(id), Some(&rejection));
++    assert!(step.ready().is_none());
++    assert_eq!(starts.load(Ordering::SeqCst), 0);
++    server.abort();
++    let _ = server.await;
++}
++
+ #[tokio::test]
+ async fn pending_initial_verification_remains_eligible_until_registration_changes() {
+     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
+index 4b4c99c1967f070df96784d3dcf17fde4fc5c843..af640662d6ab54d49e03ee55c4c67b10dec83d40 100644
+--- a/codex-rs/core/src/session/environment.rs
++++ b/codex-rs/core/src/session/environment.rs
+@@ -432,11 +432,19 @@ impl Session {
+             return Ok(false);
+         };
+         let empty = crate::agents_md::LoadedAgentsMd::default();
+-        if !prior_instructions
+-            .map(Arc::as_ref)
+-            .unwrap_or(&empty)
+-            .can_include_project_entries(&expected, turn.config.project_doc_max_bytes)
+-        {
++        let mut prior =
++            std::borrow::Cow::Borrowed(prior_instructions.map(Arc::as_ref).unwrap_or(&empty));
++        if step.environments.environments.iter().any(|slot| {
++            matches!(
++                slot,
++                crate::environment_selection::TurnEnvironmentState::Ready(_)
++            ) && slot.rejection_for_verification(&rejection.environment_id) == Some(rejection)
++        }) {
++            prior
++                .to_mut()
++                .remove_project_entries(&rejection.environment_id);
++        }
++        if !prior.can_include_project_entries(&expected, turn.config.project_doc_max_bytes) {
+             return Err(crate::agents_md::VerifiedInstructionBudgetExceeded {
+                 environment_id: rejection.environment_id.clone(),
+             }
+diff --git a/codex-rs/core/src/tools/handlers/unified_exec.rs b/codex-rs/core/src/tools/handlers/unified_exec.rs
+index 4e3ebf577c9bdc8227d75bae0c72ccf6b95fe3dc..63b6e6d6924d3e911ac9673eb2f838c568584626 100644
+--- a/codex-rs/core/src/tools/handlers/unified_exec.rs
++++ b/codex-rs/core/src/tools/handlers/unified_exec.rs
+@@ -1,4 +1,3 @@
+-use crate::environment_selection::TurnEnvironmentState;
+ use crate::function_tool::FunctionCallError;
+ use crate::sandboxing::SandboxPermissions;
+ use crate::session::turn_context::TurnEnvironment;
+@@ -57,14 +56,7 @@ pub(crate) fn exec_environment_for_input(
+             .environments
+             .environments
+             .iter()
+-            .find_map(|environment| match environment {
+-                TurnEnvironmentState::Failed { selection, .. }
+-                    if selection.environment_id == environment_id =>
+-                {
+-                    Some(selection)
+-                }
+-                _ => None,
+-            });
++            .find_map(|environment| environment.rejection_for_verification(&environment_id));
+         let Some(rejection) = rejection else {
+             return result;
+         };
+diff --git a/codex-rs/protocol/src/environment.rs b/codex-rs/protocol/src/environment.rs
+index 1ef774f7cf7b45a0dd61e79ee39d2c63a1157b5c..120b0110fc067e52b7ae2ec83124458e84d604ea 100644
+--- a/codex-rs/protocol/src/environment.rs
++++ b/codex-rs/protocol/src/environment.rs
+@@ -294,7 +294,7 @@ impl EnvironmentConfigState {
+         match self {
+             Self::Failed(error) => Some(error),
+             Self::StartupUnavailable => Some(
+-                "Executor did not complete startup discovery. Start a new thread when it is responsive.",
++                "Executor did not complete startup discovery. If needed, request this worker by ID in this thread to check eligibility.",
+             ),
+             _ => None,
+         }
