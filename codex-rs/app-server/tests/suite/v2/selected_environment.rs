@@ -92,6 +92,177 @@ fn write_mock_config(codex_home: &Path, server_uri: &str) -> std::io::Result<()>
         .write(codex_home)
 }
 
+#[test_case::test_case(false; "current_profile_narrows_roots")]
+#[test_case::test_case(true; "explicit_current_roots")]
+#[tokio::test]
+async fn named_thread_preserves_explicit_remote_before_first_turn(
+    supply_roots: bool,
+) -> Result<()> {
+    use codex_app_server_protocol::ThreadSetNameParams;
+    use codex_app_server_protocol::ThreadSetNameResponse;
+
+    let server = responses::start_mock_server().await;
+    let home = TempDir::new()?;
+    let workspace = TempDir::new()?;
+    let root = workspace.path().canonicalize()?;
+    let cwd = root.join("source");
+    std::fs::create_dir(&cwd)?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    std::fs::write(
+        home.path().join("environments.toml"),
+        format!(
+            "[[environments]]\nid = \"sample\"\nurl = \"ws://{}\"\n",
+            listener.local_addr()?
+        ),
+    )?;
+    MockResponsesConfig::new(&server.uri())
+        .with_root_config("thread_unload_delay_secs = 0")
+        .with_provider_config("supports_websockets = false")
+        .with_extra_config(
+            "[sandbox_workspace_write]\nexclude_tmpdir_env_var = true\nexclude_slash_tmp = true\n",
+        )
+        .write(home.path())?;
+    let (stop, stopped) = oneshot::channel();
+    let (process_events, mut process_requests) = mpsc::unbounded_channel();
+    let worker = tokio::spawn(serve_quarantine_executor_with_terminal(
+        listener,
+        Some((
+            PathUri::from_abs_path(&cwd.clone().abs()).join("AGENTS.md")?,
+            AGENTS_INSTRUCTIONS,
+        )),
+        None,
+        Some(("selected-worker-command", process_events)),
+        stopped,
+    ));
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    let start = ThreadStartParams {
+        cwd: Some(cwd.to_string_lossy().into_owned()),
+        permissions: Some(":workspace".to_string()),
+        environments: Some(vec![TurnEnvironmentParams {
+            environment_id: "sample".to_string(),
+            cwd: LegacyAppPathString::from_path(&cwd),
+            runtime_workspace_roots: Some(vec![LegacyAppPathString::from_path(&root)]),
+        }]),
+        ..Default::default()
+    };
+    let id = app.send_thread_start_request(start.clone()).await?;
+    let untitled: ThreadStartResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
+    let untouched_path = untitled.thread.path.context("untitled rollout path")?;
+    assert!(!untouched_path.exists());
+    let id = app
+        .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
+            thread_id: untitled.thread.id.clone(),
+        })
+        .await?;
+    let _: ThreadUnsubscribeResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
+    let _: ThreadClosedNotification =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_notification("thread/closed")).await??;
+    assert!(!untouched_path.exists());
+
+    let id = app.send_thread_start_request(start).await?;
+    let started: ThreadStartResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
+    let id = app
+        .send_thread_set_name_request(ThreadSetNameParams {
+            thread_id: started.thread.id.clone(),
+            name: "Synthetic named root".to_string(),
+        })
+        .await?;
+    let _: ThreadSetNameResponse = timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
+    let id = app
+        .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
+            thread_id: started.thread.id.clone(),
+        })
+        .await?;
+    let _: ThreadUnsubscribeResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
+    let _: ThreadClosedNotification =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_notification("thread/closed")).await??;
+    let id = app
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: started.thread.id.clone(),
+            exclude_turns: true,
+            runtime_workspace_roots: supply_roots
+                .then(|| vec![LegacyAppPathString::from_path(&root)]),
+            permissions: supply_roots.then(|| ":workspace".to_string()),
+            ..Default::default()
+        })
+        .await?;
+    let resumed: ThreadResumeResponse =
+        timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(id)).await??;
+    let environments = resumed.thread.environments.context("resumed selections")?;
+    assert_eq!(environments.len(), 1);
+    assert_eq!(environments[0].environment_id, "sample");
+    assert_eq!(environments[0].cwd, LegacyAppPathString::from_path(&cwd));
+    if supply_roots {
+        assert_eq!(
+            environments[0].runtime_workspace_roots,
+            vec![LegacyAppPathString::from_path(&root)]
+        );
+    } else {
+        assert!(environments[0].runtime_workspace_roots.is_empty());
+    }
+    let _responses = responses::mount_sse_sequence(
+        &server,
+        vec![request_secondary("selected-worker-command", "sample")],
+    )
+    .await;
+    let id = app
+        .send_turn_start_request(text_turn_params(
+            started.thread.id,
+            "Inspect selected worker",
+        ))
+        .await?;
+    let _: serde_json::Value = timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
+    let process = timeout(BOUNDED_RESUME_TIMEOUT, process_requests.recv())
+        .await?
+        .context("worker process/start")?;
+    let sandbox: codex_exec_server::FileSystemSandboxContext =
+        serde_json::from_value(process["params"]["sandbox"].clone())?;
+    let root_uri = PathUri::from_abs_path(&root.clone().abs());
+    assert_eq!(
+        sandbox.workspace_roots,
+        if supply_roots {
+            vec![root_uri.clone()]
+        } else {
+            vec![]
+        }
+    );
+    let policy = sandbox
+        .permissions
+        .materialize_project_roots_with_path_uris(&sandbox.workspace_roots)
+        .file_system_sandbox_policy();
+    assert_eq!(
+        policy.entries.iter().any(|entry| {
+            matches!(
+                &entry.path,
+                codex_protocol::permissions::FileSystemPath::Path { path } if path == &root_uri
+            ) && entry.access.can_write()
+        }),
+        supply_roots
+    );
+    let policy_context = codex_protocol::permissions::FileSystemSandboxPolicyContext {
+        cwd: &sandbox.cwd,
+        workspace_roots: &sandbox.workspace_roots,
+        user_home_dir: sandbox.user_home_dir.as_ref(),
+        temporary_directories: sandbox.temporary_directories.as_deref(),
+    };
+    // A separate grant, such as /tmp in this fixture, can still allow writes
+    // when current workspace roots have been narrowed to an empty list.
+    if supply_roots {
+        assert!(policy.can_write_path(&root_uri.join("note.txt")?, &policy_context));
+    }
+    stop.send(()).ok();
+    worker.await??;
+    Ok(())
+}
+
 fn text_turn_params(thread_id: String, prompt: &str) -> TurnStartParams {
     TurnStartParams {
         thread_id,
