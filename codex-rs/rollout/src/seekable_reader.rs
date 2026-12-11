@@ -83,13 +83,17 @@ pub fn open_rollout_seekable_reader_with_exact_path(
     path: &Path,
     is_cancelled: impl Fn() -> bool,
     exact: bool,
-) -> io::Result<impl Read + Seek> {
+) -> io::Result<impl Read + Seek + AsRef<File>> {
     if is_cancelled() {
         return Err(io::Error::other("rollout read cancelled"));
     }
     let source = if exact {
         let file = File::open(path)?;
-        if path.to_string_lossy().ends_with(".zst") { RolloutReader::Compressed(file) } else { RolloutReader::Plain(file) }
+        if path.to_string_lossy().ends_with(".zst") {
+            RolloutReader::Compressed(file)
+        } else {
+            RolloutReader::Plain(file)
+        }
     } else {
         RolloutReader::open(path)?
     };
@@ -120,6 +124,12 @@ pub fn open_rollout_seekable_reader_with_exact_path(
 struct CancellableReader<R, F> {
     inner: R,
     is_cancelled: F,
+}
+
+impl<F> AsRef<File> for CancellableReader<File, F> {
+    fn as_ref(&self) -> &File {
+        &self.inner
+    }
 }
 
 impl<R, F: Fn() -> bool> CancellableReader<R, F> {
