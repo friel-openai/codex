@@ -1,0 +1,3 @@
+Restrict Desktop initialization retries and discover skills on worktree changes
+
+Align agent, history and model request tests with Codex 0.177.1.
