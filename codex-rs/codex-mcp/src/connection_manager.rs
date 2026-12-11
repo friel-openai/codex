@@ -150,7 +150,7 @@ impl McpServerView {
         self.startup_readiness == McpStartupReadiness::Catalog || self.startup_is_dormant()
     }
 
-    fn cached_startup_tools(
+    async fn cached_startup_tools(
         &self,
         server_name: &str,
         fallback: Option<(u64, Vec<ToolInfo>)>,
@@ -160,6 +160,7 @@ impl McpServerView {
         }
         self.connection
             .cached_tools_or(fallback)
+            .await
             .filter(|(_, tools)| self.accepts_cached_tools(server_name, tools))
     }
 
@@ -739,10 +740,16 @@ impl McpConnectionSet {
                     && protocol_mode != McpProtocolMode::Legacy
                     && (auth.is_none() || auth_manager.is_some())
             });
-            let connection_identity = connection_identity
+            let mut connection_identity = connection_identity
                 .clone()
                 .with_effective_protocol_mode(expected_protocol_mode);
-            let connection_key = ConnectionKey {
+            if uses_ema_auth {
+                connection_identity.ema_predecessor = existing_ema
+                    .and_then(|previous| previous.servers.get(&server_key))
+                    .and_then(|view| view.connection.connection_identity())
+                    .and_then(|identity| identity.ema_predecessor);
+            }
+            let mut connection_key = ConnectionKey {
                 server_key: server_key.clone(),
                 identity: connection_identity.clone(),
                 account: codex_apps_tools_cache_key.clone(),
@@ -755,45 +762,67 @@ impl McpConnectionSet {
                 startup_timeout,
                 catalog_item_limit,
             };
-            let preferred_reusable = if connection_pool_mode == McpConnectionPoolMode::Reuse {
-                connection_pool
-                    .preferred_connection_is_reusable(&connection_key)
-                    .await
-            } else {
+            let preferred_reusable =
+                if !uses_ema_auth && connection_pool_mode == McpConnectionPoolMode::Reuse {
+                    connection_pool
+                        .preferred_connection_is_reusable(&connection_key)
+                        .await
+                } else {
+                    None
+                };
+            let factory_ema_auth = if !uses_ema_auth {
+                if matches!(configured_config.auth, McpServerAuth::EmaAuth)
+                    && existing_ema.is_some()
+                {
+                    continue;
+                }
                 None
-            };
-            if matches!(configured_config.auth, McpServerAuth::EmaAuth)
-                && let Some(existing_ema) = existing_ema
-            {
-                if let Some(previous_view) = Some(existing_ema)
+            } else if let Some(existing_ema) = existing_ema {
+                let Some(previous_view) = Some(existing_ema)
                     .filter(|_| elicitation_previous.is_some())
                     .and_then(|previous| previous.servers.get(&server_key))
-                {
-                    let connection = &previous_view.connection;
-                    let same_identity = connection
-                        .has_same_connection_identity(&connection_identity)
-                        && connection.has_same_owner(&connection_key)
-                        && previous_view.catalog_item_limit == catalog_item_limit
-                        && previous_view.protocol_mode == protocol_mode;
-                    let pending = same_identity
-                        && !connection.startup_complete()
-                        && previous_view.startup_timeout == startup_timeout
-                        && !previous_view.startup_is_dormant()
-                        && !connection.is_connection_cancelled();
-                    let ready = same_identity
-                        && !pending
-                        && connection
-                            .is_reusable_connection(&connection_identity)
-                            .await
-                        && connection
-                            .await_current_startup_preserving_connection(Arc::clone(
-                                &existing_ema.session_route,
-                            ))
-                            .await
-                            .is_ok_and(|client| {
-                                expected_protocol_mode == Some(client.client.protocol_mode())
-                            });
-                    if (pending || ready)
+                else {
+                    continue;
+                };
+                let connection = &previous_view.connection;
+                let Some(auth) = connection
+                    .async_client()
+                    .and_then(|client| client.ema_auth.clone())
+                else {
+                    continue;
+                };
+                let same_identity = connection.has_same_connection_identity(&connection_identity)
+                    && connection.has_same_owner(&connection_key)
+                    && previous_view.catalog_item_limit == catalog_item_limit
+                    && previous_view.protocol_mode == protocol_mode;
+                if !same_identity || auth.authority.check_new_request().is_err() {
+                    continue;
+                }
+                let pending = !connection.startup_complete()
+                    && previous_view.startup_timeout == startup_timeout
+                    && !previous_view.startup_is_dormant()
+                    && !connection.is_connection_cancelled();
+                let ready = !pending
+                    && connection
+                        .is_reusable_connection(&connection_identity)
+                        .await
+                    && connection
+                        .await_current_startup_preserving_connection(Arc::clone(
+                            &existing_ema.session_route,
+                        ))
+                        .await
+                        .is_ok_and(|client| {
+                            expected_protocol_mode == Some(client.client.protocol_mode())
+                        });
+                if let Some(replacement) = auth.for_storage_change(store_mode, ready) {
+                    // Previously captured bindings must stay on the retired slot.
+                    connection_key.identity.ema_predecessor = Some(connection.connection_id());
+                    Some(Ok(replacement))
+                } else {
+                    if (pending
+                        || ready
+                        || auth.store_mode
+                            == codex_config::types::OAuthCredentialsStoreMode::Disabled)
                         && let Some(connection) = connection.retain_ema_for_route(&session_route)
                     {
                         servers.insert(
@@ -814,7 +843,7 @@ impl McpConnectionSet {
                                 catalog_item_limit,
                             },
                         );
-                        if pending {
+                        if !ready {
                             let startup_route = connection
                                 .ema_startup_route()
                                 .map(|owner| owner.route())
@@ -839,12 +868,13 @@ impl McpConnectionSet {
                     continue;
                 }
             } else {
-                ema_auth.clone().map(|auth| {
+                ema_auth.get().cloned().map(|auth| {
                     auth.map(|owner| crate::ema_auth::EmaConnectionAuth::new(owner, store_mode))
                 })
             };
             let mut legacy_to_upgrade = None;
-            if connection_pool_mode == McpConnectionPoolMode::Reuse
+            if !uses_ema_auth
+                && connection_pool_mode == McpConnectionPoolMode::Reuse
                 && same_owner
                 && expected_protocol_mode == Some(McpProtocolMode::DiscoverLocalStdio)
                 && let Some(previous_view) =
@@ -878,13 +908,8 @@ impl McpConnectionSet {
                 .flatten()
                 .map(|_| McpStartupFailureReason::ReauthenticationRequired);
             let factory_server_key = server_key.clone();
-            let factory_ema_auth = if config.xaa_enabled {
-                ema_auth.get().cloned()
-            } else {
-                None
-            };
             let factory_server = server.clone();
-            let factory_codex_apps_tools_cache_context = codex_apps_tools_cache_context.clone();
+            let factory_codex_apps_tools_cache_context = apps_cache_context();
             let factory_tool_catalog_cache_context = tool_catalog_cache_context.clone();
             let factory_runtime_context = runtime_context.clone();
             let factory_resolved_environment = resolved_environment.clone();
@@ -915,6 +940,8 @@ impl McpConnectionSet {
                     )
                 });
             let server_connection_pool_mode = match connection_pool_mode {
+                // A storage-policy change must not reuse the old bearer transport.
+                _ if uses_ema_auth && existing_ema.is_some() => McpConnectionPoolMode::Replace,
                 McpConnectionPoolMode::Replace => McpConnectionPoolMode::Replace,
                 McpConnectionPoolMode::Reuse if expected_protocol_mode.is_none() => {
                     McpConnectionPoolMode::Replace
@@ -1585,11 +1612,13 @@ impl McpConnectionSet {
     /// transports so they cannot dispatch with a cached bearer.
     pub(crate) fn revoke_retired_ema(&self, next: &Self) {
         for (key, view) in &self.servers {
-            if let Some(auth) = &view.connection.client.ema_auth
+            if let Some(client) = view.connection.async_client()
+                && let Some(auth) = &client.ema_auth
                 && !next
                     .servers
                     .get(key)
-                    .is_some_and(|current| Arc::ptr_eq(&current.connection, &view.connection))
+                    .and_then(|current| current.connection.async_client())
+                    .is_some_and(|current| Arc::ptr_eq(&current, &client))
             {
                 auth.authority.revoke();
             }

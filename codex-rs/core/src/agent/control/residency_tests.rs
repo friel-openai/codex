@@ -140,12 +140,20 @@ async fn residency_skips_worker_with_busy_lifecycle() {
                     &config,
                     version,
                     &control.runtime.admit_start().expect("admit residency work"),
+                    ThreadId::new(),
                     /*protected_thread_id*/ None,
                 )
                 .await
                 .expect("initial resident slot");
-            let worker =
-                spawn_subagent(&control, &state, config.clone(), root.thread_id, label).await;
+            let worker = spawn_subagent(
+                &control,
+                &state,
+                config.clone(),
+                root.thread_id,
+                label,
+                slot.thread_id,
+            )
+            .await;
             let registry_slot = control
                 .runtime
                 .registry
@@ -155,7 +163,7 @@ async fn residency_skips_worker_with_busy_lifecycle() {
                 agent_id: Some(worker.thread_id),
                 ..Default::default()
             });
-            slot.commit(worker.thread_id);
+            slot.commit();
             mark_thread_completed(worker.thread.as_ref()).await;
             workers.push(worker);
         }
@@ -172,6 +180,7 @@ async fn residency_skips_worker_with_busy_lifecycle() {
                 &config,
                 version,
                 &control.runtime.admit_start().expect("admit residency work"),
+                ThreadId::new(),
                 /*protected_thread_id*/ None,
             ),
         )
@@ -228,12 +237,21 @@ async fn assert_residency_slot_unloads_oldest_idle_agent(multi_agent_version: Mu
             &config,
             multi_agent_version,
             &membership,
+            ThreadId::new(),
             /*protected_thread_id*/ None,
         )
         .await
         .expect("first resident slot");
-    let first = spawn_subagent(&control, &state, config.clone(), root.thread_id, "worker-1").await;
-    first_slot.commit(first.thread_id);
+    let first = spawn_subagent(
+        &control,
+        &state,
+        config.clone(),
+        root.thread_id,
+        "worker-1",
+        first_slot.thread_id,
+    )
+    .await;
+    first_slot.commit();
     mark_thread_completed(first.thread.as_ref()).await;
 
     // Public message submission must honor the same eviction gate as MAv2 sends.
@@ -312,6 +330,7 @@ async fn assert_residency_slot_unloads_oldest_idle_agent(multi_agent_version: Mu
             &config,
             multi_agent_version,
             &membership,
+            ThreadId::new(),
             /*protected_thread_id*/ None,
         )
         .await;
@@ -331,6 +350,7 @@ async fn assert_residency_slot_unloads_oldest_idle_agent(multi_agent_version: Mu
             &config,
             multi_agent_version,
             &membership,
+            ThreadId::new(),
             /*protected_thread_id*/ None,
         )
         .await
@@ -354,8 +374,16 @@ async fn assert_residency_slot_unloads_oldest_idle_agent(multi_agent_version: Mu
         .map(Into::into)
         .collect::<Vec<_>>();
     assert_eq!(retained, expected);
-    let second = spawn_subagent(&control, &state, config, root.thread_id, "worker-2").await;
-    second_slot.commit(second.thread_id);
+    let second = spawn_subagent(
+        &control,
+        &state,
+        config,
+        root.thread_id,
+        "worker-2",
+        second_slot.thread_id,
+    )
+    .await;
+    second_slot.commit();
 
     assert!(manager.get_thread(root.thread_id).await.is_ok());
     assert!(manager.get_thread(second.thread_id).await.is_ok());
@@ -392,12 +420,21 @@ async fn interrupted_v2_agent_is_lost_after_residency_eviction() {
             &config,
             MultiAgentVersion::V2,
             &membership,
+            ThreadId::new(),
             /*protected_thread_id*/ None,
         )
         .await
         .expect("first resident slot");
-    let first = spawn_subagent(&control, &state, config.clone(), root.thread_id, "worker-1").await;
-    first_slot.commit(first.thread_id);
+    let first = spawn_subagent(
+        &control,
+        &state,
+        config.clone(),
+        root.thread_id,
+        "worker-1",
+        first_slot.thread_id,
+    )
+    .await;
+    first_slot.commit();
     mark_thread_interrupted(first.thread.as_ref()).await;
 
     let second_slot = control
@@ -406,6 +443,7 @@ async fn interrupted_v2_agent_is_lost_after_residency_eviction() {
             &config,
             MultiAgentVersion::V2,
             &membership,
+            ThreadId::new(),
             /*protected_thread_id*/ None,
         )
         .await
@@ -417,8 +455,16 @@ async fn interrupted_v2_agent_is_lost_after_residency_eviction() {
         },
         Ok(_) => panic!("expected evicted thread to be missing"),
     }
-    let second = spawn_subagent(&control, &state, config.clone(), root.thread_id, "worker-2").await;
-    second_slot.commit(second.thread_id);
+    let second = spawn_subagent(
+        &control,
+        &state,
+        config.clone(),
+        root.thread_id,
+        "worker-2",
+        second_slot.thread_id,
+    )
+    .await;
+    second_slot.commit();
     mark_thread_completed(second.thread.as_ref()).await;
 
     let err = control
@@ -471,6 +517,7 @@ async fn pathless_v2_interrupted_watcher_does_not_block_residency_eviction() {
             &config,
             MultiAgentVersion::V2,
             &control.runtime.admit_start().expect("admit residency work"),
+            ThreadId::new(),
             /*protected_thread_id*/ None,
         )
         .await
@@ -479,6 +526,7 @@ async fn pathless_v2_interrupted_watcher_does_not_block_residency_eviction() {
         .spawn_child_thread(
             StartThreadOptions {
                 session_source: Some(source.clone()),
+                reserved_thread_id: Some(first_slot.thread_id),
                 thread_source: Some(ThreadSource::Subagent),
                 ..StartThreadOptions::new(config.clone())
             },
@@ -502,7 +550,7 @@ async fn pathless_v2_interrupted_watcher_does_not_block_residency_eviction() {
         agent_id: Some(first.thread_id),
         ..Default::default()
     });
-    first_slot.commit(first.thread_id);
+    first_slot.commit();
     state.notify_thread_created(first.thread_id);
     assert!(control.maybe_start_completion_watcher(
         first.thread_id,
@@ -526,6 +574,7 @@ async fn pathless_v2_interrupted_watcher_does_not_block_residency_eviction() {
             &config,
             MultiAgentVersion::V2,
             &control.runtime.admit_start().expect("admit residency work"),
+            ThreadId::new(),
             /*protected_thread_id*/ None,
         ),
     )
@@ -580,16 +629,17 @@ async fn spawn_subagent(
     state: &Arc<ThreadManagerState>,
     config: Config,
     parent_thread_id: ThreadId,
-    slot: V2ResidencySlot,
+    label: &str,
+    thread_id: ThreadId,
 ) -> crate::thread_manager::NewThread {
-    let worker = state
+    state
         .spawn_child_thread(
             crate::thread_manager::StartThreadOptions {
                 session_source: Some(SessionSource::SubAgent(SubAgentSource::Other(
-                    "worker".to_string(),
+                    label.to_string(),
                 ))),
                 thread_source: Some(ThreadSource::Subagent),
-                reserved_thread_id: Some(slot.thread_id),
+                reserved_thread_id: Some(thread_id),
                 ..crate::thread_manager::StartThreadOptions::new(config)
             },
             control.clone(),

@@ -652,6 +652,7 @@ fn item_completed(turn_id: &str, item_id: &str) -> RolloutItem {
 
 pub(super) fn turn_started(turn_id: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+        client_turn_id: None,
         turn_attribution: None,
         turn_id: turn_id.to_string(),
         root_turn_id: None,
@@ -664,6 +665,7 @@ pub(super) fn turn_started(turn_id: &str) -> RolloutItem {
 
 pub(super) fn turn_complete(turn_id: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+        client_turn_id: None,
         turn_id: turn_id.to_string(),
         root_turn_id: None,
         last_agent_message: None,
@@ -2746,6 +2748,7 @@ async fn migration_rewrites_paginated_reference_lineage_deeper_than_desktop_boun
             items.extend([
                 item_completed(turn_id.as_str(), "reasoning-3"),
                 RolloutItem::EventMsg(EventMsg::TurnAborted(TurnAbortedEvent {
+                    client_turn_id: None,
                     turn_id: Some(turn_id.clone()),
                     root_turn_id: None,
                     reason: TurnAbortReason::Interrupted,
@@ -10784,6 +10787,7 @@ async fn migration_selects_current_source_retained_context_for_older_readers() {
         checkpoint.replacement_history = Some(vec![inherited.clone()]);
         checkpoint.retained_context = Some(Default::default());
         checkpoint.resume_metadata = Some(codex_rollout::CompactionResumeMetadata {
+            spawn_environment_grant: None,
             next_item_ordinal: None,
             observation_clock_floor_ms: None,
             rejected_audio_file_ids: Default::default(),
@@ -10917,6 +10921,7 @@ async fn migration_preserves_post_completion_compaction_turn_after_rollback() {
         checkpoint.replacement_history = Some(vec![inherited.clone()]);
         checkpoint.retained_context = Some(Default::default());
         checkpoint.resume_metadata = Some(codex_rollout::CompactionResumeMetadata {
+            spawn_environment_grant: None,
             next_item_ordinal: None,
             observation_clock_floor_ms: None,
             rejected_audio_file_ids: Default::default(),

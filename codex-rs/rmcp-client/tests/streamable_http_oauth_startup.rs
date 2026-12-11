@@ -160,6 +160,7 @@ async fn executor_no_host_oauth_child() -> anyhow::Result<()> {
         McpProtocolMode::Legacy,
         StreamableHttpRedirectMode::Legacy,
         McpOAuthRefreshMode::Legacy,
+        /*request_hook*/ None,
     )
     .await?;
     assert!(initialize_client(&client).await.is_err());

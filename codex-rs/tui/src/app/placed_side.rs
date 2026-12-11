@@ -17,7 +17,7 @@ const SIDE_PLACEMENT_REQUIRES_PANE_HOST_MESSAGE: &str =
 
 impl App {
     fn placed_side_parent_is_current(&self, parent_thread_id: ThreadId) -> bool {
-        self.active_thread_id == Some(parent_thread_id)
+        self.active_thread_id() == Some(parent_thread_id)
             && self.chat_widget.thread_id() == Some(parent_thread_id)
     }
 

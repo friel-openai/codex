@@ -327,10 +327,29 @@ impl ToolRouter {
                             .to_string(),
                     ));
                 }
-                let retain_native_call = self
-                    .registry
-                    .registered_tool(&tool_name)
-                    .is_some_and(|tool| tool.native_review == NativeReview::Required);
+                // Older conversations can still reference the default namespace.
+                if tool_name.is_default_namespace()
+                    && let Some(namespace) = request_tool_namespace(name)
+                    && self.registry.registered_tool(&tool_name).is_none()
+                {
+                    let current = ToolName::namespaced(namespace, name);
+                    if self
+                        .registry
+                        .registered_tool(&current)
+                        .is_some_and(|tool| tool.is_trusted)
+                    {
+                        tool_name = current;
+                    }
+                }
+                let retain_native_call =
+                    self.registry
+                        .registered_tool(&tool_name)
+                        .is_some_and(|tool| {
+                            tool.native_review == NativeReview::Required
+                                || tool.runtime.mcp_tool_info().is_some_and(|info| {
+                                    codex_tools::has_encrypted_arguments(&info.tool.input_schema)
+                                })
+                        });
                 let (arguments, encrypted_function_args, call_id) = if retain_native_call {
                     (
                         arguments.clone(),

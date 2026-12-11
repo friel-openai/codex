@@ -321,6 +321,7 @@ fn apply_turn_change(
             ordinal,
             turn: Turn {
                 id: change.turn_id,
+                client_turn_id: change.client_turn_id,
                 root_turn_id: change.root_turn_id,
                 items: Vec::new(),
                 items_view: TurnItemsView::Full,

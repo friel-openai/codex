@@ -1301,6 +1301,7 @@ mod tests {
         codex_rollout::append_rollout_item_to_path(
             &rollback_path,
             &RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                client_turn_id: None,
                 turn_id: ROLLBACK_TURN_ID.to_string(),
                 turn_attribution: None,
                 root_turn_id: None,

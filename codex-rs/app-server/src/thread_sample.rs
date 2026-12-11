@@ -357,6 +357,7 @@ impl SampleTask {
                     Arc::make_mut(&mut prepared.response_history).push(
                         codex_rollout::RolloutItem::EventMsg(EventMsg::TurnStarted(
                             TurnStartedEvent {
+                                client_turn_id: turn.client_turn_id.clone(),
                                 turn_id: turn.turn_id.clone(),
                                 root_turn_id: turn.root_turn_id.clone(),
                                 turn_attribution: None,

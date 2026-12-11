@@ -2361,9 +2361,9 @@ fn user_history_cell_alignment_preserves_logical_source_coordinates() {
     for spoken in [false, true] {
         let cell = UserHistoryCell {
             presentation: if spoken {
-                super::messages::UserMessagePresentation::Spoken
+                super::messages::new_spoken_user_prompt(String::new()).presentation
             } else {
-                super::messages::UserMessagePresentation::Typed
+                Default::default()
             },
             message:
                 "  Read https://example.test/a/long/url/that/wraps/in/a/narrow/terminal\n界 final"

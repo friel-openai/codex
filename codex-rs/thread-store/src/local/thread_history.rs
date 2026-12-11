@@ -21,6 +21,7 @@ mod realtime_stream;
 mod search;
 mod segment_paging;
 mod turn_lookup;
+pub(super) mod turn_sources;
 mod uncertified_items;
 mod uncertified_root_head;
 
@@ -39,6 +40,7 @@ pub(super) use read::list_items;
 pub(super) use read::list_segmented_legacy_items;
 pub(super) use read::list_segmented_legacy_turns;
 pub(super) use read::list_turns;
+pub(super) use read::list_turns_with_options;
 pub(super) use read::resume_backwards_cursors;
 pub(super) use read::try_list_source_backed_turns;
 pub(super) use read::try_source_backed_full_turn_items;
@@ -143,7 +145,7 @@ fn take_leaf_transaction_timings(thread_id: ThreadId) -> Vec<std::time::Duration
         .unwrap()
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct TurnReadOptions<'a> {
     pub include_sources: bool,
     pub turn_id: Option<&'a str>,
@@ -933,6 +935,8 @@ WHERE thread_id = ?
         None => (0, sqlite_integer(initial_ordinal, "rollout ordinal")?, true),
     };
     let start_offset_sqlite = sqlite_integer(start_offset, "rollout byte offset")?;
+    let mut verified = subscriber.is_some() && legacy_backfill_complete.is_none();
+    let mut verified_end = expected_offset;
     // During a legacy backfill this sentinel spans batches and physical files.
     // It certifies no byte prefix, so treating it as an offset would skip every batch.
     let incomplete_legacy = expected_offset == INCOMPLETE_LEGACY_PROJECTION_BYTE_OFFSET;
@@ -1119,21 +1123,27 @@ ON CONFLICT(thread_id) DO UPDATE SET
     if let Some(proof) = refreshed_proof {
         projection_certificate::publish(&mut transaction, &proof).await?;
     }
-    #[cfg(not(test))]
-    {
-        transaction.commit().await.map_err(thread_history_error)
-    }
+    transaction.commit().await.map_err(thread_history_error)?;
     #[cfg(test)]
+    if let Some(started) = leaf_transaction_started
+        && let Some(timings) = LEAF_TRANSACTION_TIMINGS.lock().unwrap().get_mut(&thread_id)
     {
-        let result = transaction.commit().await.map_err(thread_history_error);
-        if result.is_ok()
-            && let Some(started) = leaf_transaction_started
-            && let Some(timings) = LEAF_TRANSACTION_TIMINGS.lock().unwrap().get_mut(&thread_id)
-        {
-            timings.push(started.elapsed());
-        }
-        result
+        timings.push(started.elapsed());
     }
+    if let Some((sender, coordination)) = subscriber {
+        if !verified || u64::try_from(verified_end).ok() != Some(next_offset) {
+            coordination
+                .turn_change_notifications_stopped
+                .store(true, Ordering::Relaxed);
+        } else {
+            sender(crate::TurnChange::Updated {
+                rollout,
+                range: expected_offset..verified_end,
+                changes: changed,
+            });
+        }
+    }
+    Ok(())
 }
 
 pub(super) async fn history_db_for_delete(
@@ -1204,7 +1214,9 @@ pub(super) async fn delete_threads(
         .await
         .map_err(thread_history_delete_error)?;
     if let Some(sender) = store.turn_changes.get() {
-        sender(crate::TurnChange::Deleted(rollout));
+        for &rollout in thread_ids {
+            sender(crate::TurnChange::Deleted(rollout));
+        }
     }
     Ok(())
 }
@@ -1240,7 +1252,7 @@ async fn apply_change_set(
     }
 
     for turn in changed_turns {
-        let turn_id = turn.turn_id;
+        let turn_id = &turn.turn_id;
         let error_json = turn
             .error
             .as_ref()
@@ -1378,7 +1390,7 @@ WHERE thread_id = ?
     }
 
     for change in changed_items {
-        let item = change.item;
+        let item = &change.item;
         let created_at_ms =
             item.started_at_ms
                 .or(fallback_created_at_ms)

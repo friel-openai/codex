@@ -19,6 +19,7 @@ use super::super::LocalThreadStore;
 use super::super::rollout_lineage::RolloutLineage;
 use super::super::rollout_lineage::RolloutLineageSegment;
 use super::super::thread_rollout_resolver::ResolvedThreadRollout;
+use super::TurnReadOptions;
 use super::segment_paging::LazyPage;
 use super::segment_paging::SegmentPage;
 use super::segment_paging::certified_full_turn_items;
@@ -118,6 +119,7 @@ pub(super) struct PhysicalHistoryPosition {
 }
 
 pub(super) struct StoredTurnRow {
+    pub metadata_position: Option<i64>,
     pub position: PhysicalHistoryPosition,
     pub turn_id: String,
     pub client_turn_id: Option<String>,
@@ -184,6 +186,13 @@ enum LegacyProjectionLookup {
 pub(in crate::local) async fn list_turns(
     store: &LocalThreadStore,
     params: ListTurnsParams,
+) -> ThreadStoreResult<TurnPage> {
+    list_turns_with_options(store, params, TurnReadOptions::default()).await
+}
+
+pub(in crate::local) async fn list_turns_with_options(
+    store: &LocalThreadStore,
+    params: ListTurnsParams,
     options: TurnReadOptions<'_>,
 ) -> ThreadStoreResult<TurnPage> {
     prepare_paginated_read(
@@ -195,19 +204,21 @@ pub(in crate::local) async fn list_turns(
     )
     .await?;
     validate_page_size(params.page_size)?;
-    if let Some(page) = page_certified_single_owner_turn_rows(store, &params).await? {
+    if let Some(page) = page_certified_single_owner_turn_rows(store, &params, options).await? {
         return match page {
             LazyPage::Page(page, lineage) => {
-                turns_from_page(store, params.items_view, &lineage, page).await
+                turns_from_page(store, &params, options, &lineage, page).await
             }
-            LazyPage::Full(lineage) => list_turns_from_lineage(store, params, &lineage).await,
+            LazyPage::Full(lineage) => {
+                list_turns_from_lineage(store, params, options, &lineage).await
+            }
         };
     }
-    if let Some(page) = source_backed_turns(store, &params).await? {
+    if let Some(page) = source_backed_turns(store, &params, options).await? {
         return Ok(page);
     }
     if let Some(lineage) = indexed_same_thread_lineage(store, params.thread_id).await? {
-        return list_turns_from_lineage(store, params, &lineage).await;
+        return list_turns_from_lineage(store, params, options, &lineage).await;
     }
     if matches!(params.sort_direction, crate::SortDirection::Desc)
         && params.page_size < i64::MAX as usize - 1
@@ -218,20 +229,23 @@ pub(in crate::local) async fn list_turns(
             params.cursor.as_deref(),
             params.page_size,
             params.items_view,
+            options,
             /*require_lookahead*/ true,
         )
         .await?
         {
             LazyPage::Page(page, lineage) => {
-                turns_from_page(store, params.items_view, &lineage, page).await
+                turns_from_page(store, &params, options, &lineage, page).await
             }
-            LazyPage::Full(lineage) => list_turns_from_lineage(store, params, &lineage).await,
+            LazyPage::Full(lineage) => {
+                list_turns_from_lineage(store, params, options, &lineage).await
+            }
         };
     }
     let lineage = store
         .resolve_rollout_lineage_for_history_page(params.thread_id)
         .await?;
-    list_turns_from_lineage(store, params, &lineage).await
+    list_turns_from_lineage(store, params, options, &lineage).await
 }
 
 /// Summary pointers and terminal state reconstructed from the selected rollout records.
@@ -458,13 +472,14 @@ fn normalize_inherited_fork_interruptions(
 async fn source_backed_turns(
     store: &LocalThreadStore,
     params: &ListTurnsParams,
+    options: TurnReadOptions<'_>,
 ) -> ThreadStoreResult<Option<TurnPage>> {
     let Some((graph, scan, root)) =
         uncertified_items::indexed_sources_with_root(store, params.thread_id).await?
     else {
         return Ok(None);
     };
-    let Some(page) = turns_from_sources(store, params, &graph, &scan, &root).await? else {
+    let Some(page) = turns_from_sources(store, params, options, &graph, &scan, &root).await? else {
         return Ok(None);
     };
     #[cfg(test)]
@@ -489,6 +504,7 @@ async fn source_backed_turns(
 async fn turns_from_sources(
     store: &LocalThreadStore,
     params: &ListTurnsParams,
+    options: TurnReadOptions<'_>,
     graph: &DiscoveredLineage,
     scan: &UncertifiedItemScan,
     root: &SourceScan,
@@ -548,6 +564,11 @@ async fn turns_from_sources(
     }
     let mut selected = initial
         .iter()
+        .filter(|(id, _)| {
+            options
+                .turn_id
+                .is_none_or(|requested| requested == id.as_str())
+        })
         .filter(|(_, turn)| {
             cursor.as_ref().is_none_or(|cursor| {
                 match (params.sort_direction, cursor.include_anchor) {
@@ -662,7 +683,15 @@ async fn turns_from_sources(
             TurnStatus::InProgress => StoredTurnStatus::InProgress,
         };
         output.push(StoredTurn {
+            metadata_position: None,
+            cursor: metadata_cursor(
+                params,
+                options,
+                &graph.lineage,
+                sqlite_integer(source.ordinal, "rollout ordinal")?,
+            )?,
             turn_id: id,
+            client_turn_id: metadata.client_turn_id.clone(),
             root_turn_id: metadata.root_turn_id.clone(),
             items: summary.into_iter().map(|(_, item)| item).collect(),
             items_view: params.items_view,
@@ -696,7 +725,7 @@ pub(in crate::local) async fn try_list_source_backed_turns(
     )
     .await?;
     validate_page_size(params.page_size)?;
-    source_backed_turns(store, params).await
+    source_backed_turns(store, params, TurnReadOptions::default()).await
 }
 
 pub(in crate::local) async fn resume_backwards_cursors(
@@ -732,6 +761,7 @@ pub(in crate::local) async fn resume_backwards_cursors(
             None,
             1,
             StoredTurnItemsView::NotLoaded,
+            TurnReadOptions::default(),
             /*require_lookahead*/ false,
         )
         .await?
@@ -769,12 +799,16 @@ pub(in crate::local) async fn resume_backwards_cursors(
     };
     let turns = page_turn_rows(
         pool,
-        thread_id,
         &lineage,
-        None,
-        1,
-        crate::SortDirection::Desc,
-        StoredTurnItemsView::NotLoaded,
+        &ListTurnsParams {
+            thread_id,
+            include_archived: true,
+            cursor: None,
+            page_size: 1,
+            sort_direction: crate::SortDirection::Desc,
+            items_view: StoredTurnItemsView::NotLoaded,
+        },
+        TurnReadOptions::default(),
     )
     .await?;
     let items = page_item_rows(pool, &lineage, &item_params).await?;
@@ -879,28 +913,45 @@ fn same_walked_prefix(left: &RolloutLineage, right: &RolloutLineage) -> bool {
 async fn list_turns_from_lineage(
     store: &LocalThreadStore,
     params: ListTurnsParams,
+    options: TurnReadOptions<'_>,
     lineage: &RolloutLineage,
 ) -> ThreadStoreResult<TurnPage> {
     let pool = store.thread_history_db().await?;
-    let page = page_turn_rows(
-        pool,
-        params.thread_id,
-        lineage,
-        params.cursor.as_deref(),
-        params.page_size,
-        params.sort_direction,
-        params.items_view,
-    )
-    .await?;
-    turns_from_page(store, params.items_view, lineage, page).await
+    let page = page_turn_rows(pool, lineage, &params, options).await?;
+    turns_from_page(store, &params, options, lineage, page).await
+}
+
+fn metadata_cursor(
+    params: &ListTurnsParams,
+    options: TurnReadOptions<'_>,
+    lineage: &RolloutLineage,
+    ordinal: i64,
+) -> ThreadStoreResult<Option<String>> {
+    if options.include_sources
+        && options.turn_id.is_none()
+        && params.items_view == StoredTurnItemsView::NotLoaded
+    {
+        serialize_cursor(
+            params.thread_id,
+            lineage.root_rollout_id(),
+            CursorScope::Turns,
+            ordinal,
+            true,
+        )
+        .map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 async fn turns_from_page(
     store: &LocalThreadStore,
-    items_view: StoredTurnItemsView,
+    params: &ListTurnsParams,
+    options: TurnReadOptions<'_>,
     lineage: &RolloutLineage,
     page: SegmentPage<StoredTurnRow>,
 ) -> ThreadStoreResult<TurnPage> {
+    let items_view = params.items_view;
     let pool = store.thread_history_db().await?;
     let mut turns = Vec::with_capacity(page.rows.len());
     for turn in page.rows {
@@ -917,19 +968,7 @@ async fn turns_from_page(
             }
             StoredTurnItemsView::Summary => turn.summary_items,
         };
-        let cursor = if options.include_sources
-            && options.turn_id.is_none()
-            && params.items_view == StoredTurnItemsView::NotLoaded
-        {
-            Some(serialize_cursor(
-                params.thread_id,
-                CursorScope::Turns,
-                turn.position.rollout_ordinal,
-                /*include_anchor*/ true,
-            )?)
-        } else {
-            None
-        };
+        let cursor = metadata_cursor(params, options, lineage, turn.position.rollout_ordinal)?;
         turns.push(StoredTurn {
             metadata_position: turn.metadata_position,
             cursor,
@@ -1123,7 +1162,16 @@ async fn try_source_backed_fork_pages(
             message: "selected rollout changed while reading fork history".to_string(),
         });
     }
-    let Some(turns) = turns_from_sources(store, turns, &graph, &scan, &root).await? else {
+    let Some(turns) = turns_from_sources(
+        store,
+        turns,
+        TurnReadOptions::default(),
+        &graph,
+        &scan,
+        &root,
+    )
+    .await?
+    else {
         return Ok(None);
     };
     let Some(items) = items_from_sources(
@@ -1978,7 +2026,10 @@ async fn list_segmented_legacy_turns_with_lookup(
             }
         };
         turns.push(StoredTurn {
+            metadata_position: None,
+            cursor: None,
             turn_id: turn.turn_id,
+            client_turn_id: turn.client_turn_id,
             root_turn_id: turn.root_turn_id,
             items,
             items_view: params.items_view,
@@ -2268,14 +2319,13 @@ async fn prepare_paginated_read(
         // access under the writer lock, then catch up the live rollout either way.
         let _guard = store.live_writer_locks.lock(thread_id).await;
         let indexed = check_index().await?;
-        if let Ok((recorder, rollout_id, ThreadHistoryMode::Paginated)) =
+        if let Ok((recorder, rollout_id, ThreadHistoryMode::Paginated, _)) =
             crate::local::live_writer::live_writer_parts(store, thread_id).await
             && recorder.has_flushed_creation_meta()
         {
-            // LineageWalk already projects each history page in rollback mode.
-            if store.config.sqlite.prefers_rollback_journal().await {
-                return Ok(());
-            }
+            recorder
+                .check_writer_failure()
+                .map_err(super::thread_history_error)?;
             return crate::local::thread_history_materialization::materialize_to_sqlite(
                 store,
                 rollout_id,
@@ -2450,6 +2500,7 @@ pub(super) fn stored_turn_row(row: sqlx::sqlite::SqliteRow) -> ThreadStoreResult
         .transpose()
         .map_err(super::thread_history_error)?;
     Ok(StoredTurnRow {
+        metadata_position: row.try_get("metadata_position")?,
         position: PhysicalHistoryPosition {
             rollout_ordinal: row.try_get("rollout_ordinal")?,
         },

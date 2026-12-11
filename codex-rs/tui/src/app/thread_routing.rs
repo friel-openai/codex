@@ -801,10 +801,9 @@ impl App {
                     .active_turn_id_for_thread(thread_id)
                     .await
                     .unwrap_or_default();
-                let (thread_event_store, channel_identity) = {
-                    let channel = self.ensure_thread_channel(thread_id);
-                    (Arc::clone(&channel.store), channel.identity())
-                };
+                let key = app_server.backend_id().thread(thread_id);
+                let thread_event_store = Arc::clone(&self.ensure_thread_channel(thread_id).store);
+                let app_event_tx = self.backend_completion_sender(key.backend_id);
                 self.reset_backtrack_state();
                 if !turn_id.is_empty() {
                     let mut store = thread_event_store.lock().await;
@@ -822,8 +821,6 @@ impl App {
                 }
                 let request_handle = app_server.request_handle();
                 let request_ids = [app_server.next_request_id(), app_server.next_request_id()];
-                // A reconnect can retain the channel but invalidate this interrupt.
-                let app_event_tx = self.backend_completion_sender(app_server.backend_id());
                 tokio::spawn(async move {
                     for (attempt, request_id) in request_ids.into_iter().enumerate() {
                         let result = request_handle
@@ -855,12 +852,22 @@ impl App {
                                     warning: codex_app_server_protocol::WarningNotification {
                                         thread_id: Some(thread_id.to_string()),
                                         message: format!("Failed to interrupt turn: {error}"),
-                                    });
-                                app_event_tx.send(AppEvent::ThreadNotification {
-                                    thread_id,
-                                    channel_identity,
-                                    notification,
+                                    },
+                                    displayed: Default::default(),
                                 });
+                                {
+                                    let mut store = thread_event_store.lock().await;
+                                    if matches!(request_handle, AppServerRequestHandle::Cloud(_))
+                                        && store.pending_interrupt_turn_id.as_ref()
+                                            == Some(&turn_id)
+                                    {
+                                        store.pending_interrupt_turn_id = None;
+                                    }
+                                    store.push_buffered_event(
+                                        ThreadBufferedEvent::InterruptFailure(Arc::clone(&failure)),
+                                    );
+                                }
+                                app_event_tx.send(AppEvent::ThreadInterruptFailed(failure));
                                 break;
                             }
                         }
@@ -1353,10 +1360,7 @@ impl App {
         let is_turn_started = matches!(notification, ServerNotification::TurnStarted(_));
         let is_thread_closed = matches!(notification, ServerNotification::ThreadClosed(_));
         let notification_status_change = SideParentStatusChange::for_notification(&notification);
-        let (sender, store) = {
-            let channel = self.ensure_thread_channel(thread_id);
-            (channel.sender.clone(), Arc::clone(&channel.store))
-        };
+        let store = Arc::clone(&self.ensure_thread_channel(thread_id).store);
         let (
             mut notification,
             previous_pending_status,
@@ -1610,16 +1614,11 @@ impl App {
         } else {
             None
         };
-        let (sender, store) = {
-            let channel = self.ensure_thread_channel(thread_id);
-            (channel.sender.clone(), Arc::clone(&channel.store))
-        };
-
-        let (should_send, pending_status, has_pending_approvals) = {
+        let store = Arc::clone(&self.ensure_thread_channel(thread_id).store);
+        let (pending_status, has_pending_approvals) = {
             let mut guard = store.lock().await;
             guard.push_request(request.clone());
             (
-                guard.active,
                 guard.side_parent_pending_status(),
                 guard.has_pending_thread_approvals(),
             )
@@ -1649,12 +1648,8 @@ impl App {
         thread_id: ThreadId,
         event: HistoryLookupResponse,
     ) -> Result<()> {
-        let (sender, store) = {
-            let channel = self.ensure_thread_channel(thread_id);
-            (channel.sender.clone(), Arc::clone(&channel.store))
-        };
-
-        let (should_send, has_pending_approvals) = {
+        let store = self.local_thread_event_store(thread_id);
+        let has_pending_approvals = {
             let mut guard = store.lock().await;
             // A live view already owns its received history entries.
             if (self.active_thread_id() != Some(thread_id)
@@ -1665,24 +1660,13 @@ impl App {
             {
                 guard.push_buffered_event(ThreadBufferedEvent::HistoryEntryResponse(event.clone()));
             }
-            (should_send, guard.has_pending_thread_approvals())
+            guard.has_pending_thread_approvals()
         };
-
-        if should_send {
-            match sender.try_send(ThreadBufferedEvent::HistoryEntryResponse(event)) {
-                Ok(()) => {}
-                Err(TrySendError::Full(event)) => {
-                    tokio::spawn(async move {
-                        if let Err(err) = sender.send(event).await {
-                            tracing::warn!("thread {thread_id} event channel closed: {err}");
-                        }
-                    });
-                }
-                Err(TrySendError::Closed(_)) => {
-                    tracing::warn!("thread {thread_id} event channel closed");
-                }
-            }
-        }
+        self.deliver_view_event(
+            thread_id,
+            &store,
+            ThreadBufferedEvent::HistoryEntryResponse(event),
+        );
         self.update_pending_thread_approval(thread_id, has_pending_approvals);
         Ok(())
     }
