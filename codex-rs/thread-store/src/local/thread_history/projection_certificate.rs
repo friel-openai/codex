@@ -424,9 +424,14 @@ impl ProjectionCertificate {
                     identity,
                 });
             }
-            let root_sha256 = if let Some(root) = sources.last()
+            let root_sha256 = if let Some(root) = sources.last_mut()
                 && root.path.extension().and_then(|value| value.to_str()) == Some("jsonl")
             {
+                // As for a fresh writer, the mutable root's EOF belongs to its
+                // identity, not to an immutable cutoff that survives appends.
+                if root.end_ordinal.is_none() && root.end_byte_offset == Some(root.identity.size) {
+                    root.end_byte_offset = None;
+                }
                 hash_leaf(&root.path, root.identity.size)
                     .await
                     .filter(|(_, _, _, identity)| identity == &root.identity)
