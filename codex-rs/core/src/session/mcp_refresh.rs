@@ -153,6 +153,13 @@ pub(super) struct McpRefreshInvalidationGuard<'a> {
 }
 
 impl McpRefreshInvalidationGuard<'_> {
+    pub(super) fn reloads_admitted_workers(&self) -> bool {
+        self.reasons.contains(&McpRefreshReason::McpConfigReloaded)
+            || self
+                .reasons
+                .contains(&McpRefreshReason::ExplicitInvalidation)
+    }
+
     pub(super) fn mark_published(&mut self) {
         self.published = true;
     }

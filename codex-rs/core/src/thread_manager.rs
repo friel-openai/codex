@@ -747,7 +747,7 @@ pub(crate) struct SecondaryCapturePause {
 pub(crate) struct StartupEnvironmentDiscovery {
     pub(crate) implicit_selection: bool,
     pub(crate) cold_resume: bool,
-    /// Ordinary local conversation does not await registry secondaries.
+    /// Ordinary conversations do not await unused thread-configured workers.
     pub(crate) defer_registry_secondaries: bool,
     /// Retain the first registration for saved, currently absent secondaries.
     pub(crate) capture_missing_secondaries: bool,
@@ -824,9 +824,9 @@ impl StartThreadOptions {
             .insert(StartupEnvironmentDiscovery {
                 implicit_selection,
                 cold_resume: false,
-                defer_registry_secondaries: implicit_selection,
-                capture_missing_secondaries: false,
-                require_late_worker_admission: false,
+                defer_registry_secondaries: true,
+                capture_missing_secondaries: !implicit_selection,
+                require_late_worker_admission: !implicit_selection,
                 optional_on_resume: Arc::default(),
                 default_registrations,
                 #[cfg(test)]
@@ -3117,12 +3117,10 @@ impl ThreadManager {
                 .is_none()
             && let Some(environments) = options.environments.as_mut()
         {
-            let defer_implicit_secondaries = implicit_saved_selection
-                && environments.first().is_some_and(|primary| {
-                    primary.environment_id == LOCAL_ENVIRONMENT_ID
-                        && primary.config == EnvironmentConfigState::FromThread
-                });
-            if defer_implicit_secondaries {
+            let defer_secondaries = environments.first().is_some_and(|primary| {
+                primary.config == EnvironmentConfigState::FromThread
+            });
+            if defer_secondaries && implicit_saved_selection {
                 // A fork inherits the parent's implicit default secondaries, not a new requirement
                 // that they be reachable before the child starts.
                 for selection in environments.iter_mut().skip(1) {
@@ -3136,9 +3134,9 @@ impl ThreadManager {
                 .insert(StartupEnvironmentDiscovery {
                     implicit_selection: implicit_saved_selection,
                     cold_resume: true,
-                    defer_registry_secondaries: defer_implicit_secondaries,
-                    capture_missing_secondaries: defer_implicit_secondaries,
-                    require_late_worker_admission: false,
+                    defer_registry_secondaries: defer_secondaries,
+                    capture_missing_secondaries: defer_secondaries,
+                    require_late_worker_admission: !implicit_saved_selection,
                     optional_on_resume: Arc::default(),
                     default_registrations: HashMap::new(),
                     #[cfg(test)]

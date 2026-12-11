@@ -15,6 +15,15 @@ use tokio_tungstenite::tungstenite::Message;
 #[test_case::test_case(true; "disabled_required_reload")]
 #[tokio::test]
 async fn invalidated_late_publication_revokes_captured_worker(disabled_required: bool) {
+    check_late_publication(Some(disabled_required)).await;
+}
+
+#[tokio::test]
+async fn unrelated_refresh_never_rereads_an_admitted_worker() {
+    check_late_publication(None).await;
+}
+
+async fn check_late_publication(disabled_required: Option<bool>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let address = listener.local_addr().expect("address");
     let read_started = Arc::new(Notify::new());
@@ -100,16 +109,14 @@ async fn invalidated_late_publication_revokes_captured_worker(disabled_required:
         ],
         ..Default::default()
     };
-    let desired = session
-        .latest_mcp_desired_state(
-            session.services.auth_manager.auth_cached(),
-            environments.clone(),
-        )
-        .await;
-    let selections = environments.all_selections();
-    let publication = {
+    let publish = || {
         let session = Arc::clone(&session);
+        let environments = environments.clone();
         tokio::spawn(async move {
+            let selections = environments.all_selections();
+            let desired = session
+                .latest_mcp_desired_state(session.services.auth_manager.auth_cached(), environments)
+                .await;
             let projection = session.services.mcp_manager.runtime_config_for_step(
                 &desired.config,
                 &session.services.mcp_thread_init,
@@ -135,9 +142,27 @@ async fn invalidated_late_publication_revokes_captured_worker(disabled_required:
                 .await
         })
     };
+    let publication = publish();
     tokio::time::timeout(Duration::from_secs(5), read_started.notified())
         .await
         .expect("target config read started");
+    let Some(disabled_required) = disabled_required else {
+        release_read.notify_one();
+        assert!(matches!(
+            publication.await.unwrap(),
+            McpPublishOutcome::Published
+        ));
+        assert!(!recovery.reuse_unrelated_mcp_pending());
+        // The executor is connected but will never answer another config read.
+        tokio::select! {
+            _ = read_started.notified() => panic!("refresh contacted the admitted worker"),
+            result = publish() => assert!(matches!(result.unwrap(), McpPublishOutcome::Published)),
+        }
+        assert!(!revoked.is_cancelled());
+        std::assert_eq!(process_starts.load(Ordering::Relaxed), 0);
+        server.abort();
+        return;
+    };
     if disabled_required {
         let original = session.get_config().await;
         let mut next = original.as_ref().clone();

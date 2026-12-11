@@ -1723,11 +1723,6 @@ impl CodexThread {
         self.session.restorable_thread_settings().await
     }
 
-    /// Returns the current bindings when an app client may be echoing coordinator defaults.
-    pub async fn restatable_environment_settings(&self) -> Option<TurnEnvironmentRequests> {
-        self.session.restatable_environment_settings().await
-    }
-
     /// Returns the MCP extensions declared by the client that created this runtime.
     pub fn client_mcp_extensions(&self) -> ClientMcpExtensions {
         self.session.services.client_mcp_extensions.clone()
