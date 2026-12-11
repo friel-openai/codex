@@ -623,6 +623,15 @@ enum SecondaryVerificationFailure {
     Unavailable,
 }
 
+/// Reason the requested worker was not verified. Never retain backend error text.
+#[derive(Debug)]
+pub(crate) enum OnDemandFailure {
+    Ineligible,
+    RegistrationChanged,
+    InstructionIo(std::io::ErrorKind),
+    Incomplete,
+}
+
 async fn verify_secondary_instructions(
     config: &Config,
     environment: &mut TurnEnvironment,
@@ -2289,31 +2298,7 @@ impl ThreadEnvironments {
         rejection: &TurnEnvironmentSelection,
         turn_id: &str,
         cancelled: &CancellationToken,
-    ) -> Result<Option<OnDemandGrantGuard>, std::io::ErrorKind> {
-        let mut instruction_failure = None;
-        let guard = self
-            .verify_requested_default_secondary_inner(
-                config,
-                rejection,
-                turn_id,
-                cancelled,
-                &mut instruction_failure,
-            )
-            .await;
-        match instruction_failure {
-            Some(error) => Err(error),
-            None => Ok(guard),
-        }
-    }
-
-    async fn verify_requested_default_secondary_inner(
-        &self,
-        config: &Arc<Config>,
-        rejection: &TurnEnvironmentSelection,
-        turn_id: &str,
-        cancelled: &CancellationToken,
-        instruction_failure: &mut Option<std::io::ErrorKind>,
-    ) -> Option<OnDemandGrantGuard> {
+    ) -> Result<OnDemandGrantGuard, OnDemandFailure> {
         let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
         let candidate = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2347,13 +2332,11 @@ impl ThreadEnvironments {
                         })
                 })
         };
-        let Some((turn, original)) = candidate else {
-            return None;
-        };
+        let (turn, original) = candidate.ok_or(OnDemandFailure::Ineligible)?;
         // Concurrent requests for the same selection share one verification and installation.
         let _guard = tokio::select! {
-            _ = cancelled.cancelled() => return None,
-            _ = tokio::time::sleep_until(deadline) => return None,
+            _ = cancelled.cancelled() => return Err(OnDemandFailure::Incomplete),
+            _ = tokio::time::sleep_until(deadline) => return Err(OnDemandFailure::Incomplete),
             guard = original.on_demand.lock() => guard,
         };
         let mut admission = {
@@ -2378,15 +2361,17 @@ impl ThreadEnvironments {
         };
         if admission.is_none() {
             let registration = tokio::select! {
-                _ = cancelled.cancelled() => return None,
-                _ = original.revoked.cancelled() => return None,
-                _ = tokio::time::sleep_until(deadline) => return None,
+                _ = cancelled.cancelled() => return Err(OnDemandFailure::Incomplete),
+                _ = original.revoked.cancelled() => return Err(OnDemandFailure::Incomplete),
+                _ = tokio::time::sleep_until(deadline) => return Err(OnDemandFailure::Incomplete),
                 registration = original.registration.wait() => registration,
             };
-            let Some(registration) = registration.filter(|registration| registration.is_remote())
-            else {
-                return None;
-            };
+            // An unfulfilled first-registration watch waits; None means the
+            // capture was cancelled or its original registration was dropped.
+            let registration = registration.ok_or(OnDemandFailure::RegistrationChanged)?;
+            if !registration.is_remote() {
+                return Err(OnDemandFailure::Incomplete);
+            }
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let pending = state
                 .default_secondary_admissions
@@ -2400,7 +2385,7 @@ impl ThreadEnvironments {
                     })
                 });
             let Some(index) = pending else {
-                return None;
+                return Err(OnDemandFailure::Incomplete);
             };
             let admissions = state
                 .default_secondary_admissions
@@ -2418,11 +2403,12 @@ impl ThreadEnvironments {
             admissions.secondaries.push(new.clone());
             admission = Some(new);
         }
-        let Some(admission) = admission else {
-            return None;
-        };
-        if !self.is_current_registration(&admission) || cancelled.is_cancelled() {
-            return None;
+        let admission = admission.ok_or(OnDemandFailure::Incomplete)?;
+        if !self.is_current_registration(&admission) {
+            return Err(OnDemandFailure::RegistrationChanged);
+        }
+        if cancelled.is_cancelled() {
+            return Err(OnDemandFailure::Incomplete);
         }
         if admission
             .verified
@@ -2432,20 +2418,13 @@ impl ThreadEnvironments {
             return admission
                 .on_demand_grant
                 .as_ref()
-                .and_then(OnDemandGrant::acquire);
+                .and_then(OnDemandGrant::acquire)
+                .ok_or(OnDemandFailure::Incomplete);
         }
         let verified = if original.background.is_some() {
-            match original
+            original
                 .verify_on_demand(config, &admission.selection, cancelled, deadline)
                 .await
-            {
-                Some(Ok(verified)) => Some(verified),
-                Some(Err(error)) => {
-                    *instruction_failure = Some(error);
-                    None
-                }
-                None => None,
-            }
         } else {
             let attempt = admission
                 .initial_recovery
@@ -2480,21 +2459,27 @@ impl ThreadEnvironments {
             .await
             .flatten();
             match verified {
-                Some(Ok(environment)) => Some((environment, attempt.revoked.clone())),
+                Some(Ok(environment)) => Some(Ok((environment, attempt.revoked.clone()))),
                 Some(Err(error))
                     if !cancelled.is_cancelled()
                         && self.is_current_registration(&admission)
                         && !attempt.authority.is_cancelled() =>
                 {
-                    *instruction_failure = Some(error);
-                    None
+                    Some(Err(error))
                 }
                 _ => None,
             }
         };
-        let Some((mut environment, revoked)) = verified else {
-            return None;
+        let incomplete = || {
+            if self.is_current_registration(&admission) {
+                OnDemandFailure::Incomplete
+            } else {
+                OnDemandFailure::RegistrationChanged
+            }
         };
+        let (mut environment, revoked) = verified
+            .ok_or_else(incomplete)?
+            .map_err(OnDemandFailure::InstructionIo)?;
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let index = state
             .default_secondary_admissions
@@ -2515,7 +2500,7 @@ impl ThreadEnvironments {
                 && environment.environment().check_connected_view().is_ok()
         }) else {
             revoked.cancel();
-            return None;
+            return Err(incomplete());
         };
         environment.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
             rejection: original.rejection.clone(),
@@ -2555,9 +2540,9 @@ impl ThreadEnvironments {
             requires_empty_mcp: !original.permits_execution(),
             state: Mutex::new(OnDemandGrantState::default()),
         });
-        let guard = OnDemandGrant::acquire(&grant)?;
+        let guard = OnDemandGrant::acquire(&grant).ok_or(OnDemandFailure::Incomplete)?;
         admission.on_demand_grant = Some(grant);
-        Some(guard)
+        Ok(guard)
     }
 
     /// Revoke grants installed after the turn's initial environment snapshot was captured.
@@ -3434,6 +3419,9 @@ impl TurnEnvironmentSnapshot {
         manager: &Arc<EnvironmentManager>,
     ) -> Vec<DefaultSecondaryEnvironment> {
         let limit = Arc::new(Semaphore::new(16));
+        // The inherited snapshot may retain a startup handle that has since resolved.
+        // Poll the captured handle without waiting or borrowing a worker grant.
+        let resolved = self.refresh_readiness();
         self.inherited_default_secondaries
             .iter()
             .filter_map(|inherited| {
@@ -3469,7 +3457,16 @@ impl TurnEnvironmentSnapshot {
                 } else {
                     // A late worker may have fewer roots than the child. Retain the
                     // child's read-only carveouts before permitting its first command.
-                    let primary = self.primary()?;
+                    let primary = resolved.primary()?;
+                    if primary.attachment.detached.is_cancelled()
+                        || !manager
+                            .get_environment(&primary.selection.environment_id)
+                            .is_some_and(|current| {
+                                Arc::ptr_eq(&current, &primary.attachment.environment)
+                            })
+                    {
+                        return None;
+                    }
                     let live = &primary.config().permission_profile;
                     if config.permission_profile != *live {
                         return None;
