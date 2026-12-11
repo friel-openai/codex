@@ -1207,6 +1207,15 @@ async fn source_backed_items_for_turns(
         || params.after_updated_at_ordinal.is_some()
         || params.before_updated_at_ordinal.is_some();
     if update_query {
+        if matches!(
+            params.position.as_ref(),
+            Some(ListItemsPosition::ItemAnchor { .. })
+        ) {
+            return Err(ThreadStoreError::InvalidRequest {
+                message: "item anchors require creation-order paging without an update boundary"
+                    .to_string(),
+            });
+        }
         if !uncertified_items::selected_has_subagent_boundary(store, params.thread_id).await? {
             return Ok(None);
         }
@@ -1221,15 +1230,6 @@ async fn source_backed_items_for_turns(
         {
             return Err(ThreadStoreError::InvalidRequest {
                 message: "update-ordinal item sorting requires an update boundary".to_string(),
-            });
-        }
-        if matches!(
-            params.position.as_ref(),
-            Some(ListItemsPosition::ItemAnchor { .. })
-        ) {
-            return Err(ThreadStoreError::InvalidRequest {
-                message: "item anchors require creation-order paging without an update boundary"
-                    .to_string(),
             });
         }
         for ordinal in [
