@@ -248,6 +248,8 @@ struct LiveRecorderEntry {
     /// Segment rotation installs this before shutting down the previous recorder so cancellation
     /// or a transient post-commit reopen failure cannot reuse a recorder whose task has exited.
     recovery: Option<LiveRecorderRecovery>,
+    /// The rename succeeded but its directory sync failed.
+    publication_uncertain: bool,
     // Rollout projection rows are keyed by immutable rollout ID, not the stable thread ID used
     // to find this live writer.
     rollout_id: ThreadId,
@@ -269,6 +271,21 @@ struct LiveRecorderEntry {
     // A resumed legacy writer rebuilds reducer state from complete canonical
     // lineage before its first append, not from bounded model context.
     legacy_history_builder_needs_rebuild: bool,
+}
+
+impl LiveRecorderEntry {
+    fn check_writer_failure(&self) -> ThreadStoreResult<()> {
+        if self.publication_uncertain {
+            return Err(ThreadStoreError::Conflict {
+                message: "rollout publication is indeterminate. Preserve history and restart before continuing".to_owned(),
+            });
+        }
+        self.recorder
+            .check_writer_failure()
+            .map_err(|error| ThreadStoreError::Internal {
+                message: error.to_string(),
+            })
+    }
 }
 
 #[derive(Default)]
@@ -1533,6 +1550,7 @@ impl LocalThreadStore {
                 entry.insert(LiveRecorderEntry {
                     recorder,
                     recovery: None,
+                    publication_uncertain: false,
                     rollout_id,
                     history_mode,
                     writer_lock,
