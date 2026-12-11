@@ -514,7 +514,28 @@ async fn record_initial_history_resumed_bare_turn_context_does_not_hydrate_previ
 {
     let (session, turn_context) = make_session_and_context().await;
     let previous_model = "previous-rollout-model";
-    let previous_context_item = rollout_context(&turn_context, previous_model);
+    let previous_context_item = TurnContextItem {
+        turn_id: Some(turn_context.sub_id.clone()),
+        root_turn_id: None,
+        direct_only_tool_namespaces: None,
+        disabled_plugin_ids: None,
+        #[allow(deprecated)]
+        cwd: turn_context.cwd.clone(),
+        approval_policy: turn_context.approval_policy(),
+        approvals_reviewer: None,
+        permission_profile: turn_context.permission_profile(),
+        active_permission_profile: None,
+        model: previous_model.to_string(),
+        comp_hash: None,
+        collaboration_mode: Some(turn_context.collaboration_mode()),
+        multi_agent_version: None,
+        realtime_active: Some(turn_context.realtime_active),
+        cyber_access_program: None,
+        effort: turn_context.reasoning_effort().cloned(),
+        service_tier: None,
+        model_profile: None,
+        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
+    };
     let rollout_items = vec![RolloutItem::TurnContext(previous_context_item)];
 
     let reconstructed = session
@@ -537,7 +558,14 @@ async fn record_initial_history_resumed_hydrates_previous_turn_settings_from_lif
     let previous_model = "previous-rollout-model";
     let mut previous_context_item = TurnContextItem {
         comp_hash: Some("comp-hash-a".to_string()),
-        ..rollout_context(&turn_context, previous_model)
+        collaboration_mode: Some(turn_context.collaboration_mode()),
+        multi_agent_version: None,
+        realtime_active: Some(turn_context.realtime_active),
+        cyber_access_program: None,
+        effort: turn_context.reasoning_effort().cloned(),
+        service_tier: None,
+        model_profile: None,
+        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
     };
     let turn_id = previous_context_item
         .turn_id
@@ -573,6 +601,8 @@ async fn reconstruct_history_rollback_keeps_history_and_metadata_in_sync_for_com
     let mut first_context_item = turn_context.to_turn_context_item();
     first_context_item.cyber_access_program = Some(CyberAccessProgram::DaybreakBlue);
     first_context_item.root_turn_id = Some("root-turn".to_owned());
+    first_context_item.service_tier = Some("priority".to_string());
+    first_context_item.model_profile = Some("balanced".to_string());
     let first_turn_id = first_context_item
         .turn_id
         .clone()
@@ -588,6 +618,8 @@ async fn reconstruct_history_rollback_keeps_history_and_metadata_in_sync_for_com
     rolled_back_context_item.model = "rolled-back-model".to_string();
     rolled_back_context_item.cyber_access_program = Some(CyberAccessProgram::DaybreakRed);
     rolled_back_context_item.root_turn_id = Some("rolled-back-root".to_owned());
+    rolled_back_context_item.service_tier = Some("standard".to_string());
+    rolled_back_context_item.model_profile = Some("alternate".to_string());
     let rolled_back_turn_id = rolled_back_context_item
         .turn_id
         .clone()
@@ -667,9 +699,23 @@ async fn reconstruct_history_rollback_keeps_history_and_metadata_in_sync_for_com
         })
     );
     assert_eq!(reconstructed.turn_attribution, Some(first_attribution));
+    let retained_context_item = reconstructed
+        .reference_context_item
+        .as_ref()
+        .expect("rollback should retain the previous turn context");
     assert_eq!(
-        reconstructed.reference_context_item,
-        Some(first_context_item)
+        retained_context_item.service_tier.as_deref(),
+        Some("priority")
+    );
+    assert_eq!(
+        retained_context_item.model_profile.as_deref(),
+        Some("balanced")
+    );
+    assert_eq!(
+        serde_json::to_value(&reconstructed.reference_context_item)
+            .expect("serialize reconstructed reference context item"),
+        serde_json::to_value(Some(first_context_item))
+            .expect("serialize expected reference context item")
     );
     assert_eq!(
         serde_json::to_value(reconstructed.world_state_baseline)
@@ -1683,7 +1729,24 @@ async fn record_initial_history_resumed_turn_context_after_compaction_reestablis
     let previous_model = "previous-rollout-model";
     let previous_context_item = TurnContextItem {
         root_turn_id: Some("root-turn".to_string()),
-        ..rollout_context(&turn_context, previous_model)
+        direct_only_tool_namespaces: None,
+        disabled_plugin_ids: None,
+        #[allow(deprecated)]
+        cwd: turn_context.cwd.clone(),
+        approval_policy: turn_context.approval_policy(),
+        approvals_reviewer: None,
+        permission_profile: turn_context.permission_profile(),
+        active_permission_profile: None,
+        model: previous_model.to_string(),
+        comp_hash: None,
+        collaboration_mode: Some(turn_context.collaboration_mode()),
+        multi_agent_version: None,
+        realtime_active: Some(turn_context.realtime_active),
+        cyber_access_program: None,
+        effort: turn_context.reasoning_effort().cloned(),
+        service_tier: None,
+        model_profile: None,
+        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
     };
     let previous_turn_id = previous_context_item
         .turn_id
@@ -1712,8 +1775,31 @@ async fn record_initial_history_resumed_turn_context_after_compaction_reestablis
         })
     );
     assert_eq!(
-        session.reference_context_item().await,
-        Some(previous_context_item)
+        serde_json::to_value(session.reference_context_item().await)
+            .expect("serialize seeded reference context item"),
+        serde_json::to_value(Some(TurnContextItem {
+            turn_id: Some(turn_context.sub_id.clone()),
+            root_turn_id: Some("root-turn".to_string()),
+            direct_only_tool_namespaces: None,
+            disabled_plugin_ids: None,
+            #[allow(deprecated)]
+            cwd: turn_context.cwd.clone(),
+            approval_policy: turn_context.approval_policy(),
+            approvals_reviewer: None,
+            permission_profile: turn_context.permission_profile(),
+            active_permission_profile: None,
+            model: previous_model.to_string(),
+            comp_hash: None,
+            collaboration_mode: Some(turn_context.collaboration_mode()),
+            multi_agent_version: None,
+            realtime_active: Some(turn_context.realtime_active),
+            cyber_access_program: None,
+            effort: turn_context.reasoning_effort().cloned(),
+            service_tier: None,
+            model_profile: None,
+            summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
+        }))
+        .expect("serialize expected reference context item")
     );
 }
 
@@ -1722,7 +1808,33 @@ async fn record_initial_history_resumed_aborted_turn_without_id_clears_active_tu
  {
     let (session, turn_context) = make_session_and_context().await;
     let previous_model = "previous-rollout-model";
-    let previous_context_item = rollout_context(&turn_context, previous_model);
+    let previous_context_item = TurnContextItem {
+        turn_id: Some(turn_context.sub_id.clone()),
+        root_turn_id: None,
+        direct_only_tool_namespaces: None,
+        disabled_plugin_ids: None,
+        #[allow(deprecated)]
+        cwd: turn_context.cwd.clone(),
+        approval_policy: turn_context.approval_policy(),
+        approvals_reviewer: None,
+        permission_profile: turn_context.permission_profile(),
+        active_permission_profile: None,
+        model: previous_model.to_string(),
+        comp_hash: None,
+        collaboration_mode: Some(turn_context.collaboration_mode()),
+        multi_agent_version: None,
+        realtime_active: Some(turn_context.realtime_active),
+        cyber_access_program: None,
+        effort: turn_context.reasoning_effort().cloned(),
+        service_tier: None,
+        model_profile: None,
+        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
+    };
+    let previous_turn_id = previous_context_item
+        .turn_id
+        .clone()
+        .expect("turn context should have turn_id");
+    let aborted_turn_id = "aborted-turn-without-id".to_string();
 
     let mut rollout_items = completed_user_turn_rollout(previous_context_item, Vec::new());
     rollout_items.extend([
@@ -1769,7 +1881,25 @@ async fn record_initial_history_resumed_unmatched_abort_preserves_active_turn_fo
     let unmatched_abort_turn_id = "other-turn".to_string();
     let current_context_item = TurnContextItem {
         turn_id: Some(current_turn_id.clone()),
-        ..rollout_context(&turn_context, current_model)
+        root_turn_id: None,
+        direct_only_tool_namespaces: None,
+        disabled_plugin_ids: None,
+        #[allow(deprecated)]
+        cwd: turn_context.cwd.clone(),
+        approval_policy: turn_context.approval_policy(),
+        approvals_reviewer: None,
+        permission_profile: turn_context.permission_profile(),
+        active_permission_profile: None,
+        model: current_model.to_string(),
+        comp_hash: None,
+        collaboration_mode: Some(turn_context.collaboration_mode()),
+        multi_agent_version: None,
+        realtime_active: Some(turn_context.realtime_active),
+        cyber_access_program: None,
+        effort: turn_context.reasoning_effort().cloned(),
+        service_tier: None,
+        model_profile: None,
+        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
     };
 
     let mut rollout_items = completed_user_turn_rollout(previous_context_item, Vec::new());
@@ -1816,7 +1946,33 @@ async fn record_initial_history_resumed_trailing_incomplete_turn_compaction_clea
  {
     let (session, turn_context) = make_session_and_context().await;
     let previous_model = "previous-rollout-model";
-    let previous_context_item = rollout_context(&turn_context, previous_model);
+    let previous_context_item = TurnContextItem {
+        turn_id: Some(turn_context.sub_id.clone()),
+        root_turn_id: None,
+        direct_only_tool_namespaces: None,
+        disabled_plugin_ids: None,
+        #[allow(deprecated)]
+        cwd: turn_context.cwd.clone(),
+        approval_policy: turn_context.approval_policy(),
+        approvals_reviewer: None,
+        permission_profile: turn_context.permission_profile(),
+        active_permission_profile: None,
+        model: previous_model.to_string(),
+        comp_hash: None,
+        collaboration_mode: Some(turn_context.collaboration_mode()),
+        multi_agent_version: None,
+        realtime_active: Some(turn_context.realtime_active),
+        cyber_access_program: None,
+        effort: turn_context.reasoning_effort().cloned(),
+        service_tier: None,
+        model_profile: None,
+        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
+    };
+    let previous_turn_id = previous_context_item
+        .turn_id
+        .clone()
+        .expect("turn context should have turn_id");
+    let incomplete_turn_id = "trailing-incomplete-turn".to_string();
 
     let mut rollout_items = completed_user_turn_rollout(previous_context_item, Vec::new());
     rollout_items.extend([
@@ -1880,7 +2036,34 @@ async fn record_initial_history_resumed_replaced_incomplete_compacted_turn_clear
  {
     let (session, turn_context) = make_session_and_context().await;
     let previous_model = "previous-rollout-model";
-    let previous_context_item = rollout_context(&turn_context, previous_model);
+    let previous_context_item = TurnContextItem {
+        turn_id: Some(turn_context.sub_id.clone()),
+        root_turn_id: None,
+        direct_only_tool_namespaces: None,
+        disabled_plugin_ids: None,
+        #[allow(deprecated)]
+        cwd: turn_context.cwd.clone(),
+        approval_policy: turn_context.approval_policy(),
+        approvals_reviewer: None,
+        permission_profile: turn_context.permission_profile(),
+        active_permission_profile: None,
+        model: previous_model.to_string(),
+        comp_hash: None,
+        collaboration_mode: Some(turn_context.collaboration_mode()),
+        multi_agent_version: None,
+        realtime_active: Some(turn_context.realtime_active),
+        cyber_access_program: None,
+        effort: turn_context.reasoning_effort().cloned(),
+        service_tier: None,
+        model_profile: None,
+        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
+    };
+    let previous_turn_id = previous_context_item
+        .turn_id
+        .clone()
+        .expect("turn context should have turn_id");
+    let compacted_incomplete_turn_id = "compacted-incomplete-turn".to_string();
+    let replacing_turn_id = "replacing-turn".to_string();
 
     let mut rollout_items = completed_user_turn_rollout(previous_context_item, Vec::new());
     rollout_items.extend([
