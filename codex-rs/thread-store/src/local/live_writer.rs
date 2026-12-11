@@ -305,13 +305,7 @@ pub(super) async fn resume_thread(
     let checkpoint = if matches!(history_mode, ThreadHistoryMode::Paginated) {
         let rollout_id =
             codex_rollout::rollout_id_from_path(&rollout_path).unwrap_or(params.thread_id);
-        super::thread_history::projection_state(store, rollout_id)
-            .await?
-            .map(|state| HistoryPosition {
-                thread_id: rollout_id,
-                end_byte_offset: state.next_byte_offset,
-                end_ordinal_exclusive: state.next_ordinal,
-            })
+        history_checkpoint(store, rollout_id).await?
     } else {
         None
     };
@@ -481,6 +475,20 @@ pub(super) async fn resume_thread(
         entry.legacy_history_builder_needs_rebuild = projection_complete;
     }
     Ok((history, writer_id))
+}
+
+/// Returns the committed boundary for this physical rollout, independent of the stable thread ID.
+pub(super) async fn history_checkpoint(
+    store: &LocalThreadStore,
+    rollout_id: RolloutId,
+) -> ThreadStoreResult<Option<HistoryPosition>> {
+    Ok(super::thread_history::projection_state(store, rollout_id)
+        .await?
+        .map(|state| HistoryPosition {
+            thread_id: rollout_id,
+            end_byte_offset: state.next_byte_offset,
+            end_ordinal_exclusive: state.next_ordinal,
+        }))
 }
 
 /// Returns the authoritative selected path without requiring a paginated rollout to parse first.
