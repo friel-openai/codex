@@ -122,6 +122,100 @@ async fn wait_for_optional_secondary_verification(
     Ok(())
 }
 
+async fn register_inert_restart_workers(
+    app: &mut TestAppServer,
+    address: std::net::SocketAddr,
+) -> Result<()> {
+    for index in 0..37 {
+        let request = app
+            .send_raw_request(
+                "environment/add",
+                Some(json!({
+                    "environmentId": format!("inert-{index:02}"),
+                    "execServerUrl": format!("ws://{address}"),
+                })),
+            )
+            .await?;
+        let _: serde_json::Value =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    }
+    Ok(())
+}
+
+async fn saved_restart_worker(
+    path: &Path,
+    environment_id: &str,
+) -> Result<(serde_json::Value, bool, bool, Vec<serde_json::Value>)> {
+    let history = RolloutRecorder::get_rollout_history(path).await?;
+    let settings = history
+        .get_rollout_items()
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
+                Some(&event.thread_settings)
+            }
+            _ => None,
+        })
+        .context("saved thread settings")?;
+    eprintln!(
+        "saved active permission profile: {}",
+        serde_json::to_value(&settings.active_permission_profile)?
+    );
+    let selections = settings
+        .environments
+        .as_ref()
+        .context("saved environment selections")?;
+    let selection = selections
+        .environments
+        .iter()
+        .find(|selection| selection.environment_id == environment_id)
+        .context("saved worker selection")?;
+    Ok((
+        serde_json::to_value(selection)?["config_source"].clone(),
+        selection.startup_unavailable,
+        selections.implicit_selection,
+        selections
+            .environments
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<std::result::Result<_, _>>()?,
+    ))
+}
+
+async fn saved_restart_settings(path: &Path) -> Result<ThreadSettingsSnapshot> {
+    RolloutRecorder::get_rollout_history(path)
+        .await?
+        .get_rollout_items()
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
+                Some(event.thread_settings.clone())
+            }
+            _ => None,
+        })
+        .context("saved child settings")
+}
+
+fn response_input_contains_call_output(
+    request: &wiremock::Request,
+    call_id: &str,
+    text: Option<&str>,
+) -> bool {
+    serde_json::from_slice::<serde_json::Value>(&request.body)
+        .ok()
+        .and_then(|body| body["input"].as_array().cloned())
+        .is_some_and(|input| {
+            input.iter().any(|item| {
+                item["type"] == "custom_tool_call_output"
+                    && item["call_id"] == call_id
+                    && text
+                        .is_none_or(|text| item["output"].to_string().to_lowercase().contains(text))
+            })
+        })
+}
+
 #[tokio::test]
 async fn thread_start_reports_selected_environment_metadata() -> Result<()> {
     let server = responses::start_mock_server().await;
@@ -943,14 +1037,73 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
 }
 
 /// A native child's triggering mailbox turns must reverify the parent's default worker.
-#[test_case::test_case(false, false; "fresh_unsubscribe")]
-#[test_case::test_case(true, false; "fork_unsubscribe")]
-#[test_case::test_case(false, true; "fresh_residency")]
-#[test_case::test_case(true, true; "fork_residency")]
+#[test_case::test_case(false, false, false, true, false, 0, false, false, false, false, false; "fresh_unsubscribe")]
+#[test_case::test_case(true, false, false, true, false, 0, false, false, false, false, false; "fork_unsubscribe")]
+#[test_case::test_case(false, true, false, true, false, 0, false, false, false, false, false; "fresh_residency")]
+#[test_case::test_case(true, true, false, true, false, 0, false, false, false, false, false; "fork_residency")]
+#[test_case::test_case(false, false, true, true, false, 0, false, false, false, false, false; "fresh_restart")]
+#[test_case::test_case(false, false, true, false, true, 0, false, false, false, false, false; "registered_unprimed_restart")]
+#[test_case::test_case(false, false, true, false, true, 1, false, false, false, false, false; "explicit_restart")]
+#[test_case::test_case(false, false, true, false, true, 0, true, false, false, false, false; "many_workers_restart")]
+#[test_case::test_case(false, false, true, false, true, 0, true, true, false, false, false; "slow_workers_restart")]
+#[test_case::test_case(false, false, true, false, true, 0, false, false, true, false, false; "managed_restart")]
+#[test_case::test_case(false, false, true, false, true, 0, false, false, false, true, false; "parent_then_child_restart")]
+#[test_case::test_case(false, false, true, false, true, 0, true, true, false, true, false; "slow_parent_then_child_restart")]
+#[test_case::test_case(false, false, true, false, true, 1, false, false, false, true, true; "ordering_local_worker_held")]
+#[test_case::test_case(false, false, true, false, true, 2, false, false, false, true, false; "ordering_worker_local_connected")]
+#[test_case::test_case(false, false, true, false, true, 2, false, false, false, true, true; "ordering_worker_local_held")]
+#[test_case::test_case(false, false, true, false, true, 3, false, false, false, true, false; "ordering_worker_only_connected")]
+#[test_case::test_case(false, false, true, false, true, 3, false, false, false, true, true; "ordering_worker_only_held")]
+#[test_case::test_case(false, false, true, false, true, 1, false, false, false, true, false; "ordering_local_worker_connected")]
+#[test_case::test_case(false, false, true, false, true, 4, false, false, false, false, false; "priority_implicit_connected")]
+#[test_case::test_case(false, false, true, false, true, 5, false, false, false, true, false; "priority_local_worker_after_cold_resume")]
+#[test_case::test_case(false, false, true, false, true, 6, false, false, false, true, false; "creation_implicit_after_cold_resume")]
+#[test_case::test_case(false, false, true, false, true, 7, false, false, false, true, false; "creation_worker_local_after_cold_resume")]
+#[test_case::test_case(false, false, true, false, true, 8, false, false, false, true, false; "creation_worker_only_after_cold_resume")]
+#[test_case::test_case(false, false, true, false, true, 9, false, false, false, true, false; "creation_different_worker_cwd_after_cold_resume")]
+#[test_case::test_case(false, false, true, false, true, 10, false, false, false, false, false; "creation_subagent_thread_environments_implicit")]
+#[test_case::test_case(false, false, true, false, true, 11, false, false, false, true, false; "creation_subagent_thread_environments_after_cold_resume")]
+#[test_case::test_case(false, false, true, false, true, 12, false, false, false, false, false; "priority_changed_permission_profile_denied")]
+#[test_case::test_case(false, false, true, false, true, 13, false, false, false, false, false; "priority_changed_profile_identity_denied")]
+#[test_case::test_case(false, false, true, false, true, 14, false, false, false, true, false; "priority_named_workspace_profile")]
+#[test_case::test_case(false, false, true, false, true, 15, false, false, false, true, false; "priority_legacy_workspace_profile")]
+#[test_case::test_case(false, false, true, false, true, 16, false, false, false, false, false; "priority_disjoint_worker_roots_denied")]
+#[test_case::test_case(false, false, true, false, true, 17, false, false, false, false, false; "priority_live_parent_profile_change_denied")]
+#[test_case::test_case(false, false, true, false, true, 18, false, false, false, true, false; "priority_explicit_read_only_profile")]
+#[test_case::test_case(false, false, true, false, true, 19, false, false, false, true, false; "priority_custom_profile_roots")]
+#[test_case::test_case(false, false, true, false, true, 20, false, false, false, false, false; "priority_deleted_profile_denied")]
+#[test_case::test_case(false, false, true, false, true, 21, false, false, false, true, false; "priority_named_profile_without_rejection")]
+#[test_case::test_case(false, false, true, false, true, 23, false, false, false, false, false; "priority_managed_requirement_denies_saved_write")]
+#[test_case::test_case(false, false, true, false, true, 24, false, false, false, false, false; "priority_managed_profile_id_denied")]
+#[test_case::test_case(false, false, true, false, true, 25, false, false, false, false, false; "priority_managed_profile_narrowed")]
+#[test_case::test_case(false, false, true, false, true, 26, false, false, false, false, false; "priority_managed_id_denies_legacy_write")]
+#[test_case::test_case(false, false, true, false, true, 27, false, false, false, false, false; "priority_managed_ancestor_narrowed")]
+#[test_case::test_case(true, false, true, false, true, 28, false, false, false, false, false; "priority_default_fork_restart")]
+#[test_case::test_case(true, false, true, false, true, 29, false, false, false, false, false; "priority_default_fork_direct_resume")]
+#[test_case::test_case(true, false, true, false, true, 30, false, false, false, false, false; "priority_changed_profile_direct_resume_denied")]
+#[test_case::test_case(true, false, true, false, true, 31, false, false, false, false, false; "priority_changed_approval_direct_resume")]
+#[test_case::test_case(true, false, true, false, true, 32, false, false, false, false, false; "priority_direct_child_before_parent_turn_denied")]
+#[test_case::test_case(true, false, true, false, true, 33, false, false, false, false, false; "priority_direct_resume_then_parent_narrows_denied")]
+#[test_case::test_case(true, false, true, false, true, 34, false, false, false, true, false; "priority_start_workspace_write_current_default_denies")]
+#[test_case::test_case(true, false, true, false, true, 35, false, false, false, true, false; "priority_start_read_only_same_roots")]
+#[test_case::test_case(true, false, true, false, true, 36, false, false, false, true, false; "priority_start_workspace_write_strict_config_denies")]
+#[test_case::test_case(true, false, true, false, true, 37, false, false, false, true, false; "priority_resume_workspace_write_override")]
+#[test_case::test_case(true, false, true, false, true, 38, false, false, false, true, false; "priority_named_workspace_parent_legacy_child")]
+#[test_case::test_case(true, false, true, false, true, 39, false, false, false, true, false; "priority_named_workspace_parent_then_narrows_denied")]
+#[test_case::test_case(true, false, true, false, true, 40, false, false, false, true, false; "priority_named_workspace_parent_disjoint_worker_denied")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
     fork: bool,
     residency: bool,
+    restart: bool,
+    parent_uses_worker: bool,
+    dynamic_registration: bool,
+    selection_order: u8,
+    many_workers: bool,
+    slow_workers: bool,
+    managed: bool,
+    parent_after_restart: bool,
+    held_at_start: bool,
 ) -> Result<()> {
     use codex_app_server_protocol::ClientRequest;
     use tokio_tungstenite::accept_hdr_async;
@@ -960,161 +1113,514 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
     use tokio_tungstenite::tungstenite::http::StatusCode;
     use tokio_util::task::AbortOnDropHandle;
 
+    let changed_approval = selection_order == 31;
+    let pre_parent_child_turn = selection_order == 32;
+    let explicit_start_workspace = matches!(selection_order, 34 | 36..=40);
+    let explicit_start_read_only = selection_order == 35;
+    let strict_current_default = selection_order == 36;
+    let explicit_resume_workspace = selection_order == 37;
+    let named_resume_workspace = matches!(selection_order, 38..=40);
+    let named_parent_then_narrows = selection_order == 39;
+    let named_disjoint_worker = selection_order == 40;
+    let expected_default_denial = matches!(selection_order, 34 | 36);
+    let direct_resume = matches!(selection_order, 29..=33);
+    let selection_order = match selection_order {
+        30 => 12,
+        31 | 32 => 29,
+        33 => 17,
+        34 | 36..=40 => 15,
+        35 => 18,
+        order => order,
+    };
     const REMOTE_ID: &str = "child-worker";
+    let explicit_selection =
+        named_disjoint_worker || matches!(selection_order, 1..=3 | 5 | 7..=9 | 11 | 16 | 21);
+    let initially_connected = selection_order != 0;
+    let cold_before_spawn = matches!(selection_order, 5..=9 | 11 | 16);
     let server = responses::start_mock_server().await;
     let codex_home = TempDir::new()?;
+    let isolated_home = codex_home.path().to_str().context("UTF-8 test home")?;
     let workspace_dir = TempDir::new()?;
     let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
+    let worker_workspace_dir = TempDir::new()?;
+    let worker_workspace = if named_disjoint_worker || matches!(selection_order, 9 | 16) {
+        worker_workspace_dir
+            .path()
+            .to_path_buf()
+            .abs()
+            .canonicalize()?
+    } else {
+        workspace.clone()
+    };
     std::fs::write(workspace.join("AGENTS.md"), "local child test instructions")?;
-    let remote_source = PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?;
+    let remote_source = PathUri::from_abs_path(&worker_workspace).join("AGENTS.override.md")?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
-    std::fs::write(
-        codex_home.path().join("environments.toml"),
-        format!(
-            "[[environments]]\nid = {REMOTE_ID:?}\nurl = \"ws://{}\"\n",
-            listener.local_addr()?
-        ),
-    )?;
-    MockResponsesConfig::new(&server.uri())
+    let worker_addr = listener.local_addr()?;
+    let inert_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let inert_addr = inert_listener.local_addr()?;
+    let stall_workers = Arc::new(AtomicBool::new(false));
+    let stalled_requests = Arc::new(AtomicUsize::new(0));
+    let stall_flag = Arc::clone(&stall_workers);
+    let stall_count = Arc::clone(&stalled_requests);
+    let _inert = AbortOnDropHandle::new(tokio::spawn(async move {
+        while let Ok((stream, _)) = inert_listener.accept().await {
+            if !stall_flag.load(Ordering::Relaxed) {
+                drop(stream);
+                continue;
+            }
+            let stall_count = Arc::clone(&stall_count);
+            tokio::spawn(async move {
+                let result: Result<()> = async {
+                    let mut websocket = tokio_tungstenite::accept_async(stream).await?;
+                    let initialize = read_exec_server_json(&mut websocket).await?;
+                    websocket.send(Message::Text(json!({"id": initialize["id"], "result": {"sessionId": "stalled"}}).to_string().into())).await?;
+                    let _ = read_exec_server_json(&mut websocket).await?;
+                    let info = read_exec_server_json(&mut websocket).await?;
+                    websocket.send(Message::Text(json!({"id": info["id"], "result": {"shell": {"name": "bash", "path": "/bin/bash"}, "capabilities": {"environmentConfigRead": true}}}).to_string().into())).await?;
+                    let _ = read_exec_server_json(&mut websocket).await?;
+                    stall_count.fetch_add(1, Ordering::Relaxed);
+                    while read_exec_server_json(&mut websocket).await.is_ok() {}
+                    Ok(())
+                }.await;
+                let _ = result;
+            });
+        }
+    }));
+    if !dynamic_registration {
+        std::fs::write(
+            codex_home.path().join("environments.toml"),
+            format!(
+                "[[environments]]\nid = {REMOTE_ID:?}\nurl = \"ws://{}\"\n",
+                worker_addr
+            ),
+        )?;
+    }
+    let mock_config = MockResponsesConfig::new(&server.uri())
         .with_model("gpt-5.5")
-        .with_sandbox_mode("danger-full-access")
-        .with_approval_policy("never")
+        .with_sandbox_mode(if managed {
+            "workspace-write"
+        } else if selection_order >= 4 {
+            "read-only"
+        } else {
+            "danger-full-access"
+        })
+        .with_approval_policy(if selection_order >= 4 {
+            "on-request"
+        } else {
+            "never"
+        })
         .with_provider_config("supports_websockets = false")
-        .with_root_config("thread_unload_delay_secs = 0")
         .with_extra_config(
             "[features.multi_agent_v2]\nenabled = true\nmax_concurrent_threads_per_session = 2",
         )
         .enable_feature(Feature::CodeMode)
         .enable_feature(Feature::CodeModeHost)
-        .disable_feature(Feature::ShellSnapshot)
-        .write(codex_home.path())?;
+        .disable_feature(Feature::ShellSnapshot);
+    let mock_config = if matches!(selection_order, 10 | 11) {
+        mock_config.enable_feature(Feature::SubagentThreadEnvironments)
+    } else {
+        mock_config
+    };
+    let mock_config = if selection_order < 4 {
+        mock_config.with_root_config("thread_unload_delay_secs = 0")
+    } else {
+        mock_config
+    };
+    mock_config.write(codex_home.path())?;
+    // The cache helper loads without managed requirements, so create the cache before
+    // adding test profiles that extend a managed requirement.
     write_models_cache(codex_home.path()).await?;
-
-    let (allow_attach, mut attach_allowed) = oneshot::channel();
-    let initial = AbortOnDropHandle::new(tokio::spawn(async move {
-        loop {
-            let (stream, _) = tokio::select! {
-                biased;
-                allowed = &mut attach_allowed => {
-                    allowed?;
-                    return Ok::<_, anyhow::Error>(listener);
-                }
-                connection = listener.accept() => connection?,
-            };
-            let rejected = accept_hdr_async(stream, |_: &Request, _: Response| {
-                let mut response = ErrorResponse::new(None);
-                *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
-                Err(response)
-            })
-            .await;
-            assert!(rejected.is_err());
+    if selection_order >= 4 {
+        let path = codex_home.path().join("config.toml");
+        let mut config: toml::Value = toml::from_str(&std::fs::read_to_string(&path)?)?;
+        let root = config.as_table_mut().context("test config table")?;
+        root.remove("sandbox_mode");
+        root.remove("approval_policy");
+        if changed_approval {
+            root.insert(
+                "approval_policy".to_string(),
+                toml::Value::String("never".to_string()),
+            );
         }
-    }));
+        if matches!(selection_order, 14 | 16 | 17 | 21 | 23 | 24) {
+            root.insert(
+                "default_permissions".to_string(),
+                toml::Value::String(":workspace".to_string()),
+            );
+        }
+        if matches!(selection_order, 15 | 26) && !explicit_start_workspace {
+            root.insert(
+                "sandbox_mode".to_string(),
+                toml::Value::String("workspace-write".to_string()),
+            );
+        }
+        if selection_order == 18 && !explicit_start_read_only {
+            root.insert(
+                "sandbox_mode".to_string(),
+                toml::Value::String("read-only".to_string()),
+            );
+        }
+        if matches!(selection_order, 19 | 20) {
+            let mut roots = toml::Table::new();
+            roots.insert(
+                worker_workspace_dir
+                    .path()
+                    .to_str()
+                    .context("UTF-8 profile root")?
+                    .to_string(),
+                toml::Value::Boolean(true),
+            );
+            let mut profile = toml::Table::new();
+            profile.insert(
+                "extends".to_string(),
+                toml::Value::String(":workspace".to_string()),
+            );
+            profile.insert("workspace_roots".to_string(), toml::Value::Table(roots));
+            let mut profiles = toml::Table::new();
+            profiles.insert("child-test".to_string(), toml::Value::Table(profile));
+            root.insert("permissions".to_string(), toml::Value::Table(profiles));
+            root.insert(
+                "default_permissions".to_string(),
+                toml::Value::String("child-test".to_string()),
+            );
+        }
+        if selection_order == 27 {
+            let mut profile = toml::Table::new();
+            profile.insert(
+                "extends".to_string(),
+                toml::Value::String("managed-base".to_string()),
+            );
+            let mut profiles = toml::Table::new();
+            profiles.insert("user-child".to_string(), toml::Value::Table(profile));
+            root.insert("permissions".to_string(), toml::Value::Table(profiles));
+            root.insert(
+                "default_permissions".to_string(),
+                toml::Value::String("user-child".to_string()),
+            );
+        }
+        std::fs::write(path, toml::to_string(&config)?)?;
+    }
+    if selection_order == 25 {
+        std::fs::write(
+            codex_home.path().join("requirements.toml"),
+            "allowed_permission_profiles = { managed-child = true }\ndefault_permissions = \"managed-child\"\n[permissions.managed-child]\nextends = \":workspace\"\n",
+        )?;
+    }
+    if selection_order == 27 {
+        std::fs::write(
+            codex_home.path().join("requirements.toml"),
+            "allowed_permission_profiles = { user-child = true }\ndefault_permissions = \"user-child\"\n[permissions.managed-base]\nextends = \":workspace\"\n",
+        )?;
+    }
+    let requests = Arc::new(InstructionDiscoveryRequests::default());
+    let instructions = Arc::new(std::sync::Mutex::new(
+        "parent worker instructions".to_string(),
+    ));
+    let startup_gate = Arc::new(Semaphore::new(0));
+    let mut stop = None;
+    let mut executor = None;
+    let initial = if initially_connected {
+        let (next_stop, stopped) = oneshot::channel();
+        stop = Some(next_stop);
+        executor = Some(AbortOnDropHandle::new(tokio::spawn(
+            serve_instruction_discovery_executor(
+                listener,
+                InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+                    source: remote_source.clone(),
+                    instructions: Arc::clone(&instructions),
+                    gate: held_at_start.then(|| Arc::clone(&startup_gate)),
+                },
+                Arc::clone(&requests),
+                stopped,
+            ),
+        )));
+        None
+    } else {
+        let (allow_attach, mut attach_allowed) = oneshot::channel();
+        let initial = AbortOnDropHandle::new(tokio::spawn(async move {
+            loop {
+                let (stream, _) = tokio::select! {
+                    biased;
+                    allowed = &mut attach_allowed => {
+                        allowed?;
+                        return Ok::<_, anyhow::Error>(listener);
+                    }
+                    connection = listener.accept() => connection?,
+                };
+                let rejected = accept_hdr_async(stream, |_: &Request, _: Response| {
+                    let mut response = ErrorResponse::new(None);
+                    *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+                    Err(response)
+                })
+                .await;
+                assert!(rejected.is_err());
+            }
+        }));
+        Some((allow_attach, initial))
+    };
     let mut app = TestAppServer::builder()
         .with_codex_home(codex_home.path())
+        .with_env_overrides(&[("HOME", Some(isolated_home)), ("SHELL", Some("/bin/bash"))])
         .without_auto_env()
         .with_json_logging(
             "warn,codex_core::environment_selection=debug,codex_core::agent::control::residency=debug",
         )
         .build_initialized()
         .await?;
+    if dynamic_registration {
+        let request = app
+            .send_raw_request(
+                "environment/add",
+                Some(json!({"environmentId": REMOTE_ID, "execServerUrl": format!("ws://{worker_addr}")})),
+            )
+            .await?;
+        let _: serde_json::Value =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    }
+    if many_workers {
+        register_inert_restart_workers(&mut app, inert_addr).await?;
+    }
     let start_id = app
         .send_thread_start_request(ThreadStartParams {
             cwd: Some(workspace.to_string_lossy().into_owned()),
+            sandbox: if explicit_start_workspace {
+                Some(codex_app_server_protocol::SandboxMode::WorkspaceWrite)
+            } else if explicit_start_read_only {
+                Some(codex_app_server_protocol::SandboxMode::ReadOnly)
+            } else {
+                None
+            },
+            environments: explicit_selection.then(|| {
+                (if named_disjoint_worker {
+                    vec![LOCAL_ENVIRONMENT_ID, REMOTE_ID]
+                } else {
+                    match selection_order {
+                        1 | 5 | 9 | 11 | 16 | 21 => vec![LOCAL_ENVIRONMENT_ID, REMOTE_ID],
+                        2 | 7 => vec![REMOTE_ID, LOCAL_ENVIRONMENT_ID],
+                        3 | 8 => vec![REMOTE_ID],
+                        _ => unreachable!(),
+                    }
+                })
+                .into_iter()
+                .map(|environment_id| {
+                    let cwd = if environment_id == REMOTE_ID {
+                        &worker_workspace
+                    } else {
+                        &workspace
+                    };
+                    TurnEnvironmentParams {
+                        environment_id: environment_id.to_string(),
+                        cwd: LegacyAppPathString::from_abs_path(cwd),
+                        runtime_workspace_roots: Some(vec![LegacyAppPathString::from_abs_path(
+                            cwd,
+                        )]),
+                    }
+                })
+                .collect()
+            }),
             ..Default::default()
         })
         .await?;
+    if held_at_start {
+        timeout(
+            DEFAULT_READ_TIMEOUT,
+            requests.stalled_metadata_seen.notified(),
+        )
+        .await?;
+        startup_gate.add_permits(1);
+    }
     let started: ThreadStartResponse =
         timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(start_id)).await??;
     let root = started.thread;
+    if many_workers {
+        assert_eq!(root.environments.as_ref().map(Vec::len), Some(39));
+    }
     anyhow::ensure!(
         root.environments
             .as_ref()
             .is_some_and(|environments| environments
-                .first()
-                .is_some_and(|environment| environment.environment_id == LOCAL_ENVIRONMENT_ID)
-                && environments
-                    .iter()
-                    .any(|environment| environment.environment_id == REMOTE_ID)),
-        "expected local primary and default worker"
+                .iter()
+                .any(|environment| environment.environment_id == REMOTE_ID)),
+        "expected default worker"
     );
-    wait_for_optional_secondary_verification(&app, REMOTE_ID, &[], /*verified*/ false).await?;
-    let local = &root.environments.as_ref().context("default environments")?[0];
+    if explicit_start_workspace || explicit_start_read_only {
+        let environments = root
+            .environments
+            .as_ref()
+            .context("selected environments")?;
+        for environment_id in [LOCAL_ENVIRONMENT_ID, REMOTE_ID] {
+            let environment = environments
+                .iter()
+                .find(|environment| environment.environment_id == environment_id)
+                .context("selected same-root environment")?;
+            let expected_root = if environment_id == REMOTE_ID {
+                &worker_workspace
+            } else {
+                &workspace
+            };
+            assert_eq!(
+                environment.cwd,
+                LegacyAppPathString::from_abs_path(expected_root)
+            );
+            assert_eq!(
+                environment.runtime_workspace_roots,
+                vec![LegacyAppPathString::from_abs_path(expected_root)]
+            );
+        }
+    }
+    if !initially_connected {
+        wait_for_optional_secondary_verification(&app, REMOTE_ID, &[], /*verified*/ false).await?;
+    }
     let local_only = vec![TurnEnvironmentParams {
-        environment_id: local.environment_id.clone(),
-        cwd: local.cwd.clone(),
-        runtime_workspace_roots: Some(local.runtime_workspace_roots.clone()),
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: LegacyAppPathString::from_abs_path(&workspace),
+        runtime_workspace_roots: Some(vec![LegacyAppPathString::from_abs_path(&workspace)]),
     }];
-    allow_attach.send(()).expect("initial listener is active");
-    let listener = timeout(DEFAULT_READ_TIMEOUT, initial).await???;
-    let requests = Arc::new(InstructionDiscoveryRequests::default());
-    let instructions = Arc::new(std::sync::Mutex::new(
-        "parent worker instructions".to_string(),
-    ));
-    let (stop, stopped) = oneshot::channel();
-    let executor = AbortOnDropHandle::new(tokio::spawn(serve_instruction_discovery_executor(
-        listener,
-        InstructionDiscoveryExecutor::ReadyWithAnyProcess {
-            source: remote_source,
-            instructions: Arc::clone(&instructions),
-        },
-        Arc::clone(&requests),
-        stopped,
-    )));
+    if let Some((allow_attach, initial)) = initial {
+        allow_attach.send(()).expect("initial listener is active");
+        let listener = timeout(DEFAULT_READ_TIMEOUT, initial).await???;
+        let (next_stop, stopped) = oneshot::channel();
+        stop = Some(next_stop);
+        executor = Some(AbortOnDropHandle::new(tokio::spawn(
+            serve_instruction_discovery_executor(
+                listener,
+                InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+                    source: remote_source.clone(),
+                    instructions: Arc::clone(&instructions),
+                    gate: None,
+                },
+                Arc::clone(&requests),
+                stopped,
+            ),
+        )));
+    }
 
-    // The first request may install the on-demand grant; the retry must run.
-    let root_id = root.id.clone();
-    responses::mount_sse_once_match(
-        &server,
-        wiremock::matchers::header("thread-id", root_id.clone()),
-        responses::sse(vec![
-            responses::ev_exec_command_call_with_args(
-                "parent-first",
-                &json!({"cmd": "true", "environment_id": REMOTE_ID}),
+    if parent_uses_worker {
+        // The first request may install the on-demand grant; the retry must run.
+        let root_id = root.id.clone();
+        responses::mount_sse_once_match(
+            &server,
+            wiremock::matchers::header("thread-id", root_id.clone()),
+            responses::sse(vec![
+                responses::ev_exec_command_call_with_args(
+                    "parent-first",
+                    &json!({"cmd": "true", "environment_id": REMOTE_ID}),
+                ),
+                responses::ev_completed("parent-first"),
+            ]),
+        )
+        .await;
+        responses::mount_sse_once_match(
+            &server,
+            |request: &wiremock::Request| {
+                String::from_utf8_lossy(&request.body).contains("parent-first")
+            },
+            responses::sse(vec![
+                responses::ev_exec_command_call_with_args(
+                    "parent-retry",
+                    &json!({"cmd": "true", "environment_id": REMOTE_ID}),
+                ),
+                responses::ev_completed("parent-retry"),
+            ]),
+        )
+        .await;
+        responses::mount_sse_once_match(
+            &server,
+            |request: &wiremock::Request| {
+                String::from_utf8_lossy(&request.body).contains("parent-retry")
+            },
+            responses::sse(vec![
+                responses::ev_assistant_message("parent-ready", "ready"),
+                responses::ev_completed("parent-ready"),
+            ]),
+        )
+        .await;
+        timeout(
+            BOUNDED_RESUME_TIMEOUT,
+            app.start_turn_and_wait_for_completion(text_turn_params(
+                root.id.clone(),
+                "Verify the parent worker.",
+            )),
+        )
+        .await??;
+        anyhow::ensure!(
+            requests.process_starts.load(Ordering::Relaxed) > 0,
+            "parent did not run on the worker"
+        );
+    }
+
+    if cold_before_spawn {
+        responses::mount_sse_once_match(
+            &server,
+            wiremock::matchers::header("thread-id", root.id.clone()),
+            responses::sse(vec![
+                responses::ev_assistant_message("persist-parent", "ready"),
+                responses::ev_completed("persist-parent"),
+            ]),
+        )
+        .await;
+        timeout(
+            BOUNDED_RESUME_TIMEOUT,
+            app.start_turn_and_wait_for_completion(text_turn_params(
+                root.id.clone(),
+                "Persist the parent before restart.",
+            )),
+        )
+        .await??;
+        let status = timeout(BOUNDED_RESUME_TIMEOUT, app.shutdown_gracefully()).await??;
+        anyhow::ensure!(
+            status.success(),
+            "app-server did not exit cleanly: {status}"
+        );
+        drop(app);
+        let _ = stop.take().expect("executor stop").send(());
+        let _ = timeout(DEFAULT_READ_TIMEOUT, executor.take().expect("executor")).await?;
+        let listener = TcpListener::bind(worker_addr).await?;
+        let (next_stop, stopped) = oneshot::channel();
+        stop = Some(next_stop);
+        executor = Some(AbortOnDropHandle::new(tokio::spawn(
+            serve_instruction_discovery_executor(
+                listener,
+                InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+                    source: remote_source.clone(),
+                    instructions: Arc::clone(&instructions),
+                    gate: None,
+                },
+                Arc::clone(&requests),
+                stopped,
             ),
-            responses::ev_completed("parent-first"),
-        ]),
-    )
-    .await;
-    responses::mount_sse_once_match(
-        &server,
-        |request: &wiremock::Request| {
-            String::from_utf8_lossy(&request.body).contains("parent-first")
-        },
-        responses::sse(vec![
-            responses::ev_exec_command_call_with_args(
-                "parent-retry",
-                &json!({"cmd": "true", "environment_id": REMOTE_ID}),
-            ),
-            responses::ev_completed("parent-retry"),
-        ]),
-    )
-    .await;
-    responses::mount_sse_once_match(
-        &server,
-        |request: &wiremock::Request| {
-            String::from_utf8_lossy(&request.body).contains("parent-retry")
-        },
-        responses::sse(vec![
-            responses::ev_assistant_message("parent-ready", "ready"),
-            responses::ev_completed("parent-ready"),
-        ]),
-    )
-    .await;
-    timeout(
-        BOUNDED_RESUME_TIMEOUT,
-        app.start_turn_and_wait_for_completion(text_turn_params(
-            root.id.clone(),
-            "Verify the parent worker.",
-        )),
-    )
-    .await??;
-    anyhow::ensure!(
-        requests.process_starts.load(Ordering::Relaxed) > 0,
-        "parent did not run on the worker"
-    );
+        )));
+        app = TestAppServer::builder()
+            .with_codex_home(codex_home.path())
+            .with_env_overrides(&[("HOME", Some(isolated_home)), ("SHELL", Some("/bin/bash"))])
+            .without_auto_env()
+            .with_json_logging(
+                "warn,codex_core::environment_selection=debug,codex_core::agent::control::residency=debug",
+            )
+            .build_initialized()
+            .await?;
+        let request = app
+            .send_raw_request(
+                "environment/add",
+                Some(json!({"environmentId": REMOTE_ID, "execServerUrl": format!("ws://{worker_addr}")})),
+            )
+            .await?;
+        let _: serde_json::Value =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+        let request = app
+            .send_thread_resume_request(ThreadResumeParams {
+                thread_id: root.id.clone(),
+                exclude_turns: true,
+                ..Default::default()
+            })
+            .await?;
+        let resumed: ThreadResumeResponse =
+            timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(request)).await??;
+        assert_eq!(resumed.thread.id, root.id);
+    }
 
     let mut child_id: Option<String> = None;
+    let mut saved_child_settings = None;
     for (phase, tool, args) in [
         (
             "fresh",
@@ -1137,6 +1643,21 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
             json!({"target": "worker", "message": "Try the worker after its owner removed it"}),
         ),
     ] {
+        if phase == "revoked"
+            && (expected_default_denial
+                || named_parent_then_narrows
+                || named_disjoint_worker
+                || matches!(
+                    selection_order,
+                    2 | 3 | 7 | 8 | 12 | 13 | 16 | 17 | 20 | 23..=27
+                ))
+        {
+            continue;
+        }
+        let mut args = args;
+        if phase == "resumed" {
+            args["target"] = json!(child_id.as_ref().context("spawned child")?);
+        }
         let marker = match phase {
             "fresh" => Some(("fresh child worker instructions", "fresh_child_ok")),
             "resumed" => Some(("resumed child worker instructions", "resumed_child_ok")),
@@ -1157,112 +1678,158 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
         } else {
             None
         };
-        let parent_call = format!("parent-{phase}");
-        let parent_id = root.id.clone();
-        let instruction_state = Arc::clone(&instructions);
-        responses::mount_sse_once_match(
-            &server,
-            move |request: &wiremock::Request| {
-                let is_parent = request
-                    .headers
-                    .get("thread-id")
-                    .is_some_and(|id| id == parent_id.as_str());
-                if is_parent && let Some((instruction, _)) = marker {
-                    *instruction_state.lock().unwrap() = instruction.to_string();
-                }
-                is_parent
-            },
-            responses::sse(vec![
-                responses::ev_function_call_with_namespace(
-                    &parent_call,
-                    "collaboration",
-                    tool,
-                    &args.to_string(),
-                ),
-                responses::ev_completed(&parent_call),
-            ]),
-        )
-        .await;
-        let done_call = parent_call.clone();
-        let parent_id = root.id.clone();
-        responses::mount_sse_once_match(
-            &server,
-            move |request: &wiremock::Request| {
-                request
-                    .headers
-                    .get("thread-id")
-                    .is_some_and(|id| id == parent_id.as_str())
-                    && String::from_utf8_lossy(&request.body).contains(&done_call)
-            },
-            responses::sse(vec![
-                responses::ev_assistant_message("parent-done", "done"),
-                responses::ev_completed("parent-done"),
-            ]),
-        )
-        .await;
         let mut child_done = None;
         let mut child_first = None;
-        if tool != "send_message" {
-            let first = format!("child-{phase}-first");
-            let retry = format!("child-{phase}-retry");
-            let parent = root.id.clone();
-            let absent = first.clone();
-            let (_, output_marker) = marker.expect("child marker");
-            let script = format!(
-                "text(JSON.stringify(await tools.exec_command({{cmd: 'printf {output_marker}', environment_id: '{REMOTE_ID}'}})));"
-            );
-            child_first = Some(
+        let mut parent_done = None;
+        if phase != "queued" || selection_order < 4 {
+            let parent_call = format!("parent-{phase}");
+            let parent_id = root.id.clone();
+            let instruction_state = Arc::clone(&instructions);
+            responses::mount_sse_once_match(
+                &server,
+                move |request: &wiremock::Request| {
+                    let is_parent = request
+                        .headers
+                        .get("thread-id")
+                        .is_some_and(|id| id == parent_id.as_str());
+                    if is_parent && let Some((instruction, _)) = marker {
+                        *instruction_state.lock().unwrap() = instruction.to_string();
+                    }
+                    is_parent
+                },
+                responses::sse(vec![
+                    responses::ev_function_call_with_namespace(
+                        &parent_call,
+                        "collaboration",
+                        tool,
+                        &args.to_string(),
+                    ),
+                    responses::ev_completed(&parent_call),
+                ]),
+            )
+            .await;
+            let done_call = parent_call.clone();
+            let parent_id = root.id.clone();
+            parent_done = Some(
                 responses::mount_sse_once_match(
                     &server,
                     move |request: &wiremock::Request| {
                         request
                             .headers
                             .get("thread-id")
-                            .is_some_and(|id| id != parent.as_str())
-                            && !String::from_utf8_lossy(&request.body).contains(&absent)
+                            .is_some_and(|id| id == parent_id.as_str())
+                            && String::from_utf8_lossy(&request.body).contains(&done_call)
                     },
                     responses::sse(vec![
-                        responses::ev_custom_tool_call(&first, "exec", &script),
-                        responses::ev_completed(&first),
+                        responses::ev_assistant_message("parent-done", "done"),
+                        responses::ev_completed("parent-done"),
                     ]),
                 )
                 .await,
             );
-            let first_match = first.clone();
-            responses::mount_sse_once_match(
-                &server,
-                move |request: &wiremock::Request| {
-                    String::from_utf8_lossy(&request.body).contains(&first_match)
-                },
-                responses::sse(vec![
-                    responses::ev_custom_tool_call(&retry, "exec", &script),
-                    responses::ev_completed(&retry),
-                ]),
-            )
-            .await;
-            let retry_match = retry.clone();
-            child_done = Some(
+            if tool != "send_message" {
+                let first = format!("child-{phase}-first");
+                let retry = format!("child-{phase}-retry");
+                let parent = root.id.clone();
+                let absent = first.clone();
+                let (_, output_marker) = marker.expect("child marker");
+                let command = json!({"cmd": format!("printf {output_marker}"), "environment_id": REMOTE_ID, "workdir": worker_workspace.to_string_lossy(), "login": false});
+                let script = format!("text(await tools.exec_command({command}));");
+                child_first = Some(
+                    responses::mount_sse_once_match(
+                        &server,
+                        move |request: &wiremock::Request| {
+                            request
+                                .headers
+                                .get("thread-id")
+                                .is_some_and(|id| id != parent.as_str())
+                                && !String::from_utf8_lossy(&request.body).contains(&absent)
+                        },
+                        responses::sse(vec![
+                            responses::ev_custom_tool_call(&first, "exec", &script),
+                            responses::ev_completed(&first),
+                        ]),
+                    )
+                    .await,
+                );
+                let first_match = first.clone();
+                let retry_only_after_verification = selection_order >= 4;
                 responses::mount_sse_once_match(
                     &server,
                     move |request: &wiremock::Request| {
-                        String::from_utf8_lossy(&request.body).contains(&retry_match)
+                        response_input_contains_call_output(
+                            request,
+                            &first_match,
+                            retry_only_after_verification.then_some("command was not run"),
+                        )
                     },
                     responses::sse(vec![
-                        responses::ev_assistant_message("child-done", "done"),
-                        responses::ev_completed("child-done"),
+                        responses::ev_custom_tool_call(&retry, "exec", &script),
+                        responses::ev_completed(&retry),
                     ]),
                 )
-                .await,
-            );
+                .await;
+                let retry_match = retry.clone();
+                let first_match = first.clone();
+                child_done = Some(
+                    responses::mount_sse_once_match(
+                        &server,
+                        move |request: &wiremock::Request| {
+                            response_input_contains_call_output(request, &retry_match, None)
+                                || (retry_only_after_verification
+                                    && response_input_contains_call_output(
+                                        request,
+                                        &first_match,
+                                        None,
+                                    )
+                                    && !response_input_contains_call_output(
+                                        request,
+                                        &first_match,
+                                        Some("command was not run"),
+                                    ))
+                        },
+                        responses::sse(vec![
+                            responses::ev_assistant_message("child-done", "done"),
+                            responses::ev_completed("child-done"),
+                        ]),
+                    )
+                    .await,
+                );
+            }
+            timeout(
+                BOUNDED_RESUME_TIMEOUT,
+                app.start_turn_and_wait_for_completion(TurnStartParams {
+                    environments: (phase == "revoked").then(|| local_only.clone()),
+                    permissions: (phase == "resumed"
+                        && (selection_order == 17 || named_parent_then_narrows))
+                        .then(|| ":read-only".to_string()),
+                    ..text_turn_params(root.id.clone(), &format!("Run {phase}."))
+                }),
+            )
+            .await??;
         }
-        timeout(
-            BOUNDED_RESUME_TIMEOUT,
-            app.start_turn_and_wait_for_completion(TurnStartParams {
-                environments: (phase == "revoked").then(|| local_only.clone()),
-                ..text_turn_params(root.id.clone(), &format!("Run {phase}."))
-            }),
-        )
-        .await??;
+        if phase == "resumed" && matches!(selection_order, 23..=27) {
+            let output = parent_done
+                .expect("parent result")
+                .single_request()
+                .function_call_output("parent-resumed");
+            let reason = match selection_order {
+                23 | 24 => "not allowed by current requirements",
+                25 | 27 => "current managed permission profile differs",
+                26 => "cannot be verified against the current allowed profiles",
+                _ => unreachable!(),
+            };
+            anyhow::ensure!(
+                output.to_string().contains(reason),
+                "managed requirements must deny the saved write profile: {output}"
+            );
+            assert_eq!(
+                requests.process_starts.load(Ordering::Relaxed),
+                starts_before
+            );
+            assert!(child_first.expect("child request").requests().is_empty());
+            continue;
+        }
         if let Some(child_done) = child_done {
             let completed = timeout(
                 BOUNDED_RESUME_TIMEOUT,
@@ -1284,10 +1851,44 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
             } else {
                 child_id = Some(id);
             }
-            let output = child_done
-                .single_request()
-                .custom_tool_call_output(&format!("child-{phase}-retry"));
+            if restart && phase == "resumed" {
+                anyhow::ensure!(
+                    requests.connections.load(Ordering::Relaxed) >= 2,
+                    "the restarted app-server did not reconnect to the worker"
+                );
+            }
+            let child_request = child_done.single_request();
+            let first_id = format!("child-{phase}-first");
+            let retry_id = format!("child-{phase}-retry");
+            let first_output = child_request.custom_tool_call_output(&first_id);
+            let output = if child_request
+                .input()
+                .iter()
+                .any(|item| item["call_id"] == retry_id)
+            {
+                child_request.custom_tool_call_output(&retry_id)
+            } else {
+                first_output.clone()
+            };
             let (instruction_marker, output_marker) = marker.expect("child marker");
+            if phase == "resumed"
+                && (expected_default_denial
+                    || named_parent_then_narrows
+                    || named_disjoint_worker
+                    || matches!(selection_order, 12 | 13 | 16 | 17 | 20))
+            {
+                anyhow::ensure!(
+                    first_output
+                        .to_string()
+                        .contains("No usable execution environment"),
+                    "changed parent permission profile must not grant the old child: {first_output}"
+                );
+                assert_eq!(
+                    requests.process_starts.load(Ordering::Relaxed),
+                    starts_before
+                );
+                continue;
+            }
             if phase == "revoked" {
                 anyhow::ensure!(
                     output
@@ -1302,6 +1903,12 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                 );
                 continue;
             }
+            anyhow::ensure!(
+                !first_output
+                    .to_string()
+                    .contains("No usable execution environment"),
+                "the first child Code Mode request was denied: {first_output}"
+            );
             anyhow::ensure!(
                 output.to_string().contains(output_marker),
                 "child Code Mode result did not contain the executor output: {output}"
@@ -1369,7 +1976,376 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                 child_requests_before,
                 "queue-only mail must not wake the child"
             );
-            if residency {
+            if restart {
+                let read = app
+                    .send_thread_read_request(ThreadReadParams {
+                        thread_id: id.clone(),
+                        include_turns: false,
+                    })
+                    .await?;
+                let child: ThreadReadResponse =
+                    timeout(DEFAULT_READ_TIMEOUT, app.read_response(read)).await??;
+                let child_path = child.thread.path.context("persisted child rollout")?;
+                let parent_path = root.path.as_ref().context("persisted parent rollout")?;
+                let status = timeout(BOUNDED_RESUME_TIMEOUT, app.shutdown_gracefully()).await??;
+                anyhow::ensure!(
+                    status.success(),
+                    "first app-server did not exit cleanly: {status}"
+                );
+                drop(app);
+                if selection_order >= 4 {
+                    saved_child_settings = Some((
+                        child_path.clone(),
+                        saved_restart_settings(child_path.as_path()).await?,
+                    ));
+                    if changed_approval {
+                        assert_eq!(
+                            saved_child_settings.as_ref().unwrap().1.approval_policy,
+                            codex_protocol::protocol::AskForApproval::Never
+                        );
+                    }
+                }
+                if slow_workers {
+                    stall_workers.store(true, Ordering::Relaxed);
+                }
+                let (source, unavailable, implicit, order) =
+                    saved_restart_worker(child_path.as_path(), REMOTE_ID).await?;
+                eprintln!(
+                    "saved child worker: source={source}, startup_unavailable={unavailable}, implicit={implicit}, order={order:?}"
+                );
+                if selection_order == 21 {
+                    anyhow::ensure!(
+                        source == "thread" && !unavailable,
+                        "the child must not initially have a rejected worker"
+                    );
+                }
+                if !explicit_selection {
+                    anyhow::ensure!(
+                        source == "owner" && unavailable,
+                        "implicit child must persist the reported startup-unavailable owner selection"
+                    );
+                }
+                let (source, unavailable, implicit, order) =
+                    saved_restart_worker(parent_path.as_path(), REMOTE_ID).await?;
+                eprintln!(
+                    "saved parent before restart: source={source}, startup_unavailable={unavailable}, implicit={implicit}, order={order:?}"
+                );
+                if parent_after_restart {
+                    anyhow::ensure!(
+                        cold_before_spawn || explicit_selection || source == "owner" && unavailable,
+                        "parent must initially persist the reported owner selection"
+                    );
+                }
+                if selection_order == 20 {
+                    let path = codex_home.path().join("config.toml");
+                    let mut config: toml::Value = toml::from_str(&std::fs::read_to_string(&path)?)?;
+                    let root = config.as_table_mut().context("test config table")?;
+                    root.remove("permissions");
+                    root.remove("default_permissions");
+                    std::fs::write(path, toml::to_string(&config)?)?;
+                }
+                if strict_current_default {
+                    let path = codex_home.path().join("config.toml");
+                    let mut config: toml::Value = toml::from_str(&std::fs::read_to_string(&path)?)?;
+                    config.as_table_mut().context("test config table")?.insert(
+                        "sandbox_mode".to_string(),
+                        toml::Value::String("read-only".to_string()),
+                    );
+                    std::fs::write(path, toml::to_string(&config)?)?;
+                }
+                if selection_order == 23 {
+                    std::fs::write(
+                        codex_home.path().join("requirements.toml"),
+                        "allowed_sandbox_modes = [\"read-only\"]\n",
+                    )?;
+                }
+                if matches!(selection_order, 24 | 26) {
+                    std::fs::write(
+                        codex_home.path().join("requirements.toml"),
+                        "allowed_permission_profiles = { \":read-only\" = true }\ndefault_permissions = \":read-only\"\n",
+                    )?;
+                }
+                if selection_order == 25 {
+                    std::fs::write(
+                        codex_home.path().join("requirements.toml"),
+                        "allowed_permission_profiles = { managed-child = true }\ndefault_permissions = \"managed-child\"\n[permissions.managed-child]\nextends = \":read-only\"\n",
+                    )?;
+                }
+                if selection_order == 27 {
+                    std::fs::write(
+                        codex_home.path().join("requirements.toml"),
+                        "allowed_permission_profiles = { user-child = true }\ndefault_permissions = \"user-child\"\n[permissions.managed-base]\nextends = \":read-only\"\n",
+                    )?;
+                }
+                let _ = stop.take().expect("first executor stop").send(());
+                let _ = timeout(
+                    DEFAULT_READ_TIMEOUT,
+                    executor.take().expect("first executor"),
+                )
+                .await?;
+                let listener = TcpListener::bind(worker_addr).await?;
+                let (next_stop, stopped) = oneshot::channel();
+                stop = Some(next_stop);
+                executor = Some(AbortOnDropHandle::new(tokio::spawn(
+                    serve_instruction_discovery_executor(
+                        listener,
+                        InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+                            source: remote_source.clone(),
+                            instructions: Arc::clone(&instructions),
+                            gate: None,
+                        },
+                        Arc::clone(&requests),
+                        stopped,
+                    ),
+                )));
+                app = TestAppServer::builder()
+                    .with_codex_home(codex_home.path())
+                    .with_env_overrides(&[("HOME", Some(isolated_home)), ("SHELL", Some("/bin/bash"))])
+                    .without_auto_env()
+                    .with_json_logging(
+                        "warn,codex_core::environment_selection=debug,codex_core::agent::control::residency=debug",
+                    )
+                    .build_initialized()
+                    .await?;
+                if dynamic_registration {
+                    let request = app
+                        .send_raw_request(
+                            "environment/add",
+                            Some(json!({"environmentId": REMOTE_ID, "execServerUrl": format!("ws://{worker_addr}")})),
+                        )
+                        .await?;
+                    let _: serde_json::Value =
+                        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+                }
+                if many_workers {
+                    register_inert_restart_workers(&mut app, inert_addr).await?;
+                }
+                if selection_order == 4 {
+                    let starts = requests.process_starts.load(Ordering::Relaxed);
+                    let request = app
+                        .send_thread_resume_request(ThreadResumeParams {
+                            thread_id: id.clone(),
+                            exclude_turns: true,
+                            ..Default::default()
+                        })
+                        .await?;
+                    let error = timeout(
+                        BOUNDED_RESUME_TIMEOUT,
+                        app.read_stream_until_error_message(RequestId::Integer(request)),
+                    )
+                    .await??;
+                    anyhow::ensure!(error.error.message.contains("resume the parent first"));
+                    assert_eq!(requests.process_starts.load(Ordering::Relaxed), starts);
+                }
+                let request = app
+                    .send_thread_resume_request(ThreadResumeParams {
+                        thread_id: root.id.clone(),
+                        exclude_turns: true,
+                        permissions: (selection_order == 12 || named_resume_workspace)
+                            .then(|| ":workspace".to_string()),
+                        sandbox: if explicit_resume_workspace {
+                            Some(codex_app_server_protocol::SandboxMode::WorkspaceWrite)
+                        } else {
+                            (selection_order == 13)
+                                .then_some(codex_app_server_protocol::SandboxMode::ReadOnly)
+                        },
+                        approval_policy: changed_approval
+                            .then_some(codex_app_server_protocol::AskForApproval::OnRequest),
+                        ..Default::default()
+                    })
+                    .await?;
+                let resumed: ThreadResumeResponse =
+                    timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(request)).await??;
+                assert_eq!(resumed.thread.id, root.id);
+                if expected_default_denial || explicit_resume_workspace || named_resume_workspace {
+                    assert_eq!(
+                        serde_json::to_value(&resumed.sandbox)?["type"],
+                        if explicit_resume_workspace || named_resume_workspace {
+                            "workspaceWrite"
+                        } else {
+                            "readOnly"
+                        }
+                    );
+                }
+                if changed_approval {
+                    assert_eq!(
+                        resumed.approval_policy,
+                        codex_app_server_protocol::AskForApproval::OnRequest
+                    );
+                }
+                if direct_resume {
+                    let request = app
+                        .send_thread_resume_request(ThreadResumeParams {
+                            thread_id: id.clone(),
+                            exclude_turns: true,
+                            ..Default::default()
+                        })
+                        .await?;
+                    let child: ThreadResumeResponse =
+                        timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(request)).await??;
+                    assert_eq!(child.thread.id, id);
+                    if changed_approval {
+                        assert_eq!(
+                            child.approval_policy,
+                            codex_app_server_protocol::AskForApproval::OnRequest
+                        );
+                    }
+                    if pre_parent_child_turn {
+                        let starts = requests.process_starts.load(Ordering::Relaxed);
+                        let request = app
+                            .send_turn_start_request(text_turn_params(
+                                id.clone(),
+                                "Direct before parent followup",
+                            ))
+                            .await?;
+                        let denied = timeout(
+                            BOUNDED_RESUME_TIMEOUT,
+                            app.read_stream_until_error_message(RequestId::Integer(request)),
+                        )
+                        .await??;
+                        anyhow::ensure!(
+                            denied
+                                .error
+                                .message
+                                .contains("direct app-server input is not allowed"),
+                            "direct child turn must be rejected: {denied:?}"
+                        );
+                        assert_eq!(requests.process_starts.load(Ordering::Relaxed), starts);
+                        let loaded: ThreadLoadedListResponse = app
+                            .request(|request_id| ClientRequest::ThreadLoadedList {
+                                request_id,
+                                params: ThreadLoadedListParams::default(),
+                            })
+                            .await?;
+                        assert!(loaded.data.contains(&id));
+                    }
+                }
+                if slow_workers {
+                    timeout(BOUNDED_RESUME_TIMEOUT, async {
+                        while stalled_requests.load(Ordering::Relaxed) < 16 {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await
+                    .context("sixteen slow workers must start discovery")?;
+                }
+                if parent_after_restart {
+                    let command = json!({"cmd": "printf parent_ok", "environment_id": REMOTE_ID, "workdir": worker_workspace.to_string_lossy(), "login": false});
+                    let script = format!("text(await tools.exec_command({command}));");
+                    let parent_id = root.id.clone();
+                    responses::mount_sse_once_match(
+                        &server,
+                        move |request: &wiremock::Request| {
+                            request
+                                .headers
+                                .get("thread-id")
+                                .is_some_and(|id| id == parent_id.as_str())
+                                && String::from_utf8_lossy(&request.body)
+                                    .contains("Verify resumed parent")
+                        },
+                        responses::sse(vec![
+                            responses::ev_custom_tool_call("restart-parent-first", "exec", &script),
+                            responses::ev_completed("restart-parent-first"),
+                        ]),
+                    )
+                    .await;
+                    responses::mount_sse_once_match(
+                        &server,
+                        |request: &wiremock::Request| {
+                            String::from_utf8_lossy(&request.body).contains("restart-parent-first")
+                        },
+                        responses::sse(vec![
+                            responses::ev_custom_tool_call("restart-parent-retry", "exec", &script),
+                            responses::ev_completed("restart-parent-retry"),
+                        ]),
+                    )
+                    .await;
+                    let done = responses::mount_sse_once_match(
+                        &server,
+                        |request: &wiremock::Request| {
+                            String::from_utf8_lossy(&request.body).contains("restart-parent-retry")
+                        },
+                        responses::sse(vec![
+                            responses::ev_assistant_message("restart-parent-done", "done"),
+                            responses::ev_completed("restart-parent-done"),
+                        ]),
+                    )
+                    .await;
+                    timeout(
+                        BOUNDED_RESUME_TIMEOUT,
+                        app.start_turn_and_wait_for_completion(text_turn_params(
+                            root.id.clone(),
+                            "Verify resumed parent",
+                        )),
+                    )
+                    .await??;
+                    let request = done.single_request();
+                    let first = request.custom_tool_call_output("restart-parent-first");
+                    anyhow::ensure!(
+                        !first
+                            .to_string()
+                            .contains("No usable execution environment"),
+                        "resumed parent was denied: {first}"
+                    );
+                    let retry = request.custom_tool_call_output("restart-parent-retry");
+                    anyhow::ensure!(
+                        retry.to_string().contains("parent_ok"),
+                        "resumed parent did not execute: {retry}"
+                    );
+                    let (source, unavailable, implicit, order) =
+                        timeout(DEFAULT_READ_TIMEOUT, async {
+                            loop {
+                                if let Ok((source, unavailable, implicit, order)) =
+                                    saved_restart_worker(parent_path.as_path(), REMOTE_ID).await
+                                    && source == "thread"
+                                    && !unavailable
+                                {
+                                    break (source, unavailable, implicit, order);
+                                }
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
+                        })
+                        .await
+                        .context(
+                            "parent checkpoint did not change to the resumed thread selection",
+                        )?;
+                    eprintln!(
+                        "saved parent after restart: source={source}, startup_unavailable={unavailable}, implicit={implicit}, order={order:?}"
+                    );
+                    if named_resume_workspace {
+                        let parent_settings = saved_restart_settings(parent_path.as_path()).await?;
+                        let child_settings = &saved_child_settings
+                            .as_ref()
+                            .context("saved child settings")?
+                            .1;
+                        assert_eq!(
+                            parent_settings.permission_profile,
+                            child_settings.permission_profile
+                        );
+                        assert_eq!(parent_settings.cwd, child_settings.cwd);
+                        assert_eq!(
+                            parent_settings.workspace_roots,
+                            child_settings.workspace_roots
+                        );
+                        assert_eq!(
+                            parent_settings.runtime_workspace_roots,
+                            child_settings.runtime_workspace_roots
+                        );
+                        assert_eq!(
+                            parent_settings.profile_workspace_roots,
+                            child_settings.profile_workspace_roots
+                        );
+                        assert_eq!(
+                            parent_settings
+                                .active_permission_profile
+                                .as_ref()
+                                .map(|profile| profile.id.as_str()),
+                            Some(":workspace")
+                        );
+                        assert_eq!(child_settings.active_permission_profile, None);
+                    }
+                }
+            } else if residency {
                 let loaded: ThreadLoadedListResponse = app
                     .request(|request_id| ClientRequest::ThreadLoadedList {
                         request_id,
@@ -1492,12 +2468,146 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
             }
         }
     }
+    if expected_default_denial
+        || named_parent_then_narrows
+        || named_disjoint_worker
+        || matches!(selection_order, 12 | 13 | 16 | 17 | 20)
+    {
+        let id = child_id.as_ref().context("spawned child")?.clone();
+        let starts = requests.process_starts.load(Ordering::Relaxed);
+        let parent_id = root.id.clone();
+        responses::mount_sse_once_match(
+            &server,
+            move |request: &wiremock::Request| {
+                request
+                    .headers
+                    .get("thread-id")
+                    .is_some_and(|id| id == parent_id.as_str())
+                    && String::from_utf8_lossy(&request.body).contains("Run local-only followup")
+            },
+            responses::sse(vec![
+                responses::ev_function_call_with_namespace(
+                    "parent-local-only",
+                    "collaboration",
+                    "followup_task",
+                    &json!({"target": id, "message": "Complete this local-only followup"})
+                        .to_string(),
+                ),
+                responses::ev_completed("parent-local-only"),
+            ]),
+        )
+        .await;
+        responses::mount_sse_once_match(
+            &server,
+            |request: &wiremock::Request| {
+                String::from_utf8_lossy(&request.body).contains("parent-local-only")
+            },
+            responses::sse(vec![
+                responses::ev_assistant_message("parent-local-done", "done"),
+                responses::ev_completed("parent-local-done"),
+            ]),
+        )
+        .await;
+        let child = child_id.as_ref().context("spawned child")?.clone();
+        let child_match = child.clone();
+        let local = responses::mount_sse_once_match(
+            &server,
+            move |request: &wiremock::Request| {
+                request
+                    .headers
+                    .get("thread-id")
+                    .is_some_and(|id| id == child_match.as_str())
+                    && String::from_utf8_lossy(&request.body)
+                        .contains("Complete this local-only followup")
+            },
+            responses::sse(vec![
+                responses::ev_assistant_message("child-local-done", "local followup completed"),
+                responses::ev_completed("child-local-done"),
+            ]),
+        )
+        .await;
+        timeout(
+            BOUNDED_RESUME_TIMEOUT,
+            app.start_turn_and_wait_for_completion(text_turn_params(
+                root.id.clone(),
+                "Run local-only followup",
+            )),
+        )
+        .await??;
+        timeout(
+            BOUNDED_RESUME_TIMEOUT,
+            app.read_stream_until_matching_notification(
+                "local-only child completed",
+                |notification| {
+                    notification.method == "turn/completed"
+                        && notification
+                            .params
+                            .as_ref()
+                            .is_some_and(|params| params["threadId"] == child)
+                },
+            ),
+        )
+        .await??;
+        assert_eq!(local.requests().len(), 1);
+        assert_eq!(requests.process_starts.load(Ordering::Relaxed), starts);
+    }
     anyhow::ensure!(
-        requests.process_starts.load(Ordering::Relaxed) >= 3,
+        requests.process_starts.load(Ordering::Relaxed)
+            >= if expected_default_denial
+                || named_parent_then_narrows
+                || named_disjoint_worker
+                || matches!(selection_order, 12 | 13 | 16 | 17 | 20 | 23..=27)
+            {
+                1
+            } else if parent_uses_worker {
+                3
+            } else {
+                2
+            },
         "fresh and resumed child commands did not run"
     );
-    stop.send(()).expect("executor active");
-    timeout(DEFAULT_READ_TIMEOUT, executor).await???;
+    stop.take()
+        .expect("executor stop")
+        .send(())
+        .expect("executor active");
+    timeout(DEFAULT_READ_TIMEOUT, executor.take().expect("executor")).await???;
+    if let Some((path, before)) = saved_child_settings {
+        let status = timeout(BOUNDED_RESUME_TIMEOUT, app.shutdown_gracefully()).await??;
+        anyhow::ensure!(
+            status.success(),
+            "restarted app-server did not exit cleanly: {status}"
+        );
+        let after = saved_restart_settings(path.as_path()).await?;
+        assert_eq!(after.permission_profile, before.permission_profile);
+        assert_eq!(
+            after.active_permission_profile,
+            before.active_permission_profile
+        );
+        assert_eq!(
+            after.profile_workspace_roots,
+            before.profile_workspace_roots
+        );
+        if changed_approval {
+            assert_eq!(
+                after.approval_policy,
+                codex_protocol::protocol::AskForApproval::OnRequest
+            );
+        }
+        if explicit_start_workspace || explicit_start_read_only {
+            let (file_system, _) = after.permission_profile.to_runtime_permissions();
+            assert_eq!(
+                file_system.can_write_local_path_with_cwd(workspace.as_path(), workspace.as_path()),
+                explicit_start_workspace,
+                "the child's saved permissions must preserve the explicit start sandbox"
+            );
+        }
+        if selection_order == 17 {
+            let (file_system, _) = after.permission_profile.to_runtime_permissions();
+            assert!(
+                file_system.can_write_local_path_with_cwd(workspace.as_path(), workspace.as_path())
+            );
+        }
+    }
     Ok(())
 }
 
@@ -4308,6 +5418,7 @@ enum InstructionDiscoveryExecutor {
     ReadyWithAnyProcess {
         source: PathUri,
         instructions: Arc<std::sync::Mutex<String>>,
+        gate: Option<Arc<Semaphore>>,
     },
     HeldMetadata {
         source: PathUri,
@@ -4324,6 +5435,7 @@ enum InstructionDiscoveryExecutor {
 /// Counts discovery RPCs before the server proceeds to the next request.
 #[derive(Default)]
 struct InstructionDiscoveryRequests {
+    connections: AtomicUsize,
     total: AtomicUsize,
     stalled_metadata_seen: Notify,
     metadata_released: Notify,
@@ -4345,6 +5457,7 @@ async fn serve_instruction_discovery_executor(
         "capabilities": {"environmentConfigRead": true},
     });
     let mut websocket = accept_exec_server_environment(listener, environment_info.clone()).await?;
+    requests.connections.fetch_add(1, Ordering::Relaxed);
     let instruction_path = match &executor {
         InstructionDiscoveryExecutor::Ready { source, .. }
         | InstructionDiscoveryExecutor::ReadyWithProcess { source, .. }
@@ -4384,6 +5497,18 @@ async fn serve_instruction_discovery_executor(
                 if is_instruction_path
                     && !metadata_was_held
                     && let InstructionDiscoveryExecutor::HeldMetadata { gate, .. } = &executor
+                {
+                    metadata_was_held = true;
+                    requests.stalled_metadata_seen.notify_one();
+                    gate.acquire().await?.forget();
+                    requests.metadata_released.notify_one();
+                }
+                if is_instruction_path
+                    && !metadata_was_held
+                    && let InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+                        gate: Some(gate),
+                        ..
+                    } = &executor
                 {
                     metadata_was_held = true;
                     requests.stalled_metadata_seen.notify_one();
