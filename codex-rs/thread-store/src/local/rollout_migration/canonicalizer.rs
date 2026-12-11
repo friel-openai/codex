@@ -116,6 +116,11 @@ impl LegacyRolloutCanonicalizer {
         let item = line.item;
         match item {
             RolloutItem::SessionMeta(_) => return Ok(0),
+            RolloutItem::RolloutReference(_) => {
+                return Err(migration_error(
+                    "reference-backed legacy rollout reached the canonical writer",
+                ));
+            }
             RolloutItem::ResponseItem(response) => {
                 if matches!(&response.item, ResponseItem::Other) {
                     return Err(migration_error(
