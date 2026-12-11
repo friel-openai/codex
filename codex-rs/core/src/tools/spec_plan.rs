@@ -44,6 +44,7 @@ use crate::tools::handlers::multi_agents::ResumeAgentHandler;
 use crate::tools::handlers::multi_agents::SendInputHandler;
 use crate::tools::handlers::multi_agents::SpawnAgentHandler;
 use crate::tools::handlers::multi_agents::SupervisorCompactParentContextHandler;
+use crate::tools::handlers::multi_agents::SupervisorFollowupParentHandler;
 use crate::tools::handlers::multi_agents::SupervisorSelfCloseHandler;
 use crate::tools::handlers::multi_agents::SupervisorSnoozeHandler;
 use crate::tools::handlers::multi_agents::WaitAgentHandler;
@@ -943,10 +944,7 @@ fn collab_tools_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> b
             // Even workers without delegation support need to report results and stop themselves.
             !turn_context.config.multi_agent_v2.disable_native_tools
                 && (turn_context.session_source.get_agent_path().is_none()
-                    || model_info.multi_agent_version != Some(MultiAgentVersion::Disabled)
-                    || crate::goal_supervisor::is_goal_supervisor_helper_source(
-                        &turn_context.session_source,
-                    ))
+                    || model_info.multi_agent_version != Some(MultiAgentVersion::Disabled))
         }
     }
 }
@@ -1997,6 +1995,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
     }
     if crate::goal_supervisor::is_goal_supervisor_helper_source(&turn_context.session_source) {
         registry.add(SupervisorSelfCloseHandler);
+        registry.add(SupervisorFollowupParentHandler);
         registry.add(SupervisorSnoozeHandler);
         registry.add(SupervisorCompactParentContextHandler);
     }
@@ -2114,4 +2113,8 @@ fn code_mode_namespace_name<'a>(
 
 #[cfg(test)]
 #[path = "spec_plan_tests.rs"]
-pub(super) mod tests;
+mod tests;
+
+#[cfg(test)]
+#[path = "collaboration_contract_tests.rs"]
+mod collaboration_contract_tests;
