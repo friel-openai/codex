@@ -1,0 +1,248 @@
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index fb488c917daf2d8255b01ce2153a7271e15bf0b2..380c467eb60db453910c2941e03807a975405aa6 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -444,6 +444,47 @@ pub(crate) enum DefaultSecondaryEnvironment {
+ }
+
+ impl DefaultSecondaryEnvironment {
++    /// An explicit directory change may restart discovery, never inherit its result.
++    /// Only this session's original, still registered, thread-owned worker qualifies.
++    pub(crate) fn with_discovery_directory(&self, cwd: &PathUri) -> Option<Self> {
++        let Self::InitiallyUnavailable(old) = self else {
++            return None;
++        };
++        if !old.owns_registration_capture
++            || old.revoked.is_cancelled()
++            || old.inherited_config.is_some()
++            || old.worker_permission_profile.is_some()
++            || old.eviction_authority.is_some()
++            || !old.permits_execution()
++            || old.rejection.selected_capability_roots != Default::default()
++        {
++            return None;
++        }
++        let background = old.background.as_ref()?;
++        let registration = old.registration.get()?;
++        let current = background
++            .manager
++            .upgrade()?
++            .get_environment(&old.rejection.environment_id)?;
++        if !Arc::ptr_eq(&current, &registration) {
++            return None;
++        }
++        let mut rejection = old.rejection.clone();
++        rejection.cwd = cwd.clone();
++        let replacement = InitialDefaultSecondary::new(
++            rejection,
++            InitialSecondaryRegistration::Existing(Arc::downgrade(&registration)),
++            CancellationToken::new(),
++            Some(BackgroundSecondaryVerification {
++                limit: Arc::clone(&background.limit),
++                manager: background.manager.clone(),
++                pending: Mutex::new(None),
++            }),
++            /*inherited_config*/ None,
++        );
++        Some(Self::InitiallyUnavailable(Arc::new(replacement)))
++    }
++
+     pub(crate) fn matches_saved_selection(&self, current: &TurnEnvironmentSelection) -> bool {
+         match self {
+             Self::Ready(original) => {
+diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
+index 18e6ffc840969d14f3e88fe6cb4941afe2b21b93..4b4c99c1967f070df96784d3dcf17fde4fc5c843 100644
+--- a/codex-rs/core/src/session/environment.rs
++++ b/codex-rs/core/src/session/environment.rs
+@@ -165,6 +165,75 @@ pub(super) fn ensure_configs_stay_owner_provided(
+     Ok(())
+ }
+
++/// A roster echo with one new worker directory does not request any new
++/// authority. Keep every rejection; replace just that worker's verifier.
++fn update_secondary_directory(
++    current: &SessionConfiguration,
++    updates: &SessionSettingsUpdate,
++    requested: &TurnEnvironmentSelections,
++) -> Option<ConstraintResult<SessionConfiguration>> {
++    let (primary, secondaries) = current.environments.split_first()?;
++    let (requested_primary, next) = requested.environments.split_first()?;
++    if primary.environment_id != LOCAL_ENVIRONMENT_ID
++        || primary.config != EnvironmentConfigState::FromThread
++        || primary != requested_primary
++        || current.cwd() != &requested.legacy_fallback_cwd
++        || secondaries.len() != next.len()
++        || requested.implicit_selection
++        || updates.preserve_secondary_workspaces
++        || updates.retain_default_secondaries
++        || updates.permission_profile.is_some()
++        || updates.sandbox_policy.is_some()
++        || updates
++            .runtime_workspace_roots
++            .as_ref()
++            .is_some_and(|roots| roots != &current.runtime_workspace_roots)
++    {
++        return None;
++    }
++    let mut changed = None;
++    for (index, (old, new)) in secondaries.iter().zip(next).enumerate() {
++        if old.environment_id != new.environment_id
++            || old.workspace_roots != new.workspace_roots
++            || old.selected_capability_roots != new.selected_capability_roots
++            || new.config != EnvironmentConfigState::FromThread
++            || !matches!(
++                old.config,
++                EnvironmentConfigState::FromThread | EnvironmentConfigState::StartupUnavailable
++            )
++        {
++            return None;
++        }
++        if old.cwd != new.cwd {
++            if changed.is_some() || old.config != EnvironmentConfigState::StartupUnavailable {
++                return None;
++            }
++            changed = Some(index);
++        }
++    }
++    let index = changed?;
++    let mut staged = current.clone();
++    let default = staged
++        .default_secondary_environments
++        .iter_mut()
++        .find(|entry| entry.matches_saved_selection(&secondaries[index]))?;
++    *default = default.with_discovery_directory(&next[index].cwd)?;
++    staged.environments[index + 1].cwd = next[index].cwd.clone();
++    let adjusted = SessionSettingsUpdate {
++        environments: Some(TurnEnvironmentSelections {
++            legacy_fallback_cwd: requested.legacy_fallback_cwd.clone(),
++            environments: staged.environments.clone(),
++            implicit_selection: current.implicit_environment_selection,
++        }),
++        retain_default_secondaries: true,
++        ..updates.clone()
++    };
++    Some(
++        ensure_configs_stay_owner_provided(&current.environments, &staged.environments)
++            .and_then(|()| staged.apply(&adjusted, &current.environments)),
++    )
++}
++
+ fn update_local_workspace(
+     current: &SessionConfiguration,
+     requested: &TurnEnvironmentSelections,
+@@ -562,6 +631,9 @@ impl Session {
+             updates
+         };
+         if let Some(environments) = &updates.environments {
++            if let Some(result) = update_secondary_directory(current, updates, environments) {
++                return result;
++            }
+             ensure_configs_stay_owner_provided(current_environments, &environments.environments)?;
+         }
+
+diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
+index 648ca0c732bdfbbe60f9b5bf5f7d99fa21943b40..d33c927190ab656a10065e99321eabdf3109bce1 100644
+--- a/codex-rs/core/src/session/tests.rs
++++ b/codex-rs/core/src/session/tests.rs
+@@ -8599,6 +8599,101 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
+     );
+ }
+
++#[tokio::test]
++async fn changing_a_worker_directory_retains_rejections_and_roots() {
++    let (session, _) = make_session_and_context().await;
++    let mut current = session.state.lock().await.session_configuration.clone();
++    let manager = session.services.turn_environments.environment_manager();
++    let primary = local(current.cwd().clone());
++    let mut target = primary.clone();
++    target.environment_id = "worker".into();
++    let mut blocked = primary.clone();
++    blocked.environment_id = "other".into();
++    blocked.config = EnvironmentConfigState::StartupUnavailable;
++    manager
++        .upsert_environment("worker".into(), "ws://127.0.0.1:1".into(), None)
++        .unwrap();
++    current.environments = vec![primary, target, blocked];
++    let admission = ThreadEnvironments::admit_startup_remotes(
++        Arc::clone(&manager),
++        crate::shell::default_user_shell(),
++        super::environment::ThreadEnvironmentDefaults::new(
++            current.inferred_environment_config(),
++            codex_protocol::sandbox::SandboxType::None,
++        ),
++        &current.original_config_do_not_use,
++        &mut current.environments,
++        &crate::thread_manager::StartupEnvironmentDiscovery {
++            implicit_selection: false,
++            cold_resume: true,
++            defer_registry_secondaries: true,
++            capture_missing_secondaries: true,
++            require_late_worker_admission: true,
++            optional_on_resume: Default::default(),
++            default_registrations: Default::default(),
++            secondary_capture_pause: None,
++        },
++    )
++    .await
++    .unwrap()
++    .unwrap();
++    current.default_secondary_environments = admission.initially_unavailable;
++    current.resume_optional_environment_ids = Arc::new(admission.deferred_on_resume);
++
++    let new_cwd = local(current.cwd().join("other-project")).cwd;
++    let update = |index: usize, widen: bool| {
++        let mut selected = current.environments.clone();
++        for worker in selected.iter_mut().skip(1) {
++            worker.config = EnvironmentConfigState::FromThread;
++        }
++        selected[index].cwd = new_cwd.clone();
++        if widen {
++            selected[index].workspace_roots.push(new_cwd.clone());
++        }
++        SessionSettingsUpdate {
++            environments: Some(TurnEnvironmentSelections::new(
++                current.cwd().clone(),
++                selected,
++            )),
++            ..Default::default()
++        }
++    };
++    let request = update(1, false);
++    let after = session.apply_session_settings(&current, &request).unwrap();
++    let mut expected = current.environments.clone();
++    expected[1].cwd = new_cwd.clone();
++    assert_eq!(after.environments, expected);
++    assert_eq!(
++        after.environments[1].config,
++        EnvironmentConfigState::StartupUnavailable
++    );
++    assert!(
++        after
++            .default_secondary_environments
++            .iter()
++            .any(|entry| entry.matches_saved_selection(&expected[1]))
++    );
++    assert_eq!(
++        after.thread_settings_snapshot(&expected).environments,
++        current.thread_settings_snapshot(&expected).environments
++    );
++    assert!(
++        session
++            .apply_session_settings(&current, &update(2, false))
++            .is_err()
++    );
++    assert!(
++        session
++            .apply_session_settings(&current, &update(1, true))
++            .is_err()
++    );
++
++    manager
++        .upsert_environment("worker".into(), "ws://127.0.0.1:2".into(), None)
++        .unwrap();
++    assert!(session.apply_session_settings(&current, &request).is_err());
++}
++
+ #[tokio::test]
+ async fn session_configuration_apply_permission_profile_preserves_existing_deny_read_entries() {
+     const GLOB_SCAN_MAX_DEPTH: usize = 2;
