@@ -65,6 +65,7 @@ use crate::agents_md::StartupProjectInstructions;
 use crate::agents_md::read_startup_project_instructions;
 use crate::agents_md::verify_remote_project_instructions;
 use crate::config::Config;
+use crate::session::ExecutorDiscovery;
 use crate::session::ThreadEnvironmentDefaults;
 use crate::session::turn_context::ShellSnapshotCache;
 use crate::session::turn_context::ShellSnapshotTask;
@@ -1080,6 +1081,7 @@ impl ThreadEnvironments {
             ShellSnapshot::disabled(),
             TurnEnvironmentSnapshot::default(),
             /*non_blocking_snapshots*/ true,
+            /*executor_discovery*/ None,
         );
         discovery.update_selections(&remote_selections);
         let deadline = Instant::now() + REMOTE_AGENTS_MD_DISCOVERY_BUDGET;

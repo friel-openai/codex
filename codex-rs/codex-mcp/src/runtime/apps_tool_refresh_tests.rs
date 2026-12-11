@@ -52,6 +52,7 @@ async fn stale_apps_refresh_does_not_publish() -> anyhow::Result<()> {
         ready_environments: HashMap::new(),
         resolved_environment_selections: HashMap::new(),
         empty_executor_configs: HashMap::new(),
+        executor_configs: HashMap::new(),
         shutting_down: AtomicBool::new(false),
         cached_binding: Mutex::new(None),
     }));

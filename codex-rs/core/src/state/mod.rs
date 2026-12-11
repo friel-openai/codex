@@ -7,7 +7,6 @@ mod turn_token_usage;
 pub(crate) use crate::tools::ExecutedToolCalls;
 pub(crate) use auto_compact_window::AutoCompactWindowIds;
 pub(crate) use auto_compact_window::AutoCompactWindowSnapshot;
-pub(crate) use auto_compact_window::ContextWindowIdGenerator;
 pub(crate) use auto_compact_window::PreparedAutoCompactWindowAdvance;
 pub(crate) use service::McpToolSnapshot;
 pub(crate) use service::SessionServices;

@@ -136,7 +136,7 @@ impl ShellSnapshotSandbox {
         &self,
         args: Vec<String>,
         cwd: &AbsolutePathBuf,
-        mut env: HashMap<String, String>,
+        env: HashMap<String, String>,
         snapshot_timeout: Duration,
         shell_name: &str,
         snapshot_read_path: Option<&AbsolutePathBuf>,
@@ -150,19 +150,6 @@ impl ShellSnapshotSandbox {
             bail!("shell snapshot sandbox cannot be enforced on this host");
         }
 
-        let (managed_network, environment_proxy_lease) =
-            if let Some(network) = self.network.as_ref() {
-                let prepared = network
-                    .prepare_for_optional_environment(env, Some(&self.environment_id))
-                    .context("failed to prepare managed network for shell snapshot")?;
-                env = prepared.env;
-                (
-                    Some(prepared.sandbox_context),
-                    prepared.environment_proxy_lease,
-                )
-            } else {
-                (None, None)
-            };
         let (program, args) = args
             .split_first()
             .ok_or_else(|| anyhow!("shell snapshot command is empty"))?;
@@ -189,7 +176,7 @@ impl ShellSnapshotSandbox {
             self.additional_permissions.as_ref(),
             snapshot_permissions.as_ref(),
         );
-        let mut request = ExecRequest::prepare_local_sandbox(
+        let request = ExecRequest::prepare_local_sandbox(
             &self.manager,
             SandboxTransformRequest {
                 command: SandboxCommand {
@@ -197,7 +184,7 @@ impl ShellSnapshotSandbox {
                     args: args.to_vec(),
                     cwd: PathUri::from_abs_path(cwd),
                     env,
-                    managed_network,
+                    managed_network: None,
                     additional_permissions,
                 },
                 permissions: &self.permissions,
@@ -221,7 +208,6 @@ impl ShellSnapshotSandbox {
         )
         .await
         .context("failed to prepare shell snapshot sandbox")?;
-        request.environment_proxy_lease = environment_proxy_lease;
         // Caller cancellation must leave execution alive long enough to clean up its process group.
         let output = tokio::spawn(execute_env(request, /*stdout_stream*/ None))
             .await
