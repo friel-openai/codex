@@ -39,6 +39,31 @@ use tracing_test::internal::MockWriter;
 
 use super::*;
 
+#[test]
+fn failed_environment_cannot_be_inherited_by_spawn_agent() {
+    let snapshot = super::TurnEnvironmentSnapshot {
+        environments: vec![super::TurnEnvironmentState::Failed {
+            required_skills: Vec::new(),
+            selection: TurnEnvironmentSelection {
+                selected_capability_roots: Default::default(),
+                environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+                cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+                workspace_roots: Vec::new(),
+                config: EnvironmentConfigState::FromThread,
+            },
+            error: "environment is unavailable".to_string(),
+        }],
+    };
+    let error = snapshot
+        .to_spawn_selections()
+        .expect_err("failed environment must not be omitted");
+    assert!(
+        error
+            .to_string()
+            .contains("cannot inherit a failed environment")
+    );
+}
+
 pub(super) fn test_environment_config() -> EnvironmentConfig {
     EnvironmentConfig {
         environment_hooks: Default::default(),
@@ -637,6 +662,10 @@ async fn snapshot_refreshes_readiness_in_selection_order(
         starting.all_selections(),
         vec![remote.clone(), local.clone()]
     );
+    assert_eq!(
+        starting.to_spawn_selections().expect("starting selections"),
+        vec![remote.clone(), local.clone()]
+    );
     assert!(starting.single_local_environment().is_none());
 
     let next_config = EnvironmentConfig {
@@ -729,6 +758,10 @@ async fn snapshot_refreshes_readiness_in_selection_order(
         }
     );
     assert_eq!(attached.all_selections(), attached.to_selections());
+    assert_eq!(
+        attached.to_spawn_selections().expect("ready selections"),
+        attached.to_selections()
+    );
     assert_eq!(
         next_starting
             .refresh_readiness()
