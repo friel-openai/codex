@@ -235,6 +235,16 @@ async fn thread_archive_shuts_down_resumed_archived_descendant() -> Result<()> {
     let (header, history) = contents.split_once('\n').expect("session header");
     let mut meta: Value = serde_json::from_str(header)?;
     meta["payload"]["session_id"] = json!(parent_id);
+    meta["payload"]["parent_thread_id"] = json!(parent_id);
+    meta["payload"]["source"] = json!(codex_protocol::protocol::SessionSource::SubAgent(
+        codex_protocol::protocol::SubAgentSource::ThreadSpawn {
+            parent_thread_id,
+            depth: 1,
+            agent_path: None,
+            agent_nickname: None,
+            agent_role: None,
+        }
+    ));
     std::fs::write(child_rollout, format!("{meta}\n{history}"))?;
     let state_db = StateRuntime::init(
         codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
