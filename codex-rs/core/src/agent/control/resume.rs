@@ -392,7 +392,8 @@ impl LocalAgentControl {
                     self.maybe_start_completion_watcher_for_loaded_agent(&manager, thread_id)
                         .await;
                 } else {
-                    Box::pin(self.resume_agent_from_rollout(config, thread_id, source)).await?;
+                    Box::pin(self.resume_owned_agent_from_rollout(config, thread_id, source))
+                        .await?;
                 }
                 self.owned_live_thread(thread_id).await?
             }
@@ -909,34 +910,18 @@ impl LocalAgentControl {
         }
     }
 
-    /// Resume an existing agent thread from a recorded rollout file.
-    pub(crate) async fn resume_agent_from_rollout(
+    /// Resume a saved agent without transferring it to another session.
+    pub(super) async fn resume_owned_agent_from_rollout(
         &self,
         config: Config,
         thread_id: ThreadId,
         session_source: SessionSource,
-    ) -> CodexResult<ThreadId> {
-        self.resume_agent_from_rollout_with_ownership(
-            config,
-            thread_id,
-            session_source,
-            ResumedThreadOwnership::Preserve,
-        )
-        .await
-    }
-
-    pub(super) async fn resume_agent_from_rollout_with_ownership(
-        &self,
-        config: Config,
-        thread_id: ThreadId,
-        session_source: SessionSource,
-        ownership: ResumedThreadOwnership,
     ) -> CodexResult<ThreadId> {
         self.resume_agent_from_rollout_with_ownership_and_instructions(
             config,
             thread_id,
             session_source,
-            ownership,
+            ResumedThreadOwnership::Preserve,
             /*inherited_instructions*/ None,
             /*lifecycle*/ None,
             /*request_country_override*/ None,
