@@ -18,6 +18,9 @@ use crate::protocol::ExecParams;
 use crate::protocol::InitializeParams;
 use crate::protocol::ReadParams;
 use crate::protocol::ReadResponse;
+use crate::protocol::SelectedWorkerOperation;
+use crate::protocol::SelectedWorkerPrepareParams;
+use crate::protocol::SelectedWorkerStartParams;
 use crate::protocol::TerminateParams;
 use crate::protocol::TerminateResponse;
 use crate::rpc::RpcNotificationSender;
@@ -111,6 +114,161 @@ async fn initialized_handler() -> Arc<ExecServerHandler> {
     Uuid::parse_str(&initialize_response.session_id).expect("session id should be a UUID");
     handler.initialized().expect("initialized");
     handler
+}
+
+#[tokio::test]
+async fn selected_worker_methods_never_start_a_process_while_capability_is_disabled() {
+    let handler = initialized_handler().await;
+    assert!(
+        !handler
+            .environment_info()
+            .expect("environment info")
+            .capabilities
+            .selected_worker_admission_v1
+    );
+    let operation: SelectedWorkerOperation = exec_params("private-disabled").into();
+    let prepare = handler.selected_worker_prepare(SelectedWorkerPrepareParams {
+        operation: operation.clone(),
+    });
+    assert!(prepare.is_err());
+    let token = handler
+        .session()
+        .expect("session")
+        .prepare_selected_worker_candidate_for_test(operation.clone())
+        .expect("test-only candidate");
+    let start = handler.selected_worker_start(SelectedWorkerStartParams { token, operation });
+    assert!(start.is_err());
+    let read = handler
+        .exec_read(ReadParams {
+            process_id: ProcessId::from("private-disabled"),
+            after_seq: None,
+            max_bytes: None,
+            wait_ms: None,
+        })
+        .await;
+    assert!(read.is_err());
+    handler.shutdown().await;
+}
+
+#[tokio::test]
+async fn selected_worker_candidate_does_not_survive_session_reattach() {
+    let registry = SessionRegistry::new(crate::ExecServerTelemetry::default());
+    let make_handler = || {
+        let (outgoing, _receiver) = mpsc::channel(16);
+        Arc::new(ExecServerHandler::new(
+            Arc::clone(&registry),
+            CapabilityManager::new(crate::LocalFileSystem::default()),
+            RpcNotificationSender::new(outgoing),
+            test_runtime_paths(),
+            test_http_client_factory(),
+        ))
+    };
+    let first = make_handler();
+    let initialized = first
+        .initialize(InitializeParams {
+            client_name: "first".into(),
+            resume_session_id: None,
+        })
+        .await
+        .expect("first session");
+    first.initialized().expect("initialized");
+    let operation: SelectedWorkerOperation = exec_params("reattach-candidate").into();
+    let first_session = first.session().expect("first session handle");
+    let old_token = first_session
+        .prepare_selected_worker_candidate_for_test(operation.clone())
+        .expect("first candidate");
+    first.shutdown().await;
+    let second = make_handler();
+    second
+        .initialize(InitializeParams {
+            client_name: "second".into(),
+            resume_session_id: Some(initialized.session_id),
+        })
+        .await
+        .expect("resumed session");
+    second.initialized().expect("initialized");
+    let second_session = second.session().expect("second session handle");
+    let new_token = second_session
+        .prepare_selected_worker_candidate_for_test(operation.clone())
+        .expect("second candidate");
+    assert!(!first_session.check_selected_worker_candidate(&old_token, &operation));
+    assert!(!second_session.check_selected_worker_candidate(&old_token, &operation));
+    assert!(second_session.check_selected_worker_candidate(&new_token, &operation));
+    second.shutdown().await;
+}
+
+#[tokio::test]
+async fn selected_worker_candidate_does_not_survive_registry_shutdown() {
+    let handler = initialized_handler().await;
+    let session = handler.session().expect("session handle");
+    let operation: SelectedWorkerOperation = exec_params("shutdown-candidate").into();
+    let token = session
+        .prepare_selected_worker_candidate_for_test(operation.clone())
+        .expect("test-only candidate");
+    handler.session_registry.shutdown().await;
+    assert!(!session.is_session_attached());
+    assert!(!session.check_selected_worker_candidate(&token, &operation));
+    let (outgoing, _receiver) = mpsc::channel(16);
+    let next = ExecServerHandler::new(
+        Arc::clone(&handler.session_registry),
+        CapabilityManager::new(crate::LocalFileSystem::default()),
+        RpcNotificationSender::new(outgoing),
+        test_runtime_paths(),
+        test_http_client_factory(),
+    );
+    assert!(
+        next.initialize(InitializeParams {
+            client_name: "after-shutdown".into(),
+            resume_session_id: None,
+        })
+        .await
+        .is_err()
+    );
+    handler.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn registry_shutdown_waits_for_selected_worker_candidate_callback() {
+    let handler = initialized_handler().await;
+    let session = handler.session().expect("session handle");
+    let operation: SelectedWorkerOperation = exec_params("shutdown-race").into();
+    let token = session
+        .prepare_selected_worker_candidate_for_test(operation.clone())
+        .expect("test-only candidate");
+    let registry = Arc::clone(&handler.session_registry);
+    let runtime = tokio::runtime::Handle::current();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (continue_tx, continue_rx) = std::sync::mpsc::channel();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let candidate_session = session.clone();
+        let candidate = scope.spawn(move || {
+            candidate_session.with_selected_worker_candidate_for_test(&token, &operation, || {
+                entered_tx.send(()).expect("candidate callback entered");
+                continue_rx.recv().expect("continue candidate callback");
+            })
+        });
+        entered_rx.recv().expect("candidate callback entered");
+        assert!(session.attachment_lock_held_for_test());
+        let shutdown = scope.spawn(move || {
+            runtime.block_on(registry.shutdown_with_observer_for_test(|| {
+                started_tx.send(()).expect("registry lock acquired");
+            }));
+            finished_tx.send(()).expect("shutdown completed");
+        });
+        started_rx.recv().expect("registry lock acquired");
+        assert!(matches!(
+            finished_rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        continue_tx.send(()).expect("continue candidate callback");
+        assert!(candidate.join().expect("candidate thread").is_some());
+        shutdown.join().expect("shutdown thread");
+        finished_rx.recv().expect("shutdown completed");
+    });
+    assert!(!session.is_session_attached());
+    handler.shutdown().await;
 }
 
 #[tokio::test]

@@ -77,11 +77,19 @@ impl ExecServerClient {
         params: &HttpRequestParams,
     ) -> Result<HttpRequestResponse, ExecServerError> {
         let trace = trace_from_http_headers(&params.headers);
-        self.map_rpc_call_result(
+        let can_dispatch = || self.check_bound_transport().is_ok();
+        let result = if let Some(guard) =
+            self.initial_recovery_dispatch_guard(&can_dispatch, None, true)
+        {
+            rpc_client
+                .call_guarded_with_trace_fallback(HTTP_REQUEST_METHOD, params, None, trace, guard)
+                .await
+        } else {
             rpc_client
                 .call_with_trace_fallback(HTTP_REQUEST_METHOD, params, trace)
-                .await,
-        )
+                .await
+        };
+        self.map_rpc_call_result(result)
     }
 }
 
