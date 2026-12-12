@@ -135,7 +135,7 @@ impl LocalAgentControl {
         Ok(spawned_agent.thread_id)
     }
 
-    fn validate_loaded_v2_child(
+    pub(super) fn validate_loaded_v2_child(
         &self,
         thread: &CodexThread,
         parent_thread_id: ThreadId,
@@ -337,6 +337,16 @@ impl LocalAgentControl {
         } else {
             None
         };
+        if evicted_environments.is_none()
+            && let Some((parent, _)) = &parent
+        {
+            // Owner-validated cold resumes must restore the same saved permissions and
+            // secondary eligibility as a cold resume triggered through followup_task.
+            let (_, residency_pin) =
+                Box::pin(self.ensure_agent_loaded_locked(&state, config, thread_id, Some(parent)))
+                    .await?;
+            return Ok(residency_pin);
+        }
         config.model_reasoning_effort = stored_reasoning_effort;
         if let Some(role_name) = session_source.get_agent_role() {
             let runtime_approval_policy = config.permissions.approval_policy.value();

@@ -1,6 +1,6 @@
 use crate::agent::types::AgentMetadata;
-use crate::config::Config;
 use crate::agents_md_manager::SessionInstructions;
+use crate::config::Config;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
@@ -86,6 +86,8 @@ pub(crate) struct AgentLifecycle {
     transition: Arc<AsyncMutex<()>>,
     /// Keeps a transactionally transferred descendant discoverable while its runtime stays cold.
     visible_when_cold: AtomicBool,
+    /// A direct cold resume awaits its parent's next triggering turn before inheriting eligibility.
+    deferred_owner_secondary_eligibility: AtomicBool,
     /// Preserves a terminal status after the heavy thread state is unloaded.
     cold_terminal_status: Mutex<Option<AgentStatus>>,
     /// Prevents duplicate completion watchers for one registered agent.
@@ -100,6 +102,26 @@ pub(crate) struct CompletionWatcherRegistration {
 }
 
 impl AgentLifecycle {
+    pub(crate) fn set_deferred_owner_secondary_eligibility(&self, deferred: bool) {
+        self.deferred_owner_secondary_eligibility
+            .store(deferred, Ordering::Release);
+    }
+
+    pub(crate) fn has_deferred_owner_secondary_eligibility(&self) -> bool {
+        self.deferred_owner_secondary_eligibility
+            .load(Ordering::Acquire)
+    }
+
+    /// Cancellation or an unsuccessful restore leaves eligibility available for another turn.
+    pub(crate) async fn complete_deferred_owner_secondary_eligibility(
+        &self,
+        restore: impl std::future::Future<Output = bool>,
+    ) {
+        if self.has_deferred_owner_secondary_eligibility() && restore.await {
+            self.set_deferred_owner_secondary_eligibility(false);
+        }
+    }
+
     pub(crate) async fn lock_transition(self: &Arc<Self>) -> OwnedMutexGuard<()> {
         Arc::clone(&self.transition).lock_owned().await
     }
