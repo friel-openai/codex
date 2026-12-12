@@ -773,6 +773,7 @@ async fn start_segment(
     thread_history::apply_projection(
         store,
         staging_thread_id,
+        /*rollout_path*/ None,
         /*start_offset*/ 0,
         metadata_end,
         next_ordinal,

@@ -304,7 +304,7 @@ impl McpConnectionSet {
     pub(crate) fn needs_request_auth_refresh(&self) -> bool {
         self.servers.values().any(|view| {
             view.connection
-                .identity
+                .connection_identity()
                 .as_ref()
                 .is_some_and(McpServerConnectionIdentity::needs_request_auth_refresh)
         })
@@ -1052,6 +1052,8 @@ impl McpConnectionSet {
                 });
             let early_apps_discovery =
                 is_host_owned_codex_apps && config.apps_early_resource_discovery;
+            let initial_measurement = Arc::new(OnceLock::new());
+            let factory_measurement = Arc::clone(&initial_measurement);
             let (connection, ema_startup_route) = connection_pool
                 .acquire_named_provisional_with_ema_startup_route(
                     connection_key,
@@ -1064,6 +1066,7 @@ impl McpConnectionSet {
                         let mut client = AsyncManagedClient::new(
                             factory_ema_auth.clone(),
                             factory_server_key.clone(),
+                            Arc::clone(&factory_measurement),
                             factory_server.clone(),
                             store_mode,
                             keyring_backend_kind,
@@ -1116,7 +1119,6 @@ impl McpConnectionSet {
             if !defer_startup && report_startup {
                 eager_starts.push(server_key.clone());
             }
-            let publication_gate = publication_gate.clone();
             let startup_route = ema_startup_route
                 .as_ref()
                 .map(|owner| owner.route())

@@ -26,6 +26,7 @@ use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_thread_store::PersistContext;
 use codex_utils_output_truncation::TruncationPolicy;
 use futures::FutureExt;
+use tokio::sync::OwnedMutexGuard;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::Semaphore;
 use tokio::sync::oneshot;
@@ -36,6 +37,7 @@ use tokio_util::task::task_tracker::TaskTrackerToken;
 
 use super::Session;
 use super::TurnContext;
+use super::persistence_repair::PersistenceRepairState;
 use super::thread_settings;
 
 pub(crate) struct PendingUserInput {
@@ -235,21 +237,22 @@ impl Session {
         // Share the checkpoint persistence lock so a fact cannot land on the wrong side
         // of the checkpoint/suffix boundary. Ephemeral threads use the same live state.
         let guard = thread_settings::acquire_owned_persistence_lock(self).await;
-        let write = {
+        let (write, persistence) = {
             let mut state = self.state.lock().await;
+            let persistence = Arc::clone(&self.persistence_repair_lock).lock_owned().await;
             let (recorded, write) = self.record_review_evidence(&mut state.history, |history| {
                 history.record_retained_context_for_persistence(&mut event)
             });
             if !recorded {
                 return None;
             }
-            write
+            (write, persistence)
         };
         let item = RolloutItem::RetainedContext(event);
         if let Some(write) = write {
-            return self.start_review_write(vec![item], write, Some(guard));
+            return self.start_review_write(vec![item], write, Some(guard), persistence);
         }
-        self.persist_rollout_items(&[item]).await;
+        self.persist_rollout_items_locked(&[item]).await;
         None
     }
 
@@ -280,13 +283,22 @@ impl Session {
         items: Vec<RolloutItem>,
         token: TaskTrackerToken,
         settings: Option<OwnedSemaphorePermit>,
+        persistence: OwnedMutexGuard<PersistenceRepairState>,
     ) -> Option<JoinHandle<()>> {
+        if self.persistence_restart_required() {
+            tracing::error!(
+                "failed to record rollout items: thread persistence requires a restart"
+            );
+            return None;
+        }
         let live_thread = self.live_thread().cloned();
         let runtime = self.services.local_agent_runtime.clone();
         let thread_id = self.thread_id;
         let mut append = Box::pin(async move {
             let _token = token;
             let _settings = settings;
+            // A cancelled caller must not let repair attach a writer until this append finishes.
+            let _persistence = persistence;
             Self::append_rollout_items(live_thread.as_ref(), &runtime, thread_id, &items).await;
         });
         // Reserve the writer's queue position even if this poll exhausted its Tokio budget.

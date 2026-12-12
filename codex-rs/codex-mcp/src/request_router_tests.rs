@@ -250,7 +250,7 @@ async fn reconciled_authority_views_remain_concurrent() -> anyhow::Result<()> {
     }
 
     router
-        .emit_startup_ready(McpServerKey::unscoped("test"))
+        .emit_startup_ready(McpServerKey::unscoped("test"), /*duration_ms*/ 42)
         .await;
     for (events, submit_id) in [
         (&previous_events, "previous"),
@@ -262,6 +262,7 @@ async fn reconciled_authority_views_remain_concurrent() -> anyhow::Result<()> {
             anyhow::bail!("expected a recovery event for each view");
         };
         assert_eq!(event.server, "test");
+        assert_eq!(event.duration_ms, Some(42));
         assert!(matches!(
             event.status,
             codex_protocol::protocol::McpStartupStatus::Ready
@@ -865,7 +866,7 @@ async fn routed_elicitation_preserves_bounded_backpressure() -> anyhow::Result<(
     ));
     router.register(&route);
     router
-        .emit_startup_ready(McpServerKey::unscoped("test"))
+        .emit_startup_ready(McpServerKey::unscoped("test"), /*duration_ms*/ 42)
         .await;
     let sender = router.make_sender(McpServerKey::unscoped("test"), false);
     let mut request = sender(
@@ -904,7 +905,7 @@ async fn routed_elicitation_preserves_bounded_backpressure() -> anyhow::Result<(
     assert!(events.try_recv().is_err());
 
     router
-        .emit_startup_ready(McpServerKey::unscoped("test"))
+        .emit_startup_ready(McpServerKey::unscoped("test"), /*duration_ms*/ 42)
         .await;
     let mut retired_request = sender(
         RequestId::String("retired-bounded-request".into()),
@@ -1078,7 +1079,10 @@ async fn startup_recovery_event_uses_a_live_route() -> anyhow::Result<()> {
     router.unregister(&root_route);
 
     router
-        .emit_startup_ready(McpServerKey::unscoped("test-server"))
+        .emit_startup_ready(
+            McpServerKey::unscoped("test-server"),
+            /*duration_ms*/ 42,
+        )
         .await;
 
     assert!(root_events.try_recv().is_err());
@@ -1090,6 +1094,7 @@ async fn startup_recovery_event_uses_a_live_route() -> anyhow::Result<()> {
             server,
             environment_id: None,
             status: codex_protocol::protocol::McpStartupStatus::Ready,
+            duration_ms: Some(42),
         }) if server == "test-server"
     ));
     Ok(())
@@ -1104,7 +1109,10 @@ async fn startup_recovery_event_reaches_every_live_route() -> anyhow::Result<()>
     router.register(&child_route);
 
     router
-        .emit_startup_ready(McpServerKey::unscoped("test-server"))
+        .emit_startup_ready(
+            McpServerKey::unscoped("test-server"),
+            /*duration_ms*/ 42,
+        )
         .await;
 
     for events in [root_events, child_events] {
@@ -1115,6 +1123,7 @@ async fn startup_recovery_event_reaches_every_live_route() -> anyhow::Result<()>
                 server,
                 environment_id: None,
                 status: codex_protocol::protocol::McpStartupStatus::Ready,
+                duration_ms: Some(42),
             }) if server == "test-server"
         ));
     }
@@ -1141,7 +1150,10 @@ async fn closed_connection_rejects_elicitation_and_suppresses_recovery_events() 
     .expect_err("a retired connection must reject server requests");
     assert!(error.to_string().contains("no live session"));
     router
-        .emit_startup_ready(McpServerKey::unscoped("test-server"))
+        .emit_startup_ready(
+            McpServerKey::unscoped("test-server"),
+            /*duration_ms*/ 42,
+        )
         .await;
     assert!(events.try_recv().is_err());
 }
@@ -1167,7 +1179,10 @@ async fn route_close_linearizes_with_event_dispatch() -> anyhow::Result<()> {
         let router = router.clone();
         tokio::spawn(async move {
             router
-                .emit_startup_ready(McpServerKey::unscoped("test-server"))
+                .emit_startup_ready(
+                    McpServerKey::unscoped("test-server"),
+                    /*duration_ms*/ 42,
+                )
                 .await;
         })
     };
@@ -1196,7 +1211,10 @@ async fn route_close_linearizes_with_event_dispatch() -> anyhow::Result<()> {
     let event = events.recv().await?;
     assert!(matches!(event.msg, EventMsg::McpStartupUpdate(_)));
     router
-        .emit_startup_ready(McpServerKey::unscoped("after-close"))
+        .emit_startup_ready(
+            McpServerKey::unscoped("after-close"),
+            /*duration_ms*/ 42,
+        )
         .await;
     assert!(events.try_recv().is_err());
     Ok(())
@@ -1223,7 +1241,10 @@ async fn a_closed_route_rejects_elicitation_and_recovery_events() -> anyhow::Res
     assert!(error.to_string().contains("no live session"));
 
     router
-        .emit_startup_ready(McpServerKey::unscoped("test-server"))
+        .emit_startup_ready(
+            McpServerKey::unscoped("test-server"),
+            /*duration_ms*/ 42,
+        )
         .await;
     assert!(events.try_recv().is_err());
     Ok(())
@@ -1248,6 +1269,7 @@ fn a_retired_connection_rejects_an_event_after_route_selection() {
                     server: "retired".to_string(),
                     environment_id: None,
                     status: codex_protocol::protocol::McpStartupStatus::Ready,
+                    duration_ms: None,
                 }),
             },
         )
