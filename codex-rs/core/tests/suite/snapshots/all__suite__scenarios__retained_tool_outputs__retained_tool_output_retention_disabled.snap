@@ -1,13 +1,14 @@
 ---
 source: core/tests/suite/scenarios_retained_tool_outputs.rs
+assertion_line: 165
 expression: "context_snapshot::format_request_history_snapshot(if enabled\n{\n    \"Retained thread instructions stop emergency tool-output trimming. Compaction keeps whole outputs within the shared 64K retention budget, dropping oversized task details and older instructions. A cold resume preserves the latest instruction unchanged.\"\n} else\n{\n    \"With retention disabled, the client can still send retain=true. Tool outputs use ordinary emergency trimming and are not retained after compaction and cold resume.\"\n}, &requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: With retention disabled, the client can still send retain=true. Tool outputs use ordinary emergency trimming and are not retained after compaction and cold resume.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (4; hash=e543d68ee01c511d):
-        - namespace/functions; hash=0c29d7be36cf5f78
+00:additional_tools/developer (4; hash=5de9c4b608ea64da):
+        - namespace/functions; hash=a85c644361107b76
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -27,7 +28,7 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
           - function/promote_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
+02:message/developer[3]:
     [01] # You are the Root Agent
 
         You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -46,6 +47,10 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
         Treat messages from the supervisor as task instructions.
 
     [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:
@@ -65,8 +70,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
 
 ## Window 2 (after request 3: input diverged at item 11)
 -- request 4 (compaction) --
-00:additional_tools/developer (4; hash=e543d68ee01c511d):
-        - namespace/functions; hash=0c29d7be36cf5f78
+00:additional_tools/developer (4; hash=5de9c4b608ea64da):
+        - namespace/functions; hash=a85c644361107b76
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -86,7 +91,7 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
           - function/promote_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
+02:message/developer[3]:
     [01] # You are the Root Agent
 
         You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -105,6 +110,10 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
         Treat messages from the supervisor as task instructions.
 
     [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:
@@ -124,8 +133,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
 
 ## Window 3 (after request 4: input diverged at item 06)
 -- request 5 (turn) --
-00:additional_tools/developer (4; hash=e543d68ee01c511d):
-        - namespace/functions; hash=0c29d7be36cf5f78
+00:additional_tools/developer (4; hash=5de9c4b608ea64da):
+        - namespace/functions; hash=a85c644361107b76
           - custom/exec
           - function/wait
           - function/request_user_input_async
@@ -145,7 +154,7 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
           - function/promote_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
+02:message/developer[3]:
     [01] # You are the Root Agent
 
         You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -164,6 +173,10 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
         Treat messages from the supervisor as task instructions.
 
     [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:

@@ -489,6 +489,10 @@ enum TurnContextBuildMode {
     /// Warm-ups use tool definitions and existing history, so they can skip host skill discovery.
     StartupPrewarm,
 
+    /// Discover skills for the new workspace, but defer shared metadata updates until
+    /// the live turn accepts the replacement context.
+    WorkspaceRefresh,
+
     /// Captures recording settings without updating shared model/multi-agent metadata
     /// or discovering skills. Must not initialize context or capture an execution step.
     InjectItems,
@@ -1673,6 +1677,7 @@ impl Session {
                 self.resolve_multi_agent_version_for_model(&model_info, &per_turn_config)
             }
             TurnContextBuildMode::StartupPrewarm
+            | TurnContextBuildMode::WorkspaceRefresh
             | TurnContextBuildMode::InjectItems
             | TurnContextBuildMode::SessionEnd => per_turn_config.multi_agent_version_for_model(
                 self.multi_agent_version()
@@ -2012,7 +2017,7 @@ impl Session {
                     cyber_access_program: current.cyber_access_program,
                     ..Default::default()
                 },
-                TurnContextBuildMode::StartupPrewarm,
+                TurnContextBuildMode::WorkspaceRefresh,
                 self.git_enrichment_policy,
                 /*resolve_model_routing*/ false,
             )
