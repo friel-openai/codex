@@ -29,6 +29,96 @@ use tokio::sync::OwnedSemaphorePermit;
 static ON_DEMAND_VERIFICATION_LIMIT: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(16)));
 
+/// Retains both permits while reading an optional target's configuration.
+pub(crate) async fn read_optional_mcp_retaining_permit(
+    environment: Arc<Environment>,
+    cwd: codex_utils_path_uri::PathUri,
+    cancelled: &CancellationToken,
+    deadline: Instant,
+) -> Option<Vec<(String, codex_config::McpServerConfig)>> {
+    let slot = environment.selected_mcp_read_slot();
+    retained_bounded_read(
+        slot,
+        Arc::clone(&ON_DEMAND_VERIFICATION_LIMIT),
+        cancelled,
+        deadline,
+        async move {
+            environment
+                .discover_selected_optional_mcp_servers(cwd)
+                .await
+                .ok()
+        },
+    )
+    .await
+    .flatten()
+}
+
+#[cfg(test)]
+async fn retained_config_read(
+    slot: Arc<Semaphore>,
+    limit: Arc<Semaphore>,
+    cancelled: &CancellationToken,
+    deadline: Instant,
+    work: impl Future<Output = bool> + Send + 'static,
+) -> bool {
+    retained_bounded_read(slot, limit, cancelled, deadline, work)
+        .await
+        .unwrap_or(false)
+}
+
+async fn retained_bounded_read<T: Send + 'static>(
+    slot: Arc<Semaphore>,
+    limit: Arc<Semaphore>,
+    cancelled: &CancellationToken,
+    deadline: Instant,
+    work: impl Future<Output = T> + Send + 'static,
+) -> Option<T> {
+    if cancelled.is_cancelled() {
+        return None;
+    }
+    let registration_permit = tokio::select! {
+        biased;
+        _ = cancelled.cancelled() => return None,
+        _ = tokio::time::sleep_until(deadline) => return None,
+        permit = slot.acquire_owned() => match permit {
+            Ok(permit) => permit,
+            Err(_) => return None,
+        },
+    };
+    let global_permit = loop {
+        if let Some(permit) = try_config_read_permit(&limit) {
+            break permit;
+        }
+        // Do not queue a two-permit acquisition: Tokio's FIFO semaphore would let it
+        // block unrelated one-permit verification while the reserved permit is free.
+        tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => return None,
+            _ = tokio::time::sleep_until(deadline) => return None,
+            _ = tokio::time::sleep(Duration::from_millis(10)) => {}
+        }
+    };
+    if cancelled.is_cancelled() || Instant::now() >= deadline {
+        return None;
+    }
+    let task = tokio::spawn(async move {
+        let _registration_permit = registration_permit;
+        let _global_permit = global_permit;
+        work.await
+    });
+    tokio::select! {
+        _ = cancelled.cancelled() => None,
+        _ = tokio::time::sleep_until(deadline) => None,
+        result = task => result.ok(),
+    }
+}
+
+fn try_config_read_permit(limit: &Arc<Semaphore>) -> Option<OwnedSemaphorePermit> {
+    // Two permits must be available, but only one stays held by the RPC.
+    let mut pair = Arc::clone(limit).try_acquire_many_owned(2).ok()?;
+    pair.split(1)
+}
+
 /// Holds a requested-verification permit until its work completes or is cancelled.
 pub(super) async fn with_on_demand_permit<T>(
     cancelled: &CancellationToken,
@@ -125,8 +215,14 @@ pub(super) struct BackgroundSecondaryVerification {
 /// The latest completed instruction check for one attachment.
 pub(super) struct VerifiedSecondary {
     pub(super) environment: TurnEnvironment,
+    // Capture before waiting for permits so an older queued check cannot qualify for a new turn.
+    pub(super) started: Instant,
     pub(super) completed: Instant,
     pub(super) revoked: CancellationToken,
+}
+
+fn started_after_turn(started: Instant, not_before: Option<Instant>) -> bool {
+    not_before.is_none_or(|not_before| started > not_before)
 }
 
 /// One background verifier for a selected workspace, configuration and registration.
@@ -188,6 +284,7 @@ impl InitialDefaultSecondary {
         &self,
         config: &Arc<Config>,
         selection: &TurnEnvironmentSelection,
+        not_before: Option<Instant>,
     ) -> Option<(TurnEnvironment, CancellationToken)> {
         let background = self.background.as_ref()?;
         let mut execution_selection = selection.clone();
@@ -220,6 +317,7 @@ impl InitialDefaultSecondary {
                 if let Some(cached) = cached {
                     verification.refresh.notify_one();
                     if !cached.revoked.is_cancelled()
+                        && started_after_turn(cached.started, not_before)
                         && cached.completed.elapsed() < REMOTE_AGENTS_MD_DISCOVERY_BUDGET
                         && self.registration.get().is_some_and(|registration| {
                             background
@@ -281,7 +379,7 @@ impl InitialDefaultSecondary {
         None
     }
 
-    /// Waits for this executor's existing verifier, bypassing the optional-work queue.
+    /// Requests a new verification for this executor, bypassing the optional-work queue.
     pub(super) async fn verify_on_demand(
         &self,
         config: &Arc<Config>,
@@ -290,8 +388,9 @@ impl InitialDefaultSecondary {
         deadline: Instant,
     ) -> Option<(TurnEnvironment, CancellationToken)> {
         let background = self.background.as_ref()?;
-        if let Some(verified) = self.take_verified_or_start(config, selection) {
-            return Some(verified);
+        if let Some((_, revoked)) = self.take_verified_or_start(config, selection, None) {
+            // A cached result may predate this request and a change to AGENTS.md.
+            revoked.cancel();
         }
         let (urgent, priority, updated, revoked) = {
             let pending = background
@@ -316,9 +415,6 @@ impl InitialDefaultSecondary {
         if revoked.is_cancelled() {
             return None;
         }
-        if let Some(verified) = self.take_verified_or_start(config, selection) {
-            return Some(verified);
-        }
         let request = PriorityRequest::new(priority, permit);
         urgent.notify_one();
         loop {
@@ -328,11 +424,8 @@ impl InitialDefaultSecondary {
             if cancelled.is_cancelled() || self.revoked.is_cancelled() || revoked.is_cancelled() {
                 return None;
             }
-            if let Some(verified) = self.take_verified_or_start(config, selection) {
-                return Some(verified);
-            }
             if request.demand.completed.load(Ordering::Acquire) {
-                return None;
+                return self.take_verified_or_start(config, selection, None);
             }
             tokio::select! {
                 _ = cancelled.cancelled() => return None,
@@ -394,7 +487,9 @@ impl SecondaryVerifier {
             if !registration.is_remote() || !self.is_current(&registration) {
                 break;
             }
+            let started = Instant::now();
             let attempt = self.revoked.child_token();
+            let mut completed_demand = None;
             let verify = async {
                 // A requested executor must not queue behind unrelated optional checks.
                 let (demand, _permits) = loop {
@@ -444,9 +539,7 @@ impl SecondaryVerifier {
                 } else {
                     discovery.await.ok().flatten()
                 };
-                if let Some(demand) = &demand {
-                    demand.completed.store(true, Ordering::Release);
-                }
+                completed_demand = demand;
                 result
             };
             let verified = tokio::select! {
@@ -457,9 +550,13 @@ impl SecondaryVerifier {
             if let Some(environment) = verified {
                 self.replace_result(Some(VerifiedSecondary {
                     environment,
+                    started,
                     completed: Instant::now(),
                     revoked: attempt,
                 }));
+                if let Some(demand) = completed_demand {
+                    demand.completed.store(true, Ordering::Release);
+                }
                 self.updated.notify_waiters();
                 tracing::debug!(environment_id = %self.selection.environment_id, "optional secondary executor verified");
                 retry_delay = Duration::from_secs(1);
@@ -473,6 +570,9 @@ impl SecondaryVerifier {
             } else {
                 attempt.cancel();
                 self.replace_result(None);
+                if let Some(demand) = completed_demand {
+                    demand.completed.store(true, Ordering::Release);
+                }
                 self.updated.notify_waiters();
                 tracing::debug!(environment_id = %self.selection.environment_id, "optional secondary executor verification failed");
                 tokio::select! {
@@ -492,12 +592,162 @@ impl SecondaryVerifier {
 mod tests {
     use super::*;
 
+    #[test]
+    fn verification_at_turn_boundary_is_not_fresh() {
+        let turn_started = Instant::now();
+        assert!(!started_after_turn(turn_started, Some(turn_started)));
+        assert!(started_after_turn(
+            turn_started + Duration::from_nanos(1),
+            Some(turn_started)
+        ));
+        assert!(started_after_turn(turn_started, None));
+    }
+
     struct WorkDrop(Arc<AtomicBool>);
 
     impl Drop for WorkDrop {
         fn drop(&mut self) {
             self.0.store(true, Ordering::SeqCst);
         }
+    }
+
+    #[tokio::test]
+    async fn cancelled_config_reads_retain_capacity_and_leave_one_verification_permit() {
+        let limit = Arc::new(Semaphore::new(16));
+        let mut releases = Vec::new();
+        let mut readers = Vec::new();
+        let mut first_slot = None;
+        for _ in 0..15 {
+            let slot = Arc::new(Semaphore::new(1));
+            first_slot.get_or_insert_with(|| Arc::clone(&slot));
+            let cancelled = CancellationToken::new();
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+            let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+            let reader = {
+                let cancelled = cancelled.clone();
+                let limit = Arc::clone(&limit);
+                tokio::spawn(async move {
+                    retained_config_read(
+                        slot,
+                        limit,
+                        &cancelled,
+                        Instant::now() + Duration::from_secs(30),
+                        async move {
+                            let _ = started_tx.send(());
+                            let _ = release_rx.await;
+                            true
+                        },
+                    )
+                    .await
+                })
+            };
+            started_rx.await.expect("config read started");
+            cancelled.cancel();
+            readers.push(reader);
+            releases.push(release_tx);
+        }
+        for reader in readers {
+            assert!(!reader.await.expect("reader"));
+        }
+        assert_eq!(limit.available_permits(), 1);
+        let cancelled = CancellationToken::new();
+        assert!(
+            !retained_config_read(
+                first_slot.expect("first slot"),
+                Arc::clone(&limit),
+                &cancelled,
+                Instant::now(),
+                async { true },
+            )
+            .await
+        );
+        assert!(
+            !retained_config_read(
+                Arc::new(Semaphore::new(1)),
+                Arc::clone(&limit),
+                &cancelled,
+                Instant::now(),
+                async { true },
+            )
+            .await
+        );
+        assert_eq!(
+            with_limit(
+                Arc::clone(&limit),
+                &cancelled,
+                &CancellationToken::new(),
+                Instant::now() + Duration::from_secs(1),
+                async { 42 },
+            )
+            .await,
+            Some(42)
+        );
+        for release in releases {
+            release.send(()).expect("read still running");
+        }
+        let all = tokio::time::timeout(
+            Duration::from_secs(1),
+            Arc::clone(&limit).acquire_many_owned(16),
+        )
+        .await
+        .expect("all reads completed")
+        .expect("permits");
+        drop(all);
+    }
+
+    #[tokio::test]
+    async fn concurrent_config_read_waits_for_the_registration() {
+        let limit = Arc::new(Semaphore::new(16));
+        let slot = Arc::new(Semaphore::new(1));
+        let cancelled = CancellationToken::new();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let first = {
+            let limit = Arc::clone(&limit);
+            let slot = Arc::clone(&slot);
+            let cancelled = cancelled.clone();
+            tokio::spawn(async move {
+                retained_config_read(
+                    slot,
+                    limit,
+                    &cancelled,
+                    Instant::now() + Duration::from_secs(5),
+                    async move {
+                        let _ = started_tx.send(());
+                        let _ = release_rx.await;
+                        true
+                    },
+                )
+                .await
+            })
+        };
+        started_rx.await.expect("first read started");
+        let second_started = Arc::new(AtomicBool::new(false));
+        let second = {
+            let slot = Arc::clone(&slot);
+            let limit = Arc::clone(&limit);
+            let cancelled = cancelled.clone();
+            let second_started = Arc::clone(&second_started);
+            tokio::spawn(async move {
+                retained_config_read(
+                    slot,
+                    limit,
+                    &cancelled,
+                    Instant::now() + Duration::from_secs(5),
+                    async move {
+                        second_started.store(true, Ordering::SeqCst);
+                        true
+                    },
+                )
+                .await
+            })
+        };
+        tokio::task::yield_now().await;
+        assert!(!second_started.load(Ordering::SeqCst));
+        release_tx.send(()).expect("first read still running");
+        assert!(first.await.expect("first reader"));
+        assert!(second.await.expect("second reader"));
+        assert!(second_started.load(Ordering::SeqCst));
     }
 
     #[tokio::test]

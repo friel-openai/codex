@@ -11,6 +11,9 @@ mod compaction_replay_tests;
 #[path = "mailbox_prewarm_tests.rs"]
 mod mailbox_prewarm_tests;
 
+#[path = "mcp_publication_recovery_tests.rs"]
+mod mcp_publication_recovery_tests;
+
 #[path = "network_policy_tests.rs"]
 mod network_policy_tests;
 
@@ -342,6 +345,7 @@ impl StepContext {
                 &turn.config,
             ))),
             required_mcp_servers: Vec::new(),
+            required_mcp_plugins: Default::default(),
             dynamic_tools: Arc::default(),
             tool_router: Arc::new(ToolRouter::from_parts(
                 ToolRegistry::empty_for_test(),
@@ -9829,6 +9833,8 @@ async fn mcp_runtime_keeps_local_backend_without_a_selected_local_environment() 
             ready_selected_capability_roots: Vec::new(),
             plugins_available: false,
             selected_plugins: Default::default(),
+            empty_executor_configs: HashMap::new(),
+            executor_configs: HashMap::new(),
         },
         /*elicitation_reviewer*/ None,
         codex_mcp::McpConnectionPoolMode::Reuse,
@@ -10120,6 +10126,26 @@ pub(crate) async fn make_session_and_context_with_post_tool_use_hook(
 }
 
 // todo: use online model info
+pub(crate) async fn install_initial_secondary_for_test(
+    session: &Session,
+    selections: Vec<TurnEnvironmentSelection>,
+    defaults: Vec<DefaultSecondaryEnvironment>,
+    runtime_workspace_roots: Vec<AbsolutePathBuf>,
+) {
+    let mut state = session.state.lock().await;
+    state.session_configuration.environments = selections.clone();
+    state.session_configuration.default_secondary_environments = defaults;
+    state.session_configuration.runtime_workspace_roots = runtime_workspace_roots;
+    session
+        .services
+        .turn_environments
+        .update_configured_selections(&selections);
+    session
+        .services
+        .turn_environments
+        .activate_selections(&selections);
+}
+
 pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
     let (tx_event, _rx_event) = async_channel::unbounded();
     let codex_home = tempfile::tempdir().expect("create temp dir");

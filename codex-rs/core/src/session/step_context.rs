@@ -1,5 +1,6 @@
 //! Request-scoped settings and capabilities, with live grants bound to the originating turn.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
@@ -80,6 +81,8 @@ pub(crate) struct StepContext {
     /// A model reroute preserves these names when it rebuilds the step so steering input does not
     /// lose a server that was not required by the original turn input.
     pub(crate) required_mcp_servers: Vec<String>,
+    /// Plugin requirements captured for this sampling request.
+    pub(crate) required_mcp_plugins: HashSet<String>,
     /// The dynamic catalog captured when this sampling request's tools were prepared.
     pub(crate) dynamic_tools: Arc<[DynamicToolSpec]>,
     /// The finalized tool plan advertised and executed for this exact sampling request.
