@@ -540,7 +540,7 @@ pub(crate) async fn run_session_end_hooks(sess: &Arc<Session>) {
         return;
     }
 
-    let turn_context = sess.new_default_turn().await;
+    let turn_context = sess.new_session_end_context(environments.clone()).await;
     let hooks = with_environment_hooks(sess, &turn_context, &environments);
     let preview_runs = hooks.preview_session_end();
     if preview_runs.is_empty() {
