@@ -5655,6 +5655,7 @@ mod tests {
     fn turn_started_roundtrips_nonempty_turn_attribution() -> Result<()> {
         let expected = crate::turn_input::TurnAttribution {
             turn_id: "regular-turn".to_owned(),
+            client_turn_id: Some("client-turn".to_owned()),
             turn_trigger: Some("automation".to_owned()),
             parent_turn_id: Some("parent-turn".to_owned()),
             initiating_agent_path: Some(

@@ -115,7 +115,7 @@ impl LocalAgentControl {
             .collect::<Vec<_>>();
         let mut first_error = None;
         for thread_id in &member_ids {
-            if let Err(err) = self.shutdown_live_agent(*thread_id).await
+            if let Err(err) = self.shutdown_registered_agent(*thread_id).await
                 && !matches!(
                     err.details(),
                     CodexErrorDetails::ThreadNotFound(_) | CodexErrorDetails::InternalAgentDied

@@ -122,7 +122,7 @@ async fn prepared_fork_passes_boundary_turn_to_store() -> anyhow::Result<()> {
     );
     prepared.last_inherited_turn_id = Some(expected_turn_id.clone());
 
-    let child = test
+    let (child, _) = test
         .thread_manager
         .fork_prepared_thread(
             test.start_thread_options().await,
