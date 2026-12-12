@@ -150,6 +150,24 @@ impl Session {
         next_config: Config,
         scope: RuntimeConfigRefresh,
     ) -> ConfigRefreshOutcome {
+        match self
+            .publish_config_refresh(expected_config, next_config, scope, None)
+            .await
+        {
+            Ok(_) => ConfigRefreshOutcome::Published,
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// Desktop must verify the exact owner we published, not whichever owner
+    /// is current after hook refresh and enterprise revocation have completed.
+    pub(super) async fn publish_config_refresh(
+        &self,
+        expected_config: Arc<Config>,
+        next_config: Config,
+        scope: RuntimeConfigRefresh,
+        desktop: Option<&crate::config::DesktopMcpUpdate>,
+    ) -> Result<Arc<Config>, ConfigRefreshOutcome> {
         let (mut config, mut outcome, rejection_kind) =
             match expected_config.resolve_runtime_refresh(&next_config, scope) {
                 Ok(config) => (config, ConfigRefreshOutcome::Published, None),
@@ -232,6 +250,24 @@ impl Session {
         let (previous_config, new_config) = {
             let mut state = self.state.lock().await;
             let current = &state.session_configuration.original_config_do_not_use;
+            if let Some(desktop) = desktop {
+                let session = &state.session_configuration;
+                if state.shutting_down
+                    || session.parent_thread_id.is_some()
+                    || !Arc::ptr_eq(current, &desktop.owner)
+                    || session.thread_settings_snapshot(&session.environments) != desktop.settings
+                {
+                    return Err(ConfigRefreshOutcome::Stale);
+                }
+                // Reload merges retained layers. A Desktop echo must not
+                // publish a different MCP registration from that merge.
+                if outcome != ConfigRefreshOutcome::Published
+                    || config.mcp_servers.get() != current.mcp_servers.get()
+                    || desktop.validate_reload(&config).is_err()
+                {
+                    return Err(ConfigRefreshOutcome::Rejected);
+                }
+            }
             if !Arc::ptr_eq(current, &expected_config) {
                 let snapshots = &state.guardian_config_snapshots;
                 if !matches!(scope, RuntimeConfigRefresh::Mcp)
@@ -242,7 +278,7 @@ impl Session {
                         .iter()
                         .any(|owner| std::ptr::eq(owner.as_ptr(), Arc::as_ptr(&expected_config)))
                 {
-                    return ConfigRefreshOutcome::Stale;
+                    return Err(ConfigRefreshOutcome::Stale);
                 }
                 // All MCP inputs still belong to the captured owner. Carry forward
                 // the Guardian policy that was published while we loaded them.
@@ -260,7 +296,10 @@ impl Session {
                 .unwrap_or(CloudConfigBundleBindingStatus::Current);
             match policy_status {
                 CloudConfigBundleBindingStatus::Current => {}
-                CloudConfigBundleBindingStatus::Stale => return ConfigRefreshOutcome::Stale,
+                CloudConfigBundleBindingStatus::Stale => return Err(ConfigRefreshOutcome::Stale),
+                CloudConfigBundleBindingStatus::Suspended if desktop.is_some() => {
+                    return Err(ConfigRefreshOutcome::Stale);
+                }
                 CloudConfigBundleBindingStatus::Suspended => {
                     // Publish ordinary changes under the last valid requirements,
                     // but revoke enterprise authority until a valid policy is loaded.
@@ -387,7 +426,11 @@ impl Session {
         }
         self.emit_config_changed_contributors(previous_config.as_ref(), new_config.as_ref());
         self.schedule_mcp_prewarm();
-        self.refresh_hooks(config).await;
-        outcome
+        self.refresh_hooks(Arc::clone(&config)).await;
+        if outcome == ConfigRefreshOutcome::Published {
+            Ok(config)
+        } else {
+            Err(outcome)
+        }
     }
 }
