@@ -37,6 +37,7 @@ async fn complete_native_projection_reads_and_resumes_without_opening_ancestors(
             multi_agent_version: None,
             history_mode: codex_protocol::protocol::ThreadHistoryMode::Paginated,
             history_base: None,
+            inherited_history_visibility: Default::default(),
             subagent_history_start_ordinal: None,
             persistence_mode: Default::default(),
             initial_rollout_ordinal: 0,

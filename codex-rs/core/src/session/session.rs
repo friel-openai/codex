@@ -48,6 +48,7 @@ use codex_protocol::models::ProfileWorkspaceRoot;
 use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
+use codex_protocol::protocol::GuardianRetentionPolicy;
 use codex_protocol::protocol::HookCompletedEvent;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::ThreadHistoryMode;
@@ -429,6 +430,7 @@ impl SessionConfiguration {
             personality: self.step_settings.personality,
             collaboration_mode,
             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
+            guardian_retention: self.guardian_retention,
             environments: Some(environments),
             workspace_roots: Some(ThreadEnvironments::primary_workspace_roots_for(
                 environment_selections,
@@ -1364,10 +1366,19 @@ impl Session {
         crate::model_search::SearchOwner::restore(&thread_extension_data, &initial_history);
         let initial_rollout_ordinal = match (
             session_configuration.history_mode,
+            &fork_persistence,
             &initial_history,
             fork_startup_items.forked_from_ordinal_exclusive,
         ) {
-            (ThreadHistoryMode::Paginated, InitialHistory::Forked(items), Some(cutoff))
+            // A native fork starts at its own parent cutoff, not at a nested
+            // reference found in the model context inherited from that parent.
+            (
+                ThreadHistoryMode::Paginated,
+                ForkPersistence::Referenced { history_base, .. },
+                _,
+                _,
+            ) => history_base.map_or(0, |base| base.end_ordinal_exclusive),
+            (ThreadHistoryMode::Paginated, _, InitialHistory::Forked(items), Some(cutoff))
                 if items
                     .iter()
                     .any(|item| matches!(item, RolloutItem::RolloutReference(_))) =>
@@ -1446,6 +1457,10 @@ impl Session {
                                 ),
                             };
                         let reference_backed_subagent = is_paginated_subagent
+                            && matches!(
+                                &fork_persistence,
+                                ForkPersistence::Copied | ForkPersistence::CopiedDeferred
+                            )
                             && matches!(
                                 &initial_history,
                                 InitialHistory::Forked(items)
@@ -1702,6 +1717,7 @@ impl Session {
                 context_ids,
                 initial_window_id,
             } = new_thread_ids.unwrap_or_else(|| prepare_ids(&initial_history));
+            let initial_auto_compact_window_ids = crate::state::AutoCompactWindowIds::new_initial(initial_window_id);
             let rollout_path = if defer_ephemeral_rollout {
                 None
             } else if let Some(live_thread) = live_thread.as_ref() {

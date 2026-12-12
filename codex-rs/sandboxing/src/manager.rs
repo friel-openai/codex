@@ -10,6 +10,7 @@ use crate::WindowsSandboxProxySettingsMode;
 use crate::bwrap::WSL1_BWRAP_WARNING;
 use crate::policy_transforms::effective_permission_profile;
 use crate::policy_transforms::should_require_platform_sandbox_for_convention;
+use codex_network_proxy::EnvironmentProxyLease;
 use codex_network_proxy::NetworkProxy;
 use codex_network_proxy::PreparedNetworkRoute;
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -107,6 +108,9 @@ pub struct SandboxExecRequest {
     pub env: HashMap<String, String>,
     pub network: Option<NetworkProxy>,
     pub network_environment_id: Option<String>,
+    /// Retain listeners prepared by `transform` until the command exits. Callers
+    /// that supply a prepared route keep their own lease.
+    pub environment_proxy_lease: Option<EnvironmentProxyLease>,
     pub sandbox: SandboxType,
     // TODO(anp): Reconcile these backend copies with the supplied sandbox context
     // (TurnEnvironment::sandbox_context for turns), preserving this launch snapshot.
@@ -144,7 +148,6 @@ pub enum SandboxSelection {
 #[derive(Default)]
 pub struct SandboxNetwork<'a> {
     enforce_managed_network: bool,
-    /// The caller keeps the proxy listeners alive while the child uses them.
     proxy: Option<&'a NetworkProxy>,
     environment_id: Option<&'a str>,
 }
@@ -484,7 +487,7 @@ impl SandboxManager {
         }
         // Bind the proxy before resolving HOME and TMPDIR from the child environment.
         let managed_network = command.managed_network.take();
-        let managed_network = match (managed_network, network) {
+        let (managed_network, environment_proxy_lease) = match (managed_network, network) {
             // A caller-prepared route already includes shell-specific credential handling.
             (None, Some(proxy)) => {
                 let prepared = proxy
@@ -496,9 +499,9 @@ impl SandboxManager {
                         SandboxTransformError::EnvironmentNetworkProxy(err.to_string())
                     })?;
                 command.env = prepared.env;
-                Some(prepared.sandbox_context)
+                (Some(prepared.sandbox_context), prepared.environment_proxy_lease)
             }
-            (route, _) => route,
+            (route, _) => (route, None),
         };
         let permissions = effective_permission_profile(
             request.permissions,
@@ -601,6 +604,7 @@ impl SandboxManager {
             env: command.env,
             network: network.cloned(),
             network_environment_id: environment_id.map(str::to_owned),
+            environment_proxy_lease,
             sandbox: backend,
             windows_sandbox_level: request.windows_sandbox_level,
             permission_profile: policy.permissions,

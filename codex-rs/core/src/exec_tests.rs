@@ -1372,6 +1372,7 @@ fn command_runs_after_integrity_check_failure(time_out: bool) -> anyhow::Result<
         env: std::env::vars().collect(),
         network: None,
         network_environment_id: None,
+        environment_proxy_lease: None,
         sandbox: SandboxManager::new().select_initial(
             &permission_profile,
             SandboxablePreference::Auto,

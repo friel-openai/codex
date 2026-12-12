@@ -67,6 +67,7 @@ impl WrappedSandboxCommand {
                 env,
                 network: None,
                 network_environment_id: None,
+                environment_proxy_lease: None,
                 sandbox: SandboxType::None,
                 windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 permission_profile: PermissionProfile::Disabled,
@@ -169,7 +170,7 @@ impl WrappedSandboxCommand {
         let (program, args) = request
             .program_and_args()
             .context("missing program for process spawn")?;
-        spawn_process(SpawnRequest {
+        let mut child = spawn_process(SpawnRequest {
             program,
             args,
             cwd: cwd.as_path(),
@@ -181,7 +182,20 @@ impl WrappedSandboxCommand {
             stdin_open: options.stdin_open,
             inherited_fds: options.inherited_fds,
         })
-        .await
+        .await?;
+        if let Some(lease) = request.environment_proxy_lease {
+            // The caller can drop its exit receiver before the process exits.
+            // Keep both the proxy cache and its listener lease until actual exit.
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let exit = std::mem::replace(&mut child.exit_rx, rx);
+            tokio::spawn(async move {
+                let _proxy = (request.network, lease);
+                if let Ok(status) = exit.await {
+                    let _ = tx.send(status);
+                }
+            });
+        }
+        Ok(child)
     }
 
     /// Return the request for a caller that supplies its own process launcher.
@@ -198,6 +212,12 @@ impl WrappedSandboxCommand {
     /// Return a configured process command when argv carries all required sandbox enforcement.
     pub fn into_direct_command(self) -> io::Result<Command> {
         let request = self.request;
+        if request.environment_proxy_lease.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a direct command cannot retain an environment proxy lease; use spawn or into_command_request",
+            ));
+        }
         if request.sandbox == SandboxType::WindowsRestrictedToken {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
