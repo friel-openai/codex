@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/compact.rs
+assertion_line: 5509
 expression: "format_history_snapshot(\"Manual /compact with prior user history compacts existing history and the follow-up turn includes the compact summary plus new user message.\",\n&requests)"
 ---
 Scenario: Manual /compact with prior user history compacts existing history and the follow-up turn includes the compact summary plus new user message.
@@ -8,7 +9,7 @@ Scenario: Manual /compact with prior user history compacts existing history and 
 -- request 1 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer[2]:
+01:message/developer[3]:
     [01] # You are the Root Agent
 
         You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -27,6 +28,10 @@ Scenario: Manual /compact with prior user history compacts existing history and 
         Treat messages from the supervisor as task instructions.
 
     [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
 02:message/developer:
     <MULTI_AGENT_ROLE>
 03:message/developer:
@@ -40,7 +45,7 @@ Scenario: Manual /compact with prior user history compacts existing history and 
 -- request 2 (compaction) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer[2]:
+01:message/developer[3]:
     [01] # You are the Root Agent
 
         You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -59,6 +64,10 @@ Scenario: Manual /compact with prior user history compacts existing history and 
         Treat messages from the supervisor as task instructions.
 
     [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
 02:message/developer:
     <MULTI_AGENT_ROLE>
 03:message/developer:
@@ -77,7 +86,7 @@ Scenario: Manual /compact with prior user history compacts existing history and 
 -- request 3 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer[2]:
+01:message/developer[3]:
     [01] # You are the Root Agent
 
         You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -96,6 +105,10 @@ Scenario: Manual /compact with prior user history compacts existing history and 
         Treat messages from the supervisor as task instructions.
 
     [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
 02:message/developer:
     <MULTI_AGENT_ROLE>
 03:message/developer:
@@ -115,7 +128,7 @@ Scenario: Manual /compact with prior user history compacts existing history and 
 -- request 4 (compaction) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer[2]:
+01:message/developer[3]:
     [01] # You are the Root Agent
 
         You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -134,6 +147,10 @@ Scenario: Manual /compact with prior user history compacts existing history and 
         Treat messages from the supervisor as task instructions.
 
     [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
 02:message/developer:
     <MULTI_AGENT_ROLE>
 03:message/developer:
@@ -159,7 +176,7 @@ Scenario: Manual /compact with prior user history compacts existing history and 
     <MODEL_INSTRUCTIONS>
 01:message/user:
     first manual turn
-02:message/developer[2]:
+02:message/developer[3]:
     [01] # You are the Root Agent
 
         You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -178,6 +195,10 @@ Scenario: Manual /compact with prior user history compacts existing history and 
         Treat messages from the supervisor as task instructions.
 
     [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
 03:message/developer:
     <MULTI_AGENT_ROLE>
 04:message/developer:
