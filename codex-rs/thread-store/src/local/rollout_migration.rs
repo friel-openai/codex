@@ -141,6 +141,17 @@ use publish::write_migration_journal;
 use rollback_plan::RollbackPlan;
 use rollback_plan::RollbackPlanner;
 pub(crate) use startup::StartupMigrationCoordinator;
+#[cfg(test)]
+pub(super) use startup::can_prepare_native_fork_history;
+#[cfg(test)]
+pub(super) use startup::pause_native_scan_publish;
+#[cfg(test)]
+pub(super) use startup::pause_native_scan_reservation;
+#[cfg(test)]
+pub(super) use startup::pause_paginated_fork_metadata_read;
+#[cfg(test)]
+pub(super) use startup::pause_prepared_native_scan;
+pub(super) use startup::try_read_paginated_fork_metadata;
 use telemetry::RolloutMigrationTelemetry;
 use telemetry::RolloutMigrationTrigger;
 
@@ -371,6 +382,27 @@ impl RolloutMigrationRateLimiter {
     }
 }
 
+/// Refuses to use a history index while a pending migration can change its source files.
+pub(in crate::local) async fn ensure_no_pending_history_migration(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    paths: &[PathBuf],
+) -> ThreadStoreResult<()> {
+    if !startup::automatic_migration_enabled(store) {
+        return Ok(());
+    }
+    if let Some(owner) = archive_gate::pending_for_history(store, thread_id, paths)
+        .await?
+        .into_iter()
+        .next()
+    {
+        return Err(ThreadStoreError::Conflict {
+            message: format!("thread {thread_id} is needed by pending rollout migration {owner}"),
+        });
+    }
+    Ok(())
+}
+
 impl LocalThreadStore {
     /// Check whether startup needs to migrate legacy rollouts, then migrate them.
     pub async fn migrate_rollouts_on_startup(&self) -> ThreadStoreResult<()> {
@@ -387,6 +419,13 @@ impl LocalThreadStore {
         thread_id: ThreadId,
     ) -> ThreadStoreResult<()> {
         startup::await_thread_migration(self, thread_id).await
+    }
+
+    pub(super) async fn await_automatic_rollout_migration_for_history_page(
+        &self,
+        thread_id: ThreadId,
+    ) -> ThreadStoreResult<()> {
+        startup::await_thread_migration_for_history_page(self, thread_id).await
     }
 
     async fn migrate_rollout_path_on_demand(
@@ -421,6 +460,28 @@ impl LocalThreadStore {
                     message: "rollout migration dependencies or capacity are busy".to_string(),
                 });
             };
+            #[cfg(test)]
+            {
+                let has_barriers = !self
+                    .rollout_migration_coordinator
+                    .prepublication_barriers
+                    .lock()
+                    .await
+                    .is_empty();
+                if has_barriers && let Ok(meta) = codex_rollout::read_session_meta_line(&path).await
+                {
+                    let barrier = self
+                        .rollout_migration_coordinator
+                        .prepublication_barriers
+                        .lock()
+                        .await
+                        .remove(&meta.meta.id);
+                    if let Some(barrier) = barrier {
+                        barrier.wait().await;
+                        barrier.wait().await;
+                    }
+                }
+            }
             if let MigrationAdmission::Shared(dependencies) = admission {
                 let journal = migration_journal_path(
                     &self.config.codex_home,
