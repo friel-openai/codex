@@ -140,6 +140,35 @@ impl DiscoveryV2CacheEntry {
 }
 
 impl ExecutorCapabilityDiscoveryV2Cache {
+    /// Reads an already verified inventory without waiting for an in-flight load.
+    /// A connected view is bound to one transport and cannot initiate recovery.
+    pub async fn cached_for_connected_view(
+        &self,
+        environment: &Arc<Environment>,
+        request: &DiscoverV2CapabilitiesRequest,
+    ) -> Option<Arc<DiscoverV2CapabilitiesResponse>> {
+        if request.force_reload || !environment.is_remote() {
+            return None;
+        }
+        environment.check_connected_view().ok()?;
+        let key = DiscoveryCacheKey {
+            environment: Arc::downgrade(environment),
+            session_id: environment.executor_session_id().await.ok()?,
+            cwd: request.cwd.clone(),
+            sandbox: request.sandbox.clone(),
+        };
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        entries
+            .iter()
+            .find(|entry| entry.key == key)?
+            .response
+            .get()
+            .cloned()
+    }
+
     /// Fits a complete environment selection; never shrinks during the cache's lifetime.
     pub fn ensure_capacity(&self, minimum: usize) {
         self.capacity.fetch_max(minimum, Ordering::Relaxed);
