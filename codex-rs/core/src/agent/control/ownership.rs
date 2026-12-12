@@ -724,6 +724,7 @@ impl LocalAgentControl {
                 inherited_instructions,
                 inherited_exec_policy: None,
                 client_mcp_extensions: None,
+                required_session_id: Some(SessionId::from(thread_id)),
                 inherited_thread_state: Default::default(),
             })
             .await?;

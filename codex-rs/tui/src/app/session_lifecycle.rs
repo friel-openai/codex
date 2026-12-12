@@ -181,13 +181,14 @@ impl App {
         let selectable_threads = self
             .threads
             .agent_navigation
-            .ordered_threads()
+            .visible_threads()
             .into_iter()
             .filter(|(thread_id, entry)| {
                 let is_primary = Some(*thread_id) == self.primary_thread_id;
                 let is_supervisor = entry.is_goal_supervisor();
                 let is_open_agent = !entry.is_closed && !is_supervisor;
-                let is_existing_replay_thread = self.thread_event_channels.contains_key(thread_id);
+                let is_existing_replay_thread =
+                    self.threads.thread_event_channels.contains_key(thread_id);
                 is_primary || is_open_agent || (is_existing_replay_thread && !is_supervisor)
             })
             .collect::<Vec<_>>();
@@ -232,7 +233,8 @@ impl App {
                 let is_primary = Some(*thread_id) == self.primary_thread_id;
                 let is_supervisor = entry.is_goal_supervisor();
                 let is_open_agent = !entry.is_closed && !is_supervisor;
-                let is_existing_replay_thread = self.thread_event_channels.contains_key(thread_id);
+                let is_existing_replay_thread =
+                    self.threads.thread_event_channels.contains_key(thread_id);
                 is_primary || is_open_agent || (is_existing_replay_thread && !is_supervisor)
             })
             .enumerate()
@@ -916,7 +918,8 @@ impl App {
         let is_replay_only = mode != SelectionMode::Live;
         if pending_profile_on_unavailable_thread && !is_replay_only && session_verified {
             self.threads.pending_server_profiles.remove(&thread_id);
-            self.threads.overview
+            self.threads
+                .overview
                 .requested_permission_profiles
                 .remove(&thread_id);
         }
