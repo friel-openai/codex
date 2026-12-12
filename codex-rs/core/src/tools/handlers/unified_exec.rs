@@ -56,8 +56,7 @@ pub(crate) fn exec_environment_for_input(
             .iter()
             .find_map(|environment| match environment {
                 TurnEnvironmentState::Failed { selection, .. }
-                    if selection.environment_id == environment_id
-                        && selection.config == EnvironmentConfigState::StartupUnavailable =>
+                    if selection.environment_id == environment_id =>
                 {
                     Some(selection)
                 }
@@ -83,7 +82,13 @@ pub(crate) fn exec_environment_for_input(
                     "Environment `{environment_id}` is verified. The command was not run; retry it after receiving the updated AGENTS.md instructions."
                 )))
             }
-            Ok(Ok(false)) | Err(_) => result,
+            _ if invocation.cancellation_token.is_cancelled() => result,
+            Ok(Ok(false)) => Err(FunctionCallError::RespondToModel(format!(
+                "No usable execution environment: verification for `{environment_id}` was not accepted for this turn. The command was not run."
+            ))),
+            Err(_) => Err(FunctionCallError::RespondToModel(format!(
+                "Environment `{environment_id}` was not admitted; the command was not run: No usable execution environment: verification timed out. Retry this worker when it is ready."
+            ))),
             Ok(Err(error)) => Err(FunctionCallError::RespondToModel(format!(
                 "Environment `{environment_id}` was not admitted; the command was not run: {error}"
             ))),
