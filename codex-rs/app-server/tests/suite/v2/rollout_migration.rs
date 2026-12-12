@@ -20,10 +20,10 @@ use codex_app_server_protocol::ThreadSetNameResponse;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadTurnsListParams;
-use codex_app_server_protocol::ThreadTurnsListResponse;
 use codex_app_server_protocol::TurnItemsView;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStatus;
+use codex_app_server_protocol::TurnsPage;
 use codex_app_server_protocol::UserInput;
 use codex_app_server_protocol::build_turns_from_rollout_items;
 use codex_protocol::SegmentId;
@@ -292,6 +292,7 @@ async fn automatic_migration_accepts_empty_terminal_turns_and_remains_interactiv
             ];
             let terminal = if interrupted {
                 RolloutItem::EventMsg(EventMsg::TurnAborted(TurnAbortedEvent {
+                    client_turn_id: None,
                     turn_id: Some("empty-turn".to_string()),
                     root_turn_id: None,
                     reason: TurnAbortReason::Interrupted,
@@ -377,7 +378,7 @@ async fn automatic_migration_accepts_empty_terminal_turns_and_remains_interactiv
                     items_view: Some(TurnItemsView::Full),
                 })
                 .await?;
-            let turns: ThreadTurnsListResponse =
+            let turns: TurnsPage =
                 timeout(DEFAULT_READ_TIMEOUT, app.read_response(turns_id)).await??;
             let empty = turns
                 .data
@@ -1238,7 +1239,7 @@ async fn read_public_history_projection(
             items_view: Some(TurnItemsView::Full),
         })
         .await?;
-    let ThreadTurnsListResponse {
+    let TurnsPage {
         data, next_cursor, ..
     } = timeout(read_timeout, app_server.read_response(turns_id)).await??;
     assert_eq!(next_cursor, None);
@@ -1484,6 +1485,7 @@ fn legacy_segment_reference(
 
 fn legacy_turn_started(turn_id: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+        client_turn_id: None,
         turn_attribution: None,
         turn_id: turn_id.to_string(),
         root_turn_id: None,
@@ -1526,6 +1528,7 @@ fn paginated_completed_user_message(
 
 fn legacy_turn_completed(turn_id: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+        client_turn_id: None,
         turn_id: turn_id.to_string(),
         root_turn_id: None,
         last_agent_message: None,

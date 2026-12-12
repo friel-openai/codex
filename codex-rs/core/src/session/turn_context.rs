@@ -1692,7 +1692,9 @@ impl Session {
         );
         let skill_discovery = if matches!(
             build_mode,
-            TurnContextBuildMode::InjectItems | TurnContextBuildMode::SessionEnd
+            TurnContextBuildMode::StartupPrewarm
+                | TurnContextBuildMode::InjectItems
+                | TurnContextBuildMode::SessionEnd
         ) || crate::guardian::is_basic_session_source(
             &session_configuration.session_source,
         ) || (per_turn_config

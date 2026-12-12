@@ -814,6 +814,7 @@ pub(super) async fn coverage_is_complete(
                  AND source.rollout_ordinal >= ? AND (? IS NULL OR source.rollout_ordinal < ?) \
                  AND NOT EXISTS (SELECT 1 FROM thread_turns AS root WHERE root.thread_id = ? \
                  AND root.turn_id = source.turn_id AND root.rollout_ordinal = source.rollout_ordinal \
+                 AND root.client_turn_id IS source.client_turn_id \
                  AND root.root_turn_id IS source.root_turn_id AND root.status = source.status \
                  AND root.error_json IS source.error_json AND root.started_at IS source.started_at \
                  AND root.completed_at IS source.completed_at AND root.duration_ms IS source.duration_ms \

@@ -416,6 +416,7 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() -> 
     let path = rollout_path(codex_home.path(), "2025-01-05T12-00-00", &conversation_id);
     for event in [
         EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_attribution: None,
             turn_id: "saved-turn".to_string(),
             root_turn_id: None,
@@ -440,6 +441,7 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() -> 
             completed_at_ms: 1_000,
         }),
         EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "saved-turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,

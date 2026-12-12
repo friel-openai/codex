@@ -200,6 +200,7 @@ fn certified_recent_history_checkpoint(codex_home: &Path) -> CertifiedSegmentSta
         ThreadSettingsAppliedEvent {
             thread_id: None,
             thread_settings: ThreadSettingsSnapshot {
+                spawn_environment_ids: None,
                 spawn_service_tier_override: None,
                 guardian_retention: None,
                 model: "mock-model".to_string(),
@@ -604,7 +605,7 @@ async fn paginated_stored_thread_reads_unprojected_turns_through_read_apis() -> 
         mcp.read_stream_until_response_message(RequestId::Integer(turns_list_id)),
     )
     .await??;
-    let turns = to_response::<ThreadTurnsListResponse>(turns_list_resp)?;
+    let turns = to_response::<TurnsPage>(turns_list_resp)?;
     assert_eq!(turn_user_texts(&turns.data), vec!["Saved user message"]);
     assert_eq!(turns.next_cursor, None);
     assert!(turns.backwards_cursor.is_some());
@@ -2157,7 +2158,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
         .await?;
     timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
 
-    let ThreadTurnsListResponse {
+    let TurnsPage {
         data,
         next_cursor,
         backwards_cursor,
@@ -2180,7 +2181,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
     let backwards_cursor =
         backwards_cursor.expect("the latest referenced turn should have a backwards cursor");
 
-    let ThreadTurnsListResponse { data, .. } = read_turns_page(
+    let TurnsPage { data, .. } = read_turns_page(
         &mut mcp,
         thread_id,
         Some(backwards_cursor),
@@ -2194,7 +2195,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
         vec!["latest-turn"]
     );
 
-    let ThreadTurnsListResponse { data, .. } = read_turns_page(
+    let TurnsPage { data, .. } = read_turns_page(
         &mut mcp,
         thread_id,
         Some(next_cursor),
@@ -2243,7 +2244,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
         "forked rollout must not copy inherited source messages"
     );
     let fork_thread_id = codex_protocol::ThreadId::from_string(&fork.id)?;
-    let ThreadTurnsListResponse {
+    let TurnsPage {
         data, next_cursor, ..
     } = read_turns_page(
         &mut mcp,
@@ -2376,7 +2377,7 @@ async fn rotated_legacy_fork_turns_list_preserves_inherited_parent_turns() -> Re
         .build_initialized()
         .await?;
     for child_id in child_ids {
-        let ThreadTurnsListResponse { data, .. } = read_turns_page(
+        let TurnsPage { data, .. } = read_turns_page(
             &mut app_server,
             child_id,
             /*cursor*/ None,
@@ -2845,8 +2846,7 @@ async fn assert_thread_turns_list_same_thread_segment_limit(
         return Ok(());
     }
 
-    let ThreadTurnsListResponse { data, .. } =
-        timeout(read_timeout, mcp.read_response(request_id)).await??;
+    let TurnsPage { data, .. } = timeout(read_timeout, mcp.read_response(request_id)).await??;
     let newest_index = segment_count - 1;
     assert_eq!(
         data.iter().map(|turn| turn.id.as_str()).collect::<Vec<_>>(),
@@ -2987,7 +2987,7 @@ async fn frodex_history_apis_ignore_deleted_sixth_segment() -> Result<()> {
             items_view: Some(TurnItemsView::Full),
         })
         .await?;
-    let ThreadTurnsListResponse {
+    let TurnsPage {
         data, next_cursor, ..
     } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(turns_id)).await??;
     assert_eq!(
@@ -4672,12 +4672,7 @@ async fn thread_resume_initial_turns_page_matches_requested_turns_list_page() ->
     } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
 
     assert!(thread.turns.is_empty());
-    assert_eq!(
-        initial_turns_page,
-        Some(codex_app_server_protocol::TurnsPage::from(
-            expected_page.clone()
-        ))
-    );
+    assert_eq!(initial_turns_page, Some(expected_page.clone()));
 
     let post_resume_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
@@ -4688,7 +4683,7 @@ async fn thread_resume_initial_turns_page_matches_requested_turns_list_page() ->
             items_view: Some(TurnItemsView::NotLoaded),
         })
         .await?;
-    let post_resume_page: ThreadTurnsListResponse =
+    let post_resume_page: TurnsPage =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(post_resume_id)).await??;
     assert_eq!(post_resume_page, expected_page);
 

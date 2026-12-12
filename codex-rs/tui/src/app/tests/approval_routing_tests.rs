@@ -9,12 +9,12 @@ async fn app_with_pending_approval(capacity: usize) -> Result<(Box<App>, ThreadI
     let primary_session = test_thread_session(main_thread_id, test_path_buf("/tmp/main"));
 
     app.primary_thread_id = Some(main_thread_id);
-    app.active_thread_id = Some(main_thread_id);
     app.primary_session_configured = Some(primary_session.clone());
     app.threads.thread_event_channels.insert(
         main_thread_id,
         ThreadEventChannel::new_with_session(/*capacity*/ 1, primary_session, Vec::new()),
     );
+    app.bind_thread_view(Some(main_thread_id));
     app.threads.thread_event_channels.insert(
         agent_thread_id,
         ThreadEventChannel::new_with_session(
@@ -54,10 +54,10 @@ async fn agent_message_delta_does_not_wait_for_unrelated_approval_store() -> Res
     let unrelated_thread_id = ThreadId::new();
 
     app.primary_thread_id = Some(main_thread_id);
-    app.active_thread_id = Some(main_thread_id);
     app.threads
         .thread_event_channels
         .insert(main_thread_id, ThreadEventChannel::new(/*capacity*/ 1));
+    app.bind_thread_view(Some(main_thread_id));
     app.threads
         .thread_event_channels
         .insert(agent_thread_id, ThreadEventChannel::new(/*capacity*/ 1));
@@ -197,13 +197,9 @@ async fn failed_interrupt_evicts_pending_approval_through_app_event() -> Result<
             .await;
         assert!(matches!(
             store.buffer.front(),
-            Some(ThreadBufferedEvent::Notification(notification))
-                if matches!(
-                    notification.as_ref(),
-                    ServerNotification::Warning(notification)
-                if notification.message.contains("thread not found")
-                    && notification.message.contains(&agent_thread_id.to_string())
-                )
+            Some(ThreadBufferedEvent::InterruptFailure(failure))
+                if failure.warning.message.contains("thread not found")
+                    && failure.warning.message.contains(&agent_thread_id.to_string())
         ));
     }
 
@@ -217,7 +213,8 @@ async fn delayed_synthetic_warning_does_not_reach_recreated_thread() -> Result<(
     let (mut app, agent_thread_id) = app_with_pending_approval(/*capacity*/ 1).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
-    let channel_identity = app.threads.thread_event_channels[&agent_thread_id].identity();
+    let old_store = Arc::clone(&app.threads.thread_event_channels[&agent_thread_id].store);
+    let key = app_server.backend_id().thread(agent_thread_id);
 
     app.reset_thread_event_state().await;
     app.threads
@@ -243,14 +240,15 @@ async fn delayed_synthetic_warning_does_not_reach_recreated_thread() -> Result<(
     Box::pin(app.handle_event(
         &mut tui,
         &mut app_server,
-        AppEvent::ThreadNotification {
-            thread_id: agent_thread_id,
-            channel_identity,
-            notification: ServerNotification::Warning(WarningNotification {
+        AppEvent::ThreadInterruptFailed(Arc::new(ThreadInterruptFailure {
+            key,
+            source: Arc::downgrade(&old_store),
+            displayed: Default::default(),
+            warning: WarningNotification {
                 thread_id: Some(agent_thread_id.to_string()),
                 message: "Failed to interrupt turn".to_string(),
-            }),
-        },
+            },
+        })),
     ))
     .await?;
 

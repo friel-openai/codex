@@ -330,6 +330,7 @@ impl Client {
                 params: GetAuthStatusParams {
                     include_token: Some(true),
                     refresh_token: Some(false),
+                    allow_retryable_error: false,
                 },
             })
             .await

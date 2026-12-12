@@ -4222,6 +4222,7 @@ async fn catalog_readiness_preserves_failed_startup_cache_but_rejects_filtered_t
     let mut client = create_ready_async_managed_client(vec![cached_tool.clone()]).await;
     client.client = futures::future::ready(Err(StartupOutcomeError::Failed {
         error: "catalog server startup failed".to_string(),
+        http_status: None,
         is_authentication_required: false,
         is_ema_authentication_required: false,
         shutdown: None,
@@ -4307,7 +4308,7 @@ async fn capture_binding_shares_optional_startup_grace_across_connection_sets() 
             "pending",
             AsyncManagedClient {
                 startup_warning_emitted: None,
-                ema_authority: None,
+                ema_auth: None,
                 client: futures::future::pending::<Result<ManagedClient, StartupOutcomeError>>()
                     .boxed()
                     .shared(),
@@ -5007,7 +5008,7 @@ async fn catalog_listing_preserves_legacy_apps_tools_during_failed_startup() {
             .take()
             .expect("Apps cache")
             .with_live_scope("endpoint".to_string());
-        assert!(context.current_catalog_snapshot().is_none());
+        assert!(context.published_catalog_snapshot().is_none());
         client.codex_apps_tools_cache_context = Some(context);
         client.startup_reconnect = None;
         client
@@ -5230,7 +5231,7 @@ async fn shutdown_starts_all_clients_and_bounds_unresponsive_cleanup() {
             name,
             AsyncManagedClient {
                 startup_warning_emitted: None,
-                ema_authority: None,
+                ema_auth: None,
                 client: startup,
                 is_codex_apps_mcp_server: false,
                 server_capabilities: Arc::new(std::sync::Mutex::new(None)),
@@ -6651,6 +6652,20 @@ fn reusable_server_identity_for_name(
 ) -> McpServerConnectionIdentity {
     let server = EffectiveMcpServer::from_host_config(config.clone());
     let resolved_environment = runtime_context.resolve_server_environment(server_name, config);
+    let (extensions, protocol) = if matches!(config.auth, McpServerAuth::EmaAuth) {
+        (
+            ClientMcpExtensions::new([(
+                codex_protocol::mcp::ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID.to_string(),
+                serde_json::json!({}),
+            )]),
+            crate::McpProtocolMode::V20260728,
+        )
+    } else {
+        (
+            ClientMcpExtensions::default(),
+            crate::McpProtocolMode::Legacy,
+        )
+    };
     McpServerConnectionIdentity::new(
         server_name,
         &server,
@@ -6665,9 +6680,9 @@ fn reusable_server_identity_for_name(
         /*auth*/ None,
         /*codex_apps_cache_identity*/ None,
         ElicitationCapability::default(),
-        ClientMcpExtensions::default(),
+        extensions,
         /*previous_identity*/ None,
-        /*effective_protocol_mode*/ Some(crate::McpProtocolMode::Legacy),
+        Some(protocol),
         crate::pagination::MAX_MCP_CATALOG_ITEMS,
     )
     .with_tool_list_change_tracking(true)
@@ -6845,7 +6860,9 @@ async fn manager_with_pending_ema_server(
     let (mut client, started, release) = create_gated_async_managed_client(
         create_test_managed_client(vec![create_test_tool("docs", "search")]).await,
     );
-    client.ema_authority = Some(codex_rmcp_client::EmaRequestAuthority::default());
+    client.ema_auth = Some(crate::ema_auth::EmaConnectionAuth::for_test(
+        Default::default(),
+    ));
     let client = Arc::new(std::sync::Mutex::new(Some(client)));
     let proposed = Arc::new(McpEmaStartupRoute::new(Arc::new(McpSessionRoute::new(
         "initial-ema".to_string(),
@@ -6883,7 +6900,7 @@ async fn manager_with_pending_ema_server(
         McpServerView {
             connection,
             ema_startup_route,
-            protocol_mode: crate::McpProtocolMode::Legacy,
+            protocol_mode: crate::McpProtocolMode::V20260728,
             startup_readiness: config.startup_readiness,
             startup_timeout: config
                 .startup_timeout_sec
@@ -6914,6 +6931,8 @@ async fn reconcile_ema_server(
     mode: crate::McpConnectionPoolMode,
 ) -> McpConnectionSet {
     let codex_home = tempdir().expect("tempdir");
+    let mut mcp_config = crate::mcp::tests::test_mcp_config(codex_home.path().to_path_buf());
+    mcp_config.xaa_enabled = true;
     McpConnectionSet::new(
         owner,
         Some(previous),
@@ -6925,9 +6944,7 @@ async fn reconcile_ema_server(
         McpRuntimeInput {
             network_policy_metadata: None,
             startup_policy: McpStartupPolicy::Eager,
-            config: Arc::new(crate::mcp::tests::test_mcp_config(
-                codex_home.path().to_path_buf(),
-            )),
+            config: Arc::new(mcp_config),
             plugins_available: false,
             ready_selected_capability_roots: Vec::new(),
             mcp_servers: HashMap::from([(
@@ -7852,6 +7869,7 @@ async fn manager_with_recovering_apps_server(
     let failed_client: ManagedClientFuture =
         futures::future::ready(Err(StartupOutcomeError::Failed {
             error: "initial Apps startup failed".to_string(),
+            http_status: None,
             is_authentication_required: false,
             is_ema_authentication_required: false,
             shutdown: None,
@@ -7866,7 +7884,7 @@ async fn manager_with_recovering_apps_server(
         &manager.session_route,
         move |request_router| AsyncManagedClient {
             startup_warning_emitted: None,
-            ema_authority: None,
+            ema_auth: None,
             client: failed_client.as_ref().clone(),
             is_codex_apps_mcp_server: true,
             server_capabilities: Arc::new(std::sync::Mutex::new(None)),
@@ -8090,7 +8108,7 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
     let server = EffectiveMcpServer::from_host_config(config.clone());
     let client_slot = Arc::new(std::sync::Mutex::new(Some(AsyncManagedClient {
         startup_warning_emitted: None,
-        ema_authority: None,
+        ema_auth: None,
         client: futures::future::ready(Ok(managed_client)).boxed().shared(),
         is_codex_apps_mcp_server: false,
         server_capabilities: Arc::new(std::sync::Mutex::new(None)),
@@ -9261,7 +9279,7 @@ async fn reconciliation_replaces_closed_connections() -> anyhow::Result<()> {
     connected_client.client = Arc::clone(&client);
     let replacement = Arc::new(std::sync::Mutex::new(Some(AsyncManagedClient {
         startup_warning_emitted: None,
-        ema_authority: None,
+        ema_auth: None,
         client: futures::future::ready(Ok(connected_client))
             .boxed()
             .shared(),
