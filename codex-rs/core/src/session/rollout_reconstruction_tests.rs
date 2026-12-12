@@ -464,19 +464,17 @@ fn assistant_message(text: &str) -> ResponseItem {
 }
 
 fn annotated(items: Vec<ResponseItem>) -> Vec<ResponseItemEnvelope> {
+    with_replay_sequences(items.into_iter().map(ResponseItemEnvelope::new).collect())
+}
+
+fn with_replay_sequences(mut items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItemEnvelope> {
     // Legacy replay assigns append identities without claiming prior sampling.
+    for (index, item) in items.iter_mut().enumerate() {
+        let metadata = item.metadata.get_or_insert_default();
+        metadata.history_sequence = Some(index as u64 + 1);
+        metadata.sampled_through_sequence = Some(0);
+    }
     items
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| ResponseItemEnvelope {
-            item,
-            metadata: Some(codex_history::CodexHarnessMetadata {
-                history_sequence: Some(index as u64 + 1),
-                sampled_through_sequence: Some(0),
-                ..Default::default()
-            }),
-        })
-        .collect()
 }
 
 fn retained_user_message(turn_id: &str, text: &str, order: u64) -> ResponseItemEnvelope {
@@ -1178,12 +1176,17 @@ async fn modern_certified_checkpoint_rollback_preserves_authoritative_metadata(
     } else {
         kept
     };
-    assert_eq!(bounded.history, expected_history);
     assert_eq!(
         bounded.guardian_history,
         (guardian_mode == GuardianContextMode::Legacy)
-            .then(|| { codex_history::GuardianHistoryCheckpoint(bounded.history.clone()) })
+            .then(|| codex_history::GuardianHistoryCheckpoint(expected_history.clone()))
     );
+    let expected_history = if guardian_mode == GuardianContextMode::Legacy {
+        with_replay_sequences(expected_history)
+    } else {
+        expected_history
+    };
+    assert_eq!(bounded.history, expected_history);
     if guardian_mode == GuardianContextMode::ThreadOwned {
         assert_eq!(bounded.retained_context, expected_retained);
         assert!(bounded.retained_context.user_messages_complete());
@@ -2545,15 +2548,19 @@ async fn bounded_replay_matches_full_replay_after_empty_turn_compactions(
         bounded.guardian_history.as_ref(),
         Some(&codex_history::GuardianHistoryCheckpoint(vec![
             user_message("original task").into(),
-            ResponseItemEnvelope {
-                item: assistant_message("continued working"),
-                metadata: Some(codex_history::CodexHarnessMetadata {
-                    history_sequence: Some(2),
-                    sampled_through_sequence: Some(0),
-                    ..Default::default()
-                }),
-            }
+            assistant_message("continued working").into(),
         ])),
+    );
+    assert_eq!(
+        bounded.history.last(),
+        Some(&ResponseItemEnvelope {
+            item: assistant_message("continued working"),
+            metadata: Some(codex_history::CodexHarnessMetadata {
+                history_sequence: Some(2),
+                sampled_through_sequence: Some(0),
+                ..Default::default()
+            }),
+        }),
     );
     if current {
         assert_eq!(
@@ -4667,7 +4674,12 @@ async fn assert_migration_checkpoint_reconstruction_after_rollback(
         "a root retains the backup when checkpoint metadata omitted user evidence",
     );
     assert_eq!(before.retained_context, expected_retained);
-    assert_eq!(before.history, kept);
+    let expected_history = if identified_messages {
+        kept
+    } else {
+        with_replay_sequences(kept)
+    };
+    assert_eq!(before.history, expected_history);
     assert_eq!(before.previous_turn_settings, previous_settings);
     assert_eq!(
         before.last_started_turn_id.as_deref(),
@@ -5113,7 +5125,10 @@ async fn migration_preserves_post_completion_checkpoint_reconstruction() {
         let original = session
             .reconstruct_history_from_rollout(&turn_context, &items)
             .await;
-        assert_eq!(original.history, vec![inherited.clone()]);
+        assert_eq!(
+            original.history,
+            with_replay_sequences(vec![inherited.clone()])
+        );
         assert_eq!(
             original.last_started_turn_id.as_deref(),
             Some("temporary-turn")
@@ -5285,7 +5300,7 @@ async fn migration_preserves_worker_checkpoint_after_root_fork(
         } else {
             Vec::new()
         };
-        assert_eq!(before.history, replacement);
+        assert_eq!(before.history, with_replay_sequences(replacement.clone()));
         assert_eq!(
             serde_json::to_value(&before.retained_context).expect("serialize retained state"),
             json!({
@@ -5426,7 +5441,8 @@ async fn migration_preserves_opaque_checkpoint_reviewer_fallback(producer_hash: 
     let before = session
         .reconstruct_history_from_rollout(&turn_context, &items)
         .await;
-    assert_eq!(before.history, replacement);
+    let expected_history = with_replay_sequences(replacement);
+    assert_eq!(before.history, expected_history);
     assert_eq!(before.guardian_history, Some(fallback.clone()),);
     assert_eq!(
         serde_json::to_value(&before.retained_context).expect("serialize retained context"),
@@ -5461,7 +5477,7 @@ async fn migration_preserves_opaque_checkpoint_reviewer_fallback(producer_hash: 
                 ),
                 None,
             );
-            assert_eq!(state.history.annotated_items(), &replacement);
+            assert_eq!(state.history.annotated_items(), &expected_history);
             assert_eq!(state.history.retained_context(), &before.retained_context);
             assert_eq!(
                 state
@@ -5718,11 +5734,30 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
         encrypted_content: "opaque".to_string(),
         internal_chat_message_metadata_passthrough: None,
     };
-    let baseline_output: ResponseItem = serde_json::from_value(json!({
-        "type": "function_call_output", "call_id": "baseline",
-        "output": "x".repeat(4 * 1024 * 1024 - 64 * 1024),
-    }))
-    .expect("baseline tool output");
+    let output = |call_id: &str, text: String| -> ResponseItem {
+        serde_json::from_value(json!({
+            "type": "function_call_output", "call_id": call_id, "output": text,
+        }))
+        .expect("historical output without a saved truncation budget")
+    };
+    let removed_output = output("removed", "y".repeat(1024 * 1024));
+    let small_budget = 1024;
+    let truncated = ContextManager::process_response_item_for_history(
+        &removed_output,
+        None,
+        codex_protocol::openai_models::TruncationPolicyConfig::bytes(small_budget).into(),
+    );
+    // Fill TranscriptHistory's non-user byte limit exactly. Counting a replay-only
+    // sequence on either output would evict the baseline before the rollback.
+    let stored_bytes = |item: &ResponseItem| {
+        std::mem::size_of::<ResponseItemEnvelope>()
+            + serde_json::to_vec(item).unwrap().len()
+            + b"null".len()
+    };
+    let remaining = 4 * 1024 * 1024
+        - stored_bytes(&truncated)
+        - stored_bytes(&output("baseline", String::new()));
+    let baseline_output = output("baseline", "x".repeat(remaining));
     let guardian_baseline =
         codex_history::GuardianHistoryCheckpoint(vec![baseline_output.clone().into()]);
     let baseline = vec![opaque, baseline_output];
@@ -5758,11 +5793,6 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
         })),
         RolloutItem::Compacted(Box::new(checkpoint)),
     ];
-    let removed_output: ResponseItem = serde_json::from_value(json!({
-        "type": "function_call_output", "call_id": "removed",
-        "output": "y".repeat(1024 * 1024),
-    }))
-    .expect("historical output without a saved truncation budget");
     let mut context = turn_context.to_turn_context_item();
     context.turn_id = Some("C".to_string());
     items.extend(migration_user_turn_rollout(
@@ -5775,14 +5805,14 @@ async fn migration_preserves_review_eviction_under_current_model_policy(has_guar
     )));
     let (_, full, bounded) =
         migrate_checkpoint_fixture(home.path(), session.thread_id, &items).await;
-    for byte_budget in [1024, 256 * 1024] {
+    for byte_budget in [small_budget, 256 * 1024] {
         Arc::make_mut(&mut Arc::make_mut(&mut turn_context.initial_settings).model_info)
             .truncation_policy =
             codex_protocol::openai_models::TruncationPolicyConfig::bytes(byte_budget);
         let before = session
             .reconstruct_history_from_rollout(&turn_context, &items)
             .await;
-        let expected_guardian = Some(if byte_budget == 1024 {
+        let expected_guardian = Some(if byte_budget == small_budget {
             guardian_baseline.clone()
         } else {
             codex_history::GuardianHistoryCheckpoint(Vec::new())
