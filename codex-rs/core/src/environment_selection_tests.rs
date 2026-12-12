@@ -2147,6 +2147,17 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
     let attempt = admission.initial_recovery.as_ref().expect("attempt");
     environments.update_selections(std::slice::from_ref(&local));
     assert!(attempt.revoked.is_cancelled());
+    assert_eq!(environments.selections(), [local.clone()]);
+    let snapshot = environments.snapshot_now();
+    assert_eq!(snapshot.to_selections(), [local.clone()]);
+    assert_eq!(snapshot.inherited_default_secondary_count(), 0);
+    // MCP lookup must still see the denial for the rest of this step.
+    assert_eq!(snapshot.all_selections(), [local.clone(), rejection]);
+    assert!(
+        environments
+            .begin_default_secondary_admissions(std::slice::from_ref(&local), &defaults)
+            .is_none()
+    );
     assert_eq!(environments.snapshot_now().all_selections(), [local]);
 }
 
