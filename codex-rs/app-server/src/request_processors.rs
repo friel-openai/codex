@@ -364,6 +364,7 @@ use codex_core::sandboxing::SandboxPermissions;
 use codex_core::user_message_count_before_turn_id;
 use codex_core::user_message_count_through_turn_id;
 use codex_core::validate_environment_ids_and_cwds;
+use codex_core::validate_environment_primary_and_cwds;
 use codex_core::windows_sandbox::WindowsSandboxLevelExt;
 use codex_core::windows_sandbox::WindowsSandboxSetupMode as CoreWindowsSandboxSetupMode;
 use codex_core::windows_sandbox::WindowsSandboxSetupRequest;
@@ -676,19 +677,29 @@ fn resolve_request_cwd(cwd: Option<PathBuf>) -> Result<Option<AbsolutePathBuf>, 
     .transpose()
 }
 
-fn resolve_turn_environment_requests(
+fn resolve_start_environment_requests(
     thread_manager: &ThreadManager,
     environments: Option<Vec<TurnEnvironmentParams>>,
 ) -> Result<Option<Vec<TurnEnvironmentRequest>>, JSONRPCErrorError> {
     let requests = parse_turn_environment_requests(environments)?;
     if let Some(requests) = &requests {
-        validate_environment_ids_and_cwds(
-            &thread_manager.environment_manager(),
+        let manager = thread_manager.environment_manager();
+        validate_environment_primary_and_cwds(
+            &manager,
             requests
                 .iter()
                 .map(|request| (request.environment_id.as_str(), &request.cwd)),
         )
         .map_err(environment_selection_error)?;
+        // An absent secondary stays unverified until first registration and
+        // workspace discovery. Its ID must be usable in environment.toml.
+        for request in requests.iter().skip(1) {
+            let id = &request.environment_id;
+            if manager.get_environment(id).is_none() {
+                codex_exec_server::validate_remote_environment_id(id)
+                    .map_err(|error| invalid_request(error.to_string()))?;
+            }
+        }
     }
     Ok(requests)
 }

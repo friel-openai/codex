@@ -276,7 +276,8 @@ fn normalize_default_environment_id(
     }
 }
 
-fn validate_environment_id(id: &str) -> Result<(), ExecServerError> {
+/// Validate a remote ID before its executor is registered.
+pub fn validate_environment_id(id: &str) -> Result<(), ExecServerError> {
     let trimmed_id = id.trim();
     if trimmed_id.is_empty() {
         return Err(ExecServerError::Protocol(
