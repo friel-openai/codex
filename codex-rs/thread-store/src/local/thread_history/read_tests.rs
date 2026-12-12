@@ -796,27 +796,46 @@ async fn explicit_rebuild_preserves_ahead_rows_after_aligned_padding() {
     };
     let original_item = retained().await.unwrap();
 
+    let expect_refusal = || async {
+        let damaged = fs::read(&root).unwrap();
+        let error = store.rebuild_history_projection(id).await.unwrap_err();
+        assert!(
+            matches!(error, ThreadStoreError::Conflict { .. }),
+            "{error}"
+        );
+        let after = projection_state(&store, id).await.unwrap().unwrap();
+        assert_eq!(after.next_byte_offset, before.next_byte_offset);
+        assert_eq!(after.next_ordinal, before.next_ordinal);
+        assert_eq!(after.lineage_complete, before.lineage_complete);
+        assert_eq!(retained().await.unwrap(), original_item);
+        assert_eq!(fs::read(&root).unwrap(), damaged);
+    };
+
+    // Neither a longer file nor a reused last ordinal proves that the
+    // committed item survived. Neither case leaves literal NULs.
+    fs::write(&root, &prefix).unwrap();
+    append_timeline_record(
+        &root,
+        6,
+        timeline_user_item(id, "turn", "survivor", &"y".repeat(16_384)),
+    );
+    assert!(fs::metadata(&root).unwrap().len() > before.next_byte_offset);
+    expect_refusal().await;
+    fs::write(&root, &prefix).unwrap();
+    append_timeline_record(&root, 6, successor.clone());
+    append_timeline_record(&root, 7, timeline_user_item(id, "turn", "other", "short"));
+    assert!(fs::metadata(&root).unwrap().len() < before.next_byte_offset);
+    expect_refusal().await;
+
     // The surviving records are consecutive across the aligned interior hole.
-    // Rebuilding from those bytes alone would discard the committed last item.
     assert_ne!(prefix.len() % 4096, 0);
     prefix.resize(prefix.len().next_multiple_of(4096), 0);
     prefix.push(b'\n');
     fs::write(&root, prefix).unwrap();
     append_timeline_record(&root, 6, successor);
-    let damaged = fs::read(&root).unwrap();
-    assert!(before.next_byte_offset > damaged.len() as u64);
+    assert!(before.next_byte_offset > fs::metadata(&root).unwrap().len());
     assert_eq!(before.next_ordinal, 8);
-    let error = store.rebuild_history_projection(id).await.unwrap_err();
-    assert!(
-        matches!(error, ThreadStoreError::Conflict { .. }),
-        "{error}"
-    );
-    let after = projection_state(&store, id).await.unwrap().unwrap();
-    assert_eq!(after.next_byte_offset, before.next_byte_offset);
-    assert_eq!(after.next_ordinal, before.next_ordinal);
-    assert_eq!(after.lineage_complete, before.lineage_complete);
-    assert_eq!(retained().await.unwrap(), original_item);
-    assert_eq!(fs::read(root).unwrap(), damaged);
+    expect_refusal().await;
 }
 
 #[tokio::test]
