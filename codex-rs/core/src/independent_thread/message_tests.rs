@@ -385,7 +385,7 @@ impl TestHost {
                 turn: Arc::clone(&self.turn),
                 cancellation_token: CancellationToken::new(),
                 tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-                call_id: "message-call".to_string(),
+                call_id: "message-call".into(),
                 native_call: None,
                 environments: ToolEnvironments::All,
                 tool_name: ToolName::namespaced("frodex", "send_message_to_thread"),

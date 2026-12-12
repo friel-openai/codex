@@ -622,7 +622,7 @@ async fn build_compressed_348_source_fixture(
     for index in 343..348 {
         let lines = std::fs::read_to_string(&paths[index])?;
         let start = lines.lines().filter_map(|line| codex_rollout::parse_rollout_line(line).ok())
-            .find(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::TurnStarted(event)) if event.turn_id == format!("turn-{index}")))
+            .find(|line| matches!(&line.item, RolloutItem::EventMsg { event: EventMsg::TurnStarted(event), .. } if event.turn_id == format!("turn-{index}")))
             .expect("fixture contains turn start");
         let ordinal = (if contiguous {
             index * 6 + 2
@@ -746,7 +746,7 @@ async fn compressed_348_fork_cutoff_materializer_and_cursor_diagnostic() -> Resu
                 path.display(),
                 bytes.len()
             );
-            assert!(lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::TurnStarted(turn)) if turn.turn_id == format!("turn-{index}"))));
+            assert!(lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg { event: EventMsg::TurnStarted(turn), .. } if turn.turn_id == format!("turn-{index}"))));
             if index == 347 {
                 assert!(cutoff.end_byte_offset <= bytes.len() as u64);
                 assert_eq!(bytes[cutoff.end_byte_offset as usize - 1], b'\n');
@@ -775,14 +775,15 @@ async fn compressed_348_fork_cutoff_materializer_and_cursor_diagnostic() -> Resu
                 .lines
                 .iter()
                 .filter_map(|line| match &line.item {
-                    RolloutItem::EventMsg(EventMsg::TurnStarted(turn)) => {
-                        Some((turn.turn_id.clone(), line.ordinal))
-                    }
+                    RolloutItem::EventMsg {
+                        event: EventMsg::TurnStarted(turn),
+                        ..
+                    } => Some((turn.turn_id.clone(), line.ordinal)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            let late = result.lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::ItemCompleted(item)) if item.item.id() == "late-343"));
-            let private = result.lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg(EventMsg::ItemCompleted(item)) if item.item.id() == "after-cutoff-private"));
+            let late = result.lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg { event: EventMsg::ItemCompleted(item), .. } if item.item.id() == "late-343"));
+            let private = result.lines.iter().any(|line| matches!(&line.item, RolloutItem::EventMsg { event: EventMsg::ItemCompleted(item), .. } if item.item.id() == "after-cutoff-private"));
             eprintln!(
                 "materialized contiguous={contiguous} depth={depth} older={} turns={turns:?} late={late} private={private}",
                 result.has_older_reference
@@ -1480,10 +1481,14 @@ impl SubagentHistoryFixture {
         let stored_item_ids = items
             .iter()
             .filter_map(|item| match item {
-                RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => Some(event.item.id()),
-                RolloutItem::EventMsg(EventMsg::SubAgentActivity(event)) => {
-                    Some(event.event_id.clone())
-                }
+                RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(event),
+                    ..
+                } => Some(event.item.id()),
+                RolloutItem::EventMsg {
+                    event: EventMsg::SubAgentActivity(event),
+                    ..
+                } => Some(event.event_id.clone()),
                 _ => None,
             })
             .collect::<std::collections::HashSet<_>>();

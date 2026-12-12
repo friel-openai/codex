@@ -161,6 +161,7 @@ async fn bulk_projection_matches_ordered_sql_for_late_and_duplicate_events() {
         thread_history::apply_projection(
             &store,
             reference,
+            /*rollout_path*/ None,
             /*start_offset*/ 0,
             lines.last().expect("last line").end_byte_offset,
             /*initial_ordinal*/ 0,

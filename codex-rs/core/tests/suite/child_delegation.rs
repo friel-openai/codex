@@ -63,7 +63,7 @@ async fn fresh_child_defaults_to_direct_work_without_disabling_tools(
             if matches!(mode, ParentMode::Catalog) {
                 model.model_messages.as_mut().unwrap().multi_agent = Some(MultiAgentMessages {
                     mode: Some(MultiAgentModeMessages {
-                        hint_text: Some(PARENT_HINT.to_owned()),
+                        hint_text: Some(PARENT_HINT.into()),
                         explicit: None,
                         proactive: None,
                     }),

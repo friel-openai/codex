@@ -1938,7 +1938,10 @@ async fn inspect_source(
                 .ok_or_else(|| migration_error("rollout migration record count overflow"))?;
             has_rollback |= matches!(
                 &line.item,
-                RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_))
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadRolledBack(_),
+                    ..
+                }
             );
             match line.item {
                 RolloutItem::SessionMeta(_) if !saw_session_meta => saw_session_meta = true,

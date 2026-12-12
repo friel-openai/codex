@@ -1608,7 +1608,7 @@ fn filter_line(line: &mut RolloutLine, filter_texts: &[String]) -> bool {
         | RolloutItem::TokenUsageRecord(_)
         | RolloutItem::RetainedContext(_)
         | RolloutItem::RealtimeItem(_)
-        | RolloutItem::EventMsg(_) => true,
+        | RolloutItem::EventMsg { event: _, .. } => true,
     }
 }
 
@@ -1636,23 +1636,33 @@ fn truncate_before_nth_user_message(lines: &mut Vec<RolloutLine>, nth_user_messa
     let mut turn_ids = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         match &line.item {
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => {
                 active_turn_start = Some(index);
                 active_turn_id = Some(event.turn_id.as_str());
                 turn_ids.push(event.turn_id.as_str());
             }
-            RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::UserMessage(_),
+                ..
+            } => {
                 event_user_positions.push(active_turn_start.unwrap_or(index));
             }
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
-                if matches!(event.item, TurnItem::UserMessage(_)) =>
-            {
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } if matches!(event.item, TurnItem::UserMessage(_)) => {
                 event_user_positions.push(active_turn_start.unwrap_or(index));
             }
             RolloutItem::ResponseItem(item) if item.is_user_message() => {
                 response_user_positions.push(active_turn_start.unwrap_or(index));
             }
-            RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnComplete(event),
+                ..
+            } => {
                 if active_turn_id == Some(event.turn_id.as_str())
                     || !turn_ids.contains(&event.turn_id.as_str())
                 {
@@ -1660,7 +1670,10 @@ fn truncate_before_nth_user_message(lines: &mut Vec<RolloutLine>, nth_user_messa
                     active_turn_id = None;
                 }
             }
-            RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnAborted(event),
+                ..
+            } => {
                 if event.turn_id.as_deref().is_none_or(|turn_id| {
                     active_turn_id == Some(turn_id) || !turn_ids.contains(&turn_id)
                 }) {
@@ -1668,7 +1681,10 @@ fn truncate_before_nth_user_message(lines: &mut Vec<RolloutLine>, nth_user_messa
                     active_turn_id = None;
                 }
             }
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(rollback)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadRolledBack(rollback),
+                ..
+            } => {
                 let count = usize::try_from(rollback.num_turns).unwrap_or(usize::MAX);
                 active_turn_start = None;
                 active_turn_id = None;
@@ -1690,7 +1706,7 @@ fn truncate_before_nth_user_message(lines: &mut Vec<RolloutLine>, nth_user_messa
             | RolloutItem::TokenUsageRecord(_)
             | RolloutItem::RetainedContext(_)
             | RolloutItem::RealtimeItem(_)
-            | RolloutItem::EventMsg(_) => {}
+            | RolloutItem::EventMsg { event: _, .. } => {}
         }
     }
     // Canonical rollouts contain one `UserMessage` event per real user turn. Prefer those events

@@ -97,6 +97,42 @@ fn guarded_payload_decoder_preserves_delivered_assistant_context() {
 }
 
 #[test]
+fn guarded_payload_decoder_preserves_rejected_audio_ids() {
+    let mut value = json!({
+        "timestamp": "2026-09-23T00:00:00Z",
+        "type": "event_msg",
+        "payload": {
+            "type": "task_complete",
+            "turn_id": "turn-1",
+            "last_agent_message": null,
+            "error": {
+                "message": "Invalid recording",
+                "codex_error_info": "bad_request",
+                "rejected_audio_file_ids": ["file_audio"]
+            }
+        }
+    });
+    let valid = serde_json::to_vec(&value).expect("failed turn");
+    value["payload"]["error"]["rejected_audio_file_ids"] = json!([42]);
+    let invalid = serde_json::to_vec(&value).expect("invalid audio ID");
+    for normalize in [false, true] {
+        let line = candidate(&valid, normalize)
+            .expect("decode failed turn")
+            .expect("retain failed turn");
+        let RolloutItem::EventMsg {
+            metadata: Some(metadata),
+            ..
+        } = line.item
+        else {
+            panic!("expected failed turn with rollout metadata");
+        };
+        assert_eq!(metadata.rejected_audio_file_ids, ["file_audio"]);
+        assert!(reference(&invalid, normalize).is_err());
+        assert!(candidate(&invalid, normalize).is_err());
+    }
+}
+
+#[test]
 fn guarded_payload_decoder_preserves_numeric_and_malformed_acceptance() {
     for number in [
         "0",
@@ -216,12 +252,18 @@ fn guarded_payload_decoder_preserves_decimal_review_outputs() {
                     serde_json::to_value(canonical).expect("canonical review JSON")
                 );
                 let review_output = match decoded.item {
-                    RolloutItem::EventMsg(EventMsg::ExitedReviewMode(event)) => {
+                    RolloutItem::EventMsg {
+                        event: EventMsg::ExitedReviewMode(event),
+                        ..
+                    } => {
                         assert_eq!(event.turn_id.as_deref(), Some("review-turn"));
                         assert_eq!(event.item_id.as_deref(), Some("review-1"));
                         event.review_output
                     }
-                    RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
+                    RolloutItem::EventMsg {
+                        event: EventMsg::ItemCompleted(event),
+                        ..
+                    } => {
                         assert_eq!(event.thread_id, thread_id);
                         assert_eq!(event.turn_id, "review-turn");
                         assert_eq!(event.started_at_ms, Some(1));

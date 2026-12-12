@@ -269,11 +269,18 @@ pub(super) fn write_paginated_segment(
     })))
     .chain(items)
     {
-        if let RolloutItem::EventMsg(EventMsg::TurnStarted(event)) = &item {
+        if let RolloutItem::EventMsg {
+            event: EventMsg::TurnStarted(event),
+            ..
+        } = &item
+        {
             active_turn_id = Some(event.turn_id.clone());
         }
         let item = match item {
-            RolloutItem::EventMsg(EventMsg::UserMessage(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::UserMessage(event),
+                ..
+            } => {
                 let item = super::legacy_event::user_message_item(event, &mut || {
                     Ok(format!("native-fixture-item-{next_ordinal}"))
                 })
@@ -293,7 +300,10 @@ pub(super) fn write_paginated_segment(
         };
         if matches!(
             &item,
-            RolloutItem::EventMsg(EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_))
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
+                ..
+            }
         ) {
             active_turn_id = None;
         }
@@ -1527,6 +1537,7 @@ async fn migration_refuses_segmented_legacy_history_without_mutation() {
     thread_history::apply_projection(
         &store,
         thread_id,
+        /*rollout_path*/ None,
         /*start_offset*/ 0,
         /*next_offset*/ 0,
         /*initial_ordinal*/ 0,
@@ -2472,7 +2483,10 @@ async fn lineage_migration_stages_one_contiguous_paginated_ordinal_space() {
             let line = codex_rollout::parse_rollout_line(raw.as_str()).expect("parse staged line");
             assert_eq!(line.ordinal, Some(next_ordinal));
             next_ordinal += 1;
-            if let RolloutItem::EventMsg(EventMsg::TokenCount(event)) = &line.item
+            if let RolloutItem::EventMsg {
+                event: EventMsg::TokenCount(event),
+                ..
+            } = &line.item
                 && event
                     .rate_limits
                     .as_ref()
@@ -3006,11 +3020,13 @@ async fn migration_accepts_paginated_numeric_token_count_records() {
     )
     .await
     .expect("materialize migrated numeric token count");
-    assert!(
-        materialized
-            .iter()
-            .any(|line| matches!(line.item, RolloutItem::EventMsg(EventMsg::TokenCount(_))))
-    );
+    assert!(materialized.iter().any(|line| matches!(
+        line.item,
+        RolloutItem::EventMsg {
+            event: EventMsg::TokenCount(_),
+            ..
+        }
+    )));
     assert_eq!(
         [
             fs::read(predecessor_path).expect("reread predecessor source"),
@@ -3984,7 +4000,11 @@ async fn migration_rewrites_a_legacy_reference_after_a_native_history_base() {
     let oldest_completion = |text, started_at_ms, completed_at_ms| {
         let mut item =
             completed_user_message(thread_id, "oldest-native-turn", "oldest-native-item", text);
-        let RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) = &mut item else {
+        let RolloutItem::EventMsg {
+            event: EventMsg::ItemCompleted(event),
+            ..
+        } = &mut item
+        else {
             unreachable!()
         };
         event.started_at_ms = started_at_ms;
@@ -5001,21 +5021,30 @@ async fn migration_preserves_a_turn_split_across_same_thread_segments() {
     let started_ids = materialized
         .iter()
         .filter_map(|line| match &line.item {
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => Some(event.turn_id.as_str()),
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => Some(event.turn_id.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>();
     let completed_ids = materialized
         .iter()
         .filter_map(|line| match &line.item {
-            RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => Some(event.turn_id.as_str()),
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnComplete(event),
+                ..
+            } => Some(event.turn_id.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>();
     let item_turn_ids = materialized
         .iter()
         .filter_map(|line| match &line.item {
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => Some(event.turn_id.as_str()),
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } => Some(event.turn_id.as_str()),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -7381,6 +7410,7 @@ async fn migration_refuses_reference_backed_legacy_history_without_copying_paren
     thread_history::apply_projection(
         &store,
         child_id,
+        /*rollout_path*/ None,
         /*start_offset*/ 0,
         /*next_offset*/ 0,
         /*initial_ordinal*/ 0,
@@ -8312,7 +8342,11 @@ async fn migration_preserves_subagent_activity_occurrence_time() {
     assert_eq!(legacy_times, expected);
 
     let mut modern = item_completed("turn", "modern");
-    let RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) = &mut modern else {
+    let RolloutItem::EventMsg {
+        event: EventMsg::ItemCompleted(event),
+        ..
+    } = &mut modern
+    else {
         panic!("expected an explicit item completion");
     };
     event.started_at_ms = Some(100);
@@ -8676,11 +8710,15 @@ async fn migration_keeps_late_completions_in_their_original_turn() {
     let migrated_mcp = read_rollout(&path)
         .into_iter()
         .find_map(|line| match line.item {
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
-                turn_id,
-                item: TurnItem::McpToolCall(item),
+            RolloutItem::EventMsg {
+                event:
+                    EventMsg::ItemCompleted(ItemCompletedEvent {
+                        turn_id,
+                        item: TurnItem::McpToolCall(item),
+                        ..
+                    }),
                 ..
-            })) => Some((turn_id, item.mcp_app_ui)),
+            } => Some((turn_id, item.mcp_app_ui)),
             _ => None,
         });
     assert_eq!(
