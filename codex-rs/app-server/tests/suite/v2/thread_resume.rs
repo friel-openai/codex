@@ -4247,7 +4247,7 @@ async fn resume_reports_active_permissions_and_next_turn_applies_requested_profi
     for index in 0..3 {
         let path = codex_home.path().join(format!("fixed-root-{index}"));
         std::fs::create_dir(&path)?;
-        roots.push(AbsolutePathBuf::from_absolute_path(path)?);
+        roots.push(LegacyAppPathString::from_path(&path));
     }
     let mut mcp = TestAppServer::builder()
         .with_codex_home(codex_home.path())

@@ -9,7 +9,7 @@ use codex_protocol::models::ContentItemKind;
 use codex_protocol::models::ImageReference;
 use codex_protocol::models::InternalChatMessageMetadataPassthrough;
 use codex_protocol::models::MessagePhase;
-use codex_protocol_test_support::uuid_v7_item_id_generator_for_test;
+use codex_thread_context_ids_test_support::thread_context_ids;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -84,7 +84,7 @@ fn mixed_media_user_authorization_preserves_text_and_marks_incomplete() {
             &item,
             /*metadata*/ None,
             UserMessageSource::Original,
-            &uuid_v7_item_id_generator_for_test(),
+            &thread_context_ids(),
         ));
         let expected: RetainedContext = serde_json::from_value(json!({
             "verified_answers": [],
@@ -164,7 +164,7 @@ fn user_authorization_completeness_requires_original_user_annotations() {
                 &item,
                 Some(&metadata),
                 source,
-                &uuid_v7_item_id_generator_for_test()
+                &thread_context_ids()
             ),
             admitted,
         );
@@ -227,7 +227,7 @@ fn inherited_user_authorization_preserves_local_acceptance_order() {
             &item,
             Some(&metadata),
             source,
-            &uuid_v7_item_id_generator_for_test(),
+            &thread_context_ids(),
         ));
     }
     let expected: RetainedContext = serde_json::from_value(json!({
@@ -285,7 +285,7 @@ fn retained_user_authorization_truncates_at_900_tokens() {
             &item,
             /*metadata*/ None,
             UserMessageSource::Original,
-            &uuid_v7_item_id_generator_for_test(),
+            &thread_context_ids(),
         ));
         let expected: RetainedContext = serde_json::from_value(json!({
             "verified_answers": [],
@@ -343,7 +343,7 @@ fn retained_messages_preserve_phase_origin_and_source() {
             &item,
             Some(&metadata),
             RetainedMessageSource::Original,
-            &uuid_v7_item_id_generator_for_test(),
+            &thread_context_ids(),
         )
         .expect("captured ordinary message");
         assert_eq!(
@@ -435,7 +435,7 @@ fn retained_messages_preserve_incompleteness_and_exclude_compaction_output() {
                 &item,
                 Some(&metadata),
                 source,
-                &uuid_v7_item_id_generator_for_test(),
+                &thread_context_ids(),
             );
             assert_eq!(captured.map(|source| source.complete), expected_complete);
             assert_eq!(
@@ -490,7 +490,7 @@ fn retained_assistant_message_bounds_text_and_marks_media_incomplete() {
                 &item,
                 /*metadata*/ None,
                 RetainedMessageSource::Original,
-                &uuid_v7_item_id_generator_for_test(),
+                &thread_context_ids(),
             ),
             None,
         );
@@ -504,7 +504,7 @@ fn retained_assistant_message_bounds_text_and_marks_media_incomplete() {
             &item,
             Some(&metadata),
             RetainedMessageSource::Original,
-            &uuid_v7_item_id_generator_for_test(),
+            &thread_context_ids(),
         )
         .expect("captured bounded assistant message");
         assert!(!captured.complete);
@@ -544,7 +544,7 @@ fn checkpoint_matching_requires_original_role_identity_text_and_guardian_visibil
             &item,
             Some(&metadata),
             RetainedMessageSource::Original,
-            &uuid_v7_item_id_generator_for_test(),
+            &thread_context_ids(),
         )
         .expect("captured checkpoint evidence");
         let envelope = crate::ResponseItemEnvelope {

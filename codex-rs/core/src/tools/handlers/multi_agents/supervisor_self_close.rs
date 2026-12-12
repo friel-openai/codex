@@ -33,6 +33,7 @@ async fn handle_close_self(
         session,
         turn,
         payload,
+        call_id,
         ..
     } = invocation;
     let arguments = function_arguments(payload)?;
@@ -89,8 +90,11 @@ async fn handle_close_self(
             message,
             /*trigger_turn*/ true,
         );
-        let context =
-            AgentCommunicationContext::new(AgentCommunicationKind::Result, session.thread_id);
+        let context = AgentCommunicationContext {
+            kind: AgentCommunicationKind::Result,
+            sender_thread_id: session.thread_id,
+            source_tool_call_id: message_source_tool_call_id(&session, &call_id),
+        };
         local_agent_control
             .send_inter_agent_communication(
                 parent_thread_id,

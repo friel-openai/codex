@@ -36,13 +36,9 @@ use codex_rollout::is_user_authorization_message;
 use codex_rollout::record_retained_message;
 use codex_rollout::truncate_text;
 use codex_rollout::user_message_input;
+use codex_thread_context_ids::ThreadContextIds;
 
 use super::rollback;
-
-// One migration owns its generated revisions; saved matching source revisions are restored below.
-fn migration_item_id_generator() -> codex_protocol::ItemIdGenerator {
-    Arc::new(|prefix| codex_protocol::ResponseItemId::with_suffix(prefix, uuid::Uuid::now_v7()))
-}
 
 /// The frozen migration equivalent of core's Guardian transcript exclusion predicate.
 fn is_guardian_context_message(item: &ResponseItem) -> bool {
@@ -181,8 +177,12 @@ struct RetainedReplayItem {
 impl From<&ResponseItemEnvelope> for RetainedReplayItem {
     fn from(response: &ResponseItemEnvelope) -> Self {
         Self {
-            boundary: rollback::counts_as_boundary(&response.item),
-            pre_turn_context: rollback::is_pre_turn_context_update(&response.item),
+            boundary: rollback::counts_as_boundary(response),
+            pre_turn_context: !response
+                .metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.realtime_session_end_input)
+                && rollback::is_pre_turn_context_update(&response.item),
             turn_id: response.item.turn_id().map(str::to_owned),
             message_id: response.item.id().cloned(),
             input_source: response.metadata.as_ref().into(),
@@ -192,7 +192,7 @@ impl From<&ResponseItemEnvelope> for RetainedReplayItem {
                 ResponseItem::FunctionCall { call_id, .. } => Some(call_id.clone()),
                 _ => None,
             },
-            boundary_item: rollback::counts_as_boundary(&response.item).then(|| response.clone()),
+            boundary_item: rollback::counts_as_boundary(response).then(|| response.clone()),
         }
     }
 }
@@ -200,7 +200,7 @@ impl From<&ResponseItemEnvelope> for RetainedReplayItem {
 /// Bounded retained state for each replay policy, plus response identities for rollback.
 /// Raw instructions can advance counters or evict evidence even when their model items disappear.
 struct RetainedReplay {
-    item_id_generator: codex_protocol::ItemIdGenerator,
+    context_ids: ThreadContextIds,
     states: RetainedContextReplay,
     items: Vec<RetainedReplayItem>,
     /// A prior reference supplies the baseline on remigration; otherwise the first record does.
@@ -210,13 +210,13 @@ struct RetainedReplay {
 impl RetainedReplay {
     #[cfg(test)]
     fn new(compacted: &CompactedItem) -> Self {
-        Self::with_generator(compacted, migration_item_id_generator())
+        Self::with_context_ids(
+            compacted,
+            codex_thread_context_ids_test_support::thread_context_ids(),
+        )
     }
 
-    fn with_generator(
-        compacted: &CompactedItem,
-        item_id_generator: codex_protocol::ItemIdGenerator,
-    ) -> Self {
+    fn with_context_ids(compacted: &CompactedItem, context_ids: ThreadContextIds) -> Self {
         let items = compacted.replacement_history.as_deref().unwrap_or_default();
         let replay = compacted.retained_context_replay.as_ref();
         let surviving_items = if replay.is_some() { &[][..] } else { items };
@@ -242,7 +242,7 @@ impl RetainedReplay {
             surviving_items,
         );
         let mut retained = Self {
-            item_id_generator,
+            context_ids,
             states: RetainedContextReplay {
                 legacy,
                 thread_owned_worker,
@@ -262,7 +262,7 @@ impl RetainedReplay {
                 response
                     .metadata
                     .as_ref()
-                    .is_some_and(|metadata| metadata.delivered_assistant_message.is_some())
+                    .is_some_and(|metadata| metadata.confirmed_delivery().is_some())
             }) {
                 retained.capture_message(response, RetainedMessageSource::Checkpoint);
             }
@@ -324,7 +324,8 @@ impl RetainedReplay {
                 || thread_owned_fallback
                 || root_may_retain_legacy
             {
-                let mut history = TranscriptHistory::new(0, codex_guardian_context::ContextBudgeting::Fixed);
+                let mut history =
+                    TranscriptHistory::new(0, codex_guardian_context::ContextBudgeting::Fixed);
                 if let Some(checkpoint) = &compacted.guardian_history {
                     history.reset(checkpoint.0.iter());
                 } else {
@@ -362,7 +363,8 @@ impl RetainedReplay {
             }
         }
         if retained.review_inputs.is_none() {
-            let mut history = TranscriptHistory::new(0, codex_guardian_context::ContextBudgeting::Fixed);
+            let mut history =
+                TranscriptHistory::new(0, codex_guardian_context::ContextBudgeting::Fixed);
             history.reset(
                 items
                     .iter()
@@ -408,7 +410,7 @@ impl RetainedReplay {
     fn capture_message(&mut self, response: &ResponseItemEnvelope, source: RetainedMessageSource) {
         let metadata = response.metadata.as_ref();
         let delivery = metadata
-            .and_then(|metadata| metadata.delivered_assistant_message.as_ref())
+            .and_then(|metadata| metadata.confirmed_delivery())
             .and_then(|text| {
                 let ResponseItem::FunctionCallOutput {
                     call_id: Some(call_id),
@@ -442,20 +444,20 @@ impl RetainedReplay {
             if input_source == RetainedInputSource::Inherited && !retain_inherited {
                 continue;
             }
-            if let Some((call, text)) = delivered_call {
+            if let Some((call, (text, incomplete))) = delivered_call {
                 // Completion can follow a queued user message; keep the confirmed
                 // assistant text at the call's original identity and acceptance order.
                 context.record_assistant_message(
                     RetainedUserMessage {
                         turn_id: call.turn_id.clone().unwrap_or_default(),
                         message_id: call.message_id.as_ref().map(|id| id.as_str().to_owned()),
-                        text: text.clone(),
-                        complete: true,
+                        text: text.to_owned(),
+                        complete: !incomplete,
                         phase: None,
                         origin: UserInputOrigin::User,
                     },
                     input_source,
-                    &self.item_id_generator,
+                    &self.context_ids,
                 );
                 continue;
             }
@@ -464,7 +466,7 @@ impl RetainedReplay {
                 &response.item,
                 metadata,
                 source,
-                &self.item_id_generator,
+                &self.context_ids,
             );
             if let Some(saved) = metadata.and_then(|metadata| metadata.retained_source.as_ref())
                 && captured.as_ref().is_some_and(|captured| {
@@ -546,7 +548,7 @@ impl RetainedReplay {
 
 /// Tracks only final, uncertified modern checkpoints with a directly representable rollback suffix.
 pub(super) struct ModernRollbackPlanner {
-    item_id_generator: codex_protocol::ItemIdGenerator,
+    context_ids: ThreadContextIds,
     candidate: Option<ModernRollbackCandidate>,
     /// A compaction ends token-usage reconstruction even when its usage value is absent.
     latest_token_usage_record: Option<TokenUsageRecord>,
@@ -561,7 +563,7 @@ pub(super) struct ModernRollbackPlanner {
 impl ModernRollbackPlanner {
     pub(super) fn new() -> Self {
         Self {
-            item_id_generator: migration_item_id_generator(),
+            context_ids: ThreadContextIds::for_thread(),
             candidate: None,
             latest_token_usage_record: None,
             saw_certified_checkpoint: false,
@@ -623,9 +625,9 @@ impl ModernRollbackPlanner {
                         owned_records: Vec::new(),
                         rollback_turns: Vec::new(),
                         eligible: true,
-                        retained_replay: RetainedReplay::with_generator(
+                        retained_replay: RetainedReplay::with_context_ids(
                             compacted,
-                            Arc::clone(&self.item_id_generator),
+                            self.context_ids.clone(),
                         ),
                     });
                 return;
@@ -643,7 +645,7 @@ impl ModernRollbackPlanner {
             RolloutItem::ResponseItem(response) => {
                 candidate.retained_replay.observe(response);
                 candidate.model_records.push(record_index);
-                if rollback::counts_as_boundary(&response.item) {
+                if rollback::counts_as_boundary(response) {
                     candidate.user_boundaries.push(record_index);
                 }
             }
