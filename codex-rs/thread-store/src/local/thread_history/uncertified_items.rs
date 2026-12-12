@@ -8,6 +8,8 @@ use std::io;
 use std::io::BufRead;
 use std::io::Read;
 use std::io::Seek;
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -30,7 +32,7 @@ use super::super::rollout_lineage::HistoryPageWalk;
 use super::super::rollout_lineage::RolloutLineage;
 use super::super::rollout_lineage::RolloutLineageSegment;
 use super::super::rollout_lineage::WalkStep;
-use super::super::rollout_lineage::read_rollout_head;
+use super::super::rollout_lineage::read_native_rollout_head;
 use super::projection_certificate::FileIdentity;
 use super::projection_certificate::file_identity;
 use super::projection_certificate::leaf_identity;
@@ -50,6 +52,8 @@ use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 
 mod persistent_scan;
+#[cfg(test)]
+pub(super) use persistent_scan::inject_before_commit_pause;
 
 const MAX_CACHED_THREADS: usize = 8;
 const MAX_ANCESTOR_TURNS: usize = 200_000;
@@ -206,6 +210,60 @@ pub(super) fn inject_index_pause(thread_id: ThreadId) -> Arc<IndexPause> {
 #[cfg(test)]
 async fn pause_index_validation(thread_id: ThreadId) {
     let pause = INDEX_PAUSES.lock().unwrap().remove(&thread_id);
+    if let Some(pause) = pause {
+        pause.entered.notify_one();
+        pause.release.notified().await;
+    }
+}
+
+#[cfg(test)]
+static NATIVE_PUBLICATION_PAUSES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ThreadId, Arc<IndexPause>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+static NATIVE_POSTSAVE_PAUSES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ThreadId, Arc<IndexPause>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(super) fn inject_native_publication_pause(thread_id: ThreadId) -> Arc<IndexPause> {
+    let pause = Arc::new(IndexPause {
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    NATIVE_PUBLICATION_PAUSES
+        .lock()
+        .unwrap()
+        .insert(thread_id, pause.clone());
+    pause
+}
+
+#[cfg(test)]
+pub(super) fn inject_native_postsave_pause(thread_id: ThreadId) -> Arc<IndexPause> {
+    let pause = Arc::new(IndexPause {
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    NATIVE_POSTSAVE_PAUSES
+        .lock()
+        .unwrap()
+        .insert(thread_id, pause.clone());
+    pause
+}
+
+#[cfg(test)]
+async fn pause_native_publication(thread_id: ThreadId) {
+    let pause = NATIVE_PUBLICATION_PAUSES.lock().unwrap().remove(&thread_id);
+    if let Some(pause) = pause {
+        pause.entered.notify_one();
+        pause.release.notified().await;
+    }
+}
+
+#[cfg(test)]
+async fn pause_native_postsave(thread_id: ThreadId) {
+    let pause = NATIVE_POSTSAVE_PAUSES.lock().unwrap().remove(&thread_id);
     if let Some(pause) = pause {
         pause.entered.notify_one();
         pause.release.notified().await;
@@ -452,6 +510,257 @@ fn supported_owner_order(graph: &DiscoveredLineage) -> bool {
     true
 }
 
+/// Revalidates an existing native predecessor scan without constructing a new scan.
+pub(in crate::local) async fn has_current_cached_native_lineage(
+    store: &LocalThreadStore,
+    id: ThreadId,
+    root_rollout_id: ThreadId,
+    root_path: &Path,
+) -> bool {
+    current_cached_native_lineage(store, id, root_rollout_id, root_path)
+        .await
+        .is_some()
+}
+
+async fn current_cached_native_lineage(
+    store: &LocalThreadStore,
+    id: ThreadId,
+    root_rollout_id: ThreadId,
+    root_path: &Path,
+) -> Option<(DiscoveredLineage, Arc<UncertifiedItemScan>)> {
+    let slot = {
+        let mut scans = store.uncertified_item_scans.lock().await;
+        if !scans.contains_key(&id) && scans.len() >= MAX_CACHED_THREADS {
+            let idle = scans
+                .iter()
+                .find_map(|(id, scan)| (Arc::strong_count(scan) == 1).then_some(*id));
+            if let Some(id) = idle {
+                scans.remove(&id);
+            } else {
+                return None;
+            }
+        }
+        scans
+            .entry(id)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(None)))
+            .clone()
+    };
+    let mut cached = slot.lock().await;
+    if cached.is_none() {
+        *cached = persistent_scan::load(store, id, root_rollout_id).await;
+    }
+    let Some(scan) = cached.as_ref() else {
+        return None;
+    };
+    if scan.attached {
+        return None;
+    }
+    let Ok(Some(graph)) = discover_cached(store, id, scan).await else {
+        return None;
+    };
+    if graph.attached
+        || graph.lineage.root_rollout_id() != root_rollout_id
+        || graph.lineage.leaf_path() != root_path
+        || !supported_owner_order(&graph)
+        || !identities_unchanged(&graph).await
+    {
+        return None;
+    }
+    Some((graph, scan.clone()))
+}
+
+/// An unpublished source scan and the identities its migration reservation must cover.
+pub(in crate::local) struct PreparedNativeLineageScan {
+    scan: Arc<UncertifiedItemScan>,
+    pub(in crate::local) ids: Vec<ThreadId>,
+    pub(in crate::local) paths: Vec<PathBuf>,
+}
+
+fn native_lineage_ids(graph: &DiscoveredLineage) -> Vec<ThreadId> {
+    let mut ids = graph
+        .lineage
+        .segments()
+        .iter()
+        .flat_map(|segment| [segment.thread_id(), segment.rollout_id()])
+        .collect::<Vec<_>>();
+    ids.sort_unstable_by_key(ThreadId::to_string);
+    ids.dedup();
+    ids
+}
+
+fn native_lineage_paths(graph: &DiscoveredLineage) -> Vec<PathBuf> {
+    graph
+        .lineage
+        .segments()
+        .iter()
+        .map(|segment| segment.rollout_path().to_path_buf())
+        .collect()
+}
+
+async fn ensure_sources_have_no_pending_migration(
+    store: &LocalThreadStore,
+    id: ThreadId,
+    graph: &DiscoveredLineage,
+) -> ThreadStoreResult<()> {
+    crate::local::rollout_migration::ensure_no_pending_history_migration(
+        store,
+        id,
+        &native_lineage_paths(graph),
+    )
+    .await
+}
+
+/// Revalidates the source scan and the exact dependency IDs covered by its reservation.
+pub(in crate::local) async fn prepared_native_lineage_is_current(
+    store: &LocalThreadStore,
+    id: ThreadId,
+    root_rollout_id: ThreadId,
+    root_path: &Path,
+    prepared: &PreparedNativeLineageScan,
+) -> bool {
+    let Ok(Some(graph)) = discover_cached(store, id, &prepared.scan).await else {
+        return false;
+    };
+    !graph.attached
+        && graph.lineage.root_rollout_id() == root_rollout_id
+        && graph.lineage.leaf_path() == root_path
+        && supported_owner_order(&graph)
+        && native_lineage_ids(&graph) == prepared.ids
+        && native_lineage_paths(&graph) == prepared.paths
+        && identities_unchanged(&graph).await
+}
+
+/// Builds the index a source-backed history page will need, without publishing it yet.
+pub(in crate::local) async fn prepare_native_lineage_scan(
+    store: &LocalThreadStore,
+    id: ThreadId,
+    root_rollout_id: ThreadId,
+    root_path: &Path,
+) -> Option<PreparedNativeLineageScan> {
+    let (graph, scan) = if let Some(existing) =
+        current_cached_native_lineage(store, id, root_rollout_id, root_path).await
+    {
+        existing
+    } else {
+        let graph = discover(store, id).await.ok()??;
+        let scan = Arc::new(scan_ancestors(&graph).await.ok()??);
+        let current = discover_cached_after_scan(store, id, &scan, &graph)
+            .await
+            .ok()??;
+        (current, scan)
+    };
+    if graph.attached
+        || graph.lineage.root_rollout_id() != root_rollout_id
+        || graph.lineage.leaf_path() != root_path
+        || !supported_owner_order(&graph)
+        || !identities_unchanged(&graph).await
+    {
+        return None;
+    }
+    let ids = native_lineage_ids(&graph);
+    let paths = native_lineage_paths(&graph);
+    Some(PreparedNativeLineageScan { scan, ids, paths })
+}
+
+/// Publishes a prepared scan only after its owners and physical rollouts are reserved.
+pub(in crate::local) async fn publish_native_lineage_scan(
+    store: &LocalThreadStore,
+    id: ThreadId,
+    root_rollout_id: ThreadId,
+    root_path: &Path,
+    prepared: PreparedNativeLineageScan,
+) -> ThreadStoreResult<bool> {
+    crate::local::rollout_migration::ensure_no_pending_history_migration(
+        store,
+        id,
+        &prepared.paths,
+    )
+    .await?;
+    if !prepared_native_lineage_is_current(store, id, root_rollout_id, root_path, &prepared).await {
+        return Ok(false);
+    }
+    let Ok(Some(projection)) = super::projection_state(store, root_rollout_id).await else {
+        return Ok(false);
+    };
+    if !projection.lineage_complete
+        || !tokio::fs::metadata(root_path)
+            .await
+            .is_ok_and(|metadata| metadata.len() == projection.next_byte_offset)
+    {
+        return Ok(false);
+    }
+    #[cfg(test)]
+    pause_native_publication(id).await;
+    let slot = {
+        let mut scans = store.uncertified_item_scans.lock().await;
+        if !scans.contains_key(&id) && scans.len() >= MAX_CACHED_THREADS {
+            let Some(idle) = scans
+                .iter()
+                .find_map(|(id, scan)| (Arc::strong_count(scan) == 1).then_some(*id))
+            else {
+                return Ok(false);
+            };
+            scans.remove(&idle);
+        }
+        scans
+            .entry(id)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(None)))
+            .clone()
+    };
+    let mut cached = slot.lock().await;
+    crate::local::rollout_migration::ensure_no_pending_history_migration(
+        store,
+        id,
+        &prepared.paths,
+    )
+    .await?;
+    if !prepared_native_lineage_is_current(store, id, root_rollout_id, root_path, &prepared).await {
+        return Ok(false);
+    }
+    *cached = Some(prepared.scan.clone());
+    drop(cached);
+    persistent_scan::save(store, id, root_rollout_id, prepared.scan.clone()).await;
+    #[cfg(test)]
+    pause_native_postsave(id).await;
+    let projection_current = super::projection_state(store, root_rollout_id)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|current| {
+            current.lineage_complete
+                && current.next_byte_offset == projection.next_byte_offset
+                && current.next_ordinal == projection.next_ordinal
+        });
+    let journals = crate::local::rollout_migration::ensure_no_pending_history_migration(
+        store,
+        id,
+        &prepared.paths,
+    )
+    .await;
+    if journals.is_ok()
+        && projection_current
+        && prepared_native_lineage_is_current(store, id, root_rollout_id, root_path, &prepared)
+            .await
+    {
+        return Ok(true);
+    }
+    let mut cached = slot.lock().await;
+    if cached
+        .as_ref()
+        .is_some_and(|scan| Arc::ptr_eq(scan, &prepared.scan))
+    {
+        *cached = None;
+    }
+    drop(cached);
+    if !persistent_scan::remove_if_matching(store, id, root_rollout_id, prepared.scan).await {
+        return Err(ThreadStoreError::Internal {
+            message: "failed to remove a stale prepared history scan".to_string(),
+        });
+    }
+    journals?;
+    Ok(false)
+}
+
 /// Shares one validated predecessor index across the requests for a logical thread.
 pub(super) async fn indexed_sources(
     store: &LocalThreadStore,
@@ -493,11 +802,13 @@ pub(super) async fn indexed_sources(
         if !supported_owner_order(&graph) {
             return Ok(None);
         }
+        ensure_sources_have_no_pending_migration(store, id, &graph).await?;
         return Ok(Some((graph, scan.clone())));
     }
     if let Some(previous) = cached.as_ref()
         && let Some((graph, scan)) = extend_rotated_scan(store, id, &mut walk, previous).await?
     {
+        ensure_sources_have_no_pending_migration(store, id, &graph).await?;
         *cached = Some(scan.clone());
         drop(cached);
         persistent_scan::save(store, id, graph.lineage.root_rollout_id(), scan.clone()).await;
@@ -514,8 +825,6 @@ pub(super) async fn indexed_sources(
         });
     };
     let scan = Arc::new(scan);
-    // The predecessor index remains reusable if only the mutable root changes.
-    *cached = Some(scan.clone());
     let Some(current) = discover_cached_after_scan(store, id, &scan, &graph).await? else {
         return Err(ThreadStoreError::Conflict {
             message: "rotated history sources changed while indexing".to_string(),
@@ -524,6 +833,9 @@ pub(super) async fn indexed_sources(
     if !supported_owner_order(&current) {
         return Ok(None);
     }
+    ensure_sources_have_no_pending_migration(store, id, &current).await?;
+    // The predecessor index remains reusable if only the mutable root changes.
+    *cached = Some(scan.clone());
     drop(cached);
     persistent_scan::save(store, id, root_rollout_id, scan.clone()).await;
     Ok(Some((current, scan)))
@@ -683,6 +995,7 @@ async fn indexed_attached_sources(
         && scan.attached
         && let Some(current) = discover_cached(store, id, scan).await?
     {
+        ensure_sources_have_no_pending_migration(store, id, &current).await?;
         return Ok(Some((current, scan.clone())));
     }
     let Some(scan) = scan_ancestors(&graph).await? else {
@@ -696,6 +1009,7 @@ async fn indexed_attached_sources(
             message: "attached history sources changed while indexing".to_string(),
         });
     };
+    ensure_sources_have_no_pending_migration(store, id, &current).await?;
     *cached = Some(scan.clone());
     Ok(Some((current, scan)))
 }
@@ -716,6 +1030,7 @@ async fn index_attached_uncached(
             message: "attached history sources changed while indexing".to_string(),
         });
     };
+    ensure_sources_have_no_pending_migration(store, id, &current).await?;
     Ok(Some((current, scan)))
 }
 
@@ -742,6 +1057,7 @@ async fn index_uncached_sources(
     if !supported_owner_order(&current) {
         return Ok(None);
     }
+    ensure_sources_have_no_pending_migration(store, id, &current).await?;
     persistent_scan::save(store, id, current.lineage.root_rollout_id(), scan.clone()).await;
     Ok(Some((current, scan)))
 }
@@ -1429,7 +1745,7 @@ pub(super) async fn discover_cached(
         {
             head
         } else {
-            let Ok(head) = read_rollout_head(walk.root_path()).await else {
+            let Ok(head) = read_native_rollout_head(walk.root_path()).await else {
                 return Ok(None);
             };
             head
@@ -1724,6 +2040,8 @@ fn scan_source(
 ) -> io::Result<Option<SourceScan>> {
     let path = segment.rollout_path();
     let file = std::fs::File::open(path)?;
+    #[cfg(test)]
+    super::test_observation::opened(path);
     let root_file = if let Some(guard) = root_guard {
         let Some(opened) = file_identity(&file.metadata()?) else {
             return Ok(None);
