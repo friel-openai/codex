@@ -129,6 +129,8 @@ pub(crate) struct SessionState {
     pub(crate) pending_session_start_sources: VecDeque<codex_hooks::SessionStartSource>,
     next_turn_is_first: bool,
     initial_settings_pending: bool,
+    // Only a new thread may persist its initial selection when named before its first turn.
+    initial_name_settings_pending: bool,
 }
 
 /// Model state restored when a compaction checkpoint is proven not to have committed.
@@ -192,6 +194,7 @@ impl SessionState {
             pending_session_start_sources: VecDeque::new(),
             next_turn_is_first: true,
             initial_settings_pending: true,
+            initial_name_settings_pending: false,
         }
     }
 
@@ -224,6 +227,14 @@ impl SessionState {
 
     pub(crate) fn initial_settings_pending(&self) -> bool {
         self.initial_settings_pending
+    }
+
+    pub(crate) fn set_initial_name_settings_pending(&mut self, pending: bool) {
+        self.initial_name_settings_pending = pending;
+    }
+
+    pub(crate) fn initial_name_settings_pending(&self) -> bool {
+        self.initial_name_settings_pending && self.initial_settings_pending
     }
 
     pub(crate) fn clone_history(&self) -> ContextManager {
