@@ -41,15 +41,37 @@ pub(crate) struct SessionInstructions {
 struct AgentsMdState {
     instructions: SessionInstructions,
     cache: AgentsMdCache,
+    primed: Option<PrimedAgentsMdCache>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct AgentsMdCache {
     selections: Option<Vec<TurnEnvironmentSelection>>,
     project_doc_max_bytes: usize,
     verified_project_instructions: Vec<Option<Arc<LoadedAgentsMd>>>,
     active_project_trust_level: Option<TrustLevel>,
     loaded: Option<Arc<LoadedAgentsMd>>,
+}
+
+/// Holds one prospective verified-worker context independently of the applied context.
+struct PrimedAgentsMdCache {
+    cache: AgentsMdCache,
+    user: Option<Instructions>,
+    thread: Option<Instructions>,
+}
+
+impl AgentsMdCache {
+    fn matches(
+        &self,
+        selections: &[TurnEnvironmentSelection],
+        verified: &[Option<Arc<LoadedAgentsMd>>],
+        config: &Config,
+    ) -> bool {
+        self.selections.as_deref() == Some(selections)
+            && self.verified_project_instructions == verified
+            && self.active_project_trust_level == config.active_project.trust_level
+            && self.project_doc_max_bytes == config.project_doc_max_bytes
+    }
 }
 
 impl AgentsMdManager {
@@ -61,8 +83,116 @@ impl AgentsMdManager {
             state: Mutex::new(AgentsMdState {
                 instructions,
                 cache: AgentsMdCache::default(),
+                primed: None,
             }),
         }
+    }
+
+    /// Extends a still-current step's cached instructions without rereading other executors.
+    pub(crate) async fn prime_verified_secondary(
+        &self,
+        config: &Config,
+        previous: &TurnEnvironmentSnapshot,
+        previous_loaded: Option<&Arc<LoadedAgentsMd>>,
+        next: &TurnEnvironmentSnapshot,
+        environment_id: &str,
+        verified: &LoadedAgentsMd,
+    ) -> bool {
+        let Ok(_refresh_guard) = self.refresh_lock.acquire().await else {
+            return false;
+        };
+        let mut state = self.state.lock().await;
+        let previous_selections = previous
+            .turn_environments()
+            .map(|environment| environment.selection.clone())
+            .collect::<Vec<_>>();
+        let previous_verified = previous
+            .turn_environments()
+            .map(|environment| environment.verified_project_instructions.clone())
+            .collect::<Vec<_>>();
+        let next_selections = next
+            .turn_environments()
+            .map(|environment| environment.selection.clone())
+            .collect::<Vec<_>>();
+        let next_verified = next
+            .turn_environments()
+            .map(|environment| environment.verified_project_instructions.clone())
+            .collect::<Vec<_>>();
+        let retained = next_selections
+            .iter()
+            .filter(|selection| selection.environment_id != environment_id)
+            .cloned()
+            .collect::<Vec<_>>();
+        let target_matches = next.turn_environments().any(|environment| {
+            environment.selection.environment_id == environment_id
+                && environment.verified_project_instructions.as_deref() == Some(verified)
+        });
+        if state.instructions.project_snapshot.is_some()
+            || !target_matches
+            || retained != previous_selections
+        {
+            return false;
+        }
+        let prior = previous_loaded
+            .map(|loaded| loaded.as_ref().clone())
+            .unwrap_or_default();
+        if !prior.can_include_project_entries(verified, config.project_doc_max_bytes) {
+            return false;
+        }
+        let ids = next_selections
+            .iter()
+            .map(|selection| selection.environment_id.as_str())
+            .collect::<Vec<_>>();
+        let Some(combined) = prior.with_verified_project_entries(verified, &ids, environment_id)
+        else {
+            return false;
+        };
+        if !combined.includes_project_entries(verified) {
+            return false;
+        }
+        let same_combined = |cache: &AgentsMdCache| {
+            cache.matches(&next_selections, &next_verified, config)
+                && match &cache.loaded {
+                    Some(current) => current.as_ref() == &combined,
+                    None => combined.is_empty(),
+                }
+        };
+        if same_combined(&state.cache)
+            || state
+                .primed
+                .as_ref()
+                .is_some_and(|primed| same_combined(&primed.cache))
+        {
+            return true;
+        }
+        let same_previous = |cache: &AgentsMdCache| {
+            cache.matches(&previous_selections, &previous_verified, config)
+                && match (&cache.loaded, previous_loaded) {
+                    (Some(current), Some(previous)) => Arc::ptr_eq(current, previous),
+                    (None, None) => true,
+                    _ => false,
+                }
+        };
+        if !same_previous(&state.cache)
+            && !state
+                .primed
+                .as_ref()
+                .is_some_and(|primed| same_previous(&primed.cache))
+        {
+            return false;
+        }
+        state.primed = Some(PrimedAgentsMdCache {
+            cache: AgentsMdCache {
+                selections: Some(next_selections),
+                project_doc_max_bytes: config.project_doc_max_bytes,
+                verified_project_instructions: next_verified,
+                active_project_trust_level: config.active_project.trust_level,
+                loaded: (!combined.is_empty()).then(|| Arc::new(combined)),
+            },
+            user: previous_loaded.and_then(|loaded| loaded.user_instructions.clone()),
+            thread: previous_loaded.and_then(|loaded| loaded.thread_instructions.clone()),
+        });
+        true
     }
 
     /// Resolves and validates one coherent snapshot for startup or a request boundary.
@@ -101,22 +231,39 @@ impl AgentsMdManager {
             .map(|environment| environment.verified_project_instructions.clone())
             .collect::<Vec<_>>();
         let active_project_trust_level = config.active_project.trust_level;
-        let (mut instructions, cached, refresh_repository) = {
+        let (mut instructions, cached, refresh_repository, cached_user, cached_thread, from_primed) = {
             let mut state = self.state.lock().await;
-            let refresh_repository = state.cache.selections.as_ref() != Some(&selections)
-                || state.cache.active_project_trust_level != active_project_trust_level
-                || state.cache.project_doc_max_bytes != config.project_doc_max_bytes
-                || state.cache.verified_project_instructions != verified_project_instructions;
-            if refresh_repository {
+            if state
+                .cache
+                .matches(&selections, &verified_project_instructions, config)
+            {
+                (
+                    state.instructions.clone(),
+                    state.cache.loaded.clone(),
+                    false,
+                    state.instructions.user.clone(),
+                    state.instructions.thread.clone(),
+                    false,
+                )
+            } else if let Some(primed) = state.primed.as_ref().filter(|primed| {
+                primed
+                    .cache
+                    .matches(&selections, &verified_project_instructions, config)
+            }) {
+                (
+                    state.instructions.clone(),
+                    primed.cache.loaded.clone(),
+                    false,
+                    primed.user.clone(),
+                    primed.thread.clone(),
+                    true,
+                )
+            } else {
                 // Tightened read permissions must not leave inaccessible instructions visible,
                 // even if discovery fails or the caller cancels the refresh.
                 state.cache = AgentsMdCache::default();
+                (state.instructions.clone(), None, true, None, None, false)
             }
-            (
-                state.instructions.clone(),
-                state.cache.loaded.clone(),
-                refresh_repository,
-            )
         };
         let mut warnings = Vec::new();
         if let Some(provider) = &instructions.user_provider {
@@ -135,10 +282,12 @@ impl AgentsMdManager {
                 validate_thread_instruction_size(input.text.len())?;
             }
             if !refresh_repository {
-                let state = self.state.lock().await;
-                if state.instructions.user == instructions.user
-                    && state.instructions.thread == instructions.thread
-                {
+                if cached_user == instructions.user && cached_thread == instructions.thread {
+                    if from_primed {
+                        let mut state = self.state.lock().await;
+                        state.cache = state.primed.as_ref().expect("primed refresh").cache.clone();
+                        state.instructions = instructions.clone();
+                    }
                     return Ok(cached);
                 }
             }
@@ -182,14 +331,22 @@ impl AgentsMdManager {
                 }
             }
             let mut state = self.state.lock().await;
-            state.instructions = instructions;
-            state.cache = AgentsMdCache {
+            let cache = AgentsMdCache {
                 selections: Some(selections),
                 project_doc_max_bytes: budget,
                 verified_project_instructions,
                 active_project_trust_level,
                 loaded: loaded.clone(),
             };
+            if from_primed {
+                state.primed = Some(PrimedAgentsMdCache {
+                    cache: cache.clone(),
+                    user: instructions.user.clone(),
+                    thread: instructions.thread.clone(),
+                });
+            }
+            state.instructions = instructions;
+            state.cache = cache;
             Ok(loaded)
         }
         .await;
@@ -257,4 +414,148 @@ fn validate_thread_instruction_size(bytes: usize) -> CodexResult<()> {
 
 fn normalize_instructions(instructions: Option<Instructions>) -> Option<Instructions> {
     instructions.filter(|instructions| !instructions.text.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ConfigBuilder;
+    use crate::config::PermissionProfileSnapshot;
+    use crate::environment_selection::EnvironmentConfigOrigin;
+    use crate::environment_selection::TurnEnvironmentState;
+    use crate::session::turn_context::TurnEnvironment;
+    use codex_exec_server::Environment;
+    use codex_protocol::config_types::WindowsSandboxLevel;
+    use codex_protocol::models::PermissionProfile;
+    use codex_protocol::protocol::EnvironmentConfig;
+    use codex_protocol::protocol::EnvironmentConfigState;
+    use codex_protocol::protocol::TurnEnvironmentSelection;
+    use codex_protocol::sandbox::SandboxType;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use codex_utils_path_uri::PathUri;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn concurrent_secondary_priming_waits_and_reuses_the_same_cached_context() {
+        let home = tempfile::tempdir().expect("codex home");
+        std::fs::write(home.path().join("AGENTS.md"), "old local instructions")
+            .expect("local instructions");
+        let mut config = ConfigBuilder::default()
+            .codex_home(home.path().to_path_buf())
+            .build()
+            .await
+            .expect("config");
+        config.cwd = AbsolutePathBuf::try_from(home.path()).expect("absolute cwd");
+        let selection = TurnEnvironmentSelection {
+            environment_id: "local".to_string(),
+            cwd: PathUri::from_abs_path(&config.cwd),
+            workspace_roots: Vec::new(),
+            config: EnvironmentConfigState::Ready(EnvironmentConfig {
+                environment_hooks: Default::default(),
+                allow_login_shell: true,
+                workspace_roots: Vec::new(),
+                windows_sandbox_level: WindowsSandboxLevel::Disabled,
+                windows_sandbox_type: SandboxType::None,
+                use_legacy_landlock: false,
+                permission_profile: PermissionProfileSnapshot::legacy(
+                    PermissionProfile::read_only(),
+                ),
+                shell_environment_policy: Default::default(),
+                exec_policy: None,
+                mcp_policy: None,
+                network_policy: None,
+                selected_capability_roots: Vec::new(),
+            }),
+            selected_capability_roots: Default::default(),
+        };
+        let primary = TurnEnvironment::new(
+            selection,
+            EnvironmentConfigOrigin::Thread,
+            Arc::new(Environment::default_for_tests()),
+            None,
+        );
+        let previous = TurnEnvironmentSnapshot {
+            environments: vec![TurnEnvironmentState::Ready(primary.clone())],
+            ..Default::default()
+        };
+        let verified = Arc::new(LoadedAgentsMd::from_text_for_testing(
+            "verified worker instructions",
+        ));
+        let mut target = primary.clone();
+        target.selection.environment_id = "worker".to_string();
+        target.verified_project_instructions = Some(Arc::clone(&verified));
+        let mut next = previous.clone();
+        next.environments.push(TurnEnvironmentState::Ready(target));
+        let manager = AgentsMdManager::new(SessionInstructions::default());
+        let (loaded, _) = manager.refresh(&config, &previous).await;
+        let loaded = loaded.expect("initial refresh");
+
+        let held = manager
+            .refresh_lock
+            .acquire()
+            .await
+            .expect("held refresh lock");
+        let first = manager.prime_verified_secondary(
+            &config,
+            &previous,
+            loaded.as_ref(),
+            &next,
+            "worker",
+            &verified,
+        );
+        let second = manager.prime_verified_secondary(
+            &config,
+            &previous,
+            loaded.as_ref(),
+            &next,
+            "worker",
+            &verified,
+        );
+        tokio::pin!(first, second);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), &mut first)
+                .await
+                .is_err()
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), &mut second)
+                .await
+                .is_err()
+        );
+        drop(held);
+        let (first, second) = tokio::join!(first, second);
+        assert!(first && second);
+        let (cached, _) = manager.refresh(&config, &next).await;
+        let cached = cached
+            .expect("target refresh")
+            .expect("cached instructions");
+        assert!(cached.includes_project_entries(&verified));
+
+        // A speculative request for an older selection must not evict the primed target.
+        std::fs::write(home.path().join("AGENTS.md"), "new local instructions")
+            .expect("changed instructions");
+        let other_dir = home.path().join("other");
+        std::fs::create_dir(&other_dir).expect("other cwd");
+        let mut other = primary;
+        other.selection.environment_id = "other".to_string();
+        other.selection.cwd =
+            PathUri::from_abs_path(&AbsolutePathBuf::try_from(other_dir).expect("absolute cwd"));
+        let mut older = previous.clone();
+        older.environments.push(TurnEnvironmentState::Ready(other));
+        let (stale, _) = manager.refresh(&config, &older).await;
+        assert!(
+            stale
+                .expect("older refresh")
+                .expect("older instructions")
+                .text()
+                .contains("new local instructions")
+        );
+        let (cached, _) = manager.refresh(&config, &next).await;
+        let cached = cached
+            .expect("target refresh after older step")
+            .expect("target instructions");
+        assert!(cached.text().contains("old local instructions"));
+        assert!(!cached.text().contains("new local instructions"));
+        assert!(cached.includes_project_entries(&verified));
+    }
 }
