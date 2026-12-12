@@ -2647,8 +2647,11 @@ impl Session {
                     initial_auto_compact_window_ids,
                 );
             }
-            if matches!(&sess.fork_persistence, ForkPersistence::Referenced { .. }) {
-                // Keep the source reserved until the child's history reference is durable.
+            // Durable forks must publish their reference before releasing the source.
+            // Publishing a deferred fork here would persist an ephemeral conversation.
+            if !defer_ephemeral_rollout
+                && matches!(&sess.fork_persistence, ForkPersistence::Referenced { .. })
+            {
                 sess.try_ensure_rollout_materialized(PersistContext::Standard)
                     .await?;
             }
