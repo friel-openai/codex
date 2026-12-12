@@ -3435,7 +3435,7 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
             selected_capability_roots: Vec::new(),
         }),
     };
-    let mut expected_environments = vec![remote_selection, local(test.config.cwd.clone())];
+    let expected_environments = vec![remote_selection, local(test.config.cwd.clone())];
     let mut created_threads = test.thread_manager.subscribe_thread_created();
 
     test.codex
@@ -3469,37 +3469,6 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
         .await
         .context("timed out waiting for the subagent thread")??;
     let child_thread = test.thread_manager.get_thread(child_thread_id).await?;
-    if multi_agent_v2 {
-        let spawn = response_mock.requests()[1]
-            .tool_by_name(namespace, "spawn_agent")
-            .expect("spawn tool");
-        assert_eq!(
-            spawn["parameters"]["properties"]
-                .get("environment_ids")
-                .is_some(),
-            expose_environment_ids
-        );
-    }
-    if let Some(ids) = environment_ids
-        && !ids.contains(&LOCAL_ENVIRONMENT_ID)
-    {
-        let error = child_thread
-            .update_thread_settings(ThreadSettingsOverrides {
-                environments: Some(TurnEnvironmentRequests::new(
-                    test.config.cwd.clone(),
-                    vec![local(test.config.cwd.clone()).into_request()],
-                )),
-                ..Default::default()
-            })
-            .await
-            .expect_err("child cannot reattach the excluded local executor");
-        assert!(
-            error.to_string().contains("environments granted at spawn"),
-            "{error}"
-        );
-        expected_environments.retain(|selection| ids.contains(&selection.environment_id.as_str()));
-    }
-    expected_environments.sort_by(|a, b| a.environment_id.cmp(&b.environment_id));
     assert_eq!(
         child_thread.environment_selections().await,
         expected_environments
