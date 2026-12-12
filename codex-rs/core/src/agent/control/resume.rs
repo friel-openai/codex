@@ -8,6 +8,8 @@ use super::*;
 use crate::CodexThread;
 pub(super) use crate::agent::history::load_agent_model_context;
 use crate::agent::registry::AgentLifecycle;
+use crate::agent::registry::RolloutOwner;
+use crate::agent::registry::TransferredRollout;
 use crate::agent::types::LiveAgent;
 use crate::agents_md_manager::SessionInstructions;
 use crate::codex_thread::ThreadConfigSnapshot;
@@ -456,6 +458,54 @@ impl LocalAgentControl {
         Ok(residency_pin)
     }
 
+    /// Validate the selected history before normalizing an explicitly transferred agent.
+    /// A rotated rollout may already contain the registered session and parent.
+    pub(super) async fn registered_agent_history(
+        &self,
+        state: &Arc<ThreadManagerState>,
+        thread_id: ThreadId,
+        stored: &StoredThread,
+        agent: &AgentMetadata,
+    ) -> CodexResult<InitialHistory> {
+        let source_parent = stored.source.parent_thread_id();
+        if stored
+            .parent_thread_id
+            .zip(source_parent)
+            .is_some_and(|(stored, source)| stored != source)
+        {
+            return Err(CodexErr::ThreadNotFound(thread_id));
+        }
+        let registered = RolloutOwner {
+            session_id: self.session_id(),
+            parent_thread_id: stored.parent_thread_id.or(source_parent),
+        };
+        let mut history = load_agent_model_context(state, thread_id, stored.history_mode).await?;
+        let original = self.resume_history_owner(thread_id, &history.items).await?;
+        let transfer = self
+            .runtime
+            .registry
+            .check_rollout_owner(thread_id, registered, original)?;
+        if transfer.is_some() {
+            if source_parent.is_none() || stored.source.get_agent_path() != agent.agent_path {
+                return Err(CodexErr::ThreadNotFound(thread_id));
+            }
+            normalize_resumed_session_metadata(
+                &mut history.items,
+                thread_id,
+                &stored.source,
+                registered.parent_thread_id,
+                Some(agent),
+                registered.session_id,
+            )?;
+        }
+        Ok(InitialHistory::Resumed(ResumedHistory {
+            history_revision: history.revision,
+            conversation_id: thread_id,
+            history: Arc::new(history.items),
+            rollout_path: stored.rollout_path.clone(),
+        }))
+    }
+
     pub(super) async fn ensure_agent_loaded_locked(
         &self,
         state: &Arc<ThreadManagerState>,
@@ -506,16 +556,9 @@ impl LocalAgentControl {
             .await?;
         let stored_source = stored_thread.source.clone();
         let stored_parent_thread_id = stored_thread.parent_thread_id;
-        let history =
-            load_agent_model_context(state, thread_id, stored_thread.history_mode).await?;
-        self.ensure_resume_history_in_session(thread_id, &history.items, self.session_id())
+        let mut initial_history = self
+            .registered_agent_history(state, thread_id, &stored_thread, &registered_agent)
             .await?;
-        let mut initial_history = InitialHistory::Resumed(ResumedHistory {
-            history_revision: history.revision,
-            conversation_id: thread_id,
-            history: Arc::new(history.items),
-            rollout_path: stored_thread.rollout_path.clone(),
-        });
         let (mut session_source, _) = initial_history
             .get_resumed_session_sources()
             .unwrap_or((stored_source.clone(), None));
@@ -984,12 +1027,17 @@ impl LocalAgentControl {
         let resumed_agent_role = stored_thread.agent_role.clone();
         let history =
             load_agent_model_context(&state, thread_id, stored_thread.history_mode).await?;
-        let required_session_id = (ownership == ResumedThreadOwnership::Preserve)
-            .then_some(self.session_id());
+        let required_session_id =
+            (ownership == ResumedThreadOwnership::Preserve).then_some(self.session_id());
         if let Some(session_id) = required_session_id {
             self.ensure_resume_history_in_session(thread_id, &history.items, session_id)
                 .await?;
         }
+        let transferred_owner = if ownership == ResumedThreadOwnership::Transfer {
+            Some(self.resume_history_owner(thread_id, &history.items).await?)
+        } else {
+            None
+        };
         let mut initial_history = InitialHistory::Resumed(ResumedHistory {
             history_revision: history.revision,
             conversation_id: thread_id,
@@ -1167,7 +1215,20 @@ impl LocalAgentControl {
         }
         let mut agent_metadata = agent_metadata;
         agent_metadata.agent_id = Some(resumed_thread.thread_id);
-        if let Some(lifecycle) = lifecycle {
+        if let Some(original) = transferred_owner {
+            let registered = RolloutOwner {
+                session_id: self.session_id(),
+                parent_thread_id,
+            };
+            reservation.commit_with_transfer(
+                agent_metadata.clone(),
+                lifecycle.unwrap_or_default(),
+                Some(TransferredRollout {
+                    registered,
+                    original,
+                }),
+            );
+        } else if let Some(lifecycle) = lifecycle {
             reservation.commit_with_lifecycle(agent_metadata.clone(), lifecycle);
         } else {
             reservation.commit(agent_metadata.clone());
