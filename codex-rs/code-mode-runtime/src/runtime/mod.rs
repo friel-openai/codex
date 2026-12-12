@@ -28,6 +28,7 @@ pub(crate) use event_channel::RuntimeEventReceiver;
 pub(crate) use event_channel::RuntimeEventSender;
 pub(crate) use event_channel::runtime_event_channel;
 use serde_json::Value as JsonValue;
+use tokio::sync::oneshot;
 
 #[derive(Debug)]
 pub(crate) enum RuntimeCommand {
@@ -94,6 +95,7 @@ pub(crate) fn spawn_runtime(
         std_mpsc::Sender<RuntimeCommand>,
         std_mpsc::Sender<RuntimeControlCommand>,
         v8::IsolateHandle,
+        oneshot::Receiver<()>,
     ),
     String,
 > {
@@ -113,31 +115,33 @@ pub(crate) fn spawn_runtime(
     };
 
     let runtime_handle = tokio::runtime::Handle::current();
-    spawn_supervised_runtime_thread(event_tx.clone(), task_failure_handler, move || {
-        let _runtime_guard = runtime_handle.enter();
-        run_runtime(
-            config,
-            event_tx,
-            command_rx,
-            control_rx,
-            pending_mode,
-            isolate_handle_tx,
-            runtime_command_tx,
-        );
-    });
+    let runtime_stopped =
+        spawn_supervised_runtime_thread(event_tx.clone(), task_failure_handler, move || {
+            let _runtime_guard = runtime_handle.enter();
+            run_runtime(
+                config,
+                event_tx,
+                command_rx,
+                control_rx,
+                pending_mode,
+                isolate_handle_tx,
+                runtime_command_tx,
+            );
+        });
 
     let isolate_handle = isolate_handle_rx
         .recv()
         .map_err(|_| "failed to initialize code mode runtime".to_string())?;
-    Ok((command_tx, control_tx, isolate_handle))
+    Ok((command_tx, control_tx, isolate_handle, runtime_stopped))
 }
 
 fn spawn_supervised_runtime_thread(
     event_tx: impl Into<RuntimeEventSender>,
     task_failure_handler: Option<TaskFailureHandler>,
     runtime: impl FnOnce() + Send + 'static,
-) {
+) -> oneshot::Receiver<()> {
     let event_tx = event_tx.into();
+    let (stopped_tx, stopped_rx) = oneshot::channel();
     thread::spawn(move || {
         if catch_unwind(AssertUnwindSafe(runtime)).is_err() {
             if let Some(task_failure_handler) = task_failure_handler {
@@ -145,7 +149,9 @@ fn spawn_supervised_runtime_thread(
             }
             let _ = event_tx.blocking_send(RuntimeEvent::ThreadPanicked);
         }
+        let _ = stopped_tx.send(());
     });
+    stopped_rx
 }
 
 #[derive(Clone)]
@@ -375,6 +381,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn runtime_stopped_signal_follows_thread_return() {
+        let (event_tx, _event_rx) = mpsc::unbounded_channel();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let mut stopped = spawn_supervised_runtime_thread(event_tx, None, move || {
+            let _ = started_tx.send(());
+            release_rx.recv().unwrap();
+        });
+        started_rx.await.unwrap();
+        assert!(matches!(
+            stopped.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        release_tx.send(()).unwrap();
+        stopped.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn runtime_thread_panic_before_initialization_is_reported_directly() {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         drop(event_rx);
@@ -427,14 +451,15 @@ text("continued after cancellation");
 "#,
         ] {
             let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-            let (_runtime_tx, _runtime_control_tx, runtime_terminate_handle) = spawn_runtime(
-                HashMap::new(),
-                execute_request(source),
-                event_tx,
-                PendingRuntimeMode::Continue,
-                /*task_failure_handler*/ None,
-            )
-            .unwrap();
+            let (_runtime_tx, _runtime_control_tx, runtime_terminate_handle, _runtime_stopped) =
+                spawn_runtime(
+                    HashMap::new(),
+                    execute_request(source),
+                    event_tx,
+                    PendingRuntimeMode::Continue,
+                    /*task_failure_handler*/ None,
+                )
+                .unwrap();
 
             let started_event = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
                 .await
@@ -472,20 +497,21 @@ text("continued after cancellation");
     #[tokio::test]
     async fn pending_mode_freezes_runtime_commands_until_resume() {
         let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-        let (runtime_tx, runtime_control_tx, _runtime_terminate_handle) = spawn_runtime(
-            HashMap::new(),
-            execute_request(
-                r#"
+        let (runtime_tx, runtime_control_tx, _runtime_terminate_handle, _runtime_stopped) =
+            spawn_runtime(
+                HashMap::new(),
+                execute_request(
+                    r#"
 await new Promise((resolve) => setTimeout(resolve, 60_000));
 text("after");
 await new Promise(() => {});
 "#,
-            ),
-            event_tx,
-            PendingRuntimeMode::PauseUntilResumed,
-            /*task_failure_handler*/ None,
-        )
-        .unwrap();
+                ),
+                event_tx,
+                PendingRuntimeMode::PauseUntilResumed,
+                /*task_failure_handler*/ None,
+            )
+            .unwrap();
 
         assert!(matches!(
             tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
@@ -539,21 +565,22 @@ await new Promise(() => {});
     #[tokio::test]
     async fn timers_release_tasks_when_cleared_or_the_cell_finishes() {
         let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-        let (_runtime_tx, _runtime_control_tx, _runtime_terminate_handle) = spawn_runtime(
-            HashMap::new(),
-            execute_request(
-                r#"
+        let (_runtime_tx, _runtime_control_tx, _runtime_terminate_handle, _runtime_stopped) =
+            spawn_runtime(
+                HashMap::new(),
+                execute_request(
+                    r#"
 clearTimeout(setTimeout(() => text("cancelled"), 3_600_000));
 await new Promise((resolve) => setTimeout(resolve, 3_600_000));
 text("done");
 setTimeout(() => text("late"), 3_600_000);
 "#,
-            ),
-            event_tx,
-            PendingRuntimeMode::Continue,
-            /*task_failure_handler*/ None,
-        )
-        .unwrap();
+                ),
+                event_tx,
+                PendingRuntimeMode::Continue,
+                /*task_failure_handler*/ None,
+            )
+            .unwrap();
 
         loop {
             match tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
