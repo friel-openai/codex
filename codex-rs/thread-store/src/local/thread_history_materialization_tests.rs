@@ -171,12 +171,22 @@ async fn split_homes_support_backfill_listing_and_paginated_history() {
     .await
     .expect("create paginated rollout");
     recorder
-        .record_canonical_items(&[RolloutItem::EventMsg(EventMsg::UserMessage(
-            UserMessageEvent {
-                message: "existing thread".to_string(),
-                ..Default::default()
-            },
-        ))])
+        .record_canonical_items(&[
+            turn_started("existing-turn"),
+            completed_item(
+                thread_id,
+                "existing-turn",
+                TurnItem::UserMessage(UserMessageItem {
+                    id: "existing-user".to_string(),
+                    client_id: None,
+                    content: vec![codex_protocol::user_input::UserInput::Text {
+                        text: "existing thread".to_string(),
+                        text_elements: Vec::new(),
+                    }],
+                }),
+            ),
+            turn_completed("existing-turn"),
+        ])
         .await
         .expect("record existing user message");
     recorder.persist().await.expect("persist paginated rollout");
@@ -308,11 +318,18 @@ async fn split_homes_support_backfill_listing_and_paginated_history() {
                 )
             })
             .collect::<Vec<_>>(),
-        vec![(
-            "turn-1",
-            StoredTurnStatus::Completed,
-            vec!["user-1", "agent-1"],
-        )]
+        vec![
+            (
+                "existing-turn",
+                StoredTurnStatus::Completed,
+                vec!["existing-user"]
+            ),
+            (
+                "turn-1",
+                StoredTurnStatus::Completed,
+                vec!["user-1", "agent-1"]
+            ),
+        ]
     );
 
     let state_db_path = sqlite.state_db_path();
@@ -2575,6 +2592,15 @@ async fn referenced_paginated_rollout_projects_inherited_ordinal_range() {
         "source message after child boundary"
     ));
     let latest_history_base = latest_prepared.history_base;
+    let latest_frozen_bytes = fs::read(
+        &latest_prepared
+            .frozen_segment
+            .as_ref()
+            .expect("latest immutable prefix")
+            .reference
+            .rollout_path,
+    )
+    .expect("read latest immutable prefix");
     for (boundary, expected_base) in [
         (ForkBoundary::Latest, latest_history_base),
         (
@@ -2592,7 +2618,35 @@ async fn referenced_paginated_rollout_projects_inherited_ordinal_range() {
         (ForkBoundary::BeforeTurn("source-turn".to_string()), None),
     ] {
         let prepared = prepare_paginated_fork(&store, child_id, boundary).await;
-        assert_eq!(prepared.history_base, expected_base);
+        if expected_base.is_some() && expected_base == latest_history_base {
+            let frozen = prepared.frozen_segment.as_ref().expect("immutable prefix");
+            let position = prepared.history_base.expect("frozen boundary");
+            store
+                .resolve_rollout_lineage_at(position)
+                .await
+                .expect("compatibility position resolves to an exact source boundary");
+            let frozen_position = frozen.history_base.expect("immutable boundary");
+            assert_eq!(
+                position.end_ordinal_exclusive,
+                latest_history_base
+                    .expect("latest boundary")
+                    .end_ordinal_exclusive
+            );
+            assert_eq!(
+                frozen_position.end_ordinal_exclusive,
+                position.end_ordinal_exclusive
+            );
+            assert_eq!(
+                frozen_position.end_byte_offset,
+                latest_frozen_bytes.len() as u64
+            );
+            assert_eq!(
+                fs::read(&frozen.reference.rollout_path).expect("read immutable prefix"),
+                latest_frozen_bytes
+            );
+        } else {
+            assert_eq!(prepared.history_base, expected_base);
+        }
         assert!(matches!(
             prepared.model_context.first(),
             Some(RolloutItem::SessionMeta(meta)) if meta.meta.id == child_id
@@ -2785,7 +2839,7 @@ async fn named_fork_boundaries_reject_invisible_and_noncanonical_turns() {
         (
             child_id,
             ForkBoundary::ThroughTurn("inherited-turn".to_string()),
-            "fork boundary exceeds inherited source history",
+            "lastTurnId 'inherited-turn' identifies an in-progress turn",
         ),
         (
             source_id,
@@ -2851,15 +2905,23 @@ async fn active_turn_stores_only_its_start_position() {
     .expect("read active turn position");
     assert_eq!(turn_position, (Some(turn_start_byte_offset), None, None));
 
-    let (latest_byte_offset, latest_ordinal) = projection_state(&pool, thread_id).await;
+    let (_, latest_ordinal) = projection_state(&pool, thread_id).await;
     let prepared = prepare_paginated_fork(&store, thread_id, ForkBoundary::Latest).await;
+    let frozen = prepared.frozen_segment.as_ref().expect("immutable prefix");
+    let frozen_path = &frozen.reference.rollout_path;
+    let (_, frozen_end) = rollout_line_byte_offsets(frozen_path, /*ordinal*/ 1);
     assert_eq!(
         prepared.history_base,
         Some(HistoryPosition {
-            thread_id,
+            thread_id: frozen.reference.rollout_id.expect("immutable rollout ID"),
             end_ordinal_exclusive: u64::try_from(latest_ordinal).expect("latest ordinal"),
-            end_byte_offset: u64::try_from(latest_byte_offset).expect("latest byte offset"),
+            end_byte_offset: u64::try_from(frozen_end).expect("frozen byte offset"),
         })
+    );
+    assert_ne!(frozen_path, &rollout_path);
+    assert_eq!(
+        fs::metadata(frozen_path).expect("frozen metadata").len(),
+        frozen_end as u64
     );
     assert!(prepared.model_context.iter().any(|item| {
         matches!(item, RolloutItem::EventMsg(EventMsg::TurnStarted(event)) if event.turn_id == "turn-1")
@@ -3603,6 +3665,7 @@ fn certified_test_checkpoint(message: &str) -> CertifiedSegmentStateCheckpoint {
                 .into(),
             ]),
             retained_context: None,
+            retained_context_replay: None,
             guardian_history: None,
             mcp_resource_origins: None,
             window_number: Some(1),
@@ -3895,10 +3958,17 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing() 
         .live_rollout_path(ancestor_thread_id)
         .await
         .expect("ancestor rollout path");
-    let ancestor_base = prepare_paginated_fork(&store, ancestor_thread_id, ForkBoundary::Latest)
-        .await
-        .history_base
-        .expect("ancestor prefix");
+    let ancestor_prepared =
+        prepare_paginated_fork(&store, ancestor_thread_id, ForkBoundary::Latest).await;
+    let ancestor_base = ancestor_prepared.history_base.expect("ancestor prefix");
+    let inherited_path = ancestor_prepared
+        .frozen_segment
+        .as_ref()
+        .expect("immutable ancestor")
+        .reference
+        .rollout_path
+        .clone();
+    drop(ancestor_prepared);
     store
         .shutdown_thread(ancestor_thread_id)
         .await
@@ -3946,9 +4016,9 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing() 
         .shutdown_thread(source_thread_id)
         .await
         .expect("shutdown source");
-    let ancestor_compressed_path = ancestor_path.with_extension("jsonl.zst");
+    let ancestor_compressed_path = inherited_path.with_extension("jsonl.zst");
     let source_compressed_path = source_path.with_extension("jsonl.zst");
-    compress_rollout(ancestor_path.as_path());
+    compress_rollout(inherited_path.as_path());
     compress_rollout(source_path.as_path());
     let ancestor_modified = fs::metadata(&ancestor_compressed_path)
         .and_then(|metadata| metadata.modified())
@@ -5444,6 +5514,15 @@ async fn catch_up_preserves_trailing_partial_line_boundaries() {
 
 #[tokio::test]
 async fn catch_up_skips_invalid_complete_suffixes_and_projects_later_history() {
+    assert_invalid_suffix_projection(false).await;
+}
+
+#[tokio::test]
+async fn authenticated_prefix_skips_invalid_records_without_reading_later_history() {
+    assert_invalid_suffix_projection(true).await;
+}
+
+async fn assert_invalid_suffix_projection(authenticated_prefix: bool) {
     let cases = [
         (
             "missing ordinal",
@@ -5494,11 +5573,43 @@ async fn catch_up_skips_invalid_complete_suffixes_and_projects_later_history() {
             .expect("rollout path");
         append_suffix(rollout_path.as_path(), suffix.as_str());
 
-        super::materialize_to_sqlite(&store, thread_id, rollout_path.as_path())
-            .await
-            .expect(name);
-
         let expected_offset = before.0 + i64::try_from(suffix.len()).expect("suffix byte count");
+        if authenticated_prefix {
+            let end = HistoryPosition {
+                thread_id,
+                end_ordinal_exclusive: u64::try_from(expected_next_ordinal)
+                    .expect("prefix ordinal"),
+                end_byte_offset: u64::try_from(expected_offset).expect("prefix byte offset"),
+            };
+            append_suffix(
+                rollout_path.as_path(),
+                &format!(
+                    "{}\n",
+                    rollout_line(
+                        Some(end.end_ordinal_exclusive),
+                        turn_started("outside-prefix")
+                    )
+                ),
+            );
+            super::materialize_prefix_to_sqlite(&store, thread_id, rollout_path.as_path(), end)
+                .await
+                .expect(name);
+            super::materialize_prefix_to_sqlite(
+                &store,
+                thread_id,
+                rollout_path.as_path(),
+                HistoryPosition {
+                    end_ordinal_exclusive: end.end_ordinal_exclusive + 1,
+                    ..end
+                },
+            )
+            .await
+            .expect_err("a matching byte boundary cannot authorize a different ordinal");
+        } else {
+            super::materialize_to_sqlite(&store, thread_id, rollout_path.as_path())
+                .await
+                .expect(name);
+        }
         assert_eq!(
             projection_state(&pool, thread_id).await,
             (expected_offset, expected_next_ordinal),
@@ -5783,6 +5894,7 @@ async fn paused_projection_releases_writer_and_retains_progress_when_stopped() {
             before.1 as u64,
             thread_id,
             /*subagent_history_start_ordinal*/ None,
+            /*end*/ None,
             || false,
             |projections, next_offset| {
                 assert!(
@@ -5983,6 +6095,7 @@ async fn blank_and_rejected_rollout_lines_advance_projection() {
             /*expected_ordinal*/ 0,
             thread_id,
             /*subagent_history_start_ordinal*/ None,
+            /*end*/ None,
             || checks.replace(checks.get() + 1) >= 6,
             |_batch, _next_offset| Ok(()),
         )
@@ -6633,151 +6746,193 @@ fn append_suffix(rollout_path: &std::path::Path, suffix: &str) {
 }
 
 #[tokio::test]
-async fn live_paginated_history_is_readable_before_metadata_is_indexed()
--> Result<(), Box<dyn std::error::Error>> {
-    let home = TempDir::new()?;
+async fn paginated_legacy_events_never_publish_a_complete_stateless_projection() {
+    let home = TempDir::new().expect("temporary home");
     let store = projection_store(home.path()).await;
-    let thread_id = ThreadId::default();
+    let thread_id = ThreadId::new();
     create_paginated_thread(&store, thread_id).await;
-    let turns = ListTurnsParams {
-        thread_id,
-        include_archived: false,
-        cursor: None,
-        page_size: 1,
-        sort_direction: SortDirection::Desc,
-        items_view: StoredTurnItemsView::Summary,
-    };
-    let items = crate::ListItemsParams {
-        item_ids: None,
-        thread_id,
-        turn_id: None,
-        include_archived: false,
-        position: None,
-        page_size: 1,
-        sort_direction: SortDirection::Desc,
-        sort_key: crate::ItemSortKey::CreatedAtOrdinal,
-        after_updated_at_ordinal: None,
-        before_updated_at_ordinal: None,
-    };
-    assert!(matches!(
-        store.list_turns(turns.clone()).await,
-        Err(crate::ThreadStoreError::Unsupported {
-            operation: "list_turns"
-        })
-    ));
+    store
+        .persist_thread(thread_id, PersistContext::Standard)
+        .await
+        .expect("persist metadata");
+    let rollout_path = store
+        .live_rollout_path(thread_id)
+        .await
+        .expect("rollout path");
+    append_suffix(
+        &rollout_path,
+        &format!(
+            "{}\n",
+            rollout_line(
+                Some(1),
+                RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
+                    message: "legacy history must remain visible".to_string(),
+                    ..Default::default()
+                }))
+            )
+        ),
+    );
+    let mut expected_bytes = fs::read(&rollout_path).expect("legacy event bytes");
+    for append_canonical in [false, true] {
+        if append_canonical {
+            let suffix = format!(
+                "{}\n{}\n{}\n",
+                rollout_line(Some(2), turn_started("canonical-suffix")),
+                rollout_line(
+                    Some(3),
+                    completed_item(
+                        thread_id,
+                        "canonical-suffix",
+                        agent_message("canonical-item", MessagePhase::FinalAnswer),
+                    ),
+                ),
+                rollout_line(Some(4), turn_completed("canonical-suffix"))
+            );
+            append_suffix(&rollout_path, &suffix);
+            expected_bytes.extend_from_slice(suffix.as_bytes());
+        }
+        assert!(matches!(
+            super::materialize_to_sqlite(&store, thread_id, &rollout_path).await,
+            Err(ThreadStoreError::Unsupported {
+                operation: "materialize_paginated_legacy_event"
+            })
+        ));
+        assert!(matches!(
+            store.rebuild_history_projection(thread_id).await,
+            Err(ThreadStoreError::Unsupported {
+                operation: "materialize_paginated_legacy_event"
+            })
+        ));
+        assert!(
+            !store
+                .has_history_projection(thread_id)
+                .await
+                .expect("projection remains incomplete")
+        );
+        assert_eq!(
+            fs::read(&rollout_path).expect("source unchanged"),
+            expected_bytes
+        );
+    }
+}
 
-    // Exercise the store between writing the rollout and LiveThread's metadata update.
-    crate::local::live_writer::persist_thread(&store, thread_id).await?;
-    let runtime = store.state_db().await.unwrap();
-    assert_eq!(runtime.get_thread(thread_id).await?, None);
-    assert!(store.list_turns(turns.clone()).await?.turns.is_empty());
-    assert!(store.list_items(items.clone()).await?.items.is_empty());
-
-    let pool = store.thread_history_db().await?;
-    sqlx::query(
-        "CREATE TRIGGER reject_projection BEFORE INSERT ON thread_turns
-         WHEN NEW.turn_id = 'turn-1'
-         BEGIN SELECT RAISE(FAIL, 'reject projection'); END",
-    )
-    .execute(pool)
-    .await?;
+#[tokio::test]
+async fn paginated_fork_materializes_compressed_source_and_ancestor() {
+    let home = TempDir::new().expect("temp dir");
+    let store = projection_store(home.path()).await;
+    let ancestor_thread_id = ThreadId::default();
+    create_paginated_thread(&store, ancestor_thread_id).await;
+    store
+        .persist_thread(ancestor_thread_id, PersistContext::Standard)
+        .await
+        .expect("persist ancestor meta");
     store
         .append_items(AppendThreadItemsParams {
-            thread_id,
+            thread_id: ancestor_thread_id,
             items: vec![
-                turn_started("turn-1"),
-                completed_item(
-                    thread_id,
-                    "turn-1",
-                    agent_message("item-1", MessagePhase::Commentary),
-                ),
+                turn_started("ancestor-turn"),
+                user_message("inherited ancestor message"),
+                turn_completed("ancestor-turn"),
             ],
         })
-        .await?;
-    let path = store.live_rollout_path(thread_id).await?;
-    let durable = std::fs::read_to_string(&path)?;
-    assert!(durable.contains("turn-1") && durable.contains("item-1"));
-    assert_eq!(runtime.get_thread(thread_id).await?, None);
-    let turn_result = store.list_turns(turns.clone()).await;
-    let item_result = store.list_items(items.clone()).await;
-    assert!(
-        turn_result.is_err() && item_result.is_err(),
-        "{turn_result:?}, {item_result:?}"
-    );
-    for error in [turn_result.unwrap_err(), item_result.unwrap_err()] {
-        assert!(error.to_string().contains("reject projection"), "{error}");
-    }
-
-    // The reader clones the writer lock only after its first index lookup misses.
-    let writer = store.live_writer_locks.lock(thread_id).await;
-    let lock = tokio::sync::OwnedMutexGuard::mutex(&writer);
-    let owners = Arc::strong_count(lock);
-    let mut read = std::pin::pin!(store.list_turns(turns.clone()));
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while Arc::strong_count(lock) == owners {
-            assert!(futures::poll!(&mut read).is_pending());
-            tokio::task::yield_now().await;
-        }
-    })
-    .await?;
-    let metadata =
-        codex_state::ThreadMetadataBuilder::new(thread_id, path, Utc::now(), SessionSource::Exec)
-            .with_history_mode(ThreadHistoryMode::Paginated)
-            .build("test-provider");
-    runtime.upsert_thread(&metadata).await?;
-    drop(writer);
-    let error = read
         .await
-        .expect_err("new metadata must not hide a projection error");
-    assert!(error.to_string().contains("reject projection"), "{error}");
-    runtime.delete_thread(thread_id).await?;
-
-    sqlx::query("DROP TRIGGER reject_projection")
-        .execute(pool)
-        .await?;
-    assert_eq!(runtime.get_thread(thread_id).await?, None);
-    assert_eq!(
-        store.list_turns(turns.clone()).await?.turns[0].turn_id,
-        "turn-1"
-    );
-    assert_eq!(
-        store.list_items(items.clone()).await?.items[0].item_id,
-        "item-1"
-    );
-
-    // A resumed archive cannot use the creation-time fallback to bypass archive filtering.
-    let path = store.live_rollout_path(thread_id).await?;
-    store.shutdown_thread(thread_id).await?;
-    let archive = home.path().join(codex_rollout::ARCHIVED_SESSIONS_SUBDIR);
-    std::fs::create_dir_all(&archive)?;
-    let archived_path = archive.join(path.file_name().unwrap());
-    std::fs::rename(path, &archived_path)?;
+        .expect("append ancestor turn");
+    let ancestor_path = store
+        .live_rollout_path(ancestor_thread_id)
+        .await
+        .expect("ancestor rollout path");
+    let ancestor_prepared =
+        prepare_paginated_fork(&store, ancestor_thread_id, ForkBoundary::Latest).await;
+    let ancestor_base = ancestor_prepared.history_base.expect("ancestor prefix");
+    let inherited_path = ancestor_prepared
+        .frozen_segment
+        .as_ref()
+        .expect("immutable ancestor")
+        .reference
+        .rollout_path
+        .clone();
+    drop(ancestor_prepared);
     store
-        .resume_thread(ResumeThreadParams {
-            history_revision: None,
-            thread_id,
-            rollout_path: Some(archived_path),
-            history: None,
-            include_archived: true,
-            metadata: ThreadPersistenceMetadata {
-                cwd: Some(home.path().to_path_buf()),
-                model_provider: "test-provider".to_string(),
-                memory_mode: ThreadMemoryMode::Enabled,
-            },
+        .shutdown_thread(ancestor_thread_id)
+        .await
+        .expect("shutdown ancestor");
+
+    let source_thread_id = ThreadId::default();
+    create_paginated_subagent_thread(
+        &store,
+        source_thread_id,
+        Some(ancestor_base),
+        /*subagent_history_start_ordinal*/ None,
+    )
+    .await;
+    store
+        .persist_thread(source_thread_id, PersistContext::Standard)
+        .await
+        .expect("persist source meta");
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id: source_thread_id,
+            items: vec![
+                turn_started("source-turn"),
+                user_message("inherited source message"),
+                turn_completed("source-turn"),
+            ],
         })
-        .await?;
-    assert_eq!(runtime.get_thread(thread_id).await?, None);
-    assert!(matches!(
-        store.list_turns(turns).await,
-        Err(crate::ThreadStoreError::Unsupported {
-            operation: "list_turns"
-        })
-    ));
-    assert!(matches!(
-        store.list_items(items).await,
-        Err(crate::ThreadStoreError::Unsupported {
-            operation: "list_items"
-        })
-    ));
-    Ok(())
+        .await
+        .expect("append source turn");
+    let source_path = store
+        .live_rollout_path(source_thread_id)
+        .await
+        .expect("source rollout path");
+    store
+        .shutdown_thread(source_thread_id)
+        .await
+        .expect("shutdown source");
+    let ancestor_compressed_path = inherited_path.with_extension("jsonl.zst");
+    let source_compressed_path = source_path.with_extension("jsonl.zst");
+    compress_rollout(inherited_path.as_path());
+    compress_rollout(source_path.as_path());
+    let ancestor_modified = fs::metadata(&ancestor_compressed_path)
+        .and_then(|metadata| metadata.modified())
+        .expect("read compressed ancestor timestamp");
+    let source_modified = fs::metadata(&source_compressed_path)
+        .and_then(|metadata| metadata.modified())
+        .expect("read compressed source timestamp");
+
+    let (first, second) = tokio::join!(
+        prepare_paginated_fork(&store, source_thread_id, ForkBoundary::Latest),
+        prepare_paginated_fork(&store, source_thread_id, ForkBoundary::Latest),
+    );
+    assert!(
+        ancestor_path.exists(),
+        "the original ancestor remains untouched"
+    );
+    assert!(inherited_path.exists());
+    assert!(source_path.exists());
+    assert!(!ancestor_compressed_path.exists());
+    assert!(!source_compressed_path.exists());
+    assert_eq!(
+        fs::metadata(&inherited_path)
+            .and_then(|metadata| metadata.modified())
+            .expect("read materialized ancestor timestamp"),
+        ancestor_modified
+    );
+    assert_eq!(
+        fs::metadata(&source_path)
+            .and_then(|metadata| metadata.modified())
+            .expect("read materialized source timestamp"),
+        source_modified
+    );
+    for prepared in [first, second] {
+        assert!(matches!(
+            prepared.model_context.first(),
+            Some(RolloutItem::SessionMeta(meta)) if meta.meta.id == source_thread_id
+        ));
+        for message in ["inherited ancestor message", "inherited source message"] {
+            assert!(contains_user_message(
+                prepared.model_context.as_slice(),
+                message
+            ));
+        }
+    }
 }
