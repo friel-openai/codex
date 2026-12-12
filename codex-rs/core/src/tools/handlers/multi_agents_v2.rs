@@ -25,19 +25,24 @@ use codex_tools::ToolName;
 use serde::Deserialize;
 use serde::Serialize;
 
+pub(crate) use close_agent::Handler as CloseAgentHandler;
 pub(crate) use followup_task::Handler as FollowupTaskHandler;
 pub(crate) use interrupt_agent::Handler::Interrupt as InterruptAgentHandler;
 pub(crate) use interrupt_agent::Handler::Stop as StopAgentHandler;
 pub(crate) use list_agents::Handler as ListAgentsHandler;
+pub(crate) use promote_agent::Handler as PromoteAgentHandler;
 pub(crate) use send_message::Handler as SendMessageHandler;
+pub(crate) use spawn::AdoptHandler as AdoptAgentHandler;
 pub(crate) use spawn::Handler as SpawnAgentHandler;
 pub(crate) use wait::Handler as WaitAgentHandler;
 
 mod analytics;
+mod close_agent;
 mod followup_task;
 mod interrupt_agent;
 mod list_agents;
 mod message_tool;
+mod promote_agent;
 mod send_message;
 mod spawn;
 pub(crate) mod wait;
