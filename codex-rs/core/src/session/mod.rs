@@ -3941,6 +3941,11 @@ impl Session {
 
     /// Persist the event to rollout and send it to clients.
     pub(crate) async fn send_event(&self, turn_context: &TurnContext, msg: EventMsg) {
+        self.publish_turn_event(turn_context, msg, /*persist*/ true)
+            .await;
+    }
+
+    async fn publish_turn_event(&self, turn_context: &TurnContext, msg: EventMsg, persist: bool) {
         crate::agent::turn_metrics::record_terminal_event(turn_context, &msg);
         if let Some((item_id, started_at_ms)) = msg.guardian_command_start() {
             // The client can see the command before execution. Keep its first start
@@ -4013,7 +4018,7 @@ impl Session {
         {
             let observation = Box::pin(self.send_event_raw_with_persistence(
                 event,
-                /*persist*/ true,
+                persist,
                 metadata,
                 || matched.capture(timing, self.thread_id, &turn_context.sub_id),
             ))
@@ -4024,7 +4029,7 @@ impl Session {
         } else {
             Box::pin(self.send_event_raw_with_persistence(
                 event,
-                /*persist*/ true,
+                persist,
                 metadata,
                 || (),
             ))
@@ -7967,16 +7972,59 @@ impl Session {
         // Existing clients use this accepted input item to identify delegated turns.
         // The realtime receipt adds provenance without changing that live contract.
         user_message_item.client_id = client_id;
-        let turn_item = TurnItem::UserMessage(user_message_item);
-        self.emit_turn_item_started(turn_context, &turn_item).await;
-        self.emit_turn_item_completed_with_metadata(
-            turn_context,
-            turn_item,
-            /*content_token_count*/ None,
-            Some(&metadata.extension_data),
-        )
-        .await;
+        let receipts = turn_context
+            .extension_data
+            .get_or_init(tokio::sync::Mutex::<turn_input::TextSteerReceipts>::default);
+        let receipt = if let Some(order) = metadata.acceptance_order {
+            receipts.lock().await.pending.remove(&order)
+        } else {
+            None
+        };
+        if let Some((id, at)) = receipt {
+            // Consumption alone publishes events and adds model input. Reuse the
+            // saved display identity without appending a second user message.
+            user_message_item.id = id;
+            let item = TurnItem::UserMessage(user_message_item);
+            let started = self
+                .prepare_item_started(turn_context, item.clone(), at)
+                .await;
+            self.publish_turn_event(
+                turn_context,
+                EventMsg::ItemStarted(started),
+                /*persist*/ false,
+            )
+            .await;
+            let mut completed = self
+                .prepare_item_completed(
+                    turn_context,
+                    item,
+                    /*content_token_count*/ None,
+                    Some(&metadata.extension_data),
+                )
+                .await;
+            completed.completed_at_ms = at;
+            self.publish_turn_event(
+                turn_context,
+                EventMsg::ItemCompleted(completed),
+                /*persist*/ false,
+            )
+            .await;
+        } else {
+            let turn_item = TurnItem::UserMessage(user_message_item);
+            self.emit_turn_item_started(turn_context, &turn_item).await;
+            self.emit_turn_item_completed_with_metadata(
+                turn_context,
+                turn_item,
+                /*content_token_count*/ None,
+                Some(&metadata.extension_data),
+            )
+            .await;
+        }
         self.ensure_rollout_materialized(persist_context).await;
+        if let Some(order) = metadata.acceptance_order {
+            let mut receipts = receipts.lock().await;
+            receipts.last_displayed = receipts.last_displayed.max(Some(order));
+        }
         Ok(())
     }
 
