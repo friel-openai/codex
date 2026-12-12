@@ -378,15 +378,29 @@ async fn attach_history_if_requested(
     }
     reject_paginated_history_mode(thread.history_mode)?;
     let thread_id = thread.thread_id;
-    let path = thread
-        .rollout_path
-        .as_deref()
-        .ok_or_else(|| ThreadStoreError::Internal {
+    let Some(mut path) = thread.rollout_path.clone() else {
+        return Err(ThreadStoreError::Internal {
             message: format!("failed to load thread history for thread {thread_id}"),
+        });
+    };
+    let _history_access =
+        super::goal_supervisor_runtime_repair::repair_recent_history_before_access(
+            store,
+            thread_id,
+            path.as_path(),
+        )
+        .await?;
+    path = codex_rollout::existing_rollout_path(path.as_path())
+        .await
+        .ok_or_else(|| ThreadStoreError::Internal {
+            message: format!(
+                "rollout {} disappeared after history repair",
+                path.display()
+            ),
         })?;
-    let before = super::history_revision::read(path).await;
-    let items = load_history_items(store.config.codex_home.as_path(), path).await?;
-    let after = super::history_revision::read(path).await;
+    let before = super::history_revision::read(&path).await;
+    let items = load_history_items(store.config.codex_home.as_path(), &path).await?;
+    let after = super::history_revision::read(&path).await;
     thread.history = Some(StoredThreadHistory {
         revision: before.filter(|revision| Some(revision) == after.as_ref()),
         thread_id,
