@@ -14,10 +14,12 @@ use codex_protocol::SegmentId;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::CollabAgentInteractionBeginEvent;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::RolloutReferenceItem;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::SessionSource;
+use codex_protocol::protocol::ThreadHistoryMode;
 use codex_rollout::RolloutItem;
 use codex_rollout::RolloutLine;
 use pretty_assertions::assert_eq;
@@ -186,6 +188,79 @@ async fn sixth_segment_enables_projection_and_current_ids_survive() {
             activity_item("recent", recent_id),
         ]
     );
+}
+
+#[tokio::test]
+async fn native_projection_respects_the_visible_prefix_and_sixth_segment_owner() {
+    for crosses_fork in [false, true] {
+        let home = TempDir::new().expect("temporary rollout home");
+        let thread_id = ThreadId::new();
+        let recent = ThreadId::new();
+        let stale = ThreadId::new();
+        let sessions = home.path().join("sessions");
+        let active = sessions
+            .join("2026/08/11")
+            .join(format!("rollout-2026-08-11T00-00-00-{thread_id}.jsonl"));
+        let mut predecessor = None;
+        for index in 0..6 {
+            let owner = if crosses_fork && index == 0 {
+                ThreadId::new()
+            } else {
+                thread_id
+            };
+            let rollout_id = ThreadId::new();
+            let path = if index == 5 {
+                active.clone()
+            } else {
+                sessions
+                    .join(codex_rollout::ROLLOUT_SEGMENTS_SUBDIR)
+                    .join("2026/08/11")
+                    .join(format!(
+                        "rollout-2026-08-11T00-00-00-{owner}_{rollout_id}.jsonl"
+                    ))
+            };
+            let mut meta = meta_line(owner, SegmentId::new());
+            meta.ordinal = Some(index * 2);
+            let RolloutItem::SessionMeta(metadata) = &mut meta.item else {
+                unreachable!()
+            };
+            metadata.meta.history_mode = ThreadHistoryMode::Paginated;
+            metadata.meta.history_base = predecessor;
+            let mut event = interaction_line(owner, if index == 0 { stale } else { recent });
+            event.ordinal = Some(index * 2 + 1);
+            write_rollout(&path, &[meta, event]).await;
+            predecessor = Some(HistoryPosition {
+                thread_id: rollout_id,
+                end_ordinal_exclusive: index * 2 + 2,
+                end_byte_offset: tokio::fs::metadata(&path)
+                    .await
+                    .expect("segment size")
+                    .len(),
+            });
+            if index == 1 {
+                // This later interaction is not part of the successor's frozen prefix.
+                let mut late = interaction_line(owner, stale);
+                late.ordinal = Some(index * 2 + 2);
+                let mut file = tokio::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&path)
+                    .await
+                    .expect("open predecessor");
+                let line = serde_json::to_string(&late).expect("serialize later interaction");
+                file.write_all(format!("{line}\n").as_bytes())
+                    .await
+                    .expect("append interaction");
+                file.flush().await.expect("flush interaction");
+            }
+        }
+        let projection = SubagentHistoryProjection::load(home.path(), &active, thread_id, [])
+            .await
+            .expect("load native projection");
+        assert_eq!(
+            projection.map(|projection| projection.retained_thread_ids),
+            (!crosses_fork).then(|| HashSet::from([recent.to_string()]))
+        );
+    }
 }
 
 #[tokio::test]
