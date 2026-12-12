@@ -44,6 +44,40 @@ pub(crate) struct ThreadEnvironmentDefaults {
     local_windows_sandbox_type: SandboxType,
 }
 
+// Never forward executor error text: it may contain workspace paths or file contents.
+fn secondary_instruction_failure_message(kind: std::io::ErrorKind) -> &'static str {
+    match kind {
+        std::io::ErrorKind::PermissionDenied => "project instruction discovery or read was denied",
+        std::io::ErrorKind::NotFound => {
+            "project instruction discovery or read reported a missing path"
+        }
+        std::io::ErrorKind::TimedOut => "project instruction discovery or read timed out",
+        _ => "project instruction discovery or read failed due to an I/O error",
+    }
+}
+
+#[cfg(test)]
+mod secondary_instruction_failure_tests {
+    use super::secondary_instruction_failure_message;
+    use std::io::ErrorKind;
+
+    #[test]
+    fn reports_discovery_error_categories_without_backend_text() {
+        assert_eq!(
+            secondary_instruction_failure_message(ErrorKind::PermissionDenied),
+            "project instruction discovery or read was denied"
+        );
+        assert_eq!(
+            secondary_instruction_failure_message(ErrorKind::NotFound),
+            "project instruction discovery or read reported a missing path"
+        );
+        assert_eq!(
+            secondary_instruction_failure_message(ErrorKind::Other),
+            "project instruction discovery or read failed due to an I/O error"
+        );
+    }
+}
+
 impl ThreadEnvironmentDefaults {
     pub(crate) fn new(common: EnvironmentConfig, local_windows_sandbox_type: SandboxType) -> Self {
         Self {
@@ -300,6 +334,13 @@ impl Session {
             .turn_environments
             .verify_requested_default_secondary(&turn.config, rejection, &turn.sub_id, cancelled)
             .await;
+        let guard = match guard {
+            Ok(guard) => guard,
+            Err(error) if current().await && !cancelled.is_cancelled() => {
+                return Err(secondary_instruction_failure_message(error).to_string());
+            }
+            Err(_) => return Ok(false),
+        };
         let Some(guard) = guard else {
             return Ok(false);
         };
