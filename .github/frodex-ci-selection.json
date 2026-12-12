@@ -1008,14 +1008,14 @@
       "kind": "lib",
       "target": null,
       "tests": [
-        "gcp::tests::configured_vertex_models_preserve_catalog_tool_mode_and_response_format",
+        "gcp::tests::configured_vertex_models_preserve_tool_mode_response_format_and_custom_tiers",
         "models_endpoint::tests::catalog_safety_failed_guard_is_limited_to_the_first_party_provider",
         "models_endpoint::originator_tests::originator_catalogs_are_isolated_and_reused_from_disk",
         "provider::tests::amazon_bedrock_provider_creates_static_models_manager",
         "provider::tests::configured_bedrock_catalog_preserves_service_tiers",
         "provider::tests::configured_catalog_preserves_origins_and_custom_aliases",
         "provider::tests::configured_provider_resolves_default_and_explicit_endpoints",
-        "gcp::tests::bundled_vertex_models_filter_catalog_and_normalize_tool_metadata"
+        "gcp::tests::bundled_vertex_models_filter_catalog_and_normalize_capabilities"
       ]
     },
     {
