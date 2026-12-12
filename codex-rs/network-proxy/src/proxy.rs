@@ -285,6 +285,27 @@ impl NetworkProxyBuilder {
         self
     }
 
+    const MISSING_STATE: &str =
+        "NetworkProxyBuilder requires a state; supply one via builder.state(...)";
+
+    /// Keep policy and approval callbacks on the controller. Only the executor hosts listeners.
+    /// Use [`NetworkProxyState::from_executor_policy`] to avoid loading a CA on the controller.
+    pub fn build_for_executor(self) -> Result<NetworkProxy> {
+        Ok(NetworkProxy {
+            state: self.state.context(Self::MISSING_STATE)?,
+            policy_decider: self.policy_decider,
+            execution_scope: None,
+            local_runtime: None,
+        })
+    }
+
+    /// Build a local proxy at the configured addresses without reserving managed listeners.
+    pub async fn build_standalone(mut self) -> Result<NetworkProxy> {
+        self.managed_by_codex = false;
+        self.build().await
+    }
+
+    /// Build a local proxy with Codex-managed listeners by default.
     pub async fn build(self) -> Result<NetworkProxy> {
         let state = self.state.context(Self::MISSING_STATE)?;
         state
@@ -383,8 +404,6 @@ impl NetworkProxyBuilder {
         Ok(NetworkProxy {
             state,
             policy_decider: self.policy_decider,
-            environment_proxies: Arc::new(Mutex::new(HashMap::new())),
-            environment_proxy_idle_timeout: self.environment_proxy_idle_timeout,
             execution_scope: None,
             local_runtime: Some(Arc::new(LocalNetworkProxy {
                 http_addr,
@@ -395,6 +414,7 @@ impl NetworkProxyBuilder {
                 reserved_listeners,
                 managed_proxy_routing: self.managed_proxy_routing,
                 environment_proxies: Arc::new(Mutex::new(HashMap::new())),
+                environment_proxy_idle_timeout: self.environment_proxy_idle_timeout,
                 #[cfg(target_os = "windows")]
                 windows_runtime,
             })),
@@ -853,7 +873,6 @@ pub struct LocalNetworkProxy {
     managed_proxy_routing: ManagedProxyRouting,
     environment_proxies: Arc<Mutex<HashMap<String, EnvironmentProxy>>>,
     environment_proxy_idle_timeout: Duration,
-    execution_scope: Option<Arc<ExecutionScope>>,
     #[cfg(target_os = "windows")]
     windows_runtime: Option<Arc<WindowsSharedProxyRuntime>>,
 }
@@ -1486,19 +1505,23 @@ impl NetworkProxy {
 
     fn prepare_for_client(
         &self,
-        mut env: HashMap<String, String>,
-        addrs: EnvironmentProxyAddrs,
-        environment_proxy_lease: Option<EnvironmentProxyLease>,
+        env: &mut HashMap<String, String>,
         client: EnvironmentProxyClient,
         environment_id: Option<&str>,
-    ) -> Result<PreparedNetworkRoute> {
+    ) -> Result<(PreparedNetworkRoute, Option<EnvironmentProxyLease>)> {
         let local = self.require_local_runtime()?;
-        let addrs = match environment_id {
-            Some(id) => self.environment_proxy_addrs(local, id, client)?,
-            None => EnvironmentProxyAddrs {
-                http_addr: local.http_addr,
-                socks_addr: local.socks_addr,
-            },
+        let (addrs, lease) = match environment_id {
+            Some(id) => {
+                let (addrs, lease) = self.environment_proxy_addrs(local, id, client)?;
+                (addrs, Some(lease))
+            }
+            None => (
+                EnvironmentProxyAddrs {
+                    http_addr: local.http_addr,
+                    socks_addr: local.socks_addr,
+                },
+                None,
+            ),
         };
         #[cfg(target_os = "windows")]
         let shared_socks_addr = (client == EnvironmentProxyClient::SandboxedProcess)
@@ -1578,7 +1601,7 @@ impl NetworkProxy {
         } else {
             env.remove(WINDOWS_SANDBOX_PROXY_PORTS_ENV_KEY);
         }
-        Ok(PreparedNetworkRoute {
+        let route = PreparedNetworkRoute {
             ca_bundle: runtime_settings
                 .mitm_ca_trust_bundle
                 .and_then(|bundle| {
@@ -1595,35 +1618,13 @@ impl NetworkProxy {
                 dangerously_allow_all_unix_sockets: runtime_settings
                     .dangerously_allow_all_unix_sockets,
             },
-            environment_proxy_lease,
-        }
+        };
+        Ok((route, lease))
     }
 
-    fn apply_to_env_for_addrs(
-        &self,
-        env: &mut HashMap<String, String>,
-        addrs: EnvironmentProxyAddrs,
-        environment_id: Option<&str>,
-    ) {
-        let prepared = self.prepare_for_addrs(
-            std::mem::take(env),
-            addrs,
-            /*environment_proxy_lease*/ None,
-            EnvironmentProxyClient::SandboxedProcess,
-            environment_id,
-        );
-        *env = prepared.env;
-    }
-
-    pub fn apply_to_env(&self, env: &mut HashMap<String, String>) {
-        self.apply_to_env_for_addrs(
-            env,
-            EnvironmentProxyAddrs {
-                http_addr: self.http_addr,
-                socks_addr: self.socks_addr,
-            },
-            /*environment_id*/ None,
-        );
+    pub fn apply_to_env(&self, env: &mut HashMap<String, String>) -> Result<()> {
+        self.apply_to_env_for_optional_environment(env, /*environment_id*/ None)?;
+        Ok(())
     }
 
     /// Prepares a snapshot for redaction, retaining dummies even for destinations that bypass
@@ -1746,10 +1747,8 @@ impl NetworkProxy {
         env: &mut HashMap<String, String>,
         environment_id: &str,
     ) -> Result<EnvironmentProxyLease> {
-        let (addrs, lease) =
-            self.environment_proxy_addrs(environment_id, EnvironmentProxyClient::SandboxedProcess)?;
-        self.apply_to_env_for_addrs(env, addrs, Some(environment_id));
-        Ok(lease)
+        self.apply_to_env_for_optional_environment(env, Some(environment_id))?
+            .context("missing lease for environment-specific proxy")
     }
 
     pub fn apply_to_env_for_optional_environment(
@@ -1757,15 +1756,12 @@ impl NetworkProxy {
         env: &mut HashMap<String, String>,
         environment_id: Option<&str>,
     ) -> Result<Option<EnvironmentProxyLease>> {
-        match environment_id {
-            Some(environment_id) => self
-                .apply_to_env_for_environment(env, environment_id)
-                .map(Some),
-            None => {
-                self.apply_to_env(env);
-                Ok(None)
-            }
-        }
+        let (_, lease) = self.prepare_for_client(
+            env,
+            EnvironmentProxyClient::SandboxedProcess,
+            environment_id,
+        )?;
+        Ok(lease)
     }
 
     /// Applies the environment-specific proxy settings and returns the matching portable sandbox
@@ -1775,32 +1771,15 @@ impl NetworkProxy {
         mut env: HashMap<String, String>,
         environment_id: Option<&str>,
     ) -> Result<PreparedManagedNetwork> {
-        let (addrs, lease) = match environment_id {
-            Some(environment_id) => {
-                let (addrs, lease) = self.environment_proxy_addrs(
-                    environment_id,
-                    EnvironmentProxyClient::SandboxedProcess,
-                )?;
-                (addrs, Some(lease))
-            }
-            None => (
-                EnvironmentProxyAddrs {
-                    http_addr: self.http_addr,
-                    socks_addr: self.socks_addr,
-                },
-                None,
-            ),
-        };
-        Ok(self.prepare_for_addrs(
-            env,
-            addrs,
-            lease,
+        let (sandbox_context, environment_proxy_lease) = self.prepare_for_client(
+            &mut env,
             EnvironmentProxyClient::SandboxedProcess,
             environment_id,
         )?;
         Ok(PreparedManagedNetwork {
             env,
             sandbox_context,
+            environment_proxy_lease,
         })
     }
 
@@ -1811,18 +1790,15 @@ impl NetworkProxy {
         mut env: HashMap<String, String>,
         environment_id: &str,
     ) -> Result<PreparedManagedNetwork> {
-        let (addrs, lease) =
-            self.environment_proxy_addrs(environment_id, EnvironmentProxyClient::TrustedBridge)?;
-        Ok(self.prepare_for_addrs(
-            env,
-            addrs,
-            Some(lease),
+        let (sandbox_context, environment_proxy_lease) = self.prepare_for_client(
+            &mut env,
             EnvironmentProxyClient::TrustedBridge,
             Some(environment_id),
         )?;
         Ok(PreparedManagedNetwork {
             env,
             sandbox_context,
+            environment_proxy_lease,
         })
     }
 
@@ -1898,9 +1874,9 @@ impl NetworkProxy {
             };
             let lease_state = Arc::new(EnvironmentProxyLeaseState {
                 environment_id: environment_id.clone(),
-                environment_proxies: Arc::downgrade(&self.environment_proxies),
+                environment_proxies: Arc::downgrade(&local.environment_proxies),
                 runtime,
-                idle_timeout: self.environment_proxy_idle_timeout,
+                idle_timeout: local.environment_proxy_idle_timeout,
                 active_leases: AtomicUsize::new(0),
                 generation: AtomicU64::new(0),
                 idle_task: Mutex::new(None),
@@ -1940,9 +1916,9 @@ impl NetworkProxy {
         let environment_id = environment_id.to_string();
         let lease_state = Arc::new(EnvironmentProxyLeaseState {
             environment_id: environment_id.clone(),
-            environment_proxies: Arc::downgrade(&self.environment_proxies),
+            environment_proxies: Arc::downgrade(&local.environment_proxies),
             runtime,
-            idle_timeout: self.environment_proxy_idle_timeout,
+            idle_timeout: local.environment_proxy_idle_timeout,
             active_leases: AtomicUsize::new(0),
             generation: AtomicU64::new(0),
             idle_task: Mutex::new(None),
@@ -2861,6 +2837,7 @@ mod tests {
             .build()
             .await?;
         let handle = proxy.run().await?;
+        let local = proxy.require_local_runtime()?;
 
         let prepared =
             proxy.prepare_for_optional_environment(HashMap::new(), Some("active-environment"))?;
@@ -2873,7 +2850,7 @@ mod tests {
 
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(
-            proxy
+            local
                 .environment_proxies
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2885,7 +2862,7 @@ mod tests {
         drop(prepared);
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                if proxy
+                if local
                     .environment_proxies
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2921,6 +2898,7 @@ mod tests {
             .build()
             .await?;
         let handle = proxy.run().await?;
+        let local = proxy.require_local_runtime()?;
 
         let first = proxy.prepare_for_optional_environment(HashMap::new(), Some("reused"))?;
         drop(first);
@@ -2930,7 +2908,7 @@ mod tests {
 
         tokio::time::sleep(Duration::from_millis(45)).await;
         assert_eq!(
-            proxy
+            local
                 .environment_proxies
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2940,7 +2918,7 @@ mod tests {
         );
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                if proxy
+                if local
                     .environment_proxies
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2972,6 +2950,7 @@ mod tests {
             .build()
             .await?;
         let handle = proxy.run().await?;
+        let local = proxy.require_local_runtime()?;
         let mut prepared = Vec::with_capacity(ENVIRONMENT_COUNT);
         let mut http_addrs = Vec::with_capacity(ENVIRONMENT_COUNT);
         for index in 0..ENVIRONMENT_COUNT {
@@ -2990,7 +2969,7 @@ mod tests {
             prepared.push(environment);
         }
         assert_eq!(
-            proxy
+            local
                 .environment_proxies
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3001,7 +2980,7 @@ mod tests {
         drop(prepared);
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
-                if proxy
+                if local
                     .environment_proxies
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3049,6 +3028,7 @@ mod tests {
             .build()
             .await?;
         let handle = proxy.run().await?;
+        let local = proxy.require_local_runtime()?;
 
         for batch in 0..BATCH_COUNT {
             let mut prepared = Vec::with_capacity(ENVIRONMENTS_PER_BATCH);
@@ -3061,7 +3041,7 @@ mod tests {
             drop(prepared);
             tokio::time::timeout(Duration::from_secs(2), async {
                 loop {
-                    if proxy
+                    if local
                         .environment_proxies
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -1718,6 +1718,7 @@ async fn exec_omits_install_tools(recommendations: Value) -> Result<()> {
         .set_app_server_client_info(
             Some("codex_exec".to_string()),
             /*app_server_client_version*/ None,
+            /*mcp_elicitations_auto_deny*/ false,
         )
         .await?;
     test.submit_turn("list tools").await?;

@@ -923,7 +923,7 @@ mod tests {
             )
         } else {
             Arc::new(ImmediateHandler {
-                tool_name: tool_name.clone(),
+                tool_name: codex_tools::ToolName::plain("test_tool"),
                 supports_parallel: false,
                 calls: AtomicUsize::default(),
                 terminal_no_response: false,

@@ -356,6 +356,7 @@ impl ThreadState {
         self.listener_command_tx.clone()
     }
 
+    #[cfg(test)]
     pub(crate) fn active_turn_snapshot(&self) -> Option<Turn> {
         self.current_turn_history.active_turn_snapshot()
     }
