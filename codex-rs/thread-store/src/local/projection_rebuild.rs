@@ -436,17 +436,29 @@ async fn rebuild_registered(
         }
         // Staging proves what survived, not whether the committed projection still
         // holds evidence lost in an interrupted write. Reconcile before replacing it.
-        let checked =
-            match thread_history::projection_state(store, projection_lineage.root_rollout_id).await
-            {
-                Ok(Some(_)) => {
-                    live_writer::check_active_resume_padding(store, thread_id, &active_path)
-                        .await
-                        .map(|_| ())
-                }
-                Ok(None) => Ok(()),
-                Err(error) => Err(error),
-            };
+        let checked = async {
+            let rollout_id = projection_lineage.root_rollout_id;
+            if let Some(previous) = thread_history::projection_state(store, rollout_id).await? {
+                let head = super::rollout_lineage::read_rollout_head(&active_path).await?;
+                codex_rollout::check_rollout_checkpoint(
+                    HistoryPosition {
+                        thread_id: rollout_id,
+                        end_byte_offset: previous.next_byte_offset,
+                        end_ordinal_exclusive: previous.next_ordinal,
+                    },
+                    head.session_meta_ordinal,
+                    head.session_meta.meta.history_base,
+                    staged_state.next_byte_offset,
+                    staged_state.next_ordinal,
+                )
+                .map_err(|error| ThreadStoreError::Conflict {
+                    message: error.to_string(),
+                })?;
+                live_writer::check_active_resume_padding(store, thread_id, &active_path).await?;
+            }
+            Ok(())
+        }
+        .await;
         if let Err(error) = checked {
             discard_staging(store, staging_thread_id, staging_guard).await?;
             return Err(error);
