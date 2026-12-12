@@ -253,7 +253,9 @@ impl LocalAgentControl {
                 match state.get_thread(agent_id).await {
                     Ok(thread) => completion_watcher_status_is_terminal_for_agent(
                         &thread.agent_status().await,
-                        thread.multi_agent_version() == Some(MultiAgentVersion::V2)
+                        thread
+                            .multi_agent_version()
+                            .is_some_and(MultiAgentVersion::uses_v2_runtime)
                             && metadata.agent_path.is_some(),
                         crate::goal_supervisor::is_goal_supervisor_helper_source(
                             &thread.session_source,
@@ -327,7 +329,7 @@ impl LocalAgentControl {
                     .ensure_execution_capacity_for_turn_start(self)
                     .await?;
             }
-            if multi_agent_version != MultiAgentVersion::V2
+            if !multi_agent_version.uses_v2_runtime()
                 || crate::goal_supervisor::is_goal_supervisor_helper_source(&thread.session_source)
             {
                 self.maybe_start_completion_watcher_for_loaded_agent(&state, agent_id)
@@ -406,7 +408,9 @@ impl LocalAgentControl {
                     .await
                     .ok()
                     .is_none_or(|thread| {
-                        thread.multi_agent_version() == Some(MultiAgentVersion::V2)
+                        thread
+                            .multi_agent_version()
+                            .is_some_and(MultiAgentVersion::uses_v2_runtime)
                     }),
                 Err(_) => true,
             };
@@ -488,7 +492,7 @@ impl LocalAgentControl {
                     {
                         MultiAgentVersion::Disabled => None,
                         MultiAgentVersion::V1 => Some(ContentItemNamespace::MultiAgentV1),
-                        MultiAgentVersion::V2 => Some(
+                        MultiAgentVersion::V2 | MultiAgentVersion::V3 => Some(
                             config
                                 .multi_agent_v2
                                 .tool_namespace

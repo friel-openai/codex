@@ -186,39 +186,48 @@ fn native_import_items(thread_id: ThreadId, source: &[RolloutItem]) -> Option<Ve
         }
         let id = format!("external-import-item-{index}");
         let presentation = match item {
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => {
                 turn_id = Some(event.turn_id.clone());
                 started_at_ms = event.started_at.map(|seconds| seconds.saturating_mul(1000));
                 None
             }
-            RolloutItem::EventMsg(EventMsg::UserMessage(event)) => {
-                Some(TurnItem::UserMessage(UserMessageItem {
-                    id,
-                    client_id: event.client_id.clone(),
-                    content: vec![UserInput::Text {
-                        text: event.message.clone(),
-                        text_elements: event.text_elements.clone(),
-                    }],
-                }))
-            }
-            RolloutItem::EventMsg(EventMsg::AgentMessage(event)) => {
-                Some(TurnItem::AgentMessage(AgentMessageItem {
-                    id: event.moderation.as_ref().map_or(id, |moderation| moderation.item_id.clone()),
-                    moderation: event.moderation.as_ref().map(|moderation| {
-                        codex_protocol::items::AgentMessageModeration {
-                            moderated: moderation.moderated,
-                            display: moderation.display.clone(),
-                        }
-                    }),
-                    content: vec![AgentMessageContent::Text {
-                        text: event.message.clone(),
-                    }],
-                    phase: event.phase.clone(),
-                    memory_citation: event.memory_citation.clone(),
-                    delivery: event.delivery,
-                    questions: event.questions.clone(),
-                }))
-            }
+            RolloutItem::EventMsg {
+                event: EventMsg::UserMessage(event),
+                ..
+            } => Some(TurnItem::UserMessage(UserMessageItem {
+                id,
+                client_id: event.client_id.clone(),
+                content: vec![UserInput::Text {
+                    text: event.message.clone(),
+                    text_elements: event.text_elements.clone(),
+                }],
+            })),
+            RolloutItem::EventMsg {
+                event: EventMsg::AgentMessage(event),
+                ..
+            } => Some(TurnItem::AgentMessage(AgentMessageItem {
+                id: event
+                    .moderation
+                    .as_ref()
+                    .map_or(id, |moderation| moderation.item_id.clone()),
+                moderation: event.moderation.as_ref().map(|moderation| {
+                    codex_protocol::items::AgentMessageModeration {
+                        prompt_wellbeing_results: None,
+                        moderated: moderation.moderated,
+                        display: moderation.display.clone(),
+                    }
+                }),
+                content: vec![AgentMessageContent::Text {
+                    text: event.message.clone(),
+                }],
+                phase: event.phase.clone(),
+                memory_citation: event.memory_citation.clone(),
+                delivery: event.delivery,
+                questions: event.questions.clone(),
+            })),
             _ => None,
         };
         result.push(match presentation {
@@ -317,7 +326,10 @@ fn source_model_items(items: &[RolloutItem]) -> Option<Vec<SourceModelItem<'_>>>
             } => {
                 append_start_index.get_or_insert(index);
             }
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(_),
+                ..
+            } => {
                 append_start_index.get_or_insert(index);
             }
             RolloutItem::EventMsg {

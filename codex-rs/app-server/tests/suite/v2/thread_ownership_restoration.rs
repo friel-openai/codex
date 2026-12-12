@@ -168,6 +168,8 @@ async fn adoption_and_promotion_preserve_disk_history_and_configuration(
             Some(original_id.as_str())
         );
         assert_prefix(&leaf, Some(&leaf_bytes), &unchanged_leaf)?;
+        let _deferred =
+            defer_answer_until_leaf_results(&server, &original_id, "/root/leaf", 2).await;
         answer(&server, &original_id, "acknowledged descendant completion").await;
         turn(
             &mut client,
@@ -231,7 +233,7 @@ async fn adoption_and_promotion_preserve_disk_history_and_configuration(
         members(&mut client, parent_id).await?,
         vec![original_id.clone()]
     );
-    if let Some((leaf, bytes)) = &descendant {
+    let deferred = if let Some((leaf, bytes)) = &descendant {
         let adopted_leaf = read(&mut client, &leaf.id).await?;
         assert_eq!(
             adopted_leaf.parent_thread_id.as_deref(),
@@ -260,7 +262,10 @@ async fn adoption_and_promotion_preserve_disk_history_and_configuration(
         )
         .await?;
         wait_for_answer(&mut client, &leaf.id, "descendant after adoption").await?;
-    }
+        Some(defer_answer_until_leaf_results(&server, &original_id, "/root/worker/leaf", 1).await)
+    } else {
+        None
+    };
 
     answer(&server, &original_id, "follow-up answer").await;
     let followup = tool(
@@ -278,6 +283,7 @@ async fn adoption_and_promotion_preserve_disk_history_and_configuration(
         Some("")
     );
     wait_for_answer(&mut client, &original_id, "follow-up answer").await?;
+    drop(deferred);
 
     let promoted_result = tool(
         &server,
@@ -649,6 +655,46 @@ async fn adoption_waits_for_the_active_source_turn_without_interrupting_it() -> 
     client.shutdown_gracefully().await?;
     source_server.shutdown().await;
     Ok(())
+}
+
+/// The leaf publishes TurnComplete before it queues its result. Keep the original
+/// task sampling with a read-only tool until its input contains every leaf result.
+/// Only then may the normal answer finish the turn before adoption or promotion.
+async fn defer_answer_until_leaf_results(
+    server: &wiremock::MockServer,
+    id: &str,
+    leaf: &'static str,
+    expected: usize,
+) -> wiremock::MockGuard {
+    let id = id.to_string();
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/v1/responses"))
+        .and(move |request: &wiremock::Request| {
+            matches_thread(request, &id)
+                && request.body_json::<Value>().expect("model request")["input"]
+                    .as_array()
+                    .expect("model input")
+                    .iter()
+                    .filter(|item| item["type"] == "agent_message" && item["author"] == leaf)
+                    .count()
+                    < expected
+        })
+        .respond_with(|_: &wiremock::Request| {
+            let id = uuid::Uuid::now_v7().to_string();
+            responses::sse_response(responses::sse(vec![
+                responses::ev_response_created(&id),
+                responses::ev_function_call_with_namespace(
+                    &id,
+                    "collaboration",
+                    "list_agents",
+                    "{}",
+                ),
+                responses::ev_completed(&id),
+            ]))
+        })
+        .with_priority(1)
+        .mount_as_scoped(server)
+        .await
 }
 
 async fn turn(client: &mut TestAppServer, id: &str, text: &str) -> Result<()> {

@@ -808,7 +808,7 @@ async fn read_listing_session_meta_line(path: &Path) -> io::Result<SessionMetaLi
             | RolloutItem::RetainedContext(_)
             | RolloutItem::RealtimeItem(_)
             | RolloutItem::DynamicToolsUpdated { .. }
-            | RolloutItem::EventMsg(_) => {}
+            | RolloutItem::EventMsg { event: _, .. } => {}
         }
     }
     Err(io::Error::other(format!(

@@ -1275,6 +1275,7 @@ mod tests {
                 .map(|item| item.metadata.clone())
                 .collect(),
             output.clone(),
+            /*quote_guardian_replies*/ false,
             &Features::with_defaults(),
             RetainedImageBudget::Disabled,
             &FileAudioDurations::default(),

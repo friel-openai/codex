@@ -7803,7 +7803,7 @@ async fn durable_fork_import_hydrates_bounded_history_and_keeps_parent_title_inn
         .thread_set_name(parent_thread_id, "Durable fork parent".to_string())
         .await?;
     let handoff = source
-        .prepare_fork_handoff(app.config.clone(), parent_thread_id)
+        .prepare_fork_handoff(&app.local_settings, app.config.clone(), parent_thread_id)
         .await?;
     let prepared = recorded_params(&source_requests, "thread/fork/prepare");
     assert_eq!(prepared.len(), 1);

@@ -135,12 +135,18 @@ impl ModelContextScan {
                     }
                 }
             }
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadRolledBack(_),
+                ..
+            } => {
                 // Rollback markers only occur in legacy history. Keep old rollouts correct rather than
                 // duplicating rollback survival semantics in this bounded selector.
                 self.must_scan_to_start = true;
             }
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } => {
                 if self.active_segment.turn_id.is_none() {
                     self.active_segment.turn_id = Some(event.turn_id.clone());
                 }
@@ -152,19 +158,28 @@ impl ModelContextScan {
                         matches!(&event.item, TurnItem::UserMessage(_));
                 }
             }
-            RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnComplete(event),
+                ..
+            } => {
                 self.active_segment
                     .turn_id
                     .get_or_insert_with(|| event.turn_id.clone());
             }
-            RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnAborted(event),
+                ..
+            } => {
                 if let Some(turn_id) = &event.turn_id {
                     self.active_segment
                         .turn_id
                         .get_or_insert_with(|| turn_id.clone());
                 }
             }
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => {
                 if turn_ids_are_compatible(
                     self.active_segment.turn_id.as_deref(),
                     Some(event.turn_id.as_str()),
@@ -190,14 +205,17 @@ impl ModelContextScan {
             RolloutItem::InterAgentCommunication(_) => {
                 self.active_segment.has_user_turn = true;
             }
-            RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::UserMessage(_),
+                ..
+            } => {
                 self.active_segment.has_user_turn = true;
             }
             RolloutItem::WorldState(state) => {
                 self.active_segment.has_full_world_state |=
                     state.full && !self.active_segment.saw_compaction;
             }
-            RolloutItem::EventMsg(_)
+            RolloutItem::EventMsg { event: _, .. }
             | RolloutItem::DynamicToolsUpdated { .. }
             | RolloutItem::RolloutReference(_)
             | RolloutItem::SessionMeta(_)
@@ -225,8 +243,14 @@ impl ModelContextScan {
         }
 
         match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_)) => !self.saw_thread_settings,
-            RolloutItem::EventMsg(EventMsg::TokenCount(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(_),
+                ..
+            } => !self.saw_thread_settings,
+            RolloutItem::EventMsg {
+                event: EventMsg::TokenCount(event),
+                ..
+            } => {
                 !self.saw_token_count
                     || (!self.token_info_resolved && event.info.is_some())
                     || (!self.rate_limits_resolved && event.rate_limits.is_some())
@@ -237,10 +261,16 @@ impl ModelContextScan {
 
     fn observe_sticky_state(&mut self, item: &RolloutItem) {
         match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(_),
+                ..
+            } => {
                 self.saw_thread_settings = true;
             }
-            RolloutItem::EventMsg(EventMsg::TokenCount(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TokenCount(event),
+                ..
+            } => {
                 self.saw_token_count = true;
                 self.token_info_resolved |= event.info.is_some();
                 self.rate_limits_resolved |= event.rate_limits.is_some();
