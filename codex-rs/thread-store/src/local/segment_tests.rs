@@ -1992,9 +1992,16 @@ async fn projection_rebuild_retries_after_concurrent_append_and_rotation() {
             .collect::<Vec<_>>(),
         vec!["rebuild-turn-0", "rebuild-turn-1", "rebuild-turn-2"]
     );
-    let serialized_turns = serde_json::to_string(&turns).expect("serialize rebuilt turns");
-    assert!(serialized_turns.contains("rebuild message X"));
-    assert!(!serialized_turns.contains("rebuild message 0"));
+    for (turn, expected) in turns.turns.iter().zip([
+        "rebuild message X",
+        "rebuild message 1",
+        "rebuild message 2",
+    ]) {
+        assert_eq!(turn.items.len(), 1);
+        let item: serde_json::Value =
+            serde_json::from_slice(&turn.items[0].item_json).expect("decode rebuilt user item");
+        assert_eq!(item["content"][0]["text"], expected);
+    }
     let projection_id_count =
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM thread_history_projection_state")
             .fetch_one(&pool)
@@ -2541,12 +2548,21 @@ async fn projection_rebuild_rejects_stale_and_ahead_active_offsets() {
                 1
             );
         }
-        assert!(
-            store
-                .rebuild_history_projection(thread_id)
+        let rebuild = store.rebuild_history_projection(thread_id).await;
+        if corrupt_offset > active_len {
+            // SQLite may contain records that did not survive on disk.
+            assert!(matches!(
+                rebuild,
+                Err(crate::ThreadStoreError::Conflict { .. })
+            ));
+            let retained = crate::local::thread_history::projection_state(&store, rollout_id)
                 .await
-                .expect("rebuild corrupt projection")
-        );
+                .expect("read retained checkpoint")
+                .expect("checkpoint remains available");
+            assert_eq!(retained.next_byte_offset, corrupt_offset);
+            continue;
+        }
+        assert!(rebuild.expect("rebuild stale projection"));
         assert!(
             store
                 .has_history_projection(thread_id)
