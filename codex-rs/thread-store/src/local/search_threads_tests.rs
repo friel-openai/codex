@@ -1122,12 +1122,15 @@ async fn search_paginates_equal_timestamps_in_active_and_archived_rollouts() {
                 ThreadHistoryMode::Legacy,
             )
             .expect("write rollout");
-            if n == 2 {
+            let path = if n == 2 {
                 let contents = std::fs::read(&path).unwrap();
                 let compressed = zstd::stream::encode_all(contents.as_slice(), 3).unwrap();
                 std::fs::write(path.with_extension("jsonl.zst"), compressed).unwrap();
                 std::fs::remove_file(&path).unwrap();
-            }
+                path.with_extension("jsonl.zst")
+            } else {
+                path
+            };
             let mut metadata = codex_state::ThreadMetadataBuilder::new(
                 thread_id,
                 path,
