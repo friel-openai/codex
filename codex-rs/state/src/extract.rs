@@ -37,7 +37,8 @@ pub fn apply_rollout_item(
             apply_event_msg(metadata, event);
         }
         RolloutItem::ResponseItem(item) => apply_response_item(metadata, &item.item),
-        RolloutItem::InterAgentCommunication(_)
+        RolloutItem::RolloutReference(_)
+        | RolloutItem::InterAgentCommunication(_)
         | RolloutItem::InterAgentCommunicationMetadata { .. } => {}
         RolloutItem::Compacted(_) => {}
         RolloutItem::WorldState(_) => {}
@@ -75,6 +76,7 @@ pub fn rollout_item_affects_thread_metadata(item: &RolloutItem) -> bool {
             true
         }
         RolloutItem::EventMsg { .. }
+        | RolloutItem::RolloutReference(_)
         | RolloutItem::ResponseItem(_)
         | RolloutItem::InterAgentCommunication(_)
         | RolloutItem::InterAgentCommunicationMetadata { .. }
@@ -548,6 +550,7 @@ mod tests {
                     creator_account_id: None,
                     session_id: thread_id.into(),
                     id: thread_id,
+                    segment_id: None,
                     forked_from_id: Some(
                         ThreadId::from_string(&Uuid::now_v7().to_string()).expect("thread id"),
                     ),
@@ -808,6 +811,7 @@ mod tests {
                     creator_account_id: None,
                     session_id: thread_id.into(),
                     id: thread_id,
+                    segment_id: None,
                     forked_from_id: None,
                     forked_from_ordinal_exclusive: None,
                     parent_thread_id: None,
