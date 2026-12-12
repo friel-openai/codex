@@ -419,17 +419,17 @@ struct PreparedNativeLineage {
     path: PathBuf,
 }
 
-enum NativeForkPreparation {
+enum NativeHistoryPreparation {
     Ready(PreparedNativeLineage),
     Pending(Vec<ThreadId>),
     Failed(ThreadStoreError),
 }
 
-/// Prepares the source index only for fork pages that would otherwise build it after migration.
-async fn prepare_native_fork_history(
+/// Shares a page's verified predecessor scan with the migration decision.
+async fn prepare_native_history_page(
     store: &LocalThreadStore,
     thread_id: ThreadId,
-) -> Option<NativeForkPreparation> {
+) -> Option<NativeHistoryPreparation> {
     if !store
         .rollout_migration_coordinator
         .enabled
@@ -452,10 +452,30 @@ async fn prepare_native_fork_history(
     if metadata.id != thread_id
         || metadata.history_mode != ThreadHistoryMode::Paginated
         || metadata.history_base.is_none()
-        || metadata.forked_from_id.is_none()
         || metadata.attached_thread
         || metadata.subagent_history_start_ordinal.is_some()
         || resolved.path.extension().and_then(|value| value.to_str()) != Some("jsonl")
+    {
+        return None;
+    }
+    let single_owner_miss = metadata.forked_from_id.is_none();
+    // Do not parse a potentially large first local record just to republish an
+    // existing scan. The ordinary decision rechecks the certificate or scan.
+    if single_owner_miss
+        && (crate::local::thread_history::has_complete_root_projection_for_resolved(
+            store,
+            thread_id,
+            resolved.clone(),
+        )
+        .await
+        .ok()?
+            || crate::local::thread_history::has_current_cached_native_lineage(
+                store,
+                thread_id,
+                resolved.rollout_id,
+                &resolved.path,
+            )
+            .await)
     {
         return None;
     }
@@ -491,6 +511,7 @@ async fn prepare_native_fork_history(
         thread_id,
         resolved.rollout_id,
         &resolved.path,
+        single_owner_miss,
     )
     .await?;
     // Reserve every discovered owner and physical rollout before relying on the scan. A converter
@@ -516,8 +537,10 @@ async fn prepare_native_fork_history(
     )
     .ok()??;
     match super::archive_gate::pending_for_history(store, thread_id, &scan.paths).await {
-        Ok(pending) if !pending.is_empty() => return Some(NativeForkPreparation::Pending(pending)),
-        Err(error) => return Some(NativeForkPreparation::Failed(error)),
+        Ok(pending) if !pending.is_empty() => {
+            return Some(NativeHistoryPreparation::Pending(pending));
+        }
+        Err(error) => return Some(NativeHistoryPreparation::Failed(error)),
         Ok(_) => {}
     }
     if !crate::local::thread_history::prepared_native_lineage_is_current(
@@ -558,11 +581,13 @@ async fn prepare_native_fork_history(
         return None;
     }
     match super::archive_gate::pending_for_history(store, thread_id, &scan.paths).await {
-        Ok(pending) if !pending.is_empty() => return Some(NativeForkPreparation::Pending(pending)),
-        Err(error) => return Some(NativeForkPreparation::Failed(error)),
+        Ok(pending) if !pending.is_empty() => {
+            return Some(NativeHistoryPreparation::Pending(pending));
+        }
+        Err(error) => return Some(NativeHistoryPreparation::Failed(error)),
         Ok(_) => {}
     }
-    Some(NativeForkPreparation::Ready(PreparedNativeLineage {
+    Some(NativeHistoryPreparation::Ready(PreparedNativeLineage {
         _guard: guard,
         scan,
         ids,
@@ -577,8 +602,8 @@ pub(in crate::local) async fn can_prepare_native_fork_history(
     thread_id: ThreadId,
 ) -> bool {
     matches!(
-        prepare_native_fork_history(store, thread_id).await,
-        Some(NativeForkPreparation::Ready(_))
+        prepare_native_history_page(store, thread_id).await,
+        Some(NativeHistoryPreparation::Ready(_))
     )
 }
 
@@ -594,13 +619,13 @@ pub(super) async fn await_thread_migration_for_history_page(
     thread_id: ThreadId,
 ) -> ThreadStoreResult<()> {
     for _ in 0..4 {
-        let prepared = match prepare_native_fork_history(store, thread_id).await {
-            Some(NativeForkPreparation::Ready(prepared)) => Some(prepared),
-            Some(NativeForkPreparation::Pending(pending)) => {
+        let prepared = match prepare_native_history_page(store, thread_id).await {
+            Some(NativeHistoryPreparation::Ready(prepared)) => Some(prepared),
+            Some(NativeHistoryPreparation::Pending(pending)) => {
                 recover_history_migrations(store, &pending).await?;
                 continue;
             }
-            Some(NativeForkPreparation::Failed(error)) => return Err(error),
+            Some(NativeHistoryPreparation::Failed(error)) => return Err(error),
             None => None,
         };
         #[cfg(test)]
