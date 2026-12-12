@@ -4389,6 +4389,7 @@ mod tests {
             RolloutItem::SessionMeta(Box::new(SessionMetaLine { meta, git: None })),
             RolloutItem::RolloutReference(reference),
             RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                client_turn_id: None,
                 turn_id: "turn".to_string(),
                 root_turn_id: None,
                 turn_attribution: None,

@@ -67,8 +67,6 @@ use crate::tools::ToolInfo;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
-use async_channel::Sender;
-use codex_api::SharedAuthProvider;
 use codex_async_utils::CancelErr;
 use codex_async_utils::OrCancelExt;
 use codex_config::McpServerAuth;
@@ -908,8 +906,8 @@ impl AsyncManagedClient {
 
     pub(crate) async fn shutdown(&self) {
         self.request_router.close();
-        if let Some(authority) = &self.ema_authority {
-            authority.revoke();
+        if let Some(auth) = &self.ema_auth {
+            auth.authority.revoke();
         }
         let client = if self.startup_complete.load(Ordering::Acquire) {
             let client = self.client().await;
@@ -1010,7 +1008,7 @@ impl AsyncManagedClient {
     ) -> Result<(Vec<ToolInfo>, Option<Arc<serde_json::Value>>), StartupOutcomeError> {
         // Plugin provenance is resolved per-session rather than stored in shared cache payloads.
         let (tools, meta) = if !self.startup_complete.load(Ordering::Acquire)
-            && let Some(catalog) = self.cached_catalog()
+            && let Some(catalog) = self.cached_catalog().await
         {
             Ok(catalog)
         } else {

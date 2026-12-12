@@ -24,10 +24,10 @@ use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadSearchResponse;
 use codex_app_server_protocol::ThreadTurnsListParams;
-use codex_app_server_protocol::ThreadTurnsListResponse;
 use codex_app_server_protocol::TurnItemsView;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
+use codex_app_server_protocol::TurnsPage;
 use codex_app_server_protocol::UserInput;
 use codex_features::Feature;
 use codex_state::SqliteConfig;
@@ -238,7 +238,7 @@ async fn cold_attached_resume_repairs_incomplete_projection_without_exposing_par
                 items_view: Some(TurnItemsView::NotLoaded),
             })
             .await?;
-        let page: ThreadTurnsListResponse = mcp.read_response(id).await?;
+        let page: TurnsPage = mcp.read_response(id).await?;
         assert_eq!(page.data.len(), 1);
         assert_eq!(&page.data[0].id, expected);
         cursor = page.next_cursor;

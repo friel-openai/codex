@@ -9559,6 +9559,17 @@ class HooksListResponse(BaseModel):
     data: list[HooksListEntry]
 
 
+class ImageGenerationInputImage(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    path: LegacyAppPathString
+    sha256: Annotated[
+        str,
+        Field(description="Lowercase SHA-256 of the file bytes read before image normalization."),
+    ]
+
+
 class InterAgentCommunication(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,

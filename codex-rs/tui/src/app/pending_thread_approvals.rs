@@ -8,7 +8,7 @@ impl App {
         has_pending_approvals: bool,
     ) {
         if !has_pending_approvals
-            || Some(thread_id) == self.active_thread_id
+            || Some(thread_id) == self.active_thread_id()
             || Some(thread_id) == self.active_side_parent_thread_id()
         {
             if self

@@ -2,6 +2,7 @@
 //! Graph publication stays owned through cancellation and settles before cleanup closes its edge.
 
 use super::AgentTreeMembership;
+use super::residency::AgentResidencySlot;
 use crate::thread_manager::SharedFullHistorySourceReservation;
 use crate::thread_manager::ThreadManagerState;
 use crate::thread_manager::thread_store_error_kind;
@@ -16,7 +17,7 @@ use tokio::task::JoinHandle;
 use tracing::warn;
 
 pub(in crate::agent) enum SpawnOwner {
-    Local(Option<V2ResidencySlot>),
+    Local(Option<AgentResidencySlot>),
     Host,
 }
 
@@ -25,7 +26,6 @@ pub(in crate::agent) struct PendingSpawn {
     pending: Option<(ThreadId, AgentTreeMembership, SpawnOwner)>,
     edge_write: Option<JoinHandle<CodexResult<bool>>>,
     close_spawn_edge: bool,
-    owner: SpawnOwner,
     source_reservation: Option<SharedFullHistorySourceReservation>,
 }
 
@@ -41,7 +41,6 @@ impl PendingSpawn {
             pending: Some((child, membership, owner)),
             edge_write: None,
             close_spawn_edge: false,
-            owner,
             source_reservation: None,
         }
     }
@@ -95,7 +94,6 @@ impl Drop for PendingSpawn {
         let edge_write = self.edge_write.take();
         let close_spawn_edge = self.close_spawn_edge;
         let source_reservation = self.source_reservation.take();
-        let local_owner = matches!(self.owner, SpawnOwner::Local);
         drop(tokio::spawn(async move {
             if let Some(thread) = state.remove_thread(&child).await {
                 if let Err(error) = thread.shutdown_and_wait().await {
@@ -138,6 +136,8 @@ impl Drop for PendingSpawn {
                 warn!("failed to close cancelled child spawn edge: {error}");
             }
             drop(source_reservation);
+            // A cancelled child still occupies its slot until cleanup finishes.
+            drop(owner);
             teardown.complete();
         }));
     }

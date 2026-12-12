@@ -42,6 +42,8 @@ use futures::StreamExt;
 use std::collections::HashMap;
 use std::io;
 use std::time::Duration;
+use tokio::time::Instant;
+use tokio::time::timeout_at;
 use toml::Value as TomlValue;
 use tracing::error;
 
@@ -120,6 +122,7 @@ pub(crate) async fn load_project_instructions_with_startup(
     }
 
     let mut remaining = config.project_doc_max_bytes;
+    let deadline = Instant::now() + PROJECT_INSTRUCTIONS_TIMEOUT;
     let mut turn_environments = environments.turn_environments();
     while let Some(turn_environment) = turn_environments.next() {
         if remaining == 0 {
@@ -195,18 +198,20 @@ pub(crate) async fn load_project_instructions_with_startup(
         }
 
         let sandbox = instruction_discovery_sandbox(turn_environment);
+        let mut current_file = None;
         let read = read_environment_agents_md(
             config,
             turn_environment,
             remaining,
             sandbox.as_ref(),
             warnings,
+            &mut current_file,
         );
         // An executor can finish its handshake and stop answering filesystem calls.
         let result = if turn_environment.environment().is_remote() {
             // A deadline is not a completed scan. Do not admit the workspace with
             // a partial set of instructions, even when it allows full disk reads.
-            tokio::time::timeout(REMOTE_AGENTS_MD_DISCOVERY_BUDGET, read)
+            timeout_at(deadline.min(Instant::now() + REMOTE_AGENTS_MD_DISCOVERY_BUDGET), read)
                 .await
                 .map_err(|_| {
                     io::Error::new(
@@ -218,7 +223,21 @@ pub(crate) async fn load_project_instructions_with_startup(
                     )
                 })?
         } else {
-            read.await
+            timeout_at(deadline, read).await.map_err(|_| {
+            let (action, path) = match current_file.as_ref() {
+                Some(path) => ("reading", path),
+                None => ("looking for project instructions from", turn_environment.cwd()),
+            };
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "Timed out after {}s {action} `{}` in environment `{}`. Check file access, make any cloud files available offline, and try again.",
+                    PROJECT_INSTRUCTIONS_TIMEOUT.as_secs(),
+                    path.inferred_native_path_string(),
+                    turn_environment.selection.environment_id
+                ),
+            )
+        })?
         };
         match result {
             Ok(Some(docs)) => {
@@ -276,6 +295,7 @@ pub(crate) async fn read_startup_project_instructions(
         config.project_doc_max_bytes,
         sandbox.as_ref(),
         &mut warnings,
+        &mut None,
     )
     .await
 }
@@ -299,12 +319,12 @@ pub(crate) async fn verify_remote_project_instructions(
     let loaded = read_agents_md_with_policy(
         config,
         environment.environment().get_filesystem().as_ref(),
-        &environment.selection.environment_id,
-        environment.cwd(),
+        &environment.selection,
         config.project_doc_max_bytes,
         sandbox.as_ref(),
         FindUpErrorPolicy::Propagate,
         &mut warnings,
+        &mut None,
     )
     .await?;
     if !warnings.is_empty() {
@@ -319,12 +339,12 @@ async fn read_environment_agents_md(
     max_total: usize,
     sandbox: Option<&FileSystemSandboxContext>,
     warnings: &mut Vec<String>,
+    current_file: &mut Option<PathUri>,
 ) -> io::Result<Option<LoadedAgentsMd>> {
     read_agents_md_with_policy(
         config,
         environment.environment().get_filesystem().as_ref(),
-        &environment.selection.environment_id,
-        environment.cwd(),
+        &environment.selection,
         max_total,
         sandbox,
         if environment.environment().is_remote() {
@@ -333,16 +353,11 @@ async fn read_environment_agents_md(
             FindUpErrorPolicy::Ignore
         },
         warnings,
+        current_file,
     )
     .await
 }
 
-/// Attempt to locate and load AGENTS.md documentation.
-///
-/// On success returns `Ok(Some(loaded))` where `loaded` contains every
-/// discovered doc. If no documentation file is found the function returns
-/// `Ok(None)`. Unexpected I/O failures bubble up as `Err` so callers can
-/// decide how to handle them.
 #[cfg(test)]
 async fn read_agents_md(
     config: &Config,
@@ -351,31 +366,35 @@ async fn read_agents_md(
     max_total: usize,
     sandbox: Option<&FileSystemSandboxContext>,
     warnings: &mut Vec<String>,
-) -> io::Result<Option<LoadedAgentsMd>> {
+    current_file: &mut Option<PathUri>,
+) -> io::Result<LoadedAgentsMd> {
     read_agents_md_with_policy(
         config,
         fs,
-        environment_id,
-        cwd,
+        selection,
         max_total,
         sandbox,
         FindUpErrorPolicy::Ignore,
         warnings,
+        current_file,
     )
     .await
+    .map(Option::unwrap_or_default)
 }
 
 #[tracing::instrument(name = "agents_md.load", skip_all, fields(max_total = max_total))]
 async fn read_agents_md_with_policy(
     config: &Config,
     fs: &dyn ExecutorFileSystem,
-    environment_id: &str,
-    cwd: &PathUri,
+    selection: &TurnEnvironmentSelection,
     max_total: usize,
     sandbox: Option<&FileSystemSandboxContext>,
     error_policy: FindUpErrorPolicy,
     warnings: &mut Vec<String>,
+    current_file: &mut Option<PathUri>,
 ) -> io::Result<Option<LoadedAgentsMd>> {
+    let environment_id = &selection.environment_id;
+    let cwd = &selection.cwd;
     if max_total == 0 {
         return Ok(None);
     }
@@ -438,7 +457,7 @@ async fn read_agents_md_with_policy(
         }
     }
 
-    Ok(loaded)
+    Ok(Some(loaded))
 }
 
 #[cfg(test)]
