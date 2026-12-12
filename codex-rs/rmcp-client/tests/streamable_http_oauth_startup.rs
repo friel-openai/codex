@@ -20,9 +20,11 @@ use codex_rmcp_client::McpProtocolMode;
 use codex_rmcp_client::OAuthDiscoveryTimeout;
 use codex_rmcp_client::RmcpClient;
 use codex_rmcp_client::StoredOAuthTokens;
+use codex_rmcp_client::StreamableHttpBearerToken;
 use codex_rmcp_client::StreamableHttpRedirectMode;
 use codex_rmcp_client::WrappedOAuthTokenResponse;
 use codex_rmcp_client::determine_streamable_http_auth_status;
+use codex_rmcp_client::determine_streamable_http_auth_status_from_credentials;
 use codex_rmcp_client::is_authentication_required_error;
 use codex_rmcp_client::save_oauth_tokens;
 use codex_rmcp_client::with_http_headers_helper;
@@ -68,6 +70,101 @@ const CHILD_REFRESH_SUCCEEDS_ENV: &str = "MCP_TEST_REFRESH_SUCCEEDS";
 const LEGACY_REFRESHABLE_SERVER_URL: &str = "https://legacy-refreshable.example/mcp";
 const UNEXPIRED_SERVER_URL: &str = "https://unexpired.example/mcp";
 const REFRESHABLE_SERVER_URL: &str = "https://refreshable.example/mcp";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn executor_http_does_not_send_stored_host_oauth() -> anyhow::Result<()> {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let codex_home = TempDir::new()?;
+    let status = Command::new(std::env::current_exe()?)
+        .args([
+            "executor_no_host_oauth_child",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("CODEX_HOME", codex_home.path())
+        .env(CHILD_SERVER_URL_ENV, format!("{}/mcp", server.uri()))
+        .env_remove("MCP_TEST_OAUTH_STARTUP_SERVER_NAME")
+        .env_remove("MCP_TEST_OAUTH_SAVE_ONLY")
+        .status()
+        .await?;
+    assert!(status.success());
+    let requests = server.received_requests().await.expect("recorded requests");
+    assert!(!requests.is_empty());
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.headers.get("authorization").is_none())
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+#[ignore = "spawned by executor_http_does_not_send_stored_host_oauth"]
+async fn executor_no_host_oauth_child() -> anyhow::Result<()> {
+    let url = std::env::var(CHILD_SERVER_URL_ENV)?;
+    let server_name = std::env::var("MCP_TEST_OAUTH_STARTUP_SERVER_NAME")
+        .unwrap_or_else(|_| SERVER_NAME.to_string());
+    let response = OAuthTokenResponse::new(
+        AccessToken::new("host-oauth-canary".to_string()),
+        BasicTokenType::Bearer,
+        VendorExtraTokenFields::default(),
+    );
+    save_oauth_tokens(
+        &server_name,
+        &StoredOAuthTokens {
+            server_name: server_name.clone(),
+            url: url.clone(),
+            issuer: Some(url.clone()),
+            client_id: "test-client".to_string(),
+            token_response: WrappedOAuthTokenResponse(response),
+            expires_at: Some(
+                (SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() + 7_200_000) as u64,
+            ),
+        },
+        OAuthCredentialsStoreMode::File,
+        AuthKeyringBackendKind::default(),
+    )
+    .await?;
+    assert_eq!(
+        determine_streamable_http_auth_status_from_credentials(
+            &server_name,
+            &url,
+            None,
+            None,
+            None,
+            OAuthCredentialsStoreMode::File,
+            AuthKeyringBackendKind::default(),
+        )?,
+        Some(McpAuthState::OAuth)
+    );
+    if std::env::var_os("MCP_TEST_OAUTH_SAVE_ONLY").is_some() {
+        return Ok(());
+    }
+    let client = RmcpClient::new_streamable_http_client_with_protocol_mode_and_redirect_mode(
+        &server_name,
+        &url,
+        Some(StreamableHttpBearerToken::NoHostFallback),
+        None,
+        None,
+        None,
+        OAuthCredentialsStoreMode::File,
+        AuthKeyringBackendKind::default(),
+        Environment::default_for_tests().get_http_client(),
+        None,
+        McpProtocolMode::Legacy,
+        StreamableHttpRedirectMode::Legacy,
+        McpOAuthRefreshMode::Legacy,
+    )
+    .await?;
+    assert!(initialize_client(&client).await.is_err());
+    Ok(())
+}
 
 #[derive(Clone, Copy)]
 enum OAuthStartupScenario {

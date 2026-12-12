@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
 use std::sync::Weak;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -22,6 +23,8 @@ use codex_exec_server::ExecServerError;
 use codex_exec_server::ExecutorFileSystem;
 use codex_exec_server::FirstEnvironmentRegistration;
 use codex_exec_server::SelectedCapabilityRootsStatus;
+use codex_exec_server::SelectedWorkerAdmissionError;
+use codex_exec_server::require_selected_worker_admission;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::EnvironmentCapabilityRoots;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
@@ -31,6 +34,7 @@ use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::PermissionProfileSnapshot;
 use codex_protocol::permissions::FileSystemAccessMode;
+use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
@@ -74,6 +78,7 @@ mod attachment;
 mod secondary_verifier;
 pub(crate) use attachment::EnvironmentAttachment;
 use secondary_verifier::BackgroundSecondaryVerification;
+pub(crate) use secondary_verifier::read_optional_mcp_retaining_permit;
 
 // Reject pathological selected cwd values at the environment-selection boundary.
 const MAX_TURN_ENVIRONMENT_CWD_BYTES: usize = 8 * 1024;
@@ -428,6 +433,8 @@ struct ThreadEnvironmentsState {
 #[derive(Clone)]
 pub(crate) struct DefaultSecondaryAdmissions {
     turn: Arc<()>,
+    // Older background checks cannot establish the instructions for this turn.
+    started: Instant,
     secondaries: Vec<DefaultSecondaryAdmission>,
     pending: Vec<InheritedDefaultSecondary>,
 }
@@ -518,6 +525,8 @@ pub(crate) struct InitialDefaultSecondary {
     inherited_config: Option<EnvironmentConfig>,
     // Applied only to this worker after its inherited configuration is rechecked.
     worker_permission_profile: Option<PermissionProfileSnapshot>,
+    // A first registration arriving after saved-root capture is eligible, not yet admitted.
+    selected_worker_admission: Option<SelectedWorkerAdmissionError>,
     owns_registration_capture: bool,
 }
 
@@ -551,8 +560,13 @@ impl InitialDefaultSecondary {
             eviction_owner: None,
             inherited_config,
             worker_permission_profile: None,
+            selected_worker_admission: None,
             owns_registration_capture: true,
         }
+    }
+
+    fn permits_execution(&self) -> bool {
+        self.selected_worker_admission.is_none()
     }
 
     /// Existing children must not keep a more permissive inherited configuration.
@@ -567,6 +581,15 @@ impl InitialDefaultSecondary {
             .as_ref()
             .unwrap_or(&self.revoked)
             .child_token();
+    }
+
+    /// A bound worker profile cannot be reused after its owner's roots change.
+    pub(crate) fn revoke_for_workspace_root_change(&self) {
+        if self.worker_permission_profile.is_some() {
+            self.revoke();
+        } else {
+            self.revoke_inherited_authority();
+        }
     }
 }
 
@@ -641,6 +664,45 @@ impl InitialDefaultSecondaryAttempt {
 pub(crate) struct InitialTurnEnvironmentRecovery {
     rejection: TurnEnvironmentSelection,
     revoked: CancellationToken,
+    requires_empty_mcp: bool,
+    // Only the first successful publication may reuse unrelated workers' empty-config evidence.
+    reuse_unrelated_mcp_pending: AtomicBool,
+}
+
+impl InitialTurnEnvironmentRecovery {
+    #[cfg(test)]
+    pub(crate) fn pending_for_test(
+        rejection: TurnEnvironmentSelection,
+        revoked: CancellationToken,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            rejection,
+            revoked,
+            requires_empty_mcp: true,
+            reuse_unrelated_mcp_pending: AtomicBool::new(true),
+        })
+    }
+
+    pub(crate) fn requires_empty_mcp(&self) -> bool {
+        self.requires_empty_mcp
+    }
+
+    pub(crate) fn revoke(&self) {
+        self.revoked.cancel();
+    }
+
+    pub(crate) fn cancellation(&self) -> &CancellationToken {
+        &self.revoked
+    }
+
+    pub(crate) fn reuse_unrelated_mcp_pending(&self) -> bool {
+        self.reuse_unrelated_mcp_pending.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn complete_initial_mcp_publication(&self) {
+        self.reuse_unrelated_mcp_pending
+            .store(false, Ordering::Release);
+    }
 }
 
 pub(crate) struct StartupEnvironmentAdmission {
@@ -664,6 +726,7 @@ struct DefaultSecondaryAdmission {
 /// A verified worker remains quarantined unless at least one requester completes context validation.
 struct OnDemandGrant {
     revoked: CancellationToken,
+    requires_empty_mcp: bool,
     state: Mutex<OnDemandGrantState>,
 }
 
@@ -671,6 +734,7 @@ struct OnDemandGrant {
 struct OnDemandGrantState {
     requesters: usize,
     committed: bool,
+    empty_mcp_verified: bool,
 }
 
 /// Rolls back an installed grant if all requesters leave before validating model instructions.
@@ -700,6 +764,23 @@ impl OnDemandGrant {
 }
 
 impl OnDemandGrantGuard {
+    pub(crate) fn requires_empty_mcp(&self) -> bool {
+        self.grant.requires_empty_mcp
+    }
+
+    pub(crate) fn mark_empty_mcp_verified(&self, cancelled: &CancellationToken) -> bool {
+        let mut state = self
+            .grant
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.grant.revoked.is_cancelled() || cancelled.is_cancelled() {
+            return false;
+        }
+        state.empty_mcp_verified = true;
+        true
+    }
+
     pub(crate) fn commit(self, cancelled: &CancellationToken) -> bool {
         let committed = {
             let mut state = self
@@ -707,7 +788,10 @@ impl OnDemandGrantGuard {
                 .state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if self.grant.revoked.is_cancelled() || cancelled.is_cancelled() {
+            if self.grant.revoked.is_cancelled()
+                || cancelled.is_cancelled()
+                || (self.grant.requires_empty_mcp && !state.empty_mcp_verified)
+            {
                 false
             } else {
                 state.committed = true;
@@ -897,6 +981,17 @@ impl ThreadEnvironments {
                     environment_manager
                         .capture_first_environment_registration(&selection.environment_id)
                 });
+                let requires_admission = startup.require_late_worker_admission
+                    && first_capture
+                        .as_ref()
+                        .is_some_and(|capture| !capture.was_present_at_capture());
+                #[cfg(test)]
+                if first_capture.is_some()
+                    && let Some(pause) = &startup.secondary_capture_pause
+                {
+                    pause.reached.notify_one();
+                    pause.release.notified().await;
+                }
                 let current = match &first_capture {
                     Some(capture) => capture.get(),
                     None => environment_manager.get_environment(&selection.environment_id),
@@ -919,15 +1014,17 @@ impl ThreadEnvironments {
                 if startup.cold_resume {
                     deferred_on_resume.insert(selection.environment_id.clone());
                 }
-                let recovery_registration = match registration.as_ref() {
-                    Some(registration) => Some(InitialSecondaryRegistration::Existing(
+                let recovery_registration = match (requires_admission, registration.as_ref()) {
+                    (true, _) => first_capture
+                        .map(|capture| InitialSecondaryRegistration::First(Arc::new(capture))),
+                    (false, Some(registration)) => Some(InitialSecondaryRegistration::Existing(
                         Arc::downgrade(registration),
                     )),
-                    None => first_capture
+                    (false, None) => first_capture
                         .map(|capture| InitialSecondaryRegistration::First(Arc::new(capture))),
                 };
                 if let Some(recovery_registration) = recovery_registration {
-                    let original = Arc::new(InitialDefaultSecondary::new(
+                    let mut original = InitialDefaultSecondary::new(
                         selection.clone(),
                         recovery_registration,
                         CancellationToken::new(),
@@ -937,8 +1034,18 @@ impl ThreadEnvironments {
                             pending: Mutex::new(None),
                         }),
                         None,
-                    ));
-                    let _ = original.take_verified_or_start(&config, &normalized);
+                    );
+                    if requires_admission {
+                        // A capability observation alone cannot grant worker execution.
+                        original.selected_worker_admission = Some(
+                            require_selected_worker_admission(None)
+                                .expect_err("unknown worker admission must fail closed"),
+                        );
+                    }
+                    let original = Arc::new(original);
+                    if original.permits_execution() {
+                        let _ = original.take_verified_or_start(&config, &normalized, None);
+                    }
                     initially_unavailable
                         .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
                 }
@@ -1938,6 +2045,44 @@ impl ThreadEnvironments {
         .refresh_readiness()
     }
 
+    /// Commits only the current turn's exact verified registration and bound view.
+    pub(crate) fn commit_on_demand(
+        &self,
+        guard: OnDemandGrantGuard,
+        turn_id: &str,
+        environment: &Arc<Environment>,
+        cancelled: &CancellationToken,
+    ) -> bool {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(admission) = state
+            .default_secondary_admissions
+            .as_ref()
+            .and_then(|admissions| {
+                admissions.secondaries.iter().find(|admission| {
+                    admission.on_demand_turn_id.as_deref() == Some(turn_id)
+                        && admission
+                            .on_demand_grant
+                            .as_ref()
+                            .is_some_and(|grant| Arc::ptr_eq(grant, &guard.grant))
+                        && admission.matches_initial_rejection(&state)
+                        && admission.verified.as_ref().is_some_and(|verified| {
+                            Arc::ptr_eq(verified.environment(), environment)
+                                && environment.check_connected_view().is_ok()
+                        })
+                })
+            })
+        else {
+            return false;
+        };
+        self.environment_manager
+            .with_current_registration(
+                &admission.selection.environment_id,
+                &admission.registration,
+                || guard.commit(cancelled),
+            )
+            .unwrap_or(false)
+    }
+
     /// Captures configured bindings without resolving readiness or losing config ownership.
     /// Inheritance and eviction retain these bindings; execution and validation resolve a view.
     pub(crate) fn configured_snapshot_now(&self) -> TurnEnvironmentSnapshot {
@@ -2066,6 +2211,7 @@ impl ThreadEnvironments {
         let admissions =
             (!secondaries.is_empty() || !pending.is_empty()).then(|| DefaultSecondaryAdmissions {
                 turn: Arc::new(()),
+                started: Instant::now(),
                 secondaries,
                 pending,
             });
@@ -2258,27 +2404,32 @@ impl ThreadEnvironments {
                 .initial_recovery
                 .as_ref()
                 .expect("initial recovery");
-            let Ok(bound) = admission
-                .registration
-                .connected_initial_default_recovery_view(attempt.revoked.clone())
-            else {
-                return None;
-            };
-            let mut environment = TurnEnvironment::new(
-                admission.selection.clone(),
-                EnvironmentConfigOrigin::Thread,
-                Arc::new(bound),
-                /*shell*/ None,
-            );
             let verified = secondary_verifier::with_on_demand_permit(
                 cancelled,
                 &attempt.authority,
                 deadline,
-                verify_secondary_instructions(config, &mut environment),
+                async {
+                    admission.registration.wait_until_ready().await.ok()?;
+                    if !self.is_current_registration(&admission) {
+                        return None;
+                    }
+                    let bound = admission
+                        .registration
+                        .connected_initial_default_recovery_view(attempt.revoked.clone())
+                        .ok()?;
+                    let mut environment = TurnEnvironment::new(
+                        admission.selection.clone(),
+                        EnvironmentConfigOrigin::Thread,
+                        Arc::new(bound),
+                        /*shell*/ None,
+                    );
+                    verify_secondary_instructions(config, &mut environment).await?;
+                    Some(environment)
+                },
             )
             .await
             .flatten();
-            verified.map(|()| (environment, attempt.revoked.clone()))
+            verified.map(|environment| (environment, attempt.revoked.clone()))
         };
         let Some((mut environment, revoked)) = verified else {
             return None;
@@ -2308,14 +2459,18 @@ impl ThreadEnvironments {
         environment.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
             rejection: original.rejection.clone(),
             revoked: revoked.clone(),
+            requires_empty_mcp: !original.permits_execution(),
+            reuse_unrelated_mcp_pending: AtomicBool::new(!original.permits_execution()),
         }));
-        environment.shell_snapshot = Self::start_shell_snapshot_task(
-            self.shell_snapshot.clone(),
-            Arc::clone(environment.environment()),
-            environment.selection.cwd.clone(),
-            environment.shell.clone(),
-            &environment.selection.config,
-        );
+        if original.permits_execution() {
+            environment.shell_snapshot = Self::start_shell_snapshot_task(
+                self.shell_snapshot.clone(),
+                Arc::clone(environment.environment()),
+                environment.selection.cwd.clone(),
+                environment.shell.clone(),
+                &environment.selection.config,
+            );
+        }
         environment.shell_snapshot_cache = Arc::default();
         let admission = &mut state
             .default_secondary_admissions
@@ -2336,6 +2491,7 @@ impl ThreadEnvironments {
                 .expect("matched recovery")
                 .revoked
                 .clone(),
+            requires_empty_mcp: !original.permits_execution(),
             state: Mutex::new(OnDemandGrantState::default()),
         });
         let guard = OnDemandGrant::acquire(&grant)?;
@@ -2394,11 +2550,19 @@ impl ThreadEnvironments {
             })
             .then(|| Arc::new(config.clone()));
         let deadline = Instant::now() + REMOTE_AGENTS_MD_DISCOVERY_BUDGET;
+        let turn_started = admissions.started;
         futures::stream::iter(admissions.secondaries.iter_mut())
             .for_each_concurrent(16, |admission| {
                 let raw = &raw;
                 let background_config = background_config.as_ref();
                 async move {
+                    if admission
+                        .initial_recovery
+                        .as_ref()
+                        .is_some_and(|attempt| !attempt.original.permits_execution())
+                    {
+                        return;
+                    }
                     if admission.initial_recovery.is_some()
                         && !self.is_current_registration(admission)
                     {
@@ -2408,14 +2572,20 @@ impl ThreadEnvironments {
                         if attempt.original.background.is_some() {
                             let original = Arc::clone(&attempt.original);
                             if let Some(config) = background_config
-                                && let Some((mut environment, revoked)) =
-                                    original.take_verified_or_start(config, &admission.selection)
+                                && let Some((mut environment, revoked)) = original
+                                    .take_verified_or_start(
+                                        config,
+                                        &admission.selection,
+                                        Some(turn_started),
+                                    )
                             {
                                 attempt.revoked = revoked.clone();
                                 environment.initial_recovery =
                                     Some(Arc::new(InitialTurnEnvironmentRecovery {
                                         rejection: original.rejection.clone(),
                                         revoked,
+                                        requires_empty_mcp: false,
+                                        reuse_unrelated_mcp_pending: AtomicBool::new(false),
                                     }));
                                 admission.verified = Some(environment);
                             }
@@ -2437,6 +2607,8 @@ impl ThreadEnvironments {
                             Some(Arc::new(InitialTurnEnvironmentRecovery {
                                 rejection: attempt.original.rejection.clone(),
                                 revoked: attempt.revoked.clone(),
+                                requires_empty_mcp: false,
+                                reuse_unrelated_mcp_pending: AtomicBool::new(false),
                             }));
                         environment
                     } else {
@@ -2590,7 +2762,18 @@ impl ThreadEnvironments {
                             return false;
                         }
                         if admission.initial_recovery.is_some() {
-                            return include_initial_recovery
+                            let normally_admitted = admission
+                                .initial_recovery
+                                .as_ref()
+                                .is_some_and(|attempt| attempt.original.permits_execution());
+                            let selected_grant =
+                                admission.on_demand_grant.as_ref().is_some_and(|grant| {
+                                    grant.committed()
+                                        || pending_grant
+                                            .is_some_and(|pending| Arc::ptr_eq(pending, grant))
+                                });
+                            return (normally_admitted || selected_grant)
+                                && include_initial_recovery
                                 && admission.matches_initial_rejection(state)
                                 && verified.environment().check_connected_view().is_ok();
                         }
@@ -2962,24 +3145,42 @@ fn restricted_workspace_worker_profile(
     retained: &PermissionProfileSnapshot,
     roots: &[PathUri],
 ) -> Option<PermissionProfileSnapshot> {
-    let active = live.active_permission_profile()?;
-    if active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
-        || active.extends.is_some()
-        || !live.profile_workspace_roots().is_empty()
-    {
+    if !live.profile_workspace_roots().is_empty() {
         return None;
+    }
+    match live.active_permission_profile() {
+        Some(active)
+            if active.id == BUILT_IN_PERMISSION_PROFILE_WORKSPACE && active.extends.is_none() => {}
+        // Unnamed profiles have no named provenance to transfer to the worker.
+        None if retained.active_permission_profile().is_none() => {}
+        _ => return None,
     }
     let profile = live.permission_profile();
     let network = profile.network_sandbox_policy();
     if ![false, true].into_iter().any(|exclude_tmpdir| {
         [false, true].into_iter().any(|exclude_slash_tmp| {
-            *profile
-                == PermissionProfile::workspace_write_with(
-                    &[],
-                    network,
-                    exclude_tmpdir,
-                    exclude_slash_tmp,
-                )
+            let template = PermissionProfile::workspace_write_with(
+                &[],
+                network,
+                exclude_tmpdir,
+                exclude_slash_tmp,
+            );
+            if *profile == template {
+                return true;
+            }
+            if live.active_permission_profile().is_some() {
+                return false;
+            }
+            let template_policy = template.file_system_sandbox_policy();
+            let mut comparison = profile.file_system_sandbox_policy();
+            // The template already grants global reads. Extra literal read entries
+            // can only restrict writes; keep them in the actual worker policy.
+            comparison.entries.retain(|entry| {
+                template_policy.entries.contains(entry)
+                    || entry.access != FileSystemAccessMode::Read
+                    || !matches!(&entry.path, FileSystemPath::Path { .. })
+            });
+            PermissionProfile::from_runtime_permissions(&comparison, network) == template
         })
     }) {
         return None;
@@ -3191,7 +3392,39 @@ impl TurnEnvironmentSnapshot {
                     }),
                     Some(config.clone()),
                 );
-                child.worker_permission_profile = inherited.worker_permission_profile.clone();
+                child.worker_permission_profile = if inherited.worker_permission_profile.is_some()
+                    || original.selected_worker_admission.is_none()
+                {
+                    inherited.worker_permission_profile.clone()
+                } else {
+                    // A late worker may have fewer roots than the child. Retain the
+                    // child's read-only carveouts before permitting its first command.
+                    let primary = self.primary()?;
+                    let live = &primary.config().permission_profile;
+                    if config.permission_profile != *live {
+                        return None;
+                    }
+                    let profile = live
+                        .permission_profile()
+                        .clone()
+                        .materialize_project_roots_with_path_uris(primary.workspace_roots());
+                    let retained = match live.active_permission_profile() {
+                        Some(active) => {
+                            PermissionProfileSnapshot::active_with_profile_workspace_roots(
+                                profile,
+                                active,
+                                live.profile_workspace_roots().to_vec(),
+                            )
+                        }
+                        None => PermissionProfileSnapshot::legacy(profile),
+                    };
+                    Some(restricted_workspace_worker_profile(
+                        live,
+                        &retained,
+                        &inherited.selection.workspace_roots,
+                    )?)
+                };
+                child.selected_worker_admission = original.selected_worker_admission;
                 child.inherited_authority = if same_thread {
                     Arc::clone(&original.inherited_authority)
                 } else {
