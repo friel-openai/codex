@@ -733,6 +733,8 @@ struct InMemoryThreadStoreState {
     segment_checkpoint_outcomes: VecDeque<SegmentCheckpointPersistenceOutcome>,
     #[cfg(test)]
     root_recency_touch_results: std::collections::VecDeque<RootRecencyTouchScript>,
+    #[cfg(test)]
+    create_pause: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 
 #[cfg(test)]
@@ -873,7 +875,24 @@ impl InMemoryThreadStore {
         (started, release)
     }
 
-    async fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreResult<()> {
+    #[cfg(test)]
+    pub(crate) async fn pause_next_creation(
+        &self,
+    ) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        self.state.lock().await.create_pause = Some((started.clone(), release.clone()));
+        (started, release)
+    }
+
+    async fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreResult<DateTime<Utc>> {
+        #[cfg(test)]
+        let create_pause = self.state.lock().await.create_pause.take();
+        #[cfg(test)]
+        if let Some((started, release)) = create_pause {
+            started.notify_one();
+            release.notified().await;
+        }
         let mut state = self.state.lock().await;
         state.calls.create_thread += 1;
         let created_at = Utc::now();
@@ -919,7 +938,7 @@ impl InMemoryThreadStore {
             })));
         state.creation_times.insert(params.thread_id, created_at);
         state.created_threads.insert(params.thread_id, params);
-        Ok(())
+        Ok(created_at)
     }
 
     async fn resume_thread(
@@ -1302,7 +1321,22 @@ impl ThreadStore for InMemoryThreadStore {
     }
 
     fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
-        Box::pin(InMemoryThreadStore::create_thread(self, params))
+        Box::pin(async move {
+            InMemoryThreadStore::create_thread(self, params)
+                .await
+                .map(drop)
+        })
+    }
+
+    fn create_thread_with_created_at(
+        &self,
+        params: CreateThreadParams,
+    ) -> ThreadStoreFuture<'_, Option<DateTime<Utc>>> {
+        Box::pin(async move {
+            InMemoryThreadStore::create_thread(self, params)
+                .await
+                .map(Some)
+        })
     }
 
     fn resume_thread(
