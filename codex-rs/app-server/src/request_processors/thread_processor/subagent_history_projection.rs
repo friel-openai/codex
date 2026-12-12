@@ -31,6 +31,12 @@ impl SubagentHistoryProjection {
     ///
     /// Fork-boundary references and compacted replacement history are intentionally not expanded:
     /// neither represents interaction that physically occurred in one of these five segments.
+    #[tracing::instrument(
+        target = "codex_history_io",
+        name = "subagent_history_projection.load",
+        level = "trace",
+        skip_all
+    )]
     pub(crate) async fn load(
         codex_home: &Path,
         active_rollout_path: &Path,
