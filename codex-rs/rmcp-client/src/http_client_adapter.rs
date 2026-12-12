@@ -604,6 +604,16 @@ impl StreamableHttpClientAdapter {
             )?;
             remember_version_offer(&reply);
             if is_discovery_request && let JsonRpcMessage::Error(error) = &reply {
+                // rmcp may retry initialize for generic RPC errors. Desktop's
+                // session handshake requires positive evidence of legacy support.
+                if self.redirect_mode == StreamableHttpRedirectMode::AuthenticatedDesktop
+                    && !is_modern_discovery_error(error.error.code)
+                    && error.error.code != ErrorCode::METHOD_NOT_FOUND
+                {
+                    return Err(StreamableHttpError::UnexpectedServerResponse(
+                        "Desktop MCP rejected discovery without a legacy protocol offer".into(),
+                    ));
+                }
                 // A version offer already established that the server speaks modern MCP.
                 if is_reoffer && !is_modern_discovery_error(error.error.code) {
                     return Err(StreamableHttpError::UnexpectedServerResponse(
@@ -810,9 +820,8 @@ impl StreamableHttpClientAdapter {
                 let body = collect_body(&mut body_stream, maximum_response_bytes).await?;
                 let mut response_message: ServerJsonRpcMessage =
                     serde_json::from_slice(&body).map_err(StreamableHttpError::Deserialize)?;
-                // Match the wire code *before* classify maps unrelated discovery
-                // failures to HEADER_MISMATCH. Only the initial, authenticated
-                // Desktop handshake may ask rmcp to start a fresh initialize.
+                // Only the initial, authenticated Desktop handshake may interpret
+                // this exact HEADER_MISMATCH reply as requiring initialize.
                 if self.redirect_mode == StreamableHttpRedirectMode::AuthenticatedDesktop
                     && content_type.split(';').next().map(str::trim) == Some(JSON_MIME_TYPE)
                     && is_discovery_request
