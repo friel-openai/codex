@@ -72,9 +72,9 @@ impl McpServerContributor<Config> for ExecutorSelectionRecorder {
     }
 }
 
-/// Configuration and hosted contributors see every selection in ID order.
+/// Configuration and hosted contributors see the selected primary and workers in request order.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn thread_projection_includes_unavailable_selections_in_id_order() -> Result<()> {
+async fn thread_projection_includes_unavailable_selections_in_request_order() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
     let recorder = Arc::new(ExecutorSelectionRecorder::default());
@@ -112,7 +112,7 @@ async fn thread_projection_includes_unavailable_selections_in_id_order() -> Resu
             vec![ready.clone(), unavailable.clone()],
         ] {
             // These synthetic executor selections have no capability roots.
-            let mut selections = requests
+            let selections = requests
                 .iter()
                 .cloned()
                 .map(|request| TurnEnvironmentSelection::new(request, &[]))
@@ -130,7 +130,6 @@ async fn thread_projection_includes_unavailable_selections_in_id_order() -> Resu
                 })
                 .await?;
             thread.thread.current_mcp_config_and_runtime_context().await;
-            selections.sort_by(|a, b| a.environment_id.cmp(&b.environment_id));
             assert_eq!(thread.thread.environment_selections().await, selections);
             {
                 let observed = recorder
