@@ -3055,6 +3055,22 @@ impl TurnEnvironmentState {
             .map(|recovery| &recovery.rejection)
     }
 
+    /// The connection can be lost between sampling and an explicit request.
+    /// Return only the original rejection; no unverified view is executable.
+    pub(crate) fn rejection_for_verification(
+        &self,
+        environment_id: &str,
+    ) -> Option<&TurnEnvironmentSelection> {
+        if self.selection().environment_id != environment_id {
+            return None;
+        }
+        match self {
+            Self::Failed { selection, .. } => Some(selection),
+            Self::Ready(_) if self.ready().is_none() => self.initial_recovery_rejection(),
+            Self::Ready(_) | Self::Starting(_) => None,
+        }
+    }
+
     fn inheritance_rejection(&self) -> Option<&TurnEnvironmentSelection> {
         match self {
             Self::Failed { selection, .. }
