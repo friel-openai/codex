@@ -1344,10 +1344,21 @@ impl Session {
                             anyhow::anyhow!("new thread missing its initial window")
                         })?;
                         let auth = persistence_auth.await;
+                        let inherited_history_base = match &initial_history {
+                            InitialHistory::Forked(items) => {
+                                items.iter().find_map(|item| match item {
+                                    RolloutItem::SessionMeta(meta) => meta.meta.history_base,
+                                    _ => None,
+                                })
+                            }
+                            InitialHistory::New
+                            | InitialHistory::Cleared
+                            | InitialHistory::Resumed(_) => None,
+                        };
                         let (history_base, last_inherited_turn_id, inherited_history_visibility) =
                             match &fork_persistence {
                                 ForkPersistence::Copied | ForkPersistence::CopiedDeferred => {
-                                    (None, None, InheritedHistoryVisibility::Full)
+                                    (inherited_history_base, None, InheritedHistoryVisibility::Full)
                                 }
                                 ForkPersistence::Referenced {
                                     history_base,
@@ -1367,12 +1378,23 @@ impl Session {
                                     if items.iter().any(|item| matches!(
                                         item,
                                         RolloutItem::RolloutReference(_)
-                                    ))
+                                    )) || inherited_history_base.is_some()
                             );
                         let subagent_history_start_ordinal = if reference_backed_subagent {
-                            Some(initial_rollout_ordinal.checked_add(2).ok_or_else(|| {
-                                anyhow::anyhow!("reference-backed subagent ordinal overflow")
-                            })?)
+                            let local_metadata_records = if inherited_history_base.is_some() {
+                                1
+                            } else {
+                                2
+                            };
+                            Some(
+                                initial_rollout_ordinal
+                                    .checked_add(local_metadata_records)
+                                    .ok_or_else(|| {
+                                        anyhow::anyhow!(
+                                            "reference-backed subagent ordinal overflow"
+                                        )
+                                    })?,
+                            )
                         } else {
                             None
                         };
@@ -1419,6 +1441,7 @@ impl Session {
                             && !items
                                 .iter()
                                 .any(|item| matches!(item, RolloutItem::RolloutReference(_)))
+                            && inherited_history_base.is_none()
                         {
                             LiveThread::create_with_inherited_model_context(
                                 Arc::clone(&thread_store),
