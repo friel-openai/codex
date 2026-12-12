@@ -537,7 +537,32 @@ async fn handle_approved_mcp_tool_call(
     let admission_token = cancellation_token.clone();
     let admission_call_id = call_id.clone();
     let resource_uri = metadata.apps_resource_uri().map(str::to_owned);
+    // An approval can outlive a Desktop reconnect. Never send an approved call
+    // through a retired endpoint or an earlier, wider tool list.
+    let desktop = (server == crate::config::DesktopMcpUpdate::SERVER)
+        .then(|| {
+            prepared_call
+                .config()
+                .mcp_server_catalog
+                .server(prepared_call.server_key())
+        })
+        .flatten()
+        .filter(|registration| {
+            matches!(registration.source(), codex_mcp::McpServerSource::Config)
+                && registration.key().scoped_environment_id().is_none()
+        });
+    let admitted_desktop = desktop.cloned();
     let admit = move || {
+        if let Some(expected) = &admitted_desktop {
+            let current = admission_session.services.mcp_runtime.current_config();
+            anyhow::ensure!(
+                current
+                    .as_ref()
+                    .and_then(|config| config.mcp_server_catalog.server(expected.key()))
+                    == Some(expected),
+                "Desktop MCP registration changed before dispatch; retry the tool"
+            );
+        }
         let sess = &admission_session;
         let turn_context = &admission_turn;
         let timing = &turn_context.turn_timing_state;
@@ -590,11 +615,13 @@ async fn handle_approved_mcp_tool_call(
         let result = async {
             let result = prepared_call
                 .call_with_admission(/*requested_timeout*/ None, admit, || async {
-                    let needs_search_metadata = crate::search_mcp::admit_model_call(
-                        turn_context,
-                        prepared_call.tool_info(),
-                    )
-                    .inspect_err(|_| crate::search_mcp::record_execution_denied(sess))?;
+                    if let Some(expected) = desktop {
+                        anyhow::ensure!(
+                            sess.get_config().await.mcp_servers.get().get(&server)
+                                == Some(expected.config()),
+                            "Desktop MCP registration changed before dispatch; retry the tool"
+                        );
+                    }
                     if let McpToolApprovalApplication::Apply {
                         decision,
                         grant,
