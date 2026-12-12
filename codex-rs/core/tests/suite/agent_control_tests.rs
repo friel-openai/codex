@@ -824,6 +824,7 @@ async fn hosted_child_persists_inherited_session_id(
                     codex_thread_store::InheritedHistoryVisibility::Full,
                 )
                 .await?
+                .0
         }
     };
     assert_ne!(SessionId::from(child.thread_id), root_session_id);
