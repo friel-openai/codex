@@ -9468,15 +9468,10 @@ async fn resume_thread_subagent_restores_stored_metadata() {
 #[tokio::test]
 async fn resume_agent_from_rollout_reads_archived_rollout_path() {
     let harness = AgentControlHarness::new().await;
+    let (parent_thread_id, _parent_thread) = harness.start_thread().await;
     let child_thread_id = harness
-        .control
-        .spawn_agent(
-            harness.config.clone(),
-            text_input("hello"),
-            /*session_source*/ None,
-        )
-        .await
-        .expect("child spawn should succeed");
+        .spawn_anonymous_child(parent_thread_id, SpawnAgentOptions::default())
+        .await;
 
     let child_thread = harness
         .manager
