@@ -1,7 +1,7 @@
 use super::SessionTask;
 use super::SessionTaskResult;
 use super::TASK_COMPACT_METRIC;
-use super::allow_triggered_child_default_recovery;
+use super::allow_triggered_default_recovery;
 use super::emit_compact_metric;
 use super::emit_turn_memory_metric;
 use super::emit_turn_network_proxy_metric;
@@ -44,7 +44,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 #[test]
-fn only_triggered_native_child_wakes_can_reverify_default_secondaries() {
+fn only_triggered_root_and_native_child_wakes_can_reverify_default_secondaries() {
     let child = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
         parent_thread_id: ThreadId::new(),
         depth: 1,
@@ -52,13 +52,17 @@ fn only_triggered_native_child_wakes_can_reverify_default_secondaries() {
         agent_nickname: None,
         agent_role: None,
     });
-    assert!(allow_triggered_child_default_recovery(true, &child));
-    assert!(!allow_triggered_child_default_recovery(false, &child));
-    assert!(!allow_triggered_child_default_recovery(
+    assert!(allow_triggered_default_recovery(true, &child));
+    assert!(!allow_triggered_default_recovery(false, &child));
+    assert!(allow_triggered_default_recovery(
         true,
         &SessionSource::VSCode
     ));
-    assert!(!allow_triggered_child_default_recovery(
+    assert!(!allow_triggered_default_recovery(
+        false,
+        &SessionSource::VSCode
+    ));
+    assert!(!allow_triggered_default_recovery(
         true,
         &SessionSource::SubAgent(SubAgentSource::Review),
     ));
