@@ -251,7 +251,8 @@ impl Write for CountingWriter {
     }
 }
 
-fn rollout_item_type(item: &RolloutItem) -> String {
+/// Returns the protocol variant label for diagnostics without including payloads.
+pub fn rollout_item_type(item: &RolloutItem) -> String {
     match item {
         RolloutItem::DynamicToolsUpdated { .. } => "dynamic_tools_updated".to_string(),
         RolloutItem::SessionMeta(_) => "session_meta".to_string(),
