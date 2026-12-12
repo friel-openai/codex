@@ -2,12 +2,39 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_thread_store::ThreadStoreError;
 use pretty_assertions::assert_eq;
 
-impl super::ThreadRequestProcessor {
-    pub(crate) async fn block_connection_registration(&self) -> impl Drop + '_ {
-        self.thread_state_manager
-            .block_connection_registration()
-            .await
-    }
+#[test]
+fn a_running_thread_does_not_revive_previously_unfinished_turns() {
+    use codex_app_server_protocol::Turn;
+    use codex_app_server_protocol::TurnItemsView;
+    use codex_app_server_protocol::TurnStatus;
+
+    let turn = |id: &str, status| Turn {
+        id: id.to_string(),
+        root_turn_id: Some("root".to_string()),
+        items: vec![],
+        items_view: TurnItemsView::NotLoaded,
+        status,
+        error: None,
+        started_at: None,
+        completed_at: None,
+        duration_ms: None,
+    };
+    let mut page = [
+        turn("stale", TurnStatus::InProgress),
+        turn("done", TurnStatus::Completed),
+        turn("current", TurnStatus::InProgress),
+    ];
+    let expected = [
+        turn("stale", TurnStatus::Interrupted),
+        turn("done", TurnStatus::Completed),
+        turn("current", TurnStatus::InProgress),
+    ];
+    // Older pages may not include the current turn. A shared root is not
+    // evidence that the older turns are still running.
+    super::interrupt_stale_turns(&mut page[..2], Some("current"));
+    assert_eq!(page, expected);
+    super::interrupt_stale_turns(&mut page, Some("current"));
+    assert_eq!(page, expected);
 }
 
 #[cfg(unix)]
