@@ -16,7 +16,8 @@ use crate::exec_policy::AllowPrefixRules;
 use crate::state::RunningTask;
 use codex_features::Feature;
 use codex_prompts::ResolvedModelMessages;
-use codex_protocol::config_types::CollaborationMode;
+use codex_protocol::error::CodexErr;
+use codex_protocol::error::Result as CodexResult;
 use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::GuardianV2ModelConfig;
 use codex_protocol::openai_models::GuardianV2TranscriptModelConfig;
@@ -33,6 +34,16 @@ use tokio::sync::Notify;
 mod confirmed;
 pub(crate) use confirmed::ProposedSettings;
 pub(crate) use confirmed::SettingsOutcome;
+
+/// Captures the task, settings version, and environment selections for context replacement.
+/// Live environments remain owned by `ThreadEnvironments`, not the replacement context.
+pub(super) struct TurnContextReplacement {
+    turn: Arc<TurnContext>,
+    task_done: Arc<tokio::sync::Notify>,
+    pub(super) settings: Arc<ResolvedStepSettings>,
+    /// Selection changes invalidate authorization performed before asynchronous model lookup.
+    environments: Vec<TurnEnvironmentSelection>,
+}
 
 /// Temporary restrictions while approvals and Guardian still read the admitted
 /// `TurnContext`. Ordinary live authorization is validated separately. Remove
@@ -253,30 +264,75 @@ impl LiveTurn {
 }
 
 impl Session {
-    pub(crate) async fn live_turn_settings(&self, turn_id: &str) -> Option<LiveTurn> {
+    pub(super) async fn prepare_turn_context_replacement(
+        &self,
+        turn: &Arc<TurnContext>,
+    ) -> CodexResult<TurnContextReplacement> {
         let active = self.active_turn.lock().await;
-        let task = active.as_ref()?.task.as_ref()?;
-        let turn = &task.turn_context;
-        if turn.sub_id != turn_id || task.cancellation_token.is_cancelled() {
-            return None;
-        }
-        // Read both values under the same lock used to apply a proposal.
-        Some(LiveTurn {
+        let task = active
+            .as_ref()
+            .and_then(|active| active.task.as_ref())
+            .filter(|task| {
+                Arc::ptr_eq(&task.turn_context, turn) && !task.cancellation_token.is_cancelled()
+            })
+            .ok_or(CodexErr::TurnAborted)?;
+        Ok(TurnContextReplacement {
             turn: Arc::clone(turn),
             task_done: Arc::clone(&task.done),
-            current: turn.next_step_settings.load_full(),
-            subagent_limit: match turn.multi_agent_version {
-                MultiAgentVersion::Disabled => None,
-                version => self
-                    .services
-                    .local_agent_runtime
-                    .subagent_limit(&turn.config, version),
-            },
+            settings: turn.next_step_settings.load_full(),
+            environments: self.services.turn_environments.selections(),
         })
     }
 
-    /// Only the captured task receives this update. Later spawns can inherit
-    /// its new settings. Existing children and future root turns are unchanged.
+    /// Publishes a prepared replacement only if its original task and settings still own the turn.
+    /// `false` requests preparation again after settings or selections change; cancellation is an error.
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "managed-policy validation and context publication must remain atomic"
+    )]
+    pub(super) async fn try_replace_active_turn_context(
+        &self,
+        prepared: &TurnContextReplacement,
+        replacement: &Arc<TurnContext>,
+    ) -> CodexResult<bool> {
+        let mut active = self.active_turn.lock().await;
+        let task = active
+            .as_mut()
+            .and_then(|active| active.task.as_mut())
+            .filter(|task| {
+                Arc::ptr_eq(&task.done, &prepared.task_done)
+                    && Arc::ptr_eq(&task.turn_context, &prepared.turn)
+                    && !task.cancellation_token.is_cancelled()
+            })
+            .ok_or(CodexErr::TurnAborted)?;
+        if !Arc::ptr_eq(
+            &task.turn_context.next_step_settings.load_full(),
+            &prepared.settings,
+        ) {
+            return Ok(false);
+        }
+        let state = self.state.lock().await;
+        let environments = self.services.turn_environments.selections();
+        if environments != prepared.environments {
+            return Ok(false);
+        }
+        self.validate_active_step_settings(
+            replacement,
+            &replacement.next_step_settings.load_full(),
+            &state.session_configuration,
+            &environments,
+        )
+        .map_err(|error| CodexErr::InvalidRequest(error.to_string()))?;
+        task.turn_context = Arc::clone(replacement);
+        Ok(true)
+    }
+
+    /// Publishes settings to the named, originally captured live task, regardless
+    /// of task kind. Publication does not propagate to child sessions or require
+    /// the task to sample; consumers using initial settings remain unchanged.
+    ///
+    /// Callers must serialize updates through completion, including model
+    /// resolution, so each sparse patch sees the preceding publication.
     #[expect(
         clippy::await_holding_invalid_type,
         reason = "the final managed-policy check and active settings publication must remain atomic"

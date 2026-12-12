@@ -69,6 +69,32 @@ use tracing::error;
 
 pub use codex_prompts::SUMMARIZATION_PROMPT;
 pub use codex_prompts::SUMMARY_PREFIX;
+
+/// Controls when compaction lifecycle and error events become client-visible.
+///
+/// Model routing evaluates replacement request configurations before committing them. A typed
+/// availability failure during that evaluation must not create an orphan compaction item or
+/// terminate the user turn. Ordinary compaction reports failures according to its phase;
+/// candidate evaluation leaves failure reporting to model routing.
+#[derive(Clone, Copy)]
+pub(crate) enum CompactionReporting {
+    Immediate,
+    CandidateEvaluation,
+}
+
+impl CompactionReporting {
+    pub(crate) fn emits_error(self) -> bool {
+        matches!(self, Self::Immediate)
+    }
+
+    pub(crate) fn defers_lifecycle(self) -> bool {
+        matches!(self, Self::CandidateEvaluation)
+    }
+
+    pub(crate) fn defers_post_compact_hooks(self) -> bool {
+        matches!(self, Self::CandidateEvaluation)
+    }
+}
 const COMPACT_USER_MESSAGE_MAX_TOKENS: usize = 20_000;
 pub(crate) const UNIFIED_EXEC_PROCESS_WARNING_PREFIX: &str =
     "Warning: The maximum number of unified exec process";
@@ -129,9 +155,11 @@ pub(crate) async fn run_inline_auto_compact_task(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
+    client_session: &mut ModelClientSession,
     world_state: Arc<WorldState>,
     reason: CompactionReason,
     phase: CompactionPhase,
+    reporting: CompactionReporting,
 ) -> CodexResult<bool> {
     let prompt = step_context
         .turn
@@ -146,6 +174,7 @@ pub(crate) async fn run_inline_auto_compact_task(
         sess,
         step_context,
         replacement_step_context,
+        client_session,
         input,
         world_state,
         CompactionTurnMetadata::new(
@@ -154,6 +183,7 @@ pub(crate) async fn run_inline_auto_compact_task(
             CompactionImplementation::Responses,
             phase,
         ),
+        reporting,
     )
     .await
 }
@@ -164,10 +194,12 @@ pub(crate) async fn run_compact_task(
     world_state: Arc<WorldState>,
     input: Vec<ResolvedUserInput>,
 ) -> CodexResult<()> {
+    let mut client_session = sess.services.model_client.new_session();
     run_compact_task_inner(
         sess.clone(),
         Arc::clone(&step_context),
         step_context,
+        &mut client_session,
         input,
         world_state,
         CompactionTurnMetadata::new(
@@ -176,18 +208,22 @@ pub(crate) async fn run_compact_task(
             CompactionImplementation::Responses,
             CompactionPhase::StandaloneTurn,
         ),
+        CompactionReporting::Immediate,
     )
     .await?;
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_compact_task_inner(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
+    client_session: &mut ModelClientSession,
     input: Vec<ResolvedUserInput>,
     world_state: Arc<WorldState>,
     compaction_metadata: CompactionTurnMetadata,
+    reporting: CompactionReporting,
 ) -> CodexResult<bool> {
     let turn_context = Arc::clone(&step_context.turn);
     let trigger = compaction_metadata.trigger();
@@ -222,14 +258,16 @@ async fn run_compact_task_inner(
         Arc::clone(&sess),
         step_context,
         replacement_step_context,
+        client_session,
         input,
         world_state,
         compaction_metadata,
+        reporting,
     )
     .await;
     let status = compaction_status_from_result(&result);
     let codex_error = result.as_ref().err();
-    if result.is_ok() {
+    if result.is_ok() && !reporting.defers_post_compact_hooks() {
         let post_compact_outcome = run_post_compact_hooks(&sess, &turn_context, trigger).await;
         if let PostCompactHookOutcome::Stopped = post_compact_outcome {
             attempt
@@ -255,6 +293,7 @@ async fn run_compact_task_inner(
     // back to the root if the deadline permits its final answer.
     let result = sess.finish_compaction(&turn_context, phase, result.map(|_| true));
     if let Err(err) = &result
+        && reporting.emits_error()
         && !matches!(phase, CompactionPhase::PostTurn)
         && !matches!(err.details(), CodexErrorDetails::Interrupted)
         && !crate::tasks::ends_turn_as_interrupted(err)
@@ -273,16 +312,19 @@ async fn run_compact_task_inner_impl(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
+    client_session: &mut ModelClientSession,
     input: Vec<ResolvedUserInput>,
     world_state: Arc<WorldState>,
     compaction_metadata: CompactionTurnMetadata,
+    reporting: CompactionReporting,
 ) -> CodexResult<String> {
     let turn_context = Arc::clone(&step_context.turn);
     let mut request = crate::hook_runtime::sampling::SamplingRequest::new(
         codex_hooks::SamplingKind::ForegroundCompaction,
     );
     let compaction_item = TurnItem::ContextCompaction(ContextCompactionItem::new());
-    let defer_start = sess.defer_compaction_start(&turn_context, compaction_metadata.phase());
+    let defer_start = sess.defer_compaction_start(&turn_context, compaction_metadata.phase())
+        || reporting.defers_lifecycle();
     if !defer_start {
         sess.emit_turn_item_started(&turn_context, &compaction_item)
             .await;
@@ -307,13 +349,9 @@ async fn run_compact_task_inner_impl(
         fallback_instructions.text.clear();
     }
 
-    let mut retry_state = ResponsesStreamRetryState::default();
-    let mut audio_retries = 0;
-    let budget_audio =
-        crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
-    // Reuse one client session so turn-scoped state (sticky routing and websocket incremental
-    // request tracking) survives retries within this compact turn.
-    let mut client_session = sess.services.model_client.new_session();
+    let max_retries = turn_context.provider.info().stream_max_retries();
+    let mut retries = 0;
+    // Reuse the caller's route session so a failed candidate cannot cache its WebSocket.
     let compaction_response = loop {
         // Clone is required because of the loop
         let mut turn_input = history
@@ -355,36 +393,38 @@ async fn run_compact_task_inner_impl(
         let responses_metadata = sess
             .compaction_responses_metadata(&step_context, compaction_metadata)
             .await;
-        let mut prompt = Arc::new(prompt);
-        let attempt_result = loop {
-            let result = drain_to_completed(
-                &mut request,
-                &sess,
-                &step_context,
-                &mut client_session,
-                &responses_metadata,
-                &prompt,
-                compaction_metadata.phase(),
-            )
-            .await;
-            if budget_audio
-                && let Err(error) = &result
-                && crate::compact_audio::retry_compaction(
-                    error.details(),
-                    &mut audio_retries,
-                    turn_context.history_sequence_at_start,
-                    &mut Arc::make_mut(&mut prompt).input,
-                    &mut metadata,
-                )
-            {
-                client_session.discard_websocket_continuation("audio_retry");
-                continue;
-            }
-            break result;
-        };
+        let attempt_result = drain_to_completed(
+            &mut request,
+            &sess,
+            &step_context,
+            client_session,
+            &responses_metadata,
+            &Arc::new(prompt),
+            compaction_metadata.phase(),
+        )
+        .await;
 
         match attempt_result {
             Ok(response) => {
+                if !matches!(compaction_metadata.phase(), CompactionPhase::PostTurn) {
+                    sess.record_annotated_conversation_items(
+                        &turn_context,
+                        turn_context.model_info(),
+                        response
+                            .output
+                            .iter()
+                            .cloned()
+                            .map(|item| ResponseItemEnvelope {
+                                item,
+                                metadata: Some(CodexHarnessMetadata {
+                                    compaction_output: true,
+                                    ..Default::default()
+                                }),
+                            })
+                            .collect(),
+                    )
+                    .await;
+                }
                 break response;
             }
             Err(e) if matches!(e.details(), CodexErrorDetails::ContextWindowExceeded) => {
@@ -401,8 +441,17 @@ async fn run_compact_task_inner_impl(
                 return Err(e);
             }
             Err(e) => {
-                handle_response_stream_error(
-                    &mut retry_state,
+                if !reporting.emits_error() || retries >= max_retries {
+                    return Err(e);
+                }
+                retries += 1;
+                let Some(delay) = e.retry_delay(retries) else {
+                    return Err(e);
+                };
+                let retry_after = e.retry_after();
+                sess.notify_stream_error(
+                    turn_context.as_ref(),
+                    format!("Reconnecting... {retries}/{max_retries}"),
                     e,
                     &mut client_session,
                     &sess,
@@ -937,6 +986,7 @@ fn build_compacted_history_with_limit(
     history
 }
 
+/// Completed output kept separate from history until the caller commits the summary.
 struct CompactionResponse {
     response_id: String,
     output: Vec<ResponseItem>,
@@ -991,8 +1041,11 @@ async fn drain_to_completed(
             ));
         };
         match event {
-            // Keep each attempt isolated until the response completes successfully.
-            Ok(ResponseEvent::OutputItemDone(item)) => output.push(item),
+            Ok(ResponseEvent::OutputItemDone(item)) => {
+                // Failed routing candidates and post-turn compactions must leave both live
+                // history and the persisted rollout intact until the stream completes.
+                output.push(item);
+            }
             Ok(ResponseEvent::ServerReasoningIncluded(included)) => {
                 includes_reasoning = included;
             }
@@ -1005,22 +1058,6 @@ async fn drain_to_completed(
                 usage_metadata,
                 ..
             }) => {
-                if !matches!(phase, CompactionPhase::PostTurn) {
-                    for item in std::mem::take(&mut output) {
-                        sess.record_annotated_conversation_items(
-                            turn_context,
-                            turn_context.model_info(),
-                            vec![ResponseItemEnvelope {
-                                item,
-                                metadata: Some(CodexHarnessMetadata {
-                                    compaction_output: true,
-                                    ..Default::default()
-                                }),
-                            }],
-                        )
-                        .await;
-                    }
-                }
                 sess.record_observed_response_completed(
                     turn_context,
                     /*sampling_settings*/ None,
