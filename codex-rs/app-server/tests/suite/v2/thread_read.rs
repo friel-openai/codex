@@ -1046,6 +1046,22 @@ async fn paginated_stale_root_checkpoint_keeps_cursorless_turn_pages_complete() 
     assert_eq!(older_items.data[0].item.id(), "older-user");
     assert!(older_items.next_cursor.is_none());
 
+    let request = mcp
+        .send_thread_items_list_request(ThreadItemsListParams {
+            thread_id: thread_id.to_string(),
+            turn_id: Some("turn-91".to_string()),
+            cursor: Some(ThreadItemsListCursor::Anchor(ThreadItemsListAnchor::Item {
+                item_id: "older-user".to_string(),
+            })),
+            limit: Some(1),
+            sort_direction: Some(SortDirection::Desc),
+            defer_output: None,
+        })
+        .await?;
+    let anchored: ThreadItemsListResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request)).await??;
+    assert_eq!(anchored.data, inherited_items.data);
+
     append_neutral_token_count(&root).await?;
     assert!(!store.has_bounded_history_root_projection(thread_id).await?);
     let stale_items = read_items_page(
