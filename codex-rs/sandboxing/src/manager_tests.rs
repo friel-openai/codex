@@ -610,14 +610,14 @@ async fn native_launch_preserves_borrowed_proxy_credentials() -> anyhow::Result<
         (&stale, context.clone(), &stale),
         (&powershell, context, &powershell),
     ] {
-        let request = SandboxManager::new()
-            .transform(SandboxTransformRequest {
+        let prepare = || {
+            SandboxManager::new().transform(SandboxTransformRequest {
                 command: SandboxCommand {
                     program: "echo".into(),
                     args: vec![],
                     cwd: cwd.clone(),
                     env: env.clone(),
-                    managed_network: context,
+                    managed_network: context.clone(),
                     additional_permissions: None,
                 },
                 network: SandboxNetwork::new(
@@ -627,11 +627,21 @@ async fn native_launch_preserves_borrowed_proxy_credentials() -> anyhow::Result<
                 ),
                 windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 ..test_request(&cwd, &PermissionProfile::Disabled)
-            })?
-            .into_command_request()?;
+            })
+        };
+        let request = prepare()?.into_command_request()?;
         assert!(request.network.is_some());
         assert_eq!(request.network_environment_id.as_deref(), environment_id);
+        assert_eq!(request.environment_proxy_lease.is_some(), context.is_none());
         assert_eq!(&request.env, expected);
+        if context.is_none() {
+            assert_eq!(
+                prepare()?.into_direct_command().unwrap_err().kind(),
+                std::io::ErrorKind::Unsupported
+            );
+        } else {
+            prepare()?.into_direct_command()?;
+        }
     }
     #[cfg(unix)]
     {
@@ -1154,6 +1164,7 @@ fn windows_file_system_wrapper_materializes_inner_helper() {
         env: HashMap::from([("Path".to_string(), r"C:\Windows\System32".to_string())]),
         network: None,
         network_environment_id: None,
+        environment_proxy_lease: None,
         sandbox: SandboxType::WindowsRestrictedToken,
         windows_sandbox_level: WindowsSandboxLevel::RestrictedToken,
         permission_profile: policy.permissions,

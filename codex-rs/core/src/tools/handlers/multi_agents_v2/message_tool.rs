@@ -72,7 +72,11 @@ pub(super) async fn handle_message_string_tool(
         caller: session.thread_id,
         target: AgentTarget::Id(receiver_thread_id),
         resume_config,
-        input: AgentInput::Message { message, mode },
+        input: AgentInput::Message {
+            message,
+            mode,
+            source_tool_call_id: message_source_tool_call_id(&session, &call_id),
+        },
         start_options: TurnStartOptions {
             parent_turn_id: (mode == MessageDeliveryMode::TriggerTurn).then(|| turn.sub_id.clone()),
             root_turn_id: turn.turn_metadata_state.root_turn_id(),

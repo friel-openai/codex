@@ -65,7 +65,7 @@ async fn migration_replays_large_native_checkpoint_with_finite_history_base() {
             let mut retained = codex_rollout::RetainedContext::default();
             retained.record(
                 &answer,
-                &codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
+                &codex_thread_context_ids_test_support::thread_context_ids(),
             );
             let expected_answers =
                 serde_json::to_value(retained.verified_answers().collect::<Vec<_>>())

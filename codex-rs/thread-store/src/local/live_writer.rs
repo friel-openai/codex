@@ -857,25 +857,31 @@ async fn seal_realtime_records(
     items: Vec<RolloutItem>,
 ) -> ThreadStoreResult<()> {
     let mut cursor = store.live_writer_locks.lock(thread_id).await;
-    let (recorder, rollout_id, history_mode, seals) = {
+    let (recorder, _, history_mode, persistence_mode) = live_writer_parts(store, thread_id).await?;
+    let seals = {
         let entries = store.live_recorders.lock().await;
         let entry = entries
             .get(&thread_id)
             .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?;
-        (
-            entry.recorder.clone(),
-            entry.rollout_id,
-            entry.history_mode,
-            entry.realtime_seals.clone(),
-        )
+        Arc::clone(&entry.realtime_seals)
     };
     let mut seals = seals.lock_owned().await;
     if let Some(pending) = seals.pending.clone() {
-        recorder.flush().await.map_err(thread_store_io_error)?;
+        write_and_project_reserved(store, thread_id, RolloutWriteOp::Flush, None).await?;
         seals.pending = None;
         seals.committed.insert(pending);
     }
     if !seals.committed.contains(&id) {
+        if history_mode == ThreadHistoryMode::Legacy
+            && persistence_mode == ThreadPersistenceMode::Durable
+        {
+            restore_segmented_legacy_history_builder_if_needed(
+                store,
+                thread_id,
+                recorder.rollout_path(),
+            )
+            .await?;
+        }
         let mut items = into_persisted_rollout_items(items, history_mode);
         let next = codex_rollout::stamp_item_ordinals(*cursor, &mut items);
         recorder
@@ -884,21 +890,11 @@ async fn seal_realtime_records(
             .map_err(thread_store_io_error)?;
         *cursor = next;
         seals.pending = Some(id.clone());
-        recorder.flush().await.map_err(thread_store_io_error)?;
+        write_and_project_reserved(store, thread_id, RolloutWriteOp::Flush, None).await?;
         seals.pending = None;
         seals.committed.insert(id);
     }
-    if history_mode == ThreadHistoryMode::Paginated
-        && let Err(err) = super::thread_history_materialization::materialize_to_sqlite(
-            store,
-            rollout_id,
-            recorder.rollout_path(),
-        )
-        .await
-    {
-        warn!("failed to project durable rollout for {thread_id}: {err}");
-    }
-    sync_materialized_rollout_path(store, thread_id, recorder.rollout_path()).await
+    Ok(())
 }
 
 pub(super) async fn persist_thread(
