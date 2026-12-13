@@ -1,9 +1,14 @@
+mod retention;
 mod types;
 
 use std::collections::HashMap;
+use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
+use std::sync::PoisonError;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
@@ -12,6 +17,7 @@ pub(crate) use codex_code_mode_protocol::FunctionCallOutputContentItem as Output
 use opentelemetry::context::FutureExt;
 use serde_json::Value as JsonValue;
 use tokio::sync::Mutex;
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -35,6 +41,11 @@ use crate::cell_actor::CellHost;
 use crate::cell_actor::CellState;
 use crate::cell_actor::CellToolCall;
 use crate::cell_actor::CompletionCommit;
+use crate::cell_actor::CompletionDelivery;
+
+pub use self::retention::CompletedCellRetention;
+
+const MAX_EXPIRED_CELL_IDS: usize = 4096;
 
 type RuntimeEventFuture = Pin<Box<dyn Future<Output = Result<CellEvent, Error>> + Send + 'static>>;
 
@@ -52,6 +63,47 @@ struct Inner {
     shutdown_token: CancellationToken,
     task_failure_handler: Option<TaskFailureHandler>,
     next_cell_id: AtomicU64,
+    retention: Arc<CompletedCellRetention>,
+    retention_owner: Arc<()>,
+    expired_cells: StdMutex<ExpiredCells>,
+}
+
+/// Recently evicted IDs distinguish expiry from unknown or collected cells.
+#[derive(Default)]
+struct ExpiredCells {
+    ids: HashSet<CellId>,
+    order: VecDeque<CellId>,
+}
+
+impl Inner {
+    fn record_expired(&self, cell_id: CellId) {
+        let mut expired = self
+            .expired_cells
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if expired.ids.insert(cell_id.clone()) {
+            expired.order.push_back(cell_id);
+        }
+        while expired.order.len() > MAX_EXPIRED_CELL_IDS {
+            if let Some(old) = expired.order.pop_front() {
+                expired.ids.remove(&old);
+            }
+        }
+    }
+
+    fn missing_or_expired(&self, cell_id: &CellId) -> Error {
+        if self
+            .expired_cells
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ids
+            .contains(cell_id)
+        {
+            Error::ExpiredCell(cell_id.clone())
+        } else {
+            Error::MissingCell(cell_id.clone())
+        }
+    }
 }
 
 impl SessionRuntime {
@@ -60,8 +112,19 @@ impl SessionRuntime {
         Self::new_with_task_failure_handler(/*task_failure_handler*/ None)
     }
 
+    #[cfg(test)]
     pub(crate) fn new_with_task_failure_handler(
         task_failure_handler: Option<TaskFailureHandler>,
+    ) -> Self {
+        Self::new_with_retention(
+            task_failure_handler,
+            Arc::new(CompletedCellRetention::default()),
+        )
+    }
+
+    pub(crate) fn new_with_retention(
+        task_failure_handler: Option<TaskFailureHandler>,
+        retention: Arc<CompletedCellRetention>,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -71,6 +134,9 @@ impl SessionRuntime {
                 shutdown_token: CancellationToken::new(),
                 task_failure_handler,
                 next_cell_id: AtomicU64::new(1),
+                retention,
+                retention_owner: Arc::new(()),
+                expired_cells: StdMutex::new(ExpiredCells::default()),
             }),
         }
     }
@@ -119,9 +185,13 @@ impl SessionRuntime {
             .await
             .get(cell_id)
             .cloned()
-            .ok_or_else(|| Error::MissingCell(cell_id.clone()))?;
+            .ok_or_else(|| self.inner.missing_or_expired(cell_id))?;
         Ok(PendingEvent {
-            event: map_actor_event(cell_id.clone(), handle.observe(observation)),
+            event: map_actor_event(
+                Arc::clone(&self.inner),
+                cell_id.clone(),
+                handle.observe(observation),
+            ),
         })
     }
 
@@ -133,11 +203,11 @@ impl SessionRuntime {
             .await
             .get(cell_id)
             .cloned()
-            .ok_or_else(|| Error::MissingCell(cell_id.clone()))?;
+            .ok_or_else(|| self.inner.missing_or_expired(cell_id))?;
         handle
             .terminate()
             .await
-            .map_err(|error| actor_error(cell_id, error))
+            .map_err(|error| actor_error(&self.inner, cell_id, error))
     }
 
     pub(crate) async fn shutdown(&self) -> Result<(), Error> {
@@ -173,7 +243,7 @@ impl SessionRuntime {
             delegate,
             cell_id: cell_id.clone(),
             inner: Arc::clone(&self.inner),
-            execution_context: opentelemetry::Context::current(),
+            execution_context: StdMutex::new(Some(opentelemetry::Context::current())),
         });
         let mut cells = self.inner.cells.lock().await;
         if self.inner.shutdown_token.is_cancelled() {
@@ -205,7 +275,11 @@ impl SessionRuntime {
             });
         }
         drop(cells);
-        Ok(map_actor_event(cell_id, initial_event))
+        Ok(map_actor_event(
+            Arc::clone(&self.inner),
+            cell_id,
+            initial_event,
+        ))
     }
 
     fn begin_shutdown(&self) {
@@ -249,7 +323,7 @@ struct RuntimeCellHost<D: SessionRuntimeDelegate> {
     inner: Arc<Inner>,
     // Callbacks outlive the initial request and run in separate tasks. Preserve
     // their trace parent without retaining the request's tracing span.
-    execution_context: opentelemetry::Context,
+    execution_context: StdMutex<Option<opentelemetry::Context>>,
 }
 
 impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
@@ -258,6 +332,12 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
         invocation: CellToolCall,
         cancellation_token: CancellationToken,
     ) -> Result<CodeModeToolResult, String> {
+        let execution_context = self
+            .execution_context
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_default();
         self.delegate
             .invoke_tool(
                 NestedToolCall {
@@ -269,7 +349,7 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
                 },
                 cancellation_token,
             )
-            .with_context(self.execution_context.clone())
+            .with_context(execution_context)
             .await
     }
 
@@ -308,17 +388,50 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
         self.inner.cells.lock().await.remove(&self.cell_id);
         self.delegate.cell_closed(&self.cell_id);
     }
+
+    fn deliver_completion(
+        &self,
+        cell_state: &Arc<CellState>,
+        response_tx: Option<oneshot::Sender<Result<CellEvent, CellError>>>,
+    ) -> CompletionDelivery {
+        self.inner.retention.deliver_completion(
+            &self.inner,
+            &self.cell_id,
+            cell_state,
+            response_tx,
+            self.delegate.retained_result_metadata_bytes(&self.cell_id),
+        )
+    }
+
+    fn cell_stopped(&self) {
+        self.execution_context
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        self.delegate.cell_stopped(&self.cell_id);
+    }
 }
 
-fn map_actor_event(cell_id: CellId, event: CellEventFuture) -> RuntimeEventFuture {
-    Box::pin(async move { event.await.map_err(|error| actor_error(&cell_id, error)) })
+fn map_actor_event(
+    inner: Arc<Inner>,
+    cell_id: CellId,
+    event: CellEventFuture,
+) -> RuntimeEventFuture {
+    Box::pin(async move {
+        event
+            .await
+            .map_err(|error| actor_error(&inner, &cell_id, error))
+    })
 }
 
-fn actor_error(cell_id: &CellId, error: CellError) -> Error {
+fn actor_error(inner: &Inner, cell_id: &CellId, error: CellError) -> Error {
     match error {
         CellError::Busy => Error::BusyObserver(cell_id.clone()),
         CellError::AlreadyTerminating => Error::AlreadyTerminating(cell_id.clone()),
-        CellError::Closed => Error::ClosedCell(cell_id.clone()),
+        CellError::Closed => match inner.missing_or_expired(cell_id) {
+            Error::ExpiredCell(id) => Error::ExpiredCell(id),
+            _ => Error::ClosedCell(cell_id.clone()),
+        },
     }
 }
 
