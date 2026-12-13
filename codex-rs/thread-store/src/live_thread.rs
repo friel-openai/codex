@@ -473,6 +473,13 @@ impl LiveThread {
             .persist_appended_items(raw_items)
             .await
             .inspect_err(|error| {
+                // A stale or missing writer also means this handle lost its append.
+                // Never mark a replacement writer or a retryable metadata update.
+                if self.history_mode == ThreadHistoryMode::Paginated
+                    && let Some(writer) = &self.local_writer
+                {
+                    writer.write_failed.send_replace(true);
+                }
                 if self.local_writer.is_some()
                     && matches!(error, ThreadStoreError::ThreadNotFound { .. })
                 {
@@ -930,10 +937,10 @@ impl LiveThread {
     }
 
     fn ensure_persistence_available(&self, operation: &str) -> ThreadStoreResult<()> {
-        if self.persistence_restart_required.load(Ordering::Acquire) {
+        if self.persistence_restart_required() {
             return Err(ThreadStoreError::Conflict {
                 message: format!(
-                    "cannot {operation} for thread {}; checkpoint persistence is indeterminate and the thread must be restarted",
+                    "cannot {operation} for thread {}; history persistence is indeterminate and the thread must be restarted",
                     self.thread_id
                 ),
             });
@@ -941,12 +948,29 @@ impl LiveThread {
         Ok(())
     }
 
-    /// Returns whether checkpoint publication lost a durability acknowledgement.
+    /// Reports a failed local history write, independently of a checkpoint in progress.
+    pub fn write_failed(&self) -> bool {
+        self.local_writer
+            .as_ref()
+            .is_some_and(|writer| *writer.write_failed.borrow())
+    }
+
+    /// Waits for a failed write on this recorder, including across segment rotations.
+    pub async fn wait_for_write_failure(&self) {
+        let Some(writer) = &self.local_writer else {
+            return std::future::pending().await;
+        };
+        let mut failure = writer.write_failed.subscribe();
+        // The borrowed writer keeps the sender alive for the entire wait.
+        let _ = failure.wait_for(|failed| *failed).await;
+    }
+
+    /// Returns whether history publication lost a durability acknowledgement.
     ///
     /// Session code uses the same fence before starting a new turn so cancellation of the
     /// compaction caller cannot hide an indeterminate background publication.
     pub fn persistence_restart_required(&self) -> bool {
-        self.persistence_restart_required.load(Ordering::Acquire)
+        self.persistence_restart_required.load(Ordering::Acquire) || self.write_failed()
     }
 
     pub async fn load_history(
