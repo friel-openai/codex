@@ -1345,9 +1345,9 @@ impl RolloutRecorder {
         }))
     }
 
-    /// Drain pending items before stopping the writer task.
+    /// Drain pending items and sync the materialized rollout before stopping the writer task.
     ///
-    /// If draining fails, the writer stays alive so callers can continue retrying flush/shutdown.
+    /// On error the writer stays alive so callers can retry shutdown.
     pub async fn shutdown(&self) -> std::io::Result<()> {
         let (tx_done, rx_done) = oneshot::channel();
         match self.tx.send(RolloutCmd::Shutdown { ack: tx_done }).await {
@@ -1957,7 +1957,7 @@ struct RolloutWriterState {
     pending_items: Vec<RolloutItem>,
     /// A sealed V1 event requires a disk barrier, even if background append drained its item.
     realtime_sync_pending: bool,
-    /// Directory entries that must reach disk before the first realtime seal is acknowledged.
+    /// Directory entries to sync before acknowledging a realtime seal or shutdown.
     #[cfg(unix)]
     directories_to_sync: Vec<PathBuf>,
     meta: Option<SessionMeta>,
@@ -2021,18 +2021,8 @@ impl RolloutWriterState {
             return Ok(());
         }
         self.write_pending_with_recovery("flush").await?;
-        if self.realtime_sync_pending
-            && let Some(writer) = self.writer.as_mut()
-        {
-            writer.file.sync_data().await?;
-            #[cfg(unix)]
-            {
-                for directory in &self.directories_to_sync {
-                    tokio::fs::File::open(directory).await?.sync_all().await?;
-                }
-                self.directories_to_sync.clear();
-            }
-            self.realtime_sync_pending = false;
+        if self.realtime_sync_pending {
+            self.sync_rollout().await?;
         }
         Ok(())
     }
@@ -2041,7 +2031,27 @@ impl RolloutWriterState {
         if self.is_deferred() && self.pending_items.is_empty() {
             return Ok(());
         }
-        self.write_pending_with_recovery("shutdown").await
+        self.write_pending_with_recovery("shutdown").await?;
+        // Ordinary flushes make records visible to projection readers, not durable
+        // across reboot. Sync even if an earlier flush drained the entire queue.
+        self.sync_rollout().await
+    }
+
+    async fn sync_rollout(&mut self) -> std::io::Result<()> {
+        let writer = self
+            .writer
+            .as_ref()
+            .ok_or_else(|| IoError::other("rollout not open after flush"))?;
+        writer.file.sync_data().await?;
+        #[cfg(unix)]
+        {
+            for directory in &self.directories_to_sync {
+                tokio::fs::File::open(directory).await?.sync_all().await?;
+            }
+            self.directories_to_sync.clear();
+        }
+        self.realtime_sync_pending = false;
+        Ok(())
     }
 
     async fn write_pending_with_recovery(&mut self, operation: &str) -> std::io::Result<()> {
@@ -2288,18 +2298,48 @@ async fn open_rollout_for_append(
 }
 
 fn ensure_rollout_is_newline_terminated(file: &mut File) -> std::io::Result<()> {
-    if file.metadata()?.len() == 0 {
-        return Ok(());
-    }
-
-    file.seek(SeekFrom::End(-1))?;
-    let mut final_byte = [0];
-    file.read_exact(&mut final_byte)?;
-    if final_byte[0] != b'\n' {
+    if rollout_needs_newline_for_append(file)? {
         file.write_all(b"\n")?;
         file.flush()?;
     }
     Ok(())
+}
+
+/// A terminal NUL has no following record to verify its ordinal against. Adding
+/// a separator and a new record could make that gap look like verified padding.
+/// Check before changing even the separator, including after a failed retry
+/// that already wrote whitespace. Escaped JSON NULs contain no literal zero.
+pub(crate) fn rollout_needs_newline_for_append(file: &mut File) -> std::io::Result<bool> {
+    let len = file.metadata()?.len();
+    let mut end = len;
+    let mut needs_newline = false;
+    let mut buffer = [0; 4096];
+    while end > 0 {
+        let start = end.saturating_sub(buffer.len() as u64);
+        let chunk = &mut buffer[..(end - start) as usize];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(chunk)?;
+        if end == len {
+            needs_newline = chunk.last() != Some(&b'\n');
+        }
+        if let Some(index) = chunk
+            .iter()
+            .rposition(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+        {
+            if chunk[index] == 0 {
+                let offset = start + index as u64;
+                return Err(IoError::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "refusing to append: unresolved rollout tail ends in NUL at byte {offset} (length {len}); preserve the original and verify a backup before recovery"
+                    ),
+                ));
+            }
+            break;
+        }
+        end = start;
+    }
+    Ok(needs_newline)
 }
 
 struct JsonlWriter {
