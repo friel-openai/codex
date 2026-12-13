@@ -247,6 +247,89 @@ async fn shared_paginated_ancestors_are_inspected_once_per_startup_pass() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn repeated_selected_lineage_inspection_revalidates_changed_cutoff() {
+    let home = TempDir::new().expect("create Codex home");
+    let ancestor_id = ThreadId::new();
+    let ancestor = write_rollout(home.path(), ancestor_id, ThreadHistoryMode::Paginated);
+    let root_id = ThreadId::new();
+    let root = write_rollout(home.path(), root_id, ThreadHistoryMode::Paginated);
+    let contents = fs::read_to_string(&root).expect("read fork rollout");
+    let mut lines = contents.lines();
+    let mut head: serde_json::Value =
+        serde_json::from_str(lines.next().expect("session metadata")).expect("parse metadata");
+    head["payload"]["forked_from_id"] =
+        serde_json::to_value(ancestor_id).expect("serialize fork provenance");
+    let mut rewritten = serde_json::to_string(&head).expect("serialize metadata");
+    for line in lines {
+        rewritten.push('\n');
+        rewritten.push_str(line);
+    }
+    rewritten.push('\n');
+    fs::write(&root, rewritten).expect("write fork provenance");
+    let original_cutoff = HistoryPosition {
+        thread_id: ancestor_id,
+        end_ordinal_exclusive: 1,
+        end_byte_offset: 1,
+    };
+    set_history_base(&root, original_cutoff);
+    let mut cache = super::super::lineage::LineageInspectionCache::default();
+    let original =
+        super::super::lineage::contains_convertible_rollout_reference(home.path(), &root)
+            .await
+            .expect("inspect uncached lineage");
+    assert_eq!(
+        inspect_cached(home.path(), &root, &mut cache)
+            .await
+            .unwrap(),
+        original
+    );
+    let reads = cache.stats().source_reads;
+    assert_eq!(reads, 2);
+    assert_eq!(
+        inspect_cached(home.path(), &root, &mut cache)
+            .await
+            .unwrap(),
+        original
+    );
+    assert_eq!(cache.stats().source_reads, reads);
+
+    let changed_cutoff = HistoryPosition {
+        end_ordinal_exclusive: 2,
+        end_byte_offset: 2,
+        ..original_cutoff
+    };
+    set_history_base(&root, changed_cutoff);
+    assert_eq!(
+        codex_rollout::read_session_meta_line(&root)
+            .await
+            .expect("read changed root")
+            .meta
+            .history_base,
+        Some(changed_cutoff)
+    );
+    assert_eq!(
+        inspect_cached(home.path(), &root, &mut cache)
+            .await
+            .unwrap(),
+        super::super::lineage::contains_convertible_rollout_reference(home.path(), &root)
+            .await
+            .expect("inspect changed cutoff")
+    );
+    fs::remove_file(&ancestor).expect("remove inherited source");
+    assert!(
+        inspect_cached(home.path(), &root, &mut cache)
+            .await
+            .is_err()
+    );
+    assert!(
+        super::super::lineage::contains_convertible_rollout_reference(home.path(), &root)
+            .await
+            .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn cached_startup_inspection_detects_in_place_edits_and_replacements() {
     let home = TempDir::new().expect("create Codex home");
     let ancestor_id = ThreadId::new();

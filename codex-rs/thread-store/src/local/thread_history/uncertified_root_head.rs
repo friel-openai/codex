@@ -104,6 +104,8 @@ pub(in crate::local) async fn read_deferred_compacted_head(
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
         let file = std::fs::File::open(&path).ok()?;
+        #[cfg(test)]
+        super::test_observation::opened(&path);
         let source: Box<dyn Read> = match path.extension().and_then(|value| value.to_str()) {
             Some("zst") => Box::new(zstd::stream::read::Decoder::new(file).ok()?),
             Some("jsonl") => Box::new(file),
