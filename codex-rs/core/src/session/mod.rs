@@ -1558,6 +1558,12 @@ impl Session {
             dynamic_tools: Arc::from(dynamic_tools),
             user_shell_override,
         };
+        if isolation == codex_extension_api::SessionIsolation::Inherit
+            && let Some(environments) = &inherited_environments
+        {
+            session_configuration.default_secondary_environments =
+                environments.child_default_secondaries(&environment_manager);
+        }
         session_configuration
             .validate(&environment_selections)
             .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
@@ -3320,6 +3326,11 @@ impl Session {
                 self.services
                     .turn_environments
                     .revoke_active_initial_recovery();
+                for default in &state.session_configuration.default_secondary_environments {
+                    if let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default {
+                        original.revoke_inherited_authority();
+                    }
+                }
             }
             self.services
                 .turn_environments
@@ -5743,16 +5754,57 @@ impl Session {
             settings.model_info.as_ref(),
         );
         let session_telemetry = settings.telemetry(&turn_context.session_telemetry);
-        let environments = environments.or_cancel(cancellation_token).await?;
+        let mut environments = environments.or_cancel(cancellation_token).await?;
         // Deferred execution exposes readiness and failures through wait_for_environment.
         // Cold resume still admits required executors before the session is constructed.
         if !self.features.enabled(Feature::DeferredExecutor) {
             environments.ensure_registry_primary_ready()?;
         }
-        let inherited_environments = inherited_environments
+        let mut inherited_environments = inherited_environments
             .unwrap_or_else(|| environments.clone().without_initial_recovery());
+        // A recovered optional worker must not make an otherwise local step fail when
+        // its complete AGENTS.md cannot fit in the shared project instruction budget.
+        let mut preloaded_agents_md = None;
+        if environments.has_verified_secondary_instructions() {
+            loop {
+                let (result, warnings) = self
+                    .services
+                    .agents_md_manager
+                    .refresh(&turn_context.config, &environments)
+                    .or_cancel(cancellation_token)
+                    .await?;
+                self.emit_instruction_warnings(warnings).await;
+                match result {
+                    Ok(loaded) => {
+                        preloaded_agents_md = Some(loaded);
+                        break;
+                    }
+                    Err(error) => {
+                        let environment_id = match error.details() {
+                            CodexErrorDetails::Io(error) => error.get_ref()
+                                .and_then(|inner| inner.downcast_ref::<crate::agents_md::VerifiedInstructionBudgetExceeded>())
+                                .map(|budget| budget.environment_id.clone()),
+                            _ => None,
+                        };
+                        let Some(environment_id) = environment_id else {
+                            return Err(error);
+                        };
+                        if !environments.quarantine_instruction_budget(&environment_id) {
+                            return Err(error);
+                        }
+                        inherited_environments.quarantine_instruction_budget(&environment_id);
+                        self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
+                        self.emit_instruction_warnings(vec![error.to_string()])
+                            .await;
+                    }
+                }
+            }
+        }
         // Keep both preparation futures off caller stacks while they are live together.
         let load_agents_md = Box::pin(async {
+            if let Some(loaded) = preloaded_agents_md {
+                return Ok::<_, CodexErr>(loaded);
+            }
             let (loaded_agents_md, warnings) = self
                 .services
                 .agents_md_manager
