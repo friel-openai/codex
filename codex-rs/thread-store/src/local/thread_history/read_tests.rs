@@ -988,7 +988,7 @@ async fn rotated_source_verification_distinguishes_valid_rollback_from_missing_a
                     codex_protocol::protocol::ThreadRolledBackEvent { num_turns: 1 },
                 )),
             );
-            let (lines, _) = codex_rollout::RolloutRecorder::load_rollout_lines(&predecessor)
+            let (lines, _, _) = codex_rollout::RolloutRecorder::load_rollout_lines(&predecessor)
                 .await
                 .expect("valid predecessor parses");
             assert!(lines.iter().any(|line| matches!(
