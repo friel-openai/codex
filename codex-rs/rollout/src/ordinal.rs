@@ -6,6 +6,8 @@ use std::io::Seek;
 use std::io::SeekFrom;
 use std::path::Path;
 
+use codex_protocol::protocol::HistoryPosition;
+use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::ThreadHistoryMode;
 use serde::Deserialize;
 
@@ -69,14 +71,21 @@ impl RolloutOrdinalState {
 pub(crate) fn ordinal_state_for_rollout(
     file: &mut File,
     path: &Path,
+    checkpoint: Option<HistoryPosition>,
 ) -> io::Result<RolloutOrdinalState> {
-    let Some((history_mode, subagent_history_start_ordinal)) = read_history_metadata(file, path)?
+    let Some((first, meta)) = read_history_metadata(file, path)?
+        .filter(|(_, meta)| matches!(meta.history_mode, ThreadHistoryMode::Paginated))
     else {
+        if checkpoint.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cannot verify the paginated history checkpoint; preserve the rollout and history database before recovery",
+            ));
+        }
         return Ok(RolloutOrdinalState::Legacy);
     };
-    if matches!(history_mode, ThreadHistoryMode::Legacy) {
-        return Ok(RolloutOrdinalState::Legacy);
-    }
+    let subagent_history_start_ordinal = meta.subagent_history_start_ordinal;
+    let len = file.metadata()?.len();
 
     let mut scanner = ReverseJsonlScanner::new(file)?;
     let record = loop {
@@ -97,6 +106,28 @@ pub(crate) fn ordinal_state_for_rollout(
             path.display()
         ))
     })?;
+    if let Some(checkpoint) = checkpoint {
+        // Rotation reuses the active filename. Only a continuation whose local ordinals
+        // start beyond the checkpoint can have a shorter file without losing records.
+        let rotated = meta.history_base.is_some_and(|base| {
+            base.thread_id != checkpoint.thread_id
+                && first == Some(base.end_ordinal_exclusive)
+                && base.end_ordinal_exclusive > 0
+                && base.end_ordinal_exclusive >= checkpoint.end_ordinal_exclusive
+                && ordinal >= base.end_ordinal_exclusive
+        });
+        let next = ordinal.saturating_add(1);
+        if checkpoint.end_ordinal_exclusive > next || (checkpoint.end_byte_offset > len && !rotated)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "refusing to append: history checkpoint (byte {}, next ordinal {}) is ahead of the selected rollout (byte {len}, next ordinal {next}); preserve the rollout and history database including its WAL before recovery",
+                    checkpoint.end_byte_offset, checkpoint.end_ordinal_exclusive
+                ),
+            ));
+        }
+    }
     // Child records must start at `subagent_history_start_ordinal`. If initialization died while
     // copying the inherited parent records, resuming would append child records before that
     // boundary.
@@ -116,7 +147,7 @@ pub(crate) fn ordinal_state_for_rollout(
 fn read_history_metadata(
     file: &mut File,
     path: &Path,
-) -> io::Result<Option<(ThreadHistoryMode, Option<u64>)>> {
+) -> io::Result<Option<(Option<u64>, SessionMeta)>> {
     file.seek(SeekFrom::Start(0))?;
     let reader = BufReader::new(file);
     for line in reader.lines() {
@@ -142,10 +173,7 @@ fn read_history_metadata(
                 path.display()
             )));
         };
-        return Ok(Some((
-            session_meta.meta.history_mode,
-            session_meta.meta.subagent_history_start_ordinal,
-        )));
+        return Ok(Some((record.ordinal, session_meta.meta)));
     }
     Ok(None)
 }

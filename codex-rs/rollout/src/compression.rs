@@ -146,6 +146,13 @@ pub(crate) async fn materialize_rollout_for_append(
 
 /// Materializes a compressed rollout back to plain `.jsonl` for blocking append paths.
 pub(crate) fn materialize_rollout_for_append_blocking(path: &Path) -> io::Result<PathBuf> {
+    materialize_rollout_with_checkpoint(path, /*checkpoint*/ None)
+}
+
+pub(crate) fn materialize_rollout_with_checkpoint(
+    path: &Path,
+    checkpoint: Option<codex_protocol::protocol::HistoryPosition>,
+) -> io::Result<PathBuf> {
     let plain_path = plain_rollout_path(path);
     if plain_path.exists() {
         metrics::materialize("plain_exists");
@@ -192,7 +199,13 @@ pub(crate) fn materialize_rollout_for_append_blocking(path: &Path) -> io::Result
         access_metadata::copy(&input, output.as_file())?;
         stage = "verify";
         // Reject an unresolved tail before replacing the compressed original.
-        crate::recorder::rollout_needs_newline_for_append(&mut File::open(output.path())?)?;
+        {
+            let mut staged = File::open(output.path())?;
+            crate::recorder::rollout_needs_newline_for_append(&mut staged)?;
+            if checkpoint.is_some() {
+                crate::ordinal::ordinal_state_for_rollout(&mut staged, path, checkpoint)?;
+            }
+        }
         stage = "sync";
         output.as_file().sync_all()?;
         stage = "publish";
