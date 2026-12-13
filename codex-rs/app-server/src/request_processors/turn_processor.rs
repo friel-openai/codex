@@ -20,7 +20,6 @@ use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ImageReference as CoreImageReference;
 use codex_protocol::protocol::EnvironmentConfigState;
-use codex_protocol::protocol::RealtimeConversationVersion;
 use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::protocol::TurnSettingsUpdate;
 use codex_protocol::protocol::TurnSettingsUpdateOutcome;
@@ -416,7 +415,7 @@ impl TurnRequestProcessor {
         params: ThreadEnvironmentAttachParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let (_, thread) = self.load_thread(&params.thread_id).await?;
-        let environment = resolve_turn_environment_requests(
+        let environment = resolve_start_environment_requests(
             self.thread_manager.as_ref(),
             Some(vec![TurnEnvironmentParams {
                 environment_id: params.environment_id,

@@ -518,6 +518,11 @@ impl LocalThreadStore {
         self.state_db.clone()
     }
 
+    // Optional metadata must not compete with ordinary history on shared NFS storage.
+    pub async fn turn_metadata_enabled(&self) -> bool {
+        self.state_db.is_some() && matches!(self.config.sqlite.is_nfs().await, Ok(false))
+    }
+
     /// Finds existing turns for saved-runtime recovery without loading their items.
     /// An incomplete projection cannot prove absence, so repair it once before querying.
     pub async fn existing_history_turns(
@@ -1702,6 +1707,29 @@ impl LocalThreadStore {
         self.await_automatic_rollout_migration_for_history_page(params.thread_id)
             .await?;
         thread_history::list_turns(self, params).await
+    }
+
+    /// Reads each completed turn's source position in the same snapshot as its summary.
+    pub async fn list_turns_with_sources(
+        &self,
+        params: ListTurnsParams,
+        turn_id: Option<&str>,
+    ) -> ThreadStoreResult<TurnPage> {
+        self.await_automatic_rollout_migration_for_history_page(params.thread_id)
+            .await?;
+        let options = thread_history::TurnReadOptions {
+            include_sources: self.turn_metadata_enabled().await,
+            turn_id,
+        };
+        let page = thread_history::list_turns_with_options(self, params, options).await?;
+        if let Some(turn_id) = turn_id
+            && page.turns.is_empty()
+        {
+            return Err(ThreadStoreError::InvalidRequest {
+                message: format!("turn not found: {turn_id}"),
+            });
+        }
+        Ok(page)
     }
 
     /// Prepares migration and the history index used by Paginated resume cursors.

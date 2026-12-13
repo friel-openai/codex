@@ -4490,7 +4490,8 @@ impl Config {
 
         let custom_models = resolve_custom_models(cfg.custom_models)?;
 
-        let model_provider_id = config_layer_stack.required_model_provider().map(str::to_string)
+        model_providers.retain(|id, _| requirements_toml.allows_model_provider(id));
+        let mut model_provider_id = config_layer_stack.required_model_provider().map(str::to_string)
             .or(model_provider)
             .or(cfg.model_provider)
             .unwrap_or_else(|| OPENAI_PROVIDER_ID.to_owned());

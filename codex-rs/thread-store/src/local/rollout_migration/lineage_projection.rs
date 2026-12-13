@@ -117,6 +117,7 @@ pub(super) async fn try_project_staged_targets(
                 return Ok(false);
             }
             let line = ProjectedRolloutLine {
+                verifiable: false,
                 ordinal: record.ordinal,
                 start_byte_offset: offset,
                 end_byte_offset: next_offset,

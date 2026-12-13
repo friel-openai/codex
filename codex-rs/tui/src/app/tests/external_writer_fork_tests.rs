@@ -31,6 +31,7 @@ async fn native_external_fork_fixture(
         &codex_rollout::RolloutItem::EventMsg(EventMsg::TurnComplete(
             codex_protocol::protocol::TurnCompleteEvent {
                 turn_id: "saved-turn".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 last_agent_message: None,
                 error: None,
@@ -407,6 +408,7 @@ async fn external_writer_paginated_fork_rpc_preserves_history_cutoff_and_source_
             serde_json::to_value(aborted)?,
             serde_json::to_value(codex_protocol::protocol::TurnAbortedEvent {
                 turn_id: None,
+                client_turn_id: None,
                 root_turn_id: None,
                 reason: codex_protocol::protocol::TurnAbortReason::Interrupted,
                 error: None,

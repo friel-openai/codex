@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
+use std::sync::Weak;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -43,8 +44,14 @@ pub(crate) struct SessionRegistry {
 struct SessionEntry {
     session_id: String,
     process: ProcessHandler,
-    attachment: StdMutex<AttachmentState>,
     selected_worker_candidates: StdMutex<SelectedWorkerCandidates>,
+    attachment: StdMutex<SessionAttachment>,
+}
+
+struct SessionAttachment {
+    owner: AttachmentState,
+    // The resume future holds the claim. Cancellation releases it automatically.
+    pending: Weak<DirectNoiseAttachment>,
 }
 
 enum AttachmentState {
@@ -98,32 +105,46 @@ impl SessionRegistry {
         direct_attachment: Option<DirectNoiseAttachment>,
     ) -> Result<SessionHandle, JSONRPCErrorError> {
         let connection_id = ConnectionId(Uuid::new_v4());
-        let outcome = {
-            let mut sessions = self.sessions.lock().await;
-            if self.closed.load(Ordering::Acquire) {
-                return Err(invalid_request(
-                    "executor session registry is shut down".to_string(),
-                ));
-            }
-            if let Some(session_id) = resume_session_id {
-                let entry = sessions
-                    .get(&session_id)
-                    .cloned()
-                    .ok_or_else(|| invalid_request(format!("unknown session id {session_id}")))?;
-                if entry.is_expired(tokio::time::Instant::now()) {
-                    let entry = sessions.remove(&session_id).ok_or_else(|| {
+        let entry = if let Some(session_id) = resume_session_id {
+            let direct_resume = direct_attachment.map(Arc::new);
+            let mut waited_for_detach = false;
+            loop {
+                let (entry, outcome) = {
+                    let mut sessions = self.sessions.lock().await;
+                    if self.closed.load(Ordering::Acquire) {
+                        return Err(invalid_request(
+                            "executor session registry is shut down".to_string(),
+                        ));
+                    }
+                    let entry = sessions.get(&session_id).cloned().ok_or_else(|| {
                         invalid_request(format!("unknown session id {session_id}"))
                     })?;
-                    entry.close();
-                    Ok(AttachOutcome::Expired { session_id, entry })
-                } else if entry.has_active_connection() {
-                    Err(session_already_attached(format!(
-                        "session {session_id} is already attached to another connection"
-                    )))
-                } else {
-                    entry.process.set_notification_sender(Some(notifications));
-                    entry.attach(connection_id);
-                    Ok(AttachOutcome::Attached(entry))
+                    let outcome = entry.try_resume(
+                        connection_id,
+                        direct_resume.as_ref(),
+                        &notifications,
+                        waited_for_detach,
+                    )?;
+                    if matches!(outcome, ResumeOutcome::Expired) {
+                        sessions.remove(&session_id);
+                        entry.close();
+                    }
+                    (entry, outcome)
+                };
+                match outcome {
+                    ResumeOutcome::Attached => break entry,
+                    ResumeOutcome::WaitForDetach(detached) => {
+                        waited_for_detach = true;
+                        detached.cancelled().await;
+                    }
+                    ResumeOutcome::Expired => {
+                        record_recovery_retention_expired(
+                            "detached_session_resume",
+                            DETACHED_SESSION_TTL,
+                        );
+                        entry.process.shutdown().await;
+                        return Err(invalid_request(format!("unknown session id {session_id}")));
+                    }
                 }
             }
         } else {
@@ -139,10 +160,13 @@ impl SessionRegistry {
                 connection_id,
                 direct_attachment,
             ));
-            self.sessions
-                .lock()
-                .await
-                .insert(session_id, Arc::clone(&entry));
+            let mut sessions = self.sessions.lock().await;
+            if self.closed.load(Ordering::Acquire) {
+                return Err(invalid_request(
+                    "executor session registry is shut down".to_string(),
+                ));
+            }
+            sessions.insert(session_id, Arc::clone(&entry));
             entry
         };
 
@@ -223,7 +247,13 @@ impl SessionEntry {
         Self {
             session_id,
             process,
-            attachment: StdMutex::new(AttachmentState::Attached { connection_id }),
+            attachment: StdMutex::new(SessionAttachment {
+                owner: AttachmentState::Attached {
+                    connection_id,
+                    direct_attachment,
+                },
+                pending: Weak::new(),
+            }),
             selected_worker_candidates: StdMutex::new(SelectedWorkerCandidates::default()),
         }
     }
@@ -239,11 +269,61 @@ impl SessionEntry {
             .attachment
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A fresh same-harness request can replace a pending claim. A waiter
+        // must still own that exact claim when it wakes, even if its successor
+        // has already detached or canceled.
+        let pending_blocks_resume = match (attachment.pending.upgrade(), direct_resume) {
+            (Some(pending), Some(resume)) if waited_for_detach => !Arc::ptr_eq(&pending, resume),
+            (Some(pending), Some(resume)) => pending.harness_key != resume.harness_key,
+            (Some(_), None) => true,
+            (None, _) => waited_for_detach,
+        };
+        let busy = || {
+            session_already_attached(format!(
+                "session {} is already attached to another connection",
+                self.session_id
+            ))
+        };
+        match (&attachment.owner, direct_resume) {
+            (AttachmentState::Detached { expires_at, .. }, _)
+                if tokio::time::Instant::now() >= *expires_at =>
+            {
+                return Ok(ResumeOutcome::Expired);
+            }
+            (AttachmentState::Closed, _) => return Err(busy()),
+            _ if pending_blocks_resume => return Err(busy()),
+            (
+                AttachmentState::Attached {
+                    direct_attachment: Some(previous),
+                    ..
+                },
+                Some(replacement),
+            ) if replacement.harness_key == previous.harness_key => {
+                // The old dispatcher drains received replies and stops its
+                // requests before detaching and releasing ownership.
+                if let Some(disconnect) = previous.disconnect.upgrade() {
+                    disconnect.send_replace(true);
+                }
+                let detached = previous.detached.clone();
+                attachment.pending = Arc::downgrade(replacement);
+                return Ok(ResumeOutcome::WaitForDetach(detached));
+            }
+            (AttachmentState::Attached { .. }, _) => return Err(busy()),
+            (AttachmentState::Detached { .. }, _) => {}
+        }
+
         self.selected_worker_candidates
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .revoke();
-        *attachment = AttachmentState::Attached { connection_id };
+        self.process
+            .set_notification_sender(Some(notifications.clone()));
+        attachment.owner = AttachmentState::Attached {
+            connection_id,
+            direct_attachment: direct_resume.map(Arc::as_ref).cloned(),
+        };
+        attachment.pending = Weak::new();
+        Ok(ResumeOutcome::Attached)
     }
 
     fn close(&self) {
@@ -255,7 +335,14 @@ impl SessionEntry {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .revoke();
-        *attachment = AttachmentState::Closed;
+        if let AttachmentState::Attached {
+            direct_attachment: Some(direct),
+            ..
+        } = &attachment.owner
+        {
+            direct.detached.cancel();
+        }
+        attachment.owner = AttachmentState::Closed;
     }
 
     fn detach(&self, connection_id: ConnectionId) -> bool {
@@ -279,6 +366,9 @@ impl SessionEntry {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .revoke();
 
+        let detached = direct_attachment
+            .as_ref()
+            .map(|direct| direct.detached.clone());
         self.process.set_notification_sender(/*notifications*/ None);
         attachment.owner = AttachmentState::Detached {
             connection_id,
@@ -346,7 +436,7 @@ impl SessionHandle {
             return None;
         }
         let attachment = self.entry.attachment.lock().ok()?;
-        if !matches!(*attachment, AttachmentState::Attached { connection_id } if connection_id == self.connection_id)
+        if !matches!(attachment.owner, AttachmentState::Attached { connection_id, .. } if connection_id == self.connection_id)
         {
             return None;
         }
@@ -384,7 +474,7 @@ impl SessionHandle {
         operation: SelectedWorkerOperation,
     ) -> Option<SelectedWorkerAdmissionToken> {
         let attachment = self.entry.attachment.lock().ok()?;
-        if !matches!(*attachment, AttachmentState::Attached { connection_id } if connection_id == self.connection_id)
+        if !matches!(attachment.owner, AttachmentState::Attached { connection_id, .. } if connection_id == self.connection_id)
         {
             return None;
         }

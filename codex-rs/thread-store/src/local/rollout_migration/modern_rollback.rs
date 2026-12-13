@@ -1258,6 +1258,7 @@ mod tests {
     fn empty_modern_metadata_does_not_restore_older_values() {
         let mut base = checkpoint();
         base.resume_metadata = Some(CompactionResumeMetadata {
+            spawn_environment_grant: None,
             next_item_ordinal: None,
             observation_clock_floor_ms: None,
             rejected_audio_file_ids: Default::default(),
