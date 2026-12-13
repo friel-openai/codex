@@ -37,10 +37,135 @@ async fn repair_rejects_ambiguous_compressed_source_without_touching_either_copy
     std::fs::write(&plain, b"different plain bytes").unwrap();
     let compressed_bytes = zstd::encode_all(b"selected compressed bytes".as_slice(), 0).unwrap();
     std::fs::write(&compressed, &compressed_bytes).unwrap();
-    let result = repair_compatibility_history_before_access(&store, ThreadId::new(), &compressed).await;
-    assert!(matches!(result, Err(crate::ThreadStoreError::Conflict { .. })));
+    let result =
+        repair_compatibility_history_before_access(&store, ThreadId::new(), &compressed).await;
+    assert!(matches!(
+        result,
+        Err(crate::ThreadStoreError::Conflict { .. })
+    ));
     assert_eq!(std::fs::read(&plain).unwrap(), b"different plain bytes");
     assert_eq!(std::fs::read(&compressed).unwrap(), compressed_bytes);
+}
+
+#[tokio::test]
+async fn mutable_compatibility_scan_validates_root_under_ownership_once() {
+    let home = TempDir::new().unwrap();
+    let thread_id = ThreadId::new();
+    let source = supervisor_rollout(
+        thread_id,
+        Some(SegmentId::new()),
+        "gAAAAABqfQkApRY563QcNHss2A4AKN3hJ027UTP8TRjRMwBjGzwdQ1xZ-6mLXPG8wa8TVLFB3ggULSAKlfpl7C4YbWdR4_R28-k0urBPtKk2Amtf8DdoShe_vVF4ffJ0XoIvR1ryVWmP",
+    );
+    let path = write_rollout(home.path(), thread_id, &source);
+    let store = LocalThreadStore::new(test_config(home.path()), None);
+    let scans = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let access = super::goal_supervisor_runtime_repair::TEST_REPAIR_ROOT_SCANS
+        .scope(
+            scans.clone(),
+            repair_compatibility_history_before_access(&store, thread_id, &path),
+        )
+        .await
+        .unwrap();
+    assert_eq!(scans.load(std::sync::atomic::Ordering::SeqCst), 1);
+    drop(access);
+    assert_eq!(std::fs::read(path).unwrap(), source);
+}
+
+#[tokio::test]
+async fn mutable_busy_writer_precedes_malformed_reference_error() {
+    let home = TempDir::new().unwrap();
+    let thread_id = ThreadId::new();
+    let source = active_reference_rollout(
+        thread_id,
+        SegmentId::new(),
+        RolloutReferenceItem {
+            rollout_id: Some(thread_id),
+            rollout_path: home.path().join("missing.jsonl"),
+            thread_id: None,
+            rollout_timestamp: None,
+            segment_id: Some(SegmentId::new()),
+            max_depth: DEFAULT_ROLLOUT_REFERENCE_DEPTH,
+            nth_user_message: None,
+            compacted_replacement_history_filter_texts: None,
+        },
+    );
+    let path = write_rollout(home.path(), thread_id, &source);
+    let store = LocalThreadStore::new(test_config(home.path()), None);
+    let other = LocalThreadStore::new(test_config(home.path()), None);
+    let writer = other.acquire_writer_lock(thread_id).unwrap();
+    let error = repair_compatibility_history_before_access(&store, thread_id, &path)
+        .await
+        .expect_err("busy writer");
+    let expected = format!("thread {thread_id} already has an active writer");
+    assert!(
+        matches!(&error, crate::ThreadStoreError::Conflict { message } if message == &expected),
+        "unexpected error: {error}"
+    );
+    drop(writer);
+    let error = repair_compatibility_history_before_access(&store, thread_id, &path)
+        .await
+        .expect_err("malformed reference");
+    assert!(
+        matches!(&error, crate::ThreadStoreError::InvalidRequest { message } if message.contains("missing thread_id")),
+        "unexpected error: {error}"
+    );
+    assert_eq!(std::fs::read(path).unwrap(), source);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn mutable_root_replaced_by_dirty_immutable_before_ownership_fails_closed() {
+    let home = TempDir::new().unwrap();
+    let thread_id = ThreadId::new();
+    let segment_id = SegmentId::new();
+    let clean = supervisor_rollout(
+        thread_id,
+        Some(segment_id),
+        "gAAAAABqfQkApRY563QcNHss2A4AKN3hJ027UTP8TRjRMwBjGzwdQ1xZ-6mLXPG8wa8TVLFB3ggULSAKlfpl7C4YbWdR4_R28-k0urBPtKk2Amtf8DdoShe_vVF4ffJ0XoIvR1ryVWmP",
+    );
+    let dirty = supervisor_rollout(
+        thread_id,
+        Some(segment_id),
+        "synthetic poisoned supervisor instruction",
+    );
+    let path = write_rollout(home.path(), thread_id, &clean);
+    let immutable = write_immutable_rollout(home.path(), thread_id, segment_id, &dirty);
+    let pause = std::sync::Arc::new(
+        super::goal_supervisor_runtime_repair::TestRepairPreflightPause::default(),
+    );
+    let store = LocalThreadStore::new(test_config(home.path()), None);
+    let child_pause = pause.clone();
+    let child_path = path.clone();
+    let task = tokio::spawn(async move {
+        super::goal_supervisor_runtime_repair::TEST_REPAIR_PREFLIGHT_PAUSE
+            .scope(child_pause, async move {
+                repair_compatibility_history_before_access(&store, thread_id, &child_path)
+                    .await
+                    .map(drop)
+            })
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), pause.paused.notified())
+        .await
+        .unwrap();
+    let directory = path.parent().unwrap();
+    let moved = directory.with_file_name("13-before-replacement");
+    std::fs::rename(directory, &moved).unwrap();
+    std::os::unix::fs::symlink(immutable.parent().unwrap(), directory).unwrap();
+    pause.resume.notify_one();
+    let error = task
+        .await
+        .unwrap()
+        .expect_err("dirty immutable replacement must fail closed");
+    assert!(
+        error.to_string().contains("immutable"),
+        "unexpected error: {error}"
+    );
+    assert_eq!(std::fs::read(immutable).unwrap(), dirty);
+    assert_eq!(
+        std::fs::read(moved.join(path.file_name().unwrap())).unwrap(),
+        clean
+    );
 }
 
 fn supervisor_rollout(
@@ -610,6 +735,14 @@ async fn dirty_immutable_root_fails_closed_without_mutation() {
         "unexpected immutable-root error: {error}"
     );
     assert_eq!(std::fs::read(path).expect("reread immutable"), source);
+    assert!(
+        !home
+            .path()
+            .join("thread-writer-locks")
+            .join(format!("{thread_id}.lock"))
+            .exists(),
+        "dirty immutable root must be rejected before writer reservation"
+    );
 }
 
 #[tokio::test]
