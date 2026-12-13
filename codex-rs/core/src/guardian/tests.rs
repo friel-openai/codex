@@ -260,6 +260,199 @@ async fn review_returns_assessment_for_prepared_action() -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn hold_executor_inventory(
+    listener: tokio::net::TcpListener,
+    discovered: tokio::sync::mpsc::UnboundedSender<String>,
+) -> anyhow::Result<()> {
+    use codex_exec_server::CAPABILITIES_DISCOVER_V2_METHOD;
+    use codex_exec_server::CAPABILITY_ROOTS_DISCOVER_METHOD;
+    use futures::SinkExt;
+    use futures::StreamExt;
+    use serde_json::json;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (stream, _) = listener.accept().await?;
+    let mut socket = tokio_tungstenite::accept_async(stream).await?;
+    let info = json!({
+        "shell": {"name": "bash", "path": "/bin/bash"},
+        "executorVersion": "0.174.0",
+        "capabilities": {"capabilityDiscoveryV2": true, "capabilityDiscoverySandbox": true},
+    });
+    while let Some(frame) = socket.next().await {
+        let Message::Text(text) = frame? else {
+            continue;
+        };
+        let request: serde_json::Value = serde_json::from_str(&text)?;
+        let result = match request["method"].as_str() {
+            Some("initialize") => json!({"sessionId": "worker", "environmentInfo": info}),
+            Some("initialized") => continue,
+            Some("environment/info") => info.clone(),
+            Some(method @ (CAPABILITIES_DISCOVER_V2_METHOD | CAPABILITY_ROOTS_DISCOVER_METHOD)) => {
+                // Hold only the inventory reply. The executor stays connected and ready.
+                discovered.send(method.to_owned())?;
+                continue;
+            }
+            other => anyhow::bail!("unexpected worker request: {other:?}"),
+        };
+        socket
+            .send(Message::Text(
+                json!({"id": request["id"], "result": result})
+                    .to_string()
+                    .into(),
+            ))
+            .await?;
+    }
+    Ok(())
+}
+
+#[test_case::test_case(false; "selected_root")]
+#[test_case::test_case(true; "executor_inventory")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn isolated_review_does_not_wait_for_executor_inventory(v2: bool) -> anyhow::Result<()> {
+    use codex_protocol::capabilities::CapabilityRootLocation;
+    use codex_protocol::capabilities::SelectedCapabilityRoot;
+
+    skip_if_no_network!(Ok(()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("ws://{}", listener.local_addr()?);
+    let (discovered, mut discovery) = tokio::sync::mpsc::unbounded_channel();
+    let mut worker = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(
+        hold_executor_inventory(listener, discovered),
+    ));
+
+    let server = start_mock_server().await;
+    let denial = r#"{"risk_level":"high","user_authorization":"low","outcome":"deny","rationale":"not requested"}"#;
+    let responses = mount_sse_sequence(
+        &server,
+        [r#"{"outcome":"allow"}"#, denial]
+            .into_iter()
+            .enumerate()
+            .map(|(index, assessment)| {
+                let id = format!("review-{index}");
+                sse(vec![
+                    ev_response_created(&id),
+                    ev_assistant_message("assessment", assessment),
+                    ev_completed(&id),
+                ])
+            })
+            .collect(),
+    )
+    .await;
+    let (session, mut turn) = guardian_test_session_and_turn(&server).await;
+    let config = Arc::make_mut(&mut Arc::get_mut(&mut turn).unwrap().config);
+    let expected_method = if v2 {
+        config
+            .features
+            .enable(Feature::ExecutorCapabilityDiscoveryV2)?;
+        codex_exec_server::CAPABILITIES_DISCOVER_V2_METHOD
+    } else {
+        config
+            .features
+            .disable(Feature::ExecutorCapabilityDiscoveryV2)?;
+        config
+            .features
+            .enable(Feature::ExecutorCapabilityDiscovery)?;
+        codex_exec_server::CAPABILITY_ROOTS_DISCOVER_METHOD
+    };
+    seed_guardian_parent_history(&session, &turn).await;
+    let environments = &session.services.turn_environments;
+    environments.environment_manager().upsert_environment(
+        "secondary".into(),
+        url,
+        /*connect_timeout*/ None,
+    )?;
+    let primary = turn.initial_environments.primary().unwrap();
+    let local = primary.selection();
+    let mut secondary = local.clone();
+    secondary.environment_id = "secondary".into();
+    let mut owner = primary.config().clone();
+    let denied = test_path_buf("/private-on-secondary").abs();
+    owner.selected_capability_roots = vec![SelectedCapabilityRoot {
+        id: "secondary-plugins".into(),
+        location: CapabilityRootLocation::Environment {
+            environment_id: secondary.environment_id.clone(),
+            path: secondary.cwd.clone(),
+        },
+    }];
+    owner.permission_profile =
+        PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+            &FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry::new(
+                FileSystemPath::Path {
+                    path: PathUri::from_abs_path(&denied),
+                },
+                FileSystemAccessMode::Deny,
+            )]),
+            NetworkSandboxPolicy::Restricted,
+        ));
+    secondary.config = codex_protocol::protocol::EnvironmentConfigState::Ready(owner);
+    environments.activate_selections(&[local, secondary]);
+    let mut context = GuardianReviewContext::from(&turn);
+    context.environments = environments.snapshot().await;
+    assert_eq!(context.environments.turn_environments().count(), 2);
+    // Like an issuing step, supply the already loaded project instructions.
+    context.project_instructions = Some(Arc::default());
+
+    // The ordinary parent must still discover the worker's capabilities.
+    let parent = session.runtime_mcp_config(&turn.config);
+    tokio::pin!(parent);
+    tokio::select! {
+        result = &mut worker => panic!("executor exited: {result:?}"),
+        _ = &mut parent => panic!("parent skipped executor discovery"),
+        started = discovery.recv() => assert_eq!(started.as_deref(), Some(expected_method)),
+        _ = tokio::time::sleep(Duration::from_secs(10)) => panic!("parent did not request discovery"),
+    }
+    let mut remote = guardian_exec_command_request("remote");
+    let GuardianApprovalRequest::ExecCommand { environment_id, .. } = &mut remote else {
+        unreachable!()
+    };
+    *environment_id = "secondary".into();
+    let mut missing = context.clone();
+    missing.environments.environments.truncate(1);
+    for (id, context, request) in [
+        (
+            "desktop",
+            context.clone(),
+            guardian_mcp_request("desktop", "send"),
+        ),
+        ("denied", context, remote.clone()),
+        ("unavailable", missing, remote),
+    ] {
+        let review = review_approval_request(
+            &session,
+            context,
+            id.into(),
+            request,
+            ApprovalRequestReasons::default(),
+        );
+        let decision = tokio::select! {
+            result = &mut worker => panic!("executor exited: {result:?}"),
+            result = review => result,
+            extra = discovery.recv() => panic!("reviewer requested executor discovery: {extra:?}"),
+            _ = tokio::time::sleep(Duration::from_secs(15)) => panic!("review did not complete"),
+        };
+        if id == "desktop" {
+            assert_eq!(decision, ReviewDecision::Approved);
+        } else {
+            assert!(
+                matches!(decision, ReviewDecision::Denied { .. }),
+                "{decision:?}"
+            );
+        }
+    }
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].body_json()["client_metadata"]["thread_id"].is_string());
+    assert_eq!(
+        requests[0].body_json()["client_metadata"]["thread_id"],
+        requests[1].body_json()["client_metadata"]["thread_id"],
+    );
+    assert!(
+        serde_json::to_string(&requests[0].input())?.contains("Please check the repo visibility")
+    );
+    assert!(serde_json::to_string(&requests[1].input())?.contains("private-on-secondary"));
+    Ok(())
+}
+
 fn guardian_mcp_request(server: &str, tool_name: &str) -> GuardianApprovalRequest {
     GuardianApprovalRequest::McpToolCall {
         id: "mcp-1".to_string(),

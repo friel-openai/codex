@@ -880,7 +880,7 @@ impl Session {
         &self,
         environments: &TurnEnvironmentSnapshot,
     ) -> Vec<ResolvedSelectedCapabilityRoot> {
-        if self.skip_executor_capability_discovery {
+        if !self.discover_executor_capabilities {
             return Vec::new();
         }
         let captured_environments = environments.captured_environments();
