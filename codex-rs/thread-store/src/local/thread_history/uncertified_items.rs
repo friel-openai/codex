@@ -2853,6 +2853,233 @@ fn warn_verified_padding(rollout_id: ThreadId, count: usize, last: (u64, u64)) {
     );
 }
 
+fn aligned_zero_padding(body: &[u8], newline: u64) -> bool {
+    !body.is_empty()
+        && body.len() < 4096
+        && newline.is_multiple_of(4096)
+        && body.iter().all(|b| *b == 0)
+}
+
+fn unterminated_zeros(end: u64) -> String {
+    format!(
+        "unterminated zero bytes through exclusive offset {end}; no complete next ordinal to verify. Preserve the rollout and check for an interrupted write"
+    )
+}
+
+impl LocalThreadStore {
+    /// Load the active root for compatibility pages. The reverse reader also falls
+    /// back here on a rejected record. Never apply this to an ancestor: only its
+    /// selected prefix is visible, and the reference reader enforces that cutoff.
+    pub async fn load_history_window_lines(
+        path: &Path,
+    ) -> io::Result<Vec<codex_rollout::RolloutLine>> {
+        let before = HistoryWindowRoot::capture(path).await;
+        match load_selected_window(path, before).await {
+            // Compression can replace the plain name between selection and open.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                load_selected_window(path, HistoryWindowRoot::capture(path).await).await
+            }
+            result => result,
+        }
+    }
+}
+
+async fn load_selected_window(
+    path: &Path,
+    before: Option<HistoryWindowRoot>,
+) -> io::Result<Vec<codex_rollout::RolloutLine>> {
+    let (lines, _, rejected) = match &before {
+        Some(root) => codex_rollout::RolloutRecorder::load_rollout_lines_exact(&root.path).await?,
+        None => codex_rollout::RolloutRecorder::load_rollout_lines(path).await?,
+    };
+    if rejected == 0 {
+        return Ok(lines);
+    }
+    let Some(codex_rollout::RolloutItem::SessionMeta(meta)) = lines.first().map(|line| &line.item)
+    else {
+        return Ok(lines);
+    };
+    if meta.meta.history_mode != ThreadHistoryMode::Paginated {
+        return Ok(lines);
+    }
+
+    // Only rejected roots need a second read. The compatibility decoder does
+    // not retain physical offsets, duplicate fields or the presence of a LF.
+    let changed =
+        || io::Error::other("selected rollout changed during history verification; retry");
+    let before = before.ok_or_else(changed)?;
+    let physical = before.clone();
+    let rollout_id = codex_rollout::rollout_id_from_path(&physical.path).unwrap_or(meta.meta.id);
+    let contiguous = lines.windows(2).all(|pair| {
+        pair[1].ordinal.is_some()
+            && pair[0].ordinal.and_then(|n| n.checked_add(1)) == pair[1].ordinal
+    });
+    let cancel = ScanCancellation::default();
+    let stop = cancel.0.clone();
+    let padding = tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(&physical.path)?;
+        if HistoryWindowRoot::from_metadata(physical.path.clone(), &file.metadata()?).as_ref()
+            != Some(&physical)
+        {
+            return Err(changed());
+        }
+        let file = file.take(physical.size);
+        let source: Box<dyn Read> = if physical.path.extension().is_some_and(|ext| ext == "zst") {
+            Box::new(zstd::stream::read::Decoder::new(ScanReader {
+                inner: file,
+                stop: stop.clone(),
+            })?)
+        } else {
+            Box::new(file)
+        };
+        let reader = io::BufReader::new(ScanReader {
+            inner: source,
+            stop: stop.clone(),
+        });
+        verify_root_zeros(reader, rollout_id, contiguous, rejected, &stop)
+    })
+    .await
+    .map_err(io::Error::other)??;
+    if HistoryWindowRoot::capture(path).await.as_ref() != Some(&before) {
+        return Err(changed());
+    }
+    if let Some(last) = padding {
+        if before.identity.is_none() {
+            return Err(io::Error::other(
+                "cannot verify zero padding without a stable rollout file identity",
+            ));
+        }
+        warn_verified_padding(rollout_id, rejected, last);
+    }
+    Ok(lines)
+}
+
+/// Bind the compatibility decoder and the physical record check to the same root.
+#[derive(Clone, PartialEq, Eq)]
+struct HistoryWindowRoot {
+    path: PathBuf,
+    size: u64,
+    modified: std::time::SystemTime,
+    // FileIdentity also checks the device, inode and change time on Unix.
+    identity: Option<FileIdentity>,
+}
+
+impl HistoryWindowRoot {
+    async fn capture(path: &Path) -> Option<Self> {
+        let plain = codex_rollout::plain_rollout_path(path);
+        if let Ok(meta) = tokio::fs::symlink_metadata(&plain).await {
+            return Self::from_metadata(plain, &meta);
+        }
+        let path = codex_rollout::existing_rollout_path(path).await?;
+        let meta = tokio::fs::symlink_metadata(&path).await.ok()?;
+        Self::from_metadata(path, &meta)
+    }
+
+    fn from_metadata(path: PathBuf, meta: &std::fs::Metadata) -> Option<Self> {
+        meta.is_file().then_some(Self {
+            path,
+            size: meta.len(),
+            modified: meta.modified().ok()?,
+            identity: file_identity(meta),
+        })
+    }
+}
+
+fn verify_root_zeros(
+    mut reader: impl BufRead,
+    rollout_id: ThreadId,
+    contiguous: bool,
+    rejected: usize,
+    stop: &AtomicBool,
+) -> io::Result<Option<(u64, u64)>> {
+    let conflict = |offset: u64, reason: &str| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "could not read the selected rollout: rollout {rollout_id} at JSONL byte {offset}: {reason}"
+            ),
+        )
+    };
+    let mut offset = 0_u64;
+    let mut bytes = Vec::new();
+    let mut count = 0;
+    let mut last = None;
+    let mut pending = None;
+    let mut oversized = false;
+    loop {
+        let preceding = if !oversized && reader.fill_buf()?.first() == Some(&0) {
+            std::mem::take(&mut bytes)
+        } else {
+            Vec::new()
+        };
+        bytes.clear();
+        let len = reader
+            .by_ref()
+            .take((MAX_SCAN_RECORD_BYTES + 1) as u64)
+            .read_until(b'\n', &mut bytes)?;
+        if let Some((start, expected)) = pending.take()
+            && padding_neighbor_ordinal(&bytes, stop)? != Some(expected)
+        {
+            return Err(conflict(
+                start,
+                "padding must precede a complete, unambiguous record with the next ordinal",
+            ));
+        }
+        if len == 0 {
+            break;
+        }
+        let next = offset
+            .checked_add(len as u64)
+            .ok_or_else(|| io::Error::other("history offset overflow"))?;
+        if bytes.contains(&0) {
+            check_scan_cancelled(stop)?;
+            let Some(body) = bytes.strip_suffix(b"\n") else {
+                if !oversized && len <= MAX_SCAN_RECORD_BYTES && bytes.iter().all(|byte| *byte == 0)
+                {
+                    return Err(conflict(offset, &unterminated_zeros(next)));
+                }
+                return Err(conflict(offset, "invalid zero bytes in a partial record"));
+            };
+            if oversized || !aligned_zero_padding(body, next - 1) {
+                return Err(conflict(offset, "not a blank line or aligned zero padding"));
+            }
+            let Some(expected) =
+                padding_neighbor_ordinal(&preceding, stop)?.and_then(|n| n.checked_add(1))
+            else {
+                return Err(conflict(
+                    offset,
+                    "padding requires a complete numbered predecessor",
+                ));
+            };
+            if !contiguous {
+                return Err(conflict(
+                    offset,
+                    "padding requires consecutive recorded ordinals",
+                ));
+            }
+            pending = Some((offset, expected));
+            count += 1;
+            last = Some((offset, next));
+        }
+        let continued = oversized;
+        oversized = bytes.last() != Some(&b'\n');
+        if continued {
+            // A final chunk of an oversized record is not a complete predecessor.
+            bytes.clear();
+        }
+        offset = next;
+    }
+    if let Some(last) = last
+        && count != rejected
+    {
+        return Err(conflict(
+            last.0,
+            "additional rejected records prevent padding verification",
+        ));
+    }
+    Ok(last)
+}
+
 /// Streams the exact selected prefix and validates both recorded boundary coordinates.
 fn scan_source(
     segment: &RolloutLineageSegment,
@@ -3044,12 +3271,7 @@ fn scan_source(
         if bytes.last() != Some(&b'\n') {
             if padding_cutoff == Some(next) && bytes.iter().all(|byte| *byte == 0) {
                 check_scan_cancelled(stop)?;
-                return Err(padding_conflict(
-                    offset,
-                    &format!(
-                        "unterminated zero bytes through exclusive offset {next}; no complete next ordinal to verify. Preserve the rollout and check for an interrupted write"
-                    ),
-                ));
+                return Err(padding_conflict(offset, &unterminated_zeros(next)));
             }
             return Ok(None);
         }
@@ -3085,11 +3307,7 @@ fn scan_source(
                     // An interrupted append can leave zeros up to the next 4 KiB
                     // boundary, then the writer's separating LF. Never strip bytes
                     // from a partial JSON object or infer a missing ordinal.
-                    if contains_zero
-                        && (body.len() >= 4096
-                            || !(next - 1).is_multiple_of(4096)
-                            || !body.iter().all(|b| *b == 0))
-                    {
+                    if contains_zero && !aligned_zero_padding(body, next - 1) {
                         return Err(padding_conflict(
                             offset,
                             "not a blank line or aligned zero padding",
@@ -3473,6 +3691,75 @@ mod tests {
     use super::compare_item_json;
     use super::has_canonical_compacted_header;
     use super::truncated_record_header;
+
+    #[tokio::test]
+    async fn history_window_decodes_the_selected_physical_root() {
+        use codex_protocol::protocol::SessionMeta;
+        use codex_protocol::protocol::SessionMetaLine;
+        use codex_protocol::protocol::ThreadHistoryMode;
+        use codex_rollout::RolloutItem;
+        use codex_rollout::RolloutLine;
+
+        let home = tempfile::tempdir().unwrap();
+        let plain = home.path().join("selected.jsonl");
+        let compressed = plain.with_extension("jsonl.zst");
+        let mut clean = serde_json::to_vec(&RolloutLine {
+            timestamp: "2026-07-16T00:00:00Z".to_string(),
+            ordinal: Some(0),
+            item: RolloutItem::SessionMeta(Box::new(SessionMetaLine {
+                meta: SessionMeta {
+                    id: codex_protocol::ThreadId::new(),
+                    history_mode: ThreadHistoryMode::Paginated,
+                    ..Default::default()
+                },
+                git: None,
+            })),
+        })
+        .unwrap();
+        clean.push(b'\n');
+        let damaged = [clean.as_slice(), &[0; 17]].concat();
+        std::fs::write(
+            &compressed,
+            zstd::stream::encode_all(damaged.as_slice(), 1).unwrap(),
+        )
+        .unwrap();
+        let captured = super::HistoryWindowRoot::capture(&plain).await.unwrap();
+        assert_eq!(captured.path, compressed);
+        // A plain sibling appearing after selection must not supply clean decoded
+        // lines while the physical verification is bound to the compressed file.
+        std::fs::write(&plain, &clean).unwrap();
+        let Err(error) = super::load_selected_window(&plain, Some(captured)).await else {
+            panic!("the plain sibling must not hide a damaged selected archive");
+        };
+        assert!(
+            error.to_string().contains("unterminated zero bytes"),
+            "{error}"
+        );
+        let lines = super::LocalThreadStore::load_history_window_lines(&plain)
+            .await
+            .unwrap();
+        assert_eq!(lines.len(), 1);
+        std::fs::remove_file(&plain).unwrap();
+        std::fs::write(
+            &compressed,
+            zstd::stream::encode_all(clean.as_slice(), 1).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            super::LocalThreadStore::load_history_window_lines(&plain)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(!plain.exists());
+        std::fs::remove_file(&compressed).unwrap();
+        assert!(
+            super::LocalThreadStore::load_history_window_lines(&plain)
+                .await
+                .is_err()
+        );
+    }
 
     #[test]
     fn compacted_ancestor_record_limits_preserve_validation_and_cutoffs() {
