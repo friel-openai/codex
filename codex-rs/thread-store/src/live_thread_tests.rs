@@ -66,6 +66,10 @@ macro_rules! delegate_store_methods {
 }
 
 impl ThreadStore for DelayedVisibilityStore {
+    fn model_ids(&self) -> crate::ThreadStoreResult<Arc<dyn codex_state::SessionModelIdStore>> {
+        ThreadStore::model_ids(&self.inner)
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }

@@ -76,6 +76,7 @@ pub(super) async fn lookup(
             model_providers.as_deref(),
             /*use_state_db_only*/ true,
             Some(name),
+            verification,
         )
         .await?
         {
@@ -105,6 +106,7 @@ pub(super) async fn lookup(
         model_providers.as_deref(),
         /*use_state_db_only*/ false,
         /*search_term*/ None,
+        verification,
     )
     .await
 }
@@ -124,6 +126,7 @@ async fn lookup_from_server(
     model_providers: Option<&[String]>,
     use_state_db_only: bool,
     search_term: Option<&str>,
+    verification: LabelVerification,
 ) -> Result<Option<Thread>> {
     let mut matched: Option<Thread> = None;
     let mut unverified_pagination = false;

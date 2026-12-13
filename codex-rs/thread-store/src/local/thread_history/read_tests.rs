@@ -993,7 +993,10 @@ async fn rotated_source_verification_distinguishes_valid_rollback_from_missing_a
                 .expect("valid predecessor parses");
             assert!(lines.iter().any(|line| matches!(
                 &line.item,
-                RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_))
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadRolledBack(_),
+                    ..
+                }
             )));
             4
         } else {
@@ -1357,7 +1360,7 @@ async fn staged_projection_preserves_current_matching_persisted_scan() {
                 .unwrap();
             assert_eq!(staged_scan_rows(&store, thread_id).await, 1);
 
-            let RolloutItem::EventMsg(event) =
+            let RolloutItem::EventMsg { event: event, .. } =
                 timeline_user_item(thread_id, "local", "after-append", "new")
             else {
                 unreachable!();
@@ -4423,10 +4426,16 @@ async fn migration_enabled_fork_pages_keep_split_turns_cutoffs_and_cursors() {
     };
     for line in &mut lines {
         match &mut line.item {
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => {
                 event.turn_id = "turn-2".to_string();
             }
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } => {
                 event.turn_id = "turn-2".to_string();
             }
             _ => {}
@@ -5329,7 +5338,7 @@ async fn repeated_cursorless_turn_pages_reuse_scan_until_rotation() {
     let mut latencies = Vec::new();
     for request in 0..507 {
         if request % 20 == 0 {
-            let RolloutItem::EventMsg(event) =
+            let RolloutItem::EventMsg { event: event, .. } =
                 timeline_user_item(thread_id, "local", &format!("appended-{request}"), "new")
             else {
                 unreachable!();
@@ -7732,7 +7741,10 @@ async fn source_item_page_never_serves_stale_data_after_destructive_change() {
                 .0;
             let mut changed = false;
             for line in &mut lines {
-                if let RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) = &mut line.item
+                if let RolloutItem::EventMsg {
+                    event: EventMsg::ItemCompleted(event),
+                    ..
+                } = &mut line.item
                     && let codex_protocol::items::TurnItem::UserMessage(message) = &mut event.item
                     && let codex_protocol::user_input::UserInput::Text { text, .. } =
                         &mut message.content[0]
@@ -10105,7 +10117,6 @@ async fn descending_turns_include_uncertified_aggregate_projection_across_rotati
     let failure = codex_protocol::protocol::ErrorEvent {
         message: "synthetic failure".to_string(),
         codex_error_info: None,
-        rejected_audio_file_ids: Vec::new(),
         misalignment: None,
     };
     append_timeline_record(
@@ -12238,7 +12249,10 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
         })
         .await
         .expect("latest inherited timeline");
-    let RolloutItem::EventMsg(EventMsg::ItemCompleted(updated)) = item("updated recent text")
+    let RolloutItem::EventMsg {
+        event: EventMsg::ItemCompleted(updated),
+        ..
+    } = item("updated recent text")
     else {
         panic!("canonical item");
     };
@@ -12619,8 +12633,10 @@ async fn timeline_unprojected_tail_keeps_ordinal_gaps_without_reading_old_checkp
     )
     .await
     .expect("canonical bounded page");
-    let RolloutItem::EventMsg(EventMsg::ItemCompleted(after)) =
-        timeline_user_item(source_id, "recent-turn", "after", "after damaged line")
+    let RolloutItem::EventMsg {
+        event: EventMsg::ItemCompleted(after),
+        ..
+    } = timeline_user_item(source_id, "recent-turn", "after", "after damaged line")
     else {
         panic!("completed user item");
     };
@@ -12794,8 +12810,10 @@ async fn timeline_reasoning_updates_across_rotation_keep_first_position_on_older
         })
         .await
         .expect("older reasoning page retains newer cumulative payload");
-    let RolloutItem::EventMsg(EventMsg::ItemCompleted(completed)) =
-        reasoning(vec!["first".to_string(), "second".to_string()])
+    let RolloutItem::EventMsg {
+        event: EventMsg::ItemCompleted(completed),
+        ..
+    } = reasoning(vec!["first".to_string(), "second".to_string()])
     else {
         panic!("completed reasoning");
     };

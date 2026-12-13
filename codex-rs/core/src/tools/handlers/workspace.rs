@@ -105,10 +105,7 @@ impl ToolExecutor<ToolInvocation> for SetWorkspaceCwdHandler {
         })
     }
 
-    fn handle<'a>(&'a self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'a>
-    where
-        ToolInvocation: 'a,
-    {
+    fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
             let ToolInvocation {
                 session,
@@ -470,7 +467,7 @@ mod tests {
             turn,
             cancellation_token: tokio_util::sync::CancellationToken::new(),
             tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
-            call_id: "workspace-call".to_string(),
+            call_id: "workspace-call".into(),
             native_call: None,
             environments: ToolEnvironments::All,
             tool_name: ToolName::namespaced(NAMESPACE, TOOL_NAME),
