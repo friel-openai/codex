@@ -33,6 +33,80 @@ pub(super) struct McpDesiredState {
 struct ExecutorMcpServers<'a> {
     environment_id: &'a str,
     servers: Vec<(String, McpServerConfig)>,
+    bound: Option<Arc<codex_exec_server::Environment>>,
+    empty: bool,
+    complete: bool,
+}
+
+#[cfg(test)]
+mod publication_tests {
+    use super::PendingExecutorMcpPublication;
+    use codex_protocol::protocol::EnvironmentConfigState;
+    use codex_protocol::protocol::TurnEnvironmentSelection;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use codex_utils_path_uri::PathUri;
+    use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
+
+    #[tokio::test]
+    async fn abandoned_executor_publication_revokes_dispatch_and_recovery() {
+        let dispatch = Arc::new(codex_exec_server::DispatchAdmission::new());
+        let revoked = CancellationToken::new();
+        let recovery =
+            crate::environment_selection::InitialTurnEnvironmentRecovery::pending_for_test(
+                TurnEnvironmentSelection {
+                    environment_id: "worker".into(),
+                    cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().unwrap()),
+                    workspace_roots: Vec::new(),
+                    config: EnvironmentConfigState::FromThread,
+                    selected_capability_roots: Default::default(),
+                },
+                revoked.clone(),
+            );
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn({
+            let dispatch = Arc::clone(&dispatch);
+            async move {
+                let _guard = PendingExecutorMcpPublication {
+                    dispatch,
+                    recoveries: vec![recovery],
+                    completed: false,
+                };
+                let _ = started_tx.send(());
+                std::future::pending::<()>().await;
+            }
+        });
+        started_rx.await.unwrap();
+        task.abort();
+        let _ = task.await;
+        assert!(dispatch.is_revoked());
+        assert!(revoked.is_cancelled());
+    }
+}
+
+/// Distinguishes a revoked worker that can be retried from a failed publication.
+pub(super) enum McpPublishOutcome {
+    Published,
+    Revoked,
+    NotPublished,
+}
+
+/// Revokes a recovered executor if its MCP publication is abandoned before validation.
+struct PendingExecutorMcpPublication {
+    dispatch: Arc<codex_exec_server::DispatchAdmission>,
+    recoveries: Vec<Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>>,
+    completed: bool,
+}
+
+impl Drop for PendingExecutorMcpPublication {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.dispatch.revoke();
+            for recovery in &self.recoveries {
+                recovery.revoke();
+            }
+        }
+    }
 }
 
 impl Session {
@@ -146,37 +220,221 @@ impl Session {
         config: &'a Config,
         environments: &'a TurnEnvironmentSnapshot,
         projection_future: BoxFuture<'a, McpRuntimeProjection>,
-    ) -> BoxFuture<'a, McpRuntimeProjection> {
-        if self.isolation == codex_extension_api::SessionIsolation::Isolated
-            || self
-                .services
-                .mcp_thread_init
-                .get::<crate::mcp::McpServersDisabled>()
-                .is_some()
-            || !environments
-                .turn_environments()
-                .any(|selected| selected.environment().is_remote())
-        {
-            return projection_future;
-        }
-
+    ) -> BoxFuture<'a, Option<McpRuntimeProjection>> {
         Box::pin(async move {
-            // A serial executor can queue config behind root discovery. Each read keeps its
-            // full timeout after host projection, which also establishes catalog precedence.
-            let projection_done = tokio::sync::Notify::new();
-            let timeout_start_future = projection_done.notified().shared();
-            let host_projection_future =
-                projection_future.inspect(|_| projection_done.notify_one());
-            let (mut projection, discovered) = tokio::join!(
-                host_projection_future,
-                self.discover_selected_environment_mcp_servers(environments, timeout_start_future)
-            );
+            let skip_executor_discovery = self.isolation
+                == codex_extension_api::SessionIsolation::Isolated
+                || self
+                    .services
+                    .mcp_thread_init
+                    .get::<crate::mcp::McpServersDisabled>()
+                    .is_some();
+
             let mut catalog = None;
-            for ExecutorMcpServers {
-                environment_id,
-                servers,
-            } in discovered
-            {
+            let has_late_recovery = environments.turn_environments().any(|selected| {
+                selected
+                    .initial_recovery
+                    .as_ref()
+                    .is_some_and(|recovery| recovery.reuse_unrelated_mcp_pending())
+            });
+            let (mut projection, discovered) = if skip_executor_discovery || has_late_recovery {
+                (projection_future.await, Vec::new())
+            } else {
+                // Start ordinary discovery concurrently, without charging the host's
+                // projection time against the executor's discovery timeout.
+                let projection_done = tokio::sync::Notify::new();
+                let timeout_start_future = projection_done.notified().shared();
+                tokio::join!(
+                    projection_future.inspect(|_| projection_done.notify_one()),
+                    self.discover_selected_environment_mcp_servers(environments, timeout_start_future)
+                )
+            };
+            let mut discovered: std::collections::HashMap<_, _> = discovered
+                .into_iter()
+                .map(|entry| (entry.environment_id, entry))
+                .collect();
+            for selected in environments.turn_environments() {
+                let environment = selected.environment();
+                if !environment.is_remote() {
+                    continue;
+                }
+
+                if let Some(recovery) = selected
+                    .initial_recovery
+                    .as_ref()
+                    .filter(|recovery| recovery.requires_empty_mcp())
+                {
+                    let environment_id = &selected.selection.environment_id;
+                    let deadline = tokio::time::Instant::now()
+                        + crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
+                    let known_empty = !config
+                        .features
+                        .enabled(Feature::ExecutorCapabilityDiscoveryV2)
+                        && self.services.mcp_manager.unchanged_by_rootless_executor(
+                            &self.services.thread_extension_data,
+                            &projection.config,
+                        )
+                        && environment.has_static_empty_capability_roots()
+                        && environments.selected_capability_roots().is_empty()
+                        && environments.turn_environments().all(|selected| {
+                            selected
+                                .config_origin
+                                .selected_capability_roots(
+                                    selected.environment(),
+                                    selected.config(),
+                                )
+                                .is_empty()
+                        })
+                        && !projection
+                            .config
+                            .mcp_server_catalog
+                            .has_registration_for_environment(environment_id);
+                    if !known_empty {
+                        recovery.revoke();
+                        return None;
+                    }
+                    let Some(servers) =
+                        crate::environment_selection::read_optional_mcp_retaining_permit(
+                            Arc::clone(environment),
+                            selected.cwd().clone(),
+                            recovery.cancellation(),
+                            deadline,
+                        )
+                        .await
+                    else {
+                        recovery.revoke();
+                        return None;
+                    };
+                    if servers.iter().all(|(_, server)| !server.enabled) {
+                        projection
+                            .empty_executor_configs
+                            .insert(environment_id.clone(), Arc::clone(environment));
+                    }
+                    let mut registrations = Vec::new();
+                    for (name, mut server) in servers {
+                        if !server.enabled {
+                            continue;
+                        }
+                        if name == CODEX_APPS_MCP_SERVER_NAME {
+                            recovery.revoke();
+                            return None;
+                        }
+                        server.environment_id = environment_id.clone();
+                        if let McpServerTransportConfig::Stdio { cwd, .. } = &mut server.transport {
+                            let resolved = match cwd.as_ref() {
+                                Some(cwd) => cwd.resolve_against(
+                                    selected.cwd(),
+                                    selected.user_home_dir.as_ref(),
+                                ),
+                                None => Ok(selected.cwd().clone()),
+                            };
+                            let Ok(resolved) = resolved else {
+                                recovery.revoke();
+                                return None;
+                            };
+                            *cwd = Some(resolved.into());
+                        }
+                        if let Some(requirements) = config
+                            .config_layer_stack
+                            .requirements()
+                            .mcp_servers
+                            .as_ref()
+                            && !requirements
+                                .value
+                                .get(&name)
+                                .is_some_and(|requirement| server.matches_requirement(requirement))
+                        {
+                            server.enabled = false;
+                            server.disabled_reason = Some(McpServerDisabledReason::Requirements {
+                                source: requirements.source.clone(),
+                            });
+                        }
+                        let registration =
+                            McpServerRegistration::from_executor_config(name, server);
+                        catalog
+                            .get_or_insert_with(|| {
+                                projection.config.mcp_server_catalog.to_builder()
+                            })
+                            .register(registration.clone());
+                        registrations.push(registration);
+                    }
+                    projection.executor_configs.insert(
+                        environment_id.clone(),
+                        (Arc::clone(environment), registrations),
+                    );
+                    continue;
+                }
+
+                if skip_executor_discovery {
+                    continue;
+                }
+
+                if has_late_recovery {
+                    if let Some((evidence, mut registrations)) = self
+                        .services
+                        .mcp_runtime
+                        .published_executor_config(&selected.selection, environment)
+                    {
+                        for registration in &mut registrations {
+                            if let Some(requirements) = config
+                                .config_layer_stack
+                                .requirements()
+                                .mcp_servers
+                                .as_ref()
+                            {
+                                let requirement = requirements.value.get(registration.name());
+                                registration
+                                    .apply_requirement(requirement, requirements.source.clone());
+                            }
+                            catalog
+                                .get_or_insert_with(|| {
+                                    projection.config.mcp_server_catalog.to_builder()
+                                })
+                                .register(registration.clone());
+                        }
+                        projection.executor_configs.insert(
+                            selected.selection.environment_id.clone(),
+                            (evidence, registrations),
+                        );
+                        continue;
+                    }
+                    let Some(evidence) = self
+                        .services
+                        .mcp_runtime
+                        .published_empty_executor_config(&selected.selection, environment)
+                    else {
+                        for recovered in environments.turn_environments().filter_map(|selected| {
+                            selected
+                                .initial_recovery
+                                .as_ref()
+                                .filter(|recovery| recovery.requires_empty_mcp())
+                        }) {
+                            recovered.revoke();
+                        }
+                        return None;
+                    };
+                    projection
+                        .empty_executor_configs
+                        .insert(selected.selection.environment_id.clone(), evidence);
+                    continue;
+                }
+
+                let environment_id = &selected.selection.environment_id;
+                let Some(ExecutorMcpServers {
+                    servers, bound: proof, empty, mut complete, ..
+                }) = discovered.remove(environment_id.as_str()) else {
+                    continue;
+                };
+                if empty
+                    && let Some(bound) = proof.as_ref()
+                    && bound.check_connected_view().is_ok()
+                {
+                    projection.empty_executor_configs.insert(
+                        environment_id.clone(),
+                        Arc::clone(bound),
+                    );
+                }
+                let mut registrations = Vec::new();
                 for (name, mut server) in servers {
                     let outcome = if server.enabled {
                         "found"
@@ -189,6 +447,7 @@ impl Session {
                         &[("server_name", name.as_str()), ("outcome", outcome)],
                     );
                     if name == CODEX_APPS_MCP_SERVER_NAME || !server.is_local_environment() {
+                        complete = false;
                         continue;
                     }
                     let McpServerTransportConfig::StreamableHttp {
@@ -197,6 +456,7 @@ impl Session {
                         ..
                     } = &server.transport
                     else {
+                        complete = false;
                         continue;
                     };
                     if http_headers_helper.is_some()
@@ -209,6 +469,7 @@ impl Session {
                             server = name,
                             "executor-local HTTP header helpers are not supported"
                         );
+                        complete = false;
                         continue;
                     }
                     server.environment_id = environment_id.to_owned();
@@ -230,7 +491,15 @@ impl Session {
                     let registration = McpServerRegistration::from_executor_config(name, server);
                     catalog
                         .get_or_insert_with(|| projection.config.mcp_server_catalog.to_builder())
-                        .register(registration);
+                        .register(registration.clone());
+                    registrations.push(registration);
+                }
+                if complete
+                    && let Some(proof) = proof.filter(|proof| proof.check_connected_view().is_ok())
+                {
+                    projection
+                        .executor_configs
+                        .insert(environment_id.clone(), (proof, registrations));
                 }
             }
 
@@ -242,7 +511,7 @@ impl Session {
                         environment_scope.authority_for(environment_id)
                     });
             }
-            projection
+            Some(projection)
         })
     }
 
@@ -258,8 +527,19 @@ impl Session {
                 continue;
             }
             let environment_id = selected.selection.environment_id.as_str();
+            if selected.initial_recovery.as_ref().is_some_and(|recovery| recovery.requires_empty_mcp()) {
+                continue;
+            }
+            let bound = if environment.check_connected_view().is_ok() {
+                Some(Arc::clone(environment))
+            } else {
+                environment
+                    .connected_registry_view(tokio_util::sync::CancellationToken::new())
+                    .ok()
+                    .map(Arc::new)
+            };
             let discovery = environment
-                .discover_http_mcp_servers(selected.cwd().clone(), timeout_start.clone())
+                .discover_http_mcp_servers_with_empty_proof(selected.cwd().clone(), timeout_start.clone())
                 .await;
             let outcome = if discovery.is_ok() {
                 "success"
@@ -273,7 +553,7 @@ impl Session {
                 /*inc*/ 1,
                 &[("outcome", outcome)],
             );
-            let servers = match discovery {
+            let (servers, empty, complete) = match discovery {
                 Ok(servers) => servers,
                 Err(error) => {
                     tracing::warn!(
@@ -287,6 +567,9 @@ impl Session {
             discovered.push(ExecutorMcpServers {
                 environment_id,
                 servers,
+                bound,
+                empty,
+                complete,
             });
         }
         discovered
@@ -299,25 +582,173 @@ impl Session {
         projection_future: BoxFuture<'_, McpRuntimeProjection>,
         elicitation_reviewer: Option<ElicitationReviewerHandle>,
         connection_pool_mode: codex_mcp::McpConnectionPoolMode,
-    ) {
-        let mcp_projection = self
+    ) -> McpPublishOutcome {
+        let pending_recoveries = desired
+            .environments
+            .turn_environments()
+            .filter_map(|selected| {
+                selected
+                    .initial_recovery
+                    .as_ref()
+                    .filter(|recovery| recovery.reuse_unrelated_mcp_pending())
+                    .map(|recovery| {
+                        (
+                            selected.selection.environment_id.clone(),
+                            Arc::clone(recovery),
+                        )
+                    })
+            })
+            .collect::<Vec<_>>();
+        let guarded_recoveries = desired
+            .environments
+            .turn_environments()
+            .filter_map(|selected| {
+                selected
+                    .initial_recovery
+                    .as_ref()
+                    .filter(|recovery| recovery.requires_empty_mcp())
+                    .map(|recovery| Arc::clone(recovery))
+            })
+            .collect::<Vec<_>>();
+        let reservation = if guarded_recoveries.is_empty() {
+            None
+        } else {
+            let Some(reservation) = self
+                .services
+                .mcp_runtime
+                .reserve_publication_if(|| !self.mcp_refresh.is_pending())
+            else {
+                for recovery in guarded_recoveries {
+                    recovery.revoke();
+                }
+                return McpPublishOutcome::NotPublished;
+            };
+            Some(reservation)
+        };
+        let mut pending_publication =
+            reservation
+                .as_ref()
+                .map(|reservation| PendingExecutorMcpPublication {
+                    dispatch: reservation.dispatch_admission(),
+                    recoveries: guarded_recoveries.clone(),
+                    completed: false,
+                });
+        let Some(mcp_projection) = self
             .project_selected_environment_mcp_servers(
                 &desired.config,
                 &desired.environments,
                 projection_future,
             )
-            .await;
+            .await
+        else {
+            return McpPublishOutcome::Revoked;
+        };
         let selected_plugins = mcp_projection.selected_plugins.clone();
-        let input = self.build_mcp_runtime_input(
+        let mut input = self.build_mcp_runtime_input(
             desired,
             mcp_projection,
             elicitation_reviewer,
             connection_pool_mode,
         );
-        AuthStorageOriginator::from_client_name(&desired.originator)
-            .scope(self.services.mcp_runtime.replace(input))
+        if let Some(reservation) = &reservation {
+            let mut guarded = HashMap::new();
+            for selected in desired.environments.turn_environments().filter(|selected| {
+                selected
+                    .initial_recovery
+                    .as_ref()
+                    .is_some_and(|recovery| recovery.requires_empty_mcp())
+            }) {
+                let Ok(environment) = selected
+                    .environment()
+                    .with_dispatch_admission(reservation.dispatch_admission())
+                else {
+                    for recovery in guarded_recoveries {
+                        recovery.revoke();
+                    }
+                    return McpPublishOutcome::NotPublished;
+                };
+                guarded.insert(
+                    selected.selection.environment_id.clone(),
+                    Arc::new(environment),
+                );
+            }
+            input.runtime_context = input
+                .runtime_context
+                .with_guarded_executor_environments(guarded);
+        }
+        let completion_reservation = reservation.clone();
+        let published = AuthStorageOriginator::from_client_name(&desired.originator)
+            .scope(async {
+                match reservation {
+                    Some(reservation) => {
+                        self.services
+                            .mcp_runtime
+                            .replace_reserved(input, reservation)
+                            .await
+                    }
+                    None => self.services.mcp_runtime.replace(input).await,
+                }
+            })
             .await;
+        if !published {
+            for recovery in guarded_recoveries {
+                recovery.revoke();
+            }
+            return McpPublishOutcome::NotPublished;
+        }
+        if !pending_recoveries.is_empty() {
+            let binding = tokio::time::timeout(
+                crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET,
+                async {
+                    let binding = self
+                        .services
+                        .mcp_runtime
+                        .current_binding()
+                        .await
+                        .ok_or_else(|| anyhow::anyhow!("MCP binding is unavailable"))?;
+                    for (environment_id, _) in &pending_recoveries {
+                        binding
+                            .validate_optional_target_recovery(environment_id, &[], false)
+                            .await?;
+                    }
+                    anyhow::ensure!(
+                        self.services.mcp_runtime.is_current_binding(&binding),
+                        "MCP binding changed during selected-worker validation"
+                    );
+                    Ok::<_, anyhow::Error>(binding)
+                },
+            )
+            .await
+            .ok()
+            .and_then(Result::ok);
+            let valid = binding.is_some_and(|binding| {
+                completion_reservation.as_ref().is_some_and(|reservation| {
+                    self.services
+                        .mcp_runtime
+                        .with_reserved_binding(reservation, &binding, || {
+                            self.mcp_refresh.with_no_pending(|| {
+                                for (_, recovery) in &pending_recoveries {
+                                    recovery.complete_initial_mcp_publication();
+                                }
+                                true
+                            })
+                        })
+                })
+            });
+            if !valid {
+                for (_, recovery) in pending_recoveries {
+                    recovery.revoke();
+                }
+                return McpPublishOutcome::NotPublished;
+            }
+            // A recovered worker changes the catalog the fork inherited from its parent.
+            self.clear_inherited_mcp_tool_snapshot().await;
+        }
+        if let Some(pending_publication) = &mut pending_publication {
+            pending_publication.completed = true;
+        }
         self.services.thread_extension_data.insert(selected_plugins);
+        McpPublishOutcome::Published
     }
 
     /// Freezes the same environment and permission inputs for status reads and runtime publication.
@@ -391,6 +822,8 @@ impl Session {
             plugins_available,
             ready_selected_capability_roots,
             selected_plugins: _,
+            empty_executor_configs,
+            executor_configs,
         } = mcp_projection;
         config.host_cwd = desired.config.cwd.clone();
         let mcp_servers = Self::bind_mcp_server_environments(
@@ -400,8 +833,20 @@ impl Session {
             auth.as_ref(),
         );
         let mcp_config = Arc::new(config);
-        let runtime_context =
-            self.mcp_runtime_context(&desired.environments, &desired.local_process_cwd);
+        let resolved_selections = desired
+            .environments
+            .turn_environments()
+            .map(|selected| {
+                (
+                    selected.selection.environment_id.clone(),
+                    selected.selection.clone(),
+                )
+            })
+            .collect();
+        let runtime_context = self
+            .mcp_runtime_context(&desired.environments, &desired.local_process_cwd)
+            .with_empty_executor_configs(resolved_selections, empty_executor_configs)
+            .with_executor_configs(executor_configs);
         McpRuntimeInput {
             network_policy_metadata: None,
             runtime_auth: desired

@@ -39,6 +39,56 @@ use crate::tools::ToolInfo;
 const SERVER_NAME: &str = "docs";
 const TOOL_NAME: &str = "search";
 
+#[tokio::test]
+async fn optional_target_validation_keeps_required_and_hidden_required_denials() {
+    let cwd = AbsolutePathBuf::current_dir().expect("cwd");
+    for (enabled, required, permitted) in [
+        (true, false, true),
+        (false, false, true),
+        (true, true, false),
+        (false, true, false),
+    ] {
+        let mut config = crate::mcp::tests::test_mcp_config(cwd.to_path_buf());
+        let mut catalog = crate::ResolvedMcpCatalog::builder();
+        let server = serde_json::from_value(serde_json::json!({
+            "command": "worker-server", "environment_id": "worker", "cwd": cwd,
+            "enabled": enabled, "required": required,
+        }))
+        .expect("target server");
+        catalog.register(crate::McpServerRegistration::from_executor_config(
+            "optional".into(),
+            server,
+        ));
+        config.mcp_server_catalog = catalog.build();
+        let binding = McpBinding::empty(Arc::new(config));
+        assert_eq!(
+            binding
+                .validate_optional_target_recovery("worker", &[], false)
+                .await
+                .is_ok(),
+            permitted
+        );
+        assert!(
+            binding
+                .validate_empty_target_recovery("worker", &[], false)
+                .await
+                .is_err()
+        );
+        assert!(
+            binding
+                .validate_optional_target_recovery("worker", &[], true)
+                .await
+                .is_err()
+        );
+        assert!(
+            binding
+                .validate_optional_target_recovery("worker", &["optional".into()], false)
+                .await
+                .is_err()
+        );
+    }
+}
+
 struct TestInProcessTransportFactory;
 
 impl InProcessTransportFactory for TestInProcessTransportFactory {
