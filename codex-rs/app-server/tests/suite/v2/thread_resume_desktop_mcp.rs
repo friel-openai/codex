@@ -585,6 +585,7 @@ async fn desktop_discovery_does_not_initialize_after_unproven_rejections() -> Re
     // becomes evidence of a legacy peer, even with an identical message.
     for (status, code, message, challenge) in [
         (200, -32600, "Server not initialized", false),
+        (200, -32000, "Server not initialized", false),
         (200, -32020, "Header mismatch", false),
         (200, -32020, "Server not initialized", true),
         (403, -32020, "Server not initialized", false),

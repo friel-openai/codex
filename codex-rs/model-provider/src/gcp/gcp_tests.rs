@@ -398,8 +398,8 @@ async fn configured_vertex_models_preserve_tool_mode_response_format_and_custom_
                 .get_model_info("vertex-local", &ModelsManagerConfig::default())
                 .await;
             assert_eq!(alias.request_model.as_deref(), Some(model));
-            assert_eq!(alias.tool_mode, Some(ToolMode::Direct));
-            assert!(!alias.use_responses_lite);
+            assert_eq!(alias.tool_mode, expected_model.tool_mode);
+            assert_eq!(alias.use_responses_lite, expected_model.use_responses_lite);
             assert_eq!(alias.apply_patch_tool_type, None);
             assert_eq!(
                 alias.origin,
