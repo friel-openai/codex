@@ -336,6 +336,88 @@ async fn source_full_turn_batch_rejects_missing_predecessor() {
 }
 
 #[tokio::test]
+async fn oversized_source_turn_can_page_updates_and_display_a_summary() {
+    let (_home, store, thread_id, root, _) = source_item_race_fixture().await;
+    for i in 0..5 {
+        let id = format!("reason-{i}");
+        let RolloutItem::EventMsg {
+            event: EventMsg::ItemCompleted(mut event),
+            ..
+        } = timeline_user_item(thread_id, "turn", &id, "")
+        else {
+            unreachable!()
+        };
+        event.item =
+            codex_protocol::items::TurnItem::Reasoning(codex_protocol::items::ReasoningItem {
+                id,
+                summary_text: vec!["x".repeat(1024)],
+                raw_content: vec![],
+            });
+        append_timeline_record(
+            &root,
+            10 + i,
+            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)),
+        );
+    }
+    append_timeline_record(
+        &root,
+        15,
+        timeline_user_item(thread_id, "turn", "existing", "update"),
+    );
+
+    // Total payload exceeds the aggregate budget; no individual page does.
+    uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
+        .scope(4096, async {
+            let get = async |params: &ListItemsParams| {
+                super::source_backed_items(&store, params)
+                    .await
+                    .unwrap()
+                    .unwrap()
+            };
+            let mut params = item_params(thread_id, Some("turn"), None, 1, SortDirection::Asc);
+            let first = get(&params).await;
+            assert_eq!(item_ids(&first), ["existing"]);
+            assert_eq!(first.items[0].updated_at_ordinal, 15);
+            params.position = first.next_cursor.map(ListItemsPosition::Cursor);
+            assert_eq!(item_ids(&get(&params).await), ["reason-0"]);
+            params.position = Some(ListItemsPosition::ItemAnchor {
+                item_id: "existing".to_string(),
+            });
+            assert_eq!(item_ids(&get(&params).await), ["reason-0"]);
+            params.position = None;
+            params.turn_id = None;
+            params.sort_direction = SortDirection::Desc;
+            assert_eq!(item_ids(&get(&params).await), ["reason-4"]);
+            let summary = super::source_backed_turns(
+                &store,
+                &turn_params(
+                    thread_id,
+                    None,
+                    1,
+                    SortDirection::Desc,
+                    StoredTurnItemsView::Summary,
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(summary.turns[0].items.len(), 1);
+            assert_eq!(summary.turns[0].items[0], first.items[0]);
+            params.turn_id = Some("turn".to_string());
+            params.page_size = 100;
+            let error = super::source_backed_items(&store, &params)
+                .await
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(uncertified_items::SUMMARY_SOURCE_SIZE_LIMIT_ERROR)
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn source_full_turn_batch_falls_back_when_combined_sources_exceed_limit() {
     let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
     let predecessor_id = ThreadId::new();
@@ -7053,6 +7135,7 @@ async fn source_index_survives_append_during_revalidation() {
         &graph,
         &scan,
         ["turn".to_string()].into_iter().collect(),
+        uncertified_items::ItemPayloads::All,
         root_scan.root_snapshot.as_ref(),
     )
     .await
@@ -8435,6 +8518,7 @@ async fn source_item_scans_share_the_same_root_prefix_during_append() {
         &graph,
         &scan,
         ["turn".to_string()].into_iter().collect(),
+        uncertified_items::ItemPayloads::All,
         first.root_snapshot.as_ref(),
     )
     .await
