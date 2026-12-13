@@ -55,32 +55,42 @@ pub(in crate::local) fn try_acquire(home: &Path) -> ThreadStoreResult<ArchivePub
     }
 }
 
-pub(super) fn pins(journal: &LineageMigrationJournal) -> HashSet<(ThreadId, PathBuf)> {
+fn pin_entries(journal: &LineageMigrationJournal) -> impl Iterator<Item = (ThreadId, &Path)> {
     journal
         .sources
         .iter()
         .chain(&journal.authentication_sources)
-        .map(|source| (source.thread_id, source.path.clone()))
+        .map(|source| (source.thread_id, source.path.as_path()))
         .chain(
             journal
                 .history_bases
                 .iter()
-                .map(|source| (source.thread_id, source.path.clone())),
+                .map(|source| (source.thread_id, source.path.as_path())),
         )
         .chain(
             journal
                 .reference_dependencies
                 .iter()
-                .map(|source| (source.thread_id, source.path.clone())),
+                .map(|source| (source.thread_id, source.path.as_path())),
         )
         .chain(
             journal
                 .targets
                 .iter()
                 .chain(journal.review_input_target.iter())
-                .map(|target| (target.thread_id, target.path.clone())),
+                .map(|target| (target.thread_id, target.path.as_path())),
         )
+}
+
+pub(super) fn pins(journal: &LineageMigrationJournal) -> HashSet<(ThreadId, PathBuf)> {
+    pin_entries(journal)
+        .map(|(thread_id, path)| (thread_id, path.to_path_buf()))
         .collect()
+}
+
+pub(super) fn same_pins(left: &LineageMigrationJournal, right: &LineageMigrationJournal) -> bool {
+    // Journals normally retain pin order; reordered or duplicate pins still use set equality.
+    pin_entries(left).eq(pin_entries(right)) || pins(left) == pins(right)
 }
 
 fn physical_path(path: &Path) -> ThreadStoreResult<PathBuf> {
