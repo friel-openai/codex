@@ -392,7 +392,7 @@ async fn custom_permission_selection_scenario() -> Result<()> {
     // Named profiles are re-read by the server, so re-selection still needs confirmation.
     app.select_permission_profile(&mut server, selection.clone())
         .await;
-    assert!(app.pending_server_profiles.contains_key(&thread_id));
+    assert!(app.threads.pending_server_profiles.contains_key(&thread_id));
     let settings = next_thread_settings_updated(&mut server, thread_id).await;
     app.enqueue_thread_notification(
         thread_id,
@@ -580,7 +580,7 @@ async fn accepted_permissions_survive_directory_change_before_notification() -> 
                 .contains_key(&source),
             "selection must be unconfirmed"
         );
-        assert!(app.pending_server_profiles.contains_key(&source));
+        assert!(app.threads.pending_server_profiles.contains_key(&source));
         // Destination constraints belong to the client; the server's result is authoritative.
         let requirements = app.config.codex_home.join("client-requirements.toml");
         std::fs::write(&requirements, "allowed_approval_policies = [\"never\"]")?;
@@ -757,12 +757,16 @@ async fn directory_change_rejects_unconfirmed_permission_mismatches() -> Result<
             }
             _ => unreachable!("known pending selection case"),
         }
-        app.pending_server_profiles.insert(source, pending.clone());
-        app.agents_overview
+        app.threads
+            .pending_server_profiles
+            .insert(source, pending.clone());
+        app.threads
+            .overview
             .requested_permission_profiles
             .remove(&source);
         if let Some(requested) = &requested {
-            app.agents_overview
+            app.threads
+                .overview
                 .requested_permission_profiles
                 .insert(source, requested.clone());
         }
@@ -784,14 +788,15 @@ async fn directory_change_rejects_unconfirmed_permission_mismatches() -> Result<
                 .contains("Wait for permissions to update before changing directories."),
             "{case}"
         );
-        assert_permission_selection_eq(&app.pending_server_profiles[&source], &pending);
+        assert_permission_selection_eq(&app.threads.pending_server_profiles[&source], &pending);
         match requested {
             Some(requested) => assert_permission_selection_eq(
-                &app.agents_overview.requested_permission_profiles[&source],
+                &app.threads.overview.requested_permission_profiles[&source],
                 &requested,
             ),
             None => assert!(
-                !app.agents_overview
+                !app.threads
+                    .overview
                     .requested_permission_profiles
                     .contains_key(&source)
             ),
@@ -839,9 +844,9 @@ async fn accepted_builtin_permission_selection_still_blocks_reselection() -> Res
             recorded_params(&requests, "thread/settings/update"),
             accepted_requests,
         );
-        assert_permission_selection_eq(&app.pending_server_profiles[&source], &selection);
+        assert_permission_selection_eq(&app.threads.pending_server_profiles[&source], &selection);
         assert_permission_selection_eq(
-            &app.agents_overview.requested_permission_profiles[&source],
+            &app.threads.overview.requested_permission_profiles[&source],
             &selection,
         );
         assert!(
@@ -931,9 +936,9 @@ async fn assert_accepted_permissions_directory_change_rejected(
     let selection = read_only_permission_selection();
     app.select_permission_profile(&mut server, selection.clone())
         .await;
-    assert_permission_selection_eq(&app.pending_server_profiles[&source], &selection);
+    assert_permission_selection_eq(&app.threads.pending_server_profiles[&source], &selection);
     assert_permission_selection_eq(
-        &app.agents_overview.requested_permission_profiles[&source],
+        &app.threads.overview.requested_permission_profiles[&source],
         &selection,
     );
     let source_cwd = app.config.cwd.clone();
@@ -972,9 +977,9 @@ async fn assert_accepted_permissions_directory_change_rejected(
         Some(source_permissions),
     );
     assert!(app.runtime_working_directory_override.is_none());
-    assert_permission_selection_eq(&app.pending_server_profiles[&source], &selection);
+    assert_permission_selection_eq(&app.threads.pending_server_profiles[&source], &selection);
     assert_permission_selection_eq(
-        &app.agents_overview.requested_permission_profiles[&source],
+        &app.threads.overview.requested_permission_profiles[&source],
         &selection,
     );
 

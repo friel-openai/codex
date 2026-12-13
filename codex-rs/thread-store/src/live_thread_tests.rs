@@ -360,6 +360,7 @@ async fn retains_debounced_and_failed_root_recency_touches() {
 
 fn create_thread_params(thread_id: ThreadId) -> CreateThreadParams {
     CreateThreadParams {
+        last_inherited_turn_id: None,
         attached_thread: false,
         creator_user_id: None,
         creator_account_id: None,

@@ -1947,7 +1947,9 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
             if turn_context.config.multi_agent_v2.enable_thread_adoption {
                 registry.register_trusted_with_exposure(
                     multi_agent_v2_handler(
-                        AdoptAgentHandler::new(hide_spawn_agent_metadata),
+                        AdoptAgentHandler::new(
+                            turn_context.config.multi_agent_v2.hide_spawn_agent_metadata,
+                        ),
                         Some(FRODEX_AGENT_OWNERSHIP_NAMESPACE),
                         /*description_override*/ None,
                         /*parameters_override*/ None,

@@ -306,9 +306,9 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
                     display_label: "server-only".into(),
                 },
             );
-            app.pending_server_profiles.insert(
+            app.threads.pending_server_profiles.insert(
                 id,
-                app.agents_overview.requested_permission_profiles[&id].clone(),
+                app.threads.overview.requested_permission_profiles[&id].clone(),
             );
         }
         if edit_offline {
@@ -703,9 +703,10 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
             display_label: "server-only".into(),
         },
     );
-    app.agents_overview
-        .requested_permission_profiles
-        .insert(primary, app.pending_server_profiles[&primary].clone());
+    app.threads.overview.requested_permission_profiles.insert(
+        primary,
+        app.threads.pending_server_profiles[&primary].clone(),
+    );
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     app.app_server_target = AppServerTarget::Remote {
@@ -782,7 +783,8 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
     .await?;
     assert!(app.threads.pending_server_profiles.contains_key(&primary));
     assert!(
-        app.threads.overview
+        app.threads
+            .overview
             .requested_permission_profiles
             .contains_key(&primary)
     );
@@ -807,7 +809,8 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
     assert!(!app.thread_unavailable(primary));
     assert!(!app.threads.pending_server_profiles.contains_key(&primary));
     assert!(
-        !app.threads.overview
+        !app.threads
+            .overview
             .requested_permission_profiles
             .contains_key(&primary)
     );
