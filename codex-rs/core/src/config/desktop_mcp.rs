@@ -2,11 +2,9 @@
 //! arbitrary server commands, other configuration sources, or thread policy.
 
 use super::Config;
-use codex_config::AppToolApproval;
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
 use codex_config::McpServerConfig;
-use codex_config::McpServerTransportConfig;
 use codex_protocol::protocol::ThreadSettingsSnapshot;
 use std::sync::Arc;
 use toml::Value;
@@ -142,56 +140,10 @@ fn desktop_registration(value: &Value) -> Result<McpServerConfig, &'static str> 
         return Err(INVALID);
     }
     let server: McpServerConfig = value.clone().try_into().map_err(|_| INVALID)?;
-    let McpServerTransportConfig::StreamableHttp {
-        url, http_headers, ..
-    } = &server.transport
-    else {
+    if !codex_mcp::valid_desktop_registration(&server) {
         return Err(INVALID);
-    };
-    if !server.is_local_environment()
-        || !valid_desktop_endpoint(url)
-        || server.default_tools_approval_mode != Some(AppToolApproval::Prompt)
-        || server.enabled_tools.is_none()
-    {
-        return Err(INVALID);
-    }
-    match http_headers {
-        None if !server.enabled => {}
-        Some(headers)
-            if headers.len() == 1
-                && headers.iter().any(|(name, value)| {
-                    name.eq_ignore_ascii_case("authorization")
-                        && value.strip_prefix("Bearer ").is_some_and(|token| {
-                            !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_graphic())
-                        })
-                }) => {}
-        _ => return Err(INVALID),
     }
     Ok(server)
-}
-
-fn valid_desktop_endpoint(url: &str) -> bool {
-    // Match the literal prefix used by codex-mcp before URL normalization.
-    #[cfg(unix)]
-    if let Some(id) = url.strip_prefix("codex-desktop://") {
-        return uuid::Uuid::parse_str(id).is_ok();
-    }
-    let Ok(endpoint) = url::Url::parse(url) else {
-        return false;
-    };
-    let loopback = match endpoint.host() {
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        _ => false,
-    };
-    endpoint.scheme() == "http"
-        && loopback
-        && endpoint.port().is_some_and(|port| port != 0)
-        && endpoint.username().is_empty()
-        && endpoint.password().is_none()
-        && endpoint.path() == "/mcp"
-        && endpoint.query().is_none()
-        && endpoint.fragment().is_none()
 }
 
 #[cfg(test)]
