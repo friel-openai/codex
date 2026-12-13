@@ -87,7 +87,8 @@ const GUARDIAN_MAX_TOOL_ENTRY_TOKENS: usize = {
         &codex_guardian_context::ContextProfile::synchronous();
     PROFILE.transcript.entry_limits.tool_tokens
 };
-pub(crate) const GUARDIAN_MAX_ROOT_MESSAGE_TOKENS: usize = 900;
+pub(crate) const GUARDIAN_MAX_ROOT_MESSAGE_TOKENS: usize =
+    codex_history::MAX_RETAINED_USER_MESSAGE_TOKENS;
 pub(crate) use codex_guardian_reviewer::GUARDIAN_MAX_NODE_REPL_TOOL_RESULT_TOKENS;
 
 /// Evidence from the issuing MCP binding. The declaration is only for Responses replay.
