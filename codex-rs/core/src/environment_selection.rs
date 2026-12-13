@@ -446,6 +446,47 @@ pub(crate) enum DefaultSecondaryEnvironment {
 }
 
 impl DefaultSecondaryEnvironment {
+    /// An explicit directory change may restart discovery, never inherit its result.
+    /// Only this session's original, still registered, thread-owned worker qualifies.
+    pub(crate) fn with_discovery_directory(&self, cwd: &PathUri) -> Option<Self> {
+        let Self::InitiallyUnavailable(old) = self else {
+            return None;
+        };
+        if !old.owns_registration_capture
+            || old.revoked.is_cancelled()
+            || old.inherited_config.is_some()
+            || old.worker_permission_profile.is_some()
+            || old.eviction_authority.is_some()
+            || !old.permits_execution()
+            || old.rejection.selected_capability_roots != Default::default()
+        {
+            return None;
+        }
+        let background = old.background.as_ref()?;
+        let registration = old.registration.get()?;
+        let current = background
+            .manager
+            .upgrade()?
+            .get_environment(&old.rejection.environment_id)?;
+        if !Arc::ptr_eq(&current, &registration) {
+            return None;
+        }
+        let mut rejection = old.rejection.clone();
+        rejection.cwd = cwd.clone();
+        let replacement = InitialDefaultSecondary::new(
+            rejection,
+            InitialSecondaryRegistration::Existing(Arc::downgrade(&registration)),
+            CancellationToken::new(),
+            Some(BackgroundSecondaryVerification {
+                limit: Arc::clone(&background.limit),
+                manager: background.manager.clone(),
+                pending: Mutex::new(None),
+            }),
+            /*inherited_config*/ None,
+        );
+        Some(Self::InitiallyUnavailable(Arc::new(replacement)))
+    }
+
     pub(crate) fn matches_saved_selection(&self, current: &TurnEnvironmentSelection) -> bool {
         match self {
             Self::Ready(original) => {
