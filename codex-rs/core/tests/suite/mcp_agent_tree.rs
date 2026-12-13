@@ -13,6 +13,7 @@ use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::config::Config;
 use codex_features::Feature;
+use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::ElicitationAction;
@@ -35,10 +36,14 @@ use core_test_support::responses::sse;
 use core_test_support::responses::start_mock_server;
 use core_test_support::stdio_server_bin;
 use core_test_support::test_codex::test_codex;
+use core_test_support::wait_for_event_match;
 use serde_json::Value;
 use serde_json::json;
+use test_case::test_case;
 use wiremock::MockServer;
 use wiremock::Request;
+
+use super::rmcp_client::test_codex_with_mcp_sharing;
 
 const MCP_SERVER_NAME: &str = "agent_tree";
 const SPAWN_CALL_ID: &str = "spawn-shared-mcp-child";
@@ -949,16 +954,32 @@ async fn root_and_child_observe_one_stateful_mcp_server() -> Result<()> {
     Ok(())
 }
 
+// Negotiated connections cancel unsolicited callbacks rather than guessing which
+// chat should answer. The echo fixture returns input_required on the caller's request.
+fn elicitation_call(negotiated: bool) -> (&'static str, Value) {
+    if negotiated {
+        (
+            "echo",
+            json!({ "message": "confirm the shared MCP child request" }),
+        )
+    } else {
+        ("request_elicitation", json!({}))
+    }
+}
+
+#[test_case(false; "legacy callback")]
+#[test_case(true; "negotiated input")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn child_receives_elicitation_from_the_shared_mcp_server() -> Result<()> {
+async fn child_receives_elicitation_from_the_shared_mcp_server(negotiated: bool) -> Result<()> {
     const ROOT: &str = "spawn a child that requests MCP elicitation";
     const CHILD: &str = "request confirmation from the shared MCP server";
     const SPAWN: &str = "spawn-elicitation-child";
     const SEARCH: &str = "search-child-elicitation";
     const CALL: &str = "call-child-elicitation";
 
+    let (tool, arguments) = elicitation_call(negotiated);
     let server = start_mock_server().await;
-    let _root_spawn = mount_sse_once_match(
+    let root_spawn = mount_sse_once_match(
         &server,
         |request: &Request| body_contains(request, ROOT),
         sse(vec![
@@ -973,7 +994,7 @@ async fn child_receives_elicitation_from_the_shared_mcp_server() -> Result<()> {
         ]),
     )
     .await;
-    let _child_search = mount_sse_once_match(
+    let child_search = mount_sse_once_match(
         &server,
         |request: &Request| body_contains(request, CHILD) && !body_contains(request, SPAWN),
         sse(vec![
@@ -981,7 +1002,7 @@ async fn child_receives_elicitation_from_the_shared_mcp_server() -> Result<()> {
             ev_tool_search_call(
                 SEARCH,
                 &json!({
-                    "query": "request confirmation from the MCP user",
+                    "query": tool,
                     "limit": 20,
                 }),
             ),
@@ -994,7 +1015,7 @@ async fn child_receives_elicitation_from_the_shared_mcp_server() -> Result<()> {
         |request: &Request| body_contains(request, SEARCH),
         sse(vec![
             ev_response_created("elicitation-child-call"),
-            ev_function_call_with_namespace(CALL, "mcp__agent_tree", "request_elicitation", "{}"),
+            ev_function_call_with_namespace(CALL, "mcp__agent_tree", tool, &arguments.to_string()),
             ev_completed("elicitation-child-call"),
         ]),
     )
@@ -1021,8 +1042,14 @@ async fn child_receives_elicitation_from_the_shared_mcp_server() -> Result<()> {
     .await;
 
     let command = stdio_server_bin()?;
-    let test = test_codex()
-        .with_config(move |config| configure_mcp(config, command))
+    let test = test_codex_with_mcp_sharing(negotiated)
+        .with_config(move |config| {
+            configure_mcp_with_env(
+                config,
+                command,
+                HashMap::from([("MCP_TEST_ECHO_INPUT".to_string(), "1".to_string())]),
+            );
+        })
         .build(&server)
         .await?;
     let mut created_threads = test.thread_manager.subscribe_thread_created();
@@ -1080,15 +1107,33 @@ async fn child_receives_elicitation_from_the_shared_mcp_server() -> Result<()> {
     })
     .await
     .expect("an MCP elicitation should be delivered");
+    let child_output = || {
+        child_result
+            .requests()
+            .into_iter()
+            .flat_map(|request| request.inputs_of_type("function_call_output"))
+            .find(|item| item["call_id"] == CALL)
+            .map(|mut item| item["output"].take())
+    };
     let EventMsg::ElicitationRequest(request) = event else {
         panic!(
             "the shared MCP server should route its elicitation to the child thread; owner={owner}, event={event:?}, output={:?}",
-            child_result.function_call_output_text(CALL)
+            child_output()
         );
     };
     assert_eq!(
         owner, "child",
         "elicitation must not be delivered to the root"
+    );
+    let root_processes = process_labels(&root_spawn, "root");
+    let child_processes = process_labels(&child_search, "child");
+    assert!(!root_processes.is_empty() && !child_processes.is_empty());
+    assert!(
+        root_processes
+            .iter()
+            .chain(&child_processes)
+            .all(|process| process == &root_processes[0]),
+        "the child must use the root's MCP server"
     );
     assert_eq!(request.server_name, MCP_SERVER_NAME);
     assert!(
@@ -1100,13 +1145,17 @@ async fn child_receives_elicitation_from_the_shared_mcp_server() -> Result<()> {
             server_name: request.server_name,
             request_id: request.id,
             decision: ElicitationAction::Accept,
-            content: Some(json!({ "confirmed": true })),
+            content: Some(if negotiated {
+                json!({ "answer": "accepted" })
+            } else {
+                json!({ "confirmed": true })
+            }),
             meta: None,
         })
         .await?;
     let output = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            if let Some(output) = child_result.function_call_output_text(CALL) {
+            if let Some(output) = child_output() {
                 break output;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1114,15 +1163,39 @@ async fn child_receives_elicitation_from_the_shared_mcp_server() -> Result<()> {
     })
     .await
     .expect("child should continue after the elicitation response");
-    assert!(
-        output.contains("accepted"),
-        "the child should receive its accepted elicitation result: {output}"
-    );
+    // The legacy tool returns structured JSON as a string. Echo returns a separate
+    // input_text item after the timing header.
+    let output = serde_json::from_value::<FunctionCallOutputBody>(output)?
+        .to_text()
+        .context("child should receive the elicitation result as text")?;
+    let answer = output
+        .lines()
+        .last()
+        .context("missing elicitation result")?;
+    if negotiated {
+        assert_eq!(answer, "accepted");
+    } else {
+        assert_eq!(
+            serde_json::from_str::<Value>(answer)?,
+            json!({ "action": "accepted" })
+        );
+    }
+    let done = wait_for_event_match(&child_thread, |event| match event {
+        EventMsg::TurnComplete(done) => Some(done.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(done.error.is_none(), "child turn failed: {done:?}");
+    assert_eq!(done.last_agent_message.as_deref(), Some("child done"));
     Ok(())
 }
 
+#[test_case(false; "legacy callback")]
+#[test_case(true; "negotiated input")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn child_shutdown_cancels_unanswered_elicitation_and_recovers_root() -> Result<()> {
+async fn child_shutdown_cancels_unanswered_elicitation_and_recovers_root(
+    negotiated: bool,
+) -> Result<()> {
     const ROOT: &str = "spawn a child for an unanswered MCP elicitation";
     const CHILD: &str = "wait for the unanswered MCP elicitation test";
     const SPAWN: &str = "spawn-unanswered-elicitation-child";
@@ -1134,15 +1207,18 @@ async fn child_shutdown_cancels_unanswered_elicitation_and_recovers_root() -> Re
     let pid_file = temp_dir.path().join("unanswered-elicitation-mcp.pid");
     let pid_file_for_config = pid_file.clone();
     let command = stdio_server_bin()?;
-    let test = test_codex()
+    let test = test_codex_with_mcp_sharing(negotiated)
         .with_config(move |config| {
             configure_mcp_with_env(
                 config,
                 command,
-                HashMap::from([(
-                    "MCP_TEST_PID_FILE".to_string(),
-                    pid_file_for_config.to_string_lossy().into_owned(),
-                )]),
+                HashMap::from([
+                    (
+                        "MCP_TEST_PID_FILE".to_string(),
+                        pid_file_for_config.to_string_lossy().into_owned(),
+                    ),
+                    ("MCP_TEST_ECHO_INPUT".to_string(), "1".to_string()),
+                ]),
             );
         })
         .build(&server)
@@ -1170,12 +1246,13 @@ async fn child_shutdown_cancels_unanswered_elicitation_and_recovers_root() -> Re
     let pending_call = tokio::spawn({
         let child_thread = Arc::clone(&child_thread);
         async move {
+            let (tool, arguments) = elicitation_call(negotiated);
             child_thread
                 .call_mcp_tool(
                     MCP_SERVER_NAME,
                     /*environment_id*/ None,
-                    "request_elicitation",
-                    /*arguments*/ None,
+                    tool,
+                    Some(arguments),
                     /*meta*/ None,
                 )
                 .await
@@ -1243,9 +1320,12 @@ async fn child_shutdown_cancels_unanswered_elicitation_and_recovers_root() -> Re
         .context("the replacement unanswered-elicitation MCP process should exit")
 }
 
+#[test_case(false; "legacy callback")]
+#[test_case(true; "negotiated connection")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn timed_out_child_call_recovers_tree_without_routing_late_elicitation_to_root() -> Result<()>
-{
+async fn timed_out_child_call_recovers_tree_without_routing_late_elicitation_to_root(
+    negotiated: bool,
+) -> Result<()> {
     const ROOT: &str = "spawn a child for a delayed shared MCP elicitation";
     const CHILD: &str = "wait for the delayed shared MCP elicitation test";
     const SPAWN: &str = "spawn-delayed-elicitation-child";
@@ -1290,7 +1370,7 @@ async fn timed_out_child_call_recovers_tree_without_routing_late_elicitation_to_
     let pid_file = temp_dir.path().join("delayed-elicitation-mcp.pid");
     let pid_file_for_config = pid_file.clone();
     let command = stdio_server_bin()?;
-    let test = test_codex()
+    let test = test_codex_with_mcp_sharing(negotiated)
         .with_config(move |config| {
             configure_mcp_with_env_and_timeout(
                 config,
@@ -1370,8 +1450,12 @@ async fn timed_out_child_call_recovers_tree_without_routing_late_elicitation_to_
     wait_for_process_exit(&replacement_pid).await
 }
 
+#[test_case(false; "legacy callback")]
+#[test_case(true; "negotiated connection")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn timed_out_child_resource_request_recovers_tree_without_late_elicitation() -> Result<()> {
+async fn timed_out_child_resource_request_recovers_tree_without_late_elicitation(
+    negotiated: bool,
+) -> Result<()> {
     const ROOT: &str = "spawn a child for a delayed MCP resource request";
     const CHILD: &str = "wait for the delayed MCP resource test";
     const SPAWN: &str = "spawn-delayed-resource-child";
@@ -1383,7 +1467,7 @@ async fn timed_out_child_resource_request_recovers_tree_without_late_elicitation
     let pid_file = temp_dir.path().join("delayed-resource-mcp.pid");
     let pid_file_for_config = pid_file.clone();
     let command = stdio_server_bin()?;
-    let test = test_codex()
+    let test = test_codex_with_mcp_sharing(negotiated)
         .with_config(move |config| {
             configure_mcp_with_env_and_timeout(
                 config,
