@@ -349,6 +349,20 @@ pub async fn build_exec_request(
 
     let manager = SandboxManager::new();
     let enforce_managed_network = network.is_some();
+    let (env, managed_network, environment_proxy_lease) = if let Some(network) = network.as_ref() {
+        let prepared = network
+            .prepare_for_optional_environment(env, network_environment_id.as_deref())
+            .map_err(|err| {
+                network_proxy_environment_error(network_environment_id.as_deref(), err)
+            })?;
+        (
+            prepared.env,
+            Some(prepared.sandbox_context),
+            prepared.environment_proxy_lease,
+        )
+    } else {
+        (env, None, None)
+    };
     let sandbox_policy_cwd_uri = PathUri::from_abs_path(sandbox_cwd);
     let workspace_roots = if windows_sandbox_workspace_roots.is_empty() {
         std::slice::from_ref(&sandbox_policy_cwd_uri)
@@ -377,45 +391,35 @@ pub async fn build_exec_request(
     } else {
         &[]
     };
-    let request = SandboxTransformRequest {
-        command,
-        permissions: permission_profile,
-        workspace_roots: Some(policy_roots),
-        selection: SandboxSelection::Platform {
-            preference: SandboxablePreference::Auto,
-            windows_sandbox: windows_sandbox_type,
-        },
-        network: SandboxNetwork::new(
-            enforce_managed_network,
-            network.as_ref(),
-            network_environment_id.as_deref(),
-        ),
-        sandbox_policy_cwd: &sandbox_policy_cwd_uri,
-        executables: SandboxExecutables::Launcher(if cfg!(windows) {
-            codex_self_exe.as_deref()
-        } else {
-            codex_linux_sandbox_exe.as_deref()
-        }),
-        use_legacy_landlock,
-        windows_sandbox_level,
-    };
-    let wrapped = manager.transform(request).map_err(|err| match err {
-        SandboxTransformError::EnvironmentNetworkProxy(message) => {
-            let environment_id = network_environment_id.as_deref().unwrap_or("default");
-            CodexErr::Io(io::Error::other(format!(
-                "failed to prepare network proxy for environment `{environment_id}`: {message}"
-            )))
-        }
-        other => other.into(),
-    })?;
-    let request = PreparedLocalExecRequest::from_wrapped(
-        wrapped,
-        expiration,
-        capture_policy,
-        workspace_roots,
-    )
-    .await?;
-    tracing::debug!("Sandbox type: {:?}", request.as_ref().sandbox());
+    let request = manager
+        .transform(SandboxTransformRequest {
+            command,
+            permissions: permission_profile,
+            workspace_roots: Some(policy_roots),
+            runtime_readable_paths: None,
+            selection: SandboxSelection::Platform {
+                preference: SandboxablePreference::Auto,
+                windows_sandbox: windows_sandbox_type,
+            },
+            network: SandboxNetwork::new(
+                enforce_managed_network,
+                network.as_ref(),
+                network_environment_id.as_deref(),
+            ),
+            sandbox_policy_cwd: &sandbox_policy_cwd_uri,
+            sandbox_exe: if cfg!(windows) {
+                codex_self_exe.as_deref()
+            } else {
+                codex_linux_sandbox_exe.as_deref()
+            },
+            use_legacy_landlock,
+            windows_sandbox_level,
+        })?
+        .into_command_request()?;
+    let mut request =
+        ExecRequest::from_sandbox_exec_request(request, options, workspace_roots).await?;
+    request.environment_proxy_lease = environment_proxy_lease;
+    tracing::debug!("Sandbox type: {:?}", request.sandbox);
     Ok(request)
 }
 
@@ -438,6 +442,7 @@ pub(crate) async fn capture_sandbox_request(
         windows_sandbox_level,
         permission_profile,
         network_environment_id,
+        environment_proxy_lease: _environment_proxy_lease,
         arg0,
         ..
     } = request;
@@ -615,6 +620,15 @@ async fn exec_windows_sandbox(
         windows_sandbox_level,
         ..
     } = params;
+    let _environment_proxy_lease = if let Some(network) = network.as_ref() {
+        network
+            .apply_to_env_for_optional_environment(&mut env, network_environment_id.as_deref())
+            .map_err(|err| {
+                network_proxy_environment_error(network_environment_id.as_deref(), err)
+            })?
+    } else {
+        None
+    };
     let network_proxy_restricting_sid = network
         .as_ref()
         .map(|network| {
@@ -921,6 +935,15 @@ async fn exec(
         sandbox_permissions: _,
         justification: _,
     } = params;
+    let _environment_proxy_lease = if let Some(network) = network.as_ref() {
+        network
+            .apply_to_env_for_optional_environment(&mut env, network_environment_id.as_deref())
+            .map_err(|err| {
+                network_proxy_environment_error(network_environment_id.as_deref(), err)
+            })?
+    } else {
+        None
+    };
 
     let (program, args) = command.split_first().ok_or_else(|| {
         CodexErr::Io(io::Error::new(
