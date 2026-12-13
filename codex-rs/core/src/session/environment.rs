@@ -18,6 +18,7 @@ use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::EnvironmentConfig;
 use codex_protocol::protocol::EnvironmentConfigState;
+use codex_protocol::protocol::ThreadSettingsSnapshot;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::protocol::TurnEnvironmentSelections;
 use codex_protocol::sandbox::SandboxType;
@@ -29,6 +30,7 @@ use crate::config::ManagedFeatures;
 use crate::config::NetworkProxySpec;
 use crate::environment_selection::DefaultSecondaryEnvironment;
 use crate::environment_selection::TurnEnvironmentSnapshot;
+use crate::environment_selection::merge_deferred_default_secondaries;
 use crate::session::session::Session;
 use crate::session::session::SessionConfiguration;
 use crate::session::session::SessionSettingsUpdate;
@@ -252,6 +254,31 @@ enum ConfigUpdateSource {
 }
 
 impl Session {
+    /// Installs only eligibility validated against the child's unchanged settings.
+    pub(crate) async fn install_deferred_owner_secondaries(
+        &self,
+        expected: &ThreadSettingsSnapshot,
+        inherited: &TurnEnvironmentSnapshot,
+    ) -> bool {
+        let mut state = self.state.lock().await;
+        if state.shutting_down {
+            return false;
+        }
+        let configuration = &mut state.session_configuration;
+        if configuration.thread_settings_snapshot(&configuration.environments) != *expected {
+            return false;
+        }
+        let candidates = inherited
+            .child_default_secondaries(&self.services.turn_environments.environment_manager());
+        let installed = merge_deferred_default_secondaries(
+            &mut configuration.default_secondary_environments,
+            &configuration.environments,
+            candidates,
+        );
+        configuration.retain_default_secondary_environments();
+        installed
+    }
+
     /// Install a selected executor only for the still-active turn's next model step.
     pub(crate) async fn verify_requested_default_secondary(
         &self,
