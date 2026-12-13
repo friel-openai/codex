@@ -27,17 +27,33 @@ use codex_arg0::Arg0DispatchPaths;
 use codex_core::context::ContextualUserFragment;
 use codex_core::context::InternalContextSource;
 use codex_core::context::InternalModelContextFragment;
+use codex_extension_api::ExtensionFuture;
+use codex_extension_api::ExtensionRegistryBuilder;
+use codex_extension_api::IsolatedSessionExtensions;
+use codex_extension_api::SessionIsolation;
+use codex_extension_api::ThreadIdleInput;
+use codex_extension_api::ThreadLifecycleContributor;
+use codex_extension_api::ThreadStopInput;
+use codex_goal_extension::GoalExtensionConfig;
+use codex_goal_extension::GoalObjectiveUpdate;
 use codex_goal_extension::GoalService;
+use codex_goal_extension::GoalSetRequest;
+use codex_goal_extension::GoalTokenBudgetUpdate;
 use codex_login::AuthManager;
 use codex_protocol::user_input::UserInput;
 use codex_thread_store::PersistContext;
 use core_test_support::responses;
+use core_test_support::streaming_sse::StreamingSseChunk;
+use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use pretty_assertions::assert_eq;
 use std::collections::HashSet;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 use test_case::test_case;
+use tokio::sync::Notify;
 use tokio::sync::mpsc;
 
 pub(super) async fn test_processor(
@@ -173,6 +189,367 @@ where
         })?
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+#[derive(Default)]
+struct BlockingThreadStop {
+    entered: Notify,
+    release: Notify,
+    idle_count: AtomicUsize,
+}
+
+impl ThreadLifecycleContributor<codex_core::config::Config> for BlockingThreadStop {
+    fn on_thread_idle<'a>(&'a self, _input: ThreadIdleInput<'a>) -> ExtensionFuture<'a, ()> {
+        Box::pin(async move {
+            self.idle_count.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+
+    fn on_thread_stop<'a>(&'a self, _input: ThreadStopInput<'a>) -> ExtensionFuture<'a, ()> {
+        Box::pin(async move {
+            self.entered.notify_one();
+            self.release.notified().await;
+        })
+    }
+}
+
+#[tokio::test]
+async fn dropped_idle_shutdown_fence_reemits_one_idle_lifecycle() -> Result<()> {
+    let observer = Arc::new(BlockingThreadStop::default());
+    let mut extensions = ExtensionRegistryBuilder::new();
+    extensions.thread_lifecycle_contributor(observer.clone());
+    let server = wiremock::MockServer::start().await;
+    let test = test_codex()
+        .with_config(|config| {
+            let _ = config
+                .features
+                .enable(codex_features::Feature::GoalSupervisor);
+        })
+        .with_extensions(Arc::new(extensions.build()))
+        .build_with_auto_env(&server)
+        .await?;
+    let thread_id = test.session_configured.thread_id;
+    let goal = codex_protocol::protocol::ThreadGoal {
+        thread_id,
+        objective: "retry after failed shutdown".to_string(),
+        status: codex_protocol::protocol::ThreadGoalStatus::Active,
+        token_budget: None,
+        tokens_used: 0,
+        time_used_seconds: 0,
+        created_at: 1,
+        updated_at: 1,
+    };
+    let before = observer.idle_count.load(Ordering::SeqCst);
+    let fence = test
+        .codex
+        .try_fence_goal_supervisor_for_idle_shutdown()
+        .await
+        .expect("idle session should permit replacement");
+    for _ in 0..2 {
+        assert!(
+            test.codex
+                .maybe_start_goal_supervisor_checkin("goal", &goal)
+                .await?
+        );
+    }
+    drop(fence);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while observer.idle_count.load(Ordering::SeqCst) == before {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(observer.idle_count.load(Ordering::SeqCst), before + 1);
+    Ok(())
+}
+
+#[derive(Default)]
+struct IdleCounter(AtomicUsize);
+
+impl ThreadLifecycleContributor<codex_core::config::Config> for IdleCounter {
+    fn on_thread_idle<'a>(&'a self, _input: ThreadIdleInput<'a>) -> ExtensionFuture<'a, ()> {
+        Box::pin(async move {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+}
+
+#[tokio::test]
+async fn deferred_idle_checkin_respects_goal_service_mutations() -> Result<()> {
+    for terminal in ["paused", "complete", "clear", "replacement"] {
+        let server = wiremock::MockServer::start().await;
+        let _response =
+            responses::mount_sse_once(&server, responses::sse_completed("replacement")).await;
+        let test = test_codex()
+            .with_config(|config| {
+                let _ = config.features.enable(codex_features::Feature::Goals);
+                let _ = config
+                    .features
+                    .enable(codex_features::Feature::GoalSupervisor);
+                let _ = config.features.enable(codex_features::Feature::Sqlite);
+                let _ = config
+                    .features
+                    .enable(codex_features::Feature::MultiAgentV2);
+            })
+            .build_with_auto_env(&server)
+            .await?;
+        let db = codex_state::StateRuntime::init(
+            codex_state::SqliteConfig::new_for_testing(test.config.codex_home.clone()),
+            test.config.model_provider_id.clone(),
+        )
+        .await?;
+        let service = Arc::new(GoalService::new());
+        let observer = Arc::new(IdleCounter::default());
+        let mut extensions = ExtensionRegistryBuilder::new();
+        codex_goal_extension::install_with_backend(
+            &mut extensions,
+            Arc::clone(&db),
+            AnalyticsEventsClient::disabled(),
+            None,
+            Arc::downgrade(&test.thread_manager),
+            Arc::clone(&service),
+            |config: &codex_core::config::Config| GoalExtensionConfig {
+                enabled: config.features.enabled(codex_features::Feature::Goals),
+                max_goal_token_budget: config.max_goal_token_budget,
+            },
+        );
+        extensions.thread_lifecycle_contributor(observer.clone());
+        let mut options = test.start_thread_options().await;
+        options
+            .thread_extension_init
+            .insert(SessionIsolation::Isolated);
+        options
+            .thread_extension_init
+            .insert(IsolatedSessionExtensions(Arc::new(extensions.build())));
+        let started = test.thread_manager.start_thread(options).await?;
+        let thread_id = started.thread_id;
+        started.thread.ensure_rollout_materialized().await;
+        started.thread.flush_rollout().await?;
+        let fence = started
+            .thread
+            .try_fence_goal_supervisor_for_idle_shutdown()
+            .await
+            .expect("idle parent can be fenced");
+        let set = |objective, status| GoalSetRequest {
+            thread_id,
+            objective,
+            status,
+            token_budget: GoalTokenBudgetUpdate::Keep,
+            max_goal_token_budget: None,
+        };
+        let created = service
+            .set_thread_goal(
+                &db,
+                set(
+                    GoalObjectiveUpdate::Set("original objective"),
+                    Some(codex_protocol::protocol::ThreadGoalStatus::Active),
+                ),
+                async { Ok(()) },
+            )
+            .await?;
+        created.apply_runtime_effects(&service).await;
+        if terminal == "clear" || terminal == "replacement" {
+            assert!(
+                service
+                    .clear_thread_goal(&db, thread_id, async { Ok(()) })
+                    .await?
+            );
+            if terminal == "replacement" {
+                let replacement = service
+                    .set_thread_goal(
+                        &db,
+                        set(
+                            GoalObjectiveUpdate::Set("replacement objective"),
+                            Some(codex_protocol::protocol::ThreadGoalStatus::Active),
+                        ),
+                        async { Ok(()) },
+                    )
+                    .await?;
+                replacement.apply_runtime_effects(&service).await;
+            }
+        } else {
+            let status = if terminal == "paused" {
+                codex_protocol::protocol::ThreadGoalStatus::Paused
+            } else {
+                codex_protocol::protocol::ThreadGoalStatus::Complete
+            };
+            let updated = service
+                .set_thread_goal(&db, set(GoalObjectiveUpdate::Keep, Some(status)), async {
+                    Ok(())
+                })
+                .await?;
+            updated.apply_runtime_effects(&service).await;
+        }
+        let before = observer.0.load(Ordering::SeqCst);
+        drop(fence);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while observer.0.load(Ordering::SeqCst) == before {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        if terminal == "replacement" {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let requests = server.received_requests().await.unwrap_or_default();
+                    if let Some(request) = requests
+                        .iter()
+                        .find(|request| request.url.path().ends_with("/responses"))
+                    {
+                        let body: serde_json::Value = serde_json::from_slice(&request.body)?;
+                        assert!(body["input"].to_string().contains("replacement objective"));
+                        return Ok::<(), anyhow::Error>(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await??;
+        } else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let requests = server.received_requests().await.unwrap_or_default();
+            assert!(
+                requests
+                    .iter()
+                    .all(|request| !request.url.path().ends_with("/responses")),
+                "{terminal} must not launch a supervisor"
+            );
+        }
+        started.thread.shutdown_and_wait().await?;
+    }
+    Ok(())
+}
+
+#[test]
+fn cancelled_idle_resume_finishes_shutdown_without_removing_replacement() -> Result<()> {
+    run_cold_daemon_test(|| abandoned_idle_resume_inner(false))
+}
+
+#[test]
+fn timed_out_idle_resume_finishes_shutdown_without_removing_replacement() -> Result<()> {
+    run_cold_daemon_test(|| abandoned_idle_resume_inner(true))
+}
+
+#[tokio::test]
+async fn abandoned_idle_shutdown_finishes_listener_cleanup_after_removal() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    let test = test_codex().build_with_auto_env(&server).await?;
+    let thread_id = test.session_configured.thread_id;
+    let (processor, _messages) = test_processor(&test).await?;
+    processor
+        .thread_watch_manager
+        .upsert_thread_silently(&thread_id.to_string())
+        .await;
+    test.codex.shutdown_and_wait().await?;
+    test.thread_manager
+        .remove_thread_if_matches(&thread_id, &test.codex)
+        .await
+        .expect("old session should be removed");
+    processor
+        .finish_abandoned_idle_shutdown(thread_id, &test.codex)
+        .await;
+    assert_eq!(
+        processor
+            .thread_watch_manager
+            .loaded_status_for_thread(&thread_id.to_string())
+            .await,
+        codex_app_server_protocol::ThreadStatus::NotLoaded
+    );
+    Ok(())
+}
+
+async fn abandoned_idle_resume_inner(timeout_request: bool) -> Result<()> {
+    let stop = Arc::new(BlockingThreadStop::default());
+    let mut extensions = ExtensionRegistryBuilder::new();
+    extensions.thread_lifecycle_contributor(stop.clone());
+    let server = wiremock::MockServer::start().await;
+    let test = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
+        .build_with_auto_env(&server)
+        .await?;
+    let thread_id = test.session_configured.thread_id;
+    test.thread_store
+        .persist_thread(thread_id, PersistContext::Standard)
+        .await?;
+    let (processor, _messages) = test_processor(&test).await?;
+    processor
+        .thread_watch_manager
+        .upsert_thread_silently(&thread_id.to_string())
+        .await;
+    let connection_id = ConnectionId(1);
+    processor
+        .connection_initialized(connection_id, ConnectionCapabilities::default())
+        .await;
+    let request_processor = processor.clone();
+    let request = tokio::spawn(async move {
+        request_processor
+            .thread_resume(
+                ThreadResumeTarget::Client(ConnectionRequestId {
+                    connection_id,
+                    request_id: RequestId::Integer(1),
+                }),
+                ThreadResumeParams {
+                    thread_id: thread_id.to_string(),
+                    developer_instructions: Some("changed instructions".to_string()),
+                    exclude_turns: true,
+                    ..Default::default()
+                },
+                None,
+                None,
+                Default::default(),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(10), stop.entered.notified())
+        .await
+        .context("idle replacement did not reach thread shutdown")?;
+    if timeout_request {
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(11)).await;
+        let error = request.await?.expect_err("shutdown should time out");
+        assert!(error.message.contains("is closing"));
+        tokio::time::resume();
+    } else {
+        request.abort();
+        assert!(
+            request
+                .await
+                .expect_err("resume should be cancelled")
+                .is_cancelled()
+        );
+    }
+    stop.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while test.thread_manager.get_thread(thread_id).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .context("abandoned shutdown did not remove the old session")?;
+    processor
+        .thread_resume(
+            ThreadResumeTarget::DaemonRecovery(None),
+            ThreadResumeParams {
+                thread_id: thread_id.to_string(),
+                exclude_turns: true,
+                ..Default::default()
+            },
+            None,
+            None,
+            Default::default(),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("replacement resume failed: {}", error.message))?;
+    let replacement = test.thread_manager.get_thread(thread_id).await?;
+    assert!(!Arc::ptr_eq(&replacement, &test.codex));
+    processor
+        .finish_abandoned_idle_shutdown(thread_id, &test.codex)
+        .await;
+    assert!(Arc::ptr_eq(
+        &replacement,
+        &test.thread_manager.get_thread(thread_id).await?
+    ));
+    Ok(())
 }
 
 #[test]

@@ -26,6 +26,7 @@ use serde::Serialize;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -42,6 +43,7 @@ const SUPERVISOR_FAILURE_JITTER_DIVISOR: u64 = 5;
 
 pub(crate) struct GoalSupervisorRuntimeState {
     transition_lock: Arc<Mutex<()>>,
+    idle_shutdown: StdMutex<IdleShutdownState>,
     active_helper_id: Mutex<Option<ThreadId>>,
     active_goal_id: Mutex<Option<String>>,
     snoozed_until: Mutex<Option<SupervisorWakeDeadline>>,
@@ -57,6 +59,7 @@ impl GoalSupervisorRuntimeState {
     pub(crate) fn new() -> Self {
         Self {
             transition_lock: Arc::new(Mutex::new(())),
+            idle_shutdown: StdMutex::new(IdleShutdownState::default()),
             active_helper_id: Mutex::new(None),
             active_goal_id: Mutex::new(None),
             snoozed_until: Mutex::new(None),
@@ -68,6 +71,87 @@ impl GoalSupervisorRuntimeState {
             snooze_records: Mutex::new(Vec::new()),
         }
     }
+}
+
+/// Admission state for replacing an idle parent session.
+#[derive(Default)]
+struct IdleShutdownState {
+    fenced: bool,
+    checkin_deferred: bool,
+}
+
+/// Prevents a goal supervisor from starting while an idle parent is being replaced.
+pub struct GoalSupervisorIdleShutdownGuard {
+    session: Arc<Session>,
+}
+
+impl Drop for GoalSupervisorIdleShutdownGuard {
+    fn drop(&mut self) {
+        let deferred = {
+            let mut state = self
+                .session
+                .goal_supervisor_runtime
+                .idle_shutdown
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.fenced = false;
+            std::mem::take(&mut state.checkin_deferred)
+        };
+        if deferred && let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let session = Arc::clone(&self.session);
+            runtime.spawn(async move {
+                let shutting_down = session.is_shutting_down().await;
+                if !shutting_down {
+                    session
+                        .emit_thread_idle_lifecycle_if_idle(ThreadIdleCause::Completed)
+                        .await;
+                }
+            });
+        }
+    }
+}
+
+pub(crate) async fn try_fence_idle_shutdown(
+    session: &Arc<Session>,
+) -> Option<GoalSupervisorIdleShutdownGuard> {
+    let _transition = Arc::clone(&session.goal_supervisor_runtime.transition_lock)
+        .lock_owned()
+        .await;
+    if session.is_shutting_down().await
+        || session
+            .goal_supervisor_runtime
+            .active_helper_id
+            .lock()
+            .await
+            .is_some()
+    {
+        return None;
+    }
+    let mut state = session
+        .goal_supervisor_runtime
+        .idle_shutdown
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.fenced {
+        return None;
+    }
+    state.fenced = true;
+    Some(GoalSupervisorIdleShutdownGuard {
+        session: Arc::clone(session),
+    })
+}
+
+fn defer_checkin_during_idle_shutdown(session: &Session) -> bool {
+    let mut state = session
+        .goal_supervisor_runtime
+        .idle_shutdown
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if state.fenced {
+        state.checkin_deferred = true;
+        return true;
+    }
+    false
 }
 
 /// The goal whose snooze must be removed after a user turn starts.
@@ -274,6 +358,9 @@ async fn maybe_start_supervisor_checkin_locked(
     goal_id: &str,
     goal: &ThreadGoal,
 ) -> anyhow::Result<()> {
+    if session.is_shutting_down().await || defer_checkin_during_idle_shutdown(session) {
+        return Ok(());
+    }
     if session.active_turn.lock().await.is_some() || session.has_pending_turn_start_work().await {
         return Ok(());
     }
@@ -379,6 +466,9 @@ pub(crate) async fn maybe_start_supervisor_checkin_after_goal_resume(
     let _transition = Arc::clone(&session.goal_supervisor_runtime.transition_lock)
         .lock_owned()
         .await;
+    if session.is_shutting_down().await {
+        return Ok(());
+    }
     let active_helper_id = *session
         .goal_supervisor_runtime
         .active_helper_id
