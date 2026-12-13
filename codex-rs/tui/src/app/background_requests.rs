@@ -746,17 +746,34 @@ impl App {
         thread_id: ThreadId,
         event: FeedbackThreadEvent,
     ) {
-        let store = self.local_thread_event_store(thread_id);
-        {
+        let (sender, store) = {
+            let channel = self.ensure_thread_channel(thread_id);
+            (channel.sender.clone(), Arc::clone(&channel.store))
+        };
+
+        let (should_send, has_pending_approvals) = {
             let mut guard = store.lock().await;
             guard.replay_may_have_output |= self.active_thread_id() != Some(thread_id);
             guard.push_buffered_event(ThreadBufferedEvent::FeedbackSubmission(event.clone()));
+            (guard.active, guard.has_pending_thread_approvals())
+        };
+
+        if should_send {
+            match sender.try_send(ThreadBufferedEvent::FeedbackSubmission(event)) {
+                Ok(()) => {}
+                Err(TrySendError::Full(event)) => {
+                    tokio::spawn(async move {
+                        if let Err(err) = sender.send(event).await {
+                            tracing::warn!("thread {thread_id} event channel closed: {err}");
+                        }
+                    });
+                }
+                Err(TrySendError::Closed(_)) => {
+                    tracing::warn!("thread {thread_id} event channel closed");
+                }
+            }
         }
-        self.deliver_view_event(
-            thread_id,
-            &store,
-            ThreadBufferedEvent::FeedbackSubmission(event),
-        );
+        self.update_pending_thread_approval(thread_id, has_pending_approvals);
     }
 
     pub(super) async fn handle_feedback_submitted(
