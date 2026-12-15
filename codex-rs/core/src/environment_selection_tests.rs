@@ -1213,6 +1213,80 @@ fn legacy_workspace_template_rebind_preserves_worker_restrictions() {
 }
 
 #[test]
+fn builtin_child_worker_does_not_inherit_legacy_owner_additions() {
+    use codex_protocol::models::ActivePermissionProfile;
+    use codex_protocol::permissions::FileSystemSandboxEntry;
+    use codex_protocol::permissions::NetworkSandboxPolicy;
+
+    let path = |value: &str| {
+        PathUri::from_abs_path(&AbsolutePathBuf::from_absolute_path(value).expect("absolute"))
+    };
+    let worker = path("/worker");
+    let local = path("/coordinator");
+    let roots = vec![worker.clone(), local];
+    let retained = PermissionProfileSnapshot::active(
+        PermissionProfile::workspace_write().materialize_project_roots_with_path_uris(&roots),
+        ActivePermissionProfile::new(":workspace"),
+    );
+    let owner = PermissionProfile::workspace_write_with(
+        &[AbsolutePathBuf::from_absolute_path("/only-owner").expect("absolute")],
+        NetworkSandboxPolicy::Enabled,
+        false,
+        false,
+    );
+    let mut policy = owner.file_system_sandbox_policy();
+    let restriction =
+        FileSystemSandboxEntry::new(path("/worker/protected").into(), FileSystemAccessMode::Read);
+    policy.entries.push(restriction.clone());
+    let snapshot = |fs: &codex_protocol::permissions::FileSystemSandboxPolicy| {
+        PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+            fs,
+            NetworkSandboxPolicy::Enabled,
+        ))
+    };
+    let live = snapshot(&policy);
+    let worker_roots = std::slice::from_ref(&worker);
+    let bounded = retained_workspace_worker(&live, &retained, worker_roots).expect("same worker");
+    assert_eq!(
+        bounded.active_permission_profile(),
+        retained.active_permission_profile()
+    );
+    let profile = bounded.permission_profile();
+    assert_eq!(
+        profile.network_sandbox_policy(),
+        NetworkSandboxPolicy::Restricted
+    );
+    let fs = profile.file_system_sandbox_policy();
+    assert!(fs.entries.contains(&restriction));
+    for entry in retained
+        .permission_profile()
+        .file_system_sandbox_policy()
+        .entries
+    {
+        if entry.access == FileSystemAccessMode::Read {
+            assert!(fs.entries.contains(&entry));
+        }
+    }
+    let expected =
+        PermissionProfile::workspace_write().materialize_project_roots_with_path_uris(worker_roots);
+    let writes = |p: &PermissionProfile| {
+        p.file_system_sandbox_policy()
+            .entries
+            .into_iter()
+            .filter(|e| e.access == FileSystemAccessMode::Write)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(writes(profile), writes(&expected));
+    assert!(retained_workspace_worker(&live, &retained, &[path("/other")]).is_none());
+    assert!(retained_workspace_worker(&live, &retained, &[]).is_none());
+    policy.entries.push(FileSystemSandboxEntry::new(
+        path("/worker/private").into(),
+        FileSystemAccessMode::Deny,
+    ));
+    assert!(retained_workspace_worker(&snapshot(&policy), &retained, worker_roots).is_none());
+}
+
+#[test]
 fn legacy_workspace_template_rebind_rejects_unverified_authority() {
     use codex_protocol::permissions::NetworkSandboxPolicy;
 
