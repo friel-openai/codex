@@ -9019,6 +9019,73 @@ async fn compaction_checkpoint_waits_for_accepted_settings_persistence() {
     );
 }
 
+#[tokio::test]
+async fn name_checkpoint_keeps_first_turn_pending_and_retries_after_cancellation() {
+    let (mut session, _) = make_session_and_context().await;
+    let rollout = attach_thread_persistence(&mut session).await;
+    session
+        .state
+        .lock()
+        .await
+        .set_initial_name_settings_pending(true);
+    let guard = super::thread_settings::acquire_persistence_lock(&session).await;
+    let mut checkpoint = Box::pin(session.checkpoint_initial_settings_for_name());
+    assert!(futures::poll!(checkpoint.as_mut()).is_pending());
+    drop(checkpoint);
+    drop(guard);
+    assert!(session.state.lock().await.initial_name_settings_pending());
+    session
+        .checkpoint_initial_settings_for_name()
+        .await
+        .unwrap();
+    assert!(session.state.lock().await.initial_settings_pending());
+    assert!(!session.state.lock().await.initial_name_settings_pending());
+    session
+        .checkpoint_initial_settings_for_name()
+        .await
+        .unwrap();
+    let InitialHistory::Resumed(history) = RolloutRecorder::get_rollout_history(&rollout)
+        .await
+        .unwrap()
+    else {
+        panic!("expected rollout");
+    };
+    assert_eq!(
+        history
+            .history
+            .iter()
+            .filter(|item| matches!(
+                item,
+                RolloutItem::EventMsg {
+                    event: EventMsg::ThreadSettingsApplied(_),
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn failed_name_checkpoint_does_not_clear_pending_settings() {
+    let (mut session, _) = make_session_and_context().await;
+    attach_thread_persistence(&mut session).await;
+    session
+        .state
+        .lock()
+        .await
+        .set_initial_name_settings_pending(true);
+    session.live_thread().unwrap().shutdown().await.unwrap();
+    assert!(
+        session
+            .checkpoint_initial_settings_for_name()
+            .await
+            .is_err()
+    );
+    assert!(session.state.lock().await.initial_name_settings_pending());
+    assert!(session.state.lock().await.initial_settings_pending());
+}
+
 #[test_case(None; "idle")]
 #[test_case(Some(ActiveTurn::default()); "reserved turn")]
 #[test_case(Some(ActiveTurn {
