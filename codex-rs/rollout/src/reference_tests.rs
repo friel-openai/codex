@@ -2437,8 +2437,10 @@ async fn native_history_base_complete_and_bounded_materialization() -> io::Resul
         model_context
             .iter()
             .filter_map(|item| match item {
-                RolloutItem::EventMsg(EventMsg::AgentMessage(event)) =>
-                    Some(event.message.as_str()),
+                RolloutItem::EventMsg {
+                    event: EventMsg::AgentMessage(event),
+                    ..
+                } => Some(event.message.as_str()),
                 _ => None,
             })
             .collect::<Vec<_>>(),
