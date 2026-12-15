@@ -955,6 +955,225 @@ async fn missing_predecessor_item_page_checks_both_history_base_coordinates() {
     }
 }
 
+#[tokio::test]
+async fn rotated_source_verification_distinguishes_valid_rollback_from_missing_and_malformed() {
+    for case in ["normal", "rollback", "missing", "malformed"] {
+        let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
+        let predecessor_id = ThreadId::new();
+        let predecessor = selected_rollout_path(home.path(), thread_id, predecessor_id);
+        write_rollout(&predecessor, thread_id, None);
+        append_timeline_record(
+            &predecessor,
+            1,
+            RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                turn_id: "turn".to_string(),
+                root_turn_id: None,
+                turn_attribution: None,
+                trace_id: None,
+                started_at: Some(10),
+                model_context_window: None,
+                collaboration_mode_kind: Default::default(),
+            })),
+        );
+        append_timeline_record(
+            &predecessor,
+            2,
+            timeline_user_item(thread_id, "turn", "shared", "same"),
+        );
+        let end = if case == "rollback" {
+            append_timeline_record(
+                &predecessor,
+                3,
+                RolloutItem::EventMsg(EventMsg::ThreadRolledBack(
+                    codex_protocol::protocol::ThreadRolledBackEvent { num_turns: 1 },
+                )),
+            );
+            let (lines, _) = codex_rollout::RolloutRecorder::load_rollout_lines(&predecessor)
+                .await
+                .expect("valid predecessor parses");
+            assert!(lines.iter().any(|line| matches!(
+                &line.item,
+                RolloutItem::EventMsg(EventMsg::ThreadRolledBack(_))
+            )));
+            4
+        } else {
+            3
+        };
+        let root = rollout_path(home.path(), thread_id);
+        write_rollout(
+            &root,
+            thread_id,
+            Some(history_position(&predecessor, predecessor_id, end)),
+        );
+        append_timeline_record(
+            &root,
+            end + 1,
+            timeline_user_item(thread_id, "turn", "middle", "middle"),
+        );
+        append_timeline_record(
+            &root,
+            end + 2,
+            timeline_user_item(thread_id, "turn", "shared", "same"),
+        );
+        let params = item_params(thread_id, Some("turn"), None, 1, SortDirection::Desc);
+        match case {
+            "missing" => {
+                store.list_items(params.clone()).await.unwrap();
+                fs::remove_file(&predecessor).unwrap();
+            }
+            "malformed" => {
+                let original = fs::read_to_string(&predecessor).unwrap();
+                assert_eq!(original.matches("\"shared\"").count(), 1);
+                let damaged = original.replace("\"shared\"", "????????");
+                assert_eq!(original.len(), damaged.len());
+                fs::write(&predecessor, damaged).unwrap();
+            }
+            _ => {}
+        }
+        let result = store.list_items(params).await;
+        match case {
+            "normal" => assert!(result.is_ok(), "normal predecessor: {result:?}"),
+            "missing" => assert!(matches!(
+                result,
+                Err(ThreadStoreError::Conflict { message })
+                    if message == "could not resolve rotated history sources"
+            )),
+            "rollback" | "malformed" => assert!(
+                matches!(
+                    result,
+                    Err(ThreadStoreError::Conflict { message })
+                        if message == "could not verify rotated history sources"
+                ),
+                "{case}: expected the same verification conflict"
+            ),
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn fork_pages_survive_large_compacted_predecessor_and_restart() {
+    use sha2::Digest;
+    use sha2::Sha256;
+
+    let (home, store, child) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let parent = ThreadId::new();
+    let parent_path = rollout_path(home.path(), parent);
+    write_rollout(&parent_path, parent, None);
+    let mut compacted = RolloutLine {
+        timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+        ordinal: Some(1),
+        item: RolloutItem::Compacted(Box::new(CompactedItem {
+            message: String::new(),
+            replacement_history: Some(Vec::new()),
+            retained_context: None,
+            retained_context_replay: None,
+            guardian_history: None,
+            mcp_resource_origins: None,
+            window_number: None,
+            first_window_id: None,
+            previous_window_id: None,
+            window_id: None,
+            compaction_response_id: None,
+            latest_token_usage_record: None,
+            resume_metadata: None,
+            segment_state_checkpoint: None,
+        })),
+    };
+    let empty_len = serde_json::to_vec(&compacted).unwrap().len() + 1;
+    let RolloutItem::Compacted(payload) = &mut compacted.item else {
+        unreachable!();
+    };
+    payload.message = "x".repeat(16 * 1024 * 1024 + 1 - empty_len);
+    let encoded = serde_json::to_vec(&compacted).unwrap();
+    assert_eq!(encoded.len() + 1, 16 * 1024 * 1024 + 1);
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(&parent_path)
+        .unwrap();
+    file.write_all(&encoded).unwrap();
+    file.write_all(b"\n").unwrap();
+    drop(file);
+    drop(encoded);
+    drop(compacted);
+    let start = |name: &str| {
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: name.to_string(),
+            root_turn_id: None,
+            turn_attribution: None,
+            trace_id: None,
+            started_at: Some(10),
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        }))
+    };
+    let finish = |name: &str| {
+        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            turn_id: name.to_string(),
+            root_turn_id: None,
+            last_agent_message: None,
+            error: None,
+            started_at: Some(10),
+            completed_at: Some(20),
+            duration_ms: Some(10_000),
+            time_to_first_token_ms: None,
+        }))
+    };
+    append_timeline_record(&parent_path, 2, start("older"));
+    append_timeline_record(
+        &parent_path,
+        3,
+        timeline_user_item(parent, "older", "older-item", "older"),
+    );
+    append_timeline_record(&parent_path, 4, finish("older"));
+    let parent_hash = Sha256::digest(fs::read(&parent_path).unwrap());
+    let child_path = rollout_path(home.path(), child);
+    write_rollout(
+        &child_path,
+        child,
+        Some(history_position(&parent_path, parent, 5)),
+    );
+    update_test_rollout_meta(&child_path, |meta| meta.forked_from_id = Some(parent)).await;
+    append_timeline_record(&child_path, 6, start("latest"));
+    append_timeline_record(
+        &child_path,
+        7,
+        timeline_user_item(child, "latest", "latest-item", "latest"),
+    );
+    append_timeline_record(&child_path, 8, finish("latest"));
+    let params = turn_params(
+        child,
+        None,
+        5,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            turn_ids(&store.list_turns(params.clone()).await.unwrap()),
+            ["latest", "older"]
+        );
+        let items = store
+            .list_items(item_params(
+                child,
+                Some("older"),
+                None,
+                5,
+                SortDirection::Asc,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(item_ids(&items), ["older-item"]);
+    }
+    drop(store);
+    let reopened = reopen_history_store(home.path()).await;
+    assert_eq!(
+        turn_ids(&reopened.list_turns(params).await.unwrap()),
+        ["latest", "older"]
+    );
+    assert_eq!(Sha256::digest(fs::read(&parent_path).unwrap()), parent_hash);
+}
+
 async fn persistent_source_scan_fixture(
     count: usize,
 ) -> (
