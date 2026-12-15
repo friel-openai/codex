@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
@@ -18,15 +19,196 @@ use super::*;
 use crate::runtime::RuntimeEventSender;
 use crate::session_runtime::OutputItem;
 
+#[test]
+fn cancelled_waits_do_not_grow_pending_command_queue() {
+    let (command_tx, command_rx) = mpsc::unbounded_channel();
+    let state = Arc::new(CellState::new(CancellationToken::new()));
+    let pending = Arc::new(std::sync::Mutex::new(CommandSlot::default()));
+    let permit = Arc::new(tokio::sync::Semaphore::new(1));
+    let handle = CellHandle::new(command_tx, pending, permit, state);
+    for _ in 0..1024 {
+        drop(handle.observe(ObserveMode::YieldAfter(Duration::from_secs(60))));
+    }
+    assert!(
+        command_rx.len() <= 1,
+        "cancelled waits must not accumulate in the actor queue"
+    );
+}
+
+#[tokio::test]
+async fn cancelled_slot_is_replaced_and_live_slot_remains_first() {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let pending = Arc::new(std::sync::Mutex::new(CommandSlot::default()));
+    let permit = Arc::new(tokio::sync::Semaphore::new(1));
+    let state = Arc::new(CellState::new(CancellationToken::new()));
+    let handle = CellHandle::new(tx, Arc::clone(&pending), Arc::clone(&permit), state);
+    for _ in 0..1024 {
+        drop(handle.observe(ObserveMode::YieldAfter(Duration::from_secs(60))));
+    }
+    let live = handle.observe(ObserveMode::YieldAfter(Duration::from_secs(60)));
+    let other = handle.clone();
+    std::thread::spawn(move || {
+        for _ in 0..1024 {
+            drop(other.observe(ObserveMode::YieldAfter(Duration::from_secs(60))));
+        }
+    })
+    .join()
+    .unwrap();
+    let second = tokio::spawn(handle.observe(ObserveMode::YieldAfter(Duration::from_secs(60))));
+    let mut receiver = CellCommandReceiver::new(rx, pending, permit);
+    let CellCommand::Observe {
+        response_tx,
+        permit,
+        ..
+    } = receiver.recv().await.unwrap();
+    drop(permit);
+    let CellCommand::Observe {
+        response_tx: second_tx,
+        permit,
+        ..
+    } = receiver.recv().await.unwrap();
+    second_tx.send(Err(CellError::Busy)).unwrap();
+    drop(permit);
+    assert_eq!(second.await.unwrap(), Err(CellError::Busy));
+    response_tx
+        .send(Ok(CellEvent::Yielded {
+            content_items: OutputCollector::Client(Vec::new()),
+        }))
+        .unwrap();
+    assert!(matches!(live.await, Ok(CellEvent::Yielded { .. })));
+}
+
+#[tokio::test]
+async fn observer_racing_receiver_drop_always_finishes() {
+    for _ in 0..100 {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let pending = Arc::new(std::sync::Mutex::new(CommandSlot::default()));
+        let permit = Arc::new(tokio::sync::Semaphore::new(1));
+        let handle = CellHandle::new(
+            tx,
+            Arc::clone(&pending),
+            Arc::clone(&permit),
+            Arc::new(CellState::new(CancellationToken::new())),
+        );
+        let receiver = CellCommandReceiver::new(rx, pending, permit);
+        let barrier = Arc::new(std::sync::Barrier::new(3));
+        let observation = std::thread::scope(|scope| {
+            let observe_barrier = Arc::clone(&barrier);
+            let observer = scope.spawn(move || {
+                observe_barrier.wait();
+                handle.observe(ObserveMode::YieldAfter(Duration::from_secs(60)))
+            });
+            let drop_barrier = Arc::clone(&barrier);
+            scope.spawn(move || {
+                drop_barrier.wait();
+                drop(receiver);
+            });
+            barrier.wait();
+            observer.join().unwrap()
+        });
+        assert_eq!(observation.await, Err(CellError::Closed));
+    }
+}
+
+#[tokio::test]
+async fn termination_does_not_wait_for_a_full_observation_slot() {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let pending = Arc::new(std::sync::Mutex::new(CommandSlot::default()));
+    let permit = Arc::new(tokio::sync::Semaphore::new(1));
+    let state = Arc::new(CellState::new(CancellationToken::new()));
+    let handle = CellHandle::new(
+        tx,
+        Arc::clone(&pending),
+        Arc::clone(&permit),
+        Arc::clone(&state),
+    );
+    let observation = handle.observe(ObserveMode::YieldAfter(Duration::from_secs(60)));
+    let termination = handle.terminate();
+    assert!(state.cancellation_token().is_cancelled());
+    drop(CellCommandReceiver::new(rx, pending, permit));
+    assert_eq!(observation.await, Err(CellError::Closed));
+    let _ = state.finish_termination(CellEvent::Terminated {
+        content_items: OutputCollector::Client(Vec::new()),
+    });
+    assert!(matches!(
+        termination.await,
+        Ok(CellEvent::Terminated { .. })
+    ));
+}
+
+#[tokio::test]
+async fn receiver_close_wakes_submitters_waiting_for_the_observation_slot() {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let pending = Arc::new(std::sync::Mutex::new(CommandSlot::default()));
+    let permit = Arc::new(tokio::sync::Semaphore::new(1));
+    let handle = CellHandle::new(
+        tx,
+        Arc::clone(&pending),
+        Arc::clone(&permit),
+        Arc::new(CellState::new(CancellationToken::new())),
+    );
+    let first = handle.observe(ObserveMode::YieldAfter(Duration::from_secs(60)));
+    let mut blocked = handle.observe(ObserveMode::YieldAfter(Duration::from_secs(60)));
+    assert!(futures::poll!(blocked.as_mut()).is_pending());
+    drop(CellCommandReceiver::new(rx, pending, permit));
+    assert_eq!(blocked.await, Err(CellError::Closed));
+    assert_eq!(first.await, Err(CellError::Closed));
+}
+
 #[derive(Default)]
 struct TestHost {
     commit_started: CancellationToken,
     resume_commit: Option<CancellationToken>,
+    completion_buffers_released: CancellationToken,
+    completion_buffer_capacity: AtomicUsize,
 }
 
 #[derive(Default)]
 struct RecordingHost {
     notified: AtomicBool,
+}
+
+#[derive(Default)]
+struct HeldDrainHost {
+    notification_started: CancellationToken,
+    completion_drain_started: CancellationToken,
+    release: CancellationToken,
+}
+
+impl CellHost for HeldDrainHost {
+    async fn invoke_tool(
+        &self,
+        _invocation: CellToolCall,
+        _cancellation: CancellationToken,
+    ) -> Result<JsonValue, String> {
+        Err("unexpected tool".into())
+    }
+
+    async fn notify(
+        &self,
+        _call_id: String,
+        _text: String,
+        _cancellation: CancellationToken,
+    ) -> Result<(), String> {
+        self.notification_started.cancel();
+        self.release.cancelled().await;
+        Ok(())
+    }
+
+    async fn commit_completion(
+        &self,
+        _writes: HashMap<String, Arc<JsonValue>>,
+        event: impl FnOnce() -> CellEvent + Send,
+        cell_state: Arc<CellState>,
+    ) -> CompletionCommit {
+        cell_state.commit_completion(event, || {})
+    }
+
+    fn completion_drain_started(&self) {
+        self.completion_drain_started.cancel();
+    }
+
+    async fn closed(&self) {}
 }
 
 impl CellHost for TestHost {
@@ -61,6 +243,17 @@ impl CellHost for TestHost {
     }
 
     async fn closed(&self) {}
+
+    fn completed_buffers_released(
+        &self,
+        pending_capacity: usize,
+        notifications: usize,
+        tools: usize,
+    ) {
+        self.completion_buffer_capacity
+            .store(pending_capacity + notifications + tools, Ordering::Release);
+        self.completion_buffers_released.cancel();
+    }
 }
 
 impl CellHost for RecordingHost {
@@ -102,6 +295,7 @@ struct CellActorHarness {
     task: tokio::task::JoinHandle<()>,
     runtime_control_rx: std_mpsc::Receiver<RuntimeControlCommand>,
     _runtime_event_rx: mpsc::UnboundedReceiver<RuntimeEvent>,
+    shutdown: CancellationToken,
 }
 
 fn spawn_cell_actor_harness(initial_observe_mode: ObserveMode) -> CellActorHarness {
@@ -129,37 +323,48 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
     let (event_tx, event_rx) = runtime_event_channel(output_truncation);
     let output = OutputCollector::new(output_truncation);
     let (command_tx, command_rx) = mpsc::unbounded_channel();
+    let pending_command = Arc::new(std::sync::Mutex::new(CommandSlot::default()));
+    let command_permit = Arc::new(tokio::sync::Semaphore::new(1));
     let (initial_event_tx, initial_event_rx) = oneshot::channel();
     let (runtime_event_tx, runtime_event_rx) = mpsc::unbounded_channel();
-    let (runtime_tx, _runtime_control_tx, runtime_terminate_handle) = spawn_runtime(
-        HashMap::new(),
-        CellRequest {
-            tool_call_id: "call-1".to_string(),
-            enabled_tools: Default::default(),
-            tool_preloads: &[],
-            source: "await new Promise(() => {});".to_string(),
-            output_truncation: CodeModeOutputTruncation::Client,
-        },
-        runtime_event_tx,
-        PendingRuntimeMode::PauseUntilResumed,
-        /*task_failure_handler*/ None,
-    )
-    .unwrap();
+    let (runtime_tx, _runtime_control_tx, runtime_terminate_handle, _runtime_stopped) =
+        spawn_runtime(
+            HashMap::new(),
+            CellRequest {
+                tool_call_id: "call-1".to_string(),
+                enabled_tools: Default::default(),
+                source: "await new Promise(() => {});".to_string(),
+                output_truncation: CodeModeOutputTruncation::Client,
+            },
+            runtime_event_tx,
+            PendingRuntimeMode::PauseUntilResumed,
+            /*task_failure_handler*/ None,
+        )
+        .unwrap();
     let (runtime_control_tx, runtime_control_rx) = std_mpsc::channel();
-    let cell_state = Arc::new(CellState::new(CancellationToken::new()));
-    let handle = CellHandle::new(command_tx, Arc::clone(&cell_state));
+    let shutdown = CancellationToken::new();
+    let cell_state = Arc::new(CellState::new(shutdown.child_token()));
+    let handle = CellHandle::new(
+        command_tx,
+        Arc::clone(&pending_command),
+        Arc::clone(&command_permit),
+        Arc::clone(&cell_state),
+    );
     let yield_signal = CancellationToken::new();
+    let (stopped_tx, runtime_stopped) = oneshot::channel();
+    let _ = stopped_tx.send(());
     let task = tokio::spawn(run_cell(
         host,
         CellContext {
             runtime_tx,
             runtime_control_tx,
             runtime_terminate_handle,
+            runtime_stopped,
             cell_state,
             output,
         },
         event_rx,
-        command_rx,
+        CellCommandReceiver::new(command_rx, pending_command, command_permit),
         Observer {
             observation: initial_observe_mode.with_yield_signal(yield_signal.clone()),
             response_tx: initial_event_tx,
@@ -175,6 +380,7 @@ fn spawn_cell_actor_harness_with_host_and_failure_handler<H: CellHost>(
         task,
         runtime_control_rx,
         _runtime_event_rx: runtime_event_rx,
+        shutdown,
     }
 }
 
@@ -269,6 +475,99 @@ async fn unexpected_runtime_thread_exit_is_reported_to_the_session_owner() {
 }
 
 #[tokio::test]
+async fn completed_cell_discards_unawaited_tool_call_buffers() {
+    let host = Arc::new(TestHost::default());
+    let harness = spawn_cell_actor_harness_with_host(
+        ObserveMode::YieldAfter(Duration::from_secs(60)),
+        Arc::clone(&host),
+    );
+    harness
+        .event_tx
+        .blocking_send(RuntimeEvent::YieldRequested)
+        .unwrap();
+    assert!(matches!(
+        harness.initial_event_rx.await.unwrap(),
+        Ok(CellEvent::Yielded { .. })
+    ));
+    for index in 0..1024 {
+        harness
+            .event_tx
+            .blocking_send(RuntimeEvent::ToolCall {
+                id: format!("unawaited-{index}"),
+                name: codex_protocol::ToolName {
+                    name: "echo".into(),
+                    namespace: None,
+                },
+                kind: codex_code_mode_protocol::CodeModeToolKind::Function,
+                input: None,
+            })
+            .unwrap();
+    }
+    harness
+        .event_tx
+        .blocking_send(RuntimeEvent::Result {
+            stored_value_writes: HashMap::new(),
+            error_text: None,
+        })
+        .unwrap();
+    host.completion_buffers_released.cancelled().await;
+    assert_eq!(host.completion_buffer_capacity.load(Ordering::Acquire), 0);
+    assert!(matches!(
+        harness
+            .handle
+            .observe(ObserveMode::YieldAfter(Duration::from_secs(60)))
+            .await,
+        Ok(CellEvent::Completed { .. })
+    ));
+    harness.task.await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_wakes_submitters_blocked_during_callback_drain() {
+    let host = Arc::new(HeldDrainHost::default());
+    let harness = spawn_cell_actor_harness_with_host(
+        ObserveMode::YieldAfter(Duration::from_secs(60)),
+        Arc::clone(&host),
+    );
+    harness
+        .event_tx
+        .blocking_send(RuntimeEvent::YieldRequested)
+        .unwrap();
+    assert!(matches!(
+        harness.initial_event_rx.await.unwrap(),
+        Ok(CellEvent::Yielded { .. })
+    ));
+    harness
+        .event_tx
+        .blocking_send(RuntimeEvent::Notify {
+            call_id: "held".into(),
+            text: "held".into(),
+        })
+        .unwrap();
+    host.notification_started.cancelled().await;
+    harness
+        .event_tx
+        .blocking_send(RuntimeEvent::Result {
+            stored_value_writes: HashMap::new(),
+            error_text: None,
+        })
+        .unwrap();
+    host.completion_drain_started.cancelled().await;
+    let first = harness
+        .handle
+        .observe(ObserveMode::YieldAfter(Duration::from_secs(60)));
+    let mut second = harness
+        .handle
+        .observe(ObserveMode::YieldAfter(Duration::from_secs(60)));
+    assert!(futures::poll!(second.as_mut()).is_pending());
+    harness.shutdown.cancel();
+    host.release.cancel();
+    harness.task.await.unwrap();
+    assert_eq!(first.await, Err(CellError::Closed));
+    assert_eq!(second.await, Err(CellError::Closed));
+}
+
+#[tokio::test]
 async fn termination_during_completion_commit_preserves_output_and_discards_losing_error() {
     for mode in [
         CodeModeOutputTruncation::Client,
@@ -338,6 +637,7 @@ async fn runtime_thread_panic_remains_a_cell_error_without_owner_supervision() {
             content_items: OutputCollector::Client(Vec::new()),
             result_buffered_for: Duration::ZERO,
             error_text: Some("exec runtime ended unexpectedly".to_string()),
+            retention: None,
         })
     );
     harness.task.await.expect("cell task");
@@ -631,13 +931,14 @@ async fn only_the_first_termination_claims_a_buffered_completion() {
         content_items: OutputCollector::Client(Vec::new()),
         result_buffered_for: Duration::ZERO,
         error_text: None,
+        retention: None,
     };
     assert_eq!(
         cell_state.commit_completion(|| completion.clone(), || {}),
         CompletionCommit::Committed
     );
     assert!(matches!(
-        cell_state.deliver_completion(/*response_tx*/ None),
+        cell_state.deliver_completion(/*response_tx*/ None, |_| true),
         CompletionDelivery::Buffered
     ));
 
@@ -688,6 +989,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
         }]),
         result_buffered_for,
         error_text: None,
+        retention: None,
     };
     assert_eq!(
         cell_state.commit_completion(|| completion(Duration::ZERO), || {}),
@@ -696,7 +998,7 @@ async fn failed_completion_delivery_rebuffers_the_event() {
     let (response_tx, response_rx) = oneshot::channel();
     drop(response_rx);
     assert!(matches!(
-        cell_state.deliver_completion(Some(response_tx)),
+        cell_state.deliver_completion(Some(response_tx), |_| true),
         CompletionDelivery::Buffered
     ));
     assert!(cell_state.accepting_observations());

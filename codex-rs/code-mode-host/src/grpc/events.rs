@@ -22,6 +22,8 @@ pub(super) struct EventSender {
     permits: Arc<Semaphore>,
     closed: CancellationToken,
     writer: TaskTracker,
+    #[cfg(test)]
+    output: mpsc::Sender<Result<proto::SessionEvent, Status>>,
 }
 
 struct QueuedEvent {
@@ -35,6 +37,8 @@ impl EventSender {
         output: mpsc::Sender<Result<proto::SessionEvent, Status>>,
         closed: CancellationToken,
     ) -> Self {
+        #[cfg(test)]
+        let test_output = output.clone();
         let (sender, mut receiver) = mpsc::unbounded_channel::<QueuedEvent>();
         let writer_closed = closed.clone();
         let writer = TaskTracker::new();
@@ -71,7 +75,23 @@ impl EventSender {
             permits: Arc::new(Semaphore::new(MAX_BUFFERED_CONTROL_EVENTS)),
             closed,
             writer,
+            #[cfg(test)]
+            output: test_output,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn fill_output(&self) {
+        for _ in 0..self.output.capacity() {
+            self.output
+                .try_send(Ok(proto::SessionEvent {
+                    event: Some(proto::session_event::Event::Heartbeat(
+                        proto::StreamHeartbeat {},
+                    )),
+                }))
+                .unwrap();
+        }
+        assert_eq!(self.output.capacity(), 0);
     }
 
     pub(super) async fn shutdown(&self) {
