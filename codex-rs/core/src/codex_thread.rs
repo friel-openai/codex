@@ -983,6 +983,26 @@ impl CodexThread {
             )
             .await?;
         }
+        let native_mail = match &request.request.input {
+            TurnInput::InterAgentCommunication(_) => true,
+            TurnInput::ResponseItem(item) => crate::session::native_mail::is_mail_item(item),
+            TurnInput::AnnotatedResponseItem(input) => {
+                crate::session::native_mail::is_mail_item(&input.item)
+            }
+            TurnInput::UserInput { .. } => false,
+        };
+        if native_mail && self.session.state_db().is_some() {
+            let pin = self
+                .session
+                .services
+                .local_agent_runtime
+                .pin_v2_residency(self)
+                .await?;
+            return self
+                .io
+                .submit_turn_input_pinned(request, mode, pin.map(Arc::new))
+                .await;
+        }
         self.io.submit_turn_input(request, mode).await
     }
 
@@ -1486,6 +1506,17 @@ impl CodexThread {
             }
             // Resolve the recipient's history and policy before committing the batch.
             let turn = self.session.history_injection_context().await?;
+            // Root injection bypasses the submission loop. Keep adoption out
+            // until both the receipt and its live publication are accounted for.
+            let _pin = if self.session.state_db().is_some() {
+                self.session
+                    .services
+                    .local_agent_runtime
+                    .pin_v2_residency(self)
+                    .await?
+            } else {
+                None
+            };
             let Some(accepted) = self.session.accept_client_mail(&mut messages).await? else {
                 let through = self
                     .session
