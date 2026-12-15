@@ -539,16 +539,18 @@ impl SecondaryVerifier {
             if !registration.is_remote() || !self.is_current(&registration) {
                 break;
             }
+            // Dropping a request cancels it before removing it from the slot.
+            // Take it once so cancellation cannot turn it into optional work.
+            let demand = self
+                .priority
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .filter(|demand| !demand.cancelled.is_cancelled());
             // The registry owns startup retries. A missing view while startup is
             // pending is not a failed verification. Observe without dialing or
             // retaining the registration, and never delay an explicit request.
-            if !registration.startup_finished()
-                && self
-                    .priority
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .is_none()
-            {
+            if demand.is_none() && !registration.startup_finished() {
                 drop(registration);
                 if !observed_pending_startup {
                     self.updated.notify_waiters();
@@ -565,31 +567,25 @@ impl SecondaryVerifier {
             }
             let started = Instant::now();
             let attempt = self.revoked.child_token();
-            let mut completed_demand = None;
             let mut preempted = false;
             let mut failure = SecondaryVerificationFailure::Unavailable;
             let verify = async {
                 // A requested executor must not queue behind unrelated optional checks.
-                let (demand, _permits) = loop {
-                    let demand = self
-                        .priority
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take();
-                    if let Some(demand) = demand
-                        && !demand.cancelled.is_cancelled()
-                    {
-                        break (Some(demand), None);
-                    }
+                let _permits = if demand.is_none() {
                     let permits = async {
                         let local = self.limit.acquire().await.ok()?;
                         let global = OPTIONAL_SECONDARY_VERIFICATION_LIMIT.acquire().await.ok()?;
                         Some((local, global))
                     };
                     tokio::select! {
-                        permits = permits => break (None, Some(permits?)),
-                        _ = self.urgent.notified() => {},
+                        _ = self.urgent.notified() => {
+                            preempted = true;
+                            return None;
+                        }
+                        permits = permits => Some(permits?),
                     }
+                } else {
+                    None
                 };
                 let discovery = tokio::time::timeout(REMOTE_AGENTS_MD_DISCOVERY_BUDGET, async {
                     // Only an explicit demand may recover a silent cached socket.
@@ -621,8 +617,9 @@ impl SecondaryVerifier {
                         && environment.environment().check_connected_view().is_ok())
                     .then_some(environment)
                 });
-                let result = if let Some(demand) = &demand {
+                if let Some(demand) = &demand {
                     tokio::select! {
+                        biased;
                         _ = demand.cancelled.cancelled() => None,
                         result = discovery => result.ok().flatten(),
                     }
@@ -636,16 +633,18 @@ impl SecondaryVerifier {
                         }
                         result = discovery => result.ok().flatten(),
                     }
-                };
-                completed_demand = demand;
-                result
+                }
             };
             let verified = tokio::select! {
                 _ = self.revoked.cancelled() => break,
                 result = verify => result,
             };
             drop(registration);
-            if preempted {
+            if preempted
+                || demand
+                    .as_ref()
+                    .is_some_and(|demand| demand.cancelled.is_cancelled())
+            {
                 attempt.cancel();
                 continue;
             }
@@ -659,7 +658,7 @@ impl SecondaryVerifier {
                 completed: Instant::now(),
                 revoked: attempt,
             });
-            if let Some(demand) = completed_demand {
+            if let Some(demand) = demand {
                 self.replace_result(None);
                 *demand.result.lock().unwrap_or_else(PoisonError::into_inner) =
                     Some(result.ok_or(failure));
@@ -735,6 +734,69 @@ mod tests {
                 .is_none()
         );
         (config, selection, worker)
+    }
+
+    #[tokio::test]
+    async fn cancelled_demand_during_startup_does_not_queue_or_publish_failure() {
+        use tokio::time::timeout;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let manager = Arc::new(EnvironmentManager::default_for_tests());
+        manager
+            .upsert_environment(
+                "sample".into(),
+                format!("ws://{}", listener.local_addr().unwrap()),
+                None,
+            )
+            .unwrap();
+        let _held = timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let (_, _, worker) = optional_worker(&manager, 0).await;
+        let (priority, urgent, updated) = {
+            let pending = worker.background.as_ref().unwrap().pending.lock().unwrap();
+            let verifier = pending.as_ref().unwrap();
+            (
+                Arc::clone(&verifier.priority),
+                Arc::clone(&verifier.urgent),
+                Arc::clone(&verifier.updated),
+            )
+        };
+        let permit = || Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap();
+        // Pause PriorityRequest::drop between cancellation and removal.
+        let queued = PriorityRequest::new(Arc::clone(&priority), permit());
+        queued.demand.cancelled.cancel();
+        timeout(Duration::from_secs(1), updated.notified())
+            .await
+            .expect("a cancelled slot must not wait for optional permits");
+        assert!(priority.lock().unwrap().is_none());
+        drop(queued);
+
+        let request = PriorityRequest::new(Arc::clone(&priority), permit());
+        let demand = Arc::clone(&request.demand);
+        urgent.notify_one();
+        timeout(Duration::from_millis(500), async {
+            while priority.lock().unwrap().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("explicit demand must interrupt the startup wait");
+        drop(request);
+        timeout(Duration::from_secs(1), async {
+            while Arc::strong_count(&demand) > 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("in-flight cancellation must release the demand");
+        assert!(demand.result.lock().unwrap().is_none());
+        let registration = manager.remove_environment("sample").unwrap();
+        let weak = Arc::downgrade(&registration);
+        drop(registration);
+        assert!(weak.upgrade().is_none());
+        worker.revoke();
     }
 
     #[tokio::test]
