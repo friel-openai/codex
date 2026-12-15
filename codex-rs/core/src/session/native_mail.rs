@@ -23,7 +23,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use tracing::warn;
 
-pub(super) fn is_mail_item(item: &ResponseItem) -> bool {
+pub(crate) fn is_mail_item(item: &ResponseItem) -> bool {
     matches!(item, ResponseItem::AgentMessage { .. })
         || (item.id().is_some_and(|id| id.starts_with("fco_mail_"))
             && is_independent_thread_message(item))
