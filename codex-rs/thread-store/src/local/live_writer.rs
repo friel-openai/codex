@@ -241,6 +241,22 @@ pub(super) async fn resume_thread(
     };
     // Repair may have waited for a concurrent rotation. Validate selection again while owned.
     require_selected_rollout_path(store, params.thread_id, rollout_path.as_path()).await?;
+    let inherited_history = if !supplied_empty_placeholder {
+        let session_meta = codex_rollout::read_session_meta_line(rollout_path.as_path())
+            .await
+            .map_err(thread_store_io_error)?;
+        if session_meta.meta.history_mode != history_mode {
+            return Err(ThreadStoreError::InvalidRequest {
+                message: format!(
+                    "thread {} history format changed before resume; reload the thread",
+                    params.thread_id
+                ),
+            });
+        }
+        session_meta.meta.history_base.is_some() || session_meta.meta.forked_from_id.is_some()
+    } else {
+        false
+    };
     let history = match params.history {
         Some(history)
             if !matches!(
@@ -251,7 +267,8 @@ pub(super) async fn resume_thread(
             history
         }
         Some(history)
-            if params.history_revision.is_some()
+            if !inherited_history
+                && params.history_revision.is_some()
                 && params.history_revision
                     == super::history_revision::read(&rollout_path).await =>
         {
