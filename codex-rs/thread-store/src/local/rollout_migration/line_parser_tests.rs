@@ -378,7 +378,10 @@ fn parses_paginated_numeric_event_payloads_through_value() {
     assert_eq!(parsed.ordinal, Some(11938));
     assert!(matches!(
         parsed.item,
-        RolloutItem::EventMsg(EventMsg::TokenCount(_))
+        RolloutItem::EventMsg {
+            event: EventMsg::TokenCount(_),
+            ..
+        }
     ));
 }
 

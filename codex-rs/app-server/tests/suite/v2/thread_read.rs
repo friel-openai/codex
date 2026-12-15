@@ -200,6 +200,7 @@ fn certified_recent_history_checkpoint(codex_home: &Path) -> CertifiedSegmentSta
         ThreadSettingsAppliedEvent {
             thread_id: None,
             thread_settings: ThreadSettingsSnapshot {
+                spawn_service_tier_override: None,
                 guardian_retention: None,
                 model: "mock-model".to_string(),
                 model_provider_id: "mock_provider".to_string(),
@@ -2130,8 +2131,8 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
             RolloutItem::SessionMeta(_),
             RolloutItem::RolloutReference(_),
             RolloutItem::Compacted(compacted),
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_)),
-            RolloutItem::EventMsg(EventMsg::TokenCount(_))
+            RolloutItem::EventMsg { event: EventMsg::ThreadSettingsApplied(_), .. },
+            RolloutItem::EventMsg { event: EventMsg::TokenCount(_), .. }
         ] if compacted.segment_state_checkpoint.is_some()
     ));
     assert!(

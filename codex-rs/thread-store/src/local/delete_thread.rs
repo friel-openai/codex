@@ -38,19 +38,45 @@ impl LocalThreadStore {
         include_fork_references: bool,
     ) -> ThreadStoreResult<()> {
         ensure_diagnostic_logs_available(self)?;
-        let reference_index = scan_reference_index(self).await?;
-        check_attached_children(&reference_index, thread_ids)?;
         if include_fork_references {
-            ensure_no_external_references(
-                &reference_index,
-                &thread_ids
-                    .iter()
-                    .map(|id| ThreadRollouts::from_index(&reference_index, *id))
-                    .collect::<Vec<_>>(),
-            )?;
+            checked_owned_rollouts(self, thread_ids).await?;
+        } else {
+            check_attached_children(&scan_reference_index(self).await?, thread_ids)?;
         }
         Ok(())
     }
+}
+
+async fn checked_owned_rollouts(
+    store: &LocalThreadStore,
+    thread_ids: &[ThreadId],
+) -> ThreadStoreResult<HashMap<ThreadId, Vec<OwnedRollout>>> {
+    let mut owned = HashMap::new();
+    let mut targets = HashSet::new();
+    for &thread_id in thread_ids {
+        if let std::collections::hash_map::Entry::Vacant(entry) = owned.entry(thread_id) {
+            let rollouts = owned_rollouts_for_thread(store, thread_id).await?;
+            targets.extend(rollouts.iter().map(|rollout| rollout.rollout_id));
+            entry.insert(rollouts);
+        }
+    }
+    let index = scan_reference_index(store).await?;
+    check_attached_children(&index, thread_ids)?;
+    // References from children in the same request disappear with their rollouts.
+    let internal = internal_reference_counts(&index, &targets, targets.iter().copied());
+    for &thread_id in thread_ids {
+        for rollout in &owned[&thread_id] {
+            if index.reference_count(rollout.rollout_id)
+                > internal
+                    .get(&rollout.rollout_id)
+                    .copied()
+                    .unwrap_or_default()
+            {
+                return Err(referenced_thread_error(thread_id));
+            }
+        }
+    }
+    Ok(owned)
 }
 
 fn ensure_diagnostic_logs_available(store: &LocalThreadStore) -> ThreadStoreResult<()> {
@@ -98,27 +124,10 @@ pub(super) async fn delete_thread(
     let _lifecycle_guard = store.live_writer_locks.lock_lifecycle(thread_id).await;
     let _live_writer_guard = store.live_writer_locks.lock(thread_id).await;
     let mut writer_guards = store.acquire_destructive_writer_locks(&[thread_id]).await?;
-    let owned_rollouts = owned_rollouts_for_thread(store, thread_id).await?;
-    let reference_index = scan_reference_index(store).await?;
-    check_attached_children(&reference_index, &[thread_id])?;
-    let targeted_rollout_ids = owned_rollouts
-        .iter()
-        .map(|rollout| rollout.rollout_id)
-        .collect::<HashSet<_>>();
-    let internal_reference_counts = internal_reference_counts(
-        &reference_index,
-        &targeted_rollout_ids,
-        targeted_rollout_ids.iter().copied(),
-    );
-    if targeted_rollout_ids.into_iter().any(|rollout_id| {
-        reference_index.reference_count(rollout_id)
-            > internal_reference_counts
-                .get(&rollout_id)
-                .copied()
-                .unwrap_or_default()
-    }) {
-        return Err(referenced_thread_error(thread_id));
-    }
+    let owned_rollouts = checked_owned_rollouts(store, &[thread_id])
+        .await?
+        .remove(&thread_id)
+        .unwrap_or_default();
     if let Some(cleanup) = &store.thread_data_cleanup {
         cleanup(vec![thread_id]).await?;
     }
@@ -191,41 +200,7 @@ where
     let mut writer_guards = store
         .acquire_destructive_writer_locks(&lock_thread_ids)
         .await?;
-    let mut owned_rollouts_by_thread = HashMap::new();
-    let mut targeted_rollout_ids = HashSet::new();
-    for thread_id in &deletion_set {
-        let owned_rollouts = owned_rollouts_for_thread(store, *thread_id).await?;
-        targeted_rollout_ids.extend(owned_rollouts.iter().map(|rollout| rollout.rollout_id));
-        owned_rollouts_by_thread.insert(*thread_id, owned_rollouts);
-    }
-    let reference_index = scan_reference_index(store).await?;
-    check_attached_children(&reference_index, &lock_thread_ids)?;
-    // References from children in this delete set are removed by the same request, so only
-    // references from children outside the set should block it.
-    let child_rollout_ids = owned_rollouts_by_thread
-        .values()
-        .flatten()
-        .map(|rollout| rollout.rollout_id)
-        .collect::<HashSet<_>>();
-    let internal_reference_counts =
-        internal_reference_counts(&reference_index, &targeted_rollout_ids, child_rollout_ids);
-    for thread_id in &thread_ids {
-        let rollout_ids = owned_rollouts_by_thread
-            .get(thread_id)
-            .into_iter()
-            .flatten()
-            .map(|rollout| rollout.rollout_id)
-            .collect::<HashSet<_>>();
-        for rollout_id in rollout_ids {
-            let internal_reference_count = internal_reference_counts
-                .get(&rollout_id)
-                .copied()
-                .unwrap_or_default();
-            if reference_index.reference_count(rollout_id) > internal_reference_count {
-                return Err(referenced_thread_error(*thread_id));
-            }
-        }
-    }
+    let mut owned_rollouts_by_thread = checked_owned_rollouts(store, &thread_ids).await?;
 
     if let Some(cleanup) = &store.thread_data_cleanup {
         cleanup(thread_ids.clone()).await?;
@@ -1160,6 +1135,7 @@ mod tests {
             super::super::thread_history::apply_projection(
                 &store,
                 rollout_id,
+                /*rollout_path*/ None,
                 /*start_offset*/ 0,
                 /*next_offset*/ 0,
                 /*initial_ordinal*/ 0,
@@ -1414,6 +1390,7 @@ mod tests {
         super::super::thread_history::apply_projection(
             &store,
             thread_id,
+            /*rollout_path*/ None,
             /*start_offset*/ 0,
             /*next_offset*/ 0,
             /*initial_ordinal*/ 0,

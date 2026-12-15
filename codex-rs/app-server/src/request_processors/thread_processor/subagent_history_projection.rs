@@ -177,7 +177,9 @@ async fn scan_segment(
                     )));
                 }
             }
-            RolloutItem::EventMsg(event) => collect_event_thread_ids(&event, retained_thread_ids),
+            RolloutItem::EventMsg { event: event, .. } => {
+                collect_event_thread_ids(&event, retained_thread_ids)
+            }
             RolloutItem::RolloutReference(_)
             | RolloutItem::DynamicToolsUpdated { .. }
             | RolloutItem::ResponseItem(_)

@@ -953,7 +953,7 @@ impl App {
                             tui.frame_requester().schedule_frame();
                             return Ok(AppRunControl::Continue);
                         }
-                        let handoff = match app_server.prepare_fork_handoff(fork_config.clone(), thread_id).await {
+                        let handoff = match app_server.prepare_fork_handoff(&self.local_settings, fork_config.clone(), thread_id).await {
                             Ok(path) => path,
                             Err(error) => {
                                 self.chat_widget.add_error_message(format!("Failed to open a new pane for /fork: {error:#}"));
@@ -998,7 +998,7 @@ impl App {
                             tui.frame_requester().schedule_frame();
                             return Ok(AppRunControl::Continue);
                         }
-                        let handoff = match app_server.prepare_fork_handoff(fork_config.clone(), thread_id).await {
+                        let handoff = match app_server.prepare_fork_handoff(&self.local_settings, fork_config.clone(), thread_id).await {
                             Ok(path) => path,
                             Err(error) => {
                                 self.chat_widget.add_error_message(format!("Failed to open a new pane for /fork: {error:#}"));
