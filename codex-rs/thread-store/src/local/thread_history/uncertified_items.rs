@@ -180,8 +180,53 @@ const MAX_ANCESTOR_TURN_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ANCHOR_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ROOT_ITEMS: usize = 20_000;
 const MAX_SUMMARY_SOURCE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_SCAN_RECORD_BYTES: usize = 16 * 1024 * 1024;
+const MAX_COMPACTED_RECORD_BYTES: usize = MAX_SUMMARY_SOURCE_BYTES;
 const SCAN_CONCURRENCY: usize = 8;
 const MAX_ROTATION_EXTENSION_SEGMENTS: usize = 16;
+
+// Full typed compaction validation can allocate more than the encoded record. Keep the
+// larger allowance to one scan at a time, including its JSON value and typed payload.
+static LARGE_COMPACTED_SCAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+thread_local! {
+    static LARGE_SCAN_WAIT_NOTIFY: std::cell::RefCell<Option<std::sync::mpsc::Sender<()>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn check_scan_cancelled(stop: &AtomicBool) -> io::Result<()> {
+    if stop.load(Ordering::Relaxed) {
+        Err(io::Error::other("history scan cancelled"))
+    } else {
+        Ok(())
+    }
+}
+
+fn lock_large_compacted_scan(stop: &AtomicBool) -> io::Result<std::sync::MutexGuard<'static, ()>> {
+    loop {
+        check_scan_cancelled(stop)?;
+        match LARGE_COMPACTED_SCAN.try_lock() {
+            Ok(guard) => {
+                check_scan_cancelled(stop)?;
+                return Ok(guard);
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                #[cfg(test)]
+                LARGE_SCAN_WAIT_NOTIFY.with(|slot| {
+                    if let Some(sender) = slot.borrow_mut().take() {
+                        let _ = sender.send(());
+                    }
+                });
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(io::Error::other(
+                    "large compacted source verification lock poisoned",
+                ));
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 static INDEX_PAUSES: std::sync::LazyLock<std::sync::Mutex<HashMap<ThreadId, Arc<IndexPause>>>> =
@@ -2496,7 +2541,17 @@ async fn scan_ancestors_with_prefix(
                     message: error.to_string(),
                 });
             }
-            _ => return Ok(None),
+            Err(error) => {
+                tracing::warn!(segment_index = index, error_kind = ?error.kind(), "rotated history source read failed");
+                return Ok(None);
+            }
+            Ok(None) => {
+                tracing::warn!(
+                    segment_index = index,
+                    "rotated history source could not be verified"
+                );
+                return Ok(None);
+            }
         };
         for turn in &scan.turn_ids {
             if turn_ids.insert(turn.clone()) {
@@ -2727,9 +2782,9 @@ fn scan_source(
         let remaining = root_guard
             .map(|guard| guard.identity.size().saturating_sub(offset))
             .unwrap_or(u64::MAX);
-        let count = reader
+        let mut count = reader
             .by_ref()
-            .take(remaining.min(16 * 1024 * 1024 + 1))
+            .take(remaining.min((MAX_SCAN_RECORD_BYTES + 1) as u64))
             .read_until(b'\n', &mut bytes)?;
         if count == 0 {
             if boundary.is_some_and(|(_, end)| end != offset)
@@ -2739,29 +2794,67 @@ fn scan_source(
             }
             break;
         }
+        let large_compacted = bytes.len() > MAX_SCAN_RECORD_BYTES
+            && record_index == 1
+            && has_canonical_compacted_header(&bytes);
+        let _large_compacted_guard = if large_compacted {
+            Some(lock_large_compacted_scan(stop)?)
+        } else {
+            None
+        };
+        if large_compacted && bytes.last() != Some(&b'\n') {
+            let limit = remaining.min((MAX_COMPACTED_RECORD_BYTES + 1) as u64);
+            let consumed =
+                u64::try_from(count).map_err(|_| io::Error::other("history offset overflow"))?;
+            count += reader
+                .by_ref()
+                .take(limit.saturating_sub(consumed))
+                .read_until(b'\n', &mut bytes)?;
+        }
+        if large_compacted {
+            check_scan_cancelled(stop)?;
+        }
         if let Some(digest) = &mut root_digest {
             digest.update(&bytes);
         }
         let next = offset
             .checked_add(count as u64)
             .ok_or_else(|| io::Error::other("history offset overflow"))?;
-        if bytes.last() != Some(&b'\n') || bytes.len() > 16 * 1024 * 1024 {
+        let limit = if large_compacted {
+            MAX_COMPACTED_RECORD_BYTES
+        } else {
+            MAX_SCAN_RECORD_BYTES
+        };
+        if bytes.len() > limit {
+            tracing::warn!(rollout_id = %segment.rollout_id(), record_index, limit_bytes = limit, "history source record exceeds verification limit");
+            return Ok(None);
+        }
+        if bytes.last() != Some(&b'\n') {
             return Ok(None);
         }
         let (ordinal, record) = if record_index == 1 && has_canonical_compacted_header(&bytes) {
             let Ok(UniqueRolloutValue(value)) =
                 serde_json::from_slice::<UniqueRolloutValue>(&bytes)
             else {
+                tracing::warn!(rollout_id = %segment.rollout_id(), record_index, "history compacted record has invalid JSON or duplicate fields");
                 return Ok(None);
             };
+            if large_compacted {
+                check_scan_cancelled(stop)?;
+            }
             let Ok(Some(codex_rollout::RolloutLine {
                 ordinal: Some(ordinal),
                 item: codex_rollout::RolloutItem::Compacted(_),
                 ..
             })) = codex_rollout::RolloutRecorder::parse_rollout_line_value(value)
             else {
+                tracing::warn!(rollout_id = %segment.rollout_id(), record_index, "history compacted record has an invalid payload");
                 return Ok(None);
             };
+            if large_compacted {
+                check_scan_cancelled(stop)?;
+                bytes = Vec::new();
+            }
             (ordinal, None)
         } else {
             let Ok(record) = serde_json::from_slice::<Record<'_>>(&bytes) else {
@@ -2865,6 +2958,7 @@ fn scan_source(
                 }
             }
             if header.kind == "thread_rolled_back" {
+                tracing::warn!(rollout_id = %segment.rollout_id(), ordinal, "history source rollback is not supported by source verification");
                 return Ok(None);
             }
             if collect_turns
@@ -3058,6 +3152,291 @@ mod tests {
     use super::compare_item_json;
     use super::has_canonical_compacted_header;
     use super::truncated_record_ordinal;
+
+    #[test]
+    fn compacted_ancestor_record_limits_preserve_validation_and_cutoffs() {
+        use codex_protocol::ThreadId;
+        use codex_protocol::protocol::SessionMeta;
+        use codex_protocol::protocol::SessionMetaLine;
+        use codex_rollout::RolloutItem;
+        use codex_rollout::RolloutLine;
+        use std::io::Write;
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+
+        let home = tempfile::tempdir().unwrap();
+        let id = ThreadId::new();
+        let prefix = b"{\"timestamp\":\"2026-07-16T00:00:00Z\",\"ordinal\":1,\"type\":\"compacted\",\"payload\":{\"message\":\"";
+        let other_prefix = b"{\"timestamp\":\"2026-07-16T00:00:00Z\",\"ordinal\":1,\"type\":\"event_msg\",\"payload\":{\"message\":\"";
+        let bad_type_prefix = b"{\"timestamp\":\"2026-07-16T00:00:00Z\",\"ordinal\":1,\"type\":\"compacted\",\"payload\":{\"message\":false,\"ignored\":\"";
+        let suffix = b"\"}}\n";
+        let invalid_suffix = b"\"} \n";
+        let duplicate_suffix = b"\"},\"payload\":null}\n";
+        for compressed in [false, true] {
+            for (line_size, malformed, compacted, bad_type, duplicate, accepted) in [
+                (
+                    super::MAX_SCAN_RECORD_BYTES,
+                    false,
+                    true,
+                    false,
+                    false,
+                    true,
+                ),
+                (
+                    super::MAX_SCAN_RECORD_BYTES + 1,
+                    false,
+                    true,
+                    false,
+                    false,
+                    true,
+                ),
+                (
+                    super::MAX_SCAN_RECORD_BYTES + 1,
+                    true,
+                    true,
+                    false,
+                    false,
+                    false,
+                ),
+                (
+                    super::MAX_SCAN_RECORD_BYTES + 1,
+                    false,
+                    true,
+                    true,
+                    false,
+                    false,
+                ),
+                (
+                    super::MAX_SCAN_RECORD_BYTES + 1,
+                    false,
+                    true,
+                    false,
+                    true,
+                    false,
+                ),
+                (
+                    super::MAX_SCAN_RECORD_BYTES + 1,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                ),
+                (
+                    super::MAX_COMPACTED_RECORD_BYTES,
+                    false,
+                    true,
+                    false,
+                    false,
+                    true,
+                ),
+                (
+                    super::MAX_COMPACTED_RECORD_BYTES + 1,
+                    false,
+                    true,
+                    false,
+                    false,
+                    false,
+                ),
+            ] {
+                let plain = home.path().join("source.jsonl");
+                let mut file = std::io::BufWriter::new(std::fs::File::create(&plain).unwrap());
+                serde_json::to_writer(
+                    &mut file,
+                    &RolloutLine {
+                        timestamp: "2026-07-16T00:00:00Z".to_string(),
+                        ordinal: Some(0),
+                        item: RolloutItem::SessionMeta(Box::new(SessionMetaLine {
+                            meta: SessionMeta {
+                                id,
+                                ..Default::default()
+                            },
+                            git: None,
+                        })),
+                    },
+                )
+                .unwrap();
+                file.write_all(b"\n").unwrap();
+                let selected_prefix: &[u8] = if bad_type {
+                    bad_type_prefix
+                } else if compacted {
+                    prefix
+                } else {
+                    other_prefix
+                };
+                file.write_all(selected_prefix).unwrap();
+                let selected_suffix: &[u8] = if malformed {
+                    invalid_suffix
+                } else if duplicate {
+                    duplicate_suffix
+                } else {
+                    suffix
+                };
+                let mut remaining = line_size - selected_prefix.len() - selected_suffix.len();
+                let chunk = [b'x'; 8192];
+                while remaining > 0 {
+                    let count = remaining.min(chunk.len());
+                    file.write_all(&chunk[..count]).unwrap();
+                    remaining -= count;
+                }
+                file.write_all(selected_suffix).unwrap();
+                file.flush().unwrap();
+                drop(file);
+                let decoded_size = std::fs::metadata(&plain).unwrap().len();
+                let path = if compressed {
+                    let path = home.path().join("source.jsonl.zst");
+                    let mut encoder =
+                        zstd::stream::write::Encoder::new(std::fs::File::create(&path).unwrap(), 0)
+                            .unwrap();
+                    std::io::copy(&mut std::fs::File::open(&plain).unwrap(), &mut encoder).unwrap();
+                    encoder.finish().unwrap();
+                    path
+                } else {
+                    plain.clone()
+                };
+                let identity = super::file_identity(&std::fs::metadata(&path).unwrap()).unwrap();
+                let mut segment = super::RolloutLineageSegment {
+                    thread_id: id,
+                    rollout_id: id,
+                    segment_id: None,
+                    rollout_path: path,
+                    start_ordinal: 0,
+                    physical_start_ordinal: 0,
+                    history_page_visible: true,
+                    history_page_start: None,
+                    end_ordinal_exclusive: Some(2),
+                    jsonl_end_byte_offset: Some(decoded_size),
+                    end_byte_offset: Some(decoded_size),
+                    byte_boundary_recorded: true,
+                    physical_size: Some(identity.size()),
+                    filter_texts: Vec::new(),
+                    goal_supervisor_provenance: Default::default(),
+                    uses_history_base: false,
+                    uses_fork_boundary: false,
+                };
+                let guard = super::ReferenceSourceGuard {
+                    identity,
+                    predecessor: None,
+                };
+                let stop = Arc::new(AtomicBool::new(false));
+                let scan = |segment: &super::RolloutLineageSegment| {
+                    super::scan_source(
+                        segment,
+                        None,
+                        true,
+                        None,
+                        true,
+                        &stop,
+                        None,
+                        Some(&guard),
+                        false,
+                    )
+                    .unwrap()
+                    .is_some()
+                };
+                assert_eq!(
+                    scan(&segment),
+                    accepted,
+                    "compressed={compressed}, line_size={line_size}, malformed={malformed}, compacted={compacted}, bad_type={bad_type}, duplicate={duplicate}"
+                );
+                if accepted && line_size == super::MAX_SCAN_RECORD_BYTES + 1 {
+                    let held = super::LARGE_COMPACTED_SCAN.lock().unwrap();
+                    std::thread::scope(|scope| {
+                        let (waiting_tx, waiting_rx) = std::sync::mpsc::channel();
+                        let source = &segment;
+                        let source_guard = &guard;
+                        let stop = &stop;
+                        let mut workers = Vec::new();
+                        for _ in 0..2 {
+                            let waiting_tx = waiting_tx.clone();
+                            workers.push(scope.spawn(move || {
+                                super::LARGE_SCAN_WAIT_NOTIFY.with(|slot| {
+                                    *slot.borrow_mut() = Some(waiting_tx);
+                                });
+                                super::scan_source(
+                                    source,
+                                    None,
+                                    true,
+                                    None,
+                                    true,
+                                    stop,
+                                    None,
+                                    Some(source_guard),
+                                    false,
+                                )
+                                .unwrap()
+                                .is_some()
+                            }));
+                        }
+                        for _ in 0..2 {
+                            waiting_rx
+                                .recv_timeout(std::time::Duration::from_secs(30))
+                                .expect("both oversized scans must wait for the lock");
+                        }
+                        drop(held);
+                        for worker in workers {
+                            assert!(worker.join().unwrap(), "concurrent scan must succeed");
+                        }
+                    });
+
+                    let held = super::LARGE_COMPACTED_SCAN.lock().unwrap();
+                    let cancelled = Arc::new(AtomicBool::new(false));
+                    std::thread::scope(|scope| {
+                        let (waiting_tx, waiting_rx) = std::sync::mpsc::channel();
+                        let (done_tx, done_rx) = std::sync::mpsc::channel();
+                        let worker_stop = cancelled.clone();
+                        let source = &segment;
+                        let source_guard = &guard;
+                        scope.spawn(move || {
+                            super::LARGE_SCAN_WAIT_NOTIFY.with(|slot| {
+                                *slot.borrow_mut() = Some(waiting_tx);
+                            });
+                            let result = super::scan_source(
+                                source,
+                                None,
+                                true,
+                                None,
+                                true,
+                                &worker_stop,
+                                None,
+                                Some(source_guard),
+                                false,
+                            );
+                            done_tx
+                                .send(matches!(result, Err(error) if error.kind() == std::io::ErrorKind::Other))
+                                .unwrap();
+                        });
+                        waiting_rx
+                            .recv_timeout(std::time::Duration::from_secs(30))
+                            .expect("oversized scan must wait for the lock");
+                        cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+                        assert!(
+                            done_rx
+                                .recv_timeout(std::time::Duration::from_secs(10))
+                                .expect("cancelled waiter must return while the lock is held"),
+                            "cancelled waiter must return an error"
+                        );
+                        drop(held);
+                    });
+
+                    segment.jsonl_end_byte_offset = Some(decoded_size + 1);
+                    assert!(!scan(&segment), "incorrect byte cutoff must fail");
+                    segment.jsonl_end_byte_offset = Some(decoded_size);
+                    segment.end_ordinal_exclusive = Some(1);
+                    assert!(!scan(&segment), "incorrect ordinal cutoff must fail");
+                    segment.end_ordinal_exclusive = Some(2);
+                    let old = home.path().join(if compressed {
+                        "old-source.jsonl.zst"
+                    } else {
+                        "old-source.jsonl"
+                    });
+                    std::fs::rename(&segment.rollout_path, &old).unwrap();
+                    std::fs::copy(&old, &segment.rollout_path).unwrap();
+                    assert!(!scan(&segment), "replaced source identity must fail");
+                }
+            }
+        }
+    }
 
     #[test]
     fn missing_reference_error_mapping_requires_exact_resolver_format() {
