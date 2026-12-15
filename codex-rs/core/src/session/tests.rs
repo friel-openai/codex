@@ -8452,6 +8452,39 @@ async fn session_configuration_apply_client_metadata_preserves_permissions() {
 }
 
 #[tokio::test]
+async fn multi_executor_snapshots_match_the_turn_host_policy() {
+    let mut config = make_session_configuration_for_tests().await;
+    config
+        .set_permission_profile_for_tests(PermissionProfile::workspace_write())
+        .expect("set workspace profile");
+    let host = local(config.cwd().join("host"));
+    let remote = TurnEnvironmentSelection {
+        environment_id: "worker".to_string(),
+        ..local(config.cwd().join("remote"))
+    };
+    let other = TurnEnvironmentSelection {
+        environment_id: "other".to_string(),
+        ..local(config.cwd().join("other"))
+    };
+    for (second, local_selection) in [(host.clone(), Some(&host)), (other, None)] {
+        let selections = vec![remote.clone(), second];
+        let turn = Session::build_per_turn_config(&config, local_selection);
+        let settings = config.thread_settings_snapshot(&selections);
+        let summary = config.thread_config_snapshot(selections);
+        assert_eq!(
+            settings.workspace_roots.as_ref(),
+            Some(&turn.workspace_roots)
+        );
+        assert_eq!(summary.workspace_roots, turn.workspace_roots);
+        assert_eq!(
+            settings.permission_profile,
+            turn.permissions.effective_permission_profile()
+        );
+        assert_eq!(summary.permission_profile, settings.permission_profile);
+    }
+}
+
+#[tokio::test]
 async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd_only_update() {
     let mut config = make_session_configuration_for_tests().await;
     let workspace = tempfile::tempdir().expect("create temp dir");
