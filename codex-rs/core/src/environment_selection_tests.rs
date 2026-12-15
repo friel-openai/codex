@@ -493,6 +493,76 @@ async fn failed_environment_cannot_be_inherited_by_spawn_agent() {
     assert!(snapshot.primary().is_none());
 }
 
+#[tokio::test]
+async fn independent_fork_saves_a_request_not_a_grant_or_a_replacement() {
+    let manager = Arc::new(EnvironmentManager::default_for_tests());
+    let local = TurnEnvironmentSelection {
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+        workspace_roots: Vec::new(),
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let rejection = TurnEnvironmentSelection {
+        environment_id: "late".to_string(),
+        config: EnvironmentConfigState::StartupUnavailable,
+        ..local.clone()
+    };
+    let capture = Arc::new(manager.capture_first_environment_registration("late"));
+    let original = Arc::new(InitialDefaultSecondary::new(
+        rejection.clone(),
+        InitialSecondaryRegistration::First(Arc::clone(&capture)),
+        CancellationToken::new(),
+        Some(BackgroundSecondaryVerification {
+            limit: Arc::new(Semaphore::new(1)),
+            manager: Arc::downgrade(&manager),
+            pending: Mutex::new(None),
+        }),
+        None,
+    ));
+    let mut selection = rejection.clone();
+    selection.config = EnvironmentConfigState::Ready(test_environment_config());
+    let mut snapshot = TurnEnvironmentSnapshot {
+        environments: Vec::new(),
+        inherited_default_secondaries: vec![InheritedDefaultSecondary::capture(
+            original, selection,
+        )],
+    };
+    let saved = |snapshot: &TurnEnvironmentSnapshot| {
+        let children = snapshot.child_default_secondaries(&manager);
+        assert_eq!(children.len(), 1);
+        children[0].owns_deferred_selection(&rejection)
+    };
+    assert!(!saved(&snapshot));
+    let mut requests = vec![local.into_request(), rejection.clone().into_request()];
+    snapshot.retain_fork_selections(&requests);
+    assert!(!saved(&snapshot));
+    requests[1].config = EnvironmentConfigState::FromThread;
+    let mut changed = requests.clone();
+    changed[1].workspace_roots.push(rejection.cwd.clone());
+    snapshot.retain_fork_selections(&changed);
+    assert!(!saved(&snapshot));
+    snapshot.retain_fork_selections(&requests);
+    assert!(saved(&snapshot));
+    assert!(capture.is_pending());
+    assert!(snapshot.environments.is_empty());
+    manager
+        .upsert_environment("late".into(), "ws://127.0.0.1:1".into(), None)
+        .unwrap();
+    let first = manager.get_environment("late").unwrap();
+    assert!(saved(&snapshot));
+    let children = snapshot.child_default_secondaries(&manager);
+    manager.remove_environment("late").unwrap();
+    manager
+        .upsert_environment("late".into(), "ws://127.0.0.1:2".into(), None)
+        .unwrap();
+    assert!(!children[0].owns_deferred_selection(&rejection));
+    assert!(!saved(&snapshot));
+    drop(first);
+    assert!(!capture.is_pending());
+    assert!(!saved(&snapshot));
+}
+
 pub(super) fn test_environment_config() -> EnvironmentConfig {
     EnvironmentConfig {
         environment_hooks: Default::default(),

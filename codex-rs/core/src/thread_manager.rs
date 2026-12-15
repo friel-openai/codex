@@ -3114,6 +3114,17 @@ impl ThreadManager {
         let inherited_selection = options.environments.is_none();
         options.environments = options.environments.or(environments);
         if inherited_selection
+            && !implicit_saved_selection
+            && options
+                .thread_extension_init
+                .get::<InheritedSessionId>()
+                .is_none()
+            && let Some(snapshot) = options.inherited_environments.as_mut()
+            && let Some(requests) = options.environments.as_deref()
+        {
+            snapshot.retain_fork_selections(requests);
+        }
+        if inherited_selection
             && options.inherited_environments.is_none()
             && options
                 .thread_extension_init
