@@ -407,6 +407,27 @@ impl SessionConfiguration {
         }
     }
 
+    /// An ordinary fork can own deferred workers without a cold-resume exception list.
+    /// Only the original capture, not an unavailable bit or an ID, proves that origin.
+    fn fork_owns_deferred_selection(&self, selection: &TurnEnvironmentSelection) -> bool {
+        self.forked_from_thread_id.is_some()
+            && self.parent_thread_id.is_none()
+            && !self.session_source.is_non_root_agent()
+            && !self.implicit_environment_selection
+            && self
+                .original_config_do_not_use
+                .spawn_environment_ids
+                .is_none()
+            && self.environments.first().is_some_and(|local| {
+                local.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+                    && local.config == EnvironmentConfigState::FromThread
+            })
+            && self
+                .default_secondary_environments
+                .iter()
+                .any(|original| original.owns_deferred_selection(selection))
+    }
+
     /// Captures thread-owned settings for persistence and resume.
     pub(super) fn thread_settings_snapshot(
         &self,
@@ -419,9 +440,10 @@ impl SessionConfiguration {
             .map(|mut environment| {
                 // Do not persist a temporary refusal as a new saved executor policy.
                 if environment.config == EnvironmentConfigState::StartupUnavailable
-                    && self
+                    && (self
                         .resume_optional_environment_ids
                         .contains(&environment.environment_id)
+                        || self.fork_owns_deferred_selection(&environment))
                 {
                     environment.config = EnvironmentConfigState::FromThread;
                 }
