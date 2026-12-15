@@ -96,7 +96,7 @@ fn matching_live_child_permission_profile(
     Some(retained)
 }
 
-/// A named workspace parent may inherit an identical unnamed child's concrete policy.
+/// Keep the recorded child profile when its parent still has the same effective grants.
 fn matching_inherited_child_permission_profile(
     live: &PermissionProfileSnapshot,
     stored: &PermissionProfile,
@@ -107,10 +107,7 @@ fn matching_inherited_child_permission_profile(
     if let Some(retained) = matching_live_child_permission_profile(live, stored, child_settings) {
         return Some(retained);
     }
-    let active = live.active_permission_profile()?;
-    if active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
-        || active.extends.is_some()
-        || child_settings.active_permission_profile.is_some()
+    if child_settings.active_permission_profile.is_some()
         || !live.profile_workspace_roots().is_empty()
         || child_settings.cwd != parent_settings.cwd
         || child_settings.approval_policy != parent_settings.approval_policy
@@ -121,21 +118,36 @@ fn matching_inherited_child_permission_profile(
         || child_settings.runtime_workspace_roots != parent_settings.runtime_workspace_roots
         || child_settings.profile_workspace_roots.is_none()
         || child_settings.profile_workspace_roots != parent_settings.profile_workspace_roots
-        || !config.is_permission_profile_allowed(&active.id, stored)
     {
         return None;
     }
     let retained = saved_child_permission_profile(stored, child_settings)?;
-    if !retained.profile_workspace_roots().is_empty()
-        || live
-            .permission_profile()
-            .clone()
-            .materialize_project_roots_with_workspace_roots(
-                child_settings.workspace_roots.as_ref()?,
-            )
-            != *stored
-    {
-        return None;
+    let concrete = live
+        .permission_profile()
+        .clone()
+        .materialize_project_roots_with_workspace_roots(child_settings.workspace_roots.as_ref()?);
+    if let Some(active) = live.active_permission_profile() {
+        if active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
+            || active.extends.is_some()
+            || !config.is_permission_profile_allowed(&active.id, stored)
+            || concrete != *stored
+        {
+            return None;
+        }
+    } else {
+        // A recorded child cannot inherit a new permission or a policy identity.
+        let requirements = config.config_layer_stack.requirements_toml();
+        if requirements.allowed_permission_profiles.is_some()
+            || requirements.permissions.is_some()
+            || parent_settings.active_permission_profile.is_some()
+            || parent_settings.permission_profile != concrete
+            || child_settings.requested_approvals_reviewer
+                != parent_settings.requested_approvals_reviewer
+            || child_settings.windows_sandbox_level != parent_settings.windows_sandbox_level
+            || !crate::environment_selection::repeats_concrete_permissions(concrete, stored)
+        {
+            return None;
+        }
     }
     Some(retained)
 }
@@ -1389,6 +1401,91 @@ mod owner_resume_version_tests {
             )
             .is_some()
         );
+
+        // A restored parent can record an existing concrete grant a second time.
+        let mut policy = concrete.file_system_sandbox_policy();
+        let grant = policy
+            .entries
+            .iter()
+            .find(|e| {
+                matches!(
+                    e.path,
+                    codex_protocol::permissions::FileSystemPath::Path { .. }
+                ) && e.access == codex_protocol::permissions::FileSystemAccessMode::Write
+            })
+            .expect("concrete workspace grant")
+            .clone();
+        policy.entries.push(grant.clone());
+        let mut parent = settings.clone();
+        parent.permission_profile =
+            PermissionProfile::from_runtime_permissions(&policy, concrete.network_sandbox_policy());
+        let repeated = PermissionProfileSnapshot::legacy(parent.permission_profile.clone());
+        assert_ne!(parent.permission_profile, concrete);
+        assert!(
+            matching_live_child_permission_profile(&repeated, &parent.permission_profile, &parent)
+                .is_some()
+        );
+        assert!(matching_live_child_permission_profile(&repeated, &concrete, &settings).is_none());
+        let check = |child: &ThreadSettingsSnapshot| {
+            matching_inherited_child_permission_profile(
+                &repeated,
+                &child.permission_profile,
+                child,
+                &parent,
+                &config,
+            )
+        };
+        assert_eq!(
+            check(&settings),
+            Some(PermissionProfileSnapshot::legacy(concrete.clone()))
+        );
+        let mut named = settings.clone();
+        named.active_permission_profile = Some(ActivePermissionProfile::new(":workspace"));
+        assert!(check(&named).is_none());
+        let mut different = settings.clone();
+        different.runtime_workspace_roots = None;
+        assert!(check(&different).is_none());
+        let mut review = settings.clone();
+        review.approval_policy = AskForApproval::OnRequest;
+        assert!(check(&review).is_none());
+        let mut missing = settings.clone();
+        let mut changed_fs = concrete.file_system_sandbox_policy();
+        let entry = changed_fs
+            .entries
+            .iter_mut()
+            .find(|e| e.missing_path_behavior.is_some())
+            .expect("skip absent metadata directory");
+        entry.missing_path_behavior = None;
+        missing.permission_profile = PermissionProfile::from_runtime_permissions(
+            &changed_fs,
+            concrete.network_sandbox_policy(),
+        );
+        assert!(check(&missing).is_none());
+        let mut moved = settings.clone();
+        moved.workspace_roots.as_mut().unwrap().reverse();
+        assert!(check(&moved).is_none());
+        let mut other_network = settings.clone();
+        other_network.permission_profile = PermissionProfile::from_runtime_permissions(
+            &concrete.file_system_sandbox_policy(),
+            NetworkSandboxPolicy::Enabled,
+        );
+        assert!(check(&other_network).is_none());
+        let mut other_order = settings.clone();
+        let mut concrete_fs = concrete.file_system_sandbox_policy();
+        concrete_fs.entries.swap(0, 1);
+        other_order.permission_profile = PermissionProfile::from_runtime_permissions(
+            &concrete_fs,
+            concrete.network_sandbox_policy(),
+        );
+        assert!(check(&other_order).is_none());
+        let mut removed = settings.clone();
+        let mut without = concrete.file_system_sandbox_policy();
+        without.entries.retain(|e| e != &grant);
+        removed.permission_profile = PermissionProfile::from_runtime_permissions(
+            &without,
+            concrete.network_sandbox_policy(),
+        );
+        assert!(check(&removed).is_none());
 
         let extra = AbsolutePathBuf::from_absolute_path("/approved-extra").expect("absolute grant");
         let changed = PermissionProfile::workspace_write_with(

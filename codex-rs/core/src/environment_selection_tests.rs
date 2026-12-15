@@ -757,6 +757,55 @@ fn deferred_secondary_merge_keeps_ready_worker_and_is_idempotent() {
     assert_eq!(existing.len(), 3);
 }
 
+#[test]
+fn repeated_entries_must_be_unambiguous_concrete_grants() {
+    let root = AbsolutePathBuf::from_absolute_path("/workspace").expect("workspace");
+    let child = PermissionProfile::workspace_write()
+        .materialize_project_roots_with_workspace_roots(&[root]);
+    let policy = child.file_system_sandbox_policy();
+    let grant = policy
+        .entries
+        .iter()
+        .find(|e| {
+            matches!(e.path, FileSystemPath::Path { .. }) && e.access == FileSystemAccessMode::Write
+        })
+        .expect("concrete grant")
+        .clone();
+    let special = policy
+        .entries
+        .iter()
+        .find(|e| matches!(e.path, FileSystemPath::Special { .. }))
+        .expect("non-concrete grant")
+        .clone();
+    let profile = |fs: &codex_protocol::permissions::FileSystemSandboxPolicy| {
+        PermissionProfile::from_runtime_permissions(fs, child.network_sandbox_policy())
+    };
+    let mut doubled = policy.clone();
+    doubled.entries.push(special);
+    assert!(!repeats_concrete_permissions(profile(&doubled), &child));
+    let mut extra = policy.clone();
+    extra.entries.push(grant.clone());
+    assert!(repeats_concrete_permissions(profile(&extra), &child));
+    assert!(!repeats_concrete_permissions(
+        child.clone(),
+        &profile(&extra)
+    ));
+
+    // Even if both policies contain a second rule for this path, reject the ambiguity.
+    for access in [FileSystemAccessMode::Read, FileSystemAccessMode::Deny] {
+        let mut ambiguous = policy.clone();
+        let mut conflicting = grant.clone();
+        conflicting.access = access;
+        ambiguous.entries.push(conflicting);
+        let recorded = profile(&ambiguous);
+        ambiguous.entries.push(grant.clone());
+        assert!(!repeats_concrete_permissions(
+            profile(&ambiguous),
+            &recorded
+        ));
+    }
+}
+
 #[tokio::test]
 async fn deferred_secondary_retries_after_worker_root_mismatch() {
     let child_root = tempfile::tempdir().expect("child root");
@@ -831,6 +880,30 @@ async fn deferred_secondary_retries_after_worker_root_mismatch() {
         matching.child_default_secondaries(&manager),
     ));
     assert_eq!(existing.len(), 1);
+
+    let mut policy = retained.permission_profile().file_system_sandbox_policy();
+    let grant = policy
+        .entries
+        .iter()
+        .find(|e| {
+            matches!(e.path, FileSystemPath::Path { .. }) && e.access == FileSystemAccessMode::Write
+        })
+        .expect("concrete child root")
+        .clone();
+    policy.entries.push(grant);
+    let repeated = PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+        &policy,
+        retained.permission_profile().network_sandbox_policy(),
+    ));
+    let mut restored = snapshot(&repeated);
+    restored.rebind_inherited_secondary_permission_profile(&repeated, &retained);
+    let mut fresh = Vec::new();
+    assert!(merge_deferred_default_secondaries(
+        &mut fresh,
+        &selections,
+        restored.child_default_secondaries(&manager),
+    ));
+    assert_eq!(fresh.len(), 1);
 }
 
 #[test]
