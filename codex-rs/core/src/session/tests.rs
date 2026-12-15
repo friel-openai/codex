@@ -8694,6 +8694,69 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
 }
 
 #[tokio::test]
+async fn root_fork_checkpoint_keeps_only_its_original_deferred_registry_workers() {
+    let (session, _) = make_session_and_context().await;
+    let mut current = session.state.lock().await.session_configuration.clone();
+    let manager = session.services.turn_environments.environment_manager();
+    let primary = local(current.cwd().clone());
+    let mut target = primary.clone();
+    target.environment_id = "worker".into();
+    let mut blocked = primary.clone();
+    blocked.environment_id = "blocked".into();
+    blocked.config = EnvironmentConfigState::StartupUnavailable;
+    manager
+        .upsert_environment("worker".into(), "ws://127.0.0.1:1".into(), None)
+        .unwrap();
+    current.forked_from_thread_id = Some(session.thread_id());
+    current.environments = vec![primary, target, blocked];
+    let admission = ThreadEnvironments::admit_startup_remotes(
+        Arc::clone(&manager),
+        crate::shell::default_user_shell(),
+        super::environment::ThreadEnvironmentDefaults::new(
+            current.inferred_environment_config(),
+            codex_protocol::sandbox::SandboxType::None,
+        ),
+        &current.original_config_do_not_use,
+        &mut current.environments,
+        &crate::thread_manager::StartupEnvironmentDiscovery {
+            implicit_selection: false,
+            cold_resume: true,
+            defer_registry_secondaries: true,
+            capture_missing_secondaries: true,
+            require_late_worker_admission: true,
+            optional_on_resume: Default::default(),
+            default_registrations: Default::default(),
+            secondary_capture_pause: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    // The fork owns the original registration but not a resume-time exception list.
+    current.default_secondary_environments = admission.initially_unavailable;
+    assert!(current.resume_optional_environment_ids.is_empty());
+    let saved = |settings: &super::session::SessionConfiguration| {
+        let checkpoint = settings.thread_settings_snapshot(&settings.environments);
+        let workers = checkpoint.environments.unwrap().environments;
+        assert!(workers[2].startup_unavailable);
+        workers[1].startup_unavailable
+    };
+    assert!(!saved(&current));
+    assert_eq!(
+        current.environments[1].config,
+        EnvironmentConfigState::StartupUnavailable
+    );
+    let mut child = current.clone();
+    child.parent_thread_id = Some(session.thread_id());
+    assert!(saved(&child));
+    let mut changed = current.clone();
+    changed.environments[1].cwd = local(current.cwd().join("other")).cwd;
+    assert!(saved(&changed));
+    current.default_secondary_environments.clear();
+    assert!(saved(&current));
+}
+
+#[tokio::test]
 async fn changing_a_worker_directory_retains_rejections_and_roots() {
     let (session, _) = make_session_and_context().await;
     let mut current = session.state.lock().await.session_configuration.clone();
