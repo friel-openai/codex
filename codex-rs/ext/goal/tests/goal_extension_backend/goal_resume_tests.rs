@@ -1,9 +1,7 @@
 use super::*;
 use pretty_assertions::assert_eq;
 
-fn resume_tool(
-    tools: &[Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>],
-) -> &Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>> {
+fn resume_tool(tools: &[Arc<dyn ToolExecutor>]) -> &Arc<dyn ToolExecutor> {
     tools
         .iter()
         .find(|tool| {
@@ -51,7 +49,8 @@ async fn resume_goal_tool_preserves_goal_and_emits_update() -> anyhow::Result<()
         let result = resume_tool(&tools)
             .handle(invocation.clone())
             .await?
-            .code_mode_result(&invocation.payload);
+            .code_mode_result(&invocation.payload)
+            .into_json();
         let resumed = runtime
             .thread_goals()
             .get_thread_goal(thread_id)
