@@ -595,6 +595,23 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
     sess.approval_publications.wait().await;
 
     writes.wait().await;
+    if sess
+        .services
+        .unified_exec_manager
+        .wait_for_exit_publications()
+        .await
+        .is_err()
+    {
+        runtime.record_shutdown_failure(AgentTreeShutdownFailure::operation_failed(
+            "session_shutdown",
+            "terminal_output",
+            Some(sess.thread_id),
+            "timeout",
+        ));
+        warn!(
+            "shutdown timed out waiting for final terminal output; command history may be incomplete"
+        );
+    }
 
     crate::hook_runtime::run_session_end_hooks(sess).await;
     emit_thread_stop_lifecycle(sess).await;

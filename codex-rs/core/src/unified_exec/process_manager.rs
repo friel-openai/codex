@@ -1166,14 +1166,17 @@ impl UnifiedExecProcessManager {
                 } else {
                     return Err(UnifiedExecError::StdinClosed);
                 }
-            } else if let Err(err) = process.write(request.input.as_bytes()).await
-                && !process.has_exited()
-            {
-                if matches!(err, UnifiedExecError::ProcessFailed { .. }) {
-                    process.terminate();
-                    self.release_process(process_id, Some(locked_process)).await;
+            } else if let Err(err) = process.write(request.input.as_bytes()).await {
+                if matches!(err, UnifiedExecError::StdinDeliveryUnknown) {
+                    return Err(err);
                 }
-                return Err(err);
+                if !process.has_exited() {
+                    if matches!(err, UnifiedExecError::ProcessFailed { .. }) {
+                        process.terminate();
+                        self.release_process(process_id, Some(locked_process)).await;
+                    }
+                    return Err(err);
+                }
             }
         }
 
@@ -1411,6 +1414,16 @@ impl UnifiedExecProcessManager {
             last_used: started_at,
         };
         let stopped = store.is_none();
+        // Register before releasing the store lock: shutdown can otherwise
+        // remove the process and finish waiting before its watcher starts.
+        let exit_publication = store.as_ref().map(|_| {
+            context
+                .session
+                .services
+                .unified_exec_manager
+                .exit_publications
+                .token()
+        });
         let pruned_entry = store.and_then(|mut store| {
             let pruned_entry = Self::prune_processes_if_needed(&mut store);
             store.processes.insert(process_id, entry);
@@ -1451,7 +1464,10 @@ impl UnifiedExecProcessManager {
                 .startup_publications
                 .spawn(publish.in_current_span());
         } else {
-            tokio::spawn(watcher);
+            tokio::spawn(async move {
+                let _exit_publication = exit_publication;
+                watcher.await;
+            });
         }
         // Install the watcher before cancellable cleanup, and outside the process-store lock.
         if let Some(pruned_entry) = pruned_entry {
@@ -1934,6 +1950,13 @@ impl UnifiedExecProcessManager {
             .map(|(process_id, _, _)| process_id)
     }
 
+    pub(crate) async fn wait_for_exit_publications(
+        &self,
+    ) -> Result<(), tokio::time::error::Elapsed> {
+        self.exit_publications.close();
+        tokio::time::timeout(Duration::from_secs(5), self.exit_publications.wait()).await
+    }
+
     pub(crate) async fn terminate_all_processes(&self, graceful: bool) {
         let entries: Vec<ProcessEntry> = {
             let mut processes = self.process_store.lock().await;
@@ -1983,7 +2006,7 @@ impl UnifiedExecProcessManager {
         let mut entries = store
             .processes
             .values()
-            .filter(|entry| !entry.process.has_exited())
+            .filter(|entry| !entry.process.has_exited() && entry.auth_owner.is_current())
             .collect::<Vec<_>>();
         entries.sort_by_key(|entry| entry.process_id);
         entries
@@ -2000,7 +2023,11 @@ impl UnifiedExecProcessManager {
     pub(crate) async fn terminate_process(&self, process_id: i32) -> bool {
         let (process, already_exited) = {
             let store = self.process_store.lock().await;
-            let Some(entry) = store.processes.get(&process_id) else {
+            let Some(entry) = store
+                .processes
+                .get(&process_id)
+                .filter(|entry| entry.auth_owner.is_current())
+            else {
                 return false;
             };
             (Arc::clone(&entry.process), entry.process.has_exited())

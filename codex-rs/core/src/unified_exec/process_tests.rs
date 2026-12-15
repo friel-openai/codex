@@ -29,21 +29,43 @@ pub(super) enum Cleanup {
 
 struct MockExecProcess {
     process_id: ProcessId,
-    write_response: WriteResponse,
-    read_responses: Mutex<VecDeque<ReadResponse>>,
+    write_response: RpcStep<WriteStatus>,
+    read_responses: Mutex<VecDeque<RpcStep<ReadResponse>>>,
     terminate_error: Option<String>,
     wake_tx: watch::Sender<u64>,
     cleanup: mpsc::UnboundedSender<Cleanup>,
 }
 
+/// A lost response is ambiguous even if the RPC transport stays connected.
+#[derive(Clone)]
+pub(super) enum RpcStep<T> {
+    Reply(T),
+    Disconnect,
+    Stall,
+}
+
+impl<T> From<T> for RpcStep<T> {
+    fn from(value: T) -> Self {
+        Self::Reply(value)
+    }
+}
+
+impl<T> RpcStep<T> {
+    async fn resolve(self) -> Result<T, ExecServerError> {
+        match self {
+            Self::Reply(response) => Ok(response),
+            Self::Disconnect => Err(ExecServerError::Closed),
+            Self::Stall => std::future::pending().await,
+        }
+    }
+}
+
 impl MockExecProcess {
     async fn read(&self) -> Result<ReadResponse, ExecServerError> {
-        Ok(self
-            .read_responses
-            .lock()
-            .await
-            .pop_front()
-            .unwrap_or(ReadResponse {
+        let step = self.read_responses.lock().await.pop_front();
+        match step {
+            Some(step) => step.resolve().await,
+            None => Ok(ReadResponse {
                 chunks: Vec::new(),
                 next_seq: 1,
                 exited: false,
@@ -51,7 +73,8 @@ impl MockExecProcess {
                 closed: false,
                 failure: None,
                 sandbox_denied: false,
-            }))
+            }),
+        }
     }
 
     async fn terminate(&self) -> Result<(), ExecServerError> {
@@ -86,7 +109,10 @@ impl ExecProcess for MockExecProcess {
     }
 
     fn write(&self, _chunk: Vec<u8>) -> ExecProcessFuture<'_, WriteResponse> {
-        Box::pin(async { Ok(self.write_response.clone()) })
+        Box::pin(async {
+            let status = self.write_response.clone().resolve().await?;
+            Ok(WriteResponse { status })
+        })
     }
 
     fn signal(&self, _signal: ProcessSignal) -> ExecProcessFuture<'_, ()> {
@@ -103,7 +129,7 @@ impl ExecProcess for MockExecProcess {
 }
 
 fn remote_start(
-    write_status: WriteStatus,
+    write_status: impl Into<RpcStep<WriteStatus>>,
     terminate_error: Option<String>,
     sandbox_type: impl Into<Option<codex_sandboxing::SandboxType>>,
 ) -> (StartedExecProcess, mpsc::UnboundedReceiver<Cleanup>) {
@@ -112,9 +138,7 @@ fn remote_start(
     let started = StartedExecProcess {
         process: Arc::new(MockExecProcess {
             process_id: "test-process".to_string().into(),
-            write_response: WriteResponse {
-                status: write_status,
-            },
+            write_response: write_status.into(),
             read_responses: Mutex::new(VecDeque::new()),
             terminate_error,
             wake_tx,
@@ -137,7 +161,7 @@ pub(super) async fn remote_process(
 }
 
 pub(super) async fn remote_process_with_cleanup(
-    write_status: WriteStatus,
+    write_status: impl Into<RpcStep<WriteStatus>>,
     terminate_error: Option<String>,
     sandbox_type: impl Into<Option<codex_sandboxing::SandboxType>>,
 ) -> (UnifiedExecProcess, mpsc::UnboundedReceiver<Cleanup>) {
@@ -259,10 +283,8 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
         StartedExecProcess {
             process: Arc::new(MockExecProcess {
                 process_id: "test-process".to_string().into(),
-                write_response: WriteResponse {
-                    status: write_status,
-                },
-                read_responses: Mutex::new(VecDeque::from([ReadResponse {
+                write_response: write_status.into(),
+                read_responses: Mutex::new(VecDeque::from([RpcStep::Reply(ReadResponse {
                     chunks: Vec::new(),
                     next_seq: 1,
                     exited: true,
@@ -270,7 +292,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
                     closed: true,
                     failure: None,
                     sandbox_denied: true,
-                }])),
+                })])),
                 terminate_error: None,
                 wake_tx,
                 cleanup: mpsc::unbounded_channel().0,
@@ -315,6 +337,60 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
             .await,
         Err(UnifiedExecError::SandboxDenied { .. })
     ));
+}
+
+#[test_case::test_case(RpcStep::Stall; "withheld_reply")]
+#[test_case::test_case(RpcStep::Disconnect; "disconnected_without_replay")]
+#[tokio::test(start_paused = true)]
+async fn stalled_final_read_reports_incomplete_output_and_retains_transcript(
+    step: RpcStep<ReadResponse>,
+) {
+    let (cleanup, mut observed) = mpsc::unbounded_channel();
+    let process = UnifiedExecProcess::from_exec_server_started(
+        StartedExecProcess {
+            process: Arc::new(MockExecProcess {
+                process_id: "original-process".to_string().into(),
+                write_response: WriteStatus::StdinClosed.into(),
+                read_responses: Mutex::new(VecDeque::from([step])),
+                terminate_error: None,
+                wake_tx: watch::channel(0).0,
+                cleanup,
+            }),
+            sandbox_type: None,
+        },
+        OutputDrainPolicy::WaitForOutputClosure,
+    )
+    .await
+    .unwrap();
+    let output = process.output_handles();
+    output
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stdout, b"retained");
+    output.collection_finished.cancel();
+    assert!(matches!(
+        process.write(b"input").await,
+        Err(UnifiedExecError::WriteToStdin)
+    ));
+    let start = tokio::time::Instant::now();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(65),
+        output.output_closed.cancelled(),
+    )
+    .await
+    .expect("a missing reply must not keep output open indefinitely");
+    assert!(start.elapsed() >= std::time::Duration::from_secs(50));
+    assert!(
+        process
+            .failure_message()
+            .unwrap()
+            .contains("output is incomplete")
+    );
+    let buffers = output.output_buffer.lock().await;
+    assert_eq!(buffers.transcript.to_bytes(), b"retained");
+    assert_eq!(buffers.pending.to_bytes(), b"retained");
+    assert_eq!(observed.recv().await, Some(Cleanup::Terminate));
 }
 
 #[tokio::test]

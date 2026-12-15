@@ -15,7 +15,10 @@ pub(crate) async fn command_sessions_state(
         store
             .processes
             .values()
-            .filter(|entry| !entry.initial_exec_command_active.load(Ordering::Acquire))
+            .filter(|entry| {
+                !entry.initial_exec_command_active.load(Ordering::Acquire)
+                    && entry.auth_owner.is_current()
+            })
             .map(|entry| CommandSession {
                 session_id: entry.process_id,
                 status: if entry.process.has_exited() {

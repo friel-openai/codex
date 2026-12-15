@@ -161,6 +161,8 @@ impl ProcessStore {
 
 pub(crate) struct UnifiedExecProcessManager {
     pub(crate) startup_publications: TaskTracker,
+    // A command can leave the process store before its final transcript is saved.
+    exit_publications: TaskTracker,
     process_store: Mutex<ProcessStore>,
     max_write_stdin_yield_time_ms: u64,
 }
@@ -169,6 +171,7 @@ impl UnifiedExecProcessManager {
     pub(crate) fn new(max_write_stdin_yield_time_ms: u64) -> Self {
         Self {
             startup_publications: TaskTracker::new(),
+            exit_publications: TaskTracker::new(),
             process_store: Mutex::new(ProcessStore::default()),
             max_write_stdin_yield_time_ms: max_write_stdin_yield_time_ms
                 .max(MIN_EMPTY_YIELD_TIME_MS),

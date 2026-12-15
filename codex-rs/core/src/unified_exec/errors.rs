@@ -12,7 +12,9 @@ pub(crate) enum UnifiedExecError {
     #[error("Unified exec process failed: {message}")]
     ProcessFailed { message: String },
     // The model is trained on `session_id`, but internally we track a `process_id`.
-    #[error("Unknown process id {process_id}")]
+    #[error(
+        "Unknown process id {process_id}. This session has no handle for that command. It may still be running; check its status before starting another."
+    )]
     UnknownProcessId { process_id: i32 },
     #[error(
         "Terminal belongs to a previous account session. Check the original command before retrying."
@@ -22,6 +24,10 @@ pub(crate) enum UnifiedExecError {
     StdinApproval(crate::tools::sandboxing::ToolError),
     #[error("failed to write to stdin")]
     WriteToStdin,
+    #[error(
+        "Terminal input delivery could not be confirmed. Do not resend it automatically. Poll the original session with empty input to check its output."
+    )]
+    StdinDeliveryUnknown,
     #[error(
         "stdin is closed for this session; rerun exec_command with tty=true to keep stdin open"
     )]
