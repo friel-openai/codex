@@ -376,6 +376,10 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
 #[cfg(test)]
 mod rollout_reconstruction_tests;
 
+/// Saved requests for absent workers. No connection or worker grant crosses this boundary.
+#[derive(Clone)]
+pub(crate) struct PendingForkRequests(Vec<TurnEnvironmentRequest>);
+
 const ROOT_AGENT_PROMPT_FALLBACK: &str = include_str!("../../root_agent_prompt.md");
 const ROOT_AGENT_SUPERVISOR_PROMPT_FALLBACK: &str =
     include_str!("../../root_agent_supervisor_prompt.md");
@@ -1181,6 +1185,31 @@ impl Session {
             .get::<codex_extension_api::SessionIsolation>()
             .map(|policy| *policy)
             .unwrap_or_default();
+        // Compare with the fork boundary before removing the parent's recovery grants.
+        let mut pending_fork_ids = Vec::new();
+        if let Some(pending) = thread_extension_init.remove::<PendingForkRequests>()
+            && forked_from_thread_id.is_some()
+            && parent_thread_id.is_none()
+            && !session_source.is_non_root_agent()
+            && config.spawn_environment_ids.is_none()
+            && matches!(&conversation_history, InitialHistory::Forked(_))
+            && isolation == codex_extension_api::SessionIsolation::Inherit
+            && inherited_environments.is_some()
+            && environment_requests.first().is_some_and(|primary| {
+                primary.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+                    && primary.config == EnvironmentConfigState::FromThread
+            })
+        {
+            for request in environment_requests.iter().skip(1) {
+                if pending.0.contains(request)
+                    && environment_manager
+                        .get_environment(&request.environment_id)
+                        .is_none()
+                {
+                    pending_fork_ids.push(request.environment_id.clone());
+                }
+            }
+        }
         if let Some(environments) = &mut inherited_environments {
             environments.remove_initial_recovery_for_child(&mut environment_requests);
         }
@@ -1570,6 +1599,8 @@ impl Session {
         {
             session_configuration.default_secondary_environments =
                 environments.child_default_secondaries(&environment_manager);
+            Arc::make_mut(&mut session_configuration.resume_optional_environment_ids)
+                .extend(pending_fork_ids);
         }
         session_configuration
             .validate(&environment_selections)
@@ -3550,6 +3581,36 @@ impl Session {
     pub(crate) async fn configured_environment_selections(&self) -> Vec<TurnEnvironmentSelection> {
         let state = self.state.lock().await;
         state.session_configuration.environments.clone()
+    }
+
+    /// Only the model's independent fork copies the parent's explicit pending requests.
+    pub(crate) async fn pending_fork_requests(&self) -> PendingForkRequests {
+        let state = self.state.lock().await;
+        let config = &state.session_configuration;
+        let mut requests = Vec::new();
+        if !config.implicit_environment_selection
+            && config.parent_thread_id.is_none()
+            && config
+                .original_config_do_not_use
+                .spawn_environment_ids
+                .is_none()
+        {
+            for worker in &config.default_secondary_environments {
+                if let Some(request) = worker.pending_fork_request()
+                    && config
+                        .resume_optional_environment_ids
+                        .contains(&request.environment_id)
+                    && config
+                        .environments
+                        .iter()
+                        .skip(1)
+                        .any(|s| worker.matches_saved_selection(s))
+                {
+                    requests.push(request);
+                }
+            }
+        }
+        PendingForkRequests(requests)
     }
 
     pub(crate) async fn thread_settings_snapshot(&self) -> ThreadSettingsSnapshot {
