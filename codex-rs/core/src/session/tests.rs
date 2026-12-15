@@ -8694,6 +8694,50 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
 }
 
 #[tokio::test]
+async fn child_reload_can_only_retain_an_identical_local_login_shell_restriction() {
+    let (session, _) = make_session_and_context().await;
+    let mut current = session.state.lock().await.session_configuration.clone();
+    let child = local(current.cwd().clone());
+    current.allow_login_shell = true;
+    let mut restricted = super::ThreadEnvironmentDefaults::new(
+        current.inferred_environment_config(),
+        current.windows_sandbox_type,
+    )
+    .for_selection(&child);
+    restricted.allow_login_shell = false;
+    let owner = TurnEnvironmentSelection {
+        config: EnvironmentConfigState::Ready(restricted.clone()),
+        ..child.clone()
+    };
+    let reloaded = |current: &super::SessionConfiguration, owner: &TurnEnvironmentSelection| {
+        let mut selected = [child.clone()];
+        super::retain_local_login_shell_restriction(
+            current,
+            &mut selected,
+            std::slice::from_ref(owner),
+        );
+        let [selection] = selected;
+        selection
+    };
+    assert_eq!(reloaded(&current, &owner), owner);
+    let mut moved = owner.clone();
+    moved.workspace_roots.clear();
+    assert_eq!(reloaded(&current, &moved), child);
+    let mut changed = restricted.clone();
+    changed
+        .workspace_roots
+        .push(child.cwd.join("extra").unwrap());
+    let mut different = owner.clone();
+    different.config = EnvironmentConfigState::Ready(changed);
+    assert_eq!(reloaded(&current, &different), child);
+    current.allow_login_shell = false;
+    restricted.allow_login_shell = true;
+    let mut permissive = owner;
+    permissive.config = EnvironmentConfigState::Ready(restricted);
+    assert_eq!(reloaded(&current, &permissive), child);
+}
+
+#[tokio::test]
 async fn root_fork_checkpoint_keeps_only_its_original_deferred_registry_workers() {
     let (session, _) = make_session_and_context().await;
     let mut current = session.state.lock().await.session_configuration.clone();
