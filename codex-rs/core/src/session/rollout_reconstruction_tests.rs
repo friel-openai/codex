@@ -41,6 +41,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use test_case::test_case;
 
+// These checkpoints predate Elastic retention and carry no message retention policy.
+async fn make_fixed_retention_session() -> (Session, TurnContext) {
+    super::tests::make_session_and_context_with_config(|config| {
+        config.guardian_sync_elastic_budget = None;
+    })
+    .await
+}
+
 fn context_for_test(session: &Session, turn: &TurnContext) -> ContextManager {
     ContextManager::for_session(
         turn.root_capabilities_restricted,
@@ -987,7 +995,7 @@ async fn complete_history_rollback_does_not_restore_removed_checkpoint_authoriza
 async fn checkpoint_only_rollback_preserves_retained_authorization(
     missing_retained_boundary: bool,
 ) {
-    let (session, turn_context) = make_session_and_context().await;
+    let (session, turn_context) = make_fixed_retention_session().await;
     let mut kept = vec![
         retained_user_message("keep", "Keep this private.", 0),
         assistant_message("kept").into(),
@@ -1058,7 +1066,7 @@ async fn modern_certified_checkpoint_rollback_preserves_authoritative_metadata(
     rollback_newer_turn: bool,
     guardian_mode: GuardianContextMode,
 ) {
-    let (session, turn_context) = make_session_and_context().await;
+    let (session, turn_context) = make_fixed_retention_session().await;
     let kept_user = match guardian_mode {
         GuardianContextMode::Legacy => user_message("keep").into(),
         GuardianContextMode::ThreadOwned => retained_user_message("keep", "keep", 0),
@@ -3955,7 +3963,7 @@ async fn assert_migration_checkpoint_reconstruction_after_rollback(
     use codex_thread_store::ThreadStore;
 
     let home = tempfile::tempdir().expect("isolated CODEX_HOME");
-    let (session, mut turn_context) = make_session_and_context().await;
+    let (session, mut turn_context) = make_fixed_retention_session().await;
     turn_context.history_mode = ThreadHistoryMode::Paginated;
     let thread_id = session.thread_id;
     let initial_window_id = ContextWindowId::new_uuid_v7();
@@ -4414,7 +4422,7 @@ async fn assert_migration_preserves_retained_eviction_before_rollback(
     initially_incomplete: Option<bool>,
 ) {
     let home = tempfile::tempdir().expect("isolated CODEX_HOME");
-    let (session, mut turn_context) = make_session_and_context().await;
+    let (session, mut turn_context) = make_fixed_retention_session().await;
     turn_context.history_mode = ThreadHistoryMode::Paginated;
     let mut replacement = (0..8)
         .map(|index| retained_user_message(&format!("kept-{index}"), "Keep this private.", index))
@@ -4700,7 +4708,7 @@ async fn migration_preserves_worker_checkpoint_after_root_fork(
     local_count: u64,
 ) {
     let home = tempfile::tempdir().expect("isolated CODEX_HOME");
-    let (session, mut turn_context) = make_session_and_context().await;
+    let (session, mut turn_context) = make_fixed_retention_session().await;
     turn_context.history_mode = ThreadHistoryMode::Paginated;
     let worker_path = AgentPath::root().join("worker").expect("worker path");
     let worker_source =
@@ -4860,7 +4868,7 @@ async fn migration_preserves_worker_checkpoint_after_root_fork(
                 .await;
             assert_eq!(after, before);
 
-            let (resumed_session, _) = make_session_and_context().await;
+            let (resumed_session, _) = make_fixed_retention_session().await;
             {
                 let mut state = resumed_session.state.lock().await;
                 state.session_configuration.session_source = turn_context.session_source.clone();
@@ -4892,7 +4900,7 @@ async fn migration_preserves_opaque_checkpoint_reviewer_fallback(producer_hash: 
     use codex_thread_store::ThreadStore;
 
     let home = tempfile::tempdir().expect("isolated CODEX_HOME");
-    let (session, mut turn_context) = make_session_and_context().await;
+    let (session, mut turn_context) = make_fixed_retention_session().await;
     turn_context.history_mode = ThreadHistoryMode::Paginated;
     let opaque = ResponseItem::Compaction {
         id: Some(codex_protocol::ResponseItemId::with_suffix("cmp", "opaque")),
@@ -5008,7 +5016,7 @@ async fn migration_preserves_opaque_checkpoint_reviewer_fallback(producer_hash: 
                 .reconstruct_history_from_rollout(&turn_context, source_items)
                 .await;
             assert_eq!(reconstructed, before);
-            let (installed, _) = make_session_and_context().await;
+            let (installed, _) = make_fixed_retention_session().await;
             let mut state = installed.state.lock().await;
             state.history = context_for_test(&installed, &turn_context);
             assert_eq!(
@@ -5043,7 +5051,7 @@ async fn reconstruction_preserves_legacy_only_review_input_applicability() {
     use std::io::Write;
 
     let home = tempfile::tempdir().expect("isolated CODEX_HOME");
-    let (session, mut turn_context) = make_session_and_context().await;
+    let (session, mut turn_context) = make_fixed_retention_session().await;
     let baseline = user_message("A");
     let removed = user_message("C");
     let opaque = ResponseItem::Compaction {
@@ -5276,7 +5284,7 @@ async fn migration_preserves_review_eviction_under_current_model_policy(
     saved_sequences: bool,
 ) {
     let home = tempfile::tempdir().expect("isolated CODEX_HOME");
-    let (session, mut turn_context) = make_session_and_context().await;
+    let (session, mut turn_context) = make_fixed_retention_session().await;
     turn_context.history_mode = ThreadHistoryMode::Paginated;
     let opaque = ResponseItem::Compaction {
         id: Some(codex_protocol::ResponseItemId::with_suffix("cmp", "opaque")),
