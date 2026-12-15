@@ -10,6 +10,10 @@ use codex_app_server_client::cloud_backend;
 
 pub(super) async fn run(cli: Cli, endpoint: RemoteAppServerEndpoint) -> anyhow::Result<()> {
     anyhow::ensure!(
+        cli.fork_session_id.is_none(),
+        "--remote does not yet support --fork"
+    );
+    anyhow::ensure!(
         !cli.trust
             && !cli.ignore_user_config
             && !cli.ignore_rules
