@@ -835,15 +835,15 @@ impl StartThreadOptions {
             });
     }
 
-    /// Restores saved assignments without requiring registry secondaries for an ordinary
-    /// client resume. An explicit optional list instead controls this resume's admission.
+    /// Restores saved assignments without requiring registry secondaries for a client
+    /// resume or an idle wake. An explicit optional list takes precedence.
     pub fn restore_startup_environment_discovery(
         &mut self,
         saved: Option<&ThreadSettingsSnapshot>,
         override_local_cwd: bool,
         override_local_roots: bool,
         optional_environment_ids: Option<Vec<String>>,
-        ordinary_client_resume: bool,
+        allow_deferred_secondaries: bool,
     ) -> CodexResult<()> {
         let selection = saved.and_then(|settings| settings.environments.as_ref());
         let implicit_selection = selection.is_none_or(|saved| saved.implicit_selection);
@@ -904,7 +904,7 @@ impl StartThreadOptions {
             );
         }
         let defer_registry_secondaries =
-            ordinary_client_resume && optional_environment_ids.is_none();
+            allow_deferred_secondaries && optional_environment_ids.is_none();
         let mut optional_on_resume = HashSet::new();
         if let Some(ids) = optional_environment_ids
             && !ids.is_empty()
