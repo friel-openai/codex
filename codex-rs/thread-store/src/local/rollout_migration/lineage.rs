@@ -1344,6 +1344,8 @@ async fn plan_source(
                 )
                 .await?
                 {
+                    validate_native_replay_end(&dependency.path, position).await?;
+                    dependency.replay_end = Some(position);
                     source = dependency;
                 } else {
                     history_bases.push(LegacyHistoryBaseDependency {
@@ -1387,12 +1389,60 @@ async fn native_prefix_is_addressable(
             .map_err(migration_error)?)
 }
 
+#[cfg(test)]
+struct NativeEndValidationPause {
+    entered: tokio::sync::Notify,
+    release: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+    finished: tokio::sync::Notify,
+    read_started: std::sync::atomic::AtomicBool,
+    cancellation_result: std::sync::Mutex<Option<String>>,
+    after_first_read: bool,
+    read_count: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+static NATIVE_END_VALIDATION_PAUSES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<NativeEndValidationPause>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
 /// Authenticate both coordinates without materializing a compressed predecessor in memory.
 async fn validate_native_replay_end(path: &Path, end: HistoryPosition) -> ThreadStoreResult<()> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    let (stop, keep_running) = tokio::sync::oneshot::channel::<()>();
+    let result = tokio::task::spawn_blocking(move || {
+        #[cfg(test)]
+        let pause = NATIVE_END_VALIDATION_PAUSES.lock().unwrap().remove(&path);
+        #[cfg(test)]
+        let _finished = pause.as_ref().map(|pause| {
+            struct NotifyOnDrop(std::sync::Arc<NativeEndValidationPause>);
+            impl Drop for NotifyOnDrop {
+                fn drop(&mut self) {
+                    self.0.finished.notify_one();
+                }
+            }
+            if !pause.after_first_read {
+                pause.entered.notify_one();
+                let release = pause.release.lock().unwrap().take().unwrap();
+                let _ = release.blocking_recv();
+            }
+            NotifyOnDrop(pause.clone())
+        });
         use std::io::BufRead;
         use std::io::Read;
+        if stop.is_closed() {
+            let error = migration_error("native history cutoff validation cancelled");
+            #[cfg(test)]
+            if let Some(pause) = &pause {
+                *pause.cancellation_result.lock().unwrap() = Some(error.to_string());
+            }
+            return Err(error);
+        }
+        #[cfg(test)]
+        if let Some(pause) = &pause {
+            pause
+                .read_started
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         #[derive(serde::Deserialize)]
         struct Ordinal {
             ordinal: u64,
@@ -1404,8 +1454,52 @@ async fn validate_native_replay_end(path: &Path, end: HistoryPosition) -> Thread
         } else {
             Box::new(file)
         };
-        let mut reader =
-            std::io::BufReader::with_capacity(256 * 1024, decoded.take(end.end_byte_offset));
+        struct CancellableRead<'a, R> {
+            inner: R,
+            stop: &'a tokio::sync::oneshot::Sender<()>,
+            #[cfg(test)]
+            pause: Option<std::sync::Arc<NativeEndValidationPause>>,
+        }
+        impl<R: Read> Read for CancellableRead<'_, R> {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                if self.stop.is_closed() {
+                    #[cfg(test)]
+                    if let Some(pause) = &self.pause {
+                        *pause.cancellation_result.lock().unwrap() = Some(
+                            migration_error("native history cutoff validation cancelled")
+                                .to_string(),
+                        );
+                    }
+                    return Err(std::io::Error::other(
+                        "native history cutoff validation cancelled",
+                    ));
+                }
+                let result = self.inner.read(buffer);
+                #[cfg(test)]
+                if let Some(pause) = &self.pause
+                    && result.as_ref().is_ok_and(|count| *count > 0)
+                    && pause
+                        .read_count
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                        == 0
+                    && pause.after_first_read
+                {
+                    pause.entered.notify_one();
+                    let release = pause.release.lock().unwrap().take().unwrap();
+                    let _ = release.blocking_recv();
+                }
+                result
+            }
+        }
+        let mut reader = std::io::BufReader::with_capacity(
+            256 * 1024,
+            CancellableRead {
+                inner: decoded.take(end.end_byte_offset),
+                stop: &stop,
+                #[cfg(test)]
+                pause: pause.clone(),
+            },
+        );
         let mut bytes = Vec::new();
         let mut offset = 0_u64;
         let mut expected = None;
@@ -1443,7 +1537,185 @@ async fn validate_native_replay_end(path: &Path, end: HistoryPosition) -> Thread
         Ok(())
     })
     .await
-    .map_err(migration_error)?
+    .map_err(migration_error)?;
+    drop(keep_running);
+    result
+}
+
+#[cfg(test)]
+mod cutoff_cancellation_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cutoff_validation_accepts_valid_prefix_without_cancellation() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("source.jsonl");
+        let bytes = b"{\"ordinal\":0}\n";
+        std::fs::write(&path, bytes).unwrap();
+        let position = HistoryPosition {
+            thread_id: ThreadId::new(),
+            end_ordinal_exclusive: 1,
+            end_byte_offset: bytes.len() as u64,
+        };
+        validate_native_replay_end(&path, position)
+            .await
+            .expect("valid prefix");
+    }
+
+    #[tokio::test]
+    async fn cancelled_cutoff_validation_worker_continues_until_released() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("source.jsonl");
+        let bytes = b"{\"ordinal\":0}\n";
+        std::fs::write(&path, bytes).unwrap();
+        let (release, receiver) = tokio::sync::oneshot::channel();
+        let pause = std::sync::Arc::new(NativeEndValidationPause {
+            entered: tokio::sync::Notify::new(),
+            release: std::sync::Mutex::new(Some(receiver)),
+            finished: tokio::sync::Notify::new(),
+            read_started: std::sync::atomic::AtomicBool::new(false),
+            cancellation_result: std::sync::Mutex::new(None),
+            after_first_read: false,
+            read_count: std::sync::atomic::AtomicUsize::new(0),
+        });
+        NATIVE_END_VALIDATION_PAUSES
+            .lock()
+            .unwrap()
+            .insert(path.clone(), pause.clone());
+        let position = HistoryPosition {
+            thread_id: ThreadId::new(),
+            end_ordinal_exclusive: 1,
+            end_byte_offset: bytes.len() as u64,
+        };
+        let task = tokio::spawn(async move { validate_native_replay_end(&path, position).await });
+        tokio::time::timeout(std::time::Duration::from_secs(5), pause.entered.notified())
+            .await
+            .unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                pause.finished.notified()
+            )
+            .await
+            .is_err()
+        );
+        release.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), pause.finished.notified())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelled_cutoff_validation_does_not_start_read_after_release() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("source.jsonl");
+        let bytes = b"{\"ordinal\":0}\n";
+        std::fs::write(&path, bytes).unwrap();
+        let (release, receiver) = tokio::sync::oneshot::channel();
+        let pause = std::sync::Arc::new(NativeEndValidationPause {
+            entered: tokio::sync::Notify::new(),
+            release: std::sync::Mutex::new(Some(receiver)),
+            finished: tokio::sync::Notify::new(),
+            read_started: std::sync::atomic::AtomicBool::new(false),
+            cancellation_result: std::sync::Mutex::new(None),
+            after_first_read: false,
+            read_count: std::sync::atomic::AtomicUsize::new(0),
+        });
+        NATIVE_END_VALIDATION_PAUSES
+            .lock()
+            .unwrap()
+            .insert(path.clone(), pause.clone());
+        let position = HistoryPosition {
+            thread_id: ThreadId::new(),
+            end_ordinal_exclusive: 1,
+            end_byte_offset: bytes.len() as u64,
+        };
+        let task = tokio::spawn(async move { validate_native_replay_end(&path, position).await });
+        tokio::time::timeout(std::time::Duration::from_secs(5), pause.entered.notified())
+            .await
+            .unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        release.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), pause.finished.notified())
+            .await
+            .unwrap();
+        assert!(
+            !pause.read_started.load(std::sync::atomic::Ordering::SeqCst),
+            "cancelled validation must not start another file read"
+        );
+        let worker_result = pause.cancellation_result.lock().unwrap().clone();
+        eprintln!("cancelled cutoff validation worker result: {worker_result:?}");
+        assert_eq!(
+            worker_result.as_deref(),
+            Some(
+                "thread-store internal error: rollout migration failed: native history cutoff validation cancelled"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelled_cutoff_validation_stops_between_actual_reads() {
+        use std::io::Write;
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("source.jsonl");
+        let mut file = std::fs::File::create(&path).unwrap();
+        let count = 30_000_u64;
+        for ordinal in 0..count {
+            writeln!(file, "{{\"ordinal\":{ordinal}}}").unwrap();
+        }
+        drop(file);
+        let size = std::fs::metadata(&path).unwrap().len();
+        assert!(size > 256 * 1024);
+        let (release, receiver) = tokio::sync::oneshot::channel();
+        let pause = std::sync::Arc::new(NativeEndValidationPause {
+            entered: tokio::sync::Notify::new(),
+            release: std::sync::Mutex::new(Some(receiver)),
+            finished: tokio::sync::Notify::new(),
+            read_started: std::sync::atomic::AtomicBool::new(false),
+            cancellation_result: std::sync::Mutex::new(None),
+            after_first_read: true,
+            read_count: std::sync::atomic::AtomicUsize::new(0),
+        });
+        NATIVE_END_VALIDATION_PAUSES
+            .lock()
+            .unwrap()
+            .insert(path.clone(), pause.clone());
+        let position = HistoryPosition {
+            thread_id: ThreadId::new(),
+            end_ordinal_exclusive: count,
+            end_byte_offset: size,
+        };
+        let task = tokio::spawn(async move { validate_native_replay_end(&path, position).await });
+        tokio::time::timeout(std::time::Duration::from_secs(5), pause.entered.notified())
+            .await
+            .unwrap();
+        assert_eq!(
+            pause.read_count.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        release.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), pause.finished.notified())
+            .await
+            .unwrap();
+        assert_eq!(
+            pause.read_count.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "no second file read after cancellation"
+        );
+        let result = pause.cancellation_result.lock().unwrap().clone();
+        eprintln!("between-read cutoff validation worker result: {result:?}");
+        assert_eq!(
+            result.as_deref(),
+            Some(
+                "thread-store internal error: rollout migration failed: native history cutoff validation cancelled"
+            )
+        );
+    }
 }
 
 async fn logical_rollout_byte_count(path: &Path) -> ThreadStoreResult<u64> {
