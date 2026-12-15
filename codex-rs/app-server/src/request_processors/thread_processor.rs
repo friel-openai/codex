@@ -6877,8 +6877,13 @@ impl ThreadRequestProcessor {
                 override_local_cwd,
                 override_local_roots,
                 optional_environment_ids,
-                matches!(target, ThreadResumeTarget::Client(_))
-                    && params.history.is_none()
+                // A scheduled wake has no interrupted turn to restore. As on client
+                // resume, verify its primary now and registry secondaries on first
+                // use, not while waiting for an unrelated worker to return.
+                matches!(
+                    target,
+                    ThreadResumeTarget::Client(_) | ThreadResumeTarget::DaemonRecovery(None)
+                ) && params.history.is_none()
                     && (params.path.is_none() || selected_home_rollout),
             )
             .map_err(|err| invalid_request(err.to_string()))?;
