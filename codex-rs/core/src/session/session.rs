@@ -516,9 +516,7 @@ impl SessionConfiguration {
             self.default_secondary_environments.clear();
             return;
         };
-        if primary.environment_id != LOCAL_ENVIRONMENT_ID
-            || primary.config != EnvironmentConfigState::FromThread
-        {
+        if primary.config != EnvironmentConfigState::FromThread {
             self.default_secondary_environments.clear();
             return;
         }
