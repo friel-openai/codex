@@ -175,7 +175,8 @@ impl Environment {
             .map(|(servers, _, _)| servers)
     }
 
-    /// Also reports whether a supported read proved that no executor MCP declarations exist.
+    /// Returns HTTP registrations, whether the original configuration was empty, and
+    /// whether the HTTP projection can be reused on this exact executor connection.
     pub async fn discover_http_mcp_servers_with_empty_proof(
         &self,
         cwd: PathUri,
@@ -249,16 +250,43 @@ impl Environment {
     }
 }
 
+/// HTTP discovery never starts stdio servers. A validated, optional worker-local
+/// declaration does not invalidate the HTTP registrations when a second worker
+/// joins the turn. It still counts as a declaration for the strict empty check.
+fn optional_worker_stdio(name: &str, value: &toml::Value) -> bool {
+    // The Apps registration belongs to the host even when marked optional.
+    if name == "codex_apps" || value.get("command").is_none() {
+        return false;
+    }
+    let Ok(server) = value.clone().try_into::<McpServerConfig>() else {
+        return false;
+    };
+    !server.required
+        && server.is_local_environment()
+        && matches!(server.auth, codex_config::McpServerAuth::OAuth)
+        && matches!(
+            &server.transport,
+            codex_config::McpServerTransportConfig::Stdio { env_vars, .. }
+                if env_vars.iter().all(|variable| {
+                    variable.source().is_none_or(|source| source == "remote")
+                })
+        )
+}
+
 fn retain_supported_http_servers(servers: &mut toml::Value, http_header_env_vars: bool) -> bool {
     let Some(servers) = servers.as_table_mut() else {
         return false;
     };
-    let original_count = servers.len();
-    servers.retain(|_, server| {
-        server.get("url").is_some()
-            && (http_header_env_vars || server.get("bearer_token_env_var").is_none())
+    let mut complete = true;
+    servers.retain(|name, server| {
+        let supported = server.get("url").is_some()
+            && (http_header_env_vars || server.get("bearer_token_env_var").is_none());
+        if !supported && !optional_worker_stdio(name, server) {
+            complete = false;
+        }
+        supported
     });
-    servers.len() == original_count
+    complete
 }
 
 fn parse_selected_optional_mcp_response(
