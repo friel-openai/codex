@@ -2387,6 +2387,47 @@ async fn compressed_fork_fixture(
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn full_fork_pages_match_independent_reads_and_reject_replaced_ancestor() {
+    let (_home, store, id, _, _, ancestors, _) = compressed_fork_fixture(4).await;
+    let turns = turn_params(
+        id,
+        None,
+        100,
+        SortDirection::Asc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let items = item_params(id, None, None, 100, SortDirection::Asc);
+    let expected_turns = store.list_turns(turns.clone()).await.unwrap();
+    let expected_items = store.list_items(items.clone()).await.unwrap();
+    assert!(!expected_items.items.is_empty());
+    let (actual_turns, actual_items) = try_source_backed_fork_pages(&store, &turns, &items)
+        .await
+        .unwrap()
+        .expect("the fork should share one source snapshot");
+    assert_eq!(
+        serde_json::to_value((actual_turns, actual_items)).unwrap(),
+        serde_json::to_value((expected_turns, expected_items)).unwrap()
+    );
+
+    let pause = inject_source_item_pause(id);
+    let request =
+        tokio::spawn(async move { try_source_backed_fork_pages(&store, &turns, &items).await });
+    tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
+        .await
+        .expect("fork reached source revalidation");
+    let predecessor = &ancestors[0];
+    let replacement = predecessor.with_extension("replacement");
+    fs::copy(predecessor, &replacement).unwrap();
+    fs::rename(replacement, predecessor).unwrap();
+    pause.release.notify_one();
+    assert!(matches!(
+        request.await.unwrap(),
+        Err(ThreadStoreError::Conflict { .. })
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn first_fork_history_page_reuses_its_scan_for_migration_and_restart() {
     use crate::local::thread_history::test_observation;
 

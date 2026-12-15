@@ -3264,6 +3264,15 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                 && event["fields"]["thread.id"] == forked_thread.id
         })
         .expect("fork completion event for child thread");
+    if source == IndexedForkSource::ColdCompactedActiveTurn {
+        assert!(
+            events[..fork_start_index].iter().any(|event| {
+                event["fields"]["event.name"] == "codex.history.turn_items.batch"
+                    && event["fields"]["thread.id"] == source_thread_id.to_string()
+            }),
+            "thread/read must not revalidate every source separately for each turn"
+        );
+    }
     let fork_events = &events[fork_start_index..=fork_complete_index];
 
     let item_reads = fork_events
