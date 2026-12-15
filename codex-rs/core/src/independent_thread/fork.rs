@@ -187,7 +187,7 @@ impl Handler {
         let mut thread_extension_init = ExtensionDataInit::new();
         thread_extension_init.insert(session.services.selected_capability_roots.clone());
         thread_extension_init.insert(session.tool_policy.as_ref().clone());
-        thread_extension_init.insert(session.pending_fork_requests().await);
+        thread_extension_init.insert(session.fork_registry_requests().await);
         let options = StartThreadOptions {
             history_mode: Some(turn.history_mode),
             session_source: Some(session.session_source().await),

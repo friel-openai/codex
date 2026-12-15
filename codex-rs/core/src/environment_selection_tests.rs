@@ -534,6 +534,22 @@ async fn independent_fork_saves_a_request_not_a_grant_or_a_replacement() {
         children[0].owns_deferred_selection(&rejection)
     };
     assert!(!saved(&snapshot));
+    let implicit = [local.clone(), rejection.clone()];
+    let mut implicit_fork = snapshot.clone();
+    let mut changed = implicit.clone();
+    changed[1].config = EnvironmentConfigState::Pending;
+    assert!(!implicit_fork.retain_implicit_fork_selections(&changed));
+    let mut changed = implicit.clone();
+    changed[1].cwd = changed[1].cwd.join("another-workspace").unwrap();
+    assert!(!implicit_fork.retain_implicit_fork_selections(&changed));
+    let mut changed = implicit.to_vec();
+    changed.push(rejection.clone());
+    assert!(!implicit_fork.retain_implicit_fork_selections(&changed));
+    changed[2].environment_id = "unbound".into();
+    assert!(!implicit_fork.retain_implicit_fork_selections(&changed));
+    assert!(!saved(&implicit_fork));
+    assert!(implicit_fork.retain_implicit_fork_selections(&implicit));
+    assert!(saved(&implicit_fork));
     let mut requests = vec![local.into_request(), rejection.clone().into_request()];
     snapshot.retain_fork_selections(&requests);
     assert!(!saved(&snapshot));
@@ -558,6 +574,7 @@ async fn independent_fork_saves_a_request_not_a_grant_or_a_replacement() {
         .unwrap();
     assert!(!children[0].owns_deferred_selection(&rejection));
     assert!(!saved(&snapshot));
+    assert!(!snapshot.retain_implicit_fork_selections(&implicit));
     drop(first);
     assert!(!capture.is_pending());
     assert!(!saved(&snapshot));
