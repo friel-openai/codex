@@ -252,6 +252,41 @@ impl InputQueue {
         (activity_rx, pending_activity)
     }
 
+    /// Merge once in commit order. Eviction may have retained a subset with
+    /// live delivery observers; keep those instead of their deserialized copy.
+    pub(super) async fn restore_mailbox(&self, unread: Vec<crate::PendingAgentMessage>) {
+        if unread.is_empty() {
+            return;
+        }
+        let mut pending = self.mailbox_pending_mails.lock().await;
+        self.read_mailbox(&mut pending);
+        let mut by_id = BTreeMap::new();
+        let mut ordered = VecDeque::with_capacity(unread.len());
+        for message in unread {
+            if let Some(id) = &message.id {
+                by_id.insert(id.to_string(), ordered.len());
+            }
+            ordered.push_back(PendingMailboxCommunication::new(
+                message,
+                Default::default(),
+            ));
+        }
+        for mail in pending.drain(..) {
+            if let Some(index) = mail
+                .communication
+                .id
+                .as_deref()
+                .and_then(|id| by_id.get(id))
+            {
+                ordered[*index] = mail;
+            } else {
+                ordered.push_back(mail);
+            }
+        }
+        *pending = ordered;
+        self.activity_tx.send_replace(InputQueueActivity::Mailbox);
+    }
+
     pub(crate) async fn enqueue_mailbox_communication(
         &self,
         communication: crate::PendingAgentMessage,
