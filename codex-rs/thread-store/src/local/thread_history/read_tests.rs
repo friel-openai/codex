@@ -14476,7 +14476,11 @@ async fn child_source_snapshot_revalidates_cutoff_and_selected_root() {
     let cutoff = history_position(&fixture.middle, fixture.middle_id, 7);
     let original = fs::read_to_string(&fixture.root).unwrap();
     let (_, continuation) = original.split_once('\n').unwrap();
-    let mut header: RolloutLine = serde_json::from_str(original.lines().next().unwrap()).unwrap();
+    let mut header = codex_rollout::RolloutRecorder::load_rollout_lines(&fixture.root)
+        .await
+        .unwrap()
+        .0
+        .remove(0);
     header.ordinal = Some(7);
     let RolloutItem::SessionMeta(meta) = &mut header.item else {
         panic!("expected session metadata");
