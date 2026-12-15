@@ -187,7 +187,9 @@ impl EnvironmentsState {
             MultiAgentVersion::Disabled | MultiAgentVersion::V1 => {
                 EnvironmentSubagentsFormat::EscapedText
             }
-            MultiAgentVersion::V2 => EnvironmentSubagentsFormat::TrustedAgentXml,
+            MultiAgentVersion::V2 | MultiAgentVersion::V3 => {
+                EnvironmentSubagentsFormat::TrustedAgentXml
+            }
         };
         self.set_subagents(subagents, format);
         self

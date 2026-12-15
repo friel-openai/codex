@@ -830,6 +830,8 @@ async fn collab_history_resolves_replayed_and_live_names_in_background() -> Resu
         status,
         sender_thread_id: root.to_string(),
         receiver_thread_ids: vec![receiver_thread_id.to_string()],
+        receiver_agent_nickname: None,
+        receiver_agent_role: None,
         prompt: None,
         model: None,
         reasoning_effort: None,

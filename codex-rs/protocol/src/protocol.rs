@@ -5345,6 +5345,7 @@ mod tests {
     ) -> ThreadSettingsSnapshot {
         let cwd = test_path_buf("/workspace").abs();
         ThreadSettingsSnapshot {
+            spawn_service_tier_override: None,
             model: "gpt-5".to_string(),
             model_provider_id: "openai".to_string(),
             service_tier: None,
@@ -5383,6 +5384,7 @@ mod tests {
             .r#set
             .insert("OWNER_SECRET".to_string(), "not-persisted".to_string());
         let owner_config = EnvironmentConfig {
+            plugins: Default::default(),
             environment_hooks: Default::default(),
             allow_login_shell: false,
             workspace_roots: vec![PathUri::from_abs_path(&cwd)],
