@@ -3339,6 +3339,47 @@ impl InheritedDefaultSecondary {
     }
 }
 
+/// Only the parent's exact, redundant concrete entries may differ. Keep the
+/// recorded child unchanged, including entry order and missing-path behavior.
+pub(crate) fn repeats_concrete_permissions(
+    mut parent: PermissionProfile,
+    child: &PermissionProfile,
+) -> bool {
+    use codex_protocol::models::ManagedFileSystemPermissions;
+    use codex_protocol::permissions::FileSystemSpecialPath;
+
+    let PermissionProfile::Managed {
+        file_system: ManagedFileSystemPermissions::Restricted { entries, .. },
+        ..
+    } = &mut parent
+    else {
+        return false;
+    };
+    if entries.iter().any(|entry| {
+        entry.access == FileSystemAccessMode::Deny
+            || !matches!(
+                entry.path,
+                FileSystemPath::Path { .. }
+                    | FileSystemPath::Special {
+                        value: FileSystemSpecialPath::Root
+                            | FileSystemSpecialPath::Tmpdir
+                            | FileSystemSpecialPath::SlashTmp
+                    }
+            )
+    }) {
+        return false;
+    }
+    let mut seen = HashSet::new();
+    let count = entries.len();
+    entries.retain(|entry| {
+        !matches!(entry.path, FileSystemPath::Path { .. }) || seen.insert(entry.clone())
+    });
+    let mut paths = HashSet::new();
+    entries.len() < count
+        && entries.iter().all(|entry| paths.insert(&entry.path))
+        && parent == *child
+}
+
 /// Restricts a built-in workspace profile to the grants present in both snapshots.
 fn restricted_workspace_worker_profile(
     live: &PermissionProfileSnapshot,
@@ -3489,16 +3530,20 @@ impl TurnEnvironmentSnapshot {
             if let EnvironmentConfigState::Ready(config) = &mut inherited.selection.config
                 && (config.permission_profile == *live || config.permission_profile == *retained)
             {
-                let same_worker_permissions = live
+                let roots = &inherited.selection.workspace_roots;
+                let current = live
                     .permission_profile()
                     .clone()
-                    .materialize_project_roots_with_path_uris(&inherited.selection.workspace_roots)
-                    == retained
-                        .permission_profile()
-                        .clone()
-                        .materialize_project_roots_with_path_uris(
-                            &inherited.selection.workspace_roots,
-                        );
+                    .materialize_project_roots_with_path_uris(roots);
+                let recorded = retained
+                    .permission_profile()
+                    .clone()
+                    .materialize_project_roots_with_path_uris(roots);
+                let same_worker_permissions = current == recorded
+                    || (live.active_permission_profile().is_none()
+                        && retained.active_permission_profile().is_none()
+                        && inherited.worker_permission_profile.is_none()
+                        && repeats_concrete_permissions(current, &recorded));
                 if !same_worker_permissions {
                     let Some(restricted) = restricted_workspace_worker_profile(
                         live,
