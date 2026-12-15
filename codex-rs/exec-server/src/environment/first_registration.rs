@@ -33,9 +33,16 @@ pub struct FirstRegistration<T> {
     environment_id: String,
     slot: Arc<Slot<T>>,
     pending: Weak<Pending<T>>,
+    // Captured under the registry lock so insertion cannot change this classification.
+    initially_present: bool,
 }
 
 impl<T> FirstRegistration<T> {
+    /// Whether the registry already contained this registration at capture time.
+    pub fn was_present_at_capture(&self) -> bool {
+        self.initially_present
+    }
+
     /// Returns the captured registration while it remains alive.
     pub fn get(&self) -> Option<Arc<T>> {
         if self.slot.cancelled.load(Ordering::Acquire) {
@@ -122,6 +129,7 @@ impl<T> FirstRegistrationWatches<T> {
             environment_id: environment_id.to_string(),
             slot,
             pending: Arc::downgrade(&self.pending),
+            initially_present: current.is_some(),
         }
     }
 
@@ -177,6 +185,7 @@ mod tests {
     fn first_registration_never_becomes_a_replacement() {
         let registry = Registry::default();
         let capture = registry.capture("worker");
+        assert!(!capture.was_present_at_capture());
         assert!(capture.get().is_none());
         let first = Arc::new(1);
         registry.insert("worker", Arc::clone(&first));
@@ -185,6 +194,17 @@ mod tests {
         assert!(Arc::ptr_eq(&capture.get().expect("first"), &first));
         drop(first);
         assert!(capture.get().is_none());
+    }
+
+    #[test]
+    fn capture_records_existing_registration_under_the_registry_lock() {
+        let registry = Registry::default();
+        let first = Arc::new(1);
+        registry.insert("worker", Arc::clone(&first));
+        let capture = registry.capture("worker");
+        assert!(capture.was_present_at_capture());
+        registry.insert("worker", Arc::new(2));
+        assert!(Arc::ptr_eq(&capture.get().expect("first"), &first));
     }
 
     #[test]

@@ -79,6 +79,114 @@ impl McpBinding {
         &self.config
     }
 
+    pub(crate) fn matches_publication(
+        &self,
+        connections: &Arc<McpConnectionSet>,
+        config: Option<&Arc<McpConfig>>,
+    ) -> bool {
+        Arc::ptr_eq(&self.connections, connections)
+            && config.is_some_and(|config| Arc::ptr_eq(&self.config, config))
+    }
+
+    /// Validates host requirements for the narrow, empty-target recovery case.
+    pub async fn validate_empty_target_recovery(
+        &self,
+        target_environment_id: &str,
+        required_names: &[String],
+        required_plugins_present: bool,
+    ) -> Result<()> {
+        self.validate_target_recovery(
+            target_environment_id,
+            required_names,
+            required_plugins_present,
+            false,
+        )
+        .await
+    }
+
+    /// Validates the published target while allowing its optional MCP registrations.
+    pub async fn validate_optional_target_recovery(
+        &self,
+        target_environment_id: &str,
+        required_names: &[String],
+        required_plugins_present: bool,
+    ) -> Result<()> {
+        self.validate_target_recovery(
+            target_environment_id,
+            required_names,
+            required_plugins_present,
+            true,
+        )
+        .await
+    }
+
+    async fn validate_target_recovery(
+        &self,
+        target_environment_id: &str,
+        required_names: &[String],
+        required_plugins_present: bool,
+        allow_optional_target: bool,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            !required_plugins_present,
+            "plugin requirements need a complete target projection"
+        );
+        anyhow::ensure!(
+            self.config.mcp_server_catalog.conflicts().is_empty(),
+            "conflicting MCP registrations prevent selected-worker admission"
+        );
+        anyhow::ensure!(
+            allow_optional_target
+                || !self
+                    .config
+                    .mcp_server_catalog
+                    .has_registration_for_environment(target_environment_id),
+            "configured MCP server targets the selected executor"
+        );
+        anyhow::ensure!(
+            !self
+                .config
+                .mcp_server_catalog
+                .has_required_registration_for_environment(target_environment_id),
+            "required target MCP server needs separate admission"
+        );
+        for (key, server) in self.config.mcp_server_catalog.servers() {
+            let config = server.config();
+            anyhow::ensure!(
+                config.environment_id != target_environment_id || !config.required,
+                "required target MCP server needs separate admission"
+            );
+            anyhow::ensure!(
+                !config.required || (config.enabled && config.is_local_environment()),
+                "required MCP server is disabled or targets an executor"
+            );
+            anyhow::ensure!(
+                !config.required || self.connections.has_required_registration(key),
+                "required MCP server is absent from the current connection set"
+            );
+        }
+        for name in required_names {
+            let key = self
+                .config
+                .mcp_server_catalog
+                .resolve_server_name(name)
+                .ok_or_else(|| anyhow::anyhow!("required MCP server `{name}` is absent"))?;
+            let config = self
+                .config
+                .mcp_server_catalog
+                .server(key)
+                .expect("resolved server has a registration")
+                .config();
+            anyhow::ensure!(
+                config.enabled
+                    && config.is_local_environment()
+                    && self.connections.has_required_registration(key),
+                "required MCP server `{name}` is not an initialized local registration"
+            );
+        }
+        self.connections.validate_required_servers().await
+    }
+
     pub fn plugins_available(&self) -> bool {
         self.plugins_available
     }

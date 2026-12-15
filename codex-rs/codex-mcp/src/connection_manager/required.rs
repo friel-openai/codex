@@ -11,6 +11,10 @@ use super::McpConnectionSet;
 use crate::rmcp_client::StartupOutcomeError;
 
 impl McpConnectionSet {
+    pub(crate) fn has_required_registration(&self, key: &crate::McpServerKey) -> bool {
+        self.required_servers.contains(key) && self.servers.contains_key(key)
+    }
+
     /// Waits for required servers unless their readiness policy accepts a cached catalog.
     ///
     /// The manager must already be reachable through [`crate::McpRuntime`] so

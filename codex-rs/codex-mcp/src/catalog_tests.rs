@@ -68,6 +68,51 @@ fn server(url: &str) -> McpServerConfig {
     }
 }
 
+#[test]
+fn required_executor_check_includes_hidden_declarations() {
+    let mut required = server("http://127.0.0.1:9");
+    required.environment_id = "worker".into();
+    let mut optional = required.clone();
+    optional.required = false;
+    let mut builder = ResolvedMcpCatalog::builder();
+    builder.register(McpServerRegistration::from_executor_config(
+        "same".into(),
+        required,
+    ));
+    builder.register(McpServerRegistration::from_executor_config(
+        "same".into(),
+        optional,
+    ));
+    let catalog = builder.build();
+    assert!(catalog.has_required_registration_for_environment("worker"));
+    assert!(!catalog.has_required_registration_for_environment("other"));
+}
+
+#[test]
+fn cached_executor_registration_obeys_new_host_requirements() {
+    use codex_protocol::mcp_policy::McpServerIdentity;
+    use codex_protocol::mcp_policy::McpServerRequirement;
+
+    let mut config = server("http://127.0.0.1:9/mcp");
+    config.environment_id = "worker".into();
+    config.required = false;
+    let mut cached = McpServerRegistration::from_executor_config("docs".into(), config);
+    let allowed = McpServerRequirement::Identity {
+        identity: McpServerIdentity::Url {
+            url: "http://127.0.0.1:9/mcp".into(),
+        },
+    };
+    cached.apply_requirement(Some(&allowed), codex_config::RequirementSource::Unknown);
+    assert!(cached.config().enabled);
+    cached.apply_requirement(None, codex_config::RequirementSource::Unknown);
+    assert!(!cached.config().enabled);
+    cached.apply_requirement(Some(&allowed), codex_config::RequirementSource::Unknown);
+    assert!(
+        !cached.config().enabled,
+        "reusing cached evidence must not undo a prior disable"
+    );
+}
+
 fn plugin(plugin_id: &str) -> McpPluginAttribution {
     McpPluginAttribution::new(plugin_id.to_string(), plugin_id.to_string())
 }
@@ -681,6 +726,9 @@ fn selected_plugins_override_discovered_plugins_but_not_config() {
     let legacy = legacy.build();
     let rebuilt = legacy.to_builder().build();
     assert_eq!(rebuilt.servers().count(), 1);
+    assert!(rebuilt.has_registration_for_environment("a"));
+    assert!(rebuilt.has_registration_for_environment("b"));
+    assert!(!rebuilt.has_registration_for_environment("c"));
     assert_eq!(rebuilt.server(&key), catalog.server(&key));
     assert_eq!(rebuilt.exposure().environment_id(&key), None);
     let mut restored = legacy.to_builder();
