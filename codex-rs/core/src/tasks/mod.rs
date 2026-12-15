@@ -503,7 +503,9 @@ impl Session {
         let ctx = Arc::clone(&turn_context);
         let task_for_run = Arc::clone(&task);
         let task_cancellation_token = cancellation_token.child_token();
-        self.bind_input_transcription(&turn_context, &task_cancellation_token);
+        // Stop work on a failed history write without cancelling terminal error delivery.
+        let execution = task_cancellation_token.child_token();
+        let failure_cancellation = execution.clone();
         // Task-owned turn spans keep a core-owned span open for the
         // full task lifecycle after the submission dispatch span ends.
         let reasoning_effort = turn_context.effective_reasoning_effort_for_tracing();
@@ -528,13 +530,16 @@ impl Session {
             let mut ctx_for_finish = Arc::clone(&ctx);
             let mut _tool_result_capture = None;
             let mut task_result = async {
+                if let Some(error) = session.history_write_error() {
+                    return Err(error);
+                }
                 let input = match host_admission {
                     Some(provider) => admission::admit(
                         &session,
                         &ctx,
                         task_kind,
                         provider.as_ref(),
-                        &task_cancellation_token,
+                        &execution,
                     ).await?,
                     None => task_input,
                 };
@@ -550,7 +555,7 @@ impl Session {
                         Arc::clone(&session),
                         ctx,
                         input,
-                        task_cancellation_token.child_token(),
+                        execution.child_token(),
                     )
                     .instrument(trace_span!("session_task.run"))
                     .await
@@ -589,9 +594,9 @@ impl Session {
                     } else {
                         RunTurnProviderStartup::Ready(None)
                     };
-                    RegularTask::run_turns(Arc::clone(&session), Arc::clone(&ctx_for_finish), Vec::new(), requirements, provider_startup, task_cancellation_token.child_token()).await
+                    RegularTask::run_turns(Arc::clone(&session), Arc::clone(&ctx_for_finish), Vec::new(), requirements, provider_startup, execution.child_token()).await
                 } else {
-                    Arc::clone(&task_for_run).run_pending_input_continuation(Arc::clone(&session), Arc::clone(&ctx_for_finish), task_cancellation_token.child_token()).await
+                    Arc::clone(&task_for_run).run_pending_input_continuation(Arc::clone(&session), Arc::clone(&ctx_for_finish), execution.child_token()).await
                 };
             }
             done_clone.notify_waiters();
@@ -603,7 +608,12 @@ impl Session {
                 &turn_context,
             );
         }
-        let handle = tokio::spawn(storage_originator.scope(task_future));
+        let session = Arc::clone(self);
+        let handle = tokio::spawn(storage_originator.scope(async move {
+            session
+                .cancel_work_on_history_failure(failure_cancellation, task_future)
+                .await;
+        }));
         let timer = turn_context
             .session_telemetry
             .start_timer(TURN_E2E_DURATION_METRIC, &[])
@@ -694,7 +704,7 @@ impl Session {
         self: &Arc<Self>,
         sub_id: String,
     ) {
-        if !self.has_pending_turn_start_work().await {
+        if self.history_write_error().is_some() || !self.has_pending_turn_start_work().await {
             return;
         }
 
@@ -922,6 +932,26 @@ impl Session {
         }
     }
 
+    /// Let in-flight tools unwind and finish the turn even when persistence fails.
+    async fn cancel_work_on_history_failure(
+        &self,
+        execution: CancellationToken,
+        task: impl std::future::Future<Output = ()>,
+    ) {
+        let Some(live_thread) = self.live_thread() else {
+            return task.await;
+        };
+        tokio::pin!(task);
+        tokio::select! {
+            biased;
+            () = live_thread.wait_for_write_failure() => {
+                execution.cancel();
+                task.await;
+            }
+            () = &mut task => {}
+        }
+    }
+
     /// Closes admission, or returns the regular turn's sampling state if a steer won the race.
     #[expect(
         clippy::await_holding_invalid_type,
@@ -932,6 +962,10 @@ impl Session {
         turn_context: Arc<TurnContext>,
         task_result: SessionTaskResult,
     ) -> TaskFinishAction {
+        let task_result = match self.history_write_error() {
+            Some(error) => Err(error),
+            None => task_result,
+        };
         let successful = task_result.is_ok();
         let (regular_output, abort, task_error) = match task_result {
             Ok(output) => (output, None, None),
@@ -1268,6 +1302,11 @@ impl Session {
         drop(outcome_handoff);
         // A parent interrupt must not let an idle contributor restart the child.
         if cleared_active_turn && !sampling_interrupted {
+            let idle_cause = if self.history_write_error().is_some() {
+                ThreadIdleCause::Failed
+            } else {
+                idle_cause
+            };
             self.emit_thread_idle_lifecycle_if_idle(idle_cause).await;
         }
         // Private reviewers already flushed the terminal event before delivering it.
