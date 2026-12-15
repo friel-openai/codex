@@ -37,6 +37,51 @@ fn a_running_thread_does_not_revive_previously_unfinished_turns() {
     assert_eq!(page, expected);
 }
 
+#[test]
+fn a_compatibility_cursor_does_not_revive_a_turn_before_the_live_turn() {
+    use codex_app_server_protocol::SortDirection;
+    use codex_app_server_protocol::ThreadStatus;
+    use codex_app_server_protocol::TurnItemsView;
+    use codex_app_server_protocol::TurnStatus;
+    use codex_protocol::config_types::ModeKind;
+    use codex_protocol::protocol::EventMsg;
+    use codex_protocol::protocol::TurnStartedEvent;
+    use codex_rollout::RolloutItem;
+
+    let items = [RolloutItem::EventMsg(EventMsg::TurnStarted(
+        TurnStartedEvent {
+            turn_attribution: None,
+            turn_id: "old".to_string(),
+            root_turn_id: None,
+            trace_id: None,
+            started_at: None,
+            model_context_window: None,
+            collaboration_mode_kind: ModeKind::Default,
+        },
+    ))];
+    let (page, _) = super::build_thread_turns_page_response_for_history_mode(
+        &items,
+        ThreadStatus::Active {
+            active_flags: vec![],
+        },
+        /*has_live_running_thread*/ true,
+        /*active_turn*/ None,
+        super::ThreadTurnsPageOptions {
+            cursor: Some(r#"{"turnId":"old","includeAnchor":true}"#),
+            limit: Some(1),
+            sort_direction: SortDirection::Desc,
+            items_view: TurnItemsView::NotLoaded,
+            has_older_reference: false,
+        },
+        super::ThreadHistoryMode::Paginated,
+        Some("live"),
+    )
+    .expect("read earlier page");
+    assert_eq!(page.data.len(), 1);
+    assert_eq!(page.data[0].id, "old");
+    assert_eq!(page.data[0].status, TurnStatus::Interrupted);
+}
+
 #[cfg(unix)]
 #[test]
 fn thread_cwd_rejects_invalid_utf8() {
