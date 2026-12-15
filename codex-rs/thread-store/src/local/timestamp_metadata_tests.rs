@@ -96,6 +96,7 @@ fn creation_params(
         multi_agent_version: None,
         history_mode,
         history_base: None,
+        inherited_history_visibility: Default::default(),
         subagent_history_start_ordinal: None,
         persistence_mode: ThreadPersistenceMode::Durable,
         initial_rollout_ordinal: 0,

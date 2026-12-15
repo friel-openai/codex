@@ -168,6 +168,7 @@ mod persisted_resume_approval_policy_tests {
             ThreadSettingsAppliedEvent {
                 thread_id: None,
                 thread_settings: ThreadSettingsSnapshot {
+                    guardian_retention: None,
                     model: "gpt-5".to_string(),
                     model_provider_id: "openai".to_string(),
                     service_tier: None,
@@ -1137,6 +1138,7 @@ mod thread_processor_behavior_tests {
                 &request,
                 &config_snapshot,
                 /* selected_service_tier */ Some("flex"),
+                /*equivalent_permissions*/ false,
             )
             .unwrap(),
             vec!["service_tier requested=Some(\"priority\") active=Some(\"flex\")".to_string()]

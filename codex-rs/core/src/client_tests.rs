@@ -167,7 +167,7 @@ fn fork_test_model_client(parent: &ModelClient, session_source: SessionSource) -
         Arc::clone(&parent.state.provider),
         AgentIdentityAuthPolicy::JwtOnly,
         ThreadId::new(),
-        uuid_v7_item_id_generator_for_test(),
+        thread_context_ids(),
         session_source,
         "test_originator".to_string(),
         /*model_verbosity*/ None,
@@ -1166,6 +1166,8 @@ fn prefix_ids_track_thread_and_payload(responses_lite: bool) -> anyhow::Result<(
 
     let original = build(&client, &prompt)?;
     assert_eq!(build(&client, &prompt)?, original);
+    let child = fork_test_model_client(&client, spawned_session_source());
+    assert_eq!(build(&child, &prompt)?.input, original.input);
 
     prompt.base_instructions.text.push_str(" with an update");
     let changed_instructions = build(&client, &prompt)?;

@@ -21,8 +21,6 @@ use codex_config::ConfigLayerStack;
 use codex_config::NetworkConstraints;
 use codex_config::NetworkDomainPermissionToml;
 use codex_config::NetworkDomainPermissionsToml;
-use codex_config::RequirementSource;
-use codex_config::Sourced;
 use codex_config::config_toml::ConfigToml;
 use codex_config::types::McpServerConfig;
 use codex_exec_server::LOCAL_FS;
@@ -3751,7 +3749,9 @@ async fn guardian_ultrafast_uses_bundled_reviewer_effort(use_ultrafast: bool) {
         codex_models_manager::ModelOrigin::Bundled,
     ));
 
-    let (review_model, metadata) = resolve_review_model(session.as_ref(), &context).await;
+    let (review_model, metadata) = resolve_review_model(session.as_ref(), &context)
+        .await
+        .expect("review model");
     let (expected_model, expected_effort, expected_policy) = if use_ultrafast {
         ("gpt-5.6-sol", ReasoningEffort::Low, "bundled Sol policy")
     } else {
@@ -3828,7 +3828,9 @@ async fn guardian_review_session_config_uses_fixed_ultrafast_profile_when_enable
     )
     .await
     .expect("guardian config");
-    let (review_model, _) = resolve_review_model(session.as_ref(), &context).await;
+    let (review_model, _) = resolve_review_model(session.as_ref(), &context)
+        .await
+        .expect("review model");
     let expected_effort = guardian_config.spawn_config.model_reasoning_effort.clone();
 
     assert_eq!(
@@ -4004,6 +4006,17 @@ async fn guardian_review_session_config_uses_explicit_provider_catalog_limits_fo
     config.guardian_policy_config = Some("Actor Guardian policy.".to_owned());
     config.compact_prompt = Some("Actor compact prompt".to_owned());
     config.model = Some(model.to_owned());
+    config.auto_review_use_ultrafast = true;
+    config.custom_models.insert(
+        model.to_owned(),
+        codex_models_manager::CustomModelConfig {
+            model: "actor-only-model".to_owned(),
+            routing_profile: None,
+            model_context_window: None,
+            model_auto_compact_token_limit: None,
+            trust_candidate_constraints: false,
+        },
+    );
     config.model_provider.supports_websockets = false;
     config.model_context_window = Some(11_000);
     config.async_compaction_threshold_percent = 50;
@@ -4093,6 +4106,16 @@ async fn guardian_review_session_config_uses_explicit_provider_catalog_limits_fo
     assert_eq!(
         guardian_config.model.as_deref(),
         Some(context.model_info.slug.as_str())
+    );
+    assert!(guardian_config.custom_models.is_empty());
+    assert!(!guardian_config.auto_review_use_ultrafast);
+    assert_eq!(
+        request
+            .thread_settings
+            .collaboration_mode
+            .expect("reviewer collaboration mode")
+            .model(),
+        model
     );
     let instructions = guardian_config
         .base_instructions

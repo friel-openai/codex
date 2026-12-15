@@ -942,10 +942,12 @@ impl McpRuntime {
             .await;
         if let Some(identity) = stable_identity.as_ref() {
             let cached_binding = {
-                let cached = current
-                    .cached_binding
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let cached = tracing::info_span!("mcp.binding.cache_lock_wait").in_scope(|| {
+                    current
+                        .cached_binding
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                });
                 if current.shutting_down.load(Ordering::Acquire) {
                     None
                 } else {
@@ -963,6 +965,7 @@ impl McpRuntime {
                     == Some(identity.clone())
                 && !current.shutting_down.load(Ordering::Acquire)
             {
+                tracing::Span::current().record("cache_hit", true);
                 return Some(cached_binding);
             }
         }

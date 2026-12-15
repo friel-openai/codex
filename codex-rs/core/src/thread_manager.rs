@@ -29,8 +29,6 @@ use crate::code_mode_host::LocalServerOutputProvider;
 use crate::code_mode_host::ProcessOwnedGrpcCodeModeSessionProvider;
 use crate::codex_thread::CodexThread;
 use crate::config::Config;
-#[cfg(test)]
-use crate::config::ThreadStoreConfig;
 use crate::current_time::TimeProvider;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::environment_selection::default_thread_environment_requests;
@@ -130,7 +128,7 @@ use codex_thread_store::InheritedHistoryVisibility;
 use codex_thread_store::ForkBoundary;
 use codex_thread_store::FreezeRolloutSegmentParams;
 use codex_thread_store::FrozenRolloutSegment;
-use codex_thread_store::InMemoryThreadStore;
+use codex_thread_store::InheritedHistoryVisibility;
 use codex_thread_store::LoadThreadHistoryParams;
 use codex_thread_store::LocalThreadStore;
 use codex_thread_store::LocalThreadStoreConfig;
@@ -154,6 +152,7 @@ use codex_utils_path_uri::PathUri;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
@@ -1135,7 +1134,8 @@ pub(crate) struct ThreadManagerState {
     /// Keep approved changes in order through the optional write to the shared config.
     pub(crate) settings_update: Semaphore,
     // Eviction updates this registry and residency together, locking the registry first.
-    pub(crate) threads: Arc<RwLock<HashMap<ThreadId, Arc<CodexThread>>>>,
+    pub(crate) threads: ThreadRegistry,
+    guardian_policy_loader: Option<Arc<dyn GuardianPolicyLoader>>,
     /// The target's first published persistence setting survives eviction and caller-config drift.
     thread_ephemeral_intent: std::sync::Mutex<HashMap<ThreadId, bool>>,
     shared_thread_instructions: shared_instructions::SharedThreadInstructionsProviders,
@@ -1188,52 +1188,7 @@ pub fn thread_store_from_config(
     config: &Config,
     state_db: Option<StateDbHandle>,
 ) -> Arc<dyn ThreadStore> {
-    match &config.experimental_thread_store {
-        ThreadStoreConfig::Local => {
-            let compression_enabled = config
-                .features
-                .enabled(Feature::LocalThreadStoreCompression);
-            let background_migration_enabled = config
-                .features
-                .enabled(Feature::BackgroundPaginatedRolloutMigration);
-            let has_state_db = state_db.is_some();
-            let sqlite = config.sqlite_config().clone();
-            let store = Arc::new(
-                LocalThreadStore::new(LocalThreadStoreConfig::from_config(config), state_db)
-                    .with_thread_data_cleanup(move |thread_ids| {
-                        let sqlite = sqlite.clone();
-                        Box::pin(async move {
-                            codex_agent_message_board_host::delete_agent_message_boards(
-                                &sqlite,
-                                &thread_ids,
-                            )
-                            .await
-                        })
-                    }),
-            );
-            if has_state_db && background_migration_enabled {
-                store.start_automatic_rollout_migration();
-                let codex_home = config.codex_home.to_path_buf();
-                tokio::spawn(async move {
-                    if compression_enabled {
-                        codex_rollout::spawn_rollout_compression_worker(
-                            codex_home,
-                            codex_rollout::RolloutCompressionTrigger::Startup,
-                        );
-                    }
-                });
-            } else if compression_enabled {
-                codex_rollout::spawn_rollout_compression_worker(
-                    config.codex_home.to_path_buf(),
-                    codex_rollout::RolloutCompressionTrigger::Startup,
-                );
-            }
-            store
-        }
-        ThreadStoreConfig::InMemory { id } => {
-            Arc::new(InMemoryThreadStore::for_id(id).with_state_db(state_db))
-        }
-    }
+    crate::ThreadStoreBuilder::from_config(config, state_db).build()
 }
 
 /// Constructs the default image store that preserves inline images.
@@ -1306,7 +1261,9 @@ impl ThreadManager {
             };
         Self {
             state: Arc::new(ThreadManagerState {
-                threads: Arc::new(RwLock::new(HashMap::new())),
+                settings_update: Semaphore::new(/*permits*/ 1),
+                threads: ThreadRegistry::default(),
+                guardian_policy_loader: None,
                 thread_ephemeral_intent: std::sync::Mutex::new(HashMap::new()),
                 shared_thread_instructions: Default::default(),
                 lifecycle_mutation: Arc::new(RwLock::with_max_readers(
@@ -1564,7 +1521,8 @@ impl ThreadManager {
             state: Arc::new(ThreadManagerState {
                 settings_update: Semaphore::new(/*permits*/ 1),
                 runtime_auth,
-                threads: Arc::new(RwLock::new(HashMap::new())),
+                threads: ThreadRegistry::default(),
+                guardian_policy_loader: None,
                 thread_ephemeral_intent: std::sync::Mutex::new(HashMap::new()),
                 shared_thread_instructions: Default::default(),
                 lifecycle_mutation: Arc::new(RwLock::with_max_readers(
@@ -2709,18 +2667,6 @@ impl ThreadManager {
         options: StartThreadOptions,
         prepared: PreparedFork,
         inherited_history_visibility: InheritedHistoryVisibility,
-    ) -> CodexResult<NewThread> {
-        self.fork_prepared_thread_with_history(options, prepared, inherited_history_visibility)
-            .await
-            .map(|(thread, _)| thread)
-    }
-
-    /// Return the prepared response without re-reading a copied or frozen history.
-    pub async fn fork_prepared_thread_with_history(
-        &self,
-        options: StartThreadOptions,
-        prepared: PreparedFork,
-        inherited_history_visibility: InheritedHistoryVisibility,
     ) -> CodexResult<(NewThread, PreparedForkResponseHistory)> {
         if matches!(
             &prepared.history,
@@ -2735,8 +2681,8 @@ impl ThreadManager {
             let persistence = ForkPersistence::Referenced {
                 history_base: prepared.history_base,
                 last_inherited_turn_id: prepared.last_inherited_turn_id.clone(),
-                inherited_history_visibility,
                 inherited_item_count: prepared.model_context.len(),
+                inherited_history_visibility,
             };
             let (thread, _) = self
                 .fork_thread_with_initial_history(
@@ -2760,10 +2706,11 @@ impl ThreadManager {
                 .await?;
             return Ok((thread, PreparedForkResponseHistory::ReadFromChild));
         }
+        // A copied fork cannot represent a hidden inherited prefix.
         if inherited_history_visibility != InheritedHistoryVisibility::Full {
-            return Err(codex_protocol::error::CodexErrorDetails::UnsupportedOperation(
-                "model_context_only_inherited_history is not supported yet".to_string(),
-            ).into());
+            return Err(CodexErr::UnsupportedOperation(
+                "model_context_only_inherited_history is not supported yet".to_owned(),
+            ));
         }
         let (
             prepared_history,
@@ -2940,7 +2887,7 @@ impl ThreadManager {
         let ForkHistory {
             snapshot,
             initial_history: history,
-            native_persistence,
+            mut native_persistence,
             mut forked_from_ordinal_exclusive,
             model_history_override,
             settings_history_override,
@@ -3106,6 +3053,29 @@ impl ThreadManager {
                         .collect();
                 }
             }
+        }
+        if options
+            .thread_extension_init
+            .get::<InheritedSessionId>()
+            .is_some()
+            && let Some(ForkPersistence::Referenced {
+                inherited_item_count,
+                ..
+            }) = &mut native_persistence
+            && let InitialHistory::Forked(items) = &mut history
+        {
+            if options.disabled_plugin_ids.is_none()
+                && let Some(thread_id) = source_thread_id
+            {
+                options.disabled_plugin_ids =
+                    codex_history::latest_disabled_plugin_ids(items, thread_id)
+                        .map(<[String]>::to_vec);
+            }
+            *inherited_item_count = crate::agent::sanitize_agent_fork_prefix(
+                items,
+                *inherited_item_count,
+                multi_agent_version,
+            );
         }
         let agent_control = self.agent_control_for_config(&options.config);
         options.initial_history = history;
@@ -4776,6 +4746,21 @@ impl ThreadManagerState {
                 ThreadRegistry::remove(&mut threads, &resumed.conversation_id);
             }
         }
+        if !session_source.is_internal()
+            && let Err(error) = runtime
+                .shutdown
+                .run_until_cancelled(self.threads.prepare_startup_guardian_policy(
+                    &mut config,
+                    self.guardian_policy_loader.as_deref(),
+                ))
+                .await
+                .ok_or(CodexErr::TurnAborted)?
+        {
+            warn!(kind = ?error.kind(), "could not load Guardian policy for startup");
+            return Err(CodexErr::InvalidRequest(
+                "Could not load Guardian policy for thread startup".into(),
+            ));
+        }
         #[cfg(test)]
         if let InitialHistory::Resumed(resumed) = &initial_history {
             let pause = self
@@ -5041,6 +5026,7 @@ impl ThreadManagerState {
                     let guardian_catalog = provider.models_manager_with_settings(
                         /*config_model_catalog*/ None,
                         settings,
+                        HashMap::new(),
                     );
                     let guardian_catalog = guardian_catalog
                         .for_originator(&startup_context.originator)
@@ -5167,15 +5153,11 @@ impl ThreadManagerState {
                 warn!(%thread_id, %source_thread_id, %error, "failed to copy fork attachments");
             }
         }
-        let finalize_result = self
-            .finalize_thread_spawn(
-                session,
-                io,
-                tracked_session_source,
-                model_history_complete,
-                &registered,
-            )
-            .await;
+        let finalize_result = tokio::select! {
+            biased;
+            _ = runtime.shutdown.cancelled() => Err(CodexErr::TurnAborted),
+            result = self.finalize_thread_spawn(session, io, tracked_session_source, model_history_complete, &registered) => result,
+        };
         let (new_thread, tier_acceptance) = match finalize_result {
             Ok(registered) => registered,
             Err(error) => {
@@ -5275,15 +5257,37 @@ impl ThreadManagerState {
             } else {
                 None
             };
-            let mut threads = self.threads.write().await;
-            if let std::collections::hash_map::Entry::Vacant(e) = threads.entry(thread_id) {
+            let mut registry = self.threads.state.write().await;
+            if check_guardian && let Some(wait) = registry.pending_guardian_refresh() {
+                pending_refresh = Some(wait);
+                continue;
+            }
+            let revision = startup_config.guardian_policy_revision;
+            let refresh_crossed_load = registry.published_guardian_revision > revision;
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                registry.threads.entry(thread_id)
+            {
+                if check_guardian && refresh_crossed_load {
+                    reload_policy = true;
+                    continue;
+                }
+                // Source validity is held through insertion, after the last await.
+                let binding = (check_guardian && revision != 0)
+                    .then(|| startup_config.config_layer_stack.guardian_policy_binding())
+                    .flatten()
+                    .map(codex_config::CloudConfigBundleBinding::read);
+                if binding.as_ref().is_some_and(|binding| {
+                    binding.status != codex_config::CloudConfigBundleBindingStatus::Current
+                }) {
+                    break policy_changed.to_owned();
+                }
                 // A later reload must not replace the target's intent with its sender's config.
                 self.thread_ephemeral_intent
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .entry(thread_id)
                     .or_insert(ephemeral);
-                ema_cancellation.publish();
+                mcp_ema_cancellation.publish();
                 let thread = Arc::new(CodexThread::new(
                     Arc::clone(&session),
                     io,
