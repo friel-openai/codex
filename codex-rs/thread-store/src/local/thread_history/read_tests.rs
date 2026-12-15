@@ -384,6 +384,19 @@ async fn oversized_source_turn_can_page_updates_and_display_a_summary() {
                 item_id: "existing".to_string(),
             });
             assert_eq!(item_ids(&get(&params).await), ["reason-0"]);
+            let anchored = store
+                .try_list_uncertified_turn_items(&params)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(item_ids(&anchored), ["reason-0"]);
+            params.position = Some(ListItemsPosition::ItemAnchor {
+                item_id: "missing".to_string(),
+            });
+            assert!(matches!(
+                store.try_list_uncertified_turn_items(&params).await,
+                Err(ThreadStoreError::InvalidRequest { .. })
+            ));
             params.position = None;
             params.turn_id = None;
             params.sort_direction = SortDirection::Desc;
