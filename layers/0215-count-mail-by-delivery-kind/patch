@@ -1,0 +1,170 @@
+diff --git a/codex-rs/core/src/agent/control/mailbox.rs b/codex-rs/core/src/agent/control/mailbox.rs
+index 14f9e0166a383cbef1a1b46a5a1e5772068c084a..2c0978c45e89295adc7c918c520ffcbf327666d8 100644
+--- a/codex-rs/core/src/agent/control/mailbox.rs
++++ b/codex-rs/core/src/agent/control/mailbox.rs
+@@ -2,8 +2,7 @@
+ //! Eviction transfers mail before releasing the recipient's residency guard.
+
+ use crate::PendingAgentMessage;
+-use crate::agent_communication::PENDING_MAILBOX_MESSAGES;
+-use codex_diagnostics::GaugeGuard;
++use crate::agent_communication::PendingMailGuard;
+ use codex_protocol::ThreadId;
+ use codex_protocol::error::CodexErr;
+ use codex_protocol::error::Result;
+@@ -29,7 +28,7 @@ struct Mailbox {
+ struct StoredMail {
+     id: Option<String>,
+     communication: PendingAgentMessage,
+-    _diagnostics_guard: GaugeGuard,
++    _diagnostics_guard: PendingMailGuard,
+ }
+
+ impl Mailboxes {
+@@ -56,8 +55,8 @@ impl Mailboxes {
+             .or_default();
+         let mail = messages.into_iter().map(|communication| StoredMail {
+             id: id.clone(),
++            _diagnostics_guard: PendingMailGuard::track(communication.kind()),
+             communication,
+-            _diagnostics_guard: PENDING_MAILBOX_MESSAGES.track(),
+         });
+         if id.is_some() {
+             mailbox.pending.extend(mail);
+diff --git a/codex-rs/core/src/agent_communication.rs b/codex-rs/core/src/agent_communication.rs
+index 17ac5f6fe18d3316de9c2bc6079d561a8c461b63..84cba2bcea1ccc0a820773d6d7661736de12e2f3 100644
+--- a/codex-rs/core/src/agent_communication.rs
++++ b/codex-rs/core/src/agent_communication.rs
+@@ -1,6 +1,8 @@
+ //! Direct-message diagnostics and delivery ownership across queues and eviction.
+ //! Only history commitment consumes mail; dropping its last owner releases its attachments.
+
++use codex_diagnostics::Gauge;
++use codex_diagnostics::GaugeGuard;
+ use codex_extension_api::ExtensionData;
+ use codex_extension_api::MessageLifecycleContributor;
+ use codex_extension_api::MessageLifecycleInput;
+@@ -19,9 +21,6 @@ use std::sync::PoisonError;
+ use std::sync::atomic::AtomicUsize;
+ use std::sync::atomic::Ordering;
+
+-pub(crate) static PENDING_MAILBOX_MESSAGES: codex_diagnostics::Gauge =
+-    codex_diagnostics::Gauge::new("core.mailbox.pending");
+-
+ const AGENT_COMMUNICATION_TARGET: &str = "codex_otel.agent_communication";
+
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -35,6 +34,40 @@ pub(crate) enum AgentCommunicationKind {
+     CompletionWatcher,
+ }
+
++/// Counts a queued entry, not a delivery or a durable history write. Both
++/// the evicted mailbox and the session queue use the same classification.
++pub(crate) struct PendingMailGuard {
++    _total: GaugeGuard,
++    _by_kind: GaugeGuard,
++}
++
++impl PendingMailGuard {
++    pub(crate) fn track(kind: Option<AgentCommunicationKind>) -> Self {
++        static ALL: Gauge = Gauge::new("core.mailbox.pending");
++        static MESSAGES: Gauge = Gauge::new("core.mailbox.pending_messages");
++        static TASKS: Gauge = Gauge::new("core.mailbox.pending_tasks");
++        static RESULTS: Gauge = Gauge::new("core.mailbox.pending_results");
++        static WATCHERS: Gauge = Gauge::new("core.mailbox.pending_watchers");
++        static UNKNOWN: Gauge = Gauge::new("core.mailbox.pending_unknown");
++
++        // A parent message may be the child's only report. A missing
++        // delivery kind is not evidence that a message is a notification.
++        let by_kind = match kind {
++            Some(AgentCommunicationKind::Message | AgentCommunicationKind::ParentMessage) => {
++                &MESSAGES
++            }
++            Some(AgentCommunicationKind::Spawn | AgentCommunicationKind::Followup) => &TASKS,
++            Some(AgentCommunicationKind::Result) => &RESULTS,
++            Some(AgentCommunicationKind::CompletionWatcher) => &WATCHERS,
++            None => &UNKNOWN,
++        };
++        Self {
++            _total: ALL.track(),
++            _by_kind: by_kind.track(),
++        }
++    }
++}
++
+ impl AgentCommunicationKind {
+     fn as_str(self) -> &'static str {
+         match self {
+@@ -302,3 +335,38 @@ impl fmt::Debug for MessageDelivery {
+         f.debug_struct("MessageDelivery").finish_non_exhaustive()
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::AgentCommunicationKind::CompletionWatcher;
++    use super::AgentCommunicationKind::Followup;
++    use super::AgentCommunicationKind::Message;
++    use super::AgentCommunicationKind::ParentMessage;
++    use super::AgentCommunicationKind::Result;
++    use super::AgentCommunicationKind::Spawn;
++    use super::PendingMailGuard;
++
++    #[test]
++    fn pending_mail_counts_do_not_classify_parent_messages_or_unknown_mail_as_watchers() {
++        for (kind, expected) in [
++            (Some(Spawn), "core.mailbox.pending_tasks"),
++            (Some(Followup), "core.mailbox.pending_tasks"),
++            (Some(Message), "core.mailbox.pending_messages"),
++            (Some(ParentMessage), "core.mailbox.pending_messages"),
++            (Some(Result), "core.mailbox.pending_results"),
++            (Some(CompletionWatcher), "core.mailbox.pending_watchers"),
++            (None, "core.mailbox.pending_unknown"),
++        ] {
++            let _entry = PendingMailGuard::track(kind);
++            let snapshot = codex_diagnostics::snapshot();
++            for name in ["core.mailbox.pending", expected] {
++                assert!(
++                    snapshot
++                        .gauges
++                        .iter()
++                        .any(|gauge| gauge.name == name && gauge.value > 0)
++                );
++            }
++        }
++    }
++}
+diff --git a/codex-rs/core/src/session/input_queue.rs b/codex-rs/core/src/session/input_queue.rs
+index f23044801ddb9d5374cbd9d9d5bb7142f0898e87..8083bf005176e655c73dc9e4f0a4d2e72b107aa3 100644
+--- a/codex-rs/core/src/session/input_queue.rs
++++ b/codex-rs/core/src/session/input_queue.rs
+@@ -1,9 +1,8 @@
+ use crate::agent::api::AgentControl;
+-use crate::agent_communication::PENDING_MAILBOX_MESSAGES;
++use crate::agent_communication::PendingMailGuard;
+ use crate::state::ActiveTurn;
+ use crate::state::MailboxDeliveryPhase;
+ use crate::state::TurnState;
+-use codex_diagnostics::GaugeGuard;
+ use codex_history::ResponseItemEnvelope;
+ use codex_protocol::ThreadId;
+ use codex_protocol::models::ResponseItem;
+@@ -174,16 +173,16 @@ pub(crate) struct PendingMailboxCommunication {
+     pub(crate) communication: crate::PendingAgentMessage,
+     start_options: TurnStartOptions,
+     injected_after: Vec<ResponseItemEnvelope>,
+-    _diagnostics_guard: GaugeGuard,
++    _diagnostics_guard: PendingMailGuard,
+ }
+
+ impl PendingMailboxCommunication {
+     fn new(communication: crate::PendingAgentMessage, start_options: TurnStartOptions) -> Self {
+         Self {
++            _diagnostics_guard: PendingMailGuard::track(communication.kind()),
+             communication,
+             start_options,
+             injected_after: Vec::new(),
+-            _diagnostics_guard: PENDING_MAILBOX_MESSAGES.track(),
+         }
+     }
+ }

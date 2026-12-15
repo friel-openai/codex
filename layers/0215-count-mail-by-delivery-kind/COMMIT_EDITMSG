@@ -1,0 +1,3 @@
+Count queued agent messages by delivery kind
+
+Keep the total pending gauge, but distinguish delegated work, results, watcher events, and ordinary messages. None of these counters contain message text or identify a sender or recipient.

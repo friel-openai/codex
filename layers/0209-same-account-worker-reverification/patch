@@ -1,0 +1,377 @@
+diff --git a/codex-rs/config/src/cloud_config_bundle.rs b/codex-rs/config/src/cloud_config_bundle.rs
+index 6fdfd4304fb228e19a1f1dc2a0d8d906e5e302a5..0f03b9d75b563025b0d6abc14d6d055334193e58 100644
+--- a/codex-rs/config/src/cloud_config_bundle.rs
++++ b/codex-rs/config/src/cloud_config_bundle.rs
+@@ -361,6 +361,12 @@ pub enum CloudConfigBundleBindingStatus {
+ }
+
+ impl CloudConfigBundleBinding {
++    /// Compares revision and publisher without acquiring a second read guard.
++    /// The caller must still verify that the revision is current.
++    pub fn same_revision(&self, other: &Self) -> bool {
++        self.revision == other.revision && self.policy.0.same_channel(&other.policy.0)
++    }
++
+     /// A newer revision of the same authority, not a replacement policy source.
+     /// The caller must still hold a current read guard through publication.
+     pub fn supersedes(&self, previous: &Self) -> bool {
+diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
+index 13cf2a66e365da624c885811a490a25860c17e8d..a159d1265a66be410a09a66c1f81a2f538528d70 100644
+--- a/codex-rs/core/src/session/config_refresh.rs
++++ b/codex-rs/core/src/session/config_refresh.rs
+@@ -405,11 +405,21 @@ impl Session {
+                     .models_manager
+                     .replace_custom_models(config.custom_models.clone());
+             }
++            // Login can reapply MCP config during worker discovery. Mark a
++            // no-op only while the same policy is still current. Never treat
++            // a refused merge or a replacement publisher as a no-op.
++            let reapplied = matches!(scope, RuntimeConfigRefresh::Mcp)
++                && outcome == ConfigRefreshOutcome::Published
++                && same_worker_inputs(
++                    &state.session_configuration.original_config_do_not_use,
++                    &config,
++                );
+             state.session_configuration.original_config_do_not_use = Arc::clone(&config);
+             state.guardian_config_snapshots.clear();
+             drop(policy_guard);
+             self.mark_mcp_runtime_dirty(match scope {
+                 RuntimeConfigRefresh::User => McpRefreshReason::UserConfigReloaded,
++                RuntimeConfigRefresh::Mcp if reapplied => McpRefreshReason::McpConfigReapplied,
+                 RuntimeConfigRefresh::Mcp => McpRefreshReason::McpConfigReloaded,
+                 RuntimeConfigRefresh::UserFiles => McpRefreshReason::UserConfigFilesReloaded,
+             });
+@@ -434,3 +444,24 @@ impl Session {
+         }
+     }
+ }
++
++/// Equality permits a new verification request, never use of the old grant.
++/// The executor must still re-read its instructions and own MCP catalog.
++fn same_worker_inputs(current: &Config, next: &Config) -> bool {
++    let before = &current.config_layer_stack;
++    let after = &next.config_layer_stack;
++    let same_policy = match (before.cloud_config_binding(), after.cloud_config_binding()) {
++        (Some(old), Some(new)) => old.same_revision(new),
++        (None, None) => true,
++        _ => false,
++    };
++    same_policy
++        && current.mcp_servers.get() == next.mcp_servers.get()
++        && current.mcp_enterprise_managed_auth == next.mcp_enterprise_managed_auth
++        && current.mcp_oauth_credentials_store_mode == next.mcp_oauth_credentials_store_mode
++        && current.features == next.features
++        && current.runtime_feature_defaults == next.runtime_feature_defaults
++        && before.requirements() == after.requirements()
++        && before.requirements_toml() == after.requirements_toml()
++        && before.effective_config() == after.effective_config()
++}
+diff --git a/codex-rs/core/src/session/mcp_refresh.rs b/codex-rs/core/src/session/mcp_refresh.rs
+index 2ca1d0c4f25fc73a0b877dc948f3c54492417534..a00fa15eebc301c734f95e99034fff292ba82f2c 100644
+--- a/codex-rs/core/src/session/mcp_refresh.rs
++++ b/codex-rs/core/src/session/mcp_refresh.rs
+@@ -60,6 +60,34 @@ impl McpRefresh {
+             .is_empty()
+     }
+
++    /// A discovery error can be retried even when nothing changed. Failed publication
++    /// cannot: it needs positive evidence of a credential refresh, not a policy change.
++    /// In both cases the caller must also check the original account generation.
++    pub(super) fn permits_worker_retry(&self, discovery_failed: bool) -> bool {
++        let pending = self
++            .pending
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        if pending.is_empty() {
++            return discovery_failed;
++        }
++        let mut credentials = false;
++        for reason in pending.iter() {
++            match reason {
++                McpRefreshReason::AccountAuthReloaded
++                | McpRefreshReason::AccountLoginCompleted
++                | McpRefreshReason::AuthChangeNotification
++                | McpRefreshReason::RuntimeAuthChanged => credentials = true,
++                // Login also refreshes these. Neither by itself explains an
++                // interrupted publication; a changed config is a different reason.
++                McpRefreshReason::AccountPluginCacheChanged
++                | McpRefreshReason::McpConfigReapplied => {}
++                _ => return false,
++            }
++        }
++        credentials
++    }
++
+     /// Completes an admission only if no newer MCP invalidation has been recorded.
+     pub(super) fn with_no_pending(&self, complete: impl FnOnce() -> bool) -> bool {
+         let pending = self
+@@ -155,6 +183,7 @@ pub(super) struct McpRefreshInvalidationGuard<'a> {
+ impl McpRefreshInvalidationGuard<'_> {
+     pub(super) fn reloads_admitted_workers(&self) -> bool {
+         self.reasons.contains(&McpRefreshReason::McpConfigReloaded)
++            || self.reasons.contains(&McpRefreshReason::McpConfigReapplied)
+             || self
+                 .reasons
+                 .contains(&McpRefreshReason::ExplicitInvalidation)
+diff --git a/codex-rs/core/src/session/mcp_refresh_tests.rs b/codex-rs/core/src/session/mcp_refresh_tests.rs
+index c82c560988bacf46173af4e4f5e70174e59564ea..e1a835592f609ea98f698225e89ba2840d19018d 100644
+--- a/codex-rs/core/src/session/mcp_refresh_tests.rs
++++ b/codex-rs/core/src/session/mcp_refresh_tests.rs
+@@ -7,6 +7,53 @@ use opentelemetry_sdk::trace::SdkTracerProvider;
+ use pretty_assertions::assert_eq;
+ use tracing_subscriber::prelude::*;
+
++#[test]
++fn login_with_reapplied_config_still_reloads_workers() {
++    let refresh = McpRefresh::new();
++    refresh.invalidate(McpRefreshReason::McpConfigReapplied);
++    refresh.invalidate(McpRefreshReason::AccountPluginCacheChanged);
++    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
++    refresh.invalidate(McpRefreshReason::AccountLoginCompleted);
++    assert!(refresh.permits_worker_retry(/*discovery_failed*/ false));
++    let mut claimed = refresh.claim(ThreadId::new()).expect("pending login");
++    assert!(claimed.reloads_admitted_workers());
++    claimed.mark_published();
++    drop(claimed);
++    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
++}
++
++#[test]
++fn retry_after_publication_requires_only_credential_invalidations() {
++    let refresh = McpRefresh::new();
++    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
++    assert!(refresh.permits_worker_retry(/*discovery_failed*/ true));
++    for cause in [
++        McpRefreshReason::AccountAuthReloaded,
++        McpRefreshReason::AccountLoginCompleted,
++        McpRefreshReason::AuthChangeNotification,
++        McpRefreshReason::RuntimeAuthChanged,
++    ] {
++        refresh.invalidate(cause);
++        assert!(refresh.permits_worker_retry(/*discovery_failed*/ false));
++        assert!(refresh.permits_worker_retry(/*discovery_failed*/ true));
++    }
++    for cause in [
++        McpRefreshReason::AccountLoggedOut,
++        McpRefreshReason::AccountWorkspaceSwitched,
++        McpRefreshReason::McpConfigReloaded,
++        McpRefreshReason::EnvironmentBindingsChanged,
++        McpRefreshReason::SessionPermissionsGranted,
++        McpRefreshReason::ServerStartupFailed,
++        McpRefreshReason::PreviousRefreshUnpublished,
++    ] {
++        let mixed = McpRefresh::new();
++        mixed.invalidate(McpRefreshReason::RuntimeAuthChanged);
++        mixed.invalidate(cause);
++        assert!(!mixed.permits_worker_retry(/*discovery_failed*/ false));
++        assert!(!mixed.permits_worker_retry(/*discovery_failed*/ true));
++    }
++}
++
+ #[test]
+ fn next_turn_reprojection_is_not_claimed_by_prewarm() {
+     let refresh = McpRefresh::new();
+diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
+index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b0af4e48f 100644
+--- a/codex-rs/core/src/session/mcp_runtime.rs
++++ b/codex-rs/core/src/session/mcp_runtime.rs
+@@ -218,6 +218,26 @@ impl Session {
+         self.services.mcp_runtime.validate_required_servers().await
+     }
+
++    fn revoke_executor_discovery(
++        &self,
++        recovery: &Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>,
++        owner: &AuthOwner,
++    ) {
++        // An account switch can close the socket holding this discovery. Do
++        // not mistake that disconnect for a retryable worker failure.
++        if self
++            .mcp_refresh
++            .permits_worker_retry(/*discovery_failed*/ true)
++            && owner.is_current()
++        {
++            self.services
++                .turn_environments
++                .revoke_failed_discovery(recovery);
++        } else {
++            recovery.revoke();
++        }
++    }
++
+     /// Adds effective executor-owned configuration from this exact thread snapshot.
+     pub(super) fn project_selected_environment_mcp_servers<'a>(
+         &'a self,
+@@ -227,6 +247,7 @@ impl Session {
+         projection_future: BoxFuture<'a, McpRuntimeProjection>,
+     ) -> BoxFuture<'a, Option<McpRuntimeProjection>> {
+         Box::pin(async move {
++            let owner = self.services.auth_manager.auth_owner();
+             let skip_executor_discovery = self.isolation
+                 == codex_extension_api::SessionIsolation::Isolated
+                 || self
+@@ -252,6 +273,7 @@ impl Session {
+                     projection_future.inspect(|_| projection_done.notify_one()),
+                     self.discover_selected_environment_mcp_servers(
+                         environments,
++                        &owner,
+                         reload_admitted_workers,
+                         timeout_start_future
+                     )
+@@ -316,9 +338,7 @@ impl Session {
+                         )
+                         .await
+                     else {
+-                        self.services
+-                            .turn_environments
+-                            .revoke_failed_discovery(recovery);
++                        self.revoke_executor_discovery(recovery, &owner);
+                         return None;
+                     };
+                     if servers.iter().all(|(_, server)| !server.enabled) {
+@@ -552,6 +572,7 @@ impl Session {
+     async fn discover_selected_environment_mcp_servers<'a>(
+         &self,
+         environments: &'a TurnEnvironmentSnapshot,
++        owner: &AuthOwner,
+         reload_admitted_workers: bool,
+         timeout_start: impl Future<Output = ()> + Clone,
+     ) -> Vec<ExecutorMcpServers<'a>> {
+@@ -616,9 +637,7 @@ impl Session {
+                         "failed to discover executor-local MCP servers"
+                     );
+                     if let Some(recovery) = &selected.initial_recovery {
+-                        self.services
+-                            .turn_environments
+-                            .revoke_failed_discovery(recovery);
++                        self.revoke_executor_discovery(recovery, owner);
+                     }
+                     continue;
+                 }
+@@ -663,6 +682,28 @@ impl Session {
+             .turn_environments()
+             .filter_map(|selected| selected.initial_recovery.clone())
+             .collect::<Vec<_>>();
++        let owner = desired
++            .auth
++            .as_ref()
++            .and_then(|auth| self.services.auth_manager.auth_owner_for(auth));
++        let revoke_unpublished = || {
++            // A refresh can race the first publication of every requested worker.
++            // Discard all captured views, not the right to verify a worker from
++            // scratch after a credential refresh by the same account.
++            let retry = self
++                .mcp_refresh
++                .permits_worker_retry(/*discovery_failed*/ false)
++                && owner.as_ref().is_some_and(|owner| owner.is_current());
++            for recovery in &guarded_recoveries {
++                if retry {
++                    self.services
++                        .turn_environments
++                        .revoke_failed_discovery(recovery);
++                } else {
++                    recovery.revoke();
++                }
++            }
++        };
+         let reservation = if guarded_recoveries.is_empty() {
+             None
+         } else {
+@@ -671,9 +712,7 @@ impl Session {
+                 .mcp_runtime
+                 .reserve_publication_if(|| !self.mcp_refresh.is_pending())
+             else {
+-                for recovery in guarded_recoveries {
+-                    recovery.revoke();
+-                }
++                revoke_unpublished();
+                 return McpPublishOutcome::NotPublished;
+             };
+             Some(reservation)
+@@ -716,9 +755,6 @@ impl Session {
+                     .environment()
+                     .with_dispatch_admission(reservation.dispatch_admission())
+                 else {
+-                    for recovery in guarded_recoveries {
+-                        recovery.revoke();
+-                    }
+                     return McpPublishOutcome::NotPublished;
+                 };
+                 guarded.insert(
+@@ -745,9 +781,7 @@ impl Session {
+             })
+             .await;
+         if !published {
+-            for recovery in guarded_recoveries {
+-                recovery.revoke();
+-            }
++            revoke_unpublished();
+             return McpPublishOutcome::NotPublished;
+         }
+         if !pending_recoveries.is_empty() {
+@@ -792,9 +826,7 @@ impl Session {
+                 })
+             });
+             if !valid {
+-                for (_, recovery) in pending_recoveries {
+-                    recovery.revoke();
+-                }
++                revoke_unpublished();
+                 return McpPublishOutcome::NotPublished;
+             }
+             // A recovered worker changes the catalog the fork inherited from its parent.
+diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
+index 0f6d961bb49f7f87739ee6a89834d3bc70a945f9..113849f6be9bb0eac10715e30ebd234d11245441 100644
+--- a/codex-rs/core/src/session/mod.rs
++++ b/codex-rs/core/src/session/mod.rs
+@@ -5736,14 +5736,25 @@ impl Session {
+         required_servers: &[String],
+         required_plugins: &HashSet<String>,
+     ) -> CodexResult<Arc<StepContext>> {
+-        let step_context = self
+-            .capture_step_context_inner(
+-                turn_context,
++        let capture = || {
++            self.capture_step_context_inner(
++                Arc::clone(&turn_context),
+                 cancellation_token,
+                 required_servers,
+                 required_plugins,
+             )
+-            .await?;
++        };
++        let mut step_context = capture().await?;
++        // MCP publication follows instruction discovery. A worker revoked in
++        // between must not appear in the next prompt as ready. Recapture once;
++        // repeated churn cannot block local work, and dispatch still checks
++        // each captured connection independently.
++        if step_context.environments.environments.iter().any(|slot| {
++            matches!(slot, crate::environment_selection::TurnEnvironmentState::Ready(worker)
++                if worker.initial_recovery.as_ref().is_some_and(|r| r.cancellation().is_cancelled()))
++        }) {
++            step_context = capture().await?;
++        }
+         self.set_last_known_step_context(&step_context).await;
+         Ok(step_context)
+     }
+diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
+index 59a267d127f6773fc993224ebeec7414b686ddec..275e9d582fa9c6f2bcbd38391f63840cf3a4f226 100644
+--- a/codex-rs/core/src/thread_manager.rs
++++ b/codex-rs/core/src/thread_manager.rs
+@@ -518,6 +518,8 @@ pub enum McpRefreshReason {
+     ExtensionCatalogChanged,
+     HardRefreshCodexAppsTools,
+     MarketplaceUpgraded,
++    /// Same policy publisher, revision, and effective worker inputs.
++    McpConfigReapplied,
+     McpConfigReloaded,
+     McpOAuthLoginCompleted,
+     NonCuratedPluginCacheRefreshed,
+@@ -563,6 +565,7 @@ impl McpRefreshReason {
+             Self::ExtensionCatalogChanged => "extension_catalog_changed",
+             Self::HardRefreshCodexAppsTools => "hard_refresh_codex_apps_tools",
+             Self::MarketplaceUpgraded => "marketplace_upgraded",
++            Self::McpConfigReapplied => "mcp_config_reapplied",
+             Self::McpConfigReloaded => "mcp_config_reloaded",
+             Self::McpOAuthLoginCompleted => "mcp_oauth_login_completed",
+             Self::NonCuratedPluginCacheRefreshed => "non_curated_plugin_cache_refreshed",

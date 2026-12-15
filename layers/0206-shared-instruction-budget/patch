@@ -1,0 +1,345 @@
+diff --git a/codex-rs/core/src/agents_md.rs b/codex-rs/core/src/agents_md.rs
+index 8b6d7f20d191ada1a094bae5803cd508d0a857c6..c737024153898f1f088df2d7d794d3bd792b80fb 100644
+--- a/codex-rs/core/src/agents_md.rs
++++ b/codex-rs/core/src/agents_md.rs
+@@ -123,30 +123,11 @@ pub(crate) async fn load_project_instructions_with_startup(
+
+     let mut remaining = config.project_doc_max_bytes;
+     let deadline = Instant::now() + PROJECT_INSTRUCTIONS_TIMEOUT;
+-    let mut turn_environments = environments.turn_environments();
+-    while let Some(turn_environment) = turn_environments.next() {
+-        if remaining == 0 {
+-            for skipped in std::iter::once(turn_environment).chain(turn_environments) {
+-                if skipped
+-                    .verified_project_instructions
+-                    .as_ref()
+-                    .is_some_and(|verified| !verified.is_empty())
+-                {
+-                    return Err(io::Error::other(VerifiedInstructionBudgetExceeded {
+-                        environment_id: skipped.selection.environment_id.clone(),
+-                    }));
+-                }
+-            }
+-            warnings.push(format!(
+-                "The {}-byte project instruction budget was exhausted before checking environment `{}` or any later environments. {PROJECT_DOC_BUDGET_GUIDANCE}",
+-                config.project_doc_max_bytes,
+-                turn_environment.selection.environment_id
+-            ));
+-            break;
+-        }
+-
++    let mut warned_exhausted = false;
++    for turn_environment in environments.turn_environments() {
+         if let Some(startup) = startup
+             && turn_environment.environment().is_remote()
++            && remaining != 0
+         {
+             let selection = turn_environment.selection();
+             let Some((_, docs)) = startup
+@@ -178,18 +159,16 @@ pub(crate) async fn load_project_instructions_with_startup(
+         }
+
+         if let Some(verified) = &turn_environment.verified_project_instructions {
+-            let required = verified
+-                .entries
+-                .iter()
+-                .map(|entry| entry.contents.len())
+-                .sum::<usize>();
++            // A verified copy of an already disclosed hierarchy fits even
++            // when the first copy used the final byte of the budget.
++            let required = loaded.additional_project_bytes(verified);
+             if required > remaining {
+                 return Err(io::Error::other(VerifiedInstructionBudgetExceeded {
+                     environment_id: turn_environment.selection.environment_id.clone(),
+                 }));
+             }
++            remaining -= required;
+             for entry in &verified.entries {
+-                remaining = remaining.saturating_sub(entry.contents.len());
+                 if !entry.contents.trim().is_empty() {
+                     loaded.entries.push(entry.clone());
+                 }
+@@ -197,6 +176,18 @@ pub(crate) async fn load_project_instructions_with_startup(
+             continue;
+         }
+
++        if remaining == 0 {
++            if !warned_exhausted {
++                warnings.push(format!(
++                    "The {}-byte project instruction budget was exhausted before checking environment `{}` or any later environments. {PROJECT_DOC_BUDGET_GUIDANCE}",
++                    config.project_doc_max_bytes,
++                    turn_environment.selection.environment_id
++                ));
++                warned_exhausted = true;
++            }
++            continue;
++        }
++
+         let sandbox = instruction_discovery_sandbox(turn_environment);
+         let mut current_file = None;
+         let read = read_environment_agents_md(
+@@ -685,7 +676,63 @@ pub struct LoadedAgentsMd {
+     entries: Vec<InstructionEntry>,
+ }
+
++/// A sequence of files shown together. The underlying entries, their sources
++/// and their admission decisions remain separate for every environment.
++struct InstructionGroup<'a> {
++    files: &'a [InstructionEntry],
++    environments: Vec<&'a str>,
++}
++
++fn same_project_files(left: &[InstructionEntry], right: &[InstructionEntry]) -> bool {
++    left.len() == right.len()
++        && left.iter().zip(right).all(
++            |(a, b)| matches!((a.project_file(), b.project_file()), (Some(x), Some(y)) if x == y),
++        )
++}
++
++fn byte_count(entries: &[InstructionEntry]) -> usize {
++    entries
++        .iter()
++        .fold(0usize, |n, entry| n.saturating_add(entry.contents.len()))
++}
++
+ impl LoadedAgentsMd {
++    fn hierarchies(&self) -> impl Iterator<Item = &[InstructionEntry]> {
++        self.entries
++            .chunk_by(|a, b| a.project_scope() == b.project_scope())
++    }
++
++    fn groups(&self) -> Vec<InstructionGroup<'_>> {
++        let mut groups = Vec::<InstructionGroup<'_>>::new();
++        for files in self.hierarchies() {
++            let environment = files[0].project_scope().map(|(id, _)| id);
++            if let Some(id) = environment
++                && let Some(group) = groups
++                    .iter_mut()
++                    .find(|group| same_project_files(group.files, files))
++            {
++                group.environments.push(id);
++            } else {
++                groups.push(InstructionGroup {
++                    files,
++                    environments: environment.into_iter().collect(),
++                });
++            }
++        }
++        groups
++    }
++
++    fn additional_project_bytes(&self, verified: &LoadedAgentsMd) -> usize {
++        if self
++            .hierarchies()
++            .any(|files| same_project_files(files, &verified.entries))
++        {
++            0
++        } else {
++            byte_count(&verified.entries)
++        }
++    }
++
+     /// Checks whether every verified project entry is present without truncation.
+     pub(crate) fn includes_project_entries(&self, verified: &LoadedAgentsMd) -> bool {
+         verified
+@@ -709,20 +756,13 @@ impl LoadedAgentsMd {
+         budget: usize,
+     ) -> bool {
+         let current = self
+-            .entries
+-            .iter()
+-            .filter(|entry| matches!(&entry.provenance, InstructionProvenance::Project { .. }))
+-            .fold(0usize, |total, entry| {
+-                total.saturating_add(entry.contents.len())
+-            });
+-        let additional = verified
+-            .entries
+-            .iter()
+-            .filter(|entry| !self.entries.contains(entry))
+-            .fold(0usize, |total, entry| {
+-                total.saturating_add(entry.contents.len())
++            .groups()
++            .into_iter()
++            .filter(|group| !group.environments.is_empty())
++            .fold(0usize, |total, group| {
++                total.saturating_add(byte_count(group.files))
+             });
+-        current.saturating_add(additional) <= budget
++        current.saturating_add(self.additional_project_bytes(verified)) <= budget
+     }
+
+     /// Adds one verified worker's entries in the current environment-selection order.
+@@ -858,7 +898,6 @@ impl LoadedAgentsMd {
+     fn environment_labeled_text(&self) -> String {
+         let mut output = String::new();
+         let mut has_previous = false;
+-        let mut previous_environment: Option<(&str, &PathUri)> = None;
+         for instructions in self
+             .user_instructions
+             .iter()
+@@ -870,37 +909,24 @@ impl LoadedAgentsMd {
+             output.push_str(&instructions.text);
+             has_previous = true;
+         }
+-        for entry in &self.entries {
+-            match &entry.provenance {
+-                InstructionProvenance::Project {
+-                    environment_id,
+-                    cwd,
+-                    ..
+-                } => {
+-                    if has_previous {
+-                        output.push_str("\n\n");
+-                    }
+-                    // One environment can contribute several hierarchical AGENTS.md files from
+-                    // its project root through its cwd. Label that environment once for the
+-                    // complete group rather than repeating the label before every file.
+-                    let environment = (environment_id.as_str(), cwd);
+-                    if previous_environment != Some(environment) {
+-                        output.push_str(&format!(
+-                            "for `{}` with root {}\n\n",
+-                            environment_id,
+-                            cwd.inferred_native_path_string()
+-                        ));
+-                    }
+-                    output.push_str(&entry.contents);
+-                    previous_environment = Some(environment);
++        for group in self.groups() {
++            if has_previous {
++                output.push_str("\n\n");
++            }
++            if let Some((_, cwd)) = group.files[0].project_scope() {
++                for id in group.environments {
++                    output.push_str(&format!(
++                        "for `{id}` with root {}\n",
++                        cwd.inferred_native_path_string()
++                    ));
+                 }
+-                InstructionProvenance::Internal => {
+-                    if has_previous {
+-                        output.push_str("\n\n");
+-                    }
+-                    output.push_str(&entry.contents);
+-                    previous_environment = None;
++                output.push('\n');
++            }
++            for (index, entry) in group.files.iter().enumerate() {
++                if index != 0 {
++                    output.push_str("\n\n");
+                 }
++                output.push_str(&entry.contents);
+             }
+             has_previous = true;
+         }
+@@ -971,6 +997,30 @@ struct InstructionEntry {
+     provenance: InstructionProvenance,
+ }
+
++impl InstructionEntry {
++    fn project_scope(&self) -> Option<(&str, &PathUri)> {
++        match &self.provenance {
++            InstructionProvenance::Project {
++                environment_id,
++                cwd,
++                ..
++            } => Some((environment_id, cwd)),
++            InstructionProvenance::Internal => None,
++        }
++    }
++
++    /// Only the environment ID may differ between two copies. A changed
++    /// root, source file, or instruction must be budgeted and shown separately.
++    fn project_file(&self) -> Option<(&PathUri, &PathUri, &str)> {
++        match &self.provenance {
++            InstructionProvenance::Project {
++                cwd, source_path, ..
++            } => Some((cwd, source_path, &self.contents)),
++            InstructionProvenance::Internal => None,
++        }
++    }
++}
++
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ enum InstructionProvenance {
+     /// Workspace instructions discovered from project AGENTS.md files.
+diff --git a/codex-rs/core/src/agents_md_tests.rs b/codex-rs/core/src/agents_md_tests.rs
+index 7c9735971fecc102d1d8024909d6a18e79e3eb80..968f0b5f1b8e964abf702b1fe845ea0215096fa8 100644
+--- a/codex-rs/core/src/agents_md_tests.rs
++++ b/codex-rs/core/src/agents_md_tests.rs
+@@ -1475,6 +1475,76 @@ async fn project_doc_byte_limit_is_shared_across_environments() {
+     );
+ }
+
++#[tokio::test]
++async fn repeated_verified_hierarchy_fits_once_without_sharing_admission() {
++    let root = tempfile::tempdir().expect("root");
++    fs::create_dir(root.path().join(".git")).unwrap();
++    fs::write(root.path().join("AGENTS.md"), "parent").unwrap();
++    let nested = root.path().join("nested");
++    fs::create_dir(&nested).unwrap();
++    fs::write(nested.join("AGENTS.md"), "child").unwrap();
++    let mut config = make_config(&root, /*limit*/ 11, /*instructions*/ None).await;
++    config.cwd = nested.abs();
++    let mut environments = resolved_local_environments([
++        ("a", config.cwd.clone()),
++        ("b", config.cwd.clone()),
++        ("c", config.cwd.clone()),
++    ]);
++    let mut verified = Vec::new();
++    for slot in &mut environments.environments[1..] {
++        let TurnEnvironmentState::Ready(worker) = slot else {
++            panic!("ready worker");
++        };
++        let docs = verify_remote_project_instructions(&config, worker)
++            .await
++            .expect("each worker must verify independently");
++        worker.verified_project_instructions = Some(Arc::new(docs.clone()));
++        verified.push(docs);
++    }
++    let mut loaded = load_project_instructions(&config, &environments, &mut Vec::new())
++        .await
++        .expect("an exact duplicate costs no further project bytes");
++    let rendered = loaded.text();
++    assert_eq!(rendered.matches("parent\n\nchild").count(), 1);
++    for name in ["a", "b", "c"] {
++        assert!(rendered.contains(&format!("for `{name}` with root {}", nested.display())));
++    }
++    assert_eq!(loaded.sources().count(), 6);
++    for docs in &verified {
++        assert!(loaded.includes_project_entries(docs));
++    }
++    loaded.remove_project_entries("b");
++    assert!(!loaded.includes_project_entries(&verified[0]));
++    assert!(loaded.includes_project_entries(&verified[1]));
++    assert!(loaded.can_include_project_entries(&verified[0], 11));
++    assert!(!loaded.can_include_project_entries(&verified[0], 10));
++    let mut changed = verified[0].clone();
++    changed.entries[1].contents = "other".into();
++    assert!(!loaded.can_include_project_entries(&changed, 21));
++    assert!(loaded.can_include_project_entries(&changed, 22));
++    let TurnEnvironmentState::Ready(worker) = &mut environments.environments[1] else {
++        panic!("ready worker");
++    };
++    worker.verified_project_instructions = Some(Arc::new(changed));
++    let err = load_project_instructions(&config, &environments, &mut Vec::new())
++        .await
++        .expect_err("the changed hierarchy still requires a full reservation");
++    assert!(
++        err.get_ref()
++            .unwrap()
++            .is::<VerifiedInstructionBudgetExceeded>()
++    );
++    let mut distinct = verified[0].clone();
++    if let InstructionProvenance::Project { source_path, .. } = &mut distinct.entries[0].provenance
++    {
++        *source_path = PathUri::from_abs_path(&root.abs().join("AGENTS.override.md"));
++    }
++    assert!(!loaded.can_include_project_entries(&distinct, 11));
++    let mut partial = verified[0].clone();
++    partial.entries.pop();
++    assert!(!loaded.can_include_project_entries(&partial, 11));
++}
++
+ #[tokio::test]
+ async fn verified_secondary_requires_complete_instructions_within_shared_budget() {
+     let primary = tempfile::tempdir().expect("primary tempdir");

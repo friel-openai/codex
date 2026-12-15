@@ -1,0 +1,3 @@
+Reverify workers after a same-account refresh interrupts publication
+
+A credential refresh can race discovery of every worker in a request. Revoke the captured views, but let the next explicit request read instructions and capabilities again when the account and worker inputs are unchanged. Continue to reject changed owners, policy changes and other invalidations. Recapture a cancelled view at most once before displaying it.

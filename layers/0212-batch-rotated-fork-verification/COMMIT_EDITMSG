@@ -1,0 +1,13 @@
+Verify rotated fork history in bounded batches
+
+A complete fork has no consumer for a continuation cursor. A single large
+turn could exceed the source verification buffer even though each item
+fit. Group the versions of each item by its creation position and
+verify batches against the same source identities. Do not return a
+partial fork. Ordinary pages can stop at an earlier position and still
+provide a cursor.
+
+Bind the selected turn and rollout IDs as sets and stream the projected
+rows in one transaction. Compare the last row too, including when the
+history exceeds the former parameter and row budgets. Refresh old scan
+caches that lack encoded sizes.

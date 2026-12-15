@@ -1,0 +1,139 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
+index 6af586d42668aa396e56972a3be731b07057c5d5..99fc348e597983a7d0f9b6669daaaf18cf2e0012 100644
+--- a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
++++ b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
+@@ -551,6 +551,82 @@ async fn abandoned_idle_resume_inner(timeout_request: bool) -> Result<()> {
+     Ok(())
+ }
+
++#[test_case(true; "missing_secondary")]
++#[test_case(false; "missing_primary")]
++fn cold_daemon_resume_with_missing_executor(local_primary: bool) -> Result<()> {
++    run_cold_daemon_test(move || async move {
++        use codex_protocol::protocol::EventMsg;
++        use codex_protocol::protocol::ThreadSettingsAppliedEvent;
++        use codex_rollout::RolloutItem;
++        use codex_utils_path_uri::PathUri;
++        use serde_json::json;
++
++        let server = wiremock::MockServer::start().await;
++        let test = test_codex().build_with_auto_env(&server).await?;
++        let thread_id = test.session_configured.thread_id;
++        test.thread_store
++            .persist_thread(thread_id, PersistContext::Standard)
++            .await?;
++        let mut settings = test.codex.thread_settings_snapshot().await;
++        let uri = PathUri::from_abs_path(&settings.cwd);
++        let entry = |id| {
++            json!({
++                "environment_id": id,
++                "cwd": uri,
++                "workspace_roots": [uri],
++                "config_source": "thread"
++            })
++        };
++        let mut saved = [entry("local"), entry("missing-worker")];
++        if !local_primary {
++            saved.reverse();
++        }
++        // Older explicit selections have no implicit_selection provenance.
++        settings.environments = Some(serde_json::from_value(json!({
++            "legacy_fallback_cwd": settings.cwd,
++            "environments": saved,
++        }))?);
++        test.codex
++            .append_rollout_items(&[RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(
++                ThreadSettingsAppliedEvent {
++                    thread_id: Some(thread_id),
++                    thread_settings: settings,
++                },
++            ))])
++            .await?;
++        test.codex.shutdown_and_wait().await?;
++        test.thread_manager.remove_thread(&thread_id).await;
++
++        let (processor, _messages) = test_processor(&test).await?;
++        let result = processor
++            .thread_resume(
++                ThreadResumeTarget::DaemonRecovery(None),
++                ThreadResumeParams {
++                    thread_id: thread_id.to_string(),
++                    exclude_turns: true,
++                    ..Default::default()
++                },
++                None,
++                None,
++                Default::default(),
++            )
++            .await;
++        if local_primary {
++            result.map_err(|error| anyhow::anyhow!("cold resume failed: {}", error.message))?;
++            let thread = test.thread_manager.get_thread(thread_id).await?;
++            let after = serde_json::to_value(thread.thread_settings_snapshot().await.environments)?;
++            assert_eq!(after["environments"][0]["environment_id"], "local");
++            assert_eq!(after["environments"][1]["environment_id"], "missing-worker");
++            thread.shutdown_and_wait().await?;
++        } else {
++            let error = result.expect_err("a missing primary must not fall back to local");
++            assert!(error.message.contains("missing-worker"), "{error:?}");
++            assert!(test.thread_manager.get_thread(thread_id).await.is_err());
++        }
++        Ok(())
++    })
++}
++
+ #[test]
+ fn cold_daemon_resume_shares_list_permit_with_an_unrelated_resume() -> Result<()> {
+     run_cold_daemon_test(cold_daemon_resume_shares_list_permit_with_an_unrelated_resume_inner)
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index 5cb083ede2f67f9730cf9baca32424e641080e34..4844d2021f69ff538942a994c173d1c6ccf6a65b 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -6877,8 +6877,13 @@ impl ThreadRequestProcessor {
+                 override_local_cwd,
+                 override_local_roots,
+                 optional_environment_ids,
+-                matches!(target, ThreadResumeTarget::Client(_))
+-                    && params.history.is_none()
++                // A scheduled wake has no interrupted turn to restore. As on client
++                // resume, verify its primary now and registry secondaries on first
++                // use, not while waiting for an unrelated worker to return.
++                matches!(
++                    target,
++                    ThreadResumeTarget::Client(_) | ThreadResumeTarget::DaemonRecovery(None)
++                ) && params.history.is_none()
+                     && (params.path.is_none() || selected_home_rollout),
+             )
+             .map_err(|err| invalid_request(err.to_string()))?;
+diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
+index 0284d6f8861b6941650b4fedc92f7513e3f3d61c..59a267d127f6773fc993224ebeec7414b686ddec 100644
+--- a/codex-rs/core/src/thread_manager.rs
++++ b/codex-rs/core/src/thread_manager.rs
+@@ -835,15 +835,15 @@ impl StartThreadOptions {
+             });
+     }
+
+-    /// Restores saved assignments without requiring registry secondaries for an ordinary
+-    /// client resume. An explicit optional list instead controls this resume's admission.
++    /// Restores saved assignments without requiring registry secondaries for a client
++    /// resume or an idle wake. An explicit optional list takes precedence.
+     pub fn restore_startup_environment_discovery(
+         &mut self,
+         saved: Option<&ThreadSettingsSnapshot>,
+         override_local_cwd: bool,
+         override_local_roots: bool,
+         optional_environment_ids: Option<Vec<String>>,
+-        ordinary_client_resume: bool,
++        allow_deferred_secondaries: bool,
+     ) -> CodexResult<()> {
+         let selection = saved.and_then(|settings| settings.environments.as_ref());
+         let implicit_selection = selection.is_none_or(|saved| saved.implicit_selection);
+@@ -904,7 +904,7 @@ impl StartThreadOptions {
+             );
+         }
+         let defer_registry_secondaries =
+-            ordinary_client_resume && optional_environment_ids.is_none();
++            allow_deferred_secondaries && optional_environment_ids.is_none();
+         let mut optional_on_resume = HashSet::new();
+         if let Some(ids) = optional_environment_ids
+             && !ids.is_empty()

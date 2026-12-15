@@ -1,0 +1,3 @@
+Let empty polls verify the original worker before collecting output
+
+An existing terminal identifies its own worker. If a later step cannot resolve that worker, use the command verification rules for an empty poll and return before touching the process. The caller receives the new instructions before it can poll the same handle again. Never send input or replay a command during verification.

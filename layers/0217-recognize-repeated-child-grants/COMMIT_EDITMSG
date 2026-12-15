@@ -1,0 +1,3 @@
+Recognize repeated concrete filesystem rules when resuming a child
+
+Only compare unnamed profiles without a managed profile requirement. Keep the exact recorded child profile. Check both the parent and worker projections, including rule order, path behavior and network policy. Reject conflicting or subtractive entries.

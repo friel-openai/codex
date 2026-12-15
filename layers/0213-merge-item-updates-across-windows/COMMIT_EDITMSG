@@ -1,0 +1,10 @@
+Reduce repeated history updates across verification windows
+
+Use the encoded event sizes to divide a selection at source ordinals.
+Merge item revisions and turn metadata in order before checking SQLite
+and revalidating the files. This lets a single command's updates span
+the verification budget and keeps explicit ID requests complete.
+
+Reuse the event reducer for summaries and full turn reads instead of
+retrying large histories a turn at a time. A single record still has to
+fit the verification buffer.

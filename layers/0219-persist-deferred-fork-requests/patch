@@ -1,0 +1,146 @@
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index 8cfa936870aab0d33be623d9de9a24ee6ef9c33a..c763bd74bfecbd5763c29a1c675be93d971b87ab 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -490,6 +490,23 @@ impl DefaultSecondaryEnvironment {
+         Some(Self::InitiallyUnavailable(Arc::new(replacement)))
+     }
+
++    /// A fork may retain its own deferred registry selection, never a grant inherited
++    /// from an agent owner. The executor must still pass discovery on the next use.
++    pub(crate) fn owns_deferred_selection(&self, selection: &TurnEnvironmentSelection) -> bool {
++        let Self::InitiallyUnavailable(original) = self else {
++            return false;
++        };
++        original.owns_registration_capture
++            && !original.revoked.is_cancelled()
++            && original.inherited_config.is_none()
++            && original.worker_permission_profile.is_none()
++            && original.eviction_authority.is_none()
++            && original.background.is_some()
++            && original.permits_execution()
++            && selection.selected_capability_roots == Default::default()
++            && self.matches_saved_selection(selection)
++    }
++
+     pub(crate) fn matches_saved_selection(&self, current: &TurnEnvironmentSelection) -> bool {
+         match self {
+             Self::Ready(original) => {
+diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
+index 3494197e776e985ceb6538efdb9d6f37a4466d74..66090ace3c822bc282946d239d490304b79706f8 100644
+--- a/codex-rs/core/src/session/session.rs
++++ b/codex-rs/core/src/session/session.rs
+@@ -407,6 +407,27 @@ impl SessionConfiguration {
+         }
+     }
+
++    /// An ordinary fork can own deferred workers without a cold-resume exception list.
++    /// Only the original capture, not an unavailable bit or an ID, proves that origin.
++    fn fork_owns_deferred_selection(&self, selection: &TurnEnvironmentSelection) -> bool {
++        self.forked_from_thread_id.is_some()
++            && self.parent_thread_id.is_none()
++            && !self.session_source.is_non_root_agent()
++            && !self.implicit_environment_selection
++            && self
++                .original_config_do_not_use
++                .spawn_environment_ids
++                .is_none()
++            && self.environments.first().is_some_and(|local| {
++                local.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
++                    && local.config == EnvironmentConfigState::FromThread
++            })
++            && self
++                .default_secondary_environments
++                .iter()
++                .any(|original| original.owns_deferred_selection(selection))
++    }
++
+     /// Captures thread-owned settings for persistence and resume.
+     pub(super) fn thread_settings_snapshot(
+         &self,
+@@ -419,9 +440,10 @@ impl SessionConfiguration {
+             .map(|mut environment| {
+                 // Do not persist a temporary refusal as a new saved executor policy.
+                 if environment.config == EnvironmentConfigState::StartupUnavailable
+-                    && self
++                    && (self
+                         .resume_optional_environment_ids
+                         .contains(&environment.environment_id)
++                        || self.fork_owns_deferred_selection(&environment))
+                 {
+                     environment.config = EnvironmentConfigState::FromThread;
+                 }
+diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
+index 67d977993e154513103669f81f440520f2c1b564..13deaae24c135433bf937c8bb45b2bbb58249001 100644
+--- a/codex-rs/core/src/session/tests.rs
++++ b/codex-rs/core/src/session/tests.rs
+@@ -8693,6 +8693,69 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
+     );
+ }
+
++#[tokio::test]
++async fn root_fork_checkpoint_keeps_only_its_original_deferred_registry_workers() {
++    let (session, _) = make_session_and_context().await;
++    let mut current = session.state.lock().await.session_configuration.clone();
++    let manager = session.services.turn_environments.environment_manager();
++    let primary = local(current.cwd().clone());
++    let mut target = primary.clone();
++    target.environment_id = "worker".into();
++    let mut blocked = primary.clone();
++    blocked.environment_id = "blocked".into();
++    blocked.config = EnvironmentConfigState::StartupUnavailable;
++    manager
++        .upsert_environment("worker".into(), "ws://127.0.0.1:1".into(), None)
++        .unwrap();
++    current.forked_from_thread_id = Some(session.thread_id());
++    current.environments = vec![primary, target, blocked];
++    let admission = ThreadEnvironments::admit_startup_remotes(
++        Arc::clone(&manager),
++        crate::shell::default_user_shell(),
++        super::environment::ThreadEnvironmentDefaults::new(
++            current.inferred_environment_config(),
++            codex_protocol::sandbox::SandboxType::None,
++        ),
++        &current.original_config_do_not_use,
++        &mut current.environments,
++        &crate::thread_manager::StartupEnvironmentDiscovery {
++            implicit_selection: false,
++            cold_resume: true,
++            defer_registry_secondaries: true,
++            capture_missing_secondaries: true,
++            require_late_worker_admission: true,
++            optional_on_resume: Default::default(),
++            default_registrations: Default::default(),
++            secondary_capture_pause: None,
++        },
++    )
++    .await
++    .unwrap()
++    .unwrap();
++    // The fork owns the original registration but not a resume-time exception list.
++    current.default_secondary_environments = admission.initially_unavailable;
++    assert!(current.resume_optional_environment_ids.is_empty());
++    let saved = |settings: &super::session::SessionConfiguration| {
++        let checkpoint = settings.thread_settings_snapshot(&settings.environments);
++        let workers = checkpoint.environments.unwrap().environments;
++        assert!(workers[2].startup_unavailable);
++        workers[1].startup_unavailable
++    };
++    assert!(!saved(&current));
++    assert_eq!(
++        current.environments[1].config,
++        EnvironmentConfigState::StartupUnavailable
++    );
++    let mut child = current.clone();
++    child.parent_thread_id = Some(session.thread_id());
++    assert!(saved(&child));
++    let mut changed = current.clone();
++    changed.environments[1].cwd = local(current.cwd().join("other")).cwd;
++    assert!(saved(&changed));
++    current.default_secondary_environments.clear();
++    assert!(saved(&current));
++}
++
+ #[tokio::test]
+ async fn changing_a_worker_directory_retains_rejections_and_roots() {
+     let (session, _) = make_session_and_context().await;

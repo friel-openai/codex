@@ -1,0 +1,3 @@
+Defer idle resume checks for saved secondary workers
+
+A cold scheduled wake uses the daemon resume entry point without an interrupted turn. Use the same on-demand secondary verification as client resume so an unavailable secondary cannot block the primary. Keep interrupted turn recovery, explicit optional lists, and primary checks intact.

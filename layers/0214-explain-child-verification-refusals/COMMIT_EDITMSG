@@ -1,0 +1,3 @@
+Explain why an ineligible child should stop resampling workers
+
+Preserve the authorization check. Explain that this request did not dispatch, earlier commands may still be running, and a saved permission mismatch cannot be corrected by choosing another worker.

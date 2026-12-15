@@ -1,0 +1,56 @@
+diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
+index 77afc7710e79a5511b1af5005d9cd2240dcc0da1..bd005ece2685629bef2f4842147aa30538e478b6 100644
+--- a/codex-rs/core/src/session/environment.rs
++++ b/codex-rs/core/src/session/environment.rs
+@@ -57,11 +57,42 @@ fn secondary_instruction_failure_message(kind: std::io::ErrorKind) -> &'static s
+     }
+ }
+
++// Inherited worker registrations alone do not authorize verification. For
++// example, a resumed child can retain the selection but not the permission
++// profile that authorized it. No host request failed in this case.
++fn ineligible_selection_message(is_child: bool) -> &'static str {
++    if is_child {
++        concat!(
++            "No usable execution environment: the current selection is not eligible for on-demand verification. No verification was attempted. ",
++            "This child did not dispatch this request. Earlier commands may still be running. ",
++            "This does not indicate a worker outage. If the child's saved permissions differ from its parent's, ",
++            "switching workers will not restore access. Check for existing work from an authorized context before retrying."
++        )
++    } else {
++        "No usable execution environment: the current selection is not eligible for on-demand verification. No verification was attempted."
++    }
++}
++
+ #[cfg(test)]
+ mod secondary_instruction_failure_tests {
++    use super::ineligible_selection_message;
+     use super::secondary_instruction_failure_message;
+     use std::io::ErrorKind;
+
++    #[test]
++    fn only_children_receive_the_inherited_selection_diagnostic() {
++        let root = ineligible_selection_message(false);
++        assert_eq!(
++            root,
++            "No usable execution environment: the current selection is not eligible for on-demand verification. No verification was attempted."
++        );
++        let child = ineligible_selection_message(true);
++        assert!(child.starts_with(root));
++        assert!(child.contains("did not dispatch this request"));
++        assert!(child.contains("switching workers will not restore access"));
++        assert!(child.contains("does not indicate a worker outage"));
++    }
++
+     #[test]
+     fn reports_discovery_error_categories_without_backend_text() {
+         assert_eq!(
+@@ -412,7 +443,7 @@ impl Session {
+             Err(error) if current().await && !cancelled.is_cancelled() => {
+                 let reason = match error {
+                     OnDemandFailure::Ineligible => {
+-                        "No usable execution environment: the current selection is not eligible for on-demand verification. No verification was attempted."
++                        ineligible_selection_message(turn.session_source.is_non_root_agent())
+                     }
+                     OnDemandFailure::RegistrationChanged => {
+                         "No usable execution environment: the captured worker registration is no longer current. Fresh verification is required."

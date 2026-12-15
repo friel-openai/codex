@@ -1,0 +1,3 @@
+Reverify unchanged workers after a local workspace root is appended
+
+Revoke the old view and require verification on the next explicit request. Retain account and policy revocation across the replacement, reject stale results, and discard only the revoked instruction entries. Keep the current refusal on a directory removal or change of selection.

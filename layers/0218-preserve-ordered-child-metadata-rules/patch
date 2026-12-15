@@ -1,0 +1,77 @@
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index 131cabd072932306e05b6f7071930c3b1f5cb265..8cfa936870aab0d33be623d9de9a24ee6ef9c33a 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -3369,15 +3369,32 @@ pub(crate) fn repeats_concrete_permissions(
+     }) {
+         return false;
+     }
+-    let mut seen = HashSet::new();
+-    let count = entries.len();
+-    entries.retain(|entry| {
+-        !matches!(entry.path, FileSystemPath::Path { .. }) || seen.insert(entry.clone())
+-    });
+-    let mut paths = HashSet::new();
+-    entries.len() < count
+-        && entries.iter().all(|entry| paths.insert(&entry.path))
+-        && parent == *child
++    let PermissionProfile::Managed {
++        file_system: ManagedFileSystemPermissions::Restricted { entries: saved, .. },
++        ..
++    } = child
++    else {
++        return false;
++    };
++    if entries.len() <= saved.len() {
++        return false;
++    }
++
++    // Older children can already repeat read-only metadata paths. Retain
++    // their full ordered list; skip only extra copies in the parent.
++    let mut seen = HashMap::new();
++    for entry in std::mem::take(entries) {
++        if let Some(previous) = seen.insert(entry.path.clone(), entry.clone()) {
++            if entry != previous || !matches!(entry.path, FileSystemPath::Path { .. }) {
++                return false;
++            }
++            if saved.get(entries.len()) != Some(&entry) {
++                continue;
++            }
++        }
++        entries.push(entry);
++    }
++    parent == *child
+ }
+
+ /// Restricts a built-in workspace profile to the grants present in both snapshots.
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index 642ba0392496c3399aacf7edad503e91c0571015..4a6002af38d1db77f2ca75ee756da6e1f35aff3b 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -790,6 +790,26 @@ fn repeated_entries_must_be_unambiguous_concrete_grants() {
+         child.clone(),
+         &profile(&extra)
+     ));
++    // A saved child can already repeat the read-only metadata entries.
++    let mut recorded = policy.clone();
++    let mut metadata = grant.clone();
++    metadata.path = FileSystemPath::Path {
++        path: AbsolutePathBuf::from_absolute_path("/workspace/.meta")
++            .expect("metadata")
++            .into(),
++    };
++    metadata.access = FileSystemAccessMode::Read;
++    recorded.entries.extend([metadata.clone(), metadata]);
++    let mut parent = recorded.clone();
++    parent.entries.insert(policy.entries.len(), grant.clone());
++    assert!(repeats_concrete_permissions(
++        profile(&parent),
++        &profile(&recorded)
++    ));
++    assert!(!repeats_concrete_permissions(
++        profile(&recorded),
++        &profile(&parent)
++    ));
+
+     // Even if both policies contain a second rule for this path, reject the ambiguity.
+     for access in [FileSystemAccessMode::Read, FileSystemAccessMode::Deny] {

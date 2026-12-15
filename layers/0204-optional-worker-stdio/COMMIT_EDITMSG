@@ -1,0 +1,3 @@
+Preserve HTTP discovery when workers declare optional stdio tools
+
+Switching to a second worker reuses the first worker's published HTTP registrations. Validate omitted optional stdio declarations without launching them so that a complete HTTP projection remains reusable. Keep strict empty checks and reject unproven authority.

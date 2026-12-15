@@ -1,0 +1,785 @@
+diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
+index e3f512828b74c92e7105efa7b5325db55661576e..0b3583fc3d9193166e7856810751bf2556b3d53c 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read.rs
+@@ -11,6 +11,7 @@ use codex_protocol::ThreadId;
+ use codex_protocol::models::MessagePhase;
+ use codex_protocol::protocol::ThreadHistoryMode;
+ use codex_rollout::RolloutItem;
++use futures::TryStreamExt;
+ use serde::Deserialize;
+ use serde::Serialize;
+ use sqlx::Row;
+@@ -993,8 +994,25 @@ async fn turns_from_page(
+ }
+
+ pub(in crate::local) async fn list_items(
++    store: &LocalThreadStore,
++    params: ListItemsParams,
++) -> ThreadStoreResult<ItemPage> {
++    list_items_with_request(store, params, SourceItemRequest::Page).await
++}
++
++/// Only ordinary pages have a caller that follows a continuation cursor.
++/// A full-turn compatibility request can decline a batch. A fork cannot.
++#[derive(Clone, Copy)]
++enum SourceItemRequest<'a> {
++    Page,
++    FullTurns(&'a HashSet<String>),
++    FullFork,
++}
++
++async fn list_items_with_request(
+     store: &LocalThreadStore,
+     mut params: ListItemsParams,
++    request: SourceItemRequest<'_>,
+ ) -> ThreadStoreResult<ItemPage> {
+     prepare_paginated_read(
+         store,
+@@ -1039,7 +1057,7 @@ pub(in crate::local) async fn list_items(
+             }
+         };
+     }
+-    if let Some(page) = source_backed_items(store, &params).await? {
++    if let Some(page) = read_source_items(store, &params, request).await? {
+         return Ok(page);
+     }
+     let lineage = if let Some(lineage) =
+@@ -1088,7 +1106,7 @@ pub(super) async fn source_backed_items(
+     store: &LocalThreadStore,
+     params: &ListItemsParams,
+ ) -> ThreadStoreResult<Option<ItemPage>> {
+-    source_backed_items_for_turns(store, params, None).await
++    read_source_items(store, params, SourceItemRequest::Page).await
+ }
+
+ pub(in crate::local) async fn fork_pages(
+@@ -1123,7 +1141,7 @@ pub(in crate::local) async fn fork_pages(
+     }
+     Ok((
+         list_turns(store, turns).await?,
+-        list_items(store, items).await?,
++        list_items_with_request(store, items, SourceItemRequest::FullFork).await?,
+     ))
+ }
+
+@@ -1175,7 +1193,13 @@ async fn try_source_backed_fork_pages(
+         return Ok(None);
+     };
+     let Some(items) = items_from_sources(
+-        store, items, None, /*update_query*/ false, graph, scan, root,
++        store,
++        items,
++        SourceItemRequest::FullFork,
++        /*update_query*/ false,
++        graph,
++        scan,
++        root,
+     )
+     .await?
+     else {
+@@ -1213,7 +1237,8 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
+     if store.has_current_history_certificate(thread_id).await? {
+         return certified_full_turn_items(store, params, turn_ids).await;
+     }
+-    let page = match source_backed_items_for_turns(store, &params, Some(&selected_turns)).await {
++    let request = SourceItemRequest::FullTurns(&selected_turns);
++    let page = match read_source_items(store, &params, request).await {
+         Ok(Some(page)) if page.next_cursor.is_none() => page,
+         Ok(_) => return Ok(None),
+         Err(ThreadStoreError::Internal { message })
+@@ -1243,10 +1268,10 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
+     Ok(Some(items))
+ }
+
+-async fn source_backed_items_for_turns(
++async fn read_source_items(
+     store: &LocalThreadStore,
+     params: &ListItemsParams,
+-    requested_turns: Option<&HashSet<String>>,
++    request: SourceItemRequest<'_>,
+ ) -> ThreadStoreResult<Option<ItemPage>> {
+     if params.turn_id.as_deref() == Some("") {
+         return Ok(None);
+@@ -1301,27 +1326,22 @@ async fn source_backed_items_for_turns(
+     else {
+         return Ok(None);
+     };
+-    items_from_sources(
+-        store,
+-        params,
+-        requested_turns,
+-        update_query,
+-        graph,
+-        scan,
+-        root,
+-    )
+-    .await
++    items_from_sources(store, params, request, update_query, graph, scan, root).await
+ }
+
+ async fn items_from_sources(
+     store: &LocalThreadStore,
+     params: &ListItemsParams,
+-    requested_turns: Option<&HashSet<String>>,
++    request: SourceItemRequest<'_>,
+     update_query: bool,
+     graph: DiscoveredLineage,
+     scan: Arc<UncertifiedItemScan>,
+     root: SourceScan,
+ ) -> ThreadStoreResult<Option<ItemPage>> {
++    let requested_turns = match request {
++        SourceItemRequest::FullTurns(turns) => Some(turns),
++        _ => None,
++    };
+     let turn_id = params.turn_id.as_deref();
+     if update_query && !graph.subagent {
+         return Err(ThreadStoreError::Conflict {
+@@ -1356,7 +1376,9 @@ async fn items_from_sources(
+             "position outside or ambiguous in thread lineage",
+         ));
+     }
+-    let mut payloads = ItemPayloads::All;
++    let mut batches = Vec::new();
++    let mut expected_items = None;
++    let mut shortened = false;
+     let selected_turns: HashSet<String> = if let Some(turns) = requested_turns {
+         turns.clone()
+     } else if let Some(turn) = turn_id.filter(|_| update_query) {
+@@ -1368,21 +1390,25 @@ async fn items_from_sources(
+             .map(|anchor| anchor.turn_id.clone())
+             .collect()
+     } else {
+-        let mut first: HashMap<(ThreadId, &str, &str), u64> = HashMap::new();
++        let mut first = HashMap::new();
+         for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
+             if turn_id.is_some_and(|id| id != anchor.turn_id) {
+                 continue;
+             }
+-            first
+-                .entry((anchor.owner, &anchor.turn_id, &anchor.item_id))
+-                .and_modify(|ordinal| *ordinal = (*ordinal).min(anchor.ordinal))
+-                .or_insert(anchor.ordinal);
++            let key = (
++                anchor.owner,
++                anchor.turn_id.as_str(),
++                anchor.item_id.as_str(),
++            );
++            let (ordinal, bytes) = first.entry(key).or_insert((anchor.ordinal, 0usize));
++            *ordinal = (*ordinal).min(anchor.ordinal);
++            *bytes = bytes.saturating_add(anchor.payload_bytes);
+         }
+         // Creation order depends on the first event, not the most recent
+         // payload. An off-page update must follow its on-page original.
+         let anchor = if let Some(ListItemsPosition::ItemAnchor { item_id }) = &params.position {
+-            first.iter().find_map(|((_, _, id), ordinal)| {
+-                (*id == item_id.as_str()).then_some((item_id, *ordinal))
++            first.iter().find_map(|((_, _, id), (ordinal, size))| {
++                (*id == item_id.as_str()).then_some((item_id, *ordinal, *size))
+             })
+         } else {
+             None
+@@ -1393,14 +1419,14 @@ async fn items_from_sources(
+             .map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
+         let mut candidates = first
+             .into_iter()
+-            .filter(|((_, _, item), ordinal)| {
++            .filter(|((_, _, item), (ordinal, _))| {
+                 if requested_ids
+                     .as_ref()
+                     .is_some_and(|ids| !ids.contains(*item))
+                 {
+                     return false;
+                 }
+-                if let Some((_, boundary)) = anchor {
++                if let Some((_, boundary, _)) = anchor {
+                     return match params.sort_direction {
+                         crate::SortDirection::Asc => *ordinal > boundary,
+                         crate::SortDirection::Desc => *ordinal < boundary,
+@@ -1416,29 +1442,57 @@ async fn items_from_sources(
+                 })
+             })
+             .collect::<Vec<_>>();
+-        candidates.sort_by_key(|(_, ordinal)| *ordinal);
++        candidates.sort_by_key(|(_, (ordinal, _))| *ordinal);
+         if params.sort_direction == crate::SortDirection::Desc {
+             candidates.reverse();
+         }
++        let limit = uncertified_items::summary_source_limit();
++        let mut bytes = 0usize;
++        let mut count = 0usize;
++        let mut turns = HashSet::new();
+         let mut ids: HashMap<String, HashSet<String>> = HashMap::new();
+         if let Some(turn) = turn_id {
++            turns.insert(turn.to_owned());
+             let scoped = ids.entry(turn.to_owned()).or_default();
+-            if let Some((item, _)) = anchor {
++            if let Some((item, _, size)) = anchor {
+                 scoped.insert(item.clone());
++                bytes = size;
++                count += 1;
+             }
+         }
+-        for ((_, turn, item), _) in candidates
++        // Group all versions of one item together. Even a single turn may
++        // span several verification budgets. Never split an update from
++        // its original or turn a fork into a partial first page.
++        for (index, ((_, turn, item), (_, size))) in candidates
+             .into_iter()
+             .take(params.page_size.saturating_add(1))
++            .enumerate()
+         {
++            if bytes != 0 && bytes.saturating_add(size) > limit && params.item_ids.is_none() {
++                // The next anchor proves that the cursor has more work.
++                // Validate its payload on the next page. Never return an
++                // empty page to get past a large anchor or a large item.
++                if matches!(request, SourceItemRequest::Page) && index > 0 {
++                    shortened = true;
++                    break;
++                }
++                batches.push(ItemPayloads::Page(std::mem::take(&mut ids)));
++                bytes = 0;
++            }
++            bytes = bytes.saturating_add(size);
++            count += 1;
++            turns.insert(turn.to_owned());
+             ids.entry(turn.to_owned())
+                 .or_default()
+                 .insert(item.to_owned());
+         }
+-        let turns = ids.keys().cloned().collect();
+-        payloads = ItemPayloads::Page(ids);
++        batches.push(ItemPayloads::Page(ids));
++        expected_items = Some(count);
+         turns
+     };
++    if batches.is_empty() {
++        batches.push(ItemPayloads::All);
++    }
+     if selected_turns.is_empty() {
+         if scan.anchors.is_empty() && root.anchors.is_empty() && !scan.attached && !scan.subagent {
+             return Ok(None);
+@@ -1472,28 +1526,30 @@ async fn items_from_sources(
+             return Ok(None);
+         }
+     }
+-    let expected_items = match &payloads {
+-        ItemPayloads::Page(ids) => Some(ids.values().map(HashSet::len).sum::<usize>()),
+-        _ => None,
+-    };
+-    let Some(events) = uncertified_items::scan_selected_items(
+-        &graph,
+-        &scan,
+-        selected_turns.clone(),
+-        payloads,
+-        root.root_snapshot.as_ref(),
+-    )
+-    .await?
+-    else {
+-        return Err(ThreadStoreError::Conflict {
+-            message: "could not read selected turn items".to_string(),
+-        });
+-    };
+-    let (_, items) = reduce_aggregate_sources(events)?;
+-    let all = items
+-        .into_iter()
+-        .flat_map(|(_, items)| items.into_values())
+-        .collect::<Vec<_>>();
++    // All batches use the same lineage and root snapshot. Compare every
++    // result in one SQLite transaction before revalidating those sources.
++    let mut all = Vec::new();
++    for payloads in batches {
++        let turns = match &payloads {
++            ItemPayloads::Page(ids) => ids.keys().cloned().collect(),
++            _ => selected_turns.clone(),
++        };
++        let Some(events) = uncertified_items::scan_selected_items(
++            &graph,
++            &scan,
++            turns,
++            payloads,
++            root.root_snapshot.as_ref(),
++        )
++        .await?
++        else {
++            return Err(ThreadStoreError::Conflict {
++                message: "could not read selected turn items".to_string(),
++            });
++        };
++        let (_, items) = reduce_aggregate_sources(events)?;
++        all.extend(items.into_values().flat_map(HashMap::into_values));
++    }
+     if expected_items.is_some_and(|count| all.len() != count) {
+         return Err(ThreadStoreError::Conflict {
+             message: "selected item page disagrees with source identities".to_string(),
+@@ -1610,40 +1666,24 @@ async fn items_from_sources(
+             message: "ambiguous source item positions".to_string(),
+         });
+     }
+-    if graph
++    // Bind each set once. A fork can cover more turns and segments than
++    // SQLite allows individual parameters in a statement.
++    let rollout_ids = graph
+         .lineage
+         .segments()
+-        .len()
+-        .saturating_add(selected_turns.len())
+-        > 900
+-    {
+-        if graph.subagent {
+-            return Err(ThreadStoreError::Internal {
+-                message: "subagent history exceeds the SQLite comparison limit".to_string(),
+-            });
+-        }
+-        if requested_turns.is_some() || params.item_ids.is_some() || anchor_ordinal.is_some() {
+-            return Ok(None);
+-        }
+-        return Err(ThreadStoreError::Internal {
+-            message: "rotated history exceeds the SQLite comparison limit".to_string(),
+-        });
+-    }
++        .iter()
++        .map(|segment| segment.rollout_id().to_string())
++        .collect::<Vec<_>>();
+     let pool = store.thread_history_db().await?;
+     let mut transaction = pool.begin().await.map_err(super::thread_history_error)?;
+     let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
+-        "SELECT turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, started_at_ms, completed_at_ms, item_json FROM thread_items WHERE turn_id IN (",
++        "SELECT turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, started_at_ms, completed_at_ms, item_json FROM thread_items WHERE turn_id IN (SELECT value FROM json_each(",
+     );
+-    let mut turns = query.separated(", ");
+-    for turn in &selected_turns {
+-        turns.push_bind(turn.clone());
+-    }
+-    turns.push_unseparated(") AND thread_id IN (");
+-    let mut ids = query.separated(", ");
+-    for segment in graph.lineage.segments() {
+-        ids.push_bind(segment.rollout_id().to_string());
+-    }
+-    ids.push_unseparated(")");
++    query
++        .push_bind(serde_json::to_string(&selected_turns).map_err(super::thread_history_error)?)
++        .push(")) AND thread_id IN (SELECT value FROM json_each(")
++        .push_bind(serde_json::to_string(&rollout_ids).map_err(super::thread_history_error)?)
++        .push("))");
+     if expected_items.is_some() {
+         // Only these original positions can match a canonical item below.
+         // Don't read an oversized turn's entire SQLite payload for one page.
+@@ -1657,21 +1697,10 @@ async fn items_from_sources(
+             query.push(" AND 0");
+         }
+     }
+-    query.push(" LIMIT 40001");
+-    let rows = query
+-        .build()
+-        .fetch_all(&mut *transaction)
+-        .await
+-        .map_err(super::thread_history_error)?;
+-    if rows.len() > 40000 {
+-        if requested_turns.is_some() {
+-            return Ok(None);
+-        }
+-        return Err(ThreadStoreError::Internal {
+-            message: "rotated item projection exceeds the comparison limit".to_string(),
+-        });
+-    }
+-    for row in rows {
++    // Compare every matching row, including the tail of a large fork,
++    // without retaining a second copy of the selected items in memory.
++    let mut rows = query.build().fetch(&mut *transaction);
++    while let Some(row) = rows.try_next().await.map_err(super::thread_history_error)? {
+         let row = stored_thread_item_row(row)?;
+         let Some(expected) = u64::try_from(row.position.rollout_ordinal)
+             .ok()
+@@ -1700,6 +1729,7 @@ async fn items_from_sources(
+             }
+         }
+     }
++    drop(rows);
+     drop(by_ordinal);
+     let mut selected = all
+         .into_iter()
+@@ -1760,7 +1790,7 @@ async fn items_from_sources(
+     if params.sort_direction == crate::SortDirection::Desc {
+         selected.reverse();
+     }
+-    let has_more = selected.len() > params.page_size;
++    let has_more = shortened || selected.len() > params.page_size;
+     selected.truncate(params.page_size);
+     let backwards_cursor = selected
+         .first()
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index 78e750411db6bfd09192a48e313a5cddbf38965d..2420582c7f8e66b3a0763221524a0f3558761ef5 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -129,6 +129,7 @@ fn source_turns_preserve_inherited_abort_and_distinct_reused_turn() {
+         owner: child,
+         turn_id: "shared".to_string(),
+         item_id: "item".to_string(),
++        payload_bytes: 100,
+     };
+     assert!(!normalize_inherited_fork_interruptions(
+         &mut [start(), abort()],
+@@ -425,18 +426,300 @@ async fn oversized_source_turn_can_page_updates_and_display_a_summary() {
+             assert_eq!(summary.turns[0].items[0], first.items[0]);
+             params.turn_id = Some("turn".to_string());
+             params.page_size = 100;
+-            let error = super::source_backed_items(&store, &params)
+-                .await
+-                .unwrap_err();
+-            assert!(
+-                error
+-                    .to_string()
+-                    .contains(uncertified_items::SUMMARY_SOURCE_SIZE_LIMIT_ERROR)
+-            );
++            for direction in [SortDirection::Desc, SortDirection::Asc] {
++                params.sort_direction = direction;
++                params.position = None;
++                let mut actual = Vec::new();
++                loop {
++                    let page = get(&params).await;
++                    assert!(!page.items.is_empty());
++                    actual.extend(page.items.into_iter().map(|item| item.item_id));
++                    assert!(actual.len() <= 6);
++                    let Some(cursor) = page.next_cursor else {
++                        break;
++                    };
++                    params.position = Some(ListItemsPosition::Cursor(cursor));
++                }
++                if direction == SortDirection::Desc {
++                    actual.reverse();
++                }
++                assert_eq!(
++                    actual,
++                    [
++                        "existing", "reason-0", "reason-1", "reason-2", "reason-3", "reason-4"
++                    ]
++                );
++            }
++        })
++        .await;
++}
++
++#[tokio::test]
++async fn complete_fork_reads_one_oversized_turn_in_creation_order() {
++    let (_home, store, id, root, _) = source_item_race_fixture().await;
++    for n in 0..12 {
++        append_timeline_record(
++            &root,
++            n + 10,
++            timeline_user_item(id, "turn", &format!("item-{n}"), &"x".repeat(1024)),
++        );
++    }
++    append_timeline_record(
++        &root,
++        22,
++        timeline_user_item(id, "turn", "existing", "latest"),
++    );
++    let params = item_params(id, None, None, 100, SortDirection::Asc);
++    let expected = super::source_backed_items(&store, &params)
++        .await
++        .unwrap()
++        .unwrap();
++    assert_eq!(expected.items.len(), 13);
++    assert_eq!(expected.items[0].updated_at_ordinal, 22);
++    let (turns, items) = uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
++        .scope(4096, super::fork_pages(&store, id))
++        .await
++        .unwrap();
++    assert_eq!(turn_ids(&turns), ["turn"]);
++    assert!(items.next_cursor.is_none());
++    assert_eq!(items.items, expected.items);
++}
++
++#[tokio::test]
++async fn complete_fork_revalidates_the_predecessor_after_the_last_batch() {
++    let (_home, store, id, root, _) = source_item_race_fixture().await;
++    for n in 0..6 {
++        append_timeline_record(
++            &root,
++            n + 10,
++            timeline_user_item(id, "turn", &format!("item-{n}"), &"x".repeat(1024)),
++        );
++    }
++    let (graph, _) = uncertified_items::indexed_sources(&store, id)
++        .await
++        .unwrap()
++        .unwrap();
++    let predecessor = graph.lineage.segments()[0].rollout_path().to_path_buf();
++    let pause = inject_source_item_pause(id);
++    let request = tokio::spawn(async move {
++        uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
++            .scope(4096, super::fork_pages(&store, id))
++            .await
++    });
++    tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
++        .await
++        .expect("fork reached source revalidation");
++    let replacement = predecessor.with_extension("replacement");
++    fs::write(&replacement, fs::read(&predecessor).unwrap()).unwrap();
++    fs::rename(replacement, &predecessor).unwrap();
++    pause.release.notify_one();
++    assert!(matches!(
++        request.await.unwrap(),
++        Err(ThreadStoreError::Conflict { .. })
++    ));
++}
++
++#[tokio::test]
++async fn complete_fork_reads_a_turn_larger_than_the_production_budget() {
++    let (_home, store, id, root, _) = source_item_race_fixture().await;
++    let large = "x".repeat(9 * 1024 * 1024);
++    for n in 0..8 {
++        append_timeline_record(
++            &root,
++            n + 10,
++            timeline_user_item(id, "turn", &format!("large-{n}"), &large),
++        );
++    }
++    append_timeline_record(
++        &root,
++        18,
++        timeline_user_item(id, "turn", "existing", "updated"),
++    );
++    let (turns, items) = super::fork_pages(&store, id).await.unwrap();
++    assert_eq!(turn_ids(&turns), ["turn"]);
++    assert_eq!(items.items.len(), 9);
++    assert!(items.next_cursor.is_none());
++    assert_eq!(items.items[0].item_id, "existing");
++    assert_eq!(items.items[0].updated_at_ordinal, 18);
++    for (index, item) in items.items.iter().skip(1).enumerate() {
++        assert_eq!(item.item_id, format!("large-{index}"));
++        assert!(
++            std::str::from_utf8(&item.item_json)
++                .unwrap()
++                .contains(&large)
++        );
++    }
++}
++
++#[tokio::test]
++async fn fork_and_item_anchor_cross_rotations_without_losing_updates() {
++    let (home, store, id) = store_with_mode(ThreadHistoryMode::Paginated).await;
++    let prior = ThreadId::new();
++    let predecessor = selected_rollout_path(home.path(), id, prior);
++    write_rollout(&predecessor, id, None);
++    let large = "a".repeat(2600);
++    for n in 0..3 {
++        append_timeline_record(
++            &predecessor,
++            n + 1,
++            timeline_user_item(id, "same", &format!("item-{n}"), &large),
++        );
++    }
++    let root = rollout_path(home.path(), id);
++    write_rollout(&root, id, Some(history_position(&predecessor, prior, 4)));
++    for n in 3..6 {
++        append_timeline_record(
++            &root,
++            n + 2,
++            timeline_user_item(id, "same", &format!("item-{n}"), &large),
++        );
++    }
++    append_timeline_record(
++        &root,
++        8,
++        timeline_user_item(id, "same", "item-0", "last update"),
++    );
++    let mut params = item_params(id, Some("same"), None, 100, SortDirection::Asc);
++    let reference = super::source_backed_items(&store, &params)
++        .await
++        .unwrap()
++        .unwrap();
++    assert_eq!(reference.items.len(), 6);
++    assert_eq!(reference.items[0].updated_at_ordinal, 8);
++    uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
++        .scope(4096, async {
++            let (_, all) = super::fork_pages(&store, id).await.unwrap();
++            assert!(all.next_cursor.is_none());
++            assert_eq!(all.items, reference.items);
++            for (direction, anchor) in [
++                (SortDirection::Asc, "item-0"),
++                (SortDirection::Desc, "item-5"),
++            ] {
++                params.sort_direction = direction;
++                params.position = Some(ListItemsPosition::ItemAnchor {
++                    item_id: anchor.to_string(),
++                });
++                let mut items = Vec::new();
++                loop {
++                    let page = super::source_backed_items(&store, &params)
++                        .await
++                        .unwrap()
++                        .unwrap();
++                    assert_eq!(page.items.len(), 1);
++                    items.extend(page.items);
++                    assert!(items.len() < reference.items.len());
++                    let Some(cursor) = page.next_cursor else {
++                        break;
++                    };
++                    params.position = Some(ListItemsPosition::Cursor(cursor));
++                }
++                if direction == SortDirection::Desc {
++                    items.reverse();
++                    assert_eq!(items, reference.items[..5]);
++                } else {
++                    assert_eq!(items, reference.items[1..]);
++                }
++            }
+         })
+         .await;
+ }
+
++#[tokio::test]
++async fn complete_fork_has_no_fixed_batch_count() {
++    let (_home, store, id, root, _) = source_item_race_fixture().await;
++    for n in 0..17 {
++        append_timeline_record(
++            &root,
++            n + 10,
++            timeline_user_item(id, "turn", &format!("item-{n}"), &"x".repeat(2600)),
++        );
++    }
++    let (_, page) = uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
++        .scope(4096, super::fork_pages(&store, id))
++        .await
++        .unwrap();
++    assert_eq!(page.items.len(), 18);
++    assert_eq!(page.items[17].item_id, "item-16");
++    assert!(page.next_cursor.is_none());
++}
++
++#[tokio::test]
++async fn complete_fork_compares_more_turns_than_one_bind_list() {
++    let (_home, store, id, root, _) = source_item_race_fixture().await;
++    for n in 0..910 {
++        append_timeline_record(
++            &root,
++            n + 10,
++            timeline_user_item(id, &format!("turn-{n}"), &format!("event-{n}"), "record"),
++        );
++    }
++    let (_, page) = super::fork_pages(&store, id).await.unwrap();
++    assert_eq!(page.items.len(), 911);
++    assert_eq!(page.items[910].turn_id, "turn-909");
++    assert!(page.next_cursor.is_none());
++}
++
++#[tokio::test]
++async fn complete_fork_checks_projection_conflicts_past_forty_thousand_rows() {
++    let (_home, store, id, root, _) = source_item_race_fixture().await;
++    for n in 0..40_001 {
++        let name = format!("entry-{n}");
++        append_timeline_record(&root, n + 10, timeline_user_item(id, "turn", &name, &name));
++    }
++    let db = history_db(&store).await;
++    sqlx::query(
++        "WITH RECURSIVE ids(n) AS (
++            VALUES(0) UNION ALL SELECT n + 1 FROM ids WHERE n < 40000
++         )
++         INSERT INTO thread_items
++            (thread_id, turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, item_type, item_json)
++         SELECT ?, 'turn', 'entry-' || n, n + 10, n + 10, n * 1000, 'userMessage',
++                json_object('type', 'userMessage', 'id', 'entry-' || n, 'content',
++                    json_array(json_object('type', 'text', 'text', 'entry-' || n)))
++         FROM ids",
++    )
++    .bind(id.to_string())
++    .execute(db)
++    .await
++    .unwrap();
++    let (_, page) = super::fork_pages(&store, id).await.unwrap();
++    assert_eq!(page.items.len(), 40_002);
++    assert_eq!(page.items[40_001].item_id, "entry-40000");
++    assert!(page.next_cursor.is_none());
++    let updated = sqlx::query(
++        "UPDATE thread_items SET item_json = json_set(item_json, '$.content[0].text', 'wrong')
++            WHERE thread_id = ? AND item_id = 'entry-40000'",
++    )
++    .bind(id.to_string())
++    .execute(db)
++    .await
++    .unwrap();
++    assert_eq!(updated.rows_affected(), 1);
++    assert!(matches!(
++        super::fork_pages(&store, id).await,
++        Err(ThreadStoreError::Conflict { .. })
++    ));
++}
++
++#[tokio::test]
++async fn complete_fork_rejects_an_indivisible_oversized_item() {
++    let (_home, store, id, root, _) = source_item_race_fixture().await;
++    append_timeline_record(
++        &root,
++        10,
++        timeline_user_item(id, "turn", "huge", &"x".repeat(5000)),
++    );
++    let error = uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
++        .scope(4096, super::fork_pages(&store, id))
++        .await
++        .unwrap_err();
++    assert!(
++        error
++            .to_string()
++            .contains(uncertified_items::SUMMARY_SOURCE_SIZE_LIMIT_ERROR)
++    );
++}
++
+ #[tokio::test]
+ async fn source_full_turn_batch_falls_back_when_combined_sources_exceed_limit() {
+     let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index a85c2c9122d182d922e434c584d362da058d7eaa..0990433a836138153c7b5d6a85e405b0b6766370 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -2883,6 +2883,8 @@ pub(super) struct SourceItemAnchor {
+     pub(super) owner: ThreadId,
+     pub(super) turn_id: String,
+     pub(super) item_id: String,
++    /// Encoded event payload bytes, used only to plan batches. The scan checks actual bytes.
++    pub(super) payload_bytes: usize,
+ }
+
+ /// Which item payloads a verified source page needs in memory. The scan still
+@@ -2957,13 +2959,17 @@ tokio::task_local! {
+     pub(super) static TEST_SUMMARY_SOURCE_LIMIT: usize;
+ }
+
+-fn check_summary_source_size(bytes: usize) -> io::Result<()> {
++pub(super) fn summary_source_limit() -> usize {
+     let limit = MAX_SUMMARY_SOURCE_BYTES;
+     #[cfg(test)]
+     let limit = TEST_SUMMARY_SOURCE_LIMIT
+         .try_with(|bound| limit.min(*bound))
+         .unwrap_or(limit);
+-    if bytes > limit {
++    limit
++}
++
++fn check_summary_source_size(bytes: usize) -> io::Result<()> {
++    if bytes > summary_source_limit() {
+         return Err(io::Error::new(
+             io::ErrorKind::OutOfMemory,
+             SUMMARY_SOURCE_SIZE_LIMIT_ERROR,
+@@ -3826,6 +3832,7 @@ fn scan_source(
+                     owner: segment.thread_id(),
+                     turn_id: turn.to_string(),
+                     item_id: item.id.into_owned(),
++                    payload_bytes: record.payload.get().len(),
+                 });
+             }
+             if header.kind == "item_completed" {
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items/persistent_scan.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items/persistent_scan.rs
+index 04f3e10151bd4456e86c956d38b65e151006ac4a..7804808d694d4afb4de9471f7b5282cdf95799cb 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items/persistent_scan.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items/persistent_scan.rs
+@@ -21,7 +21,7 @@ use super::SourceTurnEvent;
+ use super::UncertifiedItemScan;
+
+ // Change the version whenever source-scan or cached-record semantics change.
+-const SCAN_VERSION: i64 = 1;
++const SCAN_VERSION: i64 = 2;
+ const MAX_PERSISTED_BYTES: usize = 64 * 1024 * 1024;
+ const MAX_PERSISTED_SCANS: i64 = 8;
+ const WRITE_TIMEOUT: Duration = Duration::from_millis(250);

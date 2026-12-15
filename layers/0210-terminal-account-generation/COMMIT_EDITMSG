@@ -1,0 +1,3 @@
+Bind unified exec process entries to the original account generation
+
+A process may have exited with buffered output before credentials change. Check the original owner before resolving the terminal and again across input approval and output collection. A switch away and back does not grant access to the old handle.

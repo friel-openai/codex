@@ -1,0 +1,260 @@
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index c763bd74bfecbd5763c29a1c675be93d971b87ab..2db63e58c765e5990d0cc23b1b7cd1a3ba237670 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -496,13 +496,14 @@ impl DefaultSecondaryEnvironment {
+         let Self::InitiallyUnavailable(original) = self else {
+             return false;
+         };
+-        original.owns_registration_capture
+-            && !original.revoked.is_cancelled()
+-            && original.inherited_config.is_none()
+-            && original.worker_permission_profile.is_none()
+-            && original.eviction_authority.is_none()
+-            && original.background.is_some()
+-            && original.permits_execution()
++        !original.revoked.is_cancelled()
++            && original.registration_is_current_or_pending()
++            && (original.fork_selection
++                || (original.owns_registration_capture
++                    && original.inherited_config.is_none()
++                    && original.worker_permission_profile.is_none()
++                    && original.eviction_authority.is_none()
++                    && original.permits_execution()))
+             && selection.selected_capability_roots == Default::default()
+             && self.matches_saved_selection(selection)
+     }
+@@ -588,6 +589,8 @@ pub(crate) struct InitialDefaultSecondary {
+     // A first registration arriving after saved-root capture is eligible, not yet admitted.
+     selected_worker_admission: Option<SelectedWorkerAdmissionError>,
+     owns_registration_capture: bool,
++    // Preserves a saved worker request on an independent fork, never a runtime grant.
++    fork_selection: bool,
+ }
+
+ impl fmt::Debug for InitialDefaultSecondary {
+@@ -622,6 +625,7 @@ impl InitialDefaultSecondary {
+             worker_permission_profile: None,
+             selected_worker_admission: None,
+             owns_registration_capture: true,
++            fork_selection: false,
+         }
+     }
+
+@@ -629,6 +633,26 @@ impl InitialDefaultSecondary {
+         self.selected_worker_admission.is_none()
+     }
+
++    fn registration_is_current_or_pending(&self) -> bool {
++        let Some(manager) = self
++            .background
++            .as_ref()
++            .and_then(|task| task.manager.upgrade())
++        else {
++            return false;
++        };
++        if let InitialSecondaryRegistration::First(capture) = &self.registration
++            && capture.is_pending()
++        {
++            return true;
++        }
++        self.registration.get().is_some_and(|captured| {
++            manager
++                .get_environment(&self.rejection.environment_id)
++                .is_some_and(|current| Arc::ptr_eq(&captured, &current))
++        })
++    }
++
+     /// Existing children must not keep a more permissive inherited configuration.
+     pub(crate) fn revoke_inherited_authority(&self) {
+         let mut authority = self
+@@ -3264,6 +3288,8 @@ pub(crate) struct InheritedDefaultSecondary {
+     selection: TurnEnvironmentSelection,
+     authority: CancellationToken,
+     eviction_transfer: Option<Arc<EvictionAuthorityTransfer>>,
++    // Set only when the fork's explicit history agrees with the captured workspace.
++    fork_selection: bool,
+     // Retain the worker restriction across descendant and eviction snapshots.
+     worker_permission_profile: Option<PermissionProfileSnapshot>,
+ }
+@@ -3323,6 +3349,7 @@ impl InheritedDefaultSecondary {
+             selection,
+             authority,
+             eviction_transfer: None,
++            fork_selection: false,
+         }
+     }
+
+@@ -3348,6 +3375,7 @@ impl InheritedDefaultSecondary {
+         });
+         Some(Self {
+             worker_permission_profile: original.worker_permission_profile.clone(),
++            fork_selection: original.fork_selection,
+             original,
+             selection,
+             authority,
+@@ -3646,6 +3674,37 @@ impl TurnEnvironmentSnapshot {
+         true
+     }
+
++    /// An independent fork starts with live child verifiers, but must save the
++    /// parent's explicit worker requests so a cold resume can verify them again.
++    pub(crate) fn retain_fork_selections(&mut self, requests: &[TurnEnvironmentRequest]) {
++        let Some((primary, workers)) = requests.split_first() else {
++            return;
++        };
++        if primary.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
++            || primary.config != EnvironmentConfigState::FromThread
++        {
++            return;
++        }
++        for inherited in &mut self.inherited_default_secondaries {
++            let original = &inherited.original;
++            let mut request = original.rejection.clone().into_request();
++            request.config = EnvironmentConfigState::FromThread;
++            inherited.fork_selection = inherited.eviction_transfer.is_none()
++                && !inherited.authority.is_cancelled()
++                && !original.revoked.is_cancelled()
++                && (original.fork_selection
++                    || (original.owns_registration_capture
++                        && original.inherited_config.is_none()
++                        && original.eviction_authority.is_none()
++                        && original.worker_permission_profile.is_none()))
++                && inherited.worker_permission_profile.is_none()
++                && original.registration_is_current_or_pending()
++                && inherited.selection.has_same_workspace(&original.rejection)
++                && original.rejection.selected_capability_roots == Default::default()
++                && workers.contains(&request);
++        }
++    }
++
+     /// Derives independent child verifiers bounded by the parent's captured configuration.
+     pub(crate) fn child_default_secondaries(
+         &self,
+@@ -3736,6 +3795,7 @@ impl TurnEnvironmentSnapshot {
+                     .map(|transfer| Arc::clone(&transfer.owner));
+                 child.eviction_authority = Some(policy);
+                 child.owns_registration_capture = false;
++                child.fork_selection = inherited.fork_selection;
+                 Some(DefaultSecondaryEnvironment::InitiallyUnavailable(Arc::new(
+                     child,
+                 )))
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index 4a6002af38d1db77f2ca75ee756da6e1f35aff3b..a90babc9d5e5fe87b1e6d63167c21682cc5a4fa0 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -493,6 +493,76 @@ async fn failed_environment_cannot_be_inherited_by_spawn_agent() {
+     assert!(snapshot.primary().is_none());
+ }
+
++#[tokio::test]
++async fn independent_fork_saves_a_request_not_a_grant_or_a_replacement() {
++    let manager = Arc::new(EnvironmentManager::default_for_tests());
++    let local = TurnEnvironmentSelection {
++        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
++        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
++        workspace_roots: Vec::new(),
++        config: EnvironmentConfigState::FromThread,
++        selected_capability_roots: Default::default(),
++    };
++    let rejection = TurnEnvironmentSelection {
++        environment_id: "late".to_string(),
++        config: EnvironmentConfigState::StartupUnavailable,
++        ..local.clone()
++    };
++    let capture = Arc::new(manager.capture_first_environment_registration("late"));
++    let original = Arc::new(InitialDefaultSecondary::new(
++        rejection.clone(),
++        InitialSecondaryRegistration::First(Arc::clone(&capture)),
++        CancellationToken::new(),
++        Some(BackgroundSecondaryVerification {
++            limit: Arc::new(Semaphore::new(1)),
++            manager: Arc::downgrade(&manager),
++            pending: Mutex::new(None),
++        }),
++        None,
++    ));
++    let mut selection = rejection.clone();
++    selection.config = EnvironmentConfigState::Ready(test_environment_config());
++    let mut snapshot = TurnEnvironmentSnapshot {
++        environments: Vec::new(),
++        inherited_default_secondaries: vec![InheritedDefaultSecondary::capture(
++            original, selection,
++        )],
++    };
++    let saved = |snapshot: &TurnEnvironmentSnapshot| {
++        let children = snapshot.child_default_secondaries(&manager);
++        assert_eq!(children.len(), 1);
++        children[0].owns_deferred_selection(&rejection)
++    };
++    assert!(!saved(&snapshot));
++    let mut requests = vec![local.into_request(), rejection.clone().into_request()];
++    snapshot.retain_fork_selections(&requests);
++    assert!(!saved(&snapshot));
++    requests[1].config = EnvironmentConfigState::FromThread;
++    let mut changed = requests.clone();
++    changed[1].workspace_roots.push(rejection.cwd.clone());
++    snapshot.retain_fork_selections(&changed);
++    assert!(!saved(&snapshot));
++    snapshot.retain_fork_selections(&requests);
++    assert!(saved(&snapshot));
++    assert!(capture.is_pending());
++    assert!(snapshot.environments.is_empty());
++    manager
++        .upsert_environment("late".into(), "ws://127.0.0.1:1".into(), None)
++        .unwrap();
++    let first = manager.get_environment("late").unwrap();
++    assert!(saved(&snapshot));
++    let children = snapshot.child_default_secondaries(&manager);
++    manager.remove_environment("late").unwrap();
++    manager
++        .upsert_environment("late".into(), "ws://127.0.0.1:2".into(), None)
++        .unwrap();
++    assert!(!children[0].owns_deferred_selection(&rejection));
++    assert!(!saved(&snapshot));
++    drop(first);
++    assert!(!capture.is_pending());
++    assert!(!saved(&snapshot));
++}
++
+ pub(super) fn test_environment_config() -> EnvironmentConfig {
+     EnvironmentConfig {
+         environment_hooks: Default::default(),
+diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
+index 275e9d582fa9c6f2bcbd38391f63840cf3a4f226..c8b5f879e4b61b39a04cbd21cba4213153eca427 100644
+--- a/codex-rs/core/src/thread_manager.rs
++++ b/codex-rs/core/src/thread_manager.rs
+@@ -3113,6 +3113,17 @@ impl ThreadManager {
+         options.initial_history = history;
+         let inherited_selection = options.environments.is_none();
+         options.environments = options.environments.or(environments);
++        if inherited_selection
++            && !implicit_saved_selection
++            && options
++                .thread_extension_init
++                .get::<InheritedSessionId>()
++                .is_none()
++            && let Some(snapshot) = options.inherited_environments.as_mut()
++            && let Some(requests) = options.environments.as_deref()
++        {
++            snapshot.retain_fork_selections(requests);
++        }
+         if inherited_selection
+             && options.inherited_environments.is_none()
+             && options
+diff --git a/codex-rs/exec-server/src/environment/first_registration.rs b/codex-rs/exec-server/src/environment/first_registration.rs
+index 5f1f9ffcd04a150ed5ef822edefc11785e286441..e963b3784b7e70aee1611deb6aa366ad2d35e02b 100644
+--- a/codex-rs/exec-server/src/environment/first_registration.rs
++++ b/codex-rs/exec-server/src/environment/first_registration.rs
+@@ -43,6 +43,11 @@ impl<T> FirstRegistration<T> {
+         self.initially_present
+     }
+
++    /// Unlike a missing weak reference, a pending capture can still bind its first worker.
++    pub fn is_pending(&self) -> bool {
++        !self.slot.cancelled.load(Ordering::Acquire) && self.slot.registration.get().is_none()
++    }
++
+     /// Returns the captured registration while it remains alive.
+     pub fn get(&self) -> Option<Arc<T>> {
+         if self.slot.cancelled.load(Ordering::Acquire) {

@@ -1,0 +1,3 @@
+Count a verified instruction hierarchy once across matching workers
+
+Keep every worker's verified entries for admission and invalidation. Render one copy of the full ordered hierarchy only when root, source paths and contents all agree, and label it with every matching worker. Distinct instructions must still fit the project budget in full.

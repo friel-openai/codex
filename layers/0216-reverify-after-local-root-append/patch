@@ -1,0 +1,758 @@
+diff --git a/codex-rs/core/src/agents_md_manager.rs b/codex-rs/core/src/agents_md_manager.rs
+index 7d07b3bea8f11f72243bbb37e471b63443b7ff64..40880728a1fb7ec1d34f6bd099c9a6e47102b90f 100644
+--- a/codex-rs/core/src/agents_md_manager.rs
++++ b/codex-rs/core/src/agents_md_manager.rs
+@@ -134,10 +134,14 @@ impl AgentsMdManager {
+             .unzip();
+         // A retained worker can publish new instructions without changing
+         // its selection. Never relabel the previous text as the new snapshot.
++        let revoked = previous.revoked_secondary_ids(next);
+         let mut previous_retained = previous_selections
+             .iter()
+             .zip(&previous_verified)
+-            .filter(|(selection, _)| selection.environment_id != environment_id)
++            .filter(|(selection, _)| {
++                selection.environment_id != environment_id
++                    && !revoked.contains(&selection.environment_id.as_str())
++            })
+             .peekable();
+         let mut targets = next_selections
+             .iter()
+@@ -156,6 +160,9 @@ impl AgentsMdManager {
+         if replacing.is_some() {
+             prior.remove_project_entries(environment_id);
+         }
++        for id in &revoked {
++            prior.remove_project_entries(id);
++        }
+         let ids = next_selections
+             .iter()
+             .map(|selection| selection.environment_id.as_str())
+@@ -596,7 +603,18 @@ mod tests {
+         let combined = combined.unwrap().expect("both workers disclosed");
+         assert!(combined.includes_project_entries(&first_text));
+         assert!(combined.includes_project_entries(&second_text));
++        assert!(next.revoked_secondary_ids(&previous).is_empty());
+         token.cancel();
++        assert_eq!(next.revoked_secondary_ids(&previous), ["first"]);
++        let mut different = previous.clone();
++        let TurnEnvironmentState::Failed { selection, .. } = &mut different.environments[1] else {
++            panic!("expected startup rejection");
++        };
++        selection.workspace_roots.clear();
++        selection
++            .workspace_roots
++            .push(selection.cwd.join("changed").expect("new root"));
++        assert!(next.revoked_secondary_ids(&different).is_empty());
+         assert!(
+             !manager
+                 .prime_verified_secondary(
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923bfa6c8bed 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -25,6 +25,7 @@ use codex_exec_server::FirstEnvironmentRegistration;
+ use codex_exec_server::SelectedCapabilityRootsStatus;
+ use codex_exec_server::SelectedWorkerAdmissionError;
+ use codex_exec_server::require_selected_worker_admission;
++use codex_login::AuthOwner;
+ use codex_protocol::capabilities::CapabilityRootLocation;
+ use codex_protocol::capabilities::EnvironmentCapabilityRoots;
+ use codex_protocol::capabilities::SelectedCapabilityRoot;
+@@ -433,7 +434,9 @@ struct ThreadEnvironmentsState {
+ /// A local-primary turn must verify its default secondaries before using their tools.
+ #[derive(Clone)]
+ pub(crate) struct DefaultSecondaryAdmissions {
+-    turn: Arc<()>,
++    // Rechecking a directory invalidates the old verification (pointer
++    // identity), but must never adopt the account now signed in.
++    turn: Arc<AuthOwner>,
+     secondaries: Vec<DefaultSecondaryAdmission>,
+     pending: Vec<InheritedDefaultSecondary>,
+ }
+@@ -724,6 +727,9 @@ impl InitialDefaultSecondaryAttempt {
+
+ /// The inherited denial and the lifetime of a verified active-turn execution view.
+ pub(crate) struct InitialTurnEnvironmentRecovery {
++    turn: Arc<AuthOwner>,
++    // A reload may reject this publication after a directory change revoked the view.
++    authority: CancellationToken,
+     rejection: TurnEnvironmentSelection,
+     revoked: CancellationToken,
+     requires_empty_mcp: bool,
+@@ -738,6 +744,8 @@ impl InitialTurnEnvironmentRecovery {
+         revoked: CancellationToken,
+     ) -> Arc<Self> {
+         Arc::new(Self {
++            turn: Arc::new(tests::worker_auth_owner()),
++            authority: CancellationToken::new(),
+             rejection,
+             revoked,
+             requires_empty_mcp: true,
+@@ -749,6 +757,11 @@ impl InitialTurnEnvironmentRecovery {
+         self.requires_empty_mcp
+     }
+
++    pub(crate) fn revoke_authority(&self) {
++        self.authority.cancel();
++        self.revoke();
++    }
++
+     pub(crate) fn revoke(&self) {
+         self.revoked.cancel();
+     }
+@@ -761,6 +774,7 @@ impl InitialTurnEnvironmentRecovery {
+     /// the same captured set of unavailable selections.
+     pub(crate) fn pending_for(&self, selection: &TurnEnvironmentSelection) -> bool {
+         self.reuse_unrelated_mcp_pending()
++            && self.turn.is_current()
+             && !self.revoked.is_cancelled()
+             && self.rejection == *selection
+     }
+@@ -1837,9 +1851,44 @@ impl ThreadEnvironments {
+         self.set_thread_defaults(&self.state, defaults);
+     }
+
+-    pub(crate) fn revoke_active_initial_recovery(&self) {
+-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+-        Self::revoke_initial_attempts(state.default_secondary_admissions.as_ref());
++    pub(crate) fn revoke_active_initial_recovery(
++        &self,
++        recheck: Option<&[DefaultSecondaryEnvironment]>,
++    ) {
++        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
++        let Some(admissions) = &mut state.default_secondary_admissions else {
++            return;
++        };
++        let Some(defaults) = recheck.filter(|_| admissions.turn.is_current()) else {
++            return Self::revoke_initial_attempts(Some(admissions));
++        };
++        // In-flight verification checks this identity before it publishes.
++        // The next explicit request must read instructions and policy again.
++        admissions.turn = Arc::new((*admissions.turn).clone());
++        for admission in &mut admissions.secondaries {
++            let Some(attempt) = &admission.initial_recovery else {
++                continue;
++            };
++            let original = &attempt.original;
++            let eligible = !attempt.authority.is_cancelled()
++                && !attempt.revoked.is_cancelled()
++                && original.owns_registration_capture
++                && original.inherited_config.is_none()
++                && original.worker_permission_profile.is_none()
++                && original.permits_execution()
++                && self.is_current_registration(admission)
++                && defaults.iter().any(|default| {
++                    matches!(default, DefaultSecondaryEnvironment::InitiallyUnavailable(kept)
++                        if Arc::ptr_eq(kept, original))
++                });
++            if eligible {
++                // A concurrent policy rejection must still reach the replacement.
++                attempt.revoked.cancel();
++                admission.clear_verified_view();
++            } else {
++                attempt.revoke();
++            }
++        }
+     }
+
+     fn revoke_initial_attempts(admissions: Option<&DefaultSecondaryAdmissions>) {
+@@ -2137,6 +2186,7 @@ impl ThreadEnvironments {
+         let Some(admission) = state
+             .default_secondary_admissions
+             .as_ref()
++            .filter(|admissions| admissions.turn.is_current())
+             .and_then(|admissions| {
+                 admissions.secondaries.iter().find(|admission| {
+                     admission.on_demand_turn_id.as_deref() == Some(turn_id)
+@@ -2217,8 +2267,9 @@ impl ThreadEnvironments {
+     }
+
+     /// Keep default secondaries unavailable while their instructions are being checked.
+-    pub(crate) fn begin_default_secondary_admissions(
++    pub(crate) fn begin_default_secondary_admissions_for_owner(
+         &self,
++        owner: AuthOwner,
+         requested: &[TurnEnvironmentSelection],
+         defaults: &[DefaultSecondaryEnvironment],
+     ) -> Option<DefaultSecondaryAdmissions> {
+@@ -2295,7 +2346,7 @@ impl ThreadEnvironments {
+         }
+         let admissions =
+             (!secondaries.is_empty() || !pending.is_empty()).then(|| DefaultSecondaryAdmissions {
+-                turn: Arc::new(()),
++                turn: Arc::new(owner),
+                 secondaries,
+                 pending,
+             });
+@@ -2389,6 +2440,7 @@ impl ThreadEnvironments {
+             state
+                 .default_secondary_admissions
+                 .as_ref()
++                .filter(|admissions| admissions.turn.is_current())
+                 .and_then(|admissions| {
+                     admissions
+                         .secondaries
+@@ -2429,7 +2481,8 @@ impl ThreadEnvironments {
+                 .default_secondary_admissions
+                 .as_ref()
+                 .and_then(|admissions| {
+-                    Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
++                    (Arc::ptr_eq(&admissions.turn, &turn) && turn.is_current())
++                        .then_some(admissions)?;
+                     admissions
+                         .secondaries
+                         .iter()
+@@ -2460,7 +2513,8 @@ impl ThreadEnvironments {
+                 .default_secondary_admissions
+                 .as_ref()
+                 .and_then(|admissions| {
+-                    Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
++                    (Arc::ptr_eq(&admissions.turn, &turn) && turn.is_current())
++                        .then_some(admissions)?;
+                     admissions.pending.iter().position(|pending| {
+                         Arc::ptr_eq(&pending.original, &original)
+                             && !pending.authority.is_cancelled()
+@@ -2504,15 +2558,15 @@ impl ThreadEnvironments {
+                 .and_then(OnDemandGrant::acquire)
+                 .ok_or(OnDemandFailure::Incomplete);
+         }
++        let attempt = admission
++            .initial_recovery
++            .as_ref()
++            .expect("initial recovery");
+         let verified = if original.background.is_some() {
+             original
+                 .verify_on_demand(config, &admission.selection, cancelled, deadline)
+                 .await
+         } else {
+-            let attempt = admission
+-                .initial_recovery
+-                .as_ref()
+-                .expect("initial recovery");
+             let verified = secondary_verifier::with_on_demand_permit(
+                 cancelled,
+                 &attempt.authority,
+@@ -2568,7 +2622,8 @@ impl ThreadEnvironments {
+             .default_secondary_admissions
+             .as_ref()
+             .and_then(|admissions| {
+-                Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
++                (Arc::ptr_eq(&admissions.turn, &turn) && turn.is_current())
++                    .then_some(admissions)?;
+                 admissions.secondaries.iter().position(|current| {
+                     current.initial_recovery.as_ref().is_some_and(|attempt| {
+                         Arc::ptr_eq(&attempt.original, &original)
+@@ -2586,6 +2641,8 @@ impl ThreadEnvironments {
+             return Err(incomplete());
+         };
+         environment.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
++            turn,
++            authority: attempt.authority.clone(),
+             rejection: original.rejection.clone(),
+             revoked: revoked.clone(),
+             requires_empty_mcp: !original.permits_execution(),
+@@ -2662,13 +2719,16 @@ impl ThreadEnvironments {
+             state
+                 .default_secondary_admissions
+                 .as_ref()
+-                .filter(|current| Arc::ptr_eq(&current.turn, &admissions.turn))
++                .filter(|current| {
++                    Arc::ptr_eq(&current.turn, &admissions.turn) && current.turn.is_current()
++                })
+                 .map(|_| Self::snapshot_state(&state).refresh_readiness())
+         };
+         let Some(raw) = raw else {
+             return self.resolve_snapshot(denied).await;
+         };
+         let deadline = Instant::now() + REMOTE_AGENTS_MD_DISCOVERY_BUDGET;
++        let turn = &admissions.turn;
+         futures::stream::iter(admissions.secondaries.iter_mut())
+             .for_each_concurrent(16, |admission| {
+                 let raw = &raw;
+@@ -2706,6 +2766,8 @@ impl ThreadEnvironments {
+                         );
+                         environment.initial_recovery =
+                             Some(Arc::new(InitialTurnEnvironmentRecovery {
++                                turn: Arc::clone(turn),
++                                authority: attempt.authority.clone(),
+                                 rejection: attempt.original.rejection.clone(),
+                                 revoked: attempt.revoked.clone(),
+                                 requires_empty_mcp: false,
+@@ -2756,6 +2818,7 @@ impl ThreadEnvironments {
+                 .as_ref()
+                 .is_some_and(|current| {
+                     Arc::ptr_eq(&current.turn, &admissions.turn)
++                        && current.turn.is_current()
+                         && current.secondaries.iter().all(|admission| {
+                             admission
+                                 .initial_recovery
+@@ -2822,12 +2885,14 @@ impl ThreadEnvironments {
+     ) -> TurnEnvironmentSnapshot {
+         let mut snapshot = Self::snapshot_state(state);
+         if let Some(admissions) = admissions {
++            let same_owner = admissions.turn.is_current();
+             snapshot.inherited_default_secondaries.extend(
+                 admissions
+                     .pending
+                     .iter()
+                     .filter(|pending| {
+-                        !pending.authority.is_cancelled()
++                        same_owner
++                            && !pending.authority.is_cancelled()
+                             && matches_initial_rejection(
+                                 state,
+                                 &pending.selection,
+@@ -2838,6 +2903,7 @@ impl ThreadEnvironments {
+             );
+             for admission in &admissions.secondaries {
+                 if let Some(attempt) = &admission.initial_recovery
++                    && same_owner
+                     && admission.matches_initial_rejection(state)
+                 {
+                     snapshot.inherited_default_secondaries.push(
+@@ -2874,6 +2940,7 @@ impl ThreadEnvironments {
+                                             .is_some_and(|pending| Arc::ptr_eq(pending, grant))
+                                 });
+                             return (normally_admitted || selected_grant)
++                                && same_owner
+                                 && include_initial_recovery
+                                 && admission.matches_initial_rejection(state)
+                                 && verified.environment().check_connected_view().is_ok();
+@@ -3042,9 +3109,15 @@ impl TurnEnvironmentState {
+         let Self::Ready(environment) = self else {
+             return None;
+         };
+-        (environment.initial_recovery.is_none()
+-            || environment.environment().check_connected_view().is_ok())
+-        .then_some(environment)
++        environment
++            .initial_recovery
++            .as_ref()
++            .is_none_or(|recovery| {
++                recovery.turn.is_current()
++                    && !recovery.authority.is_cancelled()
++                    && environment.environment().check_connected_view().is_ok()
++            })
++            .then_some(environment)
+     }
+
+     pub(crate) fn selection(&self) -> &TurnEnvironmentSelection {
+@@ -3670,6 +3743,27 @@ impl TurnEnvironmentSnapshot {
+         )
+     }
+
++    /// Only an explicit revocation back to the same startup rejection permits
++    /// removing instructions. A missing connection or changed selection does not.
++    pub(crate) fn revoked_secondary_ids(&self, next: &Self) -> Vec<&str> {
++        self.environments
++            .iter()
++            .zip(&next.environments)
++            .filter_map(|(before, after)| {
++                let (
++                    TurnEnvironmentState::Ready(worker),
++                    TurnEnvironmentState::Failed { selection, .. },
++                ) = (before, after)
++                else {
++                    return None;
++                };
++                let recovery = worker.initial_recovery.as_ref()?;
++                (recovery.revoked.is_cancelled() && &recovery.rejection == selection)
++                    .then_some(worker.selection.environment_id.as_str())
++            })
++            .collect()
++    }
++
+     /// Promotes completed startup work without adopting newer thread selections.
+     pub(crate) fn refresh_readiness(&self) -> Self {
+         let environments = self
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index fb3defda951e6edebad27d41cb264a4cd2f5ecf1..4ee970daafb77c78e75b1fce40633e09cf4fa28a 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -41,6 +41,23 @@ use tracing_test::internal::MockWriter;
+
+ use super::*;
+
++pub(super) fn worker_auth_owner() -> AuthOwner {
++    codex_login::AuthManager::from_auth_for_testing(codex_login::CodexAuth::from_api_key(
++        "synthetic",
++    ))
++    .auth_owner()
++}
++
++impl ThreadEnvironments {
++    fn begin_default_secondary_admissions(
++        &self,
++        requested: &[TurnEnvironmentSelection],
++        defaults: &[DefaultSecondaryEnvironment],
++    ) -> Option<DefaultSecondaryAdmissions> {
++        self.begin_default_secondary_admissions_for_owner(worker_auth_owner(), requested, defaults)
++    }
++}
++
+ #[test]
+ fn late_grant_requires_empty_mcp_and_rejects_cancelled_validation() {
+     let grant = Arc::new(OnDemandGrant {
+@@ -1809,6 +1826,149 @@ async fn verified_default_secondary_cannot_be_reused_after_owner_configuration()
+     assert_eq!(environments.snapshot().await.to_selections(), selections);
+ }
+
++#[tokio::test]
++async fn appending_a_local_root_rechecks_workers_but_never_revives_a_revoked_attempt() {
++    check_appended_root(false).await;
++}
++
++#[tokio::test]
++async fn signing_out_during_a_local_root_change_refuses_worker_retry() {
++    check_appended_root(true).await;
++}
++
++async fn check_appended_root(sign_out: bool) {
++    use crate::session::SessionSettingsUpdate;
++    use crate::session::tests::install_initial_secondary_for_test;
++    use crate::session::tests::make_session_and_context;
++    use codex_protocol::protocol::TurnEnvironmentSelections;
++
++    let (session, turn) = make_session_and_context().await;
++    let environments = &session.services.turn_environments;
++    let mut local = session.configured_environment_selections().await.remove(0);
++    let root = local.cwd.clone();
++    local.workspace_roots = vec![root.clone()];
++    let rejection = TurnEnvironmentSelection {
++        environment_id: "root-test-worker".to_string(),
++        config: EnvironmentConfigState::StartupUnavailable,
++        ..local.clone()
++    };
++    let manager = &environments.environment_manager;
++    manager
++        .upsert_environment(
++            rejection.environment_id.clone(),
++            "ws://127.0.0.1:1".into(),
++            None,
++        )
++        .expect("register worker");
++    let remote = manager
++        .get_environment(&rejection.environment_id)
++        .expect("registered");
++    let original = Arc::new(InitialDefaultSecondary::new(
++        rejection.clone(),
++        InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
++        CancellationToken::new(),
++        None,
++        None,
++    ));
++    let defaults = vec![DefaultSecondaryEnvironment::InitiallyUnavailable(
++        Arc::clone(&original),
++    )];
++    let initial = vec![local.clone(), rejection.clone()];
++    let cwd = root.to_abs_path().expect("native cwd");
++    install_initial_secondary_for_test(
++        &session,
++        initial.clone(),
++        defaults.clone(),
++        vec![cwd.clone()],
++    )
++    .await;
++    environments.snapshot().await;
++    let home = tempfile::tempdir().expect("temporary credentials directory");
++    let auth = codex_login::AuthManager::from_auth_for_testing_with_home(
++        codex_login::CodexAuth::from_api_key("synthetic"),
++        home.path().to_path_buf(),
++    );
++    let captured = environments
++        .begin_default_secondary_admissions_for_owner(auth.auth_owner(), &initial, &defaults)
++        .expect("initial admission");
++    let first = captured.secondaries[0]
++        .initial_recovery
++        .as_ref()
++        .expect("initial verification");
++    let update = |append: bool| {
++        let mut primary = local.clone();
++        if append {
++            primary
++                .workspace_roots
++                .push(root.join("additional").expect("nested root"));
++        }
++        SessionSettingsUpdate {
++            environments: Some(TurnEnvironmentSelections::new(
++                cwd.clone(),
++                vec![primary, rejection.clone()],
++            )),
++            preserve_secondary_workspaces: true,
++            ..Default::default()
++        }
++    };
++    session
++        .update_settings(update(true))
++        .await
++        .expect("append root");
++    assert!(!first.authority.is_cancelled());
++    assert!(first.revoked.is_cancelled());
++    {
++        let state = environments
++            .state
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner);
++        let after = state
++            .default_secondary_admissions
++            .as_ref()
++            .expect("retained roster");
++        assert!(!Arc::ptr_eq(&after.turn, &captured.turn));
++        assert_eq!(after.turn, captured.turn);
++        let worker = &after.secondaries[0];
++        assert!(worker.matches_initial_rejection(&state));
++        assert!(worker.verified.is_none());
++        assert!(worker.on_demand_grant.is_none());
++    }
++    if sign_out {
++        // No credentials exist in this isolated home, so reload clears the test login.
++        auth.reload().await;
++        assert!(!captured.turn.is_current());
++        assert!(matches!(
++            environments
++                .verify_requested_default_secondary(
++                    &turn.config,
++                    &rejection,
++                    "original-turn",
++                    &CancellationToken::new(),
++                )
++                .await,
++            Err(OnDemandFailure::Ineligible)
++        ));
++        return;
++    }
++    session
++        .update_settings(update(false))
++        .await
++        .expect("remove root");
++    session
++        .update_settings(update(true))
++        .await
++        .expect("append again");
++    let state = environments
++        .state
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner);
++    let after = state
++        .default_secondary_admissions
++        .as_ref()
++        .expect("retained roster");
++    assert!(!after.secondaries[0].matches_initial_rejection(&state));
++}
++
+ #[tokio::test]
+ async fn workspace_root_settings_revoke_captured_worker_profiles() {
+     use crate::session::SessionSettingsUpdate;
+@@ -2163,6 +2323,8 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+         /*shell*/ None,
+     );
+     verified.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
++        turn: Arc::new(worker_auth_owner()),
++        authority: attempt.authority.clone(),
+         rejection: rejection.clone(),
+         revoked: attempt.revoked.clone(),
+         requires_empty_mcp: false,
+diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
+index bd005ece2685629bef2f4842147aa30538e478b6..d64dafb0b047b00a1177d5ba99d521684036778a 100644
+--- a/codex-rs/core/src/session/environment.rs
++++ b/codex-rs/core/src/session/environment.rs
+@@ -274,6 +274,33 @@ fn update_secondary_directory(
+     )
+ }
+
++/// The local client may attach another output directory while the worker roots stay fixed.
++pub(super) fn only_appends_local_roots(
++    current: &SessionConfiguration,
++    next: &SessionConfiguration,
++) -> bool {
++    let Some((old, old_workers)) = current.environments.split_first() else {
++        return false;
++    };
++    let Some((new, new_workers)) = next.environments.split_first() else {
++        return false;
++    };
++    current.parent_thread_id.is_none()
++        && !current.session_source.is_non_root_agent()
++        && current.legacy_fallback_cwd == next.legacy_fallback_cwd
++        && current.runtime_workspace_roots == next.runtime_workspace_roots
++        && old.environment_id == LOCAL_ENVIRONMENT_ID
++        && old.config == EnvironmentConfigState::FromThread
++        && new.environment_id == old.environment_id
++        && new.cwd == old.cwd
++        && new.config == old.config
++        && new.selected_capability_roots == old.selected_capability_roots
++        && !old.workspace_roots.is_empty()
++        && new.workspace_roots.len() > old.workspace_roots.len()
++        && new.workspace_roots.starts_with(&old.workspace_roots)
++        && old_workers == new_workers
++}
++
+ fn update_local_workspace(
+     current: &SessionConfiguration,
+     requested: &TurnEnvironmentSelections,
+@@ -484,6 +511,9 @@ impl Session {
+                 .to_mut()
+                 .remove_project_entries(&rejection.environment_id);
+         }
++        for id in step.environments.revoked_secondary_ids(&snapshot) {
++            prior.to_mut().remove_project_entries(id);
++        }
+         if !prior.can_include_project_entries(&expected, turn.config.project_doc_max_bytes) {
+             return Err(crate::agents_md::VerifiedInstructionBudgetExceeded {
+                 environment_id: rejection.environment_id.clone(),
+@@ -792,7 +822,11 @@ impl Session {
+                 admissions = self
+                     .services
+                     .turn_environments
+-                    .begin_default_secondary_admissions(&environments, &defaults);
++                    .begin_default_secondary_admissions_for_owner(
++                        self.services.auth_manager.auth_owner(),
++                        &environments,
++                        &defaults,
++                    );
+             }
+             (self.services.turn_environments.snapshot_now(), admissions)
+         };
+diff --git a/codex-rs/core/src/session/mcp_refresh.rs b/codex-rs/core/src/session/mcp_refresh.rs
+index a00fa15eebc301c734f95e99034fff292ba82f2c..de0d34f0e9b87f7316eb6e3615827f7a3bd8949e 100644
+--- a/codex-rs/core/src/session/mcp_refresh.rs
++++ b/codex-rs/core/src/session/mcp_refresh.rs
+@@ -88,6 +88,31 @@ impl McpRefresh {
+         credentials
+     }
+
++    /// Only the directory update itself and a same-owner credential refresh
++    /// can overlap a fresh check of an otherwise unchanged registration.
++    pub(super) fn blocks_workspace_recheck(&self) -> bool {
++        let pending = self
++            .pending
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        let mut credentials = false;
++        let mut reapplied = false;
++        for reason in pending.iter() {
++            match reason {
++                McpRefreshReason::CurrentEnvironmentsChanged
++                | McpRefreshReason::EnvironmentBindingsChanged => {}
++                McpRefreshReason::AccountAuthReloaded
++                | McpRefreshReason::AccountLoginCompleted
++                | McpRefreshReason::AuthChangeNotification
++                | McpRefreshReason::RuntimeAuthChanged => credentials = true,
++                McpRefreshReason::AccountPluginCacheChanged
++                | McpRefreshReason::McpConfigReapplied => reapplied = true,
++                _ => return true,
++            }
++        }
++        reapplied && !credentials
++    }
++
+     /// Completes an admission only if no newer MCP invalidation has been recorded.
+     pub(super) fn with_no_pending(&self, complete: impl FnOnce() -> bool) -> bool {
+         let pending = self
+diff --git a/codex-rs/core/src/session/mcp_refresh_tests.rs b/codex-rs/core/src/session/mcp_refresh_tests.rs
+index e1a835592f609ea98f698225e89ba2840d19018d..11343f5401f4334e4bfd0768474c2558121866e8 100644
+--- a/codex-rs/core/src/session/mcp_refresh_tests.rs
++++ b/codex-rs/core/src/session/mcp_refresh_tests.rs
+@@ -22,6 +22,21 @@ fn login_with_reapplied_config_still_reloads_workers() {
+     assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
+ }
+
++#[test]
++fn directory_updates_cannot_erase_concurrent_mcp_refusals() {
++    let refresh = McpRefresh::new();
++    refresh.invalidate(McpRefreshReason::CurrentEnvironmentsChanged);
++    refresh.invalidate(McpRefreshReason::EnvironmentBindingsChanged);
++    assert!(!refresh.blocks_workspace_recheck());
++    assert!(!refresh.permits_worker_retry(false));
++    refresh.invalidate(McpRefreshReason::McpConfigReapplied);
++    assert!(refresh.blocks_workspace_recheck());
++    refresh.invalidate(McpRefreshReason::AccountLoginCompleted);
++    assert!(!refresh.blocks_workspace_recheck());
++    refresh.invalidate(McpRefreshReason::McpConfigReloaded);
++    assert!(refresh.blocks_workspace_recheck());
++}
++
+ #[test]
+ fn retry_after_publication_requires_only_credential_invalidations() {
+     let refresh = McpRefresh::new();
+diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
+index cc641411a1e55964910ece765812429b0af4e48f..cacd095bd44d8004a8331fc93059c04555149d9e 100644
+--- a/codex-rs/core/src/session/mcp_runtime.rs
++++ b/codex-rs/core/src/session/mcp_runtime.rs
+@@ -69,7 +69,9 @@ mod publication_tests {
+         let task = tokio::spawn({
+             let dispatch = Arc::clone(&dispatch);
+             async move {
++                let refresh = crate::session::mcp_refresh::McpRefresh::new();
+                 let _guard = PendingExecutorMcpPublication {
++                    refresh: &refresh,
+                     dispatch,
+                     recoveries: vec![recovery],
+                     completed: false,
+@@ -94,18 +96,24 @@ pub(super) enum McpPublishOutcome {
+ }
+
+ /// Revokes a recovered executor if its MCP publication is abandoned before validation.
+-struct PendingExecutorMcpPublication {
++struct PendingExecutorMcpPublication<'a> {
++    refresh: &'a super::mcp_refresh::McpRefresh,
+     dispatch: Arc<codex_exec_server::DispatchAdmission>,
+     recoveries: Vec<Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>>,
+     completed: bool,
+ }
+
+-impl Drop for PendingExecutorMcpPublication {
++impl Drop for PendingExecutorMcpPublication<'_> {
+     fn drop(&mut self) {
+         if !self.completed {
+             self.dispatch.revoke();
++            let block_recheck = self.refresh.blocks_workspace_recheck();
+             for recovery in &self.recoveries {
+-                recovery.revoke();
++                if block_recheck {
++                    recovery.revoke_authority();
++                } else {
++                    recovery.revoke();
++                }
+             }
+         }
+     }
+@@ -721,6 +729,7 @@ impl Session {
+             reservation
+                 .as_ref()
+                 .map(|reservation| PendingExecutorMcpPublication {
++                    refresh: &self.mcp_refresh,
+                     dispatch: reservation.dispatch_admission(),
+                     recoveries: guarded_recoveries.clone(),
+                     completed: false,
+diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
+index 113849f6be9bb0eac10715e30ebd234d11245441..67dc249a0e207bcb1599eb344d97a2abe5041750 100644
+--- a/codex-rs/core/src/session/mod.rs
++++ b/codex-rs/core/src/session/mod.rs
+@@ -3319,6 +3319,7 @@ impl Session {
+                         .environments
+                         .first()
+                         .map(|primary| &primary.workspace_roots);
++            let defaults_changed = current.inferred_environment_config() != updated_defaults;
+             if state
+                 .session_configuration
+                 .default_secondary_environments
+@@ -3329,12 +3330,14 @@ impl Session {
+                         DefaultSecondaryEnvironment::InitiallyUnavailable(_)
+                     )
+                 })
+-                && (state.session_configuration.inferred_environment_config() != updated_defaults
+-                    || workspace_roots_changed)
++                && (defaults_changed || workspace_roots_changed)
+             {
++                let recheck = (!defaults_changed
++                    && environment::only_appends_local_roots(current, &updated))
++                .then_some(updated.default_secondary_environments.as_slice());
+                 self.services
+                     .turn_environments
+-                    .revoke_active_initial_recovery();
++                    .revoke_active_initial_recovery(recheck);
+                 for default in &state.session_configuration.default_secondary_environments {
+                     if let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default {
+                         if workspace_roots_changed {

@@ -1,0 +1,243 @@
+diff --git a/codex-rs/core/src/unified_exec/errors.rs b/codex-rs/core/src/unified_exec/errors.rs
+index a33f8eb1d0ace5d526ddab53893941a11604d2e1..405397e0ce2d3b5c098e80ed8dee4a1db5f36907 100644
+--- a/codex-rs/core/src/unified_exec/errors.rs
++++ b/codex-rs/core/src/unified_exec/errors.rs
+@@ -14,6 +14,10 @@ pub(crate) enum UnifiedExecError {
+     // The model is trained on `session_id`, but internally we track a `process_id`.
+     #[error("Unknown process id {process_id}")]
+     UnknownProcessId { process_id: i32 },
++    #[error(
++        "Terminal belongs to a previous account session. Check the original command before retrying."
++    )]
++    TerminalOwnerChanged,
+     #[error("stdin approval failed: {0:?}")]
+     StdinApproval(crate::tools::sandboxing::ToolError),
+     #[error("failed to write to stdin")]
+diff --git a/codex-rs/core/src/unified_exec/mod.rs b/codex-rs/core/src/unified_exec/mod.rs
+index cda73a50f364592aae6e894fd13750da9fdd954f..54287d59a65e52f91cda7c1fc5cb3a89ae64429d 100644
+--- a/codex-rs/core/src/unified_exec/mod.rs
++++ b/codex-rs/core/src/unified_exec/mod.rs
+@@ -192,6 +192,9 @@ struct ProcessEntry {
+     hook_command: String,
+     tty: bool,
+     environment_id: String,
++    // The worker can reconnect and an exited process can still have unread
++    // output. Neither the connection nor the process ID identifies the owner.
++    auth_owner: codex_login::AuthOwner,
+     permissions: TerminalPermissions,
+     network_approval: Option<DeferredNetworkApproval>,
+     session: Weak<Session>,
+diff --git a/codex-rs/core/src/unified_exec/mod_tests.rs b/codex-rs/core/src/unified_exec/mod_tests.rs
+index b06165c103d6d2d5e7b0c96ceaa104e1f1f564b8..f0a9b47dacbaaa070b3b7264270b16398dec9355 100644
+--- a/codex-rs/core/src/unified_exec/mod_tests.rs
++++ b/codex-rs/core/src/unified_exec/mod_tests.rs
+@@ -143,6 +143,7 @@ async fn exec_command_with_tty(
+             hook_command: cmd.to_string(),
+             tty,
+             environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
++            auth_owner: session.services.auth_manager.auth_owner(),
+             permissions: TerminalPermissions::for_launch(
+                 turn.initial_environments
+                     .resolve_env(/*target*/ None)
+@@ -615,6 +616,7 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
+             hook_command: "sleep 60".to_string(),
+             tty: true,
+             environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
++            auth_owner: session.services.auth_manager.auth_owner(),
+             permissions: TerminalPermissions::for_launch(
+                 turn.initial_environments
+                     .resolve_env(/*target*/ None)
+@@ -705,6 +707,7 @@ async fn terminating_during_stdin_poll_returns_exited_response(
+             hook_command: "sleep 60".to_string(),
+             tty: true,
+             environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
++            auth_owner: session.services.auth_manager.auth_owner(),
+             permissions: TerminalPermissions::for_launch(
+                 turn.initial_environments
+                     .resolve_env(/*target*/ None)
+diff --git a/codex-rs/core/src/unified_exec/process_manager.rs b/codex-rs/core/src/unified_exec/process_manager.rs
+index 06d004b42c51115e49ebf5bd0eb5c88f8d18ff1a..53808bc07a9aaa4e9c1ae509fdb336b19781c539 100644
+--- a/codex-rs/core/src/unified_exec/process_manager.rs
++++ b/codex-rs/core/src/unified_exec/process_manager.rs
+@@ -573,6 +573,7 @@ impl UnifiedExecProcessManager {
+         let prepared = &request.prepared;
+         let command = &prepared.resolved.command;
+         let cwd = prepared.cwd.clone();
++        let auth_owner = context.session.services.auth_manager.auth_owner();
+         let process = self.open_session_with_sandbox(&request, context).await;
+
+         let (attempt, mut deferred_network_approval) = match process {
+@@ -723,6 +724,7 @@ impl UnifiedExecProcessManager {
+                 prepared.hook_command.clone(),
+                 cwd.clone(),
+                 prepared.turn_environment.selection.environment_id.clone(),
++                auth_owner,
+                 permissions,
+                 plugin_attribution.clone(),
+                 start,
+@@ -1041,14 +1043,20 @@ impl UnifiedExecProcessManager {
+         let _interaction_guard = locked_process.interaction_lock().lock_owned().await;
+         // A queued write must observe strict review enabled while it was waiting.
+         let strict_auto_review = context.step_context.turn.strict_auto_review_enabled();
+-        let approval = {
++        let (auth_owner, approval) = {
+             let store = self.process_store.lock().await;
+             let entry = store
+                 .processes
+                 .get(&process_id)
+                 .filter(|entry| Arc::ptr_eq(&entry.process, locked_process))
+                 .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
+-            entry.stdin_approval(context, request.input, strict_auto_review)?
++            if entry.auth_owner != context.session.services.auth_manager.auth_owner() {
++                return Err(UnifiedExecError::TerminalOwnerChanged);
++            }
++            (
++                entry.auth_owner.clone(),
++                entry.stdin_approval(context, request.input, strict_auto_review)?,
++            )
+         };
+         if let Some((approval, approval_reason)) = approval {
+             let unreviewable_input_error = || {
+@@ -1139,6 +1147,9 @@ impl UnifiedExecProcessManager {
+         // A Code Mode callback can outlive its turn while approval is pending.
+         // Cancel before a write can consume the final output of an exited remote process.
+         let has_input = !request.input.is_empty();
++        if !auth_owner.is_current() {
++            return Err(UnifiedExecError::TerminalOwnerChanged);
++        }
+         if has_input
+             && (context.cancellation_token.is_cancelled()
+                 || context.step_context.turn_cancellation.is_cancelled())
+@@ -1265,6 +1276,10 @@ impl UnifiedExecProcessManager {
+                 .await;
+         }
+
++        // A long poll can span a change of account even when no input was sent.
++        if !auth_owner.is_current() {
++            return Err(UnifiedExecError::TerminalOwnerChanged);
++        }
+         Ok(response)
+     }
+
+@@ -1363,6 +1378,7 @@ impl UnifiedExecProcessManager {
+         hook_command: String,
+         cwd: PathUri,
+         environment_id: String,
++        auth_owner: codex_login::AuthOwner,
+         permissions: super::TerminalPermissions,
+         plugin_attribution: Option<PluginCommandAttribution>,
+         started_at: Instant,
+@@ -1388,6 +1404,7 @@ impl UnifiedExecProcessManager {
+             hook_command,
+             tty,
+             environment_id,
++            auth_owner,
+             permissions,
+             network_approval,
+             session: Arc::downgrade(&context.session),
+@@ -1949,6 +1966,10 @@ impl UnifiedExecProcessManager {
+             .processes
+             .get(&process_id)
+             .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
++        // Reject before on-demand verification can contact the new worker.
++        if !entry.auth_owner.is_current() {
++            return Err(UnifiedExecError::TerminalOwnerChanged);
++        }
+         Ok(TerminalSession {
+             process_id,
+             process: Arc::clone(&entry.process),
+diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
+index f4584dac660a4121a47b2bdd28fe67a6bfd8932d..c0c0fc604782d626ae2bb579723d189703599c3a 100644
+--- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
++++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
+@@ -621,6 +621,7 @@ async fn remote_terminal(
+         "command".to_string(),
+         environment.cwd().clone(),
+         environment.selection.environment_id.clone(),
++        session.services.auth_manager.auth_owner(),
+         super::super::TerminalPermissions::for_launch(
+             environment,
+             &turn,
+@@ -645,6 +646,65 @@ async fn remote_terminal(
+     (context, terminal, observed)
+ }
+
++#[tokio::test(start_paused = true)]
++async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
++    let (context, terminal, _cleanup) =
++        remote_terminal(codex_exec_server::WriteStatus::Accepted, /*tty*/ true).await;
++    let manager = &context.session.services.unified_exec_manager;
++    let process_id = terminal.process_id;
++    terminal
++        .process
++        .output_handles()
++        .output_buffer
++        .lock()
++        .await
++        .push_chunk(ExecOutputStream::Stdout, b"old session");
++    // Use a private credential source so the test never reads real credentials.
++    let home = tempfile::tempdir().unwrap();
++    let previous = codex_login::AuthManager::from_auth_for_testing_with_home(
++        codex_login::CodexAuth::from_api_key("test"),
++        home.path().to_path_buf(),
++    );
++    let owner = previous.auth_owner();
++    manager
++        .process_store
++        .lock()
++        .await
++        .processes
++        .get_mut(&process_id)
++        .unwrap()
++        .auth_owner = owner.clone();
++    previous.reload().await;
++    assert!(!owner.is_current());
++    assert!(matches!(
++        manager.resolve_terminal(process_id).await,
++        Err(UnifiedExecError::TerminalOwnerChanged)
++    ));
++    let result = manager
++        .write_stdin(
++            &context,
++            WriteStdinRequest {
++                terminal: &terminal,
++                input: "",
++                yield_time_ms: MIN_YIELD_TIME_MS,
++                max_output_tokens: None,
++                truncation_policy: context
++                    .step_context
++                    .turn
++                    .model_info()
++                    .truncation_policy
++                    .into(),
++                interaction_event: None,
++            },
++        )
++        .await;
++    assert!(matches!(
++        result,
++        Err(UnifiedExecError::TerminalOwnerChanged)
++    ));
++    manager.release_process_id(process_id).await;
++}
++
+ #[tokio::test(start_paused = true)]
+ async fn accepted_terminal_input_starts_the_output_window_immediately() {
+     let (context, terminal, _cleanup) =
+@@ -880,7 +940,7 @@ fn pruning_protects_recent_processes_even_if_exited() {
+ #[cfg(unix)]
+ #[tokio::test]
+ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing() {
+-    let (_, turn) = crate::session::tests::make_session_and_context().await;
++    let (session, turn) = crate::session::tests::make_session_and_context().await;
+     let exited_process = Arc::new(
+         crate::unified_exec::process_tests::remote_process(
+             codex_exec_server::WriteStatus::Accepted,
+@@ -926,6 +986,7 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
+                 hook_command: format!("command-{process_id}"),
+                 tty: false,
+                 environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
++                auth_owner: session.services.auth_manager.auth_owner(),
+                 permissions: super::super::TerminalPermissions::for_launch(
+                     turn.initial_environments
+                         .resolve_env(/*target*/ None)

@@ -1,0 +1,103 @@
+diff --git a/codex-rs/exec-server/src/environment_config.rs b/codex-rs/exec-server/src/environment_config.rs
+index a06ad64b43d32417a97434ab1030f26eb0876441..8a4b4102265012d0622960a3d87bc0a92ffd75b9 100644
+--- a/codex-rs/exec-server/src/environment_config.rs
++++ b/codex-rs/exec-server/src/environment_config.rs
+@@ -175,7 +175,8 @@ impl Environment {
+             .map(|(servers, _, _)| servers)
+     }
+
+-    /// Also reports whether a supported read proved that no executor MCP declarations exist.
++    /// Returns HTTP registrations, whether the original configuration was empty, and
++    /// whether the HTTP projection can be reused on this exact executor connection.
+     pub async fn discover_http_mcp_servers_with_empty_proof(
+         &self,
+         cwd: PathUri,
+@@ -249,16 +250,43 @@ impl Environment {
+     }
+ }
+
++/// HTTP discovery never starts stdio servers. A validated, optional worker-local
++/// declaration does not invalidate the HTTP registrations when a second worker
++/// joins the turn. It still counts as a declaration for the strict empty check.
++fn optional_worker_stdio(name: &str, value: &toml::Value) -> bool {
++    // The Apps registration belongs to the host even when marked optional.
++    if name == "codex_apps" || value.get("command").is_none() {
++        return false;
++    }
++    let Ok(server) = value.clone().try_into::<McpServerConfig>() else {
++        return false;
++    };
++    !server.required
++        && server.is_local_environment()
++        && matches!(server.auth, codex_config::McpServerAuth::OAuth)
++        && matches!(
++            &server.transport,
++            codex_config::McpServerTransportConfig::Stdio { env_vars, .. }
++                if env_vars.iter().all(|variable| {
++                    variable.source().is_none_or(|source| source == "remote")
++                })
++        )
++}
++
+ fn retain_supported_http_servers(servers: &mut toml::Value, http_header_env_vars: bool) -> bool {
+     let Some(servers) = servers.as_table_mut() else {
+         return false;
+     };
+-    let original_count = servers.len();
+-    servers.retain(|_, server| {
+-        server.get("url").is_some()
+-            && (http_header_env_vars || server.get("bearer_token_env_var").is_none())
++    let mut complete = true;
++    servers.retain(|name, server| {
++        let supported = server.get("url").is_some()
++            && (http_header_env_vars || server.get("bearer_token_env_var").is_none());
++        if !supported && !optional_worker_stdio(name, server) {
++            complete = false;
++        }
++        supported
+     });
+-    servers.len() == original_count
++    complete
+ }
+
+ fn parse_selected_optional_mcp_response(
+diff --git a/codex-rs/exec-server/src/environment_config_tests.rs b/codex-rs/exec-server/src/environment_config_tests.rs
+index 860ae3625d406c45521dca2617a72aae99346c71..91cf96d679d21c45bbf16f66d5ed4f52846495dc 100644
+--- a/codex-rs/exec-server/src/environment_config_tests.rs
++++ b/codex-rs/exec-server/src/environment_config_tests.rs
+@@ -45,9 +45,34 @@ fn strict_empty_mcp_read_rejects_all_declarations_and_invalid_layers() {
+ }
+
+ #[test]
+-fn http_discovery_is_incomplete_when_any_declaration_is_filtered() {
++fn http_projection_is_reusable_but_not_empty_with_optional_worker_stdio() {
++    for enabled in [true, false] {
++        let config = format!("[worker]\ncommand='local-only'\nenabled={enabled}");
++        let mut only = toml::from_str::<toml::Value>(&config).unwrap();
++        assert!(retain_supported_http_servers(&mut only, false));
++        assert!(only.as_table().unwrap().is_empty());
++        let declared = format!("[mcp_servers.worker]\ncommand='local-only'\nenabled={enabled}");
++        assert!(require_empty_executor_mcp_response(mcp_response(&[&declared], &[])).is_err());
++
++        let mut mixed: toml::Value =
++            toml::from_str(&format!("{config}\n[http]\nurl='http://127.0.0.1:9'")).unwrap();
++        assert!(retain_supported_http_servers(&mut mixed, false));
++        assert_eq!(mixed.as_table().unwrap().len(), 1);
++        assert!(mixed.get("http").is_some());
++    }
++}
++
++#[test]
++fn http_discovery_is_incomplete_if_a_filtered_server_could_require_authority() {
+     for value in [
+         "[required]\ncommand='server'\nrequired=true",
++        "[required]\ncommand='server'\nenabled=false\nrequired=true",
++        "[bad]\ncommand=false",
++        "[other]\ncommand='server'\nenvironment_id='other'",
++        "[host]\ncommand='server'\nenv_vars=[{name='X', source='local'}]",
++        "[host]\ncommand='server'\nauth='chatgpt'",
++        "[codex_apps]\ncommand='server'",
++        "[optional]\ncommand='server'\n[required]\ncommand='other'\nrequired=true",
+         "[http]\nurl='http://127.0.0.1:9'\nbearer_token_env_var='TOKEN'",
+     ] {
+         let mut servers = toml::from_str::<toml::Value>(value).expect("config");

@@ -1,0 +1,3 @@
+Let a loaded chat reconnect while its recovery turn is starting
+
+Report terminal sessions as closing before looking up a retired rollout. When reattaching to a live paginated thread without a history request, avoid waiting on the recovery turn's projection writer. Keep persistence for full history, initial pages, and cold resumes.
