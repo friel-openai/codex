@@ -289,9 +289,12 @@ async fn bundled_vertex_models_filter_catalog_and_normalize_capabilities() {
     }
 
     assert_eq!(manager.get_remote_models().await, expected);
-    let configured = provider.models_manager_without_cache(Some(ModelsResponse {
-        models: bundled_models,
-    }));
+    let configured = provider.models_manager_without_cache(
+        Some(ModelsResponse {
+            models: bundled_models,
+        }),
+        /*custom_models*/ HashMap::new(),
+    );
     assert_eq!(configured.get_remote_models().await, expected);
     assert_eq!(
         manager
@@ -456,8 +459,8 @@ async fn custom_vertex_models_preserve_authoritative_catalog_and_ignore_cache() 
     configured_model.apply_patch_tool_type = Some(ApplyPatchToolType::Freeform);
     configured_model.multi_agent_version = Some(MultiAgentVersion::V2);
     let mut expected_model = configured_model.clone();
-    expected_model.use_responses_lite = false;
-    expected_model.tool_mode = Some(ToolMode::Direct);
+    expected_model.additional_speed_tiers.clear();
+    expected_model.service_tiers.clear();
     expected_model.apply_patch_tool_type = None;
     let mut unsupported_model = configured_model.clone();
     unsupported_model.slug = "gpt-6-sol".to_string();
