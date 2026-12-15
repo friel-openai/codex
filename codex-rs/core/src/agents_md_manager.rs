@@ -122,25 +122,33 @@ impl AgentsMdManager {
             previous_selections.push(environment.selection.clone());
             previous_verified.push(environment.verified_project_instructions.clone());
         }
-        let next_selections = next
+        let (next_selections, next_verified): (Vec<_>, Vec<_>) = next
             .turn_environments()
-            .map(|environment| environment.selection.clone())
-            .collect::<Vec<_>>();
-        let next_verified = next
-            .turn_environments()
-            .map(|environment| environment.verified_project_instructions.clone())
-            .collect::<Vec<_>>();
+            .map(|environment| {
+                (
+                    environment.selection.clone(),
+                    environment.verified_project_instructions.clone(),
+                )
+            })
+            .unzip();
+        // A retained worker can publish new instructions without changing
+        // its selection. Never relabel the previous text as the new snapshot.
         let retained = next_selections
             .iter()
-            .filter(|selection| selection.environment_id != environment_id);
+            .zip(&next_verified)
+            .filter(|(selection, _)| selection.environment_id != environment_id);
         let previous_retained = previous_selections
             .iter()
-            .filter(|selection| selection.environment_id != environment_id);
-        let target_matches = next.turn_environments().any(|environment| {
-            environment.selection.environment_id == environment_id
-                && replacing.is_none_or(|old| old == &environment.selection)
-                && environment.verified_project_instructions.as_deref() == Some(verified)
-        });
+            .zip(&previous_verified)
+            .filter(|(selection, _)| selection.environment_id != environment_id);
+        let mut targets = next_selections
+            .iter()
+            .zip(&next_verified)
+            .filter(|(selection, _)| selection.environment_id == environment_id);
+        let target_matches = targets.next().is_some_and(|(selection, instructions)| {
+            replacing.is_none_or(|old| old == selection)
+                && instructions.as_deref() == Some(verified)
+        }) && targets.next().is_none();
         if state.instructions.project_snapshot.is_some()
             || !target_matches
             || !retained.eq(previous_retained)
@@ -548,6 +556,32 @@ mod tests {
             .expect("target refresh")
             .expect("cached instructions");
         assert!(cached.includes_project_entries(&verified));
+
+        let mut other_next = next.clone();
+        let TurnEnvironmentState::Ready(retained) = &mut other_next.environments[1] else {
+            panic!("expected retained worker");
+        };
+        let mut second = retained.clone();
+        second.selection.environment_id = "second".to_string();
+        retained.verified_project_instructions = Some(Arc::new(
+            LoadedAgentsMd::from_text_for_testing("changed retained instructions"),
+        ));
+        other_next
+            .environments
+            .push(TurnEnvironmentState::Ready(second));
+        assert!(
+            !manager
+                .prime_verified_secondary(
+                    &config,
+                    &next,
+                    Some(&cached),
+                    &other_next,
+                    "second",
+                    &verified
+                )
+                .await,
+            "stale retained instructions cannot be labeled current"
+        );
 
         // A speculative request for an older selection must not evict the primed target.
         std::fs::write(home.path().join("AGENTS.md"), "new local instructions")
