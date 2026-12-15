@@ -60,20 +60,22 @@ impl McpRefresh {
             .is_empty()
     }
 
-    /// A discovery error can be retried even when nothing changed. Failed publication
-    /// cannot: it needs positive evidence of a credential refresh, not a policy change.
-    /// In both cases the caller must also check the original account generation.
-    pub(super) fn permits_worker_retry(&self, discovery_failed: bool) -> bool {
+    /// A cancelled refresh or interrupted read needs a new verification. A rejected
+    /// publication also needs evidence that credentials or another worker superseded
+    /// it. The caller must check the original account generation in either case.
+    pub(super) fn permits_worker_retry(&self, interrupted: bool) -> bool {
         let pending = self
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if pending.is_empty() {
-            return discovery_failed;
+            return interrupted;
         }
         let mut credentials = false;
+        let mut reapplied = false;
         for reason in pending.iter() {
             match reason {
+                McpRefreshReason::RequestedWorkerVerified => {}
                 McpRefreshReason::AccountAuthReloaded
                 | McpRefreshReason::AccountLoginCompleted
                 | McpRefreshReason::AuthChangeNotification
@@ -81,15 +83,15 @@ impl McpRefresh {
                 // Login also refreshes these. Neither by itself explains an
                 // interrupted publication; a changed config is a different reason.
                 McpRefreshReason::AccountPluginCacheChanged
-                | McpRefreshReason::McpConfigReapplied => {}
+                | McpRefreshReason::McpConfigReapplied => reapplied = true,
                 _ => return false,
             }
         }
-        credentials
+        credentials || !reapplied
     }
 
-    /// Only the directory update itself and a same-owner credential refresh
-    /// can overlap a fresh check of an otherwise unchanged registration.
+    /// A directory update can overlap verification of another selected worker
+    /// or a credential refresh by the same owner, but not a policy change.
     pub(super) fn blocks_workspace_recheck(&self) -> bool {
         let pending = self
             .pending
@@ -99,7 +101,8 @@ impl McpRefresh {
         let mut reapplied = false;
         for reason in pending.iter() {
             match reason {
-                McpRefreshReason::CurrentEnvironmentsChanged
+                McpRefreshReason::RequestedWorkerVerified
+                | McpRefreshReason::CurrentEnvironmentsChanged
                 | McpRefreshReason::EnvironmentBindingsChanged => {}
                 McpRefreshReason::AccountAuthReloaded
                 | McpRefreshReason::AccountLoginCompleted

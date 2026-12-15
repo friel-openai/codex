@@ -11,6 +11,9 @@ use tokio::sync::Notify;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
 
+#[path = "worker_publication_tests.rs"]
+mod worker_publication_tests;
+
 #[test_case::test_case(false; "shutdown")]
 #[test_case::test_case(true; "disabled_required_reload")]
 #[tokio::test]
@@ -31,11 +34,25 @@ async fn paused_executor(
     Arc<codex_exec_server::Environment>,
     tokio::task::JoinHandle<()>,
 ) {
+    let (url, server) = executor_server(
+        Some((Arc::clone(read_started), Arc::clone(release_read))),
+        process_starts,
+    )
+    .await;
+    let remote = Arc::new(
+        codex_exec_server::Environment::create_for_tests(Some(url)).expect("remote environment"),
+    );
+    remote.wait_until_ready().await.expect("remote connection");
+    (remote, server)
+}
+
+async fn executor_server(
+    pause: Option<(Arc<Notify>, Arc<Notify>)>,
+    process_starts: &Arc<AtomicUsize>,
+) -> (String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let address = listener.local_addr().expect("address");
     let server = {
-        let read_started = Arc::clone(read_started);
-        let release_read = Arc::clone(release_read);
         let process_starts = Arc::clone(process_starts);
         tokio::spawn(async move {
             let (stream, _) = listener.accept().await.expect("connection");
@@ -51,8 +68,10 @@ async fn paused_executor(
                         "capabilities": {"environmentConfigRead": true}
                     }),
                     Some("environmentConfig/read") => {
-                        read_started.notify_one();
-                        release_read.notified().await;
+                        if let Some((started, release)) = &pause {
+                            started.notify_one();
+                            release.notified().await;
+                        }
                         json!({
                             "codexHomeDir": "file:///codex-home",
                             "config": {"layers": [], "cloudInsertionIndex": 0},
@@ -76,12 +95,7 @@ async fn paused_executor(
             }
         })
     };
-    let remote = Arc::new(
-        codex_exec_server::Environment::create_for_tests(Some(format!("ws://{address}")))
-            .expect("remote environment"),
-    );
-    remote.wait_until_ready().await.expect("remote connection");
-    (remote, server)
+    (format!("ws://{address}"), server)
 }
 
 #[tokio::test]
