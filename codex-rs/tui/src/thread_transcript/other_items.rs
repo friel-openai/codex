@@ -137,6 +137,8 @@ pub(super) fn cells(item: ThreadItemPayload, cwd: &Path) -> TranscriptCells {
         | ThreadItemPayload::Reasoning { .. }
         | ThreadItemPayload::CommandExecution { .. }
         | ThreadItemPayload::McpToolCall { .. }
+        | ThreadItemPayload::RawResponseItem { .. }
+        | ThreadItemPayload::InterAgentCommunication { .. }
         | ThreadItemPayload::Sleep(_) => {}
     }
     cells
