@@ -1,0 +1,3 @@
+Allow fresh worker verification after identical authenticated loopback upserts
+
+Keep the original registration pinned for startup, optional discovery and children. Only a committed explicit request records the owner, selections and registration continuity needed to verify a replacement. Invalidate the old view and recheck the exact registration when publishing the new instructions.

@@ -1,0 +1,890 @@
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index 557b8239cab44cc2da7da8fe0eb9f374ceb25ca2..df6667423369fa570e9d8a33a8cea34913f701af 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -4,6 +4,7 @@ use std::fmt;
+ use std::future::Future;
+ use std::sync::Arc;
+ use std::sync::Mutex;
++use std::sync::OnceLock;
+ use std::sync::PoisonError;
+ use std::sync::Weak;
+ use std::sync::atomic::AtomicBool;
+@@ -24,6 +25,7 @@ use codex_exec_server::ExecutorFileSystem;
+ use codex_exec_server::FirstEnvironmentRegistration;
+ use codex_exec_server::SelectedCapabilityRootsStatus;
+ use codex_exec_server::SelectedWorkerAdmissionError;
++use codex_exec_server::WorkerRegistrationContinuity;
+ use codex_exec_server::require_selected_worker_admission;
+ use codex_login::AuthOwner;
+ use codex_protocol::capabilities::CapabilityRootLocation;
+@@ -592,10 +594,20 @@ pub(crate) fn merge_deferred_default_secondaries(
+         })
+ }
+
+-/// The rejected selection and the single registration eligible for later verification.
++/// A successful explicit verification can qualify this selection for a fresh
++/// verification after an identical upsert. No connection or instructions survive.
++struct VerifiedWorkerRegistration {
++    continuity: Arc<WorkerRegistrationContinuity>,
++    owner: AuthOwner,
++    primary: TurnEnvironmentSelection,
++    selection: TurnEnvironmentSelection,
++}
++
++/// The startup registration stays pinned for optional discovery and inheritance.
+ pub(crate) struct InitialDefaultSecondary {
+     pub(crate) rejection: TurnEnvironmentSelection,
+     registration: InitialSecondaryRegistration,
++    verified_worker: OnceLock<VerifiedWorkerRegistration>,
+     pub(crate) revoked: CancellationToken,
+     background: Option<BackgroundSecondaryVerification>,
+     on_demand: tokio::sync::Mutex<()>,
+@@ -638,6 +650,7 @@ impl InitialDefaultSecondary {
+         Self {
+             rejection,
+             registration,
++            verified_worker: OnceLock::new(),
+             revoked,
+             background,
+             on_demand: tokio::sync::Mutex::new(()),
+@@ -657,6 +670,64 @@ impl InitialDefaultSecondary {
+         self.selected_worker_admission.is_none()
+     }
+
++    fn remember_verified_worker(
++        &self,
++        state: &ThreadEnvironmentsState,
++        owner: &AuthOwner,
++        admission: &DefaultSecondaryAdmission,
++    ) {
++        let Some(primary) = state.environments.first() else {
++            return;
++        };
++        if primary.attachment.environment.is_remote()
++            || !self.owns_registration_capture
++            || self.background.is_none()
++            || self.inherited_config.is_some()
++            || self.worker_permission_profile.is_some()
++            || self.eviction_authority.is_some()
++            || self.fork_selection
++            || !self.permits_execution()
++            || self.rejection.selected_capability_roots != Default::default()
++            || !matches!(self.registration, InitialSecondaryRegistration::Existing(_))
++            || !self
++                .registration
++                .get()
++                .is_some_and(|original| Arc::ptr_eq(&original, &admission.registration))
++        {
++            return;
++        }
++        if let Some(continuity) = admission.registration.worker_registration_continuity() {
++            self.verified_worker
++                .get_or_init(|| VerifiedWorkerRegistration {
++                    continuity: Arc::clone(continuity),
++                    owner: owner.clone(),
++                    primary: primary.selection.clone(),
++                    selection: admission.selection.clone(),
++                });
++        }
++    }
++
++    fn can_reverify_worker(
++        &self,
++        state: &ThreadEnvironmentsState,
++        owner: &AuthOwner,
++        selection: &TurnEnvironmentSelection,
++        registration: &Environment,
++    ) -> bool {
++        self.verified_worker.get().is_some_and(|verified| {
++            verified.owner == *owner
++                && owner.is_current()
++                && state.environments.first().is_some_and(|primary| {
++                    !primary.attachment.environment.is_remote()
++                        && primary.selection == verified.primary
++                })
++                && *selection == verified.selection
++                && registration
++                    .worker_registration_continuity()
++                    .is_some_and(|current| Arc::ptr_eq(current, &verified.continuity))
++        })
++    }
++
+     fn registration_is_current_or_pending(&self) -> bool {
+         let Some(manager) = self
+             .background
+@@ -2248,23 +2319,27 @@ impl ThreadEnvironments {
+         cancelled: &CancellationToken,
+     ) -> bool {
+         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+-        let Some(admission) = state
++        let Some((owner, admission)) = state
+             .default_secondary_admissions
+             .as_ref()
+             .filter(|admissions| admissions.turn.is_current())
+             .and_then(|admissions| {
+-                admissions.secondaries.iter().find(|admission| {
+-                    admission.on_demand_turn_id.as_deref() == Some(turn_id)
+-                        && admission
+-                            .on_demand_grant
+-                            .as_ref()
+-                            .is_some_and(|grant| Arc::ptr_eq(grant, &guard.grant))
+-                        && admission.matches_initial_rejection(&state)
+-                        && admission.verified.as_ref().is_some_and(|verified| {
+-                            Arc::ptr_eq(verified.environment(), environment)
+-                                && environment.check_connected_view().is_ok()
+-                        })
+-                })
++                admissions
++                    .secondaries
++                    .iter()
++                    .find(|admission| {
++                        admission.on_demand_turn_id.as_deref() == Some(turn_id)
++                            && admission
++                                .on_demand_grant
++                                .as_ref()
++                                .is_some_and(|grant| Arc::ptr_eq(grant, &guard.grant))
++                            && admission.matches_initial_rejection(&state)
++                            && admission.verified.as_ref().is_some_and(|verified| {
++                                Arc::ptr_eq(verified.environment(), environment)
++                                    && environment.check_connected_view().is_ok()
++                            })
++                    })
++                    .map(|admission| (&admissions.turn, admission))
+             })
+         else {
+             return false;
+@@ -2273,7 +2348,17 @@ impl ThreadEnvironments {
+             .with_current_registration(
+                 &admission.selection.environment_id,
+                 &admission.registration,
+-                || guard.commit(cancelled),
++                || {
++                    if !owner.is_current() || !guard.commit(cancelled) {
++                        return false;
++                    }
++                    if let Some(attempt) = &admission.initial_recovery {
++                        attempt
++                            .original
++                            .remember_verified_worker(&state, owner, admission);
++                    }
++                    true
++                },
+             )
+             .unwrap_or(false)
+     }
+@@ -2384,7 +2469,16 @@ impl ThreadEnvironments {
+                 if !matches_initial_rejection(&state, &selection, original) {
+                     continue;
+                 }
+-                let Some(registration) = original.registration.get() else {
++                // The weak startup registration can already be gone. Keep the
++                // replacement unavailable until this turn explicitly requests it.
++                let successor = original.verified_worker.get().and_then(|_| {
++                    self.environment_manager
++                        .get_environment(&selection.environment_id)
++                        .filter(|current| {
++                            original.can_reverify_worker(&state, &owner, &selection, current)
++                        })
++                });
++                let Some(registration) = successor.or_else(|| original.registration.get()) else {
+                     pending.push(InheritedDefaultSecondary::capture(
+                         Arc::clone(original),
+                         selection,
+@@ -2534,6 +2628,11 @@ impl ThreadEnvironments {
+                 })
+         };
+         let (turn, original) = candidate.ok_or(OnDemandFailure::Ineligible)?;
++        // Never follow a second upsert while queued behind another verification.
++        let requested_registration = original.verified_worker.get().and_then(|_| {
++            self.environment_manager
++                .get_environment(&rejection.environment_id)
++        });
+         // Concurrent requests for the same selection share one verification and installation.
+         let _guard = tokio::select! {
+             _ = cancelled.cancelled() => return Err(OnDemandFailure::Incomplete),
+@@ -2543,23 +2642,58 @@ impl ThreadEnvironments {
+         let mut admission = {
+             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+             self.retry_rolled_back_grant(&mut state, rejection, turn_id);
+-            state
++            let index = state
+                 .default_secondary_admissions
+                 .as_ref()
+                 .and_then(|admissions| {
+                     (Arc::ptr_eq(&admissions.turn, &turn) && turn.is_current())
+                         .then_some(admissions)?;
+-                    admissions
+-                        .secondaries
+-                        .iter()
+-                        .find(|admission| {
+-                            admission.initial_recovery.as_ref().is_some_and(|attempt| {
+-                                Arc::ptr_eq(&attempt.original, &original)
+-                                    && admission.matches_initial_rejection(&state)
+-                            })
++                    admissions.secondaries.iter().position(|admission| {
++                        admission.initial_recovery.as_ref().is_some_and(|attempt| {
++                            Arc::ptr_eq(&attempt.original, &original)
++                                && admission.matches_initial_rejection(&state)
+                         })
+-                        .cloned()
+-                })
++                    })
++                });
++            if let Some(index) = index
++                && let Some(current) = requested_registration.as_ref()
++            {
++                let admission = &state
++                    .default_secondary_admissions
++                    .as_ref()
++                    .expect("matched admissions")
++                    .secondaries[index];
++                if !Arc::ptr_eq(current, &admission.registration) {
++                    if !original.can_reverify_worker(&state, &turn, &admission.selection, current) {
++                        return Err(OnDemandFailure::RegistrationChanged);
++                    }
++                    let admission = &mut state
++                        .default_secondary_admissions
++                        .as_mut()
++                        .expect("matched admissions")
++                        .secondaries[index];
++                    self.environment_manager
++                        .with_current_registration(&rejection.environment_id, current, || {
++                            admission
++                                .initial_recovery
++                                .as_ref()
++                                .expect("matched recovery")
++                                .revoked
++                                .cancel();
++                            admission.clear_verified_view();
++                            admission.registration = Arc::clone(current);
++                        })
++                        .ok_or(OnDemandFailure::RegistrationChanged)?;
++                }
++            }
++            index.map(|index| {
++                state
++                    .default_secondary_admissions
++                    .as_ref()
++                    .expect("matched admissions")
++                    .secondaries[index]
++                    .clone()
++            })
+         };
+         if admission.is_none() {
+             let registration = tokio::select! {
+@@ -2628,24 +2762,55 @@ impl ThreadEnvironments {
+             .initial_recovery
+             .as_ref()
+             .expect("initial recovery");
+-        let verified = if original.background.is_some() {
++        let successor = original.background.is_some()
++            && original
++                .registration
++                .get()
++                .is_none_or(|initial| !Arc::ptr_eq(&initial, &admission.registration));
++        if successor
++            && !requested_registration
++                .as_ref()
++                .is_some_and(|requested| Arc::ptr_eq(requested, &admission.registration))
++        {
++            return Err(OnDemandFailure::RegistrationChanged);
++        }
++        let verified = if original.background.is_some() && !successor {
+             original
+                 .verify_on_demand(config, &admission.selection, cancelled, deadline)
+                 .await
+         } else {
++            let revoked = if successor {
++                attempt.authority.child_token()
++            } else {
++                attempt.revoked.clone()
++            };
+             let verified = secondary_verifier::with_on_demand_permit(
+                 cancelled,
+                 &attempt.authority,
+                 deadline,
+                 async {
+-                    admission.registration.wait_until_ready().await.ok()?;
+-                    if !self.is_current_registration(&admission) {
++                    if successor {
++                        admission
++                            .registration
++                            .prepare_requested_worker()
++                            .await
++                            .ok()?;
++                    } else {
++                        admission.registration.wait_until_ready().await.ok()?;
++                    }
++                    if !turn.is_current() || !self.is_current_registration(&admission) {
+                         return None;
+                     }
+-                    let bound = admission
+-                        .registration
+-                        .connected_initial_default_recovery_view(attempt.revoked.clone())
+-                        .ok()?;
++                    let bound = if successor {
++                        admission
++                            .registration
++                            .connected_requested_worker_view(revoked.clone())
++                    } else {
++                        admission
++                            .registration
++                            .connected_initial_default_recovery_view(revoked.clone())
++                    }
++                    .ok()?;
+                     let mut environment = TurnEnvironment::new(
+                         admission.selection.clone(),
+                         EnvironmentConfigOrigin::Thread,
+@@ -2662,7 +2827,7 @@ impl ThreadEnvironments {
+             .await
+             .flatten();
+             match verified {
+-                Some(Ok(environment)) => Some(Ok((environment, attempt.revoked.clone()))),
++                Some(Ok(environment)) => Some(Ok((environment, revoked))),
+                 Some(Err(error))
+                     if !cancelled.is_cancelled()
+                         && self.is_current_registration(&admission)
+@@ -2694,6 +2859,14 @@ impl ThreadEnvironments {
+                     current.initial_recovery.as_ref().is_some_and(|attempt| {
+                         Arc::ptr_eq(&attempt.original, &original)
+                             && current.matches_initial_rejection(&state)
++                            && Arc::ptr_eq(&current.registration, &admission.registration)
++                            && (!successor
++                                || original.can_reverify_worker(
++                                    &state,
++                                    &turn,
++                                    &current.selection,
++                                    &current.registration,
++                                ))
+                             && self.is_current_registration(current)
+                     })
+                 })
+diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
+index 359dc0ee8e587cd34aa42fb2acdc46813c89a32e..938b3907003855ea4163e241027d3861b4d80392 100644
+--- a/codex-rs/core/src/session/environment.rs
++++ b/codex-rs/core/src/session/environment.rs
+@@ -547,19 +547,26 @@ impl Session {
+         {
+             return Ok(false);
+         }
+-        if !guard.requires_empty_mcp() {
+-            if !current().await || cancelled.is_cancelled() || !guard.commit(cancelled) {
+-                return Ok(false);
+-            }
+-            self.mark_mcp_runtime_dirty(McpRefreshReason::RequestedWorkerVerified);
+-            return Ok(true);
+-        }
+         let Some(selected) = snapshot
+             .turn_environments()
+             .find(|environment| environment.selection.environment_id == rejection.environment_id)
+         else {
+             return Ok(false);
+         };
++        if !guard.requires_empty_mcp() {
++            if !current().await
++                || !self.services.turn_environments.commit_on_demand(
++                    guard,
++                    &turn.sub_id,
++                    selected.environment(),
++                    cancelled,
++                )
++            {
++                return Ok(false);
++            }
++            self.mark_mcp_runtime_dirty(McpRefreshReason::RequestedWorkerVerified);
++            return Ok(true);
++        }
+         let selected_environment = Arc::clone(selected.environment());
+         {
+             if turn
+diff --git a/codex-rs/core/src/session/worker_reissue_tests.rs b/codex-rs/core/src/session/worker_reissue_tests.rs
+index 79c9756eaf482d334ff6b6f2db951772d002a8ff..4a611564ee3ef6ce97e16217c3ae5c5d0c0a17c7 100644
+--- a/codex-rs/core/src/session/worker_reissue_tests.rs
++++ b/codex-rs/core/src/session/worker_reissue_tests.rs
+@@ -30,6 +30,7 @@ use std::sync::atomic::AtomicBool;
+ use std::sync::atomic::AtomicUsize;
+ use std::sync::atomic::Ordering;
+ use tokio::net::TcpListener;
++use tokio::sync::Notify;
+ use tokio_tungstenite::accept_async;
+ use tokio_tungstenite::tungstenite::Message;
+ use tokio_util::sync::CancellationToken;
+@@ -40,6 +41,9 @@ use tokio_util::task::AbortOnDropHandle;
+ struct Worker {
+     url: OnceLock<String>,
+     connections: AtomicUsize,
++    hold_next_read: AtomicBool,
++    reading: Notify,
++    resume_read: Notify,
+     disconnect: AtomicBool,
+     dropped_reads: AtomicUsize,
+     starts: AtomicUsize,
+@@ -57,13 +61,9 @@ impl Worker {
+             .unwrap();
+         self.upsert(session, id, "Bearer test");
+         let worker = Arc::clone(self);
+-        AbortOnDropHandle::new(tokio::spawn(async move {
+-            // An upsert must invalidate grants even while the old socket is healthy.
+-            let mut connections = tokio::task::JoinSet::new();
+-            loop {
+-                let (stream, _) = listener.accept().await.unwrap();
+-                let worker = Arc::clone(&worker);
+-                connections.spawn(async move {
++        let serve = move |stream: tokio::net::TcpStream| {
++            let worker = Arc::clone(&worker);
++            async move {
+                 let connection = worker.connections.fetch_add(1, Ordering::SeqCst);
+                 let instructions = format!("instructions for {id} on connection {connection}");
+                 let mut socket = accept_async(stream).await.unwrap();
+@@ -94,6 +94,10 @@ impl Worker {
+                             json!({"error": {"code": -32004, "message": "not found"}})
+                         }
+                         "fs/readFile" if agents_md => {
++                            if worker.hold_next_read.swap(false, Ordering::SeqCst) {
++                                worker.reading.notify_one();
++                                worker.resume_read.notified().await;
++                            }
+                             if worker.disconnect.load(Ordering::SeqCst) {
+                                 worker.dropped_reads.fetch_add(1, Ordering::SeqCst);
+                                 break;
+@@ -132,7 +136,14 @@ impl Worker {
+                         break;
+                     }
+                 }
+-                });
++            }
++        };
++        AbortOnDropHandle::new(tokio::spawn(async move {
++            // An upsert must invalidate grants even while the old socket is healthy.
++            let mut connections = tokio::task::JoinSet::new();
++            loop {
++                let (stream, _) = listener.accept().await.unwrap();
++                connections.spawn(serve(stream));
+             }
+         }))
+     }
+@@ -270,10 +281,22 @@ async fn failed_verification_preserves_other_selected_workers(replace: bool) {
+     finish.notify_one();
+ }
+
+-#[test_case::test_case(false; "same_turn")]
+-#[test_case::test_case(true; "next_admission")]
++/// Each case ends with a change that must break the right to reverify.
++#[derive(Clone, Copy, PartialEq)]
++enum Change {
++    RestoreBearer,
++    Remove,
++    Owner,
++    PrimaryRoots,
++}
++
++#[test_case::test_case(false, Change::RestoreBearer; "same_turn")]
++#[test_case::test_case(true, Change::RestoreBearer; "next_admission")]
++#[test_case::test_case(false, Change::Remove; "upsert_during_read_then_removal")]
++#[test_case::test_case(true, Change::Owner; "different_owner")]
++#[test_case::test_case(true, Change::PrimaryRoots; "different_primary_roots")]
+ #[tokio::test]
+-async fn identical_upsert_requires_fresh_worker_verification(next_admission: bool) {
++async fn identical_upsert_requires_fresh_worker_verification(next_admission: bool, change: Change) {
+     let (session, turn) = make_session_and_context_with_config(|config| {
+         config.ephemeral = true;
+         config.active_project.trust_level = Some(TrustLevel::Trusted);
+@@ -298,14 +321,33 @@ async fn identical_upsert_requires_fresh_worker_verification(next_admission: boo
+     let cancelled = CancellationToken::new();
+     let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
+     let environments = &session.services.turn_environments;
+-    for connection in 0..=1 {
++    for pass in 0..=1 {
+         let step = capture().await.unwrap();
++        let mut connection = pass;
++        if pass == 1 && change == Change::Remove {
++            worker.hold_next_read.store(true, Ordering::SeqCst);
++            let verify = request(&session, &turn, &step, id);
++            tokio::pin!(verify);
++            tokio::select! {
++                _ = worker.reading.notified() => {}
++                result = &mut verify => panic!("verification skipped instruction read: {result:?}"),
++            }
++            worker.upsert(&session, id, "Bearer test");
++            worker.resume_read.notify_one();
++            let stale = verify.await.unwrap_err();
++            assert!(
++                stale.contains("registration is no longer current"),
++                "{stale}"
++            );
++            assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
++            connection += 1;
++        }
+         let message = request(&session, &turn, &step, id).await.unwrap_err();
+         assert!(
+             message.contains("is verified. The command was not run"),
+             "{message}"
+         );
+-        assert_eq!(worker.starts.load(Ordering::SeqCst), connection);
++        assert_eq!(worker.starts.load(Ordering::SeqCst), pass);
+         let step = capture().await.unwrap();
+         let instructions = step.loaded_agents_md.as_ref().unwrap().text();
+         assert_eq!(instructions.matches("instructions for selected").count(), 1);
+@@ -313,10 +355,30 @@ async fn identical_upsert_requires_fresh_worker_verification(next_admission: boo
+             instructions.contains(&format!("instructions for {id} on connection {connection}"))
+         );
+         request(&session, &turn, &step, id).await.unwrap();
+-        assert_eq!(worker.starts.load(Ordering::SeqCst), connection + 1);
++        assert_eq!(worker.starts.load(Ordering::SeqCst), pass + 1);
+         let old = step.environments.resolve_env(Some(id)).unwrap();
+-        if connection == 1 {
+-            worker.upsert(&session, id, "Bearer changed");
++        let mut owner = session.services.auth_manager.auth_owner();
++        if pass == 1 {
++            match change {
++                Change::RestoreBearer => worker.upsert(&session, id, "Bearer changed"),
++                Change::Remove => {
++                    environments
++                        .environment_manager()
++                        .remove_environment(id)
++                        .unwrap();
++                    assert!(old.environment().check_connected_view().is_err());
++                }
++                Change::Owner => {
++                    owner = codex_login::AuthManager::from_auth_for_testing(
++                        codex_login::CodexAuth::from_api_key("synthetic"),
++                    )
++                    .auth_owner();
++                }
++                Change::PrimaryRoots => {
++                    let other = selections[0].cwd.join("other").unwrap();
++                    selections[0].workspace_roots.push(other);
++                }
++            }
+         }
+         worker.upsert(&session, id, "Bearer test");
+         assert!(old.environment().check_connected_view().is_err());
+@@ -330,11 +392,7 @@ async fn identical_upsert_requires_fresh_worker_verification(next_admission: boo
+                 .clone();
+             environments.activate_selections(&selections);
+             let admissions = environments
+-                .begin_default_secondary_admissions_for_owner(
+-                    session.services.auth_manager.auth_owner(),
+-                    &selections,
+-                    &defaults,
+-                )
++                .begin_default_secondary_admissions_for_owner(owner, &selections, &defaults)
+                 .unwrap();
+             environments
+                 .verify_default_secondaries(&turn.config, admissions, environments.snapshot_now())
+@@ -343,7 +401,11 @@ async fn identical_upsert_requires_fresh_worker_verification(next_admission: boo
+     }
+     let step = capture().await.unwrap();
+     let message = request(&session, &turn, &step, id).await.unwrap_err();
+-    assert!(!message.contains("is verified"), "{message}");
++    assert!(
++        message.contains("registration is no longer current")
++            || message.contains("not eligible for on-demand verification"),
++        "{message}"
++    );
+     assert_eq!(worker.starts.load(Ordering::SeqCst), 2);
+     finish.notify_one();
+ }
+diff --git a/codex-rs/exec-server/src/client_refresh.rs b/codex-rs/exec-server/src/client_refresh.rs
+index ee1ea0dac9b8be2a1eba21808c73f2c2531c3340..6669589b938a8bcc082b11dabd96573122c7bd36 100644
+--- a/codex-rs/exec-server/src/client_refresh.rs
++++ b/codex-rs/exec-server/src/client_refresh.rs
+@@ -107,6 +107,46 @@ impl NoiseRendezvousConnectProvider for PrefetchedConnectProvider {
+ }
+
+ impl LazyRemoteExecServerClient {
++    /// Compare every transport input without copying credentials into a turn.
++    /// A comma-joined value is not one bearer, even if it has no whitespace.
++    pub(crate) fn worker_upsert_options(
++        &self,
++    ) -> Option<(&str, Duration, Duration, &http::HeaderMap)> {
++        if !self.can_check_worker_connection() {
++            return None;
++        }
++        let ExecServerTransportParams::WebSocketUrl {
++            websocket_url,
++            connect_timeout,
++            initialize_timeout,
++            http_headers,
++        } = self.transport_params.as_ref()?
++        else {
++            return None;
++        };
++        let mut values = http_headers.get_all("authorization").iter();
++        let token = values
++            .next()?
++            .to_str()
++            .ok()?
++            .strip_prefix("Bearer ")?
++            .trim_end_matches('=');
++        if values.next().is_some()
++            || token.is_empty()
++            || !token
++                .bytes()
++                .all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
++        {
++            return None;
++        }
++        Some((
++            websocket_url,
++            *connect_timeout,
++            *initialize_timeout,
++            http_headers,
++        ))
++    }
++
+     pub(crate) fn can_check_worker_connection(&self) -> bool {
+         !self.is_attachment_bound()
+             && matches!(self.recovery_policy, RecoveryPolicy::Wait)
+diff --git a/codex-rs/exec-server/src/client_refresh_tests.rs b/codex-rs/exec-server/src/client_refresh_tests.rs
+index f460720c1efe6b40c9026e0415f223a5dc860498..c82f4285d5a3346dc0430112692d32a8960ff4e1 100644
+--- a/codex-rs/exec-server/src/client_refresh_tests.rs
++++ b/codex-rs/exec-server/src/client_refresh_tests.rs
+@@ -54,6 +54,36 @@ fn requested_worker_handshake_needs_a_literal_loopback_and_bearer() {
+             http_headers.insert("authorization", authorization.parse().unwrap());
+         }
+         assert_eq!(is_authenticated_loopback(&transport), allowed);
++        let client = LazyRemoteExecServerClient::new(
++            transport,
++            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
++        );
++        assert_eq!(client.worker_upsert_options().is_some(), allowed);
++    }
++}
++
++#[test]
++fn worker_upsert_requires_one_nonempty_bearer_token() {
++    for values in [
++        vec!["Bearer first", "Bearer second"],
++        vec!["Bearer first,second"],
++        vec!["Bearer ="],
++        vec!["Bearer a=b"],
++    ] {
++        let mut transport = ExecServerTransportParams::websocket_url(
++            "ws://127.0.0.1:1234".into(),
++            DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT,
++        );
++        if let ExecServerTransportParams::WebSocketUrl { http_headers, .. } = &mut transport {
++            for value in values {
++                http_headers.append("authorization", value.parse().unwrap());
++            }
++        }
++        let client = LazyRemoteExecServerClient::new(
++            transport,
++            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
++        );
++        assert!(client.worker_upsert_options().is_none());
+     }
+ }
+
+diff --git a/codex-rs/exec-server/src/environment.rs b/codex-rs/exec-server/src/environment.rs
+index 48790dae7d16b71360ffdab11ffab4286d4a5e6e..56e34f5474da92b1e4b693ddbc4b0bb1b46f6b0b 100644
+--- a/codex-rs/exec-server/src/environment.rs
++++ b/codex-rs/exec-server/src/environment.rs
+@@ -483,14 +483,20 @@ impl EnvironmentManager {
+             .inserted(environment_id, environment);
+     }
+
+-    /// Removes a registration without invalidating existing handles or changing the default ID.
+-    /// The caller must coordinate removal with use and registration. The returned environment
+-    /// remains alive until its last handle is dropped, outside the registry lock.
++    /// Removes a registration without changing the default ID or closing the connection.
++    /// Registry-bound worker grants must stop even when a caller retains the old handle.
+     pub fn remove_environment(&self, environment_id: &str) -> Option<Arc<Environment>> {
+-        self.environments
++        let mut environments = self
++            .environments
+             .write()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .remove(environment_id)
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        let removed = environments.remove(environment_id)?;
++        if removed.worker_continuity.is_some()
++            && let Some(client) = &removed.remote_client
++        {
++            client.retire_registry_views();
++        }
++        Some(removed)
+     }
+
+     /// Records a Ready or Failed provisioning result for an environment.
+@@ -653,13 +659,35 @@ impl EnvironmentManager {
+     fn insert_environment(
+         &self,
+         environment_id: String,
+-        environment: Arc<Environment>,
++        mut environment: Arc<Environment>,
+     ) -> Result<(), ExecServerError> {
+         let replaced = {
+             let mut environments = self
+                 .environments
+                 .write()
+                 .unwrap_or_else(std::sync::PoisonError::into_inner);
++            // Compare adjacent registrations under the same lock as replacement.
++            // Removing or changing a worker and adding it back starts a new sequence.
++            if let Some(new) = Arc::get_mut(&mut environment)
++                && let Some(options) = new
++                    .remote_client
++                    .as_ref()
++                    .and_then(LazyRemoteExecServerClient::worker_upsert_options)
++            {
++                let previous = environments.get(&environment_id).filter(|old| {
++                    old.skills == new.skills
++                        && old
++                            .remote_client
++                            .as_ref()
++                            .and_then(LazyRemoteExecServerClient::worker_upsert_options)
++                            == Some(options)
++                });
++                new.worker_continuity = Some(
++                    previous
++                        .and_then(|old| old.worker_continuity.clone())
++                        .unwrap_or_else(|| Arc::new(WorkerRegistrationContinuity)),
++                );
++            }
+             let replaced = environments.insert(environment_id.clone(), Arc::clone(&environment));
+             self.capture_registered_environment(&environment_id, &environment);
+             if let Some(client) = replaced.as_ref().and_then(|old| old.remote_client.as_ref()) {
+@@ -771,6 +799,10 @@ fn optional_environment_value(name: &str) -> Option<String> {
+         .filter(|value| !value.is_empty())
+ }
+
++/// Pointer identity shared only by consecutive identical authenticated loopback
++/// registrations. It identifies an opportunity to reverify, not a session or a grant.
++pub struct WorkerRegistrationContinuity;
++
+ /// Concrete execution/filesystem environment selected for a session.
+ ///
+ /// This bundles the selected backend metadata together with the local runtime
+@@ -778,6 +810,7 @@ fn optional_environment_value(name: &str) -> Option<String> {
+ #[derive(Clone)]
+ pub struct Environment {
+     skills: ScopedSkillsConfig,
++    worker_continuity: Option<Arc<WorkerRegistrationContinuity>>,
+     remote_client: Option<LazyRemoteExecServerClient>,
+     ready_info: Arc<ArcSwapOption<EnvironmentReadyInfo>>,
+     // No sender means an ordinary environment. A provisioned environment retains a sender whose
+@@ -798,6 +831,7 @@ impl Environment {
+     pub fn default_for_tests() -> Self {
+         Self {
+             remote_client: None,
++            worker_continuity: None,
+             skills: ScopedSkillsConfig::default(),
+             ready_info: Arc::new(ArcSwapOption::empty()),
+             provisioning_status_tx: None,
+@@ -880,6 +914,7 @@ impl Environment {
+     ) -> Self {
+         Self {
+             remote_client: None,
++            worker_continuity: None,
+             skills: ScopedSkillsConfig::default(),
+             ready_info: Arc::new(ArcSwapOption::empty()),
+             provisioning_status_tx: None,
+@@ -917,6 +952,7 @@ impl Environment {
+
+         Self {
+             remote_client: Some(client.clone()),
++            worker_continuity: None,
+             skills,
+             ready_info: Arc::new(ArcSwapOption::empty()),
+             provisioning_status_tx: None,
+@@ -929,6 +965,10 @@ impl Environment {
+         }
+     }
+
++    pub fn worker_registration_continuity(&self) -> Option<&Arc<WorkerRegistrationContinuity>> {
++        self.worker_continuity.as_ref()
++    }
++
+     /// Skill names required whenever this registration is selected by a turn.
+     pub fn required_skills(&self) -> &[String] {
+         &self.skills.required
+diff --git a/codex-rs/exec-server/src/environment/connect_options_tests.rs b/codex-rs/exec-server/src/environment/connect_options_tests.rs
+index ea352643dfc04948c5d135b0e4250c15b5d61edb..14a1cbff9d43d234dd1d0f8b73212be44ab9cfaf 100644
+--- a/codex-rs/exec-server/src/environment/connect_options_tests.rs
++++ b/codex-rs/exec-server/src/environment/connect_options_tests.rs
+@@ -1,4 +1,5 @@
+ use std::collections::HashMap;
++use std::sync::Arc;
+ use std::time::Duration;
+
+ use codex_config::ScopedSkillsConfig;
+@@ -27,6 +28,65 @@ use crate::protocol::INITIALIZED_METHOD;
+ use crate::protocol::JSONRPCMessage;
+ use crate::protocol::JSONRPCResponse;
+
++#[tokio::test]
++async fn worker_continuity_requires_uninterrupted_identical_upserts() {
++    let manager = EnvironmentManager::default_for_tests();
++    let options = RemoteEnvironmentOptions {
++        exec_server_url: "ws://127.0.0.1:8765".into(),
++        connect_timeout: Some(Duration::from_secs(1)),
++        http_headers: HashMap::from([
++            ("authorization".into(), "Bearer test-token==".into()),
++            ("x-scope".into(), "one".into()),
++        ]),
++    };
++    let skills = ScopedSkillsConfig {
++        required: vec!["first".into()],
++    };
++    let register = |options, skills| {
++        manager
++            .upsert_environment_with_options("worker".into(), options, skills)
++            .unwrap();
++        manager.get_environment("worker").unwrap()
++    };
++    let original = || register(options.clone(), skills.clone());
++    let first = original();
++    let key = first.worker_registration_continuity().unwrap().clone();
++    drop(first);
++    for _ in 0..2 {
++        assert!(Arc::ptr_eq(
++            &key,
++            original().worker_registration_continuity().unwrap()
++        ));
++    }
++    for change in ["bearer", "header", "timeout", "url", "skills", "remove"] {
++        let before = original();
++        let mut changed = options.clone();
++        let mut other_skills = skills.clone();
++        match change {
++            "bearer" => {
++                *changed.http_headers.get_mut("authorization").unwrap() = "Bearer other".into()
++            }
++            "header" => *changed.http_headers.get_mut("x-scope").unwrap() = "two".into(),
++            "timeout" => changed.connect_timeout = Some(Duration::from_secs(2)),
++            "url" => changed.exec_server_url.push_str("/new"),
++            "skills" => other_skills.required.clear(),
++            "remove" => {
++                manager.remove_environment("worker").unwrap();
++            }
++            _ => unreachable!(),
++        };
++        drop(register(changed, other_skills));
++        let restored = original();
++        assert!(
++            !Arc::ptr_eq(
++                before.worker_registration_continuity().unwrap(),
++                restored.worker_registration_continuity().unwrap(),
++            ),
++            "{change}"
++        );
++    }
++}
++
+ #[test]
+ fn remote_environment_options_redact_header_values() {
+     let options = RemoteEnvironmentOptions {
+diff --git a/codex-rs/exec-server/src/lib.rs b/codex-rs/exec-server/src/lib.rs
+index f4948f1c33c37b9c0116795144e48d50156f3922..387165fad83906a0091557af37404a73c2734ffa 100644
+--- a/codex-rs/exec-server/src/lib.rs
++++ b/codex-rs/exec-server/src/lib.rs
+@@ -130,6 +130,7 @@ pub use environment::LOCAL_ENVIRONMENT_ID;
+ pub use environment::MAX_SELECTED_CAPABILITY_ROOTS;
+ pub use environment::REMOTE_ENVIRONMENT_ID;
+ pub use environment::RemoteEnvironmentOptions;
++pub use environment::WorkerRegistrationContinuity;
+ pub use environment::supports_capability_discovery_v2;
+ pub use environment_bootstrap::PreparedEnvironmentManager;
+ pub use environment_provider::DefaultEnvironmentProvider;
