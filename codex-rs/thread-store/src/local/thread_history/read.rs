@@ -11,6 +11,7 @@ use codex_protocol::ThreadId;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_rollout::RolloutItem;
+use futures::TryStreamExt;
 use serde::Deserialize;
 use serde::Serialize;
 use sqlx::Row;
@@ -994,7 +995,24 @@ async fn turns_from_page(
 
 pub(in crate::local) async fn list_items(
     store: &LocalThreadStore,
+    params: ListItemsParams,
+) -> ThreadStoreResult<ItemPage> {
+    list_items_with_request(store, params, SourceItemRequest::Page).await
+}
+
+/// Only ordinary pages have a caller that follows a continuation cursor.
+/// A full-turn compatibility request can decline a batch. A fork cannot.
+#[derive(Clone, Copy)]
+enum SourceItemRequest<'a> {
+    Page,
+    FullTurns(&'a HashSet<String>),
+    FullFork,
+}
+
+async fn list_items_with_request(
+    store: &LocalThreadStore,
     mut params: ListItemsParams,
+    request: SourceItemRequest<'_>,
 ) -> ThreadStoreResult<ItemPage> {
     prepare_paginated_read(
         store,
@@ -1039,7 +1057,7 @@ pub(in crate::local) async fn list_items(
             }
         };
     }
-    if let Some(page) = source_backed_items(store, &params).await? {
+    if let Some(page) = read_source_items(store, &params, request).await? {
         return Ok(page);
     }
     let lineage = if let Some(lineage) =
@@ -1088,7 +1106,7 @@ pub(super) async fn source_backed_items(
     store: &LocalThreadStore,
     params: &ListItemsParams,
 ) -> ThreadStoreResult<Option<ItemPage>> {
-    source_backed_items_for_turns(store, params, None).await
+    read_source_items(store, params, SourceItemRequest::Page).await
 }
 
 pub(in crate::local) async fn fork_pages(
@@ -1123,7 +1141,7 @@ pub(in crate::local) async fn fork_pages(
     }
     Ok((
         list_turns(store, turns).await?,
-        list_items(store, items).await?,
+        list_items_with_request(store, items, SourceItemRequest::FullFork).await?,
     ))
 }
 
@@ -1175,7 +1193,13 @@ async fn try_source_backed_fork_pages(
         return Ok(None);
     };
     let Some(items) = items_from_sources(
-        store, items, None, /*update_query*/ false, graph, scan, root,
+        store,
+        items,
+        SourceItemRequest::FullFork,
+        /*update_query*/ false,
+        graph,
+        scan,
+        root,
     )
     .await?
     else {
@@ -1213,7 +1237,8 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
     if store.has_current_history_certificate(thread_id).await? {
         return certified_full_turn_items(store, params, turn_ids).await;
     }
-    let page = match source_backed_items_for_turns(store, &params, Some(&selected_turns)).await {
+    let request = SourceItemRequest::FullTurns(&selected_turns);
+    let page = match read_source_items(store, &params, request).await {
         Ok(Some(page)) if page.next_cursor.is_none() => page,
         Ok(_) => return Ok(None),
         Err(ThreadStoreError::Internal { message })
@@ -1243,10 +1268,10 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
     Ok(Some(items))
 }
 
-async fn source_backed_items_for_turns(
+async fn read_source_items(
     store: &LocalThreadStore,
     params: &ListItemsParams,
-    requested_turns: Option<&HashSet<String>>,
+    request: SourceItemRequest<'_>,
 ) -> ThreadStoreResult<Option<ItemPage>> {
     if params.turn_id.as_deref() == Some("") {
         return Ok(None);
@@ -1301,27 +1326,22 @@ async fn source_backed_items_for_turns(
     else {
         return Ok(None);
     };
-    items_from_sources(
-        store,
-        params,
-        requested_turns,
-        update_query,
-        graph,
-        scan,
-        root,
-    )
-    .await
+    items_from_sources(store, params, request, update_query, graph, scan, root).await
 }
 
 async fn items_from_sources(
     store: &LocalThreadStore,
     params: &ListItemsParams,
-    requested_turns: Option<&HashSet<String>>,
+    request: SourceItemRequest<'_>,
     update_query: bool,
     graph: DiscoveredLineage,
     scan: Arc<UncertifiedItemScan>,
     root: SourceScan,
 ) -> ThreadStoreResult<Option<ItemPage>> {
+    let requested_turns = match request {
+        SourceItemRequest::FullTurns(turns) => Some(turns),
+        _ => None,
+    };
     let turn_id = params.turn_id.as_deref();
     if update_query && !graph.subagent {
         return Err(ThreadStoreError::Conflict {
@@ -1356,7 +1376,9 @@ async fn items_from_sources(
             "position outside or ambiguous in thread lineage",
         ));
     }
-    let mut payloads = ItemPayloads::All;
+    let mut batches = Vec::new();
+    let mut expected_items = None;
+    let mut shortened = false;
     let selected_turns: HashSet<String> = if let Some(turns) = requested_turns {
         turns.clone()
     } else if let Some(turn) = turn_id.filter(|_| update_query) {
@@ -1368,21 +1390,25 @@ async fn items_from_sources(
             .map(|anchor| anchor.turn_id.clone())
             .collect()
     } else {
-        let mut first: HashMap<(ThreadId, &str, &str), u64> = HashMap::new();
+        let mut first = HashMap::new();
         for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
             if turn_id.is_some_and(|id| id != anchor.turn_id) {
                 continue;
             }
-            first
-                .entry((anchor.owner, &anchor.turn_id, &anchor.item_id))
-                .and_modify(|ordinal| *ordinal = (*ordinal).min(anchor.ordinal))
-                .or_insert(anchor.ordinal);
+            let key = (
+                anchor.owner,
+                anchor.turn_id.as_str(),
+                anchor.item_id.as_str(),
+            );
+            let (ordinal, bytes) = first.entry(key).or_insert((anchor.ordinal, 0usize));
+            *ordinal = (*ordinal).min(anchor.ordinal);
+            *bytes = bytes.saturating_add(anchor.payload_bytes);
         }
         // Creation order depends on the first event, not the most recent
         // payload. An off-page update must follow its on-page original.
         let anchor = if let Some(ListItemsPosition::ItemAnchor { item_id }) = &params.position {
-            first.iter().find_map(|((_, _, id), ordinal)| {
-                (*id == item_id.as_str()).then_some((item_id, *ordinal))
+            first.iter().find_map(|((_, _, id), (ordinal, size))| {
+                (*id == item_id.as_str()).then_some((item_id, *ordinal, *size))
             })
         } else {
             None
@@ -1393,14 +1419,14 @@ async fn items_from_sources(
             .map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
         let mut candidates = first
             .into_iter()
-            .filter(|((_, _, item), ordinal)| {
+            .filter(|((_, _, item), (ordinal, _))| {
                 if requested_ids
                     .as_ref()
                     .is_some_and(|ids| !ids.contains(*item))
                 {
                     return false;
                 }
-                if let Some((_, boundary)) = anchor {
+                if let Some((_, boundary, _)) = anchor {
                     return match params.sort_direction {
                         crate::SortDirection::Asc => *ordinal > boundary,
                         crate::SortDirection::Desc => *ordinal < boundary,
@@ -1416,29 +1442,57 @@ async fn items_from_sources(
                 })
             })
             .collect::<Vec<_>>();
-        candidates.sort_by_key(|(_, ordinal)| *ordinal);
+        candidates.sort_by_key(|(_, (ordinal, _))| *ordinal);
         if params.sort_direction == crate::SortDirection::Desc {
             candidates.reverse();
         }
+        let limit = uncertified_items::summary_source_limit();
+        let mut bytes = 0usize;
+        let mut count = 0usize;
+        let mut turns = HashSet::new();
         let mut ids: HashMap<String, HashSet<String>> = HashMap::new();
         if let Some(turn) = turn_id {
+            turns.insert(turn.to_owned());
             let scoped = ids.entry(turn.to_owned()).or_default();
-            if let Some((item, _)) = anchor {
+            if let Some((item, _, size)) = anchor {
                 scoped.insert(item.clone());
+                bytes = size;
+                count += 1;
             }
         }
-        for ((_, turn, item), _) in candidates
+        // Group all versions of one item together. Even a single turn may
+        // span several verification budgets. Never split an update from
+        // its original or turn a fork into a partial first page.
+        for (index, ((_, turn, item), (_, size))) in candidates
             .into_iter()
             .take(params.page_size.saturating_add(1))
+            .enumerate()
         {
+            if bytes != 0 && bytes.saturating_add(size) > limit && params.item_ids.is_none() {
+                // The next anchor proves that the cursor has more work.
+                // Validate its payload on the next page. Never return an
+                // empty page to get past a large anchor or a large item.
+                if matches!(request, SourceItemRequest::Page) && index > 0 {
+                    shortened = true;
+                    break;
+                }
+                batches.push(ItemPayloads::Page(std::mem::take(&mut ids)));
+                bytes = 0;
+            }
+            bytes = bytes.saturating_add(size);
+            count += 1;
+            turns.insert(turn.to_owned());
             ids.entry(turn.to_owned())
                 .or_default()
                 .insert(item.to_owned());
         }
-        let turns = ids.keys().cloned().collect();
-        payloads = ItemPayloads::Page(ids);
+        batches.push(ItemPayloads::Page(ids));
+        expected_items = Some(count);
         turns
     };
+    if batches.is_empty() {
+        batches.push(ItemPayloads::All);
+    }
     if selected_turns.is_empty() {
         if scan.anchors.is_empty() && root.anchors.is_empty() && !scan.attached && !scan.subagent {
             return Ok(None);
@@ -1472,28 +1526,30 @@ async fn items_from_sources(
             return Ok(None);
         }
     }
-    let expected_items = match &payloads {
-        ItemPayloads::Page(ids) => Some(ids.values().map(HashSet::len).sum::<usize>()),
-        _ => None,
-    };
-    let Some(events) = uncertified_items::scan_selected_items(
-        &graph,
-        &scan,
-        selected_turns.clone(),
-        payloads,
-        root.root_snapshot.as_ref(),
-    )
-    .await?
-    else {
-        return Err(ThreadStoreError::Conflict {
-            message: "could not read selected turn items".to_string(),
-        });
-    };
-    let (_, items) = reduce_aggregate_sources(events)?;
-    let all = items
-        .into_iter()
-        .flat_map(|(_, items)| items.into_values())
-        .collect::<Vec<_>>();
+    // All batches use the same lineage and root snapshot. Compare every
+    // result in one SQLite transaction before revalidating those sources.
+    let mut all = Vec::new();
+    for payloads in batches {
+        let turns = match &payloads {
+            ItemPayloads::Page(ids) => ids.keys().cloned().collect(),
+            _ => selected_turns.clone(),
+        };
+        let Some(events) = uncertified_items::scan_selected_items(
+            &graph,
+            &scan,
+            turns,
+            payloads,
+            root.root_snapshot.as_ref(),
+        )
+        .await?
+        else {
+            return Err(ThreadStoreError::Conflict {
+                message: "could not read selected turn items".to_string(),
+            });
+        };
+        let (_, items) = reduce_aggregate_sources(events)?;
+        all.extend(items.into_values().flat_map(HashMap::into_values));
+    }
     if expected_items.is_some_and(|count| all.len() != count) {
         return Err(ThreadStoreError::Conflict {
             message: "selected item page disagrees with source identities".to_string(),
@@ -1610,40 +1666,24 @@ async fn items_from_sources(
             message: "ambiguous source item positions".to_string(),
         });
     }
-    if graph
+    // Bind each set once. A fork can cover more turns and segments than
+    // SQLite allows individual parameters in a statement.
+    let rollout_ids = graph
         .lineage
         .segments()
-        .len()
-        .saturating_add(selected_turns.len())
-        > 900
-    {
-        if graph.subagent {
-            return Err(ThreadStoreError::Internal {
-                message: "subagent history exceeds the SQLite comparison limit".to_string(),
-            });
-        }
-        if requested_turns.is_some() || params.item_ids.is_some() || anchor_ordinal.is_some() {
-            return Ok(None);
-        }
-        return Err(ThreadStoreError::Internal {
-            message: "rotated history exceeds the SQLite comparison limit".to_string(),
-        });
-    }
+        .iter()
+        .map(|segment| segment.rollout_id().to_string())
+        .collect::<Vec<_>>();
     let pool = store.thread_history_db().await?;
     let mut transaction = pool.begin().await.map_err(super::thread_history_error)?;
     let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, started_at_ms, completed_at_ms, item_json FROM thread_items WHERE turn_id IN (",
+        "SELECT turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, started_at_ms, completed_at_ms, item_json FROM thread_items WHERE turn_id IN (SELECT value FROM json_each(",
     );
-    let mut turns = query.separated(", ");
-    for turn in &selected_turns {
-        turns.push_bind(turn.clone());
-    }
-    turns.push_unseparated(") AND thread_id IN (");
-    let mut ids = query.separated(", ");
-    for segment in graph.lineage.segments() {
-        ids.push_bind(segment.rollout_id().to_string());
-    }
-    ids.push_unseparated(")");
+    query
+        .push_bind(serde_json::to_string(&selected_turns).map_err(super::thread_history_error)?)
+        .push(")) AND thread_id IN (SELECT value FROM json_each(")
+        .push_bind(serde_json::to_string(&rollout_ids).map_err(super::thread_history_error)?)
+        .push("))");
     if expected_items.is_some() {
         // Only these original positions can match a canonical item below.
         // Don't read an oversized turn's entire SQLite payload for one page.
@@ -1657,21 +1697,10 @@ async fn items_from_sources(
             query.push(" AND 0");
         }
     }
-    query.push(" LIMIT 40001");
-    let rows = query
-        .build()
-        .fetch_all(&mut *transaction)
-        .await
-        .map_err(super::thread_history_error)?;
-    if rows.len() > 40000 {
-        if requested_turns.is_some() {
-            return Ok(None);
-        }
-        return Err(ThreadStoreError::Internal {
-            message: "rotated item projection exceeds the comparison limit".to_string(),
-        });
-    }
-    for row in rows {
+    // Compare every matching row, including the tail of a large fork,
+    // without retaining a second copy of the selected items in memory.
+    let mut rows = query.build().fetch(&mut *transaction);
+    while let Some(row) = rows.try_next().await.map_err(super::thread_history_error)? {
         let row = stored_thread_item_row(row)?;
         let Some(expected) = u64::try_from(row.position.rollout_ordinal)
             .ok()
@@ -1700,6 +1729,7 @@ async fn items_from_sources(
             }
         }
     }
+    drop(rows);
     drop(by_ordinal);
     let mut selected = all
         .into_iter()
@@ -1760,7 +1790,7 @@ async fn items_from_sources(
     if params.sort_direction == crate::SortDirection::Desc {
         selected.reverse();
     }
-    let has_more = selected.len() > params.page_size;
+    let has_more = shortened || selected.len() > params.page_size;
     selected.truncate(params.page_size);
     let backwards_cursor = selected
         .first()
