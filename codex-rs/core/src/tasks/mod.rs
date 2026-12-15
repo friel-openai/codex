@@ -378,7 +378,7 @@ impl Session {
     pub(crate) async fn start_task<T: SessionTask>(
         self: &Arc<Self>,
         turn_context: Arc<TurnContext>,
-        input: Vec<TurnInput>,
+        mut input: Vec<TurnInput>,
         task: T,
     ) -> TurnInputSubmission {
         self.activate_plugin_selection(&turn_context).await;
@@ -462,7 +462,14 @@ impl Session {
         };
         debug_assert!(turn.task.is_none());
         // Keep mail in its queue until a task owns it. Suspension can save it if it wins this lock.
-        let (pending_items, _) = self.input_queue.drain_mailbox_input_items().await;
+        // A user turn samples before draining pending input. Append restored mail after the
+        // original submission so its additional context still belongs to the first item.
+        let user_turn = task_kind == TaskKind::Regular
+            && matches!(input.first(), Some(TurnInput::UserInput { content, .. }) if !content.is_empty());
+        let (pending_items, _) = self
+            .input_queue
+            .drain_mailbox_for_turn(user_turn.then_some(&mut input))
+            .await;
         self.input_queue
             .extend_pending_input_for_turn_state(&turn_state, pending_items)
             .await;
