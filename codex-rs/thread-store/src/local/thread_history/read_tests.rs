@@ -912,6 +912,185 @@ async fn missing_predecessor_item_page_requires_canonical_creation_and_lookahead
 }
 
 #[tokio::test]
+async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
+    let (_home, store, id, _predecessor, root, _) = missing_predecessor_item_fixture().await;
+    assert!(store.rebuild_history_projection(id).await.unwrap());
+    let started = RolloutLine {
+        timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+        ordinal: Some(6),
+        item: RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: "new".to_string(),
+            root_turn_id: None,
+            turn_attribution: None,
+            trace_id: None,
+            started_at: Some(20),
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        })),
+    };
+    let mut bytes = fs::read(&root).unwrap();
+    serde_json::to_writer(&mut bytes, &started).unwrap();
+    let boundary = (bytes.len() + 916).next_multiple_of(4096);
+    let start = boundary - 915;
+    bytes.resize(start - 1, b' ');
+    bytes.push(b'\n');
+    bytes.resize(boundary, 0);
+    bytes.push(b'\n');
+    let successor = RolloutLine {
+        ordinal: Some(7),
+        item: timeline_user_item(id, "new", "after", "after"),
+        ..started
+    };
+    let mut complete = bytes.clone();
+    serde_json::to_writer(&mut complete, &successor).unwrap();
+    complete.push(b'\n');
+    fs::write(&root, &complete).unwrap();
+
+    let params = turn_params(
+        id,
+        None,
+        1,
+        SortDirection::Desc,
+        StoredTurnItemsView::Summary,
+    );
+    let page = store
+        .try_list_projected_source_turns(&params)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.turns[0].turn_id, "new");
+    let older = store
+        .try_list_projected_source_turns(&ListTurnsParams {
+            cursor: Some(page.next_cursor.unwrap()),
+            ..params.clone()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(older.turns[0].turn_id, "turn");
+    assert!(older.next_cursor.is_none());
+    let items = store
+        .list_items(item_params(id, Some("new"), None, 1, SortDirection::Asc))
+        .await
+        .unwrap();
+    assert_eq!(item_ids(&items), ["after"]);
+    assert_eq!(fs::read(&root).unwrap(), complete);
+
+    let (graph, scan, root_scan) = uncertified_items::indexed_sources_with_root(&store, id)
+        .await
+        .unwrap()
+        .unwrap();
+    let snapshot = root_scan.root_snapshot.as_ref().unwrap();
+    append_timeline_record(&root, 8, timeline_user_item(id, "new", "later", "later"));
+    assert!(
+        uncertified_items::sources_still_current(&store, id, &graph, &scan, Some(snapshot))
+            .await
+            .unwrap()
+    );
+    // Both kinds of padding are independently valid. A rewrite plus append must
+    // nevertheless invalidate the digest of the already selected prefix.
+    let mut rewritten = fs::read(&root).unwrap();
+    rewritten[start..boundary].fill(b' ');
+    fs::write(&root, &rewritten).unwrap();
+    assert!(
+        !uncertified_items::sources_still_current(&store, id, &graph, &scan, Some(snapshot))
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .try_list_projected_source_turns(&params)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    for ordinal in [None, Some(6), Some(8)] {
+        let mut invalid = bytes.clone();
+        serde_json::to_writer(
+            &mut invalid,
+            &RolloutLine {
+                ordinal,
+                ..successor.clone()
+            },
+        )
+        .unwrap();
+        invalid.push(b'\n');
+        fs::write(&root, invalid).unwrap();
+        let error = store
+            .try_list_projected_source_turns(&params)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ThreadStoreError::Conflict { message } if
+            message.contains("could not read the selected rollout")
+            && message.contains(&format!("JSONL byte {start}"))
+            && message.contains("next ordinal")));
+    }
+    fs::write(&root, bytes).unwrap();
+    assert!(matches!(
+        store.try_list_projected_source_turns(&params).await,
+        Err(ThreadStoreError::Conflict { .. })
+    ));
+}
+
+#[tokio::test]
+async fn rotated_history_keeps_item_ordinals_across_verified_padding() {
+    for padding in [vec![0; 915], b" \t\r".to_vec(), Vec::new()] {
+        let (_home, store, id, predecessor, root, mut base) =
+            missing_predecessor_item_fixture().await;
+        let original = fs::read(&predecessor).unwrap();
+        let mut lines = original.split_inclusive(|byte| *byte == b'\n');
+        let mut bytes = lines.next().unwrap().to_vec();
+        bytes.extend_from_slice(lines.next().unwrap().strip_suffix(b"\n").unwrap());
+        bytes.resize(4096 - 915 - 1, b' ');
+        bytes.push(b'\n');
+        let padding_offset = bytes.len();
+        bytes.extend_from_slice(&padding);
+        bytes.push(b'\n');
+        bytes.extend_from_slice(lines.next().unwrap());
+        assert!(lines.next().is_none());
+        fs::write(&predecessor, &bytes).unwrap();
+        base.end_byte_offset = bytes.len() as u64;
+        write_rollout(&root, id, Some(base));
+        append_timeline_record(&root, 4, timeline_user_item(id, "turn", "middle", "middle"));
+
+        let first = store
+            .list_items(item_params(id, Some("turn"), None, 1, SortDirection::Asc))
+            .await
+            .unwrap();
+        assert_eq!(item_ids(&first), ["shared"]);
+        let next = store
+            .list_items(item_params(
+                id,
+                Some("turn"),
+                first.next_cursor,
+                1,
+                SortDirection::Asc,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(item_ids(&next), ["middle"]);
+        assert!(next.next_cursor.is_none());
+        assert_eq!(fs::read(&predecessor).unwrap(), bytes);
+        if padding.first() == Some(&0) {
+            // Replacing padding with content at the same cutoff must invalidate
+            // the cached scan without copying any of that content into the error.
+            bytes[padding_offset..padding_offset + 7].copy_from_slice(b"private");
+            fs::write(&predecessor, &bytes).unwrap();
+            let error = store
+                .list_items(item_params(id, Some("turn"), None, 1, SortDirection::Asc))
+                .await
+                .unwrap_err();
+            let expected = format!(
+                "could not verify rotated history sources: rollout {} at JSONL byte {padding_offset}: not a blank line or aligned zero padding",
+                base.thread_id
+            );
+            assert!(matches!(error, ThreadStoreError::Conflict { message } if message == expected));
+        }
+    }
+}
+
+#[tokio::test]
 async fn missing_predecessor_item_page_checks_both_history_base_coordinates() {
     for coordinate in ["ordinal", "byte"] {
         let (_home, store, thread_id, _predecessor, root, mut base) =
