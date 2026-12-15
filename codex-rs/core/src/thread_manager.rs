@@ -541,6 +541,8 @@ pub enum McpRefreshReason {
     TaskStartedExecutorDiscovery,
     TurnStartContributorPreparedMcp,
     UserConfigFilesReloaded,
+    /// A host reload published the same worker inputs under the current policy.
+    UserConfigReapplied,
     UserConfigReloaded,
     /// Links to the field-level diff logged when the installed plugin cache changed.
     InstalledPluginMetadata(uuid::Uuid),
@@ -588,6 +590,7 @@ impl McpRefreshReason {
             Self::TaskStartedExecutorDiscovery => "task_started_executor_discovery",
             Self::TurnStartContributorPreparedMcp => "turn_start_contributor_prepared_mcp",
             Self::UserConfigFilesReloaded => "user_config_files_reloaded",
+            Self::UserConfigReapplied => "user_config_reapplied",
             Self::UserConfigReloaded => "user_config_reloaded",
             Self::InstalledPluginMetadata(_) => "installed_plugin_metadata",
         }
