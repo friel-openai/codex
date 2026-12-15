@@ -54,6 +54,11 @@ fn registration(server: &MockServer) -> Value {
 
 async fn desktop_server(authorization: &'static str) -> MockServer {
     let server = MockServer::start().await;
+    mount_desktop(&server, authorization).await;
+    server
+}
+
+async fn mount_desktop(server: &MockServer, authorization: &'static str) {
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", authorization))
@@ -87,9 +92,8 @@ async fn desktop_server(authorization: &'static str) -> MockServer {
                 "jsonrpc": "2.0", "id": request["id"], "result": result,
             }))
         })
-        .mount(&server)
+        .mount(server)
         .await;
-    server
 }
 
 async fn request_count(server: &MockServer, method: &str) -> usize {
@@ -433,11 +437,75 @@ async fn desktop_rotates_a_still_connected_endpoint_and_credentials() -> Result<
 }
 
 #[tokio::test]
+async fn desktop_rotation_invalidates_an_outstanding_tool_approval() -> Result<()> {
+    let prior = desktop_server(AUTHORIZATION).await;
+    let mut chat = Rejoin::after_restart(
+        Some(json!({"mcp_servers.codex_app": registration(&prior)})),
+        &["fork_thread", "create_thread"],
+    )
+    .await?;
+    chat.resume(None).await?;
+    let thread_id = chat.active["thread"]["id"].clone();
+    send_request(
+        &mut chat.subscriber,
+        "turn/start",
+        /*id*/ 6,
+        Some(input(&thread_id)),
+    )
+    .await?;
+    let approval = loop {
+        match read_jsonrpc_message(&mut chat.subscriber).await? {
+            JSONRPCMessage::Request(request) => break request,
+            JSONRPCMessage::Error(error) => bail!("turn/start: {}", error.error.message),
+            _ => {}
+        }
+    };
+    assert_eq!(approval.method, "mcpServer/elicitation/request");
+    let params = approval.params.context("pending approval")?;
+    assert_eq!(params["threadId"], thread_id);
+    assert_eq!(params["serverName"], "codex_app");
+
+    let next = desktop_server(AUTHORIZATION).await;
+    let mut narrowed = registration(&next);
+    narrowed["enabled_tools"] = json!(["create_thread"]);
+    timeout(DEFAULT_READ_TIMEOUT, chat.resume(Some(narrowed)))
+        .await
+        .context("Desktop resume blocked on the outstanding approval")??;
+    chat.assert_connected("codex_app", &next).await?;
+    send_jsonrpc(
+        &mut chat.subscriber,
+        JSONRPCMessage::Response(JSONRPCResponse {
+            id: approval.id,
+            result: json!({"action": "accept", "content": {}}),
+        }),
+    )
+    .await?;
+    for client in [&mut chat.subscriber, &mut chat.desktop] {
+        let completed = read_notification_for_method(client, "turn/completed")
+            .await?
+            .params
+            .context("completed turn")?;
+        assert_eq!(completed["threadId"], thread_id);
+        assert_eq!(completed["turn"]["id"], params["turnId"]);
+    }
+    assert_eq!(request_count(&prior, "tools/call").await, 0);
+    assert_eq!(request_count(&next, "tools/call").await, 0);
+
+    chat.run_turn(/*allowed*/ true).await?;
+    assert_eq!(request_count(&prior, "tools/call").await, 0);
+    assert_eq!(request_count(&next, "tools/call").await, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn desktop_retries_identical_failed_registration() -> Result<()> {
-    let server = desktop_server(AUTHORIZATION).await;
+    let server = MockServer::start().await;
     let failure = Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .and(header("authorization", AUTHORIZATION))
+        .and(body_partial_json(json!({"method": "initialize"})))
         .respond_with(ResponseTemplate::new(400))
-        .with_priority(1)
+        .expect(1..)
         .mount_as_scoped(&server)
         .await;
     let mut chat = Rejoin::after_restart(None, &["create_thread"]).await?;
@@ -450,12 +518,19 @@ async fn desktop_retries_identical_failed_registration() -> Result<()> {
     )
     .await?;
     let error = read_error_for_id(&mut chat.desktop, /*id*/ 2).await?;
+    assert!(error.error.message.contains("could not be attached"));
     assert!(!serde_json::to_string(&error)?.contains("synthetic-current-session"));
-    assert!(request_count(&server, "initialize").await > 0);
+    let failed_attempts = request_count(&server, "initialize").await;
+    assert!(failed_attempts > 0);
+    assert_eq!(request_count(&server, "tools/call").await, 0);
+    // wiremock sorts overlapping responders by priority but drops a scoped mock by index.
     drop(failure);
+    mount_desktop(&server, AUTHORIZATION).await;
     chat.resume(Some(registration(&server))).await?;
+    assert!(request_count(&server, "initialize").await > failed_attempts);
     chat.assert_connected("codex_app", &server).await?;
     chat.run_turn(/*allowed*/ true).await?;
+    assert_eq!(request_count(&server, "tools/call").await, 1);
     Ok(())
 }
 
