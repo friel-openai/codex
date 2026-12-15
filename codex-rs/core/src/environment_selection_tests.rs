@@ -2171,7 +2171,8 @@ async fn check_appended_root(sign_out: bool) {
         assert!(worker.on_demand_grant.is_none());
     }
     if sign_out {
-        // No credentials exist in this isolated home, so reload clears the test login.
+        // An empty test home does not exclude credentials supplied by the host.
+        auth.restrict_auth_modes(Vec::new()).expect("disable sign-in");
         auth.reload().await;
         assert!(!captured.turn.is_current());
         assert!(matches!(
