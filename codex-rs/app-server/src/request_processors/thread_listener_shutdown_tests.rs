@@ -551,6 +551,82 @@ async fn abandoned_idle_resume_inner(timeout_request: bool) -> Result<()> {
     Ok(())
 }
 
+#[test_case(true; "missing_secondary")]
+#[test_case(false; "missing_primary")]
+fn cold_daemon_resume_with_missing_executor(local_primary: bool) -> Result<()> {
+    run_cold_daemon_test(move || async move {
+        use codex_protocol::protocol::EventMsg;
+        use codex_protocol::protocol::ThreadSettingsAppliedEvent;
+        use codex_rollout::RolloutItem;
+        use codex_utils_path_uri::PathUri;
+        use serde_json::json;
+
+        let server = wiremock::MockServer::start().await;
+        let test = test_codex().build_with_auto_env(&server).await?;
+        let thread_id = test.session_configured.thread_id;
+        test.thread_store
+            .persist_thread(thread_id, PersistContext::Standard)
+            .await?;
+        let mut settings = test.codex.thread_settings_snapshot().await;
+        let uri = PathUri::from_abs_path(&settings.cwd);
+        let entry = |id| {
+            json!({
+                "environment_id": id,
+                "cwd": uri,
+                "workspace_roots": [uri],
+                "config_source": "thread"
+            })
+        };
+        let mut saved = [entry("local"), entry("missing-worker")];
+        if !local_primary {
+            saved.reverse();
+        }
+        // Older explicit selections have no implicit_selection provenance.
+        settings.environments = Some(serde_json::from_value(json!({
+            "legacy_fallback_cwd": settings.cwd,
+            "environments": saved,
+        }))?);
+        test.codex
+            .append_rollout_items(&[RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(
+                ThreadSettingsAppliedEvent {
+                    thread_id: Some(thread_id),
+                    thread_settings: settings,
+                },
+            ))])
+            .await?;
+        test.codex.shutdown_and_wait().await?;
+        test.thread_manager.remove_thread(&thread_id).await;
+
+        let (processor, _messages) = test_processor(&test).await?;
+        let result = processor
+            .thread_resume(
+                ThreadResumeTarget::DaemonRecovery(None),
+                ThreadResumeParams {
+                    thread_id: thread_id.to_string(),
+                    exclude_turns: true,
+                    ..Default::default()
+                },
+                None,
+                None,
+                Default::default(),
+            )
+            .await;
+        if local_primary {
+            result.map_err(|error| anyhow::anyhow!("cold resume failed: {}", error.message))?;
+            let thread = test.thread_manager.get_thread(thread_id).await?;
+            let after = serde_json::to_value(thread.thread_settings_snapshot().await.environments)?;
+            assert_eq!(after["environments"][0]["environment_id"], "local");
+            assert_eq!(after["environments"][1]["environment_id"], "missing-worker");
+            thread.shutdown_and_wait().await?;
+        } else {
+            let error = result.expect_err("a missing primary must not fall back to local");
+            assert!(error.message.contains("missing-worker"), "{error:?}");
+            assert!(test.thread_manager.get_thread(thread_id).await.is_err());
+        }
+        Ok(())
+    })
+}
+
 #[test]
 fn cold_daemon_resume_shares_list_permit_with_an_unrelated_resume() -> Result<()> {
     run_cold_daemon_test(cold_daemon_resume_shares_list_permit_with_an_unrelated_resume_inner)
