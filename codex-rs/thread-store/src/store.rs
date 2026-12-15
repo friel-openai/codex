@@ -1,3 +1,5 @@
+use chrono::DateTime;
+use chrono::Utc;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::ThreadHistoryMode;
@@ -225,6 +227,30 @@ pub trait ThreadStore: Any + Send + Sync {
             Err(ThreadStoreError::Unsupported {
                 operation: "create_thread_with_preparation",
             })
+        })
+    }
+
+    /// Creates a live thread and returns its stored creation time when available.
+    ///
+    /// Stores can override this to return the timestamp from creation without another read.
+    /// A failed metadata read leaves the writer open and returns `None`, so startup can use
+    /// a stable fallback until the store exposes authoritative metadata.
+    fn create_thread_with_created_at(
+        &self,
+        params: CreateThreadParams,
+    ) -> ThreadStoreFuture<'_, Option<DateTime<Utc>>> {
+        Box::pin(async move {
+            let thread_id = params.thread_id;
+            self.create_thread(params).await?;
+            Ok(self
+                .read_thread(ReadThreadParams {
+                    thread_id,
+                    include_archived: true,
+                    include_history: false,
+                })
+                .await
+                .ok()
+                .map(|thread| thread.created_at))
         })
     }
 
