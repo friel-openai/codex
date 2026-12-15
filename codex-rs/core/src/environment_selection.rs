@@ -496,13 +496,14 @@ impl DefaultSecondaryEnvironment {
         let Self::InitiallyUnavailable(original) = self else {
             return false;
         };
-        original.owns_registration_capture
-            && !original.revoked.is_cancelled()
-            && original.inherited_config.is_none()
-            && original.worker_permission_profile.is_none()
-            && original.eviction_authority.is_none()
-            && original.background.is_some()
-            && original.permits_execution()
+        !original.revoked.is_cancelled()
+            && original.registration_is_current_or_pending()
+            && (original.fork_selection
+                || (original.owns_registration_capture
+                    && original.inherited_config.is_none()
+                    && original.worker_permission_profile.is_none()
+                    && original.eviction_authority.is_none()
+                    && original.permits_execution()))
             && selection.selected_capability_roots == Default::default()
             && self.matches_saved_selection(selection)
     }
@@ -588,6 +589,8 @@ pub(crate) struct InitialDefaultSecondary {
     // A first registration arriving after saved-root capture is eligible, not yet admitted.
     selected_worker_admission: Option<SelectedWorkerAdmissionError>,
     owns_registration_capture: bool,
+    // Preserves a saved worker request on an independent fork, never a runtime grant.
+    fork_selection: bool,
 }
 
 impl fmt::Debug for InitialDefaultSecondary {
@@ -622,11 +625,32 @@ impl InitialDefaultSecondary {
             worker_permission_profile: None,
             selected_worker_admission: None,
             owns_registration_capture: true,
+            fork_selection: false,
         }
     }
 
     fn permits_execution(&self) -> bool {
         self.selected_worker_admission.is_none()
+    }
+
+    fn registration_is_current_or_pending(&self) -> bool {
+        let Some(manager) = self
+            .background
+            .as_ref()
+            .and_then(|task| task.manager.upgrade())
+        else {
+            return false;
+        };
+        if let InitialSecondaryRegistration::First(capture) = &self.registration
+            && capture.is_pending()
+        {
+            return true;
+        }
+        self.registration.get().is_some_and(|captured| {
+            manager
+                .get_environment(&self.rejection.environment_id)
+                .is_some_and(|current| Arc::ptr_eq(&captured, &current))
+        })
     }
 
     /// Existing children must not keep a more permissive inherited configuration.
@@ -3264,6 +3288,8 @@ pub(crate) struct InheritedDefaultSecondary {
     selection: TurnEnvironmentSelection,
     authority: CancellationToken,
     eviction_transfer: Option<Arc<EvictionAuthorityTransfer>>,
+    // Set only when the fork's explicit history agrees with the captured workspace.
+    fork_selection: bool,
     // Retain the worker restriction across descendant and eviction snapshots.
     worker_permission_profile: Option<PermissionProfileSnapshot>,
 }
@@ -3323,6 +3349,7 @@ impl InheritedDefaultSecondary {
             selection,
             authority,
             eviction_transfer: None,
+            fork_selection: false,
         }
     }
 
@@ -3348,6 +3375,7 @@ impl InheritedDefaultSecondary {
         });
         Some(Self {
             worker_permission_profile: original.worker_permission_profile.clone(),
+            fork_selection: original.fork_selection,
             original,
             selection,
             authority,
@@ -3646,6 +3674,37 @@ impl TurnEnvironmentSnapshot {
         true
     }
 
+    /// An independent fork starts with live child verifiers, but must save the
+    /// parent's explicit worker requests so a cold resume can verify them again.
+    pub(crate) fn retain_fork_selections(&mut self, requests: &[TurnEnvironmentRequest]) {
+        let Some((primary, workers)) = requests.split_first() else {
+            return;
+        };
+        if primary.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
+            || primary.config != EnvironmentConfigState::FromThread
+        {
+            return;
+        }
+        for inherited in &mut self.inherited_default_secondaries {
+            let original = &inherited.original;
+            let mut request = original.rejection.clone().into_request();
+            request.config = EnvironmentConfigState::FromThread;
+            inherited.fork_selection = inherited.eviction_transfer.is_none()
+                && !inherited.authority.is_cancelled()
+                && !original.revoked.is_cancelled()
+                && (original.fork_selection
+                    || (original.owns_registration_capture
+                        && original.inherited_config.is_none()
+                        && original.eviction_authority.is_none()
+                        && original.worker_permission_profile.is_none()))
+                && inherited.worker_permission_profile.is_none()
+                && original.registration_is_current_or_pending()
+                && inherited.selection.has_same_workspace(&original.rejection)
+                && original.rejection.selected_capability_roots == Default::default()
+                && workers.contains(&request);
+        }
+    }
+
     /// Derives independent child verifiers bounded by the parent's captured configuration.
     pub(crate) fn child_default_secondaries(
         &self,
@@ -3736,6 +3795,7 @@ impl TurnEnvironmentSnapshot {
                     .map(|transfer| Arc::clone(&transfer.owner));
                 child.eviction_authority = Some(policy);
                 child.owns_registration_capture = false;
+                child.fork_selection = inherited.fork_selection;
                 Some(DefaultSecondaryEnvironment::InitiallyUnavailable(Arc::new(
                     child,
                 )))
