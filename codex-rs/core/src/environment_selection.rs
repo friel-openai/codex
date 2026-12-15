@@ -3369,15 +3369,32 @@ pub(crate) fn repeats_concrete_permissions(
     }) {
         return false;
     }
-    let mut seen = HashSet::new();
-    let count = entries.len();
-    entries.retain(|entry| {
-        !matches!(entry.path, FileSystemPath::Path { .. }) || seen.insert(entry.clone())
-    });
-    let mut paths = HashSet::new();
-    entries.len() < count
-        && entries.iter().all(|entry| paths.insert(&entry.path))
-        && parent == *child
+    let PermissionProfile::Managed {
+        file_system: ManagedFileSystemPermissions::Restricted { entries: saved, .. },
+        ..
+    } = child
+    else {
+        return false;
+    };
+    if entries.len() <= saved.len() {
+        return false;
+    }
+
+    // Older children can already repeat read-only metadata paths. Retain
+    // their full ordered list; skip only extra copies in the parent.
+    let mut seen = HashMap::new();
+    for entry in std::mem::take(entries) {
+        if let Some(previous) = seen.insert(entry.path.clone(), entry.clone()) {
+            if entry != previous || !matches!(entry.path, FileSystemPath::Path { .. }) {
+                return false;
+            }
+            if saved.get(entries.len()) != Some(&entry) {
+                continue;
+            }
+        }
+        entries.push(entry);
+    }
+    parent == *child
 }
 
 /// Restricts a built-in workspace profile to the grants present in both snapshots.
