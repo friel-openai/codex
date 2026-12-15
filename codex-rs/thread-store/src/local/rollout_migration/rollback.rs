@@ -74,7 +74,7 @@ pub(super) fn drop_last_n_user_turns(history: &mut Vec<ResponseItemEnvelope>, nu
     let user_positions = history
         .iter()
         .enumerate()
-        .filter_map(|(index, item)| counts_as_boundary(&item.item).then_some(index))
+        .filter_map(|(index, item)| counts_as_boundary(item).then_some(index))
         .collect::<Vec<_>>();
     let Some(&first_turn_index) = user_positions.first() else {
         return;
@@ -87,7 +87,13 @@ pub(super) fn drop_last_n_user_turns(history: &mut Vec<ResponseItemEnvelope>, nu
     };
     let acceptance_boundary =
         RetainedInputSource::from(history[cut_index].metadata.as_ref()).acceptance_order();
-    while cut_index > first_turn_index && is_pre_turn_context_update(&history[cut_index - 1].item) {
+    while cut_index > first_turn_index
+        && !history[cut_index - 1]
+            .metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.realtime_session_end_input)
+        && is_pre_turn_context_update(&history[cut_index - 1].item)
+    {
         cut_index -= 1;
     }
     history.truncate(cut_index);

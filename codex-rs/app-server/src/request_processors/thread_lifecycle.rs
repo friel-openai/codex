@@ -1095,7 +1095,7 @@ async fn handle_pending_thread_resume_request(
                 .iter_mut()
                 .flat_map(|page| &mut page.data),
         );
-        if let Err(error) = restore_evicted_agent_text(store, conversation_id, turn, stored).await {
+        if let Err(error) = restore_evicted_payloads(store, conversation_id, turn, stored).await {
             pending.timings.listener_composing();
             pending.timings.report(/*response_prepared*/ false);
             outgoing.send_error(pending.request_id, error).await;
@@ -1249,6 +1249,7 @@ async fn handle_pending_thread_resume_request(
     let cwd = match thread_cwd_for_api(config_snapshot.cwd()) {
         Ok(cwd) => cwd,
         Err(error) => {
+            pending.timings.report(/*response_prepared*/ false);
             outgoing.send_error(request_id, error).await;
             return;
         }
@@ -1295,6 +1296,11 @@ async fn handle_pending_thread_resume_request(
         turns_backwards_cursor,
         items_backwards_cursor,
     };
+    // Retire the previous replay before the new response can reach this client.
+    // The connection retains the receipt for any write already queued.
+    let stopped = thread_state_manager
+        .begin_resume_replay(conversation_id, connection_id)
+        .await;
     crate::thread_state::ThreadResumeTimings::measure(
         &mut pending.timings.response_send,
         outgoing.send_response_with_thread_originator(request_id, response, originator),

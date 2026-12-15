@@ -14,7 +14,6 @@ use crate::exec::capture_sandbox_request;
 use crate::spawn::CODEX_SANDBOX_ENV_VAR;
 use crate::spawn::CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR;
 use codex_file_system::FileSystemSandboxContext;
-use codex_network_proxy::EnvironmentProxyLease;
 use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -53,10 +52,6 @@ pub struct ExecRequest {
     launch: SandboxExecRequest,
     pub(crate) exec_server_env_config: Option<ExecServerEnvConfig>,
     pub(crate) exec_server_shell_snapshot: Option<codex_exec_server::ShellSnapshotRequest>,
-    pub network: Option<NetworkProxy>,
-    pub network_environment_id: Option<String>,
-    /// Keeps environment-specific proxy listeners alive for this execution.
-    pub(crate) environment_proxy_lease: Option<EnvironmentProxyLease>,
     pub expiration: ExecExpiration,
     pub capture_policy: ExecCapturePolicy,
     pub windows_sandbox_workspace_roots: Vec<AbsolutePathBuf>,
@@ -150,15 +145,21 @@ impl ExecRequest {
         let cwd = PathUri::from_abs_path(&cwd);
         let windows_sandbox_policy_cwd = cwd.clone();
         Self {
-            command,
-            native_program: None,
-            cwd,
-            env,
-            exec_server_env_config: None,
-            exec_server_shell_snapshot: None,
-            network,
-            network_environment_id,
-            environment_proxy_lease: None,
+            launch: SandboxExecRequest {
+                native_program: None,
+                command,
+                cwd,
+                env,
+                network: None,
+                network_environment_id: None,
+                environment_proxy_lease: None,
+                sandbox,
+                sandbox_policy_cwd: windows_sandbox_policy_cwd,
+                windows_sandbox_level,
+                permission_profile,
+                arg0,
+                sandbox_override: SandboxOverride::NoOverride,
+            },
             expiration,
             capture_policy,
             windows_sandbox_workspace_roots,
@@ -279,15 +280,7 @@ impl ExecRequest {
             env.insert(CODEX_SANDBOX_ENV_VAR.to_string(), "seatbelt".to_string());
         }
         Ok(Self {
-            command,
-            native_program,
-            cwd,
-            env,
-            exec_server_env_config: None,
-            exec_server_shell_snapshot: None,
-            network,
-            network_environment_id,
-            environment_proxy_lease: None,
+            launch: request,
             expiration,
             capture_policy,
             windows_sandbox_workspace_roots,

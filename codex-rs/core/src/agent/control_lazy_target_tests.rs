@@ -140,6 +140,7 @@ async fn queue_only_delivery_restores_cold_indexed_recipient_without_starting_tu
             input: crate::AgentInput::Message {
                 message: AgentMessage::Plaintext("queued after restart".to_string()),
                 mode: MessageDeliveryMode::QueueOnly,
+                source_tool_call_id: None,
             },
             start_options: TurnStartOptions {
                 parent_turn_id: Some("must-not-wake-child".to_string()),
@@ -212,6 +213,7 @@ async fn loaded_unregistered_id_allows_inspection_and_user_input_but_not_agent_m
             input: crate::AgentInput::Message {
                 message: AgentMessage::Plaintext("not a member".to_string()),
                 mode: MessageDeliveryMode::QueueOnly,
+                source_tool_call_id: None,
             },
             start_options: Default::default(),
         })

@@ -254,6 +254,7 @@ fn powershell_command(script: &str, path: &Path) -> anyhow::Result<SandboxExecRe
         ]),
         network: None,
         network_environment_id: None,
+        environment_proxy_lease: None,
         sandbox: SandboxType::None,
         windows_sandbox_level: WindowsSandboxLevel::Disabled,
         permission_profile: PermissionProfile::Disabled,

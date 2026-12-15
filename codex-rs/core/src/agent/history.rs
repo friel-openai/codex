@@ -48,7 +48,6 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_thread_store::LoadThreadHistoryParams;
-use codex_thread_store::ReadThreadParams;
 use std::sync::Arc;
 
 fn sanitize_forked_rollout_item(
@@ -111,6 +110,9 @@ fn sanitize_forked_rollout_item(
                 }
             }
             compacted.guardian_history = None;
+            // Reconstruction prefers migration replay over the ordinary retained context.
+            // Neither the parent's authorization nor its review transcript belongs to the child.
+            compacted.retained_context_replay = None;
             compacted.retained_context = version
                 .uses_v2_runtime()
                 .then(codex_history::RetainedContext::default);
@@ -797,75 +799,9 @@ pub(super) async fn prepare_forked_history(
         true
     };
     forked_rollout_items.retain_mut(|item| {
-        let keep = (preserve_fork_prefix && matches!(item, RolloutItem::ResponseItem(_)))
-            || keep_forked_rollout_item(item, preserve_context_baselines);
-        if !keep
-            || destination_history_mode == Some(ThreadHistoryMode::Paginated)
-                && matches!(
-                    &*item,
-                    RolloutItem::EventMsg(
-                        EventMsg::ItemCompleted(_)
-                            | EventMsg::TokenCount(_)
-                            | EventMsg::ThreadGoalUpdated(_)
-                            | EventMsg::ThreadSettingsApplied(_),
-                    )
-                )
-        {
-            return false;
-        }
-
-        match item {
-            RolloutItem::ResponseItem(response_item) => {
-                retain_forked_item(response_item, &mut replaced_parent_developer_instructions)
-            }
-            RolloutItem::Compacted(compacted) => {
-                // This compaction becomes part of the subagent's initial history. Rewrite its
-                // metadata to describe the child rather than the parent.
-                compacted.latest_token_usage_record = None;
-                if let Some(resume_metadata) = &mut compacted.resume_metadata {
-                    resume_metadata.multi_agent_version = Some(multi_agent_version);
-                    resume_metadata.turn_attribution = None;
-                    if !preserve_context_baselines {
-                        resume_metadata.previous_turn_settings = None;
-                    }
-                }
-                // Parent-local review evidence must not become the child's authorization.
-                // Root user authorization is collected separately by the host.
-                compacted.guardian_history = None;
-                compacted.retained_context_replay = None;
-                // Only V2 fetches root authorization live. Its local scope starts known-empty;
-                // V1 must remain incomplete when inherited authorization has been stripped.
-                compacted.retained_context = (multi_agent_version == MultiAgentVersion::V2)
-                    .then(codex_history::RetainedContext::default);
-                if let Some(replacement_history) = compacted.replacement_history.as_mut() {
-                    // Matches before this checkpoint cannot survive its replacement history.
-                    replaced_parent_developer_instructions = false;
-                    replacement_history.retain_mut(|response_item| {
-                        retain_forked_item(
-                            response_item,
-                            &mut replaced_parent_developer_instructions,
-                        )
-                    });
-                }
-                true
-            }
-            RolloutItem::WorldState(world_state) => {
-                if multi_agent_version == MultiAgentVersion::V2 {
-                    world_state.state.remove("multi_agent_usage_hint");
-                }
-                true
-            }
-            RolloutItem::RealtimeItem(_) => false,
-            RolloutItem::DynamicToolsUpdated { .. }
-            | RolloutItem::RolloutReference(_)
-            | RolloutItem::EventMsg(_)
-            | RolloutItem::SessionMeta(_)
-            | RolloutItem::TurnContext(_)
-            | RolloutItem::InterAgentCommunication(_)
-            | RolloutItem::InterAgentCommunicationMetadata { .. } => true,
-            RolloutItem::RetainedContext(_)
-            | RolloutItem::TokenUsageRecord(_)
-            | RolloutItem::SecurityRiskScore(_) => false,
+        if matches!(item, RolloutItem::Compacted(checkpoint) if checkpoint.replacement_history.is_some()) {
+            // Matches before this checkpoint cannot survive its replacement history.
+            replaced_parent_developer_instructions = false;
         }
         sanitize_forked_rollout_item(
             item,
@@ -958,4 +894,52 @@ pub(super) async fn prepare_forked_history(
             .with_forked_from_ordinal_exclusive(forked_from_ordinal_exclusive),
         source_reservation,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codex_history::CompactedItem;
+    use codex_history::RetainedContextReplay;
+
+    #[test]
+    fn agent_prefix_drops_parent_review_replay_without_changing_the_child_or_source() {
+        let mut checkpoint: CompactedItem =
+            serde_json::from_value(serde_json::json!({"message": ""})).unwrap();
+        checkpoint.retained_context_replay = Some(RetainedContextReplay {
+            legacy: Default::default(),
+            thread_owned_worker: Default::default(),
+            thread_owned_root: Default::default(),
+            review_input: None,
+            resolved_review_input: None,
+        });
+        let mut private = ResponseItemEnvelope::new(ResponseItem::Other);
+        private.metadata.get_or_insert_default().retain_in_children = Some(false);
+        let checkpoint = RolloutItem::Compacted(Box::new(checkpoint));
+        let source = Arc::new(vec![
+            RolloutItem::ResponseItem(private),
+            checkpoint.clone(),
+            checkpoint,
+        ]);
+        let mut child = Arc::clone(&source);
+        let inherited = sanitize_agent_fork_prefix(
+            Arc::make_mut(&mut child),
+            /*prefix_len*/ 2,
+            MultiAgentVersion::V2,
+        );
+        assert_eq!(inherited, 1);
+        let [
+            RolloutItem::Compacted(parent),
+            RolloutItem::Compacted(local),
+        ] = child.as_slice()
+        else {
+            panic!("only the two checkpoints should remain");
+        };
+        assert!(parent.retained_context_replay.is_none());
+        assert!(local.retained_context_replay.is_some());
+        let RolloutItem::Compacted(original) = &source[1] else {
+            panic!("expected the original parent checkpoint");
+        };
+        assert_eq!(original, local);
+    }
 }
