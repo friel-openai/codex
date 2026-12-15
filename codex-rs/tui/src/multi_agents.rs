@@ -954,6 +954,8 @@ mod tests {
                     status,
                     sender_thread_id: sender_thread_id.to_string(),
                     receiver_thread_ids: Vec::new(),
+                    receiver_agent_nickname: None,
+                    receiver_agent_role: None,
                     prompt: None,
                     model: None,
                     reasoning_effort: None,

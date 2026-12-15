@@ -66,7 +66,11 @@ async fn invalidated_late_publication_revokes_captured_worker(disabled_required:
     };
     let (session, turn) = make_session_and_context().await;
     let session = Arc::new(session);
-    let _refresh = session.mcp_refresh.acquire().await.expect("refresh permit");
+    let _refresh = session
+        .mcp_refresh
+        .acquire("test")
+        .await
+        .expect("refresh permit");
     let _ = session.mcp_refresh.take_pending();
     let remote = Arc::new(
         codex_exec_server::Environment::create_for_tests(Some(format!("ws://{address}")))

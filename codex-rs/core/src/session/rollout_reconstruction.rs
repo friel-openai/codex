@@ -280,7 +280,10 @@ fn select_rollout_replay(rollout_items: &[RolloutItem]) -> RolloutReplaySelectio
         .iter()
         .rev()
         .filter_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => Some(event.turn_id.as_str()),
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => Some(event.turn_id.as_str()),
             RolloutItem::DynamicToolsUpdated { .. }
             | RolloutItem::SessionMeta(_)
             | RolloutItem::ResponseItem(_)
@@ -294,7 +297,7 @@ fn select_rollout_replay(rollout_items: &[RolloutItem]) -> RolloutReplaySelectio
             | RolloutItem::RealtimeItem(_)
             | RolloutItem::Compacted(_)
             | RolloutItem::RolloutReference(_)
-            | RolloutItem::EventMsg(_) => None,
+            | RolloutItem::EventMsg { event: _, .. } => None,
         })
         .peekable();
     let mut last_started_turn_id = None;
@@ -389,11 +392,17 @@ fn select_rollout_replay(rollout_items: &[RolloutItem]) -> RolloutReplaySelectio
                     });
                 }
             }
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(rollback)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadRolledBack(rollback),
+                ..
+            } => {
                 pending_rollback_turns = pending_rollback_turns
                     .saturating_add(usize::try_from(rollback.num_turns).unwrap_or(usize::MAX));
             }
-            RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnComplete(event),
+                ..
+            } => {
                 // Stop hooks can finish after a newer turn has started.
                 if !turn_ids_are_compatible(preceding_turn_id, Some(event.turn_id.as_str())) {
                     late_completed_turn_ids.insert(event.turn_id.as_str());
@@ -408,7 +417,10 @@ fn select_rollout_replay(rollout_items: &[RolloutItem]) -> RolloutReplaySelectio
                     active_segment.turn_id = Some(event.turn_id.clone());
                 }
             }
-            RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnAborted(event),
+                ..
+            } => {
                 if !turn_ids_are_compatible(preceding_turn_id, event.turn_id.as_deref()) {
                     continue;
                 }
@@ -425,7 +437,10 @@ fn select_rollout_replay(rollout_items: &[RolloutItem]) -> RolloutReplaySelectio
                     });
                 }
             }
-            RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::UserMessage(_),
+                ..
+            } => {
                 let active_segment =
                     active_segment.get_or_insert_with(ActiveReplaySegment::default);
                 active_segment.counts_as_user_turn = true;
@@ -462,7 +477,10 @@ fn select_rollout_replay(rollout_items: &[RolloutItem]) -> RolloutReplaySelectio
                     active_segment.get_or_insert_with(ActiveReplaySegment::default);
                 active_segment.world_state_replay.push(item);
             }
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => {
                 started_turn_ids.next();
                 last_started_turn_id.get_or_insert_with(|| event.turn_id.clone());
                 // Startup can be suspended before any input or context is written.
@@ -515,7 +533,7 @@ fn select_rollout_replay(rollout_items: &[RolloutItem]) -> RolloutReplaySelectio
                     active_segment.get_or_insert_with(ActiveReplaySegment::default);
                 active_segment.counts_as_user_turn = true;
             }
-            RolloutItem::EventMsg(_)
+            RolloutItem::EventMsg { event: _, .. }
             | RolloutItem::DynamicToolsUpdated { .. }
             | RolloutItem::RolloutReference(_)
             | RolloutItem::SessionMeta(_)

@@ -655,16 +655,23 @@ impl ModernRollbackPlanner {
                     candidate.resume_metadata.multi_agent_version = Some(version);
                 }
             }
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => {
                 candidate.owned_records.push(record_index);
                 candidate.resume_metadata.last_started_turn_id = Some(event.turn_id.clone());
             }
-            RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::UserMessage(_),
+                ..
+            } => {
                 candidate.owned_records.push(record_index);
             }
-            RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
-                if matches!(&event.item, TurnItem::UserMessage(_)) =>
-            {
+            RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } if matches!(&event.item, TurnItem::UserMessage(_)) => {
                 candidate.owned_records.push(record_index);
             }
             RolloutItem::DynamicToolsUpdated { .. }
@@ -680,7 +687,7 @@ impl ModernRollbackPlanner {
             | RolloutItem::RolloutReference(_)
             | RolloutItem::TokenUsageRecord(_)
             | RolloutItem::SecurityRiskScore(_)
-            | RolloutItem::EventMsg(_) => {}
+            | RolloutItem::EventMsg { event: _, .. } => {}
             RolloutItem::Compacted(_) => unreachable!("compactions replace the candidate above"),
         }
     }

@@ -115,15 +115,20 @@ pub(crate) fn match_segment_state_checkpoint(
     {
         return SegmentStateCheckpointMatch::Invalid;
     }
-    let Some(RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(thread_settings))) =
-        newer.next()
+    let Some(RolloutItem::EventMsg {
+        event: EventMsg::ThreadSettingsApplied(thread_settings),
+        ..
+    }) = newer.next()
     else {
         return SegmentStateCheckpointMatch::Invalid;
     };
     if !complete_thread_settings(&thread_settings.thread_settings)
         || !matches!(
             newer.next(),
-            Some(RolloutItem::EventMsg(EventMsg::TokenCount(_)))
+            Some(RolloutItem::EventMsg {
+                event: EventMsg::TokenCount(_),
+                ..
+            })
         )
     {
         return SegmentStateCheckpointMatch::Invalid;
@@ -163,15 +168,20 @@ pub fn validated_segment_state_checkpoint<'a>(
         }
         index += 1;
     }
-    let Some(RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(thread_settings))) =
-        newer_items_chronological.get(index)
+    let Some(RolloutItem::EventMsg {
+        event: EventMsg::ThreadSettingsApplied(thread_settings),
+        ..
+    }) = newer_items_chronological.get(index)
     else {
         return None;
     };
     if !complete_thread_settings(&thread_settings.thread_settings)
         || !matches!(
             newer_items_chronological.get(index + 1),
-            Some(RolloutItem::EventMsg(EventMsg::TokenCount(_)))
+            Some(RolloutItem::EventMsg {
+                event: EventMsg::TokenCount(_),
+                ..
+            })
         )
     {
         return None;

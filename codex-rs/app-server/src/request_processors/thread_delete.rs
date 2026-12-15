@@ -54,6 +54,9 @@ impl ThreadRequestProcessor {
 
         self.validate_root_thread_delete(thread_id, thread_ids.len() > 1)
             .await?;
+        // A saved side chat has its own registry. The parent handle deliberately
+        // excludes identities outside the parent's spawn tree, even if attached.
+        let mut memberships = vec![current_agent_membership];
         let local_store = self
             .thread_store
             .as_any()
@@ -90,23 +93,44 @@ impl ThreadRequestProcessor {
                     "Thread {child} is an attachment outside the TUI sidebar for {thread_id}. Remove it before deleting the conversation."
                 )));
             }
-            for id in self.thread_manager.list_agent_subtree_thread_ids(child).await
-                .map_err(|err| internal_error(format!("failed to list spawned descendants for thread id {child}: {err}")))? {
-                if !thread_ids.contains(&id) {
-                    thread_ids.push(id);
+            if thread_ids.contains(&child) {
+                continue;
+            }
+            let membership = self
+                .thread_manager
+                .prepare_current_agent_membership_eviction(child)
+                .await
+                .map_err(|err| {
+                    internal_error(format!(
+                        "failed to prepare side chat {child} for delete: {err}"
+                    ))
+                })?;
+            thread_ids.extend_from_slice(membership.candidate_thread_ids());
+            memberships.push(membership);
+        }
+        let mut captured = Vec::new();
+        let mut seen = HashSet::new();
+        for membership in &memberships {
+            for id in membership
+                .current_ids_with_current_only_descendants(membership.candidate_thread_ids())
+            {
+                if !seen.insert(id) {
+                    return Err(invalid_request(format!(
+                        "overlapping thread ownership for {id}"
+                    )));
                 }
+                captured.push((id, membership));
             }
         }
-        let captured_thread_ids =
-            current_agent_membership.current_ids_with_current_only_descendants(&thread_ids);
+        let captured_thread_ids = captured.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         if let Some(store) = local_store {
             store
                 .preflight_delete_threads(&captured_thread_ids, includes_saved_side_chats)
                 .await
                 .map_err(thread_store_delete_error)?;
         }
-        for thread_id_to_delete in captured_thread_ids.iter().copied() {
-            let identity_preserved = current_agent_membership
+        for (thread_id_to_delete, membership) in captured {
+            let identity_preserved = membership
                 .unload_candidate_runtime_preserving_identity(thread_id_to_delete)
                 .await
                 .map_err(|err| {
@@ -150,16 +174,15 @@ impl ThreadRequestProcessor {
         } else {
             delete_outcome.deleted_thread_ids.as_slice()
         };
-        let reconciled_thread_ids = current_agent_membership
-            .current_ids_with_current_only_descendants(reconciliation_seeds);
-
-        if let Err(err) = current_agent_membership
-            .evict_exact(&reconciled_thread_ids)
-            .await
-        {
-            warn!(
-                "deleted thread {thread_id} and retired its current identities, but runtime shutdown reported an error: {err}"
-            );
+        let mut reconciled_thread_ids = Vec::new();
+        for membership in memberships {
+            let ids = membership.current_ids_with_current_only_descendants(reconciliation_seeds);
+            if let Err(err) = membership.evict_exact(&ids).await {
+                warn!(
+                    "deleted thread {thread_id} and retired its current identities, but runtime shutdown reported an error: {err}"
+                );
+            }
+            reconciled_thread_ids.extend(ids);
         }
 
         deleted_thread_ids.extend(
