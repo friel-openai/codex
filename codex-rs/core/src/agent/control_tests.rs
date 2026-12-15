@@ -14144,7 +14144,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
             .contains("pending delivery")
     );
     drop(pending_submission);
-    let messages = ["first queued message", "second queued message"].map(|text| {
+    let mut messages = ["first queued message", "second queued message"].map(|text| {
         InterAgentCommunication::new(
             AgentPath::root(),
             AgentPath::root(),
@@ -14153,7 +14153,11 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
             false,
         )
     });
-    for message in &messages {
+    for (index, message) in messages.iter_mut().enumerate() {
+        message.id = Some(ResponseItemId::with_suffix(
+            "amsg",
+            &format!("root-{index}"),
+        ));
         original_control
             .send_inter_agent_communication(
                 original.thread_id,
@@ -14193,6 +14197,18 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
             .map(|message| crate::session::TurnInput::InterAgentCommunication(message.into()))
             .collect::<Vec<_>>()
     );
+    // The fixture consumed the mailbox directly, without the normal history writer.
+    let db = original
+        .thread
+        .session
+        .state_db()
+        .expect("persistent queue");
+    for message in &messages {
+        db.thread_queue()
+            .confirm_native_mail(original.thread_id, message.id.as_deref().unwrap())
+            .await
+            .unwrap();
+    }
     // Ownership transfer must preserve an already-retained instruction snapshot;
     // ordinary residency eviction does not capture applied instructions itself.
     original_control
@@ -14221,7 +14237,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
     drop(reserved);
     drop(membership);
     assert_thread_not_loaded(&harness.manager, child.thread_id).await;
-    let retained_messages = vec![
+    let mut retained_messages = vec![
         messages[0].clone(),
         messages[1].clone(),
         InterAgentCommunication::new(
@@ -14240,7 +14256,11 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
             false,
         ),
     ];
-    for message in &retained_messages {
+    for (index, message) in retained_messages.iter_mut().enumerate() {
+        message.id = Some(ResponseItemId::with_suffix(
+            "amsg",
+            &format!("child-{index}"),
+        ));
         original_control
             .send_inter_agent_communication(
                 child.thread_id,
@@ -14279,10 +14299,17 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
             .mailboxes
             .take(child.thread_id, |_| true),
         retained_messages
-            .into_iter()
+            .iter()
+            .cloned()
             .map(crate::PendingAgentMessage::from)
             .collect::<Vec<_>>()
     );
+    for message in &retained_messages {
+        db.thread_queue()
+            .confirm_native_mail(child.thread_id, message.id.as_deref().unwrap())
+            .await
+            .unwrap();
+    }
     assert!(
         original_control
             .runtime
