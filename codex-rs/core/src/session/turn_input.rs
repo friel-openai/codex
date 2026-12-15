@@ -614,7 +614,6 @@ async fn start_or_steer(
             else {
                 unreachable!("explicit user input can enter Plan mode");
             };
-            crate::goal_supervisor::invalidate_snooze_for_new_user_turn(session).await;
             turn_context
                 .turn_metadata_state
                 .apply_start_responsesapi_client_metadata(responsesapi_client_metadata);
@@ -639,9 +638,27 @@ async fn start_or_steer(
                     .await,
                 );
             }
-            Ok(session
+            let receipt = match task_input.first() {
+                Some(item) => {
+                    session
+                        .accept_independent_mail(item, &turn_context.sub_id)
+                        .await?
+                }
+                None => None,
+            };
+            if receipt.as_ref().is_some_and(|receipt| !receipt.inserted) {
+                return Ok(TurnInputSubmission::Accepted);
+            }
+            crate::goal_supervisor::invalidate_snooze_for_new_user_turn(session).await;
+            let result = session
                 .spawn_task(turn_context, task_input, RegularTask::new())
-                .await)
+                .await;
+            // Shutdown can win after the durable insert but before task registration.
+            // A sender must not interpret an accepted message as safe to resubmit.
+            if receipt.is_some() && matches!(result, TurnInputSubmission::NotSubmitted { .. }) {
+                return Ok(TurnInputSubmission::Accepted);
+            }
+            Ok(result)
         }
         outcome => Ok(outcome),
     }
@@ -1283,6 +1300,11 @@ impl Session {
         };
         self.save_text_steer_receipt(&active_task.turn_context, &input)
             .await?;
+        if let Some(receipt) = self.accept_independent_mail(&input, active_turn_id).await?
+            && !receipt.inserted
+        {
+            return Ok(TurnInputSubmission::Accepted);
+        }
         active_task
             .turn_context
             .turn_metadata_state

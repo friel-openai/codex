@@ -4109,7 +4109,7 @@ impl ThreadManagerState {
         parent_turn_id: Option<String>,
         root_turn_id: Option<String>,
         residency_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
-        message_delivery: Option<crate::agent_communication::MessageDelivery>,
+        mail: Option<crate::session::native_mail::MailSubmission>,
     ) -> CodexResult<String> {
         if let Some(ops_log) = &self.ops_log
             && let Ok(mut log) = ops_log.lock()
@@ -4124,8 +4124,8 @@ impl ThreadManagerState {
                 /*trace*/ None,
                 parent_turn_id,
                 root_turn_id,
-                residency_guard,
-                message_delivery,
+                residency_guard.map(Arc::new),
+                mail,
             )
             .await
     }
