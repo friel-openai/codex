@@ -1915,12 +1915,23 @@ impl SessionIo {
         request: impl Into<WithTurnExtensionData<TurnInputRequest<ResolvedUserInput>>>,
         mode: TurnInputMode,
     ) -> CodexResult<TurnInputSubmission> {
+        self.submit_turn_input_pinned(request.into(), mode, None)
+            .await
+    }
+
+    /// The submission owns the pin even if its caller stops waiting for a reply.
+    pub(crate) async fn submit_turn_input_pinned(
+        &self,
+        request: WithTurnExtensionData<TurnInputRequest<ResolvedUserInput>>,
+        mode: TurnInputMode,
+        residency_guard: Option<Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
+    ) -> CodexResult<TurnInputSubmission> {
         let id = new_submission_id();
         let (reply_tx, reply_rx) = oneshot::channel();
         let WithTurnExtensionData {
             mut request,
             turn_extension_init,
-        } = request.into();
+        } = request;
         let trace = request.trace.take();
         self.submit_with_id(Box::new(Submission {
             id,
@@ -1933,7 +1944,7 @@ impl SessionIo {
             turn_extension_init,
             parent_turn_id: None,
             root_turn_id: None,
-            residency_guard: None,
+            residency_guard,
             message_delivery: None,
         }))
         .await?;
