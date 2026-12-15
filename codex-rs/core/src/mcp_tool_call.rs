@@ -530,10 +530,19 @@ async fn handle_approved_mcp_tool_call(
             crate::tools::context::ToolCallSource::Direct
                 | crate::tools::context::ToolCallSource::DirectPlaintextMessage
         );
-    let timing = &turn_context.turn_timing_state;
-    let admit = || {
-        // The actor or review requirements may have changed during argument preparation.
-        approval_application.validate_grant(sess, turn_context)?;
+    let approval_application = Arc::new(approval_application);
+    let admission_approval = Arc::clone(&approval_application);
+    let admission_session = Arc::clone(sess);
+    let admission_turn = Arc::clone(&step_context.turn);
+    let admission_token = cancellation_token.clone();
+    let admission_call_id = call_id.clone();
+    let resource_uri = metadata.apps_resource_uri().map(str::to_owned);
+    let admit = move || {
+        let sess = &admission_session;
+        let turn_context = &admission_turn;
+        let timing = &turn_context.turn_timing_state;
+        // Revalidate after preparing arguments and acquiring the pooled wire.
+        admission_approval.validate_grant(sess, turn_context)?;
         let reason = sess
             .tool_start_denial()
             .map_err(|error| McpAdmissionError(FunctionCallError::Fatal(error.to_string())))?;
@@ -545,16 +554,16 @@ async fn handle_approved_mcp_tool_call(
         }
         if is_direct_apps_call
             && timing.has_pending_direct_apps_tool_start()
-            && let Some(resource_uri) = metadata.apps_resource_uri()
+            && let Some(resource_uri) = resource_uri.as_deref()
         {
             timing.observe_direct_apps_tool_start(
                 DirectToolStartCandidate {
                     thread_id: sess.thread_id,
                     turn_id: &turn_context.sub_id,
-                    call_id: call_id.as_str(),
+                    call_id: admission_call_id.as_str(),
                     resource_uri,
                 },
-                cancellation_token,
+                &admission_token,
             );
         }
         Ok(())
@@ -590,7 +599,7 @@ async fn handle_approved_mcp_tool_call(
                         decision,
                         grant,
                         policy,
-                    } = &approval_application
+                    } = approval_application.as_ref()
                     {
                         if let Some(key) = grant {
                             if *decision == ReviewDecision::ApprovedForSession {
