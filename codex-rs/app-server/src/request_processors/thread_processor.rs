@@ -4708,6 +4708,18 @@ impl ThreadRequestProcessor {
             .await
             .map_err(thread_read_view_error)?
         };
+        if physical_history_mode == ThreadHistoryMode::Paginated
+            && parsed_cursor.is_none()
+            && physical_session_meta.forked_from_id.is_some()
+            && physical_session_meta
+                .history_base
+                .is_some_and(|base| base.thread_id != physical_session_meta.id)
+            && history_window.has_older_reference
+        {
+            // A bounded fork prefix cannot establish ownership or all updates to a split turn.
+            // The store resolves the source lineage and its cutoff before returning the page.
+            return Ok(None);
+        }
         let has_live_running_thread = match loaded_thread.as_ref() {
             Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
             None => false,
@@ -5678,6 +5690,11 @@ impl ThreadRequestProcessor {
         // Reference expansion still validates ancestors; publication readers remain strict.
         let (active_lines, _, _) =
             codex_rollout::RolloutRecorder::load_rollout_lines(rollout_path).await?;
+        let cross_thread_history_base = active_lines.first().is_some_and(|line| {
+            matches!(&line.item, RolloutItem::SessionMeta(meta)
+                if meta.meta.forked_from_id.is_some()
+                    && meta.meta.history_base.is_some_and(|base| base.thread_id != meta.meta.id))
+        });
         if matches!(sort_direction, SortDirection::Asc) && cursor.is_none() {
             return Ok(LegacyHistoryWindow {
                 items: codex_rollout::materialize_recent_rollout_lines_from(
@@ -5853,7 +5870,7 @@ impl ThreadRequestProcessor {
             {
                 return Ok(LegacyHistoryWindow {
                     items,
-                    has_older_reference: cursor.is_some()
+                    has_older_reference: (cursor.is_some() || cross_thread_history_base)
                         && materialized.has_older_reference
                         && matches!(sort_direction, SortDirection::Desc),
                 });
