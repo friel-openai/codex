@@ -467,7 +467,7 @@ async fn embedded_legacy_resume_does_not_reenter_rollout_maintenance_lock() -> R
     poison_legacy_rollout_for_goal_supervisor_repair(codex_home.path(), filename_ts, thread_id)?;
     let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
     app_server.remember_thread_history_mode(thread_id, ThreadHistoryMode::Legacy);
-    let local_settings = crate::local_settings::LocalSettings::from(&config);
+    let local_settings = crate::test_support::client_settings(&config);
 
     let resumed = tokio::time::timeout(
         Duration::from_secs(10),

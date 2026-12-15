@@ -86,6 +86,7 @@ pub(super) async fn apply_projection_batch(
         thread_history::apply_projection(
             store,
             root,
+            /*rollout_path*/ None,
             start_offset,
             end_offset,
             /*initial_ordinal*/ 0,
@@ -96,6 +97,7 @@ pub(super) async fn apply_projection_batch(
     thread_history::apply_projection(
         store,
         rollout_id,
+        /*rollout_path*/ None,
         start_offset,
         end_offset,
         /*initial_ordinal*/ 0,

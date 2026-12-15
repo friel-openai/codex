@@ -802,10 +802,6 @@ impl ContextManager {
             .map(|snapshot| WorldStateItem::full(snapshot.into_object()))
     }
 
-    pub(crate) fn world_state_baseline(&self) -> Option<WorldStateSnapshot> {
-        self.world_state_baseline.clone()
-    }
-
     pub(crate) fn set_token_usage_full(&mut self, context_window: i64) {
         match &mut self.token_info {
             Some(info) => info.fill_to_context_window(context_window),
@@ -1291,6 +1287,8 @@ impl ContextManager {
         // payload identities avoid comparing the full transcript at every fork checkpoint.
         let Self {
             context_ids,
+            // Only the live history has a notifier. Fork snapshots compare revisions below.
+            guardian_evidence_changes: _,
             sampling,
             restored_through_sequence,
             items,
