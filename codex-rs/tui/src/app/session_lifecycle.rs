@@ -896,6 +896,9 @@ impl App {
         let is_replay_only = mode != SelectionMode::Live;
         if pending_profile_on_unavailable_thread && !is_replay_only && session_verified {
             self.threads.pending_server_profiles.remove(&thread_id);
+            self.threads.overview
+                .requested_permission_profiles
+                .remove(&thread_id);
         }
         // Refresh updates this store in place. Seed the recap from its updated turns.
         let recap_progress = {
@@ -1160,6 +1163,7 @@ impl App {
         self.threads.pending_realtime_transcript_replay.clear();
         self.threads.realtime_replay_order.clear();
         self.threads.pending_server_profiles.clear();
+        self.threads.overview.requested_permission_profiles.clear();
         self.threads.overview.activity.clear();
         let parked_root =
             root_key.filter(|key| {
