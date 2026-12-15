@@ -377,9 +377,14 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
 #[cfg(test)]
 mod rollout_reconstruction_tests;
 
-/// Saved requests for absent workers. No connection or worker grant crosses this boundary.
+/// The independent fork can retain requests, never a connection or an execution grant.
 #[derive(Clone)]
-pub(crate) struct PendingForkRequests(Vec<TurnEnvironmentRequest>);
+pub(crate) enum ForkRegistryRequests {
+    /// Only explicit workers still awaiting their first registration.
+    Pending(Vec<TurnEnvironmentRequest>),
+    /// Registry provenance applies to the entire ordered selection, not individual IDs.
+    Implicit(Vec<TurnEnvironmentSelection>),
+}
 
 const ROOT_AGENT_PROMPT_FALLBACK: &str = include_str!("../../root_agent_prompt.md");
 const ROOT_AGENT_SUPERVISOR_PROMPT_FALLBACK: &str =
@@ -1188,7 +1193,8 @@ impl Session {
             .unwrap_or_default();
         // Compare with the fork boundary before removing the parent's recovery grants.
         let mut pending_fork_ids = Vec::new();
-        if let Some(pending) = thread_extension_init.remove::<PendingForkRequests>()
+        let mut implicit_fork = None;
+        if let Some(registry) = thread_extension_init.remove::<ForkRegistryRequests>()
             && forked_from_thread_id.is_some()
             && parent_thread_id.is_none()
             && !session_source.is_non_root_agent()
@@ -1201,13 +1207,23 @@ impl Session {
                     && primary.config == EnvironmentConfigState::FromThread
             })
         {
-            for request in environment_requests.iter().skip(1) {
-                if pending.0.contains(request)
-                    && environment_manager
-                        .get_environment(&request.environment_id)
-                        .is_none()
+            match registry.as_ref() {
+                ForkRegistryRequests::Implicit(current)
+                    if current.len() == environment_requests.len() =>
                 {
-                    pending_fork_ids.push(request.environment_id.clone());
+                    implicit_fork = Some(current.clone());
+                }
+                ForkRegistryRequests::Implicit(_) => {}
+                ForkRegistryRequests::Pending(pending) => {
+                    for request in environment_requests.iter().skip(1) {
+                        if pending.contains(request)
+                            && environment_manager
+                                .get_environment(&request.environment_id)
+                                .is_none()
+                        {
+                            pending_fork_ids.push(request.environment_id.clone());
+                        }
+                    }
                 }
             }
         }
@@ -1237,6 +1253,12 @@ impl Session {
             };
         let mut environment_selections =
             TurnEnvironmentSelection::select_all(environment_requests, &selected_capability_roots);
+        // Inheriting a registry selection requires the same ordered bindings after
+        // stripping active grants and attaching the fork's own capability roots.
+        let implicit_fork = implicit_fork.as_ref() == Some(&environment_selections)
+            && inherited_environments.as_mut().is_some_and(|bindings| {
+                bindings.retain_implicit_fork_selections(&environment_selections)
+            });
         // Enforce snapshot-only instructions for both managed and inline isolated sessions.
         let instructions = if isolation == codex_extension_api::SessionIsolation::Isolated {
             SessionInstructions {
@@ -1559,7 +1581,8 @@ impl Session {
             environments: environment_selections.clone(),
             implicit_environment_selection: startup_environment_discovery
                 .as_ref()
-                .is_some_and(|discovery| discovery.implicit_selection),
+                .is_some_and(|discovery| discovery.implicit_selection)
+                || implicit_fork,
             resume_optional_environment_ids: startup_environment_discovery
                 .as_ref()
                 .map(|discovery| Arc::clone(&discovery.optional_on_resume))
@@ -3597,18 +3620,20 @@ impl Session {
         state.session_configuration.environments.clone()
     }
 
-    /// Only the model's independent fork copies the parent's explicit pending requests.
-    pub(crate) async fn pending_fork_requests(&self) -> PendingForkRequests {
+    /// A child or a spawn-restricted root cannot confer registry provenance on a fork.
+    pub(crate) async fn fork_registry_requests(&self) -> ForkRegistryRequests {
         let state = self.state.lock().await;
         let config = &state.session_configuration;
         let mut requests = Vec::new();
-        if !config.implicit_environment_selection
-            && config.parent_thread_id.is_none()
+        if config.parent_thread_id.is_none()
             && config
                 .original_config_do_not_use
                 .spawn_environment_ids
                 .is_none()
         {
+            if config.implicit_environment_selection {
+                return ForkRegistryRequests::Implicit(config.environments.clone());
+            }
             for worker in &config.default_secondary_environments {
                 if let Some(request) = worker.pending_fork_request()
                     && config
@@ -3624,7 +3649,7 @@ impl Session {
                 }
             }
         }
-        PendingForkRequests(requests)
+        ForkRegistryRequests::Pending(requests)
     }
 
     pub(crate) async fn thread_settings_snapshot(&self) -> ThreadSettingsSnapshot {

@@ -3810,20 +3810,69 @@ impl TurnEnvironmentSnapshot {
             let original = &inherited.original;
             let mut request = original.rejection.clone().into_request();
             request.config = EnvironmentConfigState::FromThread;
-            inherited.fork_selection = inherited.eviction_transfer.is_none()
-                && !inherited.authority.is_cancelled()
-                && !original.revoked.is_cancelled()
-                && (original.fork_selection
-                    || (original.owns_registration_capture
-                        && original.inherited_config.is_none()
-                        && original.eviction_authority.is_none()
-                        && original.worker_permission_profile.is_none()))
-                && inherited.worker_permission_profile.is_none()
-                && original.registration_is_current_or_pending()
-                && inherited.selection.has_same_workspace(&original.rejection)
-                && original.rejection.selected_capability_roots == Default::default()
-                && workers.contains(&request);
+            inherited.fork_selection =
+                Self::can_retain_fork_selection(inherited) && workers.contains(&request);
         }
+    }
+
+    fn can_retain_fork_selection(inherited: &InheritedDefaultSecondary) -> bool {
+        let original = &inherited.original;
+        inherited.eviction_transfer.is_none()
+            && !inherited.authority.is_cancelled()
+            && !original.revoked.is_cancelled()
+            && (original.fork_selection
+                || (original.owns_registration_capture
+                    && original.inherited_config.is_none()
+                    && original.eviction_authority.is_none()
+                    && original.worker_permission_profile.is_none()))
+            && inherited.worker_permission_profile.is_none()
+            && original.registration_is_current_or_pending()
+            && inherited.selection.has_same_workspace(&original.rejection)
+            && original.rejection.selected_capability_roots == Default::default()
+    }
+
+    /// The implicit marker lets a cold root retry every startup rejection. Do not
+    /// copy it if even one rejection lacks a current, captured registry verifier.
+    pub(crate) fn retain_implicit_fork_selections(
+        &mut self,
+        current: &[TurnEnvironmentSelection],
+    ) -> bool {
+        let Some((primary, workers)) = current.split_first() else {
+            return false;
+        };
+        if primary.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
+            || primary.config != EnvironmentConfigState::FromThread
+        {
+            return false;
+        }
+        let mut ids = HashSet::from([&primary.environment_id]);
+        let mut retained = Vec::new();
+        for worker in workers {
+            if !ids.insert(&worker.environment_id) {
+                return false;
+            }
+            if worker.config == EnvironmentConfigState::FromThread {
+                continue;
+            }
+            if worker.config != EnvironmentConfigState::StartupUnavailable {
+                return false;
+            }
+            let Some(index) = self
+                .inherited_default_secondaries
+                .iter()
+                .position(|inherited| {
+                    inherited.original.rejection == *worker
+                        && Self::can_retain_fork_selection(inherited)
+                })
+            else {
+                return false;
+            };
+            retained.push(index);
+        }
+        for index in retained {
+            self.inherited_default_secondaries[index].fork_selection = true;
+        }
+        true
     }
 
     /// Derives independent child verifiers bounded by the parent's captured configuration.
