@@ -1,0 +1,3 @@
+Test worker reissue after a sibling disconnects during AGENTS.md discovery
+
+Keep four explicitly selected workers in one ephemeral turn. Drop the third connection during its instruction read, run the fourth command, then retry the third with either the original registration or a replacement. Check the instructions and command count for each worker after every request.

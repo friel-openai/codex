@@ -1,0 +1,3 @@
+Allow fresh worker verification after an unchanged user reload
+
+Classify a successful user refresh separately when the retained policy is current and all effective worker inputs match. Revoke the interrupted view and require new verification under the same owner and registration, even when another worker finishes at the same time. Keep changed or rejected configuration and other conflicting refreshes ineligible.

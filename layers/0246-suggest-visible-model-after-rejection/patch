@@ -1,0 +1,135 @@
+diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
+index 76b01bc8a37d52822e7d9c9a7507eb1ae2c66f46..51a6d48a808c67b7e57b6b837d33cc0a1ab8267b 100644
+--- a/codex-rs/core/src/session/turn.rs
++++ b/codex-rs/core/src/session/turn.rs
+@@ -1486,7 +1486,18 @@ pub(crate) async fn run_turn(
+                     .await;
+                 sess.track_turn_codex_error(turn_context.as_ref(), &e);
+                 let mut error_event = e.to_error_event(/*message_prefix*/ None);
+-                if crate::compact_audio::combined_limit(e.details()) {
++                let model = &step_context.settings.model_info;
++                if turn_context.model_profile.is_none()
++                    && model.slug == model.request_model_slug()
++                    && let Some(reason) = rejected_model_reason(e.details(), &model.slug)
++                {
++                    let presets = sess.services.models_manager.try_list_models().ok();
++                    error_event.message = model_selection_hint(
++                        &reason,
++                        &model.slug,
++                        presets.as_deref().unwrap_or_default(),
++                    );
++                } else if crate::compact_audio::combined_limit(e.details()) {
+                     error_event.message.push_str(
+                         " Please shorten the recordings or send fewer recordings together.",
+                     );
+@@ -1511,6 +1522,44 @@ pub(crate) async fn run_turn(
+     Ok(last_agent_message)
+ }
+
++// ModelUnavailable can also mean the provider rejected a service tier or reasoning effort.
++// Catalog absence alone is not a rejection: providers may support unlisted models.
++fn rejected_model_reason(error: &CodexErrorDetails, model: &str) -> Option<String> {
++    let message = match error {
++        CodexErrorDetails::InvalidRequest(body) => {
++            let value = serde_json::from_str::<serde_json::Value>(body).ok()?;
++            value.get("detail")?.as_str()?.to_owned()
++        }
++        CodexErrorDetails::ModelUnavailable(message)
++        | CodexErrorDetails::ModelNotFound { message, .. } => message.clone(),
++        _ => return None,
++    };
++    (message
++        == format!("The '{model}' model is not supported when using Codex with a ChatGPT account.")
++        || message == format!("Model not found {model}"))
++    .then_some(message)
++}
++
++fn model_selection_hint(
++    reason: &str,
++    model: &str,
++    presets: &[codex_protocol::openai_models::ModelPreset],
++) -> String {
++    let mut message = format!(
++        "{reason}\nThe provider rejected the model request, not a worker command. Select a different model for the next turn on this thread."
++    );
++    if let Some(default) = presets
++        .iter()
++        .find(|preset| preset.is_default && preset.show_in_picker && preset.model != model)
++    {
++        message.push_str(&format!(
++            " The model picker default is '{}'.",
++            default.model
++        ));
++    }
++    message
++}
++
+ /// Both completion hooks observe the same accepted response, even if the root
+ /// budget stops between them. The turn's returned final answer is chosen separately.
+ #[derive(Default)]
+diff --git a/codex-rs/core/src/session/turn_tests.rs b/codex-rs/core/src/session/turn_tests.rs
+index ceb29b4d0c00a335104ad50948cdd560a3d9ecaa..fe74a088d297b21b0057c68ab4678e3823b4d137 100644
+--- a/codex-rs/core/src/session/turn_tests.rs
++++ b/codex-rs/core/src/session/turn_tests.rs
+@@ -17,6 +17,61 @@ use pretty_assertions::assert_eq;
+ use std::sync::Arc;
+ use tracing_subscriber::prelude::*;
+
++#[test]
++fn rejected_model_matches_only_the_requested_model_and_reason() {
++    let slug = "retired-test-model";
++    let detail =
++        format!("The '{slug}' model is not supported when using Codex with a ChatGPT account.");
++    let error = CodexErrorDetails::InvalidRequest(serde_json::json!({"detail":detail}).to_string());
++    assert_eq!(rejected_model_reason(&error, slug), Some(detail));
++    assert_eq!(rejected_model_reason(&error, "other-model"), None);
++
++    let message = format!("Model not found {slug}");
++    let missing = CodexErrorDetails::ModelNotFound {
++        message: message.clone(),
++        status: None,
++    };
++    assert_eq!(rejected_model_reason(&missing, slug), Some(message));
++    for other in [
++        CodexErrorDetails::ModelUnavailable("Unsupported service tier".to_string()),
++        CodexErrorDetails::ModelUnavailable("Reasoning effort is not supported".to_string()),
++        CodexErrorDetails::InvalidRequest("Not a model error".to_string()),
++        CodexErrorDetails::InferenceHookDenied {
++            message: format!("Model not found {slug}"),
++        },
++    ] {
++        assert_eq!(rejected_model_reason(&other, slug), None);
++    }
++}
++
++#[tokio::test]
++async fn rejected_model_suggests_only_a_different_visible_default() {
++    let (session, _) = make_session_and_context().await;
++    let presets = session.services.models_manager.try_list_models().unwrap();
++    let mut default = presets
++        .into_iter()
++        .find(|p| p.is_default && p.show_in_picker)
++        .unwrap();
++    let reason = "Model not found retired-test-model";
++    let hint = |model: &str| model_selection_hint(reason, model, std::slice::from_ref(&default));
++    let guidance = model_selection_hint(reason, "retired-test-model", &[]);
++    assert!(guidance.starts_with("Model not found retired-test-model\n"));
++    assert!(guidance.contains("next turn on this thread"));
++    assert_eq!(hint(&default.model), guidance);
++    assert_eq!(
++        hint("retired-test-model"),
++        format!(
++            "{guidance} The model picker default is '{}'.",
++            default.model
++        )
++    );
++    default.show_in_picker = false;
++    assert_eq!(
++        model_selection_hint(reason, "retired-test-model", &[default]),
++        guidance
++    );
++}
++
+ #[tokio::test]
+ async fn failed_realtime_receipt_preserves_sibling_input_before_sampling() {
+     // The fixture has no live thread, so committing a reserved handoff fails.

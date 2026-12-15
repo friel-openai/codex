@@ -1,0 +1,3 @@
+Reproduce lost worker eligibility during a user configuration reload
+
+Hold the environmentConfig/read reply during publication. Cover a concurrent second worker, a changed configuration, sign-out and registration replacement in the same turn.

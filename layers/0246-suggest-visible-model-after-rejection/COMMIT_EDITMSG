@@ -1,0 +1,3 @@
+Show the picker default when the provider rejects the requested model
+
+Match model-specific rejections rather than assuming an unlisted model is invalid. Suggest a different visible default from the current catalog without changing the selection, retrying the request, or masking a service tier or policy error.

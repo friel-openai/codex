@@ -1,0 +1,158 @@
+diff --git a/codex-rs/core/src/session/worker_publication_tests.rs b/codex-rs/core/src/session/worker_publication_tests.rs
+index 93deab7e4761b946df4939e92c4a2acc0fa40481..bdadb9e01556bc4808005ece96b810d4e8ab566b 100644
+--- a/codex-rs/core/src/session/worker_publication_tests.rs
++++ b/codex-rs/core/src/session/worker_publication_tests.rs
+@@ -12,6 +12,7 @@ use crate::session::tests::make_session_and_context_with_config;
+ use crate::session::turn_context::TurnContext;
+ use crate::state::TaskKind;
+ use crate::thread_manager::StartupEnvironmentDiscovery;
++use codex_features::Feature;
+ use codex_protocol::config_types::TrustLevel;
+ use codex_protocol::protocol::EnvironmentConfigState;
+ use codex_protocol::protocol::TurnEnvironmentSelection;
+@@ -34,15 +35,24 @@ enum Interruption {
+     ChangedPolicy,
+     SignedOut,
+     ReplacedRegistration,
++    NoOtherChange,
+ }
+
+-#[test_case::test_case(Interruption::Cancelled; "cancelled_publication")]
+-#[test_case::test_case(Interruption::SecondWorker; "second_worker_verified")]
+-#[test_case::test_case(Interruption::ChangedPolicy; "policy_changed")]
+-#[test_case::test_case(Interruption::SignedOut; "signed_out_during_publication")]
+-#[test_case::test_case(Interruption::ReplacedRegistration; "registration_replaced")]
++#[test_case::test_case(Interruption::Cancelled, false; "cancelled_publication")]
++#[test_case::test_case(Interruption::SecondWorker, false; "second_worker_verified")]
++#[test_case::test_case(Interruption::ChangedPolicy, false; "policy_changed")]
++#[test_case::test_case(Interruption::SignedOut, false; "signed_out_during_publication")]
++#[test_case::test_case(Interruption::ReplacedRegistration, false; "registration_replaced")]
++#[test_case::test_case(Interruption::NoOtherChange, true; "user_reload")]
++#[test_case::test_case(Interruption::SecondWorker, true; "user_reload_and_second_worker")]
++#[test_case::test_case(Interruption::ChangedPolicy, true; "user_reload_changed_worker_inputs")]
++#[test_case::test_case(Interruption::SignedOut, true; "user_reload_and_sign_out")]
++#[test_case::test_case(Interruption::ReplacedRegistration, true; "user_reload_and_replaced_registration")]
+ #[tokio::test]
+-async fn interrupted_publication_requires_fresh_worker_verification(interruption: Interruption) {
++async fn interrupted_publication_requires_fresh_worker_verification(
++    interruption: Interruption,
++    user_reload: bool,
++) {
+     let (session, turn) = make_session_and_context_with_config(|config| {
+         // The executor fixture serves connection metadata but no repository files.
+         config.active_project.trust_level = Some(TrustLevel::Untrusted);
+@@ -55,8 +65,12 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
+     let mut selections = session.configured_environment_selections().await;
+     let mut servers = Vec::new();
+     let starts = Arc::new(AtomicUsize::new(0));
++    let read_started = Arc::new(Notify::new());
++    let release = Arc::new(Notify::new());
+     for id in ["first", "second"] {
+-        let (url, server) = executor_server(None, &starts).await;
++        let pause = (user_reload && id == "first")
++            .then(|| (Arc::clone(&read_started), Arc::clone(&release)));
++        let (url, server) = executor_server(pause, &starts).await;
+         manager
+             .upsert_environment(id.into(), url, None)
+             .expect("register");
+@@ -86,13 +100,47 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
+         .environments
+         .resolve_env(Some("first"))
+         .expect("verified");
++    let permit = session.mcp_refresh.acquire("test").await.unwrap();
+     let claim = session
+         .mcp_refresh
+         .claim(session.thread_id)
+         .expect("worker update");
++    // A host reload can arrive after the worker is verified but before its
++    // environmentConfig/read reply. Hold that reply, not a timer.
++    let publication = if user_reload {
++        let publication = super::publish(&session, &desired.environments);
++        tokio::time::timeout(std::time::Duration::from_secs(5), read_started.notified())
++            .await
++            .expect("waiting for worker config");
++        let original = session.get_config().await;
++        let mut next = original.as_ref().clone();
++        if matches!(interruption, Interruption::ChangedPolicy) {
++            next.features
++                .set_enabled(
++                    Feature::CriticalPathTiming,
++                    !original.features.enabled(Feature::CriticalPathTiming),
++                )
++                .unwrap();
++        }
++        assert_eq!(
++            session.refresh_runtime_config(original, next).await,
++            crate::ConfigRefreshOutcome::Published
++        );
++        Some(publication)
++    } else {
++        None
++    };
++    let sign_out = async || {
++        let owner = auth.auth_owner();
++        // An empty test home does not exclude credentials supplied by the host.
++        auth.restrict_auth_modes(Vec::new())
++            .expect("disable sign-in");
++        auth.reload().await;
++        assert!(!owner.is_current());
++    };
+     match interruption {
+         Interruption::SecondWorker => assert_eq!(verify(2).await, Ok(true)),
+-        Interruption::ChangedPolicy => {
++        Interruption::ChangedPolicy if !user_reload => {
+             session.mark_mcp_runtime_dirty(McpRefreshReason::McpConfigReloaded);
+         }
+         Interruption::ReplacedRegistration => {
+@@ -100,9 +148,18 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
+                 .upsert_environment("first".into(), "ws://127.0.0.1:1".into(), None)
+                 .expect("replace registration");
+         }
+-        Interruption::Cancelled | Interruption::SignedOut => {}
++        _ => {}
+     }
+-    {
++    if let Some(publication) = publication {
++        if matches!(interruption, Interruption::SignedOut) {
++            sign_out().await;
++        }
++        release.notify_one();
++        assert!(!matches!(
++            publication.await.unwrap(),
++            McpPublishOutcome::Published
++        ));
++    } else {
+         let publication = session.publish_mcp_runtime(
+             &desired,
+             Box::pin(std::future::pending()),
+@@ -120,17 +177,13 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
+             _ => {
+                 assert!(futures::poll!(publication.as_mut()).is_pending());
+                 if matches!(interruption, Interruption::SignedOut) {
+-                    let owner = auth.auth_owner();
+-                    // An empty test home does not exclude credentials supplied by the host.
+-                    auth.restrict_auth_modes(Vec::new())
+-                        .expect("disable sign-in");
+-                    auth.reload().await;
+-                    assert!(!owner.is_current());
++                    sign_out().await;
+                 }
+             }
+         }
+     }
+     drop(claim);
++    drop(permit);
+     assert!(previous.environment().check_connected_view().is_err());
+     assert!(
+         environments
+@@ -140,7 +193,9 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
+     );
+     let retry = verify(1).await;
+     match interruption {
+-        Interruption::Cancelled | Interruption::SecondWorker => {
++        Interruption::Cancelled | Interruption::SecondWorker | Interruption::NoOtherChange => {
++            // The new view must read its own catalog before the next step can use it.
++            release.notify_one();
+             assert_eq!(retry, Ok(true));
+             let fresh = environments.snapshot_now();
+             let worker = fresh
