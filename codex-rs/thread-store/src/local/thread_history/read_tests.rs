@@ -12202,24 +12202,9 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
             time_to_first_token_ms: None,
         })),
     ];
-    let mut file = fs::OpenOptions::new()
-        .append(true)
-        .open(&snapshot)
-        .expect("snapshot");
-    for (index, item) in records.into_iter().enumerate() {
-        writeln!(
-            file,
-            "{}",
-            serde_json::to_string(&RolloutLine {
-                timestamp: "2026-07-16T00:00:00.000Z".to_string(),
-                ordinal: Some(index as u64 + 1),
-                item,
-            })
-            .expect("encode canonical record")
-        )
-        .expect("append canonical record");
+    for (index, item) in records.iter().cloned().enumerate() {
+        append_timeline_record(&snapshot, index as u64 + 1, item);
     }
-    drop(file);
     let cutoff = history_position(&snapshot, snapshot_id, /*end_ordinal_exclusive*/ 6);
     write_rollout_with_end(
         &rollout_path(home.path(), child_id),
@@ -12455,17 +12440,48 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
         .rebuild_history_projection(child_id)
         .await
         .expect("restore complete realtime projection");
-    fs::remove_file(&snapshot).expect("remove immutable predecessor after verified rebuild");
-    let (rebuilt, stats) = realtime::list_timeline_with_read_stats(
-        &store,
-        ListTimelineParams {
-            thread_id: child_id,
-            cursor: None,
-            page_size: 2,
-        },
-    )
-    .await
-    .expect("flattened root timeline");
+    let params = ListTimelineParams {
+        thread_id: child_id,
+        cursor: None,
+        page_size: 2,
+    };
+    let (inherited, stats) = realtime::list_timeline_with_read_stats(&store, params.clone())
+        .await
+        .expect("rebuilt fork timeline");
+    assert_eq!(inherited.items, page.items);
+    assert_eq!(
+        inherited.active_realtime_session_at_page_start,
+        page.active_realtime_session_at_page_start
+    );
+    assert_eq!(stats.canonical_segments, 1);
+    assert_eq!(
+        stats.canonical_bytes,
+        fs::metadata(&snapshot).unwrap().len()
+    );
+
+    // Rebuilding SQLite does not remove the child's history_base or authorize a missing source.
+    fs::remove_file(&snapshot).expect("remove immutable predecessor");
+    assert!(matches!(
+        store.list_timeline(params.clone()).await,
+        Err(ThreadStoreError::InvalidRequest { message }) if message.contains("missing source rollout")
+    ));
+
+    // A self-contained rollout can serve the same timeline from SQLite alone.
+    let flattened = selected_rollout_path(home.path(), child_id, ThreadId::new());
+    write_rollout(&flattened, child_id, None);
+    for (index, item) in records.into_iter().enumerate() {
+        append_timeline_record(&flattened, index as u64 + 1, item);
+    }
+    select_rollout_path(&store, child_id, flattened).await;
+    assert!(
+        store
+            .rebuild_history_projection(child_id)
+            .await
+            .expect("project self-contained rollout")
+    );
+    let (rebuilt, stats) = realtime::list_timeline_with_read_stats(&store, params)
+        .await
+        .expect("flattened root timeline");
     assert_eq!(rebuilt.items, page.items);
     assert_eq!(
         rebuilt.active_realtime_session_at_page_start,
@@ -14693,13 +14709,16 @@ async fn child_source_snapshot_reuses_directory_selection_until_rename_or_replac
     );
     let first = fixture.store.list_turns(turns.clone()).await.unwrap();
     assert_eq!(turn_ids(&first), ["latest", "split"]);
-    let persisted: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM frodex_source_scan_cache WHERE root_id = ?")
-            .bind(fixture.child.to_string())
-            .fetch_one(history_db(&fixture.store).await)
-            .await
-            .unwrap();
-    assert_eq!(persisted, 0);
+    // The first persistent scan creates its table in the same transaction as the row.
+    let has_cache: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'frodex_source_scan_cache')",
+    )
+    .fetch_one(history_db(&fixture.store).await)
+    .await
+    .unwrap();
+    if has_cache {
+        assert_eq!(staged_scan_rows(&fixture.store, fixture.child).await, 0);
+    }
     let mut events = [0_u8; 4096];
     assert!(watch.read(&mut events).unwrap() > 0);
     let warm = fixture.store.list_turns(turns.clone()).await.unwrap();
