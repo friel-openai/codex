@@ -907,6 +907,13 @@ impl DefaultSecondaryAdmission {
         }
     }
 
+    fn clear_verified_view(&mut self) {
+        let attempt = self.initial_recovery.as_mut().expect("matched recovery");
+        attempt.revoked = attempt.authority.child_token();
+        self.verified = None;
+        self.on_demand_grant = None;
+    }
+
     fn matches_initial_rejection(&self, state: &ThreadEnvironmentsState) -> bool {
         let Some(attempt) = &self.initial_recovery else {
             return false;
@@ -2292,6 +2299,35 @@ impl ThreadEnvironments {
             .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
     }
 
+    /// A failed config read invalidates this view, not the worker's original
+    /// eligibility. A later explicit request must verify from scratch.
+    pub(crate) fn revoke_failed_discovery(&self, recovery: &Arc<InitialTurnEnvironmentRecovery>) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let eligible = state
+            .default_secondary_admissions
+            .as_ref()
+            .and_then(|admissions| {
+                admissions.secondaries.iter().position(|admission| {
+                    admission.verified.as_ref().is_some_and(|environment| {
+                        environment
+                            .initial_recovery
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, recovery))
+                    }) && admission.matches_initial_rejection(&state)
+                        && self.is_current_registration(admission)
+                })
+            });
+        recovery.revoke();
+        if let Some(index) = eligible {
+            let admission = &mut state
+                .default_secondary_admissions
+                .as_mut()
+                .expect("matched admissions")
+                .secondaries[index];
+            admission.clear_verified_view();
+        }
+    }
+
     fn retry_rolled_back_grant(
         &self,
         state: &mut ThreadEnvironmentsState,
@@ -2325,13 +2361,7 @@ impl ThreadEnvironments {
             .as_mut()
             .expect("matched admissions")
             .secondaries[index];
-        let attempt = admission
-            .initial_recovery
-            .as_mut()
-            .expect("matched recovery");
-        attempt.revoked = attempt.authority.child_token();
-        admission.verified = None;
-        admission.on_demand_grant = None;
+        admission.clear_verified_view();
     }
 
     /// Verifies a quarantined default secondary for the next model step, not the caller's step.
