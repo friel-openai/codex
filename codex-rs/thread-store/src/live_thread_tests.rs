@@ -7,6 +7,149 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::SessionSource;
 use pretty_assertions::assert_eq;
 
+/// A store whose first metadata read is not yet visible after creation.
+struct DelayedVisibilityStore {
+    inner: InMemoryThreadStore,
+    hide_first_read: AtomicBool,
+}
+
+macro_rules! delegate_store_methods {
+    ($(fn $name:ident($param:ident: $params:ty) -> $result:ty;)*) => {
+        $(fn $name(&self, $param: $params) -> ThreadStoreFuture<'_, $result> {
+            ThreadStore::$name(&self.inner, $param)
+        })*
+    };
+}
+
+impl ThreadStore for DelayedVisibilityStore {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    delegate_store_methods! {
+        fn create_thread(params: CreateThreadParams) -> ();
+        fn resume_thread(params: ResumeThreadParams) -> Arc<Vec<RolloutItem>>;
+        fn append_items(params: AppendThreadItemsParams) -> ();
+        fn flush_thread(thread_id: ThreadId) -> ();
+        fn shutdown_thread(thread_id: ThreadId) -> ();
+        fn discard_thread(thread_id: ThreadId) -> ();
+        fn load_history(params: LoadThreadHistoryParams) -> StoredThreadHistory;
+        fn read_thread_by_rollout_path(params: crate::ReadThreadByRolloutPathParams) -> StoredThread;
+        fn list_threads(params: crate::ListThreadsParams) -> crate::ThreadPage;
+        fn update_thread_metadata(params: UpdateThreadMetadataParams) -> Option<StoredThread>;
+        fn archive_thread(params: crate::ArchiveThreadParams) -> ();
+        fn unarchive_thread(params: crate::ArchiveThreadParams) -> StoredThread;
+        fn delete_thread(params: crate::DeleteThreadParams) -> ();
+    }
+
+    fn read_thread(&self, params: ReadThreadParams) -> ThreadStoreFuture<'_, StoredThread> {
+        if self.hide_first_read.swap(false, Ordering::Relaxed) {
+            return Box::pin(async move {
+                Err(ThreadStoreError::ThreadNotFound {
+                    thread_id: params.thread_id,
+                })
+            });
+        }
+        ThreadStore::read_thread(&self.inner, params)
+    }
+
+    fn persist_thread(
+        &self,
+        thread_id: ThreadId,
+        context: PersistContext,
+    ) -> ThreadStoreFuture<'_, ()> {
+        ThreadStore::persist_thread(&self.inner, thread_id, context)
+    }
+}
+
+#[tokio::test]
+async fn non_local_creation_time_is_captured_without_decoding_the_thread_id() {
+    let store = Arc::new(InMemoryThreadStore::default());
+    let thread_id =
+        ThreadId::from_string("00000000-0000-7000-8000-000000000001").expect("valid old UUIDv7");
+    let before = Utc::now();
+    let live = LiveThread::create(store, create_thread_params(thread_id))
+        .await
+        .expect("create thread");
+    let created_at = live.created_at();
+    assert!(created_at >= before);
+    assert!(created_at <= Utc::now());
+    assert_eq!(live.clone().created_at(), created_at);
+}
+
+#[tokio::test]
+async fn non_local_creation_time_matches_a_delayed_store_before_and_after_persist() {
+    let store = Arc::new(InMemoryThreadStore::default());
+    let thread_id = ThreadId::new();
+    let (started, release) = store.pause_next_creation().await;
+    let task_store = Arc::clone(&store);
+    let task = tokio::spawn(async move {
+        LiveThread::create(task_store, create_thread_params(thread_id)).await
+    });
+    started.notified().await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    release.notify_one();
+    let live = task.await.expect("join create").expect("create thread");
+
+    for materialize in [false, true] {
+        if materialize {
+            live.persist(PersistContext::Standard)
+                .await
+                .expect("persist thread");
+        }
+        let stored = ThreadStore::read_thread(
+            store.as_ref(),
+            ReadThreadParams {
+                thread_id,
+                include_archived: true,
+                include_history: false,
+            },
+        )
+        .await
+        .expect("read thread");
+        assert_eq!(live.created_at(), stored.created_at);
+    }
+}
+
+#[tokio::test]
+async fn unavailable_store_metadata_uses_fallback_without_overwriting_later_metadata() {
+    let store = Arc::new(DelayedVisibilityStore {
+        inner: InMemoryThreadStore::default(),
+        hide_first_read: AtomicBool::new(true),
+    });
+    let thread_id = ThreadId::new();
+    let (started, release) = store.inner.pause_next_creation().await;
+    let task_store = Arc::clone(&store);
+    let task = tokio::spawn(async move {
+        LiveThread::create(task_store, create_thread_params(thread_id)).await
+    });
+    started.notified().await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    release.notify_one();
+    let live = task.await.expect("join create").expect("create thread");
+    let stored = store
+        .read_thread(ReadThreadParams {
+            thread_id,
+            include_archived: true,
+            include_history: false,
+        })
+        .await
+        .expect("metadata becomes visible");
+    assert!(live.created_at() < stored.created_at);
+    live.persist(PersistContext::Standard)
+        .await
+        .expect("persist thread");
+    let after = store
+        .read_thread(ReadThreadParams {
+            thread_id,
+            include_archived: true,
+            include_history: false,
+        })
+        .await
+        .expect("read authoritative metadata");
+    assert_eq!(after.created_at, stored.created_at);
+}
+
 #[tokio::test]
 async fn preparation_keeps_deferred_metadata_unpublished_until_standard_persist() {
     let store = Arc::new(InMemoryThreadStore::default());
