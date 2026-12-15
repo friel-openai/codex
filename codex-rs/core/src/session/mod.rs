@@ -1009,6 +1009,35 @@ pub(crate) fn assign_missing_item_id(
     }
 }
 
+/// A saved thread selection predates changes to its owner's login shell policy.
+/// At reload the parent may already be evicted, so compare the captured binding
+/// with the child's current defaults rather than resolving the parent again.
+fn retain_local_login_shell_restriction(
+    config: &SessionConfiguration,
+    requested: &mut [TurnEnvironmentSelection],
+    inherited: &[TurnEnvironmentSelection],
+) {
+    let ([local], [owner]) = (requested, inherited) else {
+        return;
+    };
+    if local.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
+        || local.config != EnvironmentConfigState::FromThread
+        || !local.has_same_workspace(owner)
+        || local.selected_capability_roots != owner.selected_capability_roots
+    {
+        return;
+    }
+    let mut restricted = ThreadEnvironmentDefaults::new(
+        config.inferred_environment_config(),
+        config.windows_sandbox_type,
+    )
+    .for_selection(local);
+    restricted.allow_login_shell = false;
+    if matches!(&owner.config, EnvironmentConfigState::Ready(accepted) if *accepted == restricted) {
+        local.config = EnvironmentConfigState::Ready(restricted);
+    }
+}
+
 impl Session {
     fn compaction_resume_metadata(&self, state: &SessionState) -> CompactionResumeMetadata {
         CompactionResumeMetadata {
@@ -1621,6 +1650,20 @@ impl Session {
         if isolation == codex_extension_api::SessionIsolation::Inherit
             && let Some(environments) = &inherited_environments
         {
+            if matches!(&conversation_history, InitialHistory::Resumed(_))
+                && matches!(
+                    &session_configuration.session_source,
+                    SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
+                )
+                && multi_agent_version.is_some_and(MultiAgentVersion::uses_v2_runtime)
+                && environment_selections.len() == 1
+            {
+                retain_local_login_shell_restriction(
+                    &session_configuration,
+                    &mut environment_selections,
+                    &environments.all_selections(),
+                );
+            }
             session_configuration.default_secondary_environments =
                 environments.child_default_secondaries(&environment_manager);
             Arc::make_mut(&mut session_configuration.resume_optional_environment_ids)
