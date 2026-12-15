@@ -11,7 +11,6 @@ use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadPrepareApprovedPlanParams;
 use codex_app_server_protocol::ThreadPrepareApprovedPlanResponse;
 use codex_core::guardian_review::RecordedReviewMode;
-use codex_core::validate_environment_restatement_ids_and_cwds;
 use codex_protocol::AgentPath;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::AgentMessageInputContent;
@@ -216,9 +215,8 @@ fn restates_startup_secondaries(
     else {
         return false;
     };
-    primary.environment_id == LOCAL_ENVIRONMENT_ID
+    primary.environment_id == requested_primary.environment_id
         && primary.config == EnvironmentConfigState::FromThread
-        && requested_primary.environment_id == LOCAL_ENVIRONMENT_ID
         && requested_primary.config == EnvironmentConfigState::FromThread
         && secondaries.len() == requested_secondaries.len()
         && secondaries
@@ -450,8 +448,9 @@ impl TurnRequestProcessor {
         let (_, thread) = self.load_thread(&params.thread_id).await?;
         self.ensure_direct_input_allowed(request_id, thread.as_ref())
             .await?;
-        let environments =
-            resolve_turn_environment_requests(self.thread_manager.as_ref(), params.environments)?;
+        // Core compares against the active turn, which can differ from the
+        // persisted selection, before validating a reselection.
+        let environments = parse_turn_environment_requests(params.environments)?;
         let (reply, outcome) = oneshot::channel();
         self.submit_core_op(
             request_id,
@@ -1009,6 +1008,7 @@ impl TurnRequestProcessor {
         // Explicit environment requests own their workspace roots. Top-level
         // `runtimeWorkspaceRoots` is only a compatibility input for default environments.
         if let Some(environment_requests) = environment_requests {
+            let has_cwd_override = cwd.is_some();
             let legacy_fallback_cwd = match cwd {
                 Some(cwd) => cwd,
                 None => match environment_requests
@@ -1026,17 +1026,17 @@ impl TurnRequestProcessor {
             // Thread.environments cannot represent startup provenance or StartupUnavailable.
             // An exact echo may retain a secondary whose ID is no longer registered.
             if requested.environment_requests.len() > 1
-                && requested.environment_requests[0].environment_id == LOCAL_ENVIRONMENT_ID
-                && let Some(current) = thread.restatable_environment_settings().await
+                && let Some(current) = thread.restorable_thread_settings().await.environments
                 && restates_startup_secondaries(&current, &requested)
             {
-                let local = &requested.environment_requests[0];
-                let local_changed = *local != current.environment_requests[0];
+                let primary = &requested.environment_requests[0];
+                let primary_changed = *primary != current.environment_requests[0];
                 let same_fallback = requested.legacy_fallback_cwd == current.legacy_fallback_cwd;
-                unchanged_restatement = !local_changed && same_fallback;
-                if local_changed
+                unchanged_restatement = !primary_changed && (!has_cwd_override || same_fallback);
+                if primary_changed
+                    && primary.environment_id == LOCAL_ENVIRONMENT_ID
                     && (same_fallback
-                        || local.cwd.to_abs_path().ok().as_ref()
+                        || primary.cwd.to_abs_path().ok().as_ref()
                             == Some(&requested.legacy_fallback_cwd))
                 {
                     requested.preserve_secondary_workspaces = true;
@@ -1048,7 +1048,7 @@ impl TurnRequestProcessor {
                 .iter()
                 .map(|request| (request.environment_id.as_str(), &request.cwd));
             if unchanged_restatement || requested.preserve_secondary_workspaces {
-                validate_environment_restatement_ids_and_cwds(&environment_manager, ids_and_cwds)
+                validate_environment_primary_and_cwds(&environment_manager, ids_and_cwds)
             } else {
                 validate_environment_ids_and_cwds(&environment_manager, ids_and_cwds)
             }
@@ -1322,8 +1322,7 @@ impl TurnRequestProcessor {
         self.ensure_direct_input_allowed(request_id, thread.as_ref())
             .await?;
         let cwd = resolve_request_cwd(params.cwd)?;
-        let environments =
-            resolve_turn_environment_requests(self.thread_manager.as_ref(), params.environments)?;
+        let environments = parse_turn_environment_requests(params.environments)?;
         let environment_override = self
             .build_environment_override(
                 thread.as_ref(),

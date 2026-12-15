@@ -20,6 +20,8 @@ use codex_mcp::ToolInfo;
 use codex_otel::auth_storage::AuthStorageOriginator;
 
 pub(super) struct McpDesiredState {
+    /// An explicit MCP reload also revalidates workers admitted in the current turn.
+    pub(super) reload_admitted_workers: bool,
     pub(super) config: Arc<Config>,
     pub(super) auth: Option<CodexAuth>,
     pub(super) submit_id: String,
@@ -166,6 +168,7 @@ impl Session {
         let local_process_cwd = config.cwd.to_path_buf();
 
         McpDesiredState {
+            reload_admitted_workers: false,
             config: Arc::new(config),
             auth,
             submit_id: self.next_internal_sub_id(),
@@ -190,6 +193,7 @@ impl Session {
         );
         let local_process_cwd = config.cwd.to_path_buf();
         let desired = McpDesiredState {
+            reload_admitted_workers: false,
             config: Arc::new(config),
             auth,
             submit_id: INITIAL_SUBMIT_ID.to_owned(),
@@ -219,6 +223,7 @@ impl Session {
         &'a self,
         config: &'a Config,
         environments: &'a TurnEnvironmentSnapshot,
+        reload_admitted_workers: bool,
         projection_future: BoxFuture<'a, McpRuntimeProjection>,
     ) -> BoxFuture<'a, Option<McpRuntimeProjection>> {
         Box::pin(async move {
@@ -232,10 +237,9 @@ impl Session {
 
             let mut catalog = None;
             let has_late_recovery = environments.turn_environments().any(|selected| {
-                selected
-                    .initial_recovery
-                    .as_ref()
-                    .is_some_and(|recovery| recovery.reuse_unrelated_mcp_pending())
+                selected.initial_recovery.as_ref().is_some_and(|recovery| {
+                    recovery.requires_empty_mcp() && recovery.reuse_unrelated_mcp_pending()
+                })
             });
             let (mut projection, discovered) = if skip_executor_discovery || has_late_recovery {
                 (projection_future.await, Vec::new())
@@ -246,7 +250,11 @@ impl Session {
                 let timeout_start_future = projection_done.notified().shared();
                 tokio::join!(
                     projection_future.inspect(|_| projection_done.notify_one()),
-                    self.discover_selected_environment_mcp_servers(environments, timeout_start_future)
+                    self.discover_selected_environment_mcp_servers(
+                        environments,
+                        reload_admitted_workers,
+                        timeout_start_future
+                    )
                 )
             };
             let mut discovered: std::collections::HashMap<_, _> = discovered
@@ -265,8 +273,6 @@ impl Session {
                     .filter(|recovery| recovery.requires_empty_mcp())
                 {
                     let environment_id = &selected.selection.environment_id;
-                    let deadline = tokio::time::Instant::now()
-                        + crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
                     let known_empty = !config
                         .features
                         .enabled(Feature::ExecutorCapabilityDiscoveryV2)
@@ -293,6 +299,14 @@ impl Session {
                         recovery.revoke();
                         return None;
                     }
+                }
+                if let Some(recovery) = selected.initial_recovery.as_ref().filter(|recovery| {
+                    recovery.requires_empty_mcp()
+                        && (recovery.reuse_unrelated_mcp_pending() || reload_admitted_workers)
+                }) {
+                    let environment_id = &selected.selection.environment_id;
+                    let deadline = tokio::time::Instant::now()
+                        + crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
                     let Some(servers) =
                         crate::environment_selection::read_optional_mcp_retaining_permit(
                             Arc::clone(environment),
@@ -369,7 +383,13 @@ impl Session {
                     continue;
                 }
 
-                if has_late_recovery {
+                // Refreshing for another worker must not wait on this worker. Reuse
+                // only proof tied to the same selection and still-connected transport,
+                // reapplying current host requirements below. Never use a registry fallback.
+                let admitted = selected.initial_recovery.as_ref().filter(|recovery| {
+                    !reload_admitted_workers && !recovery.reuse_unrelated_mcp_pending()
+                });
+                if has_late_recovery || admitted.is_some() {
                     if let Some((evidence, mut registrations)) = self
                         .services
                         .mcp_runtime
@@ -403,6 +423,10 @@ impl Session {
                         .mcp_runtime
                         .published_empty_executor_config(&selected.selection, environment)
                     else {
+                        if let Some(recovery) = admitted {
+                            recovery.revoke();
+                            return None;
+                        }
                         for recovered in environments.turn_environments().filter_map(|selected| {
                             selected
                                 .initial_recovery
@@ -421,18 +445,26 @@ impl Session {
 
                 let environment_id = &selected.selection.environment_id;
                 let Some(ExecutorMcpServers {
-                    servers, bound: proof, empty, mut complete, ..
-                }) = discovered.remove(environment_id.as_str()) else {
+                    servers,
+                    bound: proof,
+                    empty,
+                    mut complete,
+                    ..
+                }) = discovered.remove(environment_id.as_str())
+                else {
+                    if let Some(recovery) = &selected.initial_recovery {
+                        recovery.revoke();
+                        return None;
+                    }
                     continue;
                 };
                 if empty
                     && let Some(bound) = proof.as_ref()
                     && bound.check_connected_view().is_ok()
                 {
-                    projection.empty_executor_configs.insert(
-                        environment_id.clone(),
-                        Arc::clone(bound),
-                    );
+                    projection
+                        .empty_executor_configs
+                        .insert(environment_id.clone(), Arc::clone(bound));
                 }
                 let mut registrations = Vec::new();
                 for (name, mut server) in servers {
@@ -518,6 +550,7 @@ impl Session {
     async fn discover_selected_environment_mcp_servers<'a>(
         &self,
         environments: &'a TurnEnvironmentSnapshot,
+        reload_admitted_workers: bool,
         timeout_start: impl Future<Output = ()> + Clone,
     ) -> Vec<ExecutorMcpServers<'a>> {
         let mut discovered = Vec::new();
@@ -527,7 +560,10 @@ impl Session {
                 continue;
             }
             let environment_id = selected.selection.environment_id.as_str();
-            if selected.initial_recovery.as_ref().is_some_and(|recovery| recovery.requires_empty_mcp()) {
+            if selected.initial_recovery.as_ref().is_some_and(|recovery| {
+                recovery.requires_empty_mcp()
+                    || (!reload_admitted_workers && !recovery.reuse_unrelated_mcp_pending())
+            }) {
                 continue;
             }
             let bound = if environment.check_connected_view().is_ok() {
@@ -539,7 +575,10 @@ impl Session {
                     .map(Arc::new)
             };
             let discovery = environment
-                .discover_http_mcp_servers_with_empty_proof(selected.cwd().clone(), timeout_start.clone())
+                .discover_http_mcp_servers_with_empty_proof(
+                    selected.cwd().clone(),
+                    timeout_start.clone(),
+                )
                 .await;
             let outcome = if discovery.is_ok() {
                 "success"
@@ -602,13 +641,7 @@ impl Session {
         let guarded_recoveries = desired
             .environments
             .turn_environments()
-            .filter_map(|selected| {
-                selected
-                    .initial_recovery
-                    .as_ref()
-                    .filter(|recovery| recovery.requires_empty_mcp())
-                    .map(|recovery| Arc::clone(recovery))
-            })
+            .filter_map(|selected| selected.initial_recovery.clone())
             .collect::<Vec<_>>();
         let reservation = if guarded_recoveries.is_empty() {
             None
@@ -637,6 +670,7 @@ impl Session {
             .project_selected_environment_mcp_servers(
                 &desired.config,
                 &desired.environments,
+                desired.reload_admitted_workers,
                 projection_future,
             )
             .await
@@ -706,10 +740,12 @@ impl Session {
                         .current_binding()
                         .await
                         .ok_or_else(|| anyhow::anyhow!("MCP binding is unavailable"))?;
-                    for (environment_id, _) in &pending_recoveries {
-                        binding
-                            .validate_optional_target_recovery(environment_id, &[], false)
-                            .await?;
+                    for (environment_id, recovery) in &pending_recoveries {
+                        if recovery.requires_empty_mcp() {
+                            binding
+                                .validate_optional_target_recovery(environment_id, &[], false)
+                                .await?;
+                        }
                     }
                     anyhow::ensure!(
                         self.services.mcp_runtime.is_current_binding(&binding),
