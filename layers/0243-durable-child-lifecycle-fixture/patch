@@ -1,0 +1,124 @@
+diff --git a/codex-rs/app-server/src/message_processor_thread_lifecycle_tests.rs b/codex-rs/app-server/src/message_processor_thread_lifecycle_tests.rs
+index 26fdf46839efcf0e7cd84a014f391b7deea04513..f20e070ad599ec03b2bd1783ed3b91c4a620375c 100644
+--- a/codex-rs/app-server/src/message_processor_thread_lifecycle_tests.rs
++++ b/codex-rs/app-server/src/message_processor_thread_lifecycle_tests.rs
+@@ -13,6 +13,7 @@ use tokio::sync::oneshot;
+ use super::ConnectionSessionState;
+ use super::MessageProcessor;
+ use super::message_processor_tracing_tests::build_test_processor;
++use super::message_processor_tracing_tests::build_test_processor_with_sqlite;
+ use super::message_processor_tracing_tests::read_response_from;
+ use crate::outgoing_message::ConnectionId;
+ use crate::outgoing_message::OutgoingEnvelope;
+@@ -314,7 +315,12 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
+     let auth =
+         AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
+             .await?;
+-    let (processor, mut outgoing) = build_test_processor(config, auth).await;
++    // A durable child must commit its first task to SQLite before publishing its ID.
++    let (processor, mut outgoing) = if ephemeral {
++        build_test_processor(config, auth).await
++    } else {
++        build_test_processor_with_sqlite(config, auth).await?
++    };
+     let mut created = processor.thread_created_receiver();
+     let owner_id = ConnectionId(1);
+     let owner = Arc::new(ConnectionSessionState::new(ConnectionOrigin::WebSocket));
+@@ -359,13 +365,16 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
+             Duration::from_secs(/*secs*/ 10),
+             server.wait_for_request_count(/*count*/ 1),
+         )
+-        .await?;
++        .await
++        .context("parent did not request the spawn response")?;
+
+         // Finish connection cleanup before the model can create a child. Dispatch the
+         // core creation event exactly as the app-server does with no initialized clients.
+         processor.connection_closed(owner_id, &owner).await;
+         release_spawn.send(()).expect("parent response is waiting");
+-        let child_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv()).await??;
++        let child_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv())
++            .await
++            .context("spawn did not publish the child after disconnect")??;
+         let child_runtime = Arc::downgrade(
+             &processor
+                 .thread_processor
+@@ -393,7 +402,8 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
+             Duration::from_secs(/*secs*/ 10),
+             server.wait_for_request_count(/*count*/ 2),
+         )
+-        .await?;
++        .await
++        .context("child did not request its first model response")?;
+         release_spawn_completion
+             .send(())
+             .expect("spawn completion is waiting");
+@@ -401,7 +411,8 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
+             Duration::from_secs(/*secs*/ 10),
+             server.wait_for_request_count(/*count*/ 3),
+         )
+-        .await?;
++        .await
++        .context("parent did not continue after spawn")?;
+
+         // Installing an unsubscribed listener must not unload a still-running child.
+         let premature_close = timeout(Duration::from_millis(/*millis*/ 1200), async {
+@@ -579,7 +590,7 @@ decision = "prompt-user"
+     let auth =
+         AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
+             .await?;
+-    let (processor, mut outgoing) = build_test_processor(config, auth).await;
++    let (processor, mut outgoing) = build_test_processor_with_sqlite(config, auth).await?;
+     let mut created = processor.thread_created_receiver();
+     let incompatible_id = ConnectionId(1);
+     let capable_id = ConnectionId(2);
+@@ -632,7 +643,9 @@ decision = "prompt-user"
+         .await;
+         let _: TurnStartResponse =
+             read_response_from(&mut outgoing, incompatible_id, /*request_id*/ 3).await;
+-        let child_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv()).await??;
++        let child_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv())
++            .await
++            .context("spawn did not publish the child before approval routing")??;
+
+         while outgoing.try_recv().is_ok() {}
+         // Attach the initial client set before draining the child's queued approval.
+diff --git a/codex-rs/app-server/src/message_processor_tracing_tests.rs b/codex-rs/app-server/src/message_processor_tracing_tests.rs
+index 78640ac44a995829b060234c34ed7ab229b6f2b8..57673b04c85226768cad5840f2e507e91e70755b 100644
+--- a/codex-rs/app-server/src/message_processor_tracing_tests.rs
++++ b/codex-rs/app-server/src/message_processor_tracing_tests.rs
+@@ -222,12 +222,8 @@ impl TracingHarness {
+         .await?;
+         // Saved-thread repair reads the SQLite history projection, as production does.
+         // Existing tracing-only fixtures intentionally leave this database unavailable.
+-        let state_db = crate::init_sqlite_state_db_with_fresh_start_on_corruption(&config)
+-            .await?
+-            .state_db
+-            .expect("initialized isolated SQLite state");
+         let (processor, outgoing_rx) =
+-            build_test_processor_with_state_db(config, auth_manager, Some(state_db)).await;
++            build_test_processor_with_sqlite(config, auth_manager).await?;
+         Self::from_processor(server, codex_home, processor, outgoing_rx).await
+     }
+
+@@ -355,6 +351,20 @@ pub(super) async fn build_test_processor(
+     build_test_processor_with_state_db(config, auth_manager, /*state_db*/ None).await
+ }
+
++pub(super) async fn build_test_processor_with_sqlite(
++    config: Arc<Config>,
++    auth_manager: Arc<AuthManager>,
++) -> Result<(
++    Arc<MessageProcessor>,
++    mpsc::Receiver<crate::outgoing_message::OutgoingEnvelope>,
++)> {
++    let state_db = crate::init_sqlite_state_db_with_fresh_start_on_corruption(&config)
++        .await?
++        .state_db
++        .expect("initialized isolated SQLite state");
++    Ok(build_test_processor_with_state_db(config, auth_manager, Some(state_db)).await)
++}
++
+ async fn build_test_processor_with_state_db(
+     config: Arc<Config>,
+     auth_manager: Arc<AuthManager>,

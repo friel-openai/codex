@@ -1,0 +1,3 @@
+Use SQLite for durable child lifecycle tests
+
+A durable child must accept its initial task before publishing its ID. Supply the isolated SQLite state used by saved-thread tests so disconnected child cleanup and approval routing exercise that contract. Keep the ephemeral case without SQLite and identify the specific wait on timeout.

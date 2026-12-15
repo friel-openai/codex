@@ -1,0 +1,5 @@
+Deliver restored native mail on the first explicit user request
+
+A user turn samples before it drains pending input. Keep the original user submission first and append only the verified restored mailbox prefix when registering the task. Leave subsequent mail and steering in the pending queue.
+
+Check the actual first model request after reopening and ensure retained follow-ups and their attachments stay in order.

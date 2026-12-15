@@ -1,0 +1,306 @@
+diff --git a/codex-rs/core/src/independent_thread/message_tests.rs b/codex-rs/core/src/independent_thread/message_tests.rs
+index d32588781dde9ad4a6db2ea3814e4fe3897e5eb9..c7c699a605945654dd8f6722996407f3d65a77d8 100644
+--- a/codex-rs/core/src/independent_thread/message_tests.rs
++++ b/codex-rs/core/src/independent_thread/message_tests.rs
+@@ -20,6 +20,7 @@ use codex_protocol::protocol::EventMsg;
+ use codex_protocol::protocol::SessionSource;
+ use codex_protocol::protocol::SubAgentSource;
+ use codex_protocol::protocol::ThreadHistoryMode;
++use codex_protocol::user_input::UserInput;
+ use core_test_support::responses::ev_assistant_message;
+ use core_test_support::responses::ev_completed;
+ use core_test_support::responses::ev_response_created;
+@@ -228,20 +229,22 @@ fn native_mail_injected_while_busy_reopens_once_without_starting_work() -> anyho
+                 WaitingTask(TaskKind::Regular),
+             )
+             .await;
+-        let item = ResponseItem::AgentMessage {
+-            id: Some(ResponseItemId::with_suffix("amsg", "injected")),
++        let item = |suffix: &str, text: &str| ResponseItem::AgentMessage {
++            id: Some(ResponseItemId::with_suffix("amsg", suffix)),
+             author: "/root/peer".into(),
+             recipient: "/root".into(),
+             content: vec![
+-                codex_protocol::models::AgentMessageInputContent::InputText {
+-                    text: "queued from a peer".into(),
+-                },
++                codex_protocol::models::AgentMessageInputContent::InputText { text: text.into() },
+             ],
+             internal_chat_message_metadata_passthrough: None,
+         };
++        let items = vec![
++            item("first", "first queued message"),
++            item("second", "second queued message"),
++        ];
+         for _ in 0..2 {
+             destination
+-                .inject_response_items_with_retention(vec![item.clone()])
++                .inject_response_items_with_retention(items.clone())
+                 .await?;
+         }
+         let queued = destination
+@@ -250,7 +253,7 @@ fn native_mail_injected_while_busy_reopens_once_without_starting_work() -> anyho
+             .get_pending_input(&destination.session.active_turn)
+             .await
+             .0;
+-        assert_eq!(queued.len(), 1);
++        assert_eq!(queued.len(), items.len());
+         let path = destination.rollout_path().unwrap();
+         destination.shutdown_and_wait().await?;
+         host.manager.remove_thread(&recipient).await;
+@@ -266,12 +269,78 @@ fn native_mail_injected_while_busy_reopens_once_without_starting_work() -> anyho
+             .await?;
+         assert_eq!(reopened.thread_id, recipient);
+         let session = &reopened.thread.session;
+-        let unread = session.input_queue.drain_mailbox().await;
+-        assert_eq!(unread.len(), 1);
+-        assert_eq!(unread[0].communication.id.as_ref(), item.id());
+-        assert!(!unread[0].communication.trigger_turn);
++        for item in &items {
++            assert!(
++                session
++                    .input_queue
++                    .has_mailbox_items_matching(
++                        |mail| mail.id.as_ref() == item.id() && !mail.trigger_turn
++                    )
++                    .await
++            );
++        }
+         assert!(session.active_turn.lock().await.is_none());
+         assert!(server.received_requests().await.unwrap().is_empty());
++
++        let response = mount_sse_once(
++            &server,
++            sse(vec![
++                ev_response_created("explicit-turn"),
++                ev_assistant_message("answer", "received"),
++                ev_completed("explicit-turn"),
++            ]),
++        )
++        .await;
++        let submission = reopened
++            .thread
++            .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
++                text: "explicit user message".into(),
++                text_elements: vec![],
++            }]))
++            .await?;
++        let TurnInputSubmission::Started { turn_id, .. } = submission else {
++            panic!("expected an explicit user turn");
++        };
++        tokio::time::timeout(Duration::from_secs(10), async {
++            loop {
++                if let EventMsg::TurnComplete(event) = reopened.thread.next_event().await?.msg
++                    && event.turn_id == turn_id
++                {
++                    assert!(event.error.is_none());
++                    break;
++                }
++            }
++            anyhow::Ok(())
++        })
++        .await??;
++        // A turn can persist queue-only mail when it finishes without ever sampling it.
++        let request = response.single_request().body_json();
++        let input = request["input"].as_array().unwrap();
++        let delivered: Vec<_> = input
++            .iter()
++            .filter(|item| {
++                item["type"] == "agent_message"
++                    || item["content"][0]["text"] == "explicit user message"
++            })
++            .map(|item| item["content"][0]["text"].as_str().unwrap())
++            .collect();
++        assert_eq!(
++            delivered,
++            [
++                "explicit user message",
++                "first queued message",
++                "second queued message"
++            ]
++        );
++        assert!(
++            session
++                .state_db()
++                .unwrap()
++                .thread_queue()
++                .pending_native_mail(recipient)
++                .await?
++                .is_empty()
++        );
+         reopened.thread.shutdown_and_wait().await?;
+         host.source.thread.shutdown_and_wait().await?;
+         Ok(())
+diff --git a/codex-rs/core/src/session/input_queue.rs b/codex-rs/core/src/session/input_queue.rs
+index a97d4c4535722d8a1296d02ac6ad0f318e376a62..39f10d6c0a153b7260e6d60dcdc38d6f66f9a782 100644
+--- a/codex-rs/core/src/session/input_queue.rs
++++ b/codex-rs/core/src/session/input_queue.rs
+@@ -171,6 +171,8 @@ pub(crate) struct InputQueue {
+
+ pub(crate) struct PendingMailboxCommunication {
+     pub(crate) communication: crate::PendingAgentMessage,
++    /// A verified inbox receipt predates the next explicit turn, unlike live queue-only mail.
++    restored: bool,
+     start_options: TurnStartOptions,
+     injected_after: Vec<ResponseItemEnvelope>,
+     _diagnostics_guard: PendingMailGuard,
+@@ -181,6 +183,7 @@ impl PendingMailboxCommunication {
+         Self {
+             _diagnostics_guard: PendingMailGuard::track(communication.kind()),
+             communication,
++            restored: false,
+             start_options,
+             injected_after: Vec::new(),
+         }
+@@ -261,6 +264,7 @@ impl InputQueue {
+         let mut pending = self.mailbox_pending_mails.lock().await;
+         self.read_mailbox(&mut pending);
+         let mut by_id = BTreeMap::new();
++        let restored_count = unread.len();
+         let mut ordered = VecDeque::with_capacity(unread.len());
+         for message in unread {
+             if let Some(id) = &message.id {
+@@ -283,6 +287,10 @@ impl InputQueue {
+                 ordered.push_back(mail);
+             }
+         }
++        // The retained observer can replace the deserialized copy, but not its receipt.
++        for mail in ordered.iter_mut().take(restored_count) {
++            mail.restored = true;
++        }
+         *pending = ordered;
+         self.activity_tx.send_replace(InputQueueActivity::Mailbox);
+     }
+@@ -427,16 +435,26 @@ impl InputQueue {
+     }
+
+     pub(crate) async fn drain_mailbox_input_items(&self) -> (Vec<TurnInput>, TurnStartOptions) {
++        self.drain_mailbox_for_turn(None).await
++    }
++
++    pub(crate) async fn drain_mailbox_for_turn(
++        &self,
++        mut initial_input: Option<&mut Vec<TurnInput>>,
++    ) -> (Vec<TurnInput>, TurnStartOptions) {
+         let mut pending_mails = self.mailbox_pending_mails.lock().await;
+         self.read_mailbox(&mut pending_mails);
+         let start_options = Self::trigger_turn_options(&pending_mails).unwrap_or_default();
+-        let items = pending_mails
+-            .drain(..)
+-            .flat_map(|mail| {
+-                std::iter::once(TurnInput::InterAgentCommunication(mail.communication))
+-                    .chain(mail.injected_after.into_iter().map(TurnInput::ResponseItem))
+-            })
+-            .collect();
++        let mut items = Vec::new();
++        for mail in pending_mails.drain(..) {
++            // Never move restored mail ahead of a live follow-up or split off its attachments.
++            if !mail.restored || mail.communication.trigger_turn {
++                initial_input = None;
++            }
++            let target = initial_input.as_deref_mut().unwrap_or(&mut items);
++            target.push(TurnInput::InterAgentCommunication(mail.communication));
++            target.extend(mail.injected_after.into_iter().map(TurnInput::ResponseItem));
++        }
+         (items, start_options)
+     }
+
+@@ -957,6 +975,69 @@ mod tests {
+         assert!(!input_queue.has_pending_mailbox_items().await);
+     }
+
++    #[tokio::test]
++    async fn user_turn_appends_only_restored_mail_before_sampling() {
++        let queue = InputQueue::new();
++        let mail = |text| make_mail(AgentPath::root(), AgentPath::root(), text, false);
++        let restored = mail("restored");
++        let live = mail("live");
++        queue.restore_mailbox(vec![restored.clone().into()]).await;
++        queue
++            .enqueue_mailbox_communication(live.clone().into(), Default::default())
++            .await;
++        assert!(queue.pending_wake_options().await.is_none());
++
++        let user = TurnInput::UserInput {
++            content: vec![ResolvedUserInput::text("explicit turn".into())],
++            client_id: None,
++            metadata: Default::default(),
++        };
++        let mut initial = vec![user.clone()];
++        let (pending, _) = queue.drain_mailbox_for_turn(Some(&mut initial)).await;
++        assert_eq!(
++            initial,
++            vec![user, TurnInput::InterAgentCommunication(restored.into())]
++        );
++        assert_eq!(
++            pending,
++            vec![TurnInput::InterAgentCommunication(live.into())]
++        );
++        assert!(!queue.has_pending_mailbox_items().await);
++    }
++
++    #[tokio::test]
++    async fn restored_mail_never_overtakes_a_retained_followup_or_its_attachment() {
++        let queue = InputQueue::new();
++        let mut followup = make_mail(AgentPath::root(), AgentPath::root(), "follow-up", true);
++        followup.id = Some(codex_protocol::ResponseItemId::with_suffix(
++            "amsg", "followup",
++        ));
++        queue
++            .enqueue_mailbox_communication(followup.clone().into(), Default::default())
++            .await;
++        let attachment = ResponseItemEnvelope::new(ResponseItem::Other);
++        queue.mailbox_pending_mails.lock().await[0]
++            .injected_after
++            .push(attachment.clone());
++        let mut recovered = followup.clone();
++        recovered.trigger_turn = false;
++        let later = make_mail(AgentPath::root(), AgentPath::root(), "later", false);
++        queue
++            .restore_mailbox(vec![recovered.into(), later.clone().into()])
++            .await;
++        let mut initial = Vec::new();
++        let (pending, _) = queue.drain_mailbox_for_turn(Some(&mut initial)).await;
++        assert!(initial.is_empty());
++        assert_eq!(
++            pending,
++            vec![
++                TurnInput::InterAgentCommunication(followup.into()),
++                TurnInput::ResponseItem(attachment),
++                TurnInput::InterAgentCommunication(later.into()),
++            ]
++        );
++    }
++
+     #[tokio::test]
+     async fn input_queue_uses_unambiguous_trigger_parent_and_first_root() {
+         let (parent, peer, root, root2) = (Some("a"), Some("b"), Some("r"), Some("s"));
+diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
+index 1fb2f8d1ce8e0e6a76b64a405d84969797af4abf..6b35e8e24b733992f2b2bc5e1d08a16d405ed6fe 100644
+--- a/codex-rs/core/src/tasks/mod.rs
++++ b/codex-rs/core/src/tasks/mod.rs
+@@ -378,7 +378,7 @@ impl Session {
+     pub(crate) async fn start_task<T: SessionTask>(
+         self: &Arc<Self>,
+         turn_context: Arc<TurnContext>,
+-        input: Vec<TurnInput>,
++        mut input: Vec<TurnInput>,
+         task: T,
+     ) -> TurnInputSubmission {
+         self.activate_plugin_selection(&turn_context).await;
+@@ -462,7 +462,14 @@ impl Session {
+         };
+         debug_assert!(turn.task.is_none());
+         // Keep mail in its queue until a task owns it. Suspension can save it if it wins this lock.
+-        let (pending_items, _) = self.input_queue.drain_mailbox_input_items().await;
++        // A user turn samples before draining pending input. Append restored mail after the
++        // original submission so its additional context still belongs to the first item.
++        let user_turn = task_kind == TaskKind::Regular
++            && matches!(input.first(), Some(TurnInput::UserInput { content, .. }) if !content.is_empty());
++        let (pending_items, _) = self
++            .input_queue
++            .drain_mailbox_for_turn(user_turn.then_some(&mut input))
++            .await;
+         self.input_queue
+             .extend_pending_input_for_turn_state(&turn_state, pending_items)
+             .await;

@@ -1,0 +1,727 @@
+diff --git a/codex-rs/exec-server/src/client.rs b/codex-rs/exec-server/src/client.rs
+index 062e6e285172852f2bdaecbac689a1570af0fbd4..01dead5243902ce79df08ee74c999d8d3d5f5c9d 100644
+--- a/codex-rs/exec-server/src/client.rs
++++ b/codex-rs/exec-server/src/client.rs
+@@ -179,6 +179,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+ const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(10);
+ const ENVIRONMENT_INFO_TIMEOUT: Duration = Duration::from_secs(30);
+ const ENVIRONMENT_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
++const WORKER_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
+ // The executor may be handling other stops on the same connection.
+ const STOP_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+ const PROCESS_EVENT_CHANNEL_CAPACITY: usize = 256;
+@@ -580,7 +581,20 @@ impl LazyRemoteExecServerClient {
+             }
+         };
+         // Every callable client is probed so callers never receive a cached health result.
+-        match client.environment_status().await {
++        let worker = self.can_check_worker_connection();
++        let status = if worker {
++            client
++                .environment_status_with_timeout(WORKER_STATUS_TIMEOUT)
++                .await
++        } else {
++            client.environment_status().await
++        };
++        if worker && self.worker_registration(&client).is_err() {
++            return crate::EnvironmentObservedStatus::Disconnected {
++                error: bound_transport_unavailable().to_string(),
++            };
++        }
++        match status {
+             Ok(_) => crate::EnvironmentObservedStatus::Ready,
+             Err(error) => crate::EnvironmentObservedStatus::Disconnected {
+                 error: error.to_string(),
+@@ -1277,18 +1291,37 @@ impl ExecServerClient {
+     }
+
+     pub async fn environment_status(&self) -> Result<EnvironmentStatus, ExecServerError> {
+-        // Health checks only reuse an existing RPC connection and never initiate recovery.
++        self.environment_status_with_timeout(ENVIRONMENT_STATUS_TIMEOUT)
++            .await
++    }
++
++    async fn environment_status_with_timeout(
++        &self,
++        deadline: Duration,
++    ) -> Result<EnvironmentStatus, ExecServerError> {
++        // Health checks never start recovery. Include queue admission in the
++        // deadline: a stalled writer might never accept the status request.
+         let rpc_client = self.rpc_client_without_recovery()?;
+-        self.map_operation_result(
+-            self.call_on_transport(
+-                &rpc_client,
+-                ENVIRONMENT_STATUS_METHOD,
+-                &(),
+-                Some(ENVIRONMENT_STATUS_TIMEOUT),
+-                /*dispatched*/ None,
+-            )
+-            .await,
+-        )
++        self.read_current_metadata(&rpc_client, ENVIRONMENT_STATUS_METHOD, deadline)
++            .await
++    }
++
++    async fn read_current_metadata<T: serde::de::DeserializeOwned>(
++        &self,
++        rpc: &Arc<RpcClient>,
++        method: &str,
++        deadline: Duration,
++    ) -> Result<T, ExecServerError> {
++        let result = timeout(deadline, self.call_rpc(rpc, method, &()))
++            .await
++            .map_err(|_| ExecServerError::RpcTimedOut {
++                method: method.to_owned(),
++                timeout: deadline,
++            })??;
++        if !Arc::ptr_eq(rpc, &self.rpc_client_without_recovery()?) {
++            return Err(bound_transport_unavailable());
++        }
++        Ok(result)
+     }
+
+     pub async fn discover_capability_roots(
+@@ -2304,13 +2337,23 @@ impl Session {
+
+     pub(crate) async fn write(&self, chunk: Vec<u8>) -> Result<WriteResponse, ExecServerError> {
+         self.client.check_bound_transport()?;
+-        let write_id = self.state.next_write_id();
++        let params = WriteParams {
++            process_id: self.process_id.clone(),
++            chunk: chunk.into(),
++            write_id: self.state.next_write_id(),
++        };
+         loop {
+-            match self
+-                .client
+-                .write(&self.process_id, chunk.clone(), write_id.clone())
+-                .await
+-            {
++            let result = match self.client.rpc_client().await {
++                Ok(rpc) => {
++                    let result = self.client.call_rpc(&rpc, EXEC_WRITE_METHOD, &params).await;
++                    if rpc.stdin_retry_revoked() {
++                        return result;
++                    }
++                    result
++                }
++                Err(error) => Err(error),
++            };
++            match result {
+                 Ok(response) => return Ok(response),
+                 Err(error) if self.client.bound_transport.is_some() => return Err(error),
+                 Err(error)
+@@ -5500,6 +5543,7 @@ mod tests {
+         server.await.expect("server task should finish");
+     }
+
++    mod cache_recovery_tests;
+     mod config_timeout_tests;
+     mod network_policy_tests;
+ }
+diff --git a/codex-rs/exec-server/src/client/tests/cache_recovery_tests.rs b/codex-rs/exec-server/src/client/tests/cache_recovery_tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4c30d1b4484faae5b307eeb77947ad075731755
+--- /dev/null
++++ b/codex-rs/exec-server/src/client/tests/cache_recovery_tests.rs
+@@ -0,0 +1,400 @@
++//! A peer can stop answering one socket without reporting a disconnect.
++
++use super::*;
++use codex_config::ScopedSkillsConfig;
++use codex_exec_server_protocol::JSONRPCRequest;
++use pretty_assertions::assert_eq;
++use tokio_tungstenite::accept_hdr_async;
++use tokio_tungstenite::tungstenite::handshake::server::Request;
++use tokio_tungstenite::tungstenite::handshake::server::Response;
++
++async fn accept_worker(listener: &TcpListener) -> WebSocketStream<TcpStream> {
++    let (stream, _) = listener.accept().await.unwrap();
++    accept_hdr_async(stream, |request: &Request, response: Response| {
++        assert_eq!(request.headers()["authorization"], "Bearer test");
++        Ok(response)
++    })
++    .await
++    .unwrap()
++}
++
++async fn worker() -> (
++    TcpListener,
++    LazyRemoteExecServerClient,
++    Environment,
++    WebSocketStream<TcpStream>,
++) {
++    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let mut http_headers = HeaderMap::new();
++    http_headers.insert("authorization", "Bearer test".parse().unwrap());
++    let lazy = LazyRemoteExecServerClient::new(
++        ExecServerTransportParams::WebSocketUrl {
++            websocket_url: format!("ws://{}", listener.local_addr().unwrap()),
++            connect_timeout: Duration::from_secs(1),
++            initialize_timeout: Duration::from_secs(1),
++            http_headers,
++        },
++        HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
++    );
++    let environment =
++        Environment::remote_with_client(lazy.clone(), None, ScopedSkillsConfig::default());
++    let (connected, socket) = tokio::join!(lazy.get(), async {
++        let mut socket = accept_worker(&listener).await;
++        complete_websocket_initialize_with_environment_info(
++            &mut socket,
++            "original",
++            None,
++            Some(EnvironmentInfo::local()),
++        )
++        .await;
++        socket
++    });
++    connected.unwrap();
++    (listener, lazy, environment, socket)
++}
++
++async fn request(socket: &mut WebSocketStream<TcpStream>, method: &str) -> JSONRPCRequest {
++    let JSONRPCMessage::Request(request) = read_jsonrpc_websocket(socket).await else {
++        panic!("expected {method}");
++    };
++    assert_eq!(request.method, method);
++    request
++}
++
++async fn reply(
++    socket: &mut WebSocketStream<TcpStream>,
++    request: JSONRPCRequest,
++    result: impl serde::Serialize,
++) {
++    write_jsonrpc_websocket(
++        socket,
++        JSONRPCMessage::Response(JSONRPCResponse {
++            id: request.id,
++            result: serde_json::to_value(result).unwrap(),
++        }),
++    )
++    .await;
++}
++
++// Advance only after the peer observes each request. Keep real time for network I/O.
++async fn elapse(seconds: u64) {
++    tokio::time::pause();
++    tokio::time::advance(Duration::from_secs(seconds)).await;
++    tokio::time::resume();
++}
++
++#[tokio::test]
++async fn status_reports_a_silent_socket_without_recovering_it() {
++    let (_listener, lazy, environment, mut first) = worker().await;
++    let original = lazy.connected_view().unwrap();
++    let mut status = Box::pin(environment.status());
++    assert!(futures::poll!(&mut status).is_pending());
++    request(&mut first, "environment/status").await;
++    elapse(8).await;
++    assert!(matches!(
++        timeout(Duration::from_secs(1), status).await,
++        Ok(EnvironmentObservedStatus::Disconnected { error }) if error.contains("timed out")
++    ));
++    original.check_connected_view().unwrap();
++    let (status, ()) = tokio::join!(environment.status(), async {
++        let next = request(&mut first, "environment/status").await;
++        reply(&mut first, next, serde_json::json!({"status": "ready"})).await;
++    });
++    assert_eq!(status, EnvironmentObservedStatus::Ready);
++}
++
++#[tokio::test(start_paused = true)]
++async fn status_deadline_includes_a_full_send_queue() {
++    let mut peer = ControlledStartPeer::connect().await;
++    let rpc = peer.client.rpc_client_without_recovery().unwrap();
++    peer.outgoing
++        .try_send(JSONRPCMessage::Notification(JSONRPCNotification {
++            method: "queue-filler".to_string(),
++            params: None,
++        }))
++        .unwrap();
++    assert!(matches!(
++        timeout(Duration::from_secs(12), peer.client.environment_status()).await,
++        Ok(Err(ExecServerError::RpcTimedOut { .. }))
++    ));
++    assert_eq!(rpc.pending_request_count().await, 0);
++    assert!(matches!(
++        peer.requests.try_recv(),
++        Ok(JSONRPCMessage::Notification(_))
++    ));
++    assert!(matches!(
++        peer.requests.try_recv(),
++        Err(mpsc::error::TryRecvError::Empty)
++    ));
++    assert!(!rpc.is_disconnected());
++}
++
++#[tokio::test]
++async fn status_rejects_a_ready_reply_from_a_superseded_registration() {
++    let (_listener, lazy, environment, mut first) = worker().await;
++    let mut status = Box::pin(environment.status());
++    assert!(futures::poll!(&mut status).is_pending());
++    let stale = request(&mut first, "environment/status").await;
++    lazy.retire_registry_views();
++    reply(&mut first, stale, serde_json::json!({"status": "ready"})).await;
++    assert!(matches!(
++        status.await,
++        EnvironmentObservedStatus::Disconnected { .. }
++    ));
++}
++
++#[tokio::test]
++async fn cancelled_force_info_does_not_recover_or_consume_a_later_reply() {
++    let (_listener, lazy, environment, mut socket) = worker().await;
++    let original = lazy.connected_view().unwrap();
++    let mut cancelled = Box::pin(environment.force_info());
++    assert!(futures::poll!(&mut cancelled).is_pending());
++    let late = request(&mut socket, "environment/info").await;
++    drop(cancelled);
++    elapse(16).await;
++    original.check_connected_view().unwrap();
++    let mut fresh = EnvironmentInfo::local();
++    fresh.shell.name = "fresh".to_owned();
++    let (result, ()) = tokio::join!(environment.force_info(), async {
++        let next = request(&mut socket, "environment/info").await;
++        reply(&mut socket, late, EnvironmentInfo::local()).await;
++        reply(&mut socket, next, &fresh).await;
++    });
++    assert_eq!(result.unwrap(), fresh);
++}
++
++#[tokio::test]
++async fn cancelled_recovery_waiter_leaves_one_session_for_the_next_reader() {
++    let (listener, lazy, environment, mut first) = worker().await;
++    let original = lazy.get().await.unwrap();
++    let mut read = Box::pin(environment.force_info());
++    assert!(futures::poll!(&mut read).is_pending());
++    request(&mut first, "environment/info").await;
++    elapse(6).await;
++    let mut resumed = tokio::select! {
++        socket = timeout(Duration::from_secs(2), accept_worker(&listener)) => socket.unwrap(),
++        result = &mut read => panic!("expected to wait for resume: {result:?}"),
++    };
++    drop(read);
++    let (next, ()) = timeout(Duration::from_secs(2), async {
++        tokio::join!(environment.force_info(), async {
++            complete_websocket_initialize(&mut resumed, "original", Some("original")).await;
++            let info = request(&mut resumed, "environment/info").await;
++            reply(&mut resumed, info, EnvironmentInfo::local()).await;
++        })
++    })
++    .await
++    .unwrap();
++    next.unwrap();
++    assert!(Arc::ptr_eq(
++        &original.inner,
++        &lazy.get().await.unwrap().inner
++    ));
++}
++
++#[tokio::test]
++async fn force_info_refuses_a_different_session_instead_of_starting_over() {
++    let (listener, lazy, environment, mut first) = worker().await;
++    let mut read = Box::pin(environment.force_info());
++    assert!(futures::poll!(&mut read).is_pending());
++    request(&mut first, "environment/info").await;
++    elapse(6).await;
++    let (result, _socket) = timeout(Duration::from_secs(2), async {
++        tokio::join!(read, async {
++            let mut socket = accept_worker(&listener).await;
++            let init = request(&mut socket, INITIALIZE_METHOD).await;
++            assert_eq!(init.params.as_ref().unwrap()["resumeSessionId"], "original");
++            reply(
++                &mut socket,
++                init,
++                InitializeResponse {
++                    session_id: "different".to_string(),
++                    environment_info: None,
++                },
++            )
++            .await;
++            socket
++        })
++    })
++    .await
++    .unwrap();
++    assert!(result.is_err());
++    assert!(lazy.connected_view().is_err());
++}
++
++#[tokio::test]
++async fn replacing_the_registration_rejects_stale_info_and_prevents_recovery() {
++    let (_listener, lazy, environment, mut socket) = worker().await;
++    let mut read = Box::pin(environment.force_info());
++    assert!(futures::poll!(&mut read).is_pending());
++    let stale = request(&mut socket, "environment/info").await;
++    lazy.retire_registry_views();
++    reply(&mut socket, stale, EnvironmentInfo::local()).await;
++    assert!(matches!(read.await, Err(ExecServerError::Disconnected(_))));
++    assert!(matches!(
++        environment.prepare_requested_worker().await,
++        Err(ExecServerError::Disconnected(_))
++    ));
++    assert!(lazy.connected_view().is_ok());
++}
++
++#[tokio::test]
++async fn requested_worker_must_rebind_and_reread_metadata_after_recovery() {
++    let (listener, lazy, environment, mut first) = worker().await;
++    let revoked = CancellationToken::new();
++    let original = environment
++        .connected_requested_worker_view(revoked.clone())
++        .unwrap();
++    let mut demand = Box::pin(environment.prepare_requested_worker());
++    assert!(futures::poll!(&mut demand).is_pending());
++    request(&mut first, "environment/info").await;
++    elapse(1).await;
++    let (result, mut resumed) = timeout(Duration::from_secs(2), async {
++        tokio::join!(demand, async {
++            let mut socket = accept_worker(&listener).await;
++            complete_websocket_initialize(&mut socket, "original", Some("original")).await;
++            let info = request(&mut socket, "environment/info").await;
++            reply(&mut socket, info, EnvironmentInfo::local()).await;
++            socket
++        })
++    })
++    .await
++    .unwrap();
++    result.unwrap();
++    assert!(original.check_connected_view().is_err());
++    let bound = environment
++        .connected_requested_worker_view(revoked.clone())
++        .unwrap();
++    let mut current = EnvironmentInfo::local();
++    current.shell.name = "bound".to_owned();
++    let (read, ()) = tokio::join!(bound.info(), async {
++        let request = request(&mut resumed, "environment/info").await;
++        reply(&mut resumed, request, &current).await;
++    });
++    assert_eq!(read.unwrap(), current);
++    revoked.cancel();
++    assert!(bound.check_connected_view().is_err());
++    assert!(lazy.connected_view().is_ok());
++}
++
++#[test_case::test_case(true; "requested_attachment")]
++#[test_case::test_case(false; "registered_client")]
++#[tokio::test]
++async fn concurrent_force_info_resumes_once_and_collects_the_same_process(bound: bool) {
++    let (listener, lazy, environment, mut first) = worker().await;
++    let original = if bound {
++        lazy.connected_registry_view(
++            CancellationToken::new(),
++            super::super::RegistryView::Requested,
++        )
++        .unwrap()
++        .get()
++        .await
++        .unwrap()
++    } else {
++        lazy.get().await.unwrap()
++    };
++    let process_id = ProcessId::from("only-command");
++    let (started, ()) = tokio::join!(
++        original.start_process(
++            controlled_start_params(process_id.clone()),
++            crate::ExecStartOptions::default(),
++        ),
++        async {
++            let start = request(&mut first, EXEC_METHOD).await;
++            reply(
++                &mut first,
++                start,
++                ExecResponse {
++                    process_id: process_id.clone(),
++                    sandbox_type: None,
++                },
++            )
++            .await;
++        }
++    );
++    let session = started.unwrap();
++    let mut events = session.subscribe_events();
++    let mut write = Box::pin(session.write(b"once".to_vec()));
++    assert!(futures::poll!(&mut write).is_pending());
++    request(&mut first, EXEC_WRITE_METHOD).await;
++    let mut reads =
++        Box::pin(async { tokio::join!(environment.force_info(), environment.force_info()) });
++    assert!(futures::poll!(&mut reads).is_pending());
++    for _ in 0..2 {
++        request(&mut first, "environment/info").await;
++    }
++    elapse(6).await;
++    let mut fresh = EnvironmentInfo::local();
++    fresh.shell.name = "fresh".to_string();
++    let ((left, right), mut resumed) = timeout(Duration::from_secs(2), async {
++        tokio::join!(reads, async {
++            let mut socket = accept_worker(&listener).await;
++            complete_websocket_initialize(&mut socket, "original", Some("original")).await;
++            let read = request(&mut socket, EXEC_READ_METHOD).await;
++            let params: crate::protocol::ReadParams =
++                serde_json::from_value(read.params.clone().unwrap()).unwrap();
++            assert_eq!(params.process_id, process_id);
++            assert_eq!(params.after_seq, Some(0));
++            reply(
++                &mut socket,
++                read,
++                ReadResponse {
++                    chunks: vec![ProcessOutputChunk {
++                        seq: 1,
++                        stream: ExecOutputStream::Stdout,
++                        chunk: b"recovered".to_vec().into(),
++                    }],
++                    next_seq: 4,
++                    exited: true,
++                    exit_code: Some(7),
++                    closed: true,
++                    failure: None,
++                    sandbox_denied: false,
++                },
++            )
++            .await;
++            for _ in 0..2 {
++                let info = request(&mut socket, "environment/info").await;
++                reply(&mut socket, info, &fresh).await;
++            }
++            socket
++        })
++    })
++    .await
++    .expect("silent socket must recover before the caller abandons the request");
++    assert_eq!(left.unwrap(), fresh);
++    assert_eq!(right.unwrap(), fresh);
++    tokio::select! {
++        result = &mut write => assert!(matches!(result, Err(ExecServerError::Disconnected(_)))),
++        replay = read_jsonrpc_websocket(&mut resumed) => panic!("ambiguous input replayed: {replay:?}"),
++    }
++    assert!(Arc::ptr_eq(
++        &original.inner,
++        &lazy.get().await.unwrap().inner
++    ));
++    assert!(
++        matches!(events.recv().await.unwrap(), ExecProcessEvent::Output(chunk)
++        if chunk.seq == 1 && chunk.chunk.as_ref() == b"recovered")
++    );
++    assert!(matches!(
++        events.recv().await.unwrap(),
++        ExecProcessEvent::Exited {
++            seq: 2,
++            exit_code: 7,
++            ..
++        }
++    ));
++    assert_eq!(
++        events.recv().await.unwrap(),
++        ExecProcessEvent::Closed { seq: 3 }
++    );
++    if bound {
++        assert!(session.write(b"stale".to_vec()).await.is_err());
++    }
++    let (status, ()) = tokio::join!(environment.status(), async {
++        let next = request(&mut resumed, "environment/status").await;
++        reply(&mut resumed, next, serde_json::json!({"status": "ready"})).await;
++    });
++    assert_eq!(status, EnvironmentObservedStatus::Ready);
++}
+diff --git a/codex-rs/exec-server/src/client_refresh.rs b/codex-rs/exec-server/src/client_refresh.rs
+index eebc03f270644c4d9e08cd68c9cf3985f2dddbc6..ee1ea0dac9b8be2a1eba21808c73f2c2531c3340 100644
+--- a/codex-rs/exec-server/src/client_refresh.rs
++++ b/codex-rs/exec-server/src/client_refresh.rs
+@@ -37,6 +37,8 @@ use super::ExecServerClient;
+ use super::ExecServerError;
+ use super::Inner;
+ use super::LazyRemoteExecServerClient;
++use super::RecoveryPolicy;
++use super::bound_transport_unavailable;
+ use super::fail_all_in_flight_work;
+ use super::is_retryable_registry_error;
+ use super::is_transport_closed_error;
+@@ -49,6 +51,8 @@ use crate::client_api::ExecServerTransportParams;
+ use crate::client_api::NoiseRendezvousConnectBundle;
+ use crate::client_api::NoiseRendezvousConnectProvider;
+ use crate::client_transport::ExecServerReconnectStrategy;
++use crate::protocol::ENVIRONMENT_INFO_METHOD;
++use crate::protocol::EnvironmentInfo;
+
+ const STARTUP_TRANSPORT_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
+ const EXECUTOR_REPLACED: &str = "exec-server executor was replaced";
+@@ -103,6 +107,102 @@ impl NoiseRendezvousConnectProvider for PrefetchedConnectProvider {
+ }
+
+ impl LazyRemoteExecServerClient {
++    pub(crate) fn can_check_worker_connection(&self) -> bool {
++        !self.is_attachment_bound()
++            && matches!(self.recovery_policy, RecoveryPolicy::Wait)
++            && self
++                .transport_params
++                .as_ref()
++                .is_some_and(is_authenticated_loopback)
++    }
++
++    pub(super) fn worker_registration(
++        &self,
++        client: &ExecServerClient,
++    ) -> Result<CancellationToken, ExecServerError> {
++        let current = self
++            .current_client
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        if current.revoked.is_cancelled()
++            || !current
++                .client
++                .as_ref()
++                .is_some_and(|current| Arc::ptr_eq(&current.inner, &client.inner))
++        {
++            return Err(bound_transport_unavailable());
++        }
++        Ok(current.revoked.clone())
++    }
++
++    /// Retry only the metadata read, never a process operation. Keep the
++    /// original session throughout, including while another reader recovers it.
++    pub(crate) async fn check_worker_connection(
++        &self,
++        rpc_timeout: Duration,
++        budget: Duration,
++    ) -> Result<EnvironmentInfo, ExecServerError> {
++        let check = async {
++            let registration = self
++                .current_client
++                .lock()
++                .unwrap_or_else(std::sync::PoisonError::into_inner)
++                .revoked
++                .clone();
++            let client = tokio::select! {
++                biased;
++                _ = registration.cancelled() => return Err(bound_transport_unavailable()),
++                client = self.get() => client?,
++            };
++            let revoked = self.worker_registration(&client)?;
++            let read = async {
++                let rpc = client.rpc_client().await?;
++                match client
++                    .read_current_metadata(&rpc, ENVIRONMENT_INFO_METHOD, rpc_timeout)
++                    .await
++                {
++                    Err(ExecServerError::RpcTimedOut { .. }) => {
++                        // Only the timed-out socket is closed. request_recovery
++                        // also checks that it still owns this session.
++                        if revoked.is_cancelled() {
++                            return Err(bound_transport_unavailable());
++                        }
++                        rpc.close_after_worker_info_timeout().await;
++                        client.inner.request_recovery(
++                            Arc::clone(&rpc),
++                            "worker metadata request timed out".to_owned(),
++                        );
++                    }
++                    Err(error) if is_transport_closed_error(&error) => {}
++                    result => return result,
++                }
++                // Never call LazyRemoteExecServerClient::get again here. It can
++                // create a new session after the original session fails.
++                let resumed = client.rpc_client().await?;
++                if Arc::ptr_eq(&rpc, &resumed) {
++                    return Err(bound_transport_unavailable());
++                }
++                client
++                    .read_current_metadata(&resumed, ENVIRONMENT_INFO_METHOD, rpc_timeout)
++                    .await
++            };
++            tokio::select! {
++                biased;
++                _ = revoked.cancelled() => Err(bound_transport_unavailable()),
++                result = read => {
++                    self.worker_registration(&client)?;
++                    result
++                }
++            }
++        };
++        timeout(budget, check)
++            .await
++            .map_err(|_| ExecServerError::RpcTimedOut {
++                method: ENVIRONMENT_INFO_METHOD.to_owned(),
++                timeout: budget,
++            })?
++    }
++
+     pub(crate) async fn retire_connection(&self) -> Result<(), ExecServerError> {
+         let mut completion = self
+             .retirement
+diff --git a/codex-rs/exec-server/src/environment.rs b/codex-rs/exec-server/src/environment.rs
+index e17e5b36e8eee861601513cfb2529dbc2a3d9017..48790dae7d16b71360ffdab11ffab4286d4a5e6e 100644
+--- a/codex-rs/exec-server/src/environment.rs
++++ b/codex-rs/exec-server/src/environment.rs
+@@ -1135,11 +1135,32 @@ impl Environment {
+     )]
+     pub async fn force_info(&self) -> Result<EnvironmentInfo, ExecServerError> {
+         match &self.remote_client {
++            Some(client) if client.can_check_worker_connection() => {
++                client
++                    .check_worker_connection(Duration::from_secs(5), Duration::from_secs(15))
++                    .await
++            }
+             Some(client) => client.get().await?.force_environment_info().await,
+             None => Ok(EnvironmentInfo::local()),
+         }
+     }
+
++    /// Check a specifically requested worker before binding the turn's view.
++    /// Cached startup metadata cannot establish liveness. This is not a grant:
++    /// the bound view must still fetch its own metadata and instructions.
++    pub async fn prepare_requested_worker(&self) -> Result<(), ExecServerError> {
++        match &self.remote_client {
++            Some(client) if client.can_check_worker_connection() => {
++                // Leave time for instruction discovery within the request budget.
++                client
++                    .check_worker_connection(Duration::from_secs(1), Duration::from_secs(2))
++                    .await
++                    .map(drop)
++            }
++            _ => self.info().await.map(drop),
++        }
++    }
++
+     /// Reads selected executor-local configuration fields for this environment.
+     pub async fn read_environment_config(
+         &self,
+diff --git a/codex-rs/exec-server/src/rpc.rs b/codex-rs/exec-server/src/rpc.rs
+index 19fec4aaf6cb738e6f730b7168a76577b0513021..f7fb0a95795d6f9beccb849c2b37e43e00116e2f 100644
+--- a/codex-rs/exec-server/src/rpc.rs
++++ b/codex-rs/exec-server/src/rpc.rs
+@@ -353,6 +353,8 @@ pub(crate) struct RpcClient {
+     // can be delivered for their request id.
+     disconnected_rx: watch::Receiver<bool>,
+     closed: Arc<AtomicBool>,
++    // A metadata deadline can cut off a reply to already delivered terminal input.
++    stdin_retry_revoked: AtomicBool,
+     shared_call_slots: Semaphore,
+     cleanup_call_slots: Semaphore,
+     next_request_id: AtomicI64,
+@@ -462,6 +464,7 @@ impl RpcClient {
+                 inbound_request_ids: Arc::new(StdMutex::new(HashSet::new())),
+                 disconnected_rx,
+                 closed,
++                stdin_retry_revoked: AtomicBool::new(false),
+                 shared_call_slots: Semaphore::new(MAX_IN_FLIGHT_REGULAR_CALLS),
+                 cleanup_call_slots: Semaphore::new(RESERVED_CLEANUP_CALLS),
+                 next_request_id: AtomicI64::new(1),
+@@ -597,6 +600,16 @@ impl RpcClient {
+         self.closed.load(Ordering::Acquire) || *self.disconnected_rx.borrow()
+     }
+
++    pub(crate) fn stdin_retry_revoked(&self) -> bool {
++        self.stdin_retry_revoked.load(Ordering::Acquire)
++    }
++
++    pub(crate) async fn close_after_worker_info_timeout(&self) {
++        // Mark the specific socket before close_transport wakes pending writers.
++        self.stdin_retry_revoked.store(true, Ordering::Release);
++        self.close_transport().await;
++    }
++
+     pub(crate) async fn close_transport(&self) {
+         self.closed.store(true, Ordering::Release);
+         self.missing_watch

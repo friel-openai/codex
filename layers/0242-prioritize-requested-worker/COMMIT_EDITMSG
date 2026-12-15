@@ -1,0 +1,3 @@
+Let requested worker verification interrupt a stalled optional read
+
+Optional discovery observes registry-owned startup without connecting. On an explicit request, release the optional permits, check only that worker, then bind and verify its current instructions. An interrupted optional check cannot consume the request deadline or publish a result.

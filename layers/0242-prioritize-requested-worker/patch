@@ -1,0 +1,212 @@
+diff --git a/codex-rs/core/src/environment_selection/secondary_verifier.rs b/codex-rs/core/src/environment_selection/secondary_verifier.rs
+index 49500e2d829eaaa81e72506220b040b61bad07ee..df35dc38212d309d9d158d8a2170fee2a938d6f1 100644
+--- a/codex-rs/core/src/environment_selection/secondary_verifier.rs
++++ b/codex-rs/core/src/environment_selection/secondary_verifier.rs
+@@ -541,6 +541,7 @@ impl SecondaryVerifier {
+             let started = Instant::now();
+             let attempt = self.revoked.child_token();
+             let mut completed_demand = None;
++            let mut preempted = false;
+             let mut failure = SecondaryVerificationFailure::Unavailable;
+             let verify = async {
+                 // A requested executor must not queue behind unrelated optional checks.
+@@ -566,8 +567,10 @@ impl SecondaryVerifier {
+                     }
+                 };
+                 let discovery = tokio::time::timeout(REMOTE_AGENTS_MD_DISCOVERY_BUDGET, async {
+-                    // `info` reconnects a disconnected client before the attachment is pinned.
+-                    registration.info().await.ok()?;
++                    // Only an explicit demand may recover a silent cached socket.
++                    if demand.is_some() {
++                        registration.prepare_requested_worker().await.ok()?;
++                    }
+                     if !self.is_current(&registration) {
+                         return None;
+                     }
+@@ -599,7 +602,15 @@ impl SecondaryVerifier {
+                         result = discovery => result.ok().flatten(),
+                     }
+                 } else {
+-                    discovery.await.ok().flatten()
++                    // An optional read can outlast the entire explicit request.
++                    // Drop it and its permits before starting fresh verification.
++                    tokio::select! {
++                        _ = self.urgent.notified() => {
++                            preempted = true;
++                            None
++                        }
++                        result = discovery => result.ok().flatten(),
++                    }
+                 };
+                 completed_demand = demand;
+                 result
+@@ -609,6 +620,10 @@ impl SecondaryVerifier {
+                 result = verify => result,
+             };
+             drop(registration);
++            if preempted {
++                attempt.cancel();
++                continue;
++            }
+             let succeeded = verified.is_some();
+             if !succeeded {
+                 attempt.cancel();
+@@ -656,17 +671,14 @@ impl SecondaryVerifier {
+ mod tests {
+     use super::*;
+
+-    #[test_case::test_case(false; "unchanged_registration")]
+-    #[test_case::test_case(true; "removed_registration")]
+-    #[tokio::test]
+-    async fn optional_refresh_cannot_consume_a_requested_verification(remove: bool) {
+-        let (url, starts, server) = codex_exec_server_test_support::counting_executor()
+-            .await
+-            .expect("test executor");
+-        let manager = Arc::new(EnvironmentManager::default_for_tests());
+-        manager
+-            .upsert_environment("sample".into(), url, None)
+-            .expect("registration");
++    async fn optional_worker(
++        manager: &Arc<EnvironmentManager>,
++        permits: usize,
++    ) -> (
++        Arc<Config>,
++        TurnEnvironmentSelection,
++        InitialDefaultSecondary,
++    ) {
+         let registration = manager.get_environment("sample").expect("registered");
+         let mut config = crate::config::test_config().await;
+         // This peer serves connection metadata, not files.
+@@ -686,9 +698,8 @@ mod tests {
+             InitialSecondaryRegistration::Existing(Arc::downgrade(&registration)),
+             CancellationToken::new(),
+             Some(BackgroundSecondaryVerification {
+-                // Only the requested verification can publish a result in this test.
+-                limit: Arc::new(Semaphore::new(0)),
+-                manager: Arc::downgrade(&manager),
++                limit: Arc::new(Semaphore::new(permits)),
++                manager: Arc::downgrade(manager),
+                 pending: Mutex::new(None),
+             }),
+             None,
+@@ -698,6 +709,120 @@ mod tests {
+                 .take_verified_or_start(&config, &selection, None)
+                 .is_none()
+         );
++        (config, selection, worker)
++    }
++
++    #[tokio::test]
++    async fn explicit_verification_preempts_silent_optional_metadata_and_resumes_the_worker() {
++        use futures::SinkExt;
++        use futures::StreamExt;
++        use serde_json::json;
++        use tokio_tungstenite::tungstenite::Message;
++
++        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let manager = Arc::new(EnvironmentManager::default_for_tests());
++        manager
++            .upsert_environment_with_options(
++                "sample".into(),
++                codex_exec_server::RemoteEnvironmentOptions {
++                    exec_server_url: format!("ws://{}", listener.local_addr().unwrap()),
++                    connect_timeout: None,
++                    http_headers: [("authorization".to_string(), "Bearer test".to_string())].into(),
++                },
++                Default::default(),
++            )
++            .unwrap();
++        let registration = manager.get_environment("sample").unwrap();
++        let release_startup = Arc::new(Notify::new());
++        let optional_read = Arc::new(Notify::new());
++        let peer = tokio::spawn({
++            let optional_read = Arc::clone(&optional_read);
++            let release_startup = Arc::clone(&release_startup);
++            async move {
++                for resumed in [false, true] {
++                    let (stream, _) = listener.accept().await.unwrap();
++                    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
++                    while let Some(Ok(Message::Text(text))) = socket.next().await {
++                        let request: serde_json::Value = serde_json::from_str(&text).unwrap();
++                        let Some(id) = request.get("id") else {
++                            continue;
++                        };
++                        let result = match request["method"].as_str() {
++                            Some("initialize") => {
++                                if !resumed {
++                                    release_startup.notified().await;
++                                }
++                                assert_eq!(
++                                    request["params"]["resumeSessionId"].as_str(),
++                                    resumed.then_some("original")
++                                );
++                                json!({"sessionId": "original"})
++                            }
++                            Some("environment/info") if !resumed => {
++                                optional_read.notify_one();
++                                continue;
++                            }
++                            Some("environment/info") => json!({
++                                "shell": {"name": "bash", "path": "/bin/bash"},
++                                "capabilities": {}
++                            }),
++                            _ => panic!("unexpected call during verification: {request}"),
++                        };
++                        let response = json!({"id": id, "result": result});
++                        socket
++                            .send(Message::Text(response.to_string().into()))
++                            .await
++                            .unwrap();
++                    }
++                }
++            }
++        });
++        let (config, selection, worker) = optional_worker(&manager, 1).await;
++        // The registry owns the first connection. An optional attempt while
++        // initialize is parked must not wait for it or start a second one.
++        let updated = {
++            let pending = worker.background.as_ref().unwrap().pending.lock().unwrap();
++            Arc::clone(&pending.as_ref().unwrap().updated)
++        };
++        tokio::time::timeout(Duration::from_secs(3), updated.notified())
++            .await
++            .expect("optional check observed pending startup");
++        assert!(!registration.startup_finished());
++        release_startup.notify_one();
++        tokio::time::timeout(Duration::from_secs(3), optional_read.notified())
++            .await
++            .expect("the optional metadata read is parked");
++        let (verified, token) = worker
++            .verify_on_demand(
++                &config,
++                &selection,
++                &CancellationToken::new(),
++                Instant::now() + Duration::from_secs(3),
++            )
++            .await
++            .expect("request timed out behind the optional read")
++            .expect("fresh instructions");
++        assert!(verified.verified_project_instructions.is_some());
++        verified.environment().check_connected_view().unwrap();
++        worker.revoke();
++        assert!(token.is_cancelled());
++        peer.abort();
++        assert!(peer.await.unwrap_err().is_cancelled());
++    }
++
++    #[test_case::test_case(false; "unchanged_registration")]
++    #[test_case::test_case(true; "removed_registration")]
++    #[tokio::test]
++    async fn optional_refresh_cannot_consume_a_requested_verification(remove: bool) {
++        let (url, starts, server) = codex_exec_server_test_support::counting_executor()
++            .await
++            .expect("test executor");
++        let manager = Arc::new(EnvironmentManager::default_for_tests());
++        manager
++            .upsert_environment("sample".into(), url, None)
++            .expect("registration");
++        // Only the requested verification can publish a result until refresh.
++        let (config, selection, worker) = optional_worker(&manager, 0).await;
+         let background = worker.background.as_ref().expect("optional worker");
+         let (updated, refresh) = {
+             let pending = background.pending.lock().expect("verifier lock");

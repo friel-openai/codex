@@ -1,0 +1,3 @@
+Recover silent worker connections on explicit metadata reads
+
+Bound status through enqueue without starting recovery. For authenticated loopback workers, retry only environment/info after resuming the original session. Reject superseded registrations and do not resend pending terminal input when the metadata deadline closes its socket.

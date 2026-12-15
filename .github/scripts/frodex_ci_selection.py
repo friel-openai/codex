@@ -59,7 +59,7 @@ def load_selection(value):
             case = (binary, name)
             require(case not in seen, f"Duplicate intended case: {case}")
             seen.add(case)
-    require(len(seen) <= 1492, "CI selection exceeds 1492 exact cases")
+    require(len(seen) <= 1506, "CI selection exceeds 1506 exact cases")
     return groups
 
 
