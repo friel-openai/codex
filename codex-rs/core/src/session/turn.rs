@@ -728,7 +728,7 @@ pub(crate) async fn run_turn(
         // Pending steering is authoritative for the next request. A context captured before the
         // steering arrived cannot contain MCP servers mentioned by that steering.
         let prepared_step_context = next_step_context.take();
-        let step_context = match (prepared_step_context, pending_input.is_empty()) {
+        let mut step_context = match (prepared_step_context, pending_input.is_empty()) {
             (Some(step_context), true) => step_context,
             (None, true) => {
                 sess.capture_step_context_with_required_mcp_servers(
@@ -864,7 +864,6 @@ pub(crate) async fn run_turn(
                     notify_messages: Some(notify_messages),
                     stop_ran: false,
                 };
-                let mut completion_hooks = hooks;
                 if refresh_turn_context {
                     let (refreshed_turn_context, refreshed_step_context) = loop {
                         let prepared = sess.prepare_turn_context_replacement(&turn_context).await?;
@@ -883,10 +882,11 @@ pub(crate) async fn run_turn(
                             .try_replace_active_turn_context(&prepared, &refreshed)
                             .await?
                         {
+                            refreshed.turn_metadata_state.admit_git_enrichment();
                             sess.set_last_known_step_context(&step).await;
                             sess.services
                                 .thread_extension_data
-                                .insert(step.settings.model_info.as_ref().clone());
+                                .insert_arc(Arc::clone(&step.settings.model_info.model));
                             break (refreshed, step);
                         }
                     };
@@ -896,12 +896,14 @@ pub(crate) async fn run_turn(
                         .lock()
                         .await
                         .set_environment_display_roots(display_roots);
-                    sess.record_context_updates_and_set_reference_context_item(
-                        refreshed_step_context.as_ref(),
-                    )
-                    .await?;
+                    world_state = sess
+                        .record_context_updates_and_set_reference_context_item(
+                            refreshed_step_context.as_ref(),
+                        )
+                        .await?;
                     turn_context = refreshed_turn_context;
-                    next_step_context = Some(refreshed_step_context);
+                    step_context = refreshed_step_context;
+                    next_step_context = Some(Arc::clone(&step_context));
                 }
                 if model_needs_follow_up {
                     sess.input_queue
@@ -1336,7 +1338,7 @@ pub(crate) async fn run_turn(
                         sess.set_last_known_step_context(&routed_step_context).await;
                         sess.services
                             .thread_extension_data
-                            .insert(routed_step_context.settings.model_info.as_ref().clone());
+                            .insert_arc(Arc::clone(&routed_step_context.settings.model_info.model));
                         client_session.reset_for_model_reroute();
                         let compacted = match maybe_run_model_reroute_inline_compact(
                             &sess,
@@ -4324,7 +4326,8 @@ async fn try_run_sampling_request(
     let prompt = Arc::new(prompt);
     let mut resampling = crate::guardian::ResponseResampling::new(&sess, &prompt);
     let interrupt_at_boundary = SamplingInterrupt::enabled(&turn_context);
-    let mut stream_request = async |prompt: &Arc<Prompt>| {
+    let wait_for_output = audio_recovery.wait_for_output();
+    let mut stream_request = async |prompt: Arc<Prompt>| {
         if sess
             .services
             .models_manager

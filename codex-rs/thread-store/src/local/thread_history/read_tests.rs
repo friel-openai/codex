@@ -12039,6 +12039,7 @@ INSERT INTO thread_realtime_items (
             4,
             RealtimeItemContent::RealtimeSessionClosed {
                 outcome: RealtimeSessionOutcome::Ended,
+                final_frame_sequence: None,
             },
             "voice:closed",
         ),

@@ -1,3 +1,4 @@
+use super::ThreadEvictionOutcome;
 use super::is_resident_session_source;
 use crate::StartThreadOptions;
 use crate::ThreadManager;
@@ -9,6 +10,7 @@ use crate::config::Config;
 use crate::config::test_config;
 use crate::context::ContextualUserFragment;
 use crate::context::SubagentNotification;
+use crate::session::SUBMISSION_CHANNEL_CAPACITY;
 use crate::thread_manager::ThreadManagerState;
 use codex_features::Feature;
 use codex_login::CodexAuth;
@@ -247,45 +249,50 @@ async fn assert_residency_slot_unloads_oldest_idle_agent(multi_agent_version: Mu
         communication: communication.clone(),
         start_options: Default::default(),
     });
-    let injected = (0..=SUBMISSION_CHANNEL_CAPACITY)
-        .map(|index| {
+    tokio::pin!(delivery);
+    assert!(futures::poll!(delivery.as_mut()).is_pending());
+    // Only V2 routes injected agent messages to the mailbox. V1 appends them to history.
+    let mut injected = Vec::new();
+    let mut injection = None;
+    if multi_agent_version == MultiAgentVersion::V2 {
+        injected.extend((0..=SUBMISSION_CHANNEL_CAPACITY).map(|index| {
             let mut message = communication.clone();
             message.content = format!("injected notice {index}");
             message
-        })
-        .collect::<Vec<_>>();
-    let injection = first.thread.inject_response_items(
-        injected
-            .iter()
-            .map(InterAgentCommunication::to_model_input_item)
-            .collect(),
-    );
-    tokio::pin!(delivery);
-    tokio::pin!(injection);
-    assert!(futures::poll!(delivery.as_mut()).is_pending());
-    assert!(futures::poll!(injection.as_mut()).is_pending());
+        }));
+        let mut batch = first.thread.inject_response_items(
+            injected
+                .iter()
+                .map(InterAgentCommunication::to_model_input_item)
+                .collect(),
+        );
+        assert!(futures::poll!(batch.as_mut()).is_pending());
+        injection = Some(batch);
+    }
     drop(eviction_gate);
     delivery.await.expect("submit after eviction gate releases");
-    // Drain each accepted prefix while the batch yields, then attempt capacity eviction.
-    loop {
-        tokio::task::yield_now().await;
-        tokio::task::consume_budget().await;
-        if let std::task::Poll::Ready(result) = futures::poll!(injection.as_mut()) {
-            result.expect("inject after eviction gate releases");
-            break;
-        }
-        first
-            .thread
-            .update_thread_settings(ThreadSettingsOverrides::default())
-            .await
-            .expect("dispatch the accepted prefix");
-        assert_eq!(
-            state
-                .try_evict_v2_thread(Arc::clone(&first.thread), &membership)
+    if let Some(mut injection) = injection {
+        // Drain each accepted prefix while the batch yields, then attempt capacity eviction.
+        loop {
+            tokio::task::yield_now().await;
+            tokio::task::consume_budget().await;
+            if let std::task::Poll::Ready(result) = futures::poll!(injection.as_mut()) {
+                result.expect("inject after eviction gate releases");
+                break;
+            }
+            first
+                .thread
+                .update_thread_settings(ThreadSettingsOverrides::default())
                 .await
-                .unwrap(),
-            ThreadEvictionOutcome::Busy,
-        );
+                .expect("dispatch the accepted prefix");
+            assert_eq!(
+                state
+                    .try_evict_v2_thread(Arc::clone(&first.thread), &membership)
+                    .await
+                    .unwrap(),
+                ThreadEvictionOutcome::Busy,
+            );
+        }
     }
     first
         .thread
@@ -342,7 +349,11 @@ async fn assert_residency_slot_unloads_oldest_idle_agent(multi_agent_version: Mu
         .local_agent_runtime
         .mailboxes
         .take(first.thread_id, |_| true);
-    assert_eq!(retained, vec![communication.into()]);
+    let expected = std::iter::once(communication)
+        .chain(injected)
+        .map(Into::into)
+        .collect::<Vec<_>>();
+    assert_eq!(retained, expected);
     let second = spawn_subagent(&control, &state, config, root.thread_id, "worker-2").await;
     second_slot.commit(second.thread_id);
 

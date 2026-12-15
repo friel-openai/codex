@@ -561,6 +561,7 @@ impl<'a> SandboxAttempt<'a> {
             env,
             network: None,
             network_environment_id: None,
+            environment_proxy_lease: None,
             sandbox: SandboxType::None,
             sandbox_override: self.sandbox_override,
             sandbox_policy_cwd: self.sandbox_cwd.clone(),

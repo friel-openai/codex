@@ -125,8 +125,11 @@ impl Handler {
             }
             _ => None,
         };
-        let context =
-            AgentCommunicationContext::new(AgentCommunicationKind::Followup, session.thread_id);
+        let context = AgentCommunicationContext {
+            kind: AgentCommunicationKind::Followup,
+            sender_thread_id: session.thread_id,
+            source_tool_call_id: message_source_tool_call_id(&session, &call_id),
+        };
         let delivery = if args.interrupt {
             AgentInputDelivery::Interrupt
         } else {
