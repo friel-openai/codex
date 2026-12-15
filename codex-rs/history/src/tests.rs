@@ -1585,6 +1585,7 @@ fn compacted_item_round_trips_segment_state_checkpoint() -> Result<()> {
     assert_eq!(
         combined.resume_metadata,
         Some(CompactionResumeMetadata {
+            spawn_environment_grant: None,
             next_item_ordinal: None,
             observation_clock_floor_ms: None,
             rejected_audio_file_ids: Default::default(),

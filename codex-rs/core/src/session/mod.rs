@@ -483,6 +483,7 @@ pub(crate) async fn load_agent_role_prompt(
     }
 }
 
+use self::prompts::PendingRequestPermissions;
 use crate::exec_policy::ExecPolicyUpdateError;
 use crate::guardian::GuardianReviewSessionManager;
 use crate::mcp::McpEnvironmentScope;
@@ -494,7 +495,6 @@ use crate::shell;
 use crate::state::AutoCompactWindowIds;
 use crate::state::AutoCompactWindowSnapshot;
 use crate::state::PendingApproval;
-use crate::state::PendingRequestPermissions;
 use crate::state::PreparedAutoCompactWindowAdvance;
 use crate::state::ReasoningEffortPin;
 use crate::state::SessionServices;
@@ -4027,13 +4027,7 @@ impl Session {
                 matched.deliver(observation);
             }
         } else {
-            Box::pin(self.send_event_raw_with_persistence(
-                event,
-                persist,
-                metadata,
-                || (),
-            ))
-            .await;
+            Box::pin(self.send_event_raw_with_persistence(event, persist, metadata, || ())).await;
         }
         // Parent delivery and realtime use the original event. A failed write
         // must not expose its result through any of these other consumers.
@@ -6433,6 +6427,28 @@ impl Session {
         let complete_replacement =
             matches!(&installation, CompactedHistoryInstallation::Complete(..));
         let replacement = match installation {
+            CompactedHistoryInstallation::AudioBudget {
+                snapshot,
+                turn_context,
+                started_item,
+            } => {
+                if !state.history.same_audio_input(snapshot) {
+                    return Ok(false);
+                }
+                CompactedHistoryReplacement {
+                    items,
+                    world_state_baseline,
+                    metadata: CompactedHistoryMetadata {
+                        input_goal_ids: Default::default(),
+                        message: String::new(),
+                        prepared_window_advance: state.prepare_auto_compact_window_advance(),
+                        compaction_response_id: None,
+                        compaction_model_hash: None,
+                        reviewer_compaction_hash: None,
+                    },
+                    started_item: Some((turn_context, started_item)),
+                }
+            }
             CompactedHistoryInstallation::Complete(metadata, _) => {
                 let mut world_state_baseline = world_state_baseline;
                 if let Some(previous) = state.history.world_state_baseline() {
@@ -7520,7 +7536,14 @@ impl Session {
         // Checkpoint current thread-owned settings after the first turn's context:
         // the step may predate an acknowledged update or use executor-owned permissions.
         // Serialize with settings updates so an older checkpoint cannot supersede a newer one.
-        let _settings_guard = if should_inject_full_context {
+        // Temporary effort overrides must not become the effort restored on resume.
+        let checkpoint = should_inject_full_context
+            || turn_context
+                .initial_settings
+                .selected()
+                .effort_before_override
+                .is_some();
+        let _settings_guard = if checkpoint {
             Some(thread_settings::acquire_persistence_lock(self).await)
         } else {
             None

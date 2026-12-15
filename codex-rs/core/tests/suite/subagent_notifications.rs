@@ -2304,8 +2304,8 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() -> 
 
     test.submit_turn(TURN_1_PROMPT).await?;
     let root_tool_names = tool_names(&spawn_turn.single_request().body_json());
-    let child_requests = wait_for_requests(&child_turn).await?;
-    let child_tool_names = tool_names(&child_requests[0].body_json());
+    let child_request = wait_for_child_request(&child_turn).await?;
+    let child_tool_names = tool_names(&child_request.body_json());
 
     // `request_plugin_install` is controlled by client-sensitive discoverable-tool
     // filtering. Forked children must inherit the parent client metadata so the

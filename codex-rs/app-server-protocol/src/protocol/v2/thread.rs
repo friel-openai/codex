@@ -587,6 +587,16 @@ pub struct TurnsPage {
     pub backwards_cursor: Option<String>,
 }
 
+impl From<TurnsPage> for ThreadTurnsListResponse {
+    fn from(page: TurnsPage) -> Self {
+        Self {
+            data: page.data.into_iter().map(Into::into).collect(),
+            next_cursor: page.next_cursor,
+            backwards_cursor: page.backwards_cursor,
+        }
+    }
+}
+
 impl From<ThreadTurnsListResponse> for TurnsPage {
     fn from(response: ThreadTurnsListResponse) -> Self {
         Self {

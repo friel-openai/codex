@@ -1287,24 +1287,15 @@ pub(crate) async fn apply_bespoke_event_handling(
         }
         EventMsg::ThreadRolledBack(_) | EventMsg::ThreadQueueChanged(_) => {}
         EventMsg::ThreadSettingsApplied(_) => {
-            let (mut config_snapshot, selected_service_tier) =
-                conversation.resume_config_snapshot().await;
-            config_snapshot.service_tier = selected_service_tier;
-            let thread_settings = match thread_settings_from_config_snapshot(&config_snapshot) {
-                Ok(settings) => settings,
-                Err(error) => {
-                    tracing::warn!(%conversation_id, message = %error.message, "cannot publish thread settings");
-                    return;
-                }
-            };
-            let changed = {
-                let mut state = thread_state.lock().await;
-                state.note_thread_settings_applied(&event_turn_id, thread_settings.clone())
+            let Some(notification) =
+                thread_settings_updated_notification(conversation_id, &conversation).await
+            else {
+                return;
             };
             let changed = thread_state
                 .lock()
                 .await
-                .note_thread_settings(notification.thread_settings.clone());
+                .note_thread_settings_applied(&event_turn_id, notification.thread_settings.clone());
             if changed {
                 outgoing
                     .send_server_notification(ServerNotification::ThreadSettingsUpdated(

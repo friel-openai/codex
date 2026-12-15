@@ -17,6 +17,7 @@ use crate::exec_policy::AllowPrefixRules;
 use crate::state::RunningTask;
 use codex_features::Feature;
 use codex_prompts::ResolvedModelMessages;
+use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::openai_models::CatalogModel;
@@ -25,6 +26,7 @@ use codex_protocol::openai_models::GuardianV2TranscriptModelConfig;
 use codex_protocol::openai_models::MODEL_SPECIALTY_CYBER;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::protocol::EnvironmentConfigState;
+use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::protocol::TurnSettingsUpdate;
 use codex_protocol::protocol::TurnSettingsUpdateOutcome;
@@ -284,6 +286,28 @@ impl LiveTurn {
 }
 
 impl Session {
+    pub(crate) async fn live_turn_settings(&self, turn_id: &str) -> Option<LiveTurn> {
+        let active = self.active_turn.lock().await;
+        let task = active.as_ref()?.task.as_ref()?;
+        let turn = &task.turn_context;
+        if turn.sub_id != turn_id || task.cancellation_token.is_cancelled() {
+            return None;
+        }
+        // Read both values under the same lock used to apply a proposal.
+        Some(LiveTurn {
+            turn: Arc::clone(turn),
+            task_done: Arc::clone(&task.done),
+            current: turn.next_step_settings.load_full(),
+            subagent_limit: match turn.multi_agent_version {
+                MultiAgentVersion::Disabled => None,
+                version => self
+                    .services
+                    .local_agent_runtime
+                    .subagent_limit(&turn.config, version),
+            },
+        })
+    }
+
     pub(super) async fn prepare_turn_context_replacement(
         &self,
         turn: &Arc<TurnContext>,
@@ -435,7 +459,7 @@ impl Session {
                 .as_deref()
                 .filter(|requested| !restates_turn_environments(&current_environments, requested))
                 .unwrap_or(&current_environments);
-            self.prepare_step_settings_activation(&turn_context, &current, &update, proposed)
+            self.prepare_step_settings_activation(turn_context, current, &update, proposed)
                 .await
                 .map(Some)
         } else {

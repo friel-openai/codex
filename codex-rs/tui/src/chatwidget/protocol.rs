@@ -27,6 +27,12 @@ impl ChatWidget {
         self.on_agent_message_delta(delta);
     }
 
+    /// Returns whether the retained transcript needs an authoritative snapshot.
+    pub(crate) fn apply_parked_notification(&mut self, notification: ServerNotification) -> bool {
+        self.handle_server_notification(notification, /*replay_kind*/ None);
+        std::mem::take(&mut self.transcript.missing_command_result)
+    }
+
     pub(super) fn on_raw_response_item(&mut self, item: ResponseItem) {
         let Some(display) = inter_agent_message_display_from_response_item(&item) else {
             return;
