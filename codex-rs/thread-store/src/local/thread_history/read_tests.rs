@@ -727,6 +727,234 @@ async fn missing_predecessor_cannot_determine_descending_parent_page() {
     assert_eq!(turn_ids(&second), ["child", "shared"]);
 }
 
+async fn missing_predecessor_item_fixture() -> (
+    TempDir,
+    LocalThreadStore,
+    ThreadId,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    HistoryPosition,
+) {
+    let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let predecessor_id = ThreadId::new();
+    let predecessor = selected_rollout_path(home.path(), thread_id, predecessor_id);
+    write_rollout(&predecessor, thread_id, None);
+    append_timeline_record(
+        &predecessor,
+        1,
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: "turn".to_string(),
+            root_turn_id: None,
+            turn_attribution: None,
+            trace_id: None,
+            started_at: Some(10),
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        })),
+    );
+    append_timeline_record(
+        &predecessor,
+        2,
+        timeline_user_item(thread_id, "turn", "shared", "same"),
+    );
+    let base = history_position(&predecessor, predecessor_id, 3);
+    let root = rollout_path(home.path(), thread_id);
+    write_rollout(&root, thread_id, Some(base));
+    append_timeline_record(
+        &root,
+        4,
+        timeline_user_item(thread_id, "turn", "middle", "middle"),
+    );
+    append_timeline_record(
+        &root,
+        5,
+        timeline_user_item(thread_id, "turn", "shared", "same"),
+    );
+    (home, store, thread_id, predecessor, root, base)
+}
+
+#[tokio::test]
+async fn missing_predecessor_item_page_requires_canonical_creation_and_lookahead() {
+    let (_home, store, thread_id, predecessor, root, _) = missing_predecessor_item_fixture().await;
+    let root_before = fs::read(&root).unwrap();
+    let predecessor_before = fs::read(&predecessor).unwrap();
+    let params = item_params(thread_id, Some("turn"), None, 1, SortDirection::Desc);
+
+    let first = store.list_items(params.clone()).await.unwrap();
+    assert_eq!(item_ids(&first), ["middle"]);
+    let next = first
+        .next_cursor
+        .clone()
+        .expect("ancestor item is lookahead");
+    let older_params = item_params(thread_id, Some("turn"), Some(next), 1, SortDirection::Desc);
+    let older = store.list_items(older_params.clone()).await.unwrap();
+    assert_eq!(item_ids(&older), ["shared"]);
+    assert!(older.next_cursor.is_none());
+    let after_root = serialize_cursor(
+        thread_id,
+        thread_id,
+        CursorScope::ItemsByCreatedAtOrdinal,
+        5,
+        false,
+    )
+    .unwrap();
+    let exhausted_params = item_params(
+        thread_id,
+        Some("turn"),
+        Some(after_root),
+        1,
+        SortDirection::Asc,
+    );
+    let exhausted = store.list_items(exhausted_params.clone()).await.unwrap();
+    assert!(exhausted.items.is_empty());
+    assert!(exhausted.next_cursor.is_none());
+
+    // A readable compressed copy is still a source, not an authority derived from SQLite.
+    let compressed = predecessor.with_extension("jsonl.zst");
+    fs::write(
+        &compressed,
+        zstd::encode_all(predecessor_before.as_slice(), 0).unwrap(),
+    )
+    .unwrap();
+    fs::remove_file(&predecessor).unwrap();
+    let from_compressed = store.list_items(params.clone()).await.unwrap();
+    assert_eq!(item_ids(&from_compressed), item_ids(&first));
+    assert_eq!(from_compressed.next_cursor, first.next_cursor);
+    assert_eq!(from_compressed.backwards_cursor, first.backwards_cursor);
+    let from_compressed_older = store.list_items(older_params.clone()).await.unwrap();
+    assert_eq!(item_ids(&from_compressed_older), item_ids(&older));
+    assert_eq!(from_compressed_older.next_cursor, older.next_cursor);
+
+    let wrong_scope = serialize_cursor(thread_id, thread_id, CursorScope::Turns, 4, false).unwrap();
+    assert!(matches!(
+        store
+            .list_items(item_params(
+                thread_id,
+                Some("turn"),
+                Some(wrong_scope),
+                1,
+                SortDirection::Desc,
+            ))
+            .await,
+        Err(ThreadStoreError::InvalidRequest { .. })
+    ));
+    let wrong_root = serialize_cursor(
+        thread_id,
+        ThreadId::new(),
+        CursorScope::ItemsByCreatedAtOrdinal,
+        4,
+        false,
+    )
+    .unwrap();
+    assert!(matches!(
+        store
+            .list_items(item_params(
+                thread_id,
+                Some("turn"),
+                Some(wrong_root),
+                1,
+                SortDirection::Desc,
+            ))
+            .await,
+        Err(ThreadStoreError::InvalidRequest { .. })
+    ));
+
+    fs::remove_file(&compressed).unwrap();
+    for (page, request) in [
+        ("first", params.clone()),
+        ("older", older_params),
+        ("exhausted", exhausted_params),
+    ] {
+        let error = store
+            .list_items(request)
+            .await
+            .expect_err("missing predecessor must not be served from cached rows");
+        assert!(
+            matches!(
+                &error,
+                ThreadStoreError::Conflict { message }
+                    if message == "could not resolve rotated history sources"
+            ),
+            "{page} page returned an unexpected error: {error:?}"
+        );
+    }
+
+    // Equal-length source records and the same cutoff can give a different creation position.
+    let original_len = predecessor_before.len();
+    let predecessor_after = String::from_utf8(predecessor_before)
+        .unwrap()
+        .replace("shared", "otherx");
+    assert_eq!(predecessor_after.len(), original_len);
+    fs::write(&predecessor, predecessor_after).unwrap();
+    assert_eq!(fs::read(&root).unwrap(), root_before);
+    let changed = store.list_items(params).await.unwrap();
+    assert_eq!(item_ids(&changed), ["shared"]);
+    assert!(changed.next_cursor.is_some());
+
+    append_timeline_record(
+        &root,
+        6,
+        RolloutItem::EventMsg(EventMsg::ThreadRolledBack(
+            codex_protocol::protocol::ThreadRolledBackEvent { num_turns: 1 },
+        )),
+    );
+    let (graph, _) = uncertified_items::indexed_sources(&store, thread_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        uncertified_items::scan_root_index(&graph, None)
+            .await
+            .unwrap()
+            .is_none(),
+        "rollback records cannot support a source-backed suffix proof"
+    );
+}
+
+#[tokio::test]
+async fn missing_predecessor_item_page_checks_both_history_base_coordinates() {
+    for coordinate in ["ordinal", "byte"] {
+        let (_home, store, thread_id, _predecessor, root, mut base) =
+            missing_predecessor_item_fixture().await;
+        let params = item_params(thread_id, Some("turn"), None, 1, SortDirection::Desc);
+        assert_eq!(
+            item_ids(&store.list_items(params.clone()).await.unwrap()),
+            ["middle"]
+        );
+        match coordinate {
+            "ordinal" => base.end_ordinal_exclusive -= 1,
+            "byte" => base.end_byte_offset += 1,
+            _ => unreachable!(),
+        }
+        let mut lines = codex_rollout::RolloutRecorder::load_rollout_lines(&root)
+            .await
+            .unwrap()
+            .0;
+        let RolloutItem::SessionMeta(meta) = &mut lines[0].item else {
+            panic!("root must start with metadata");
+        };
+        meta.meta.history_base = Some(base);
+        let mut encoded = Vec::new();
+        for line in lines {
+            serde_json::to_writer(&mut encoded, &line).unwrap();
+            encoded.push(b'\n');
+        }
+        fs::write(&root, encoded).unwrap();
+        let error = store
+            .list_items(params)
+            .await
+            .expect_err("invalid cutoff must not be served from cached rows");
+        assert!(
+            matches!(
+                &error,
+                ThreadStoreError::Conflict { message }
+                    if message == "could not verify rotated history sources"
+            ),
+            "{coordinate} cutoff returned an unexpected error: {error:?}"
+        );
+    }
+}
+
 async fn persistent_source_scan_fixture(
     count: usize,
 ) -> (
@@ -13148,6 +13376,425 @@ async fn source_history_preserves_attached_visibility() {
             assert_eq!(item_ids(&items), ["parent-item", "child-item"]);
         }
     }
+}
+
+async fn update_test_rollout_meta(path: &std::path::Path, update: impl FnOnce(&mut SessionMeta)) {
+    let mut lines = codex_rollout::RolloutRecorder::load_rollout_lines(path)
+        .await
+        .unwrap()
+        .0;
+    let RolloutItem::SessionMeta(meta) = &mut lines[0].item else {
+        panic!("rollout must start with metadata");
+    };
+    update(&mut meta.meta);
+    let mut encoded = Vec::new();
+    for line in lines {
+        serde_json::to_writer(&mut encoded, &line).unwrap();
+        encoded.push(b'\n');
+    }
+    fs::write(path, encoded).unwrap();
+}
+
+async fn attached_rotated_visibility_fixture() -> (
+    TempDir,
+    LocalThreadStore,
+    ThreadId,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    HistoryPosition,
+) {
+    let (home, store, child) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let parent = ThreadId::new();
+    let hidden = rollout_path(home.path(), parent);
+    let started = |id: &str| {
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_id: id.to_string(),
+            root_turn_id: None,
+            turn_attribution: None,
+            trace_id: None,
+            started_at: Some(10),
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        }))
+    };
+    let completed = |id: &str| {
+        RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            turn_id: id.to_string(),
+            root_turn_id: None,
+            last_agent_message: None,
+            error: None,
+            started_at: Some(10),
+            completed_at: Some(20),
+            duration_ms: Some(10_000),
+            time_to_first_token_ms: None,
+        }))
+    };
+    write_rollout(&hidden, parent, None);
+    append_timeline_record(&hidden, 1, started("parent-turn"));
+    append_timeline_record(
+        &hidden,
+        2,
+        timeline_user_item(parent, "parent-turn", "parent-item", "hidden"),
+    );
+    append_timeline_record(&hidden, 3, completed("parent-turn"));
+    let parent_base = history_position(&hidden, parent, 4);
+
+    let visible_id = ThreadId::new();
+    let visible = selected_rollout_path(home.path(), child, visible_id);
+    write_rollout(&visible, child, Some(parent_base));
+    update_test_rollout_meta(&visible, |meta| {
+        meta.attached_thread = true;
+        meta.forked_from_id = Some(parent);
+        meta.forked_from_ordinal_exclusive = Some(parent_base.end_ordinal_exclusive);
+    })
+    .await;
+    append_timeline_record(&visible, 5, started("older-turn"));
+    append_timeline_record(
+        &visible,
+        6,
+        timeline_user_item(child, "older-turn", "older-item", "older"),
+    );
+    append_timeline_record(&visible, 7, completed("older-turn"));
+    let visible_base = history_position(&visible, visible_id, 8);
+    append_timeline_record(
+        &visible,
+        8,
+        timeline_user_item(child, "older-turn", "excluded-item", "after cutoff"),
+    );
+
+    let root = rollout_path(home.path(), child);
+    write_rollout(&root, child, Some(visible_base));
+    update_test_rollout_meta(&root, |meta| {
+        meta.attached_thread = true;
+        meta.forked_from_id = Some(parent);
+        meta.forked_from_ordinal_exclusive = Some(parent_base.end_ordinal_exclusive);
+    })
+    .await;
+    for (ordinal, id, item) in [
+        (9, "first-turn", "first-item"),
+        (12, "last-turn", "last-item"),
+    ] {
+        append_timeline_record(&root, ordinal, started(id));
+        append_timeline_record(
+            &root,
+            ordinal + 1,
+            timeline_user_item(child, id, item, item),
+        );
+        append_timeline_record(&root, ordinal + 2, completed(id));
+    }
+    (home, store, child, hidden, visible, root, visible_base)
+}
+
+#[tokio::test]
+async fn attached_rotated_pages_exclude_missing_parent_and_preserve_cursors() {
+    let (_home, store, child, hidden, _visible, _root, _) =
+        attached_rotated_visibility_fixture().await;
+    let turn_request = turn_params(
+        child,
+        None,
+        2,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let item_request = item_params(child, None, None, 2, SortDirection::Desc);
+    let turns = store.list_turns(turn_request.clone()).await.unwrap();
+    assert_eq!(turn_ids(&turns), ["last-turn", "first-turn"]);
+    let older_turn_request = turn_params(
+        child,
+        turns.next_cursor.clone(),
+        2,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    assert!(older_turn_request.cursor.is_some());
+    let older_turns = store.list_turns(older_turn_request.clone()).await.unwrap();
+    assert_eq!(turn_ids(&older_turns), ["older-turn"]);
+    assert!(older_turns.next_cursor.is_none());
+    let reverse_turn_request = turn_params(
+        child,
+        older_turns.backwards_cursor.clone(),
+        2,
+        SortDirection::Asc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    assert!(reverse_turn_request.cursor.is_some());
+    let reverse_turns = store
+        .list_turns(reverse_turn_request.clone())
+        .await
+        .unwrap();
+    assert_eq!(turn_ids(&reverse_turns), ["older-turn", "first-turn"]);
+
+    let items = store.list_items(item_request.clone()).await.unwrap();
+    assert_eq!(item_ids(&items), ["last-item", "first-item"]);
+    let older_item_request = item_params(
+        child,
+        None,
+        items.next_cursor.clone(),
+        2,
+        SortDirection::Desc,
+    );
+    assert!(older_item_request.position.is_some());
+    let older_items = store.list_items(older_item_request.clone()).await.unwrap();
+    assert_eq!(item_ids(&older_items), ["older-item"]);
+    assert!(older_items.next_cursor.is_none());
+    let reverse_item_request = item_params(
+        child,
+        None,
+        older_items.backwards_cursor.clone(),
+        2,
+        SortDirection::Asc,
+    );
+    assert!(reverse_item_request.position.is_some());
+    let reverse_items = store
+        .list_items(reverse_item_request.clone())
+        .await
+        .unwrap();
+    assert_eq!(item_ids(&reverse_items), ["older-item", "first-item"]);
+
+    fs::remove_file(hidden).unwrap();
+    for (request, expected) in [
+        (turn_request, turns),
+        (older_turn_request, older_turns),
+        (reverse_turn_request, reverse_turns),
+    ] {
+        let page = store.list_turns(request).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(page).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+    }
+    for (request, expected) in [
+        (item_request, items),
+        (older_item_request, older_items),
+        (reverse_item_request, reverse_items),
+    ] {
+        let page = store.list_items(request).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(page).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+    }
+    assert!(matches!(
+        store.resolve_rollout_lineage(child).await,
+        Err(ThreadStoreError::InvalidRequest { message }) if message.contains("missing source rollout")
+    ));
+}
+
+#[tokio::test]
+async fn attached_rotated_pages_reject_missing_visible_source_and_invalid_cursor() {
+    let (_home, store, child, hidden, visible, _root, _) =
+        attached_rotated_visibility_fixture().await;
+    fs::remove_file(hidden).unwrap();
+    let turns = turn_params(
+        child,
+        None,
+        2,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let items = item_params(child, None, None, 2, SortDirection::Desc);
+    store.list_turns(turns.clone()).await.unwrap();
+    store.list_items(items.clone()).await.unwrap();
+    let wrong_root =
+        serialize_cursor(child, ThreadId::new(), CursorScope::Turns, 9, false).unwrap();
+    assert!(matches!(
+        store
+            .list_turns(turn_params(
+                child,
+                Some(wrong_root),
+                2,
+                SortDirection::Desc,
+                StoredTurnItemsView::NotLoaded,
+            ))
+            .await,
+        Err(ThreadStoreError::InvalidRequest { .. })
+    ));
+    fs::remove_file(visible).unwrap();
+    for error in [
+        store.list_turns(turns).await.unwrap_err(),
+        store.list_items(items).await.unwrap_err(),
+    ] {
+        assert!(
+            matches!(&error, ThreadStoreError::InvalidRequest { message } if message.contains("missing source rollout")),
+            "unexpected missing-visible-source error: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn non_attached_rotated_pages_reject_missing_inherited_source() {
+    let (_home, store, child, hidden, visible, root, visible_base) =
+        attached_rotated_visibility_fixture().await;
+    update_test_rollout_meta(&visible, |meta| meta.attached_thread = false).await;
+    let base = history_position(
+        &visible,
+        visible_base.thread_id,
+        visible_base.end_ordinal_exclusive,
+    );
+    update_test_rollout_meta(&root, |meta| {
+        meta.attached_thread = false;
+        meta.history_base = Some(base);
+    })
+    .await;
+    let params = turn_params(
+        child,
+        None,
+        10,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let page = store.list_turns(params.clone()).await.unwrap();
+    assert_eq!(
+        turn_ids(&page),
+        ["last-turn", "first-turn", "older-turn", "parent-turn"]
+    );
+    fs::remove_file(hidden).unwrap();
+    assert!(matches!(
+        store.list_turns(params).await,
+        Err(ThreadStoreError::Conflict { message }) if message == "could not resolve rotated history sources"
+    ));
+}
+
+#[tokio::test]
+async fn attached_rotated_pages_reject_invalid_visible_cutoff_coordinates() {
+    for coordinate in ["ordinal", "byte"] {
+        let (_home, store, child, hidden, _visible, root, mut visible_base) =
+            attached_rotated_visibility_fixture().await;
+        fs::remove_file(hidden).unwrap();
+        let params = turn_params(
+            child,
+            None,
+            2,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        );
+        store.list_turns(params.clone()).await.unwrap();
+        match coordinate {
+            "ordinal" => visible_base.end_ordinal_exclusive -= 1,
+            "byte" => visible_base.end_byte_offset += 1,
+            _ => unreachable!(),
+        }
+        update_test_rollout_meta(&root, |meta| meta.history_base = Some(visible_base)).await;
+        let error = store.list_turns(params).await.unwrap_err();
+        assert!(
+            matches!(&error, ThreadStoreError::InvalidRequest { message } if message.contains("cutoff")),
+            "unexpected {coordinate} cutoff error: {error:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn attached_rotated_pages_reject_visible_source_replacement_during_read() {
+    let (_home, store, child, hidden, visible, _root, _) =
+        attached_rotated_visibility_fixture().await;
+    fs::remove_file(hidden).unwrap();
+    let pause = inject_source_item_pause(child);
+    let reader = store.clone();
+    let request = tokio::spawn(async move {
+        reader
+            .list_items(item_params(child, None, None, 2, SortDirection::Desc))
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
+        .await
+        .expect("page reached source revalidation");
+    let replacement = visible.with_extension("replacement");
+    fs::write(&replacement, fs::read(&visible).unwrap()).unwrap();
+    fs::rename(replacement, visible).unwrap();
+    pause.release.notify_one();
+    assert!(matches!(
+        request.await.unwrap(),
+        Err(ThreadStoreError::Conflict { message }) if message == "rotated thread sources changed while listing items"
+    ));
+}
+
+#[tokio::test]
+async fn attached_rotated_pages_reject_cycles_at_the_visibility_boundary() {
+    for target_root in [false, true] {
+        let (_home, store, child, hidden, visible, _root, visible_base) =
+            attached_rotated_visibility_fixture().await;
+        fs::remove_file(hidden).unwrap();
+        let target = if target_root {
+            child
+        } else {
+            visible_base.thread_id
+        };
+        update_test_rollout_meta(&visible, |meta| {
+            meta.history_base.as_mut().unwrap().thread_id = target;
+        })
+        .await;
+        assert_eq!(
+            rollout_end_byte_offset(&visible, visible_base.end_ordinal_exclusive),
+            visible_base.end_byte_offset,
+        );
+        let error = store
+            .resolve_rollout_lineage_for_history_page(child)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, ThreadStoreError::InvalidRequest { message } if message.contains("cycle detected")),
+            "unexpected direct cycle error: {error:?}"
+        );
+        for error in [
+            store
+                .list_turns(turn_params(
+                    child,
+                    None,
+                    2,
+                    SortDirection::Desc,
+                    StoredTurnItemsView::NotLoaded,
+                ))
+                .await
+                .unwrap_err(),
+            store
+                .list_items(item_params(child, None, None, 2, SortDirection::Desc))
+                .await
+                .unwrap_err(),
+            store.resolve_rollout_lineage(child).await.unwrap_err(),
+        ] {
+            assert!(
+                matches!(&error, ThreadStoreError::InvalidRequest { message } if message.contains("cycle detected")),
+                "unexpected direct cycle error: {error:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn attached_visibility_boundary_uses_selected_path_for_duplicate_rollout_id() {
+    let (home, store, child, hidden, visible, _root, visible_base) =
+        attached_rotated_visibility_fixture().await;
+    let parent = codex_rollout::read_session_meta_line_exact(&hidden)
+        .await
+        .unwrap()
+        .meta
+        .id;
+    let duplicate = home.path().join("sessions").join(format!(
+        "rollout-2026-07-16T00-00-00-{parent}_{child}.jsonl"
+    ));
+    fs::copy(&hidden, &duplicate).unwrap();
+    assert_eq!(
+        codex_rollout::find_rollout_path_by_rollout_id(home.path(), child)
+            .await
+            .unwrap(),
+        Some(duplicate.clone())
+    );
+    update_test_rollout_meta(&visible, |meta| {
+        meta.history_base.as_mut().unwrap().thread_id = child;
+    })
+    .await;
+    assert_eq!(
+        rollout_end_byte_offset(&visible, visible_base.end_ordinal_exclusive),
+        visible_base.end_byte_offset,
+    );
+    let page = store
+        .resolve_rollout_lineage_for_history_page(child)
+        .await
+        .unwrap();
+    assert_eq!(page.segments().len(), 2);
+    let complete = store.resolve_rollout_lineage(child).await.unwrap();
+    assert_eq!(complete.segments()[0].rollout_path(), duplicate);
 }
 
 #[tokio::test]
