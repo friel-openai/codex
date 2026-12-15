@@ -1,0 +1,469 @@
+diff --git a/codex-rs/core/src/config/desktop_mcp.rs b/codex-rs/core/src/config/desktop_mcp.rs
+index f71c6eca40875d49d5ff03b4f8da666d003a838f..3c513cb93849f665b4edc8a792ae6bb4087deced 100644
+--- a/codex-rs/core/src/config/desktop_mcp.rs
++++ b/codex-rs/core/src/config/desktop_mcp.rs
+@@ -88,6 +88,23 @@ impl DesktopMcpUpdate {
+         &self.next.config_layer_stack
+     }
+
++    /// Both registrations passed desktop_registration. Its only variable
++    /// transport fields are the local URL and the literal Authorization header.
++    pub(crate) fn rotates_transport_only(&self) -> bool {
++        let Some(previous) = self.owner.mcp_servers.get().get(Self::SERVER) else {
++            return false;
++        };
++        let Some(desired) = self.next.mcp_servers.get().get(Self::SERVER) else {
++            return false;
++        };
++        if !previous.enabled || previous.transport == desired.transport {
++            return false;
++        }
++        let mut rotated = previous.clone();
++        rotated.transport = desired.transport.clone();
++        &rotated == desired
++    }
++
+     pub(crate) fn validate_reload(&self, resolved: &Config) -> Result<(), &'static str> {
+         session_registration(resolved)?;
+         if resolved.mcp_servers.get().get(Self::SERVER)
+diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
+index bdcd6579c8eae0ad0792ba86907c4d02ddb06563..0f719341e2e778236c2681f4bf3799d378593357 100644
+--- a/codex-rs/core/src/session/config_refresh.rs
++++ b/codex-rs/core/src/session/config_refresh.rs
+@@ -168,8 +168,11 @@ impl Session {
+         scope: RuntimeConfigRefresh,
+         desktop: Option<&crate::config::DesktopMcpUpdate>,
+     ) -> Result<Arc<Config>, ConfigRefreshOutcome> {
++        // A Desktop reload must merge the validated session registration,
++        // but compare the live owner against the original capture below.
++        let retained = desktop.map_or(&expected_config, |update| &update.next);
+         let (mut config, mut outcome, rejection_kind) =
+-            match expected_config.resolve_runtime_refresh(&next_config, scope) {
++            match retained.resolve_runtime_refresh(&next_config, scope) {
+                 Ok(config) => (config, ConfigRefreshOutcome::Published, None),
+                 Err(error) => {
+                     let mut config = expected_config.as_ref().clone();
+@@ -259,10 +262,11 @@ impl Session {
+                 {
+                     return Err(ConfigRefreshOutcome::Stale);
+                 }
+-                // Reload merges retained layers. A Desktop echo must not
+-                // publish a different MCP registration from that merge.
++                // Reject changes outside the exact registration prepared for
++                // this owner, including changes from retained config layers.
+                 if outcome != ConfigRefreshOutcome::Published
+-                    || config.mcp_servers.get() != current.mcp_servers.get()
++                    || config.mcp_servers.get() != desktop.next.mcp_servers.get()
++                    || config.mcp_enterprise_managed_auth != current.mcp_enterprise_managed_auth
+                     || desktop.validate_reload(&config).is_err()
+                 {
+                     return Err(ConfigRefreshOutcome::Rejected);
+diff --git a/codex-rs/core/src/session/config_refresh_tests.rs b/codex-rs/core/src/session/config_refresh_tests.rs
+index f7023886e519b3b587b29948b32ed25bf9e4bbf4..b87695540d43a405b52e9d5d23aaa06e27271574 100644
+--- a/codex-rs/core/src/session/config_refresh_tests.rs
++++ b/codex-rs/core/src/session/config_refresh_tests.rs
+@@ -102,8 +102,32 @@ async fn rejected_user_reload_does_not_count_as_unchanged_worker_inputs() {
+
+ #[tokio::test]
+ async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication() {
++    check_desktop_policy_refresh(DesktopRefresh::Echo).await;
++}
++
++#[tokio::test]
++async fn desktop_failed_endpoint_can_rotate_after_equivalent_policy_refresh() {
++    check_desktop_policy_refresh(DesktopRefresh::Endpoint).await;
++}
++
++#[tokio::test]
++async fn desktop_failed_bearer_can_rotate_after_equivalent_policy_refresh() {
++    check_desktop_policy_refresh(DesktopRefresh::Bearer).await;
++}
++
++/// The mock answers only the final endpoint and credential.
++#[derive(Clone, Copy)]
++enum DesktopRefresh {
++    Echo,
++    Endpoint,
++    Bearer,
++}
++
++async fn check_desktop_policy_refresh(case: DesktopRefresh) {
++    const POLICY: &str = "Desktop MCP registration conflicts with existing configuration or policy";
+     use crate::config::DesktopMcpUpdate;
+     use codex_config::CloudConfigBundleBindingStatus;
++    use codex_protocol::protocol::AskForApproval;
+     use serde_json::json;
+     use wiremock::ResponseTemplate;
+
+@@ -147,9 +171,27 @@ async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication()
+     };
+     policy.publish_snapshot(&mut cloud);
+     let mut config = session.get_config().await.as_ref().clone();
+-    config.config_layer_stack = config
+-        .config_layer_stack
+-        .with_cloud_config_binding(cloud.binding.take());
++    let with_policies = |stack: &codex_config::ConfigLayerStack, policies| {
++        let sourced = codex_config::ConfigRequirementsWithSources {
++            allowed_approval_policies: Some(Sourced::new(
++                policies,
++                RequirementSource::LegacyManagedConfigTomlFromMdm,
++            )),
++            ..Default::default()
++        };
++        codex_config::ConfigLayerStack::new(
++            stack.all_layers_low_to_high().cloned().collect(),
++            sourced.clone().try_into().unwrap(),
++            sourced.into_toml(),
++        )
++        .unwrap()
++        .with_cloud_config_binding(stack.cloud_config_binding().cloned())
++    };
++    config.config_layer_stack = with_policies(
++        &config.config_layer_stack,
++        vec![AskForApproval::OnRequest, AskForApproval::Never],
++    )
++    .with_cloud_config_binding(cloud.binding.take());
+     session
+         .state
+         .lock()
+@@ -163,20 +205,44 @@ async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication()
+         http_headers.Authorization = "Bearer fixture"
+     };
+     registration.insert("url".into(), format!("{}/mcp", server.uri()).into());
+-    let attach = DesktopMcpUpdate::prepare(
+-        session.get_config().await,
+-        settings.clone(),
+-        registration.clone().into(),
+-    )
+-    .unwrap();
+-    session
+-        .reattach_desktop_mcp(&attach, &attach.next)
+-        .await
+-        .unwrap();
++    let other = wiremock::MockServer::start().await;
++    let mut initial = registration.clone();
++    match case {
++        DesktopRefresh::Echo => {}
++        DesktopRefresh::Endpoint => {
++            initial.insert("url".into(), format!("{}/mcp", other.uri()).into());
++        }
++        DesktopRefresh::Bearer => {
++            initial.get_mut("http_headers").unwrap()["Authorization"] = "Bearer previous".into();
++        }
++    }
++    let attach =
++        DesktopMcpUpdate::prepare(session.get_config().await, settings.clone(), initial.into())
++            .unwrap();
++    let result = session.reattach_desktop_mcp(&attach, &attach.next).await;
++    if matches!(case, DesktopRefresh::Echo) {
++        result.unwrap();
++    } else {
++        assert_eq!(
++            result,
++            Err(
++                "Desktop MCP server could not be attached; check the local endpoint and retry resume"
++            )
++        );
++        let runtime = &session.services.mcp_runtime;
++        let published = runtime.current_config().unwrap();
++        assert_eq!(
++            runtime
++                .connection_statuses(&published)
++                .await
++                .get(&codex_mcp::McpServerKey::unscoped("codex_app")),
++            Some(&codex_protocol::mcp::McpServerConnectionStatus::Failed)
++        );
++    }
+     let echo = DesktopMcpUpdate::prepare(
+         session.get_config().await,
+         settings.clone(),
+-        registration.into(),
++        registration.clone().into(),
+     )
+     .unwrap();
+
+@@ -202,12 +268,103 @@ async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication()
+     latest.config_layer_stack = latest
+         .config_layer_stack
+         .with_cloud_config_binding(cloud.binding.take());
+-    assert!(session.reattach_desktop_mcp(&echo, &latest).await.is_err());
++    assert_eq!(
++        session.reattach_desktop_mcp(&echo, &latest).await,
++        Err(POLICY)
++    );
+     assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
+
+     latest.config_layer_stack = latest.config_layer_stack.with_cloud_config_binding(binding);
++    let mut restricted = latest.clone();
++    let stack = &latest.config_layer_stack;
++    let mut requirements = stack.requirements().clone();
++    requirements.gateway_enrolled = !requirements.gateway_enrolled;
++    restricted.config_layer_stack = codex_config::ConfigLayerStack::new(
++        stack.all_layers_low_to_high().cloned().collect(),
++        requirements,
++        stack.requirements_toml().clone(),
++    )
++    .unwrap()
++    .with_cloud_config_binding(stack.cloud_config_binding().cloned());
++    assert_eq!(
++        session.reattach_desktop_mcp(&echo, &restricted).await,
++        Err(POLICY)
++    );
++    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
++
++    // Removing Never changes the allowed policies but not the selected one.
++    restricted.config_layer_stack = with_policies(stack, vec![AskForApproval::OnRequest]);
++    assert!(restricted.config_layer_stack.requirements() == stack.requirements());
++    assert_eq!(
++        session.reattach_desktop_mcp(&echo, &restricted).await,
++        Err(POLICY)
++    );
++    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
++
++    let mut raced = settings.clone();
++    raced.model.push_str("-changed");
++    let raced = DesktopMcpUpdate::prepare(
++        session.get_config().await,
++        raced,
++        registration.clone().into(),
++    )
++    .unwrap();
++    assert_eq!(
++        session.reattach_desktop_mcp(&raced, &latest).await,
++        Err("thread owner or settings changed during Desktop MCP attach; retry resume")
++    );
++    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
++    {
++        let mut state = session.state.lock().await;
++        state.session_configuration.parent_thread_id = Some(codex_protocol::ThreadId::new());
++    }
++    assert_eq!(
++        session.reattach_desktop_mcp(&echo, &latest).await,
++        Err("Desktop MCP must be configured on the owning thread")
++    );
++    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
++    session
++        .state
++        .lock()
++        .await
++        .session_configuration
++        .parent_thread_id = None;
++    // A working connection cannot be replaced on a stale owner. A failed one
++    // does not authorize additional tools, even at the intended new endpoint.
++    if matches!(case, DesktopRefresh::Echo) {
++        registration.insert("url".into(), format!("{}/mcp", other.uri()).into());
++    } else {
++        registration.insert(
++            "enabled_tools".into(),
++            toml::Value::Array(vec![
++                "create_thread".into(),
++                "send_message_to_thread".into(),
++            ]),
++        );
++    }
++    let denied = DesktopMcpUpdate::prepare(
++        session.get_config().await,
++        settings.clone(),
++        registration.into(),
++    )
++    .unwrap();
++    let mut denied_config = denied.next.as_ref().clone();
++    denied_config.config_layer_stack = denied_config
++        .config_layer_stack
++        .with_cloud_config_binding(latest.config_layer_stack.cloud_config_binding().cloned());
++    let reason = if matches!(case, DesktopRefresh::Echo) {
++        "thread or policy changed during Desktop MCP attach; retry resume"
++    } else {
++        POLICY
++    };
++    assert_eq!(
++        session.reattach_desktop_mcp(&denied, &denied_config).await,
++        Err(reason)
++    );
++    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
+     session.reattach_desktop_mcp(&echo, &latest).await.unwrap();
+     let refreshed = session.get_config().await;
++    echo.validate_reload(&refreshed).unwrap();
+     assert!(!Arc::ptr_eq(&refreshed, &echo.owner));
+     assert_eq!(
+         refreshed
+diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
+index 8214b2bad600e0596047a8dca533b523e994e9a2..91aa413262e4c163d7f838318749cfce188b1ccb 100644
+--- a/codex-rs/core/src/session/mcp.rs
++++ b/codex-rs/core/src/session/mcp.rs
+@@ -554,6 +554,10 @@ impl Session {
+         use codex_protocol::mcp::McpServerConnectionStatus;
+
+         const STALE: &str = "thread or policy changed during Desktop MCP attach; retry resume";
++        const THREAD_CHANGED: &str =
++            "thread owner or settings changed during Desktop MCP attach; retry resume";
++        const POLICY: &str =
++            "Desktop MCP registration conflicts with existing configuration or policy";
+         const UNAVAILABLE: &str =
+             "Desktop MCP server could not be attached; check the local endpoint and retry resume";
+         update.validate_reload(resolved)?;
+@@ -576,48 +580,87 @@ impl Session {
+         }) {
+             return Err("Desktop MCP name is owned by another registration");
+         }
+-        let unchanged = update.owner.mcp_servers.get().get(name) == desired;
+-        let ready = if enabled
+-            && unchanged
+-            && previous.is_some_and(|server| Some(server.config()) == desired)
++        let original = update.owner.mcp_servers.get().get(name);
++        let unchanged = original == desired;
++        let status = if enabled
++            && previous.is_some_and(|server| Some(server.config()) == original)
+             && let Some(config) = &published
+         {
+-            runtime.connection_statuses(config).await.get(&key)
+-                == Some(&McpServerConnectionStatus::Connected)
++            runtime.connection_statuses(config).await.get(&key).copied()
+         } else {
+-            !enabled && unchanged && previous.is_none_or(|server| !server.config().enabled)
++            None
+         };
++        let ready = unchanged
++            && if enabled {
++                status == Some(McpServerConnectionStatus::Connected)
++            } else {
++                previous.is_none_or(|server| !server.config().enabled)
++            };
+         if self.services.mcp_tool_snapshot.lock().await.is_some() {
+             return Err("Desktop MCP cannot replace an inherited tool catalog");
+         }
+         let latest_policy = resolved.config_layer_stack.cloud_config_binding();
++        let check_owner = |state: &SessionState, expected: &Arc<Config>| {
++            let current = &state.session_configuration;
++            if current.parent_thread_id.is_some() {
++                return Err("Desktop MCP must be configured on the owning thread");
++            }
++            if state.shutting_down
++                || !Arc::ptr_eq(&current.original_config_do_not_use, expected)
++                || current.thread_settings_snapshot(&current.environments) != update.settings
++            {
++                return Err(THREAD_CHANGED);
++            }
++            Ok(())
++        };
+         let refreshed_owner;
+-        // A stale policy revision alone cannot be repaired by another resume.
+-        // For an exact echo, use the normal per-thread MCP reload to install
+-        // its successor. Never implicitly change requirements or registrations.
+-        let can_refresh = unchanged
+-            && desired.is_some()
+-            && update
+-                .owner
+-                .config_layer_stack
+-                .cloud_config_binding()
+-                .is_some_and(|previous| {
+-                    previous.read().status == CloudConfigBundleBindingStatus::Stale
+-                        && latest_policy.is_some_and(|latest| latest.supersedes(previous))
+-                })
+-            && resolved.config_layer_stack.requirements()
+-                == update.owner.config_layer_stack.requirements()
+-            && resolved.mcp_servers.get() == update.owner.mcp_servers.get()
+-            && resolved.mcp_enterprise_managed_auth == update.owner.mcp_enterprise_managed_auth;
++        // Only a failed owner registration may rotate during policy refresh.
++        // Authentication challenges, pending startup and live connections
++        // are not evidence that Desktop has abandoned the previous endpoint.
++        let failed_rotation =
++            status == Some(McpServerConnectionStatus::Failed) && update.rotates_transport_only();
++        let stale = update
++            .owner
++            .config_layer_stack
++            .cloud_config_binding()
++            .filter(|binding| binding.read().status == CloudConfigBundleBindingStatus::Stale);
++        let can_refresh = if let Some(previous) = stale {
++            let before = &update.owner.config_layer_stack;
++            let after = &resolved.config_layer_stack;
++            // Constrained equality compares the selected value, not
++            // the complete set of choices allowed by the publisher.
++            if !latest_policy.is_some_and(|latest| latest.supersedes(previous))
++                || after.requirements() != before.requirements()
++                || after.requirements_toml() != before.requirements_toml()
++                || resolved.mcp_servers.get() != update.next.mcp_servers.get()
++                || resolved.mcp_enterprise_managed_auth != update.owner.mcp_enterprise_managed_auth
++                || (status == Some(McpServerConnectionStatus::Failed)
++                    && !unchanged
++                    && !failed_rotation)
++            {
++                return Err(POLICY);
++            }
++            desired.is_some() && (unchanged || failed_rotation)
++        } else {
++            false
++        };
+         let owner = if can_refresh {
+-            refreshed_owner = Box::pin(self.publish_config_refresh(
++            let result = Box::pin(self.publish_config_refresh(
+                 Arc::clone(&update.owner),
+                 resolved.clone(),
+                 crate::config::RuntimeConfigRefresh::Mcp,
+                 Some(update),
+             ))
+-            .await
+-            .map_err(|_| STALE)?;
++            .await;
++            refreshed_owner = match result {
++                Ok(config) => config,
++                Err(crate::ConfigRefreshOutcome::Stale) => {
++                    let state = self.state.lock().await;
++                    check_owner(&state, &update.owner)?;
++                    return Err(STALE);
++                }
++                Err(_) => return Err(POLICY),
++            };
+             update.validate_reload(&refreshed_owner)?;
+             &refreshed_owner
+         } else {
+@@ -625,16 +668,7 @@ impl Session {
+         };
+         {
+             let mut state = self.state.lock().await;
+-            let current = &state.session_configuration;
+-            if current.parent_thread_id.is_some() {
+-                return Err("Desktop MCP must be configured on the owning thread");
+-            }
+-            if state.shutting_down
+-                || !Arc::ptr_eq(&current.original_config_do_not_use, owner)
+-                || current.thread_settings_snapshot(&current.environments) != update.settings
+-            {
+-                return Err(STALE);
+-            }
++            check_owner(&state, owner)?;
+             let active_policy = owner.config_layer_stack.cloud_config_binding();
+             // The two bindings can share a lock. Hold only the fresh policy through publication.
+             if active_policy.is_some_and(|policy| {
+@@ -654,8 +688,13 @@ impl Session {
+             }
+             if !unchanged {
+                 // Do not restore an older, more permissive registration if startup fails.
+-                state.session_configuration.original_config_do_not_use = Arc::clone(&update.next);
+-                state.guardian_config_snapshots.clear();
++                // The refresh already published the new registration with
++                // its current binding. update.next still has the stale one.
++                if !can_refresh {
++                    state.session_configuration.original_config_do_not_use =
++                        Arc::clone(&update.next);
++                    state.guardian_config_snapshots.clear();
++                }
+                 runtime.invalidate_resource_caches();
+             }
+             // Reuse healthy connections. A failed ordinary HTTP startup is not reusable,
+@@ -688,9 +727,13 @@ impl Session {
+         } else if registration.is_some_and(|server| server.config().enabled) {
+             return Err(UNAVAILABLE);
+         }
+-        let owner = if unchanged { owner } else { &update.next };
++        let owner = if unchanged || can_refresh {
++            owner
++        } else {
++            &update.next
++        };
+         if !Arc::ptr_eq(&self.get_config().await, owner) {
+-            return Err(STALE);
++            return Err(THREAD_CHANGED);
+         }
+         Ok(())
+     }

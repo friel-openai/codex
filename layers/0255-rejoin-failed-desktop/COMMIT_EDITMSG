@@ -1,0 +1,3 @@
+Rejoin a failed Desktop MCP registration after an equivalent policy refresh
+
+Allow a new local endpoint or bearer only for a matching failed owner registration. Check the current publisher, complete requirements and server settings before publishing the registration with its new policy binding. Keep a changed registration on a connected owner out of this retry.

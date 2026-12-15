@@ -617,6 +617,8 @@
         "session::tests::compaction_persists_resume_metadata_and_companion_records::cleared_previous_turn_settings",
         "session::tests::compaction_persists_resume_metadata_and_companion_records::established_previous_turn_settings",
         "session::tests::config_refresh_tests::desktop_echo_refreshes_a_stale_revision_only_after_policy_publication",
+        "session::tests::config_refresh_tests::desktop_failed_bearer_can_rotate_after_equivalent_policy_refresh",
+        "session::tests::config_refresh_tests::desktop_failed_endpoint_can_rotate_after_equivalent_policy_refresh",
         "session::tests::config_refresh_tests::file_reload_updates_auto_review_ultrafast_for_new_turns",
         "session::tests::config_refresh_tests::file_reload_uses_effective_auto_review_ultrafast_from_selected_profile",
         "session::tests::config_refresh_tests::rejected_user_reload_does_not_count_as_unchanged_worker_inputs",
