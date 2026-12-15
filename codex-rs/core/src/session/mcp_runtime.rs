@@ -218,6 +218,26 @@ impl Session {
         self.services.mcp_runtime.validate_required_servers().await
     }
 
+    fn revoke_executor_discovery(
+        &self,
+        recovery: &Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>,
+        owner: &AuthOwner,
+    ) {
+        // An account switch can close the socket holding this discovery. Do
+        // not mistake that disconnect for a retryable worker failure.
+        if self
+            .mcp_refresh
+            .permits_worker_retry(/*discovery_failed*/ true)
+            && owner.is_current()
+        {
+            self.services
+                .turn_environments
+                .revoke_failed_discovery(recovery);
+        } else {
+            recovery.revoke();
+        }
+    }
+
     /// Adds effective executor-owned configuration from this exact thread snapshot.
     pub(super) fn project_selected_environment_mcp_servers<'a>(
         &'a self,
@@ -227,6 +247,7 @@ impl Session {
         projection_future: BoxFuture<'a, McpRuntimeProjection>,
     ) -> BoxFuture<'a, Option<McpRuntimeProjection>> {
         Box::pin(async move {
+            let owner = self.services.auth_manager.auth_owner();
             let skip_executor_discovery = self.isolation
                 == codex_extension_api::SessionIsolation::Isolated
                 || self
@@ -252,6 +273,7 @@ impl Session {
                     projection_future.inspect(|_| projection_done.notify_one()),
                     self.discover_selected_environment_mcp_servers(
                         environments,
+                        &owner,
                         reload_admitted_workers,
                         timeout_start_future
                     )
@@ -316,9 +338,7 @@ impl Session {
                         )
                         .await
                     else {
-                        self.services
-                            .turn_environments
-                            .revoke_failed_discovery(recovery);
+                        self.revoke_executor_discovery(recovery, &owner);
                         return None;
                     };
                     if servers.iter().all(|(_, server)| !server.enabled) {
@@ -552,6 +572,7 @@ impl Session {
     async fn discover_selected_environment_mcp_servers<'a>(
         &self,
         environments: &'a TurnEnvironmentSnapshot,
+        owner: &AuthOwner,
         reload_admitted_workers: bool,
         timeout_start: impl Future<Output = ()> + Clone,
     ) -> Vec<ExecutorMcpServers<'a>> {
@@ -616,9 +637,7 @@ impl Session {
                         "failed to discover executor-local MCP servers"
                     );
                     if let Some(recovery) = &selected.initial_recovery {
-                        self.services
-                            .turn_environments
-                            .revoke_failed_discovery(recovery);
+                        self.revoke_executor_discovery(recovery, owner);
                     }
                     continue;
                 }
@@ -663,6 +682,28 @@ impl Session {
             .turn_environments()
             .filter_map(|selected| selected.initial_recovery.clone())
             .collect::<Vec<_>>();
+        let owner = desired
+            .auth
+            .as_ref()
+            .and_then(|auth| self.services.auth_manager.auth_owner_for(auth));
+        let revoke_unpublished = || {
+            // A refresh can race the first publication of every requested worker.
+            // Discard all captured views, not the right to verify a worker from
+            // scratch after a credential refresh by the same account.
+            let retry = self
+                .mcp_refresh
+                .permits_worker_retry(/*discovery_failed*/ false)
+                && owner.as_ref().is_some_and(|owner| owner.is_current());
+            for recovery in &guarded_recoveries {
+                if retry {
+                    self.services
+                        .turn_environments
+                        .revoke_failed_discovery(recovery);
+                } else {
+                    recovery.revoke();
+                }
+            }
+        };
         let reservation = if guarded_recoveries.is_empty() {
             None
         } else {
@@ -671,9 +712,7 @@ impl Session {
                 .mcp_runtime
                 .reserve_publication_if(|| !self.mcp_refresh.is_pending())
             else {
-                for recovery in guarded_recoveries {
-                    recovery.revoke();
-                }
+                revoke_unpublished();
                 return McpPublishOutcome::NotPublished;
             };
             Some(reservation)
@@ -716,9 +755,6 @@ impl Session {
                     .environment()
                     .with_dispatch_admission(reservation.dispatch_admission())
                 else {
-                    for recovery in guarded_recoveries {
-                        recovery.revoke();
-                    }
                     return McpPublishOutcome::NotPublished;
                 };
                 guarded.insert(
@@ -745,9 +781,7 @@ impl Session {
             })
             .await;
         if !published {
-            for recovery in guarded_recoveries {
-                recovery.revoke();
-            }
+            revoke_unpublished();
             return McpPublishOutcome::NotPublished;
         }
         if !pending_recoveries.is_empty() {
@@ -792,9 +826,7 @@ impl Session {
                 })
             });
             if !valid {
-                for (_, recovery) in pending_recoveries {
-                    recovery.revoke();
-                }
+                revoke_unpublished();
                 return McpPublishOutcome::NotPublished;
             }
             // A recovered worker changes the catalog the fork inherited from its parent.
