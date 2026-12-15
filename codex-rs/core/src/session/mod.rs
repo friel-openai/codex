@@ -43,6 +43,7 @@ use crate::context::world_state::WorldStateSnapshot;
 use crate::context::world_state::WorldStateUpdate;
 use crate::context::world_state::split_prefix_updates;
 use crate::current_time::TimeProvider;
+use crate::environment_selection::ThreadEnvironments;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::exec_policy::BANNED_PREFIX_SUGGESTIONS;
 use crate::exec_policy::ExecPolicyManager;
@@ -1200,7 +1201,7 @@ impl Session {
                     roots
                 }
             };
-        let environment_selections =
+        let mut environment_selections =
             TurnEnvironmentSelection::select_all(environment_requests, &selected_capability_roots);
         // Enforce snapshot-only instructions for both managed and inline isolated sessions.
         let instructions = if isolation == codex_extension_api::SessionIsolation::Isolated {
@@ -1494,16 +1495,7 @@ impl Session {
             );
         // Replace any inherited context before startup hooks see this thread's effective auth.
         thread_extension_init.insert(provider_auth.clone());
-        if config.guardian_model_provider.is_some()
-            && thread_extension_init
-                .get::<crate::guardian::GuardianInferenceContext>()
-                .is_none()
-        {
-            return Err(CodexErr::InvalidRequest(
-                "host-selected Guardian inference context is not initialized".to_string(),
-            ));
-        }
-        let session_configuration = SessionConfiguration {
+        let mut session_configuration = SessionConfiguration {
             turn_extension_init,
             provider: provider_auth.model_provider(config.model_provider.clone()),
             step_settings: Arc::new(StepSettings {
@@ -1551,6 +1543,34 @@ impl Session {
         session_configuration
             .validate(&environment_selections)
             .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
+        // DeferredExecutor lets an explicit attachment connect after thread/start.
+        let inherited_environments = if let Some(discovery) =
+            thread_extension_init.remove::<crate::thread_manager::StartupEnvironmentDiscovery>()
+            && (discovery.implicit_selection || !config.features.enabled(Feature::DeferredExecutor))
+        {
+            debug_assert!(inherited_environments.is_none());
+            ThreadEnvironments::admit_startup_remotes(
+                Arc::clone(&environment_manager),
+                session_configuration
+                    .user_shell_override
+                    .clone()
+                    .unwrap_or_else(shell::default_user_shell),
+                ThreadEnvironmentDefaults::new(
+                    session_configuration.inferred_environment_config(),
+                    session_configuration.windows_sandbox_type,
+                ),
+                config.as_ref(),
+                &mut environment_selections,
+                discovery.implicit_selection,
+            )
+            .await?
+            .or(inherited_environments)
+        } else {
+            inherited_environments
+        };
+        session_configuration
+            .environments
+            .clone_from(&environment_selections);
         crate::windows_sandbox::log_windows_sandbox_startup(&config);
 
         // Generate a unique ID for the lifetime of this session.
