@@ -2354,9 +2354,23 @@ async fn resolve_path_iteratively(
 }
 
 pub(super) async fn read_rollout_head(path: &Path) -> ThreadStoreResult<RolloutHead> {
+    read_rollout_head_inner(path, false).await
+}
+
+/// Rejects ordinal-less references before a source scan classifies a lineage as native.
+pub(super) async fn read_native_rollout_head(path: &Path) -> ThreadStoreResult<RolloutHead> {
+    read_rollout_head_inner(path, true).await
+}
+
+async fn read_rollout_head_inner(
+    path: &Path,
+    reject_ordinal_less_reference: bool,
+) -> ThreadStoreResult<RolloutHead> {
     let mut reader = codex_rollout::open_rollout_line_reader_exact(path)
         .await
         .map_err(lineage_io_error)?;
+    #[cfg(test)]
+    super::thread_history::test_observation::opened(path);
     let first = next_rollout_line(&mut reader)
         .await?
         .ok_or_else(|| malformed_lineage(ThreadId::default(), "source rollout is empty"))?;
@@ -2395,6 +2409,16 @@ pub(super) async fn read_rollout_head(path: &Path) -> ThreadStoreResult<RolloutH
                 None => false,
             };
             (Some((ordinal, reference)), ordinal, has_local_history)
+        }
+        Some(RolloutLine {
+            ordinal: None,
+            item: RolloutItem::RolloutReference(_),
+            ..
+        }) if reject_ordinal_less_reference => {
+            return Err(malformed_lineage(
+                session_meta.meta.id,
+                "source rollout has a leading reference without an ordinal",
+            ));
         }
         Some(line) => (None, line.ordinal.unwrap_or(empty_local_start), true),
         None => (None, empty_local_start, false),
