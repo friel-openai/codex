@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
+use chrono::DateTime;
 use chrono::Utc;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::ThreadHistoryMode;
@@ -45,6 +46,7 @@ use crate::ThreadStoreResumePreparation;
 use crate::TouchRootThreadRecencyParams;
 use crate::UpdateThreadMetadataParams;
 use crate::thread_metadata_sync::ThreadMetadataSync;
+use crate::thread_metadata_sync::parse_session_timestamp;
 
 const BACKGROUND_ROOT_RECENCY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
@@ -58,6 +60,8 @@ pub struct LiveThread {
     thread_id: ThreadId,
     history_mode: ThreadHistoryMode,
     thread_store: Arc<dyn ThreadStore>,
+    /// Creation time captured by the store, or once at startup when it is unavailable.
+    created_at: DateTime<Utc>,
     metadata_sync: Arc<Mutex<ThreadMetadataSync>>,
     persistence_mode: Arc<Mutex<ThreadPersistenceMode>>,
     /// Rejects later persistence after a checkpoint may have committed ambiguously.
@@ -232,21 +236,40 @@ impl LiveThread {
         } else {
             None
         };
-        let metadata_sync =
+        let mut metadata_sync =
             ThreadMetadataSync::for_create(&params, inherited_preview.as_deref()).await;
+        let created_at_fallback = metadata_sync.initial_created_at().unwrap_or_else(Utc::now);
         let persistence_mode = params.persistence_mode;
-        match preparation {
+        let timestamp = match preparation {
             Some(preparation) => {
+                let thread_id = params.thread_id;
                 thread_store
                     .create_thread_with_preparation(params, preparation)
                     .await?;
+                thread_store.read_thread(ReadThreadParams {
+                    thread_id,
+                    include_archived: true,
+                    include_history: false,
+                }).await.ok().map(|thread| thread.created_at)
             }
-            None => thread_store.create_thread(params).await?,
-        }
+            None => thread_store.create_thread_with_created_at(params).await?,
+        };
+        let created_at = match timestamp {
+            Some(created_at) => {
+                // The metadata patch must preserve the store's creation time.
+                metadata_sync.set_initial_created_at(created_at);
+                created_at
+            }
+            None => {
+                metadata_sync.clear_initial_timestamps();
+                created_at_fallback
+            }
+        };
         Ok(Self {
             thread_id,
             history_mode,
             thread_store,
+            created_at,
             metadata_sync: Arc::new(Mutex::new(metadata_sync)),
             persistence_mode: Arc::new(Mutex::new(persistence_mode)),
             persistence_restart_required: Arc::new(AtomicBool::new(false)),
@@ -314,16 +337,18 @@ impl LiveThread {
         resume_preparation: Option<ThreadStoreResumePreparation>,
     ) -> ThreadStoreResult<(Self, Arc<Vec<RolloutItem>>)> {
         let thread_id = params.thread_id;
-        let metadata = if history_mode == ThreadHistoryMode::Paginated
-            && let Some(local_store) = thread_store.as_any().downcast_ref::<LocalThreadStore>()
+        let metadata = if let Some(local_store) =
+            thread_store.as_any().downcast_ref::<LocalThreadStore>()
             && let Some(state_db) = local_store.state_db().await
         {
-            state_db
-                .get_thread(thread_id)
-                .await
-                .map_err(|err| ThreadStoreError::Internal {
+            let result = state_db.get_thread(thread_id).await;
+            if history_mode == ThreadHistoryMode::Paginated {
+                result.map_err(|err| ThreadStoreError::Internal {
                     message: format!("failed to read thread metadata for {thread_id}: {err}"),
                 })?
+            } else {
+                result.ok().flatten()
+            }
         } else {
             None
         };
@@ -335,13 +360,34 @@ impl LiveThread {
             }
             None => thread_store.resume_thread(params.clone()).await?,
         };
+        let created_at = metadata
+            .as_ref()
+            .map(|metadata| metadata.created_at)
+            .or_else(|| {
+                history.first().and_then(|item| match item {
+                    RolloutItem::SessionMeta(meta) if meta.meta.id == thread_id => {
+                        parse_session_timestamp(&meta.meta.timestamp)
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(Utc::now);
         params.history = Some(Arc::clone(&history));
-        let metadata_sync = ThreadMetadataSync::for_resume(&params, metadata.as_ref());
+        let metadata_for_sync = (history_mode == ThreadHistoryMode::Paginated)
+            .then_some(metadata.as_ref())
+            .flatten();
+        let mut metadata_sync = ThreadMetadataSync::for_resume(&params, metadata_for_sync);
+        if metadata.is_some() {
+            // Preserve the already published SQLite value for older rollouts whose
+            // SessionMeta timestamp differs from their stored creation time.
+            metadata_sync.clear_initial_created_at();
+        }
         Ok((
             Self {
                 thread_id,
                 history_mode,
                 thread_store,
+                created_at,
                 metadata_sync: Arc::new(Mutex::new(metadata_sync)),
                 persistence_mode: Arc::new(Mutex::new(ThreadPersistenceMode::Durable)),
                 persistence_restart_required: Arc::new(AtomicBool::new(false)),
@@ -350,6 +396,11 @@ impl LiveThread {
             },
             history,
         ))
+    }
+
+    /// Returns the creation time captured when this persistence handle was opened.
+    pub fn created_at(&self) -> DateTime<Utc> {
+        self.created_at
     }
 
     #[tracing::instrument(

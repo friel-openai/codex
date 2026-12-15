@@ -36,6 +36,8 @@ use codex_app_server_protocol::ThreadItemsReadParams;
 use codex_app_server_protocol::ThreadItemsReadResponse;
 use codex_app_server_protocol::ThreadListParams;
 use codex_app_server_protocol::ThreadListResponse;
+use codex_app_server_protocol::ThreadMetadataUpdateParams;
+use codex_app_server_protocol::ThreadMetadataUpdateResponse;
 use codex_app_server_protocol::ThreadNameUpdatedNotification;
 use codex_app_server_protocol::ThreadReadParams;
 use codex_app_server_protocol::ThreadReadResponse;
@@ -4940,6 +4942,182 @@ async fn paginated_thread_name_set_is_reflected_in_read_list_and_metadata_resume
         "thread/resume must serialize `thread.ephemeral` on the wire"
     );
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_created_at_is_stable_before_and_after_materialization() -> Result<()> {
+    for history_mode in [ThreadHistoryMode::Legacy, ThreadHistoryMode::Paginated] {
+        let server = create_mock_responses_server_repeating_assistant("Done").await;
+        let codex_home = TempDir::new()?;
+        MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
+        let mut app = TestAppServer::builder()
+            .with_codex_home(codex_home.path())
+            .build_initialized()
+            .await?;
+        let ThreadStartResponse { thread, .. } = app
+            .start_thread(ThreadStartParams {
+                model: Some("mock-model".to_string()),
+                history_mode: Some(history_mode),
+                ..Default::default()
+            })
+            .await?;
+        let id = Uuid::parse_str(&thread.id)?;
+        assert_eq!(id.get_version_num(), 7);
+        let (allocated_seconds, _) = id.get_timestamp().expect("UUIDv7 timestamp").to_unix();
+        assert!(thread.created_at >= allocated_seconds as i64);
+        let path = thread.path.clone().expect("local rollout path");
+        assert!(!path.exists());
+
+        // A fresh wall-clock value for each read would cross this second boundary.
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        for _ in 0..2 {
+            let request_id = app
+                .send_thread_read_request(ThreadReadParams {
+                    thread_id: thread.id.clone(),
+                    include_turns: false,
+                })
+                .await?;
+            let read: ThreadReadResponse =
+                timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
+            assert_eq!(read.thread.created_at, thread.created_at);
+            assert!(!path.exists(), "metadata reads must not create a rollout");
+        }
+        let request_id = app
+            .send_thread_metadata_update_request(ThreadMetadataUpdateParams {
+                thread_id: thread.id.clone(),
+                project_id: None,
+                git_info: None,
+                daybreak_enabled: Some(false),
+            })
+            .await?;
+        let updated: ThreadMetadataUpdateResponse =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
+        assert_eq!(updated.thread.created_at, thread.created_at);
+        assert!(!path.exists(), "metadata update must not create a rollout");
+        let request_id = app
+            .send_thread_read_request(ThreadReadParams {
+                thread_id: thread.id.clone(),
+                include_turns: false,
+            })
+            .await?;
+        let read: ThreadReadResponse =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
+        assert_eq!(read.thread.created_at, thread.created_at);
+
+        timeout(
+            DEFAULT_READ_TIMEOUT,
+            app.start_turn_and_wait_for_completion(TurnStartParams {
+                thread_id: thread.id.clone(),
+                input: vec![UserInput::Text {
+                    text: "Materialize this thread".to_string(),
+                    text_elements: Vec::new(),
+                }],
+                ..Default::default()
+            }),
+        )
+        .await??;
+        assert!(path.exists());
+        let request_id = app
+            .send_thread_read_request(ThreadReadParams {
+                thread_id: thread.id.clone(),
+                include_turns: false,
+            })
+            .await?;
+        let read: ThreadReadResponse =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
+        assert_eq!(read.thread.created_at, thread.created_at);
+        app.shutdown_gracefully().await?;
+
+        let mut restarted = TestAppServer::builder()
+            .with_codex_home(codex_home.path())
+            .build_initialized()
+            .await?;
+        let request_id = restarted
+            .send_thread_read_request(ThreadReadParams {
+                thread_id: thread.id.clone(),
+                include_turns: false,
+            })
+            .await?;
+        let read: ThreadReadResponse =
+            timeout(DEFAULT_READ_TIMEOUT, restarted.read_response(request_id)).await??;
+        assert_eq!(read.thread.created_at, thread.created_at);
+        let request_id = restarted
+            .send_thread_list_request(ThreadListParams {
+                include_attached_threads: false,
+                current_account_only: false,
+                included_thread_ids: None,
+                excluded_thread_ids: None,
+                cursor: None,
+                limit: Some(50),
+                sort_key: None,
+                sort_direction: None,
+                model_providers: None,
+                source_kinds: None,
+                archived: None,
+                project_id: None,
+                cwd: None,
+                use_state_db_only: false,
+                search_term: None,
+                parent_thread_id: None,
+                ancestor_thread_id: None,
+                attached_to_thread_id: None,
+                section_id: None,
+                originators: None,
+            })
+            .await?;
+        let listed: ThreadListResponse =
+            timeout(DEFAULT_READ_TIMEOUT, restarted.read_response(request_id)).await??;
+        let listed_thread = listed
+            .data
+            .iter()
+            .find(|candidate| candidate.id == thread.id)
+            .expect("materialized thread is listed");
+        assert_eq!(listed_thread.created_at, thread.created_at);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ephemeral_thread_created_at_is_stable_without_a_rollout() -> Result<()> {
+    let server = create_mock_responses_server_repeating_assistant("Done").await;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized()
+        .await?;
+
+    for thread_source in [
+        None,
+        Some(codex_app_server_protocol::ThreadSource::Feature(
+            "system".to_string(),
+        )),
+    ] {
+        let ThreadStartResponse { thread, .. } = app
+            .start_thread(ThreadStartParams {
+                model: Some("mock-model".to_string()),
+                ephemeral: Some(true),
+                thread_source,
+                ..Default::default()
+            })
+            .await?;
+        assert!(thread.ephemeral);
+        assert!(thread.path.is_none());
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        for _ in 0..2 {
+            let request_id = app
+                .send_thread_read_request(ThreadReadParams {
+                    thread_id: thread.id.clone(),
+                    include_turns: false,
+                })
+                .await?;
+            let read: ThreadReadResponse =
+                timeout(DEFAULT_READ_TIMEOUT, app.read_response(request_id)).await??;
+            assert_eq!(read.thread.created_at, thread.created_at);
+            assert!(read.thread.path.is_none());
+        }
+    }
     Ok(())
 }
 
