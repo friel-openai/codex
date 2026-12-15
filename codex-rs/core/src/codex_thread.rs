@@ -1491,10 +1491,10 @@ impl CodexThread {
                     .session
                     .inject_client_response_items(items, &turn)
                     .await?;
-                return self
-                    .session
+                self.session
                     .checkpoint_client_injection(Some(through))
-                    .await;
+                    .await?;
+                return Ok(());
             };
             items = items
                 .into_iter()
@@ -1510,7 +1510,7 @@ impl CodexThread {
             }
             // A client retry with fresh IDs must not duplicate a committed batch.
             // An interrupted publication leaves the original IDs in the inbox.
-            let published: CodexResult<()> = async {
+            let published: std::io::Result<()> = async {
                 let through = self
                     .session
                     .inject_client_response_items(items, &turn)
