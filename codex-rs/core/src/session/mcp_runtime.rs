@@ -41,6 +41,10 @@ struct ExecutorMcpServers<'a> {
 }
 
 #[cfg(test)]
+#[path = "worker_publication_tests.rs"]
+mod worker_publication_tests;
+
+#[cfg(test)]
 mod publication_tests {
     use super::PendingExecutorMcpPublication;
     use codex_protocol::protocol::EnvironmentConfigState;
