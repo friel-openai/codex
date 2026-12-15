@@ -96,7 +96,45 @@ fn matching_live_child_permission_profile(
     Some(retained)
 }
 
-/// Keep the recorded child profile when its parent still has the same effective grants.
+/// Only the same explicit, owner-deferred workers may be reverified. A saved
+/// name is not authority to add a worker or to resolve an implicit selection.
+fn same_deferred_workers(child: &ThreadSettingsSnapshot, owner: &ThreadSettingsSnapshot) -> bool {
+    use codex_protocol::protocol::EnvironmentConfigState;
+    use codex_protocol::protocol::TurnEnvironmentRequest;
+
+    let (Some(child), Some(owner)) = (&child.environments, &owner.environments) else {
+        return false;
+    };
+    let Some((primary, workers)) = child.environments.split_first() else {
+        return false;
+    };
+    !child.implicit_selection
+        && !owner.implicit_selection
+        && child.legacy_fallback_cwd == owner.legacy_fallback_cwd
+        && !workers.is_empty()
+        && primary.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+        && TurnEnvironmentRequest::from(primary.clone()).config
+            == EnvironmentConfigState::FromThread
+        && !primary.startup_unavailable
+        && owner.environments.first() == Some(primary)
+        && child.environments.len() == owner.environments.len()
+        && workers
+            .iter()
+            .zip(owner.environments.iter().skip(1))
+            .all(|(saved, current)| {
+                saved.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
+                    && saved.environment_id == current.environment_id
+                    && saved.cwd == current.cwd
+                    && saved.workspace_roots == current.workspace_roots
+                    && TurnEnvironmentRequest::from(saved.clone()).config
+                        == EnvironmentConfigState::StartupUnavailable
+                    && TurnEnvironmentRequest::from(current.clone()).config
+                        == EnvironmentConfigState::FromThread
+                    && !current.startup_unavailable
+            })
+}
+
+/// Keep the recorded profile only if the current owner still covers its worker grants.
 fn matching_inherited_child_permission_profile(
     live: &PermissionProfileSnapshot,
     stored: &PermissionProfile,
@@ -107,8 +145,7 @@ fn matching_inherited_child_permission_profile(
     if let Some(retained) = matching_live_child_permission_profile(live, stored, child_settings) {
         return Some(retained);
     }
-    if child_settings.active_permission_profile.is_some()
-        || !live.profile_workspace_roots().is_empty()
+    if !live.profile_workspace_roots().is_empty()
         || child_settings.cwd != parent_settings.cwd
         || child_settings.approval_policy != parent_settings.approval_policy
         || child_settings.approvals_reviewer != parent_settings.approvals_reviewer
@@ -127,7 +164,8 @@ fn matching_inherited_child_permission_profile(
         .clone()
         .materialize_project_roots_with_workspace_roots(child_settings.workspace_roots.as_ref()?);
     if let Some(active) = live.active_permission_profile() {
-        if active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
+        if child_settings.active_permission_profile.is_some()
+            || active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
             || active.extends.is_some()
             || !config.is_permission_profile_allowed(&active.id, stored)
             || concrete != *stored
@@ -144,8 +182,27 @@ fn matching_inherited_child_permission_profile(
             || child_settings.requested_approvals_reviewer
                 != parent_settings.requested_approvals_reviewer
             || child_settings.windows_sandbox_level != parent_settings.windows_sandbox_level
-            || !crate::environment_selection::repeats_concrete_permissions(concrete, stored)
         {
+            return None;
+        }
+        if let Some(active) = retained.active_permission_profile() {
+            // The owner's legacy template must contain the full workspace
+            // defaults. Never copy any extra writes or its network setting.
+            if active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
+                || active.extends.is_some()
+                || !retained.profile_workspace_roots().is_empty()
+                || !config.is_permission_profile_allowed(&active.id, stored)
+                || !same_deferred_workers(child_settings, parent_settings)
+                || !crate::environment_selection::has_workspace_defaults(live)
+                || PermissionProfile::workspace_write()
+                    .materialize_project_roots_with_workspace_roots(
+                        child_settings.workspace_roots.as_ref()?,
+                    )
+                    != *stored
+            {
+                return None;
+            }
+        } else if !crate::environment_selection::repeats_concrete_permissions(concrete, stored) {
             return None;
         }
     }
@@ -1442,6 +1499,87 @@ mod owner_resume_version_tests {
         let mut named = settings.clone();
         named.active_permission_profile = Some(ActivePermissionProfile::new(":workspace"));
         assert!(check(&named).is_none());
+
+        // The child was created under the built-in workspace profile. A later
+        // owner turn uses the legacy sandbox API with extra local permissions.
+        {
+            use codex_protocol::protocol::EnvironmentConfigState;
+            use codex_protocol::protocol::TurnEnvironmentSelection;
+            use codex_protocol::protocol::TurnEnvironmentSelections;
+            use codex_utils_path_uri::PathUri;
+
+            let cwd = PathUri::from_abs_path(&settings.cwd);
+            let local = TurnEnvironmentSelection {
+                environment_id: "local".to_owned(),
+                cwd: cwd.clone(),
+                workspace_roots: vec![cwd],
+                config: EnvironmentConfigState::FromThread,
+                selected_capability_roots: Default::default(),
+            };
+            let worker = TurnEnvironmentSelection {
+                environment_id: "worker".to_owned(),
+                ..local.clone()
+            };
+            let selections = |worker| {
+                Some(
+                    TurnEnvironmentSelections::new(
+                        settings.cwd.clone(),
+                        vec![local.clone(), worker],
+                    )
+                    .into(),
+                )
+            };
+            let mut child = named.clone();
+            child.environments = selections(TurnEnvironmentSelection {
+                config: EnvironmentConfigState::StartupUnavailable,
+                ..worker.clone()
+            });
+            let mut owner = settings.clone();
+            owner.environments = selections(worker);
+            let extra = AbsolutePathBuf::from_absolute_path("/extra").expect("absolute");
+            let legacy = PermissionProfile::workspace_write_with(
+                &[extra],
+                NetworkSandboxPolicy::Enabled,
+                false,
+                false,
+            );
+            owner.permission_profile = legacy
+                .clone()
+                .materialize_project_roots_with_workspace_roots(&roots);
+            let live = PermissionProfileSnapshot::legacy(legacy);
+            let resume = |candidate: &ThreadSettingsSnapshot| {
+                matching_inherited_child_permission_profile(
+                    &live,
+                    &candidate.permission_profile,
+                    candidate,
+                    &owner,
+                    &config,
+                )
+            };
+            assert_eq!(
+                resume(&child),
+                saved_child_permission_profile(&concrete, &child)
+            );
+            let mut changed = child.clone();
+            changed.environments.as_mut().unwrap().environments[1].environment_id =
+                "other".to_owned();
+            assert!(resume(&changed).is_none());
+            let mut changed = child.clone();
+            changed.environments.as_mut().unwrap().environments[1]
+                .workspace_roots
+                .clear();
+            assert!(resume(&changed).is_none());
+            let mut changed = child.clone();
+            changed.active_permission_profile = Some(ActivePermissionProfile::new(":other"));
+            assert!(resume(&changed).is_none());
+            let mut changed = child.clone();
+            changed.permission_profile = owner.permission_profile.clone();
+            assert!(resume(&changed).is_none());
+            let mut changed = child.clone();
+            changed.approval_policy = AskForApproval::OnRequest;
+            assert!(resume(&changed).is_none());
+            assert!(resume(&named).is_none());
+        }
         let mut different = settings.clone();
         different.runtime_workspace_roots = None;
         assert!(check(&different).is_none());
