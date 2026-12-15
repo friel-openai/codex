@@ -15,6 +15,7 @@ use super::Notify;
 use super::OPTIONAL_SECONDARY_VERIFICATION_LIMIT;
 use super::PoisonError;
 use super::REMOTE_AGENTS_MD_DISCOVERY_BUDGET;
+use super::SecondaryVerificationFailure;
 use super::Semaphore;
 use super::TurnEnvironment;
 use super::TurnEnvironmentSelection;
@@ -165,6 +166,7 @@ type PrioritySlot = Arc<Mutex<Option<Arc<PriorityDemand>>>>;
 struct PriorityDemand {
     cancelled: CancellationToken,
     completed: AtomicBool,
+    instruction_failure: Mutex<Option<std::io::ErrorKind>>,
     _permit: OwnedSemaphorePermit,
 }
 
@@ -179,6 +181,7 @@ impl PriorityRequest {
         let demand = Arc::new(PriorityDemand {
             cancelled: CancellationToken::new(),
             completed: AtomicBool::new(false),
+            instruction_failure: Mutex::new(None),
             _permit: permit,
         });
         if let Some(previous) = slot
@@ -386,7 +389,7 @@ impl InitialDefaultSecondary {
         selection: &TurnEnvironmentSelection,
         cancelled: &CancellationToken,
         deadline: Instant,
-    ) -> Option<(TurnEnvironment, CancellationToken)> {
+    ) -> Option<Result<(TurnEnvironment, CancellationToken), std::io::ErrorKind>> {
         let background = self.background.as_ref()?;
         if let Some((_, revoked)) = self.take_verified_or_start(config, selection, None) {
             // A cached result may predate this request and a change to AGENTS.md.
@@ -425,7 +428,23 @@ impl InitialDefaultSecondary {
                 return None;
             }
             if request.demand.completed.load(Ordering::Acquire) {
-                return self.take_verified_or_start(config, selection, None);
+                let error = *request
+                    .demand
+                    .instruction_failure
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if let Some(error) = error
+                    && self.registration.get().is_some_and(|registration| {
+                        background
+                            .manager
+                            .upgrade()
+                            .and_then(|manager| manager.get_environment(&selection.environment_id))
+                            .is_some_and(|current| Arc::ptr_eq(&current, &registration))
+                    })
+                {
+                    return Some(Err(error));
+                }
+                return self.take_verified_or_start(config, selection, None).map(Ok);
             }
             tokio::select! {
                 _ = cancelled.cancelled() => return None,
@@ -526,7 +545,19 @@ impl SecondaryVerifier {
                         Arc::new(bound),
                         /*shell*/ None,
                     );
-                    verify_secondary_instructions(&self.config, &mut environment).await?;
+                    match verify_secondary_instructions(&self.config, &mut environment).await {
+                        Ok(()) => {}
+                        Err(SecondaryVerificationFailure::InstructionIo(error)) => {
+                            if let Some(demand) = &demand {
+                                *demand
+                                    .instruction_failure
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner) = Some(error);
+                            }
+                            return None;
+                        }
+                        Err(SecondaryVerificationFailure::Unavailable) => return None,
+                    }
                     (self.is_current(&registration)
                         && environment.environment().check_connected_view().is_ok())
                     .then_some(environment)
