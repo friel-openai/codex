@@ -1052,6 +1052,889 @@ async fn reopen_history_store(home: &std::path::Path) -> LocalThreadStore {
     LocalThreadStore::new(config, Some(runtime))
 }
 
+#[cfg(target_os = "linux")]
+async fn staged_scan_rows(store: &LocalThreadStore, root: ThreadId) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM frodex_source_scan_cache WHERE root_id = ?")
+        .bind(root.to_string())
+        .fetch_one(history_db(store).await)
+        .await
+        .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+async fn stage_scan_checkpoint(store: &LocalThreadStore, root: ThreadId) -> ThreadId {
+    let staging = ThreadId::new();
+    let result = sqlx::query(
+        "INSERT INTO thread_history_projection_state \
+         (thread_id, next_rollout_byte_offset, next_rollout_ordinal) \
+         SELECT ?, next_rollout_byte_offset, next_rollout_ordinal \
+         FROM thread_history_projection_state WHERE thread_id = ?",
+    )
+    .bind(staging.to_string())
+    .bind(root.to_string())
+    .execute(history_db(store).await)
+    .await
+    .unwrap();
+    assert_eq!(result.rows_affected(), 1);
+    staging
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn staged_scan_restart_observer_subprocess() {
+    let Ok(home) = std::env::var("FRODEX_TEST_STAGED_SCAN_HOME") else {
+        return;
+    };
+    let id =
+        ThreadId::from_string(&std::env::var("FRODEX_TEST_STAGED_SCAN_THREAD").unwrap()).unwrap();
+    let root =
+        ThreadId::from_string(&std::env::var("FRODEX_TEST_STAGED_SCAN_ROOT").unwrap()).unwrap();
+    let expected_rows: i64 = std::env::var("FRODEX_TEST_STAGED_SCAN_ROWS")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let changed = std::env::var("FRODEX_TEST_STAGED_SCAN_CHANGED").unwrap() == "1";
+    let store = reopen_history_store(std::path::Path::new(&home)).await;
+    assert_eq!(staged_scan_rows(&store, root).await, expected_rows);
+    let (graph, scan) = uncertified_items::indexed_sources(&store, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(graph.lineage.root_rollout_id(), root);
+    let inherited = if changed { "turn-x" } else { "turn-0" };
+    assert!(
+        scan.anchors
+            .iter()
+            .any(|anchor| { anchor.turn_id == inherited && anchor.item_id == "item-0" })
+    );
+    assert!(
+        !scan
+            .anchors
+            .iter()
+            .any(|anchor| { anchor.turn_id == if changed { "turn-0" } else { "turn-x" } })
+    );
+    assert!(
+        !scan
+            .anchors
+            .iter()
+            .any(|anchor| anchor.item_id == "after-cutoff")
+    );
+    assert_eq!(staged_scan_rows(&store, root).await, 1);
+    println!("FRODEX_STAGED_SCAN_RESTART_OK");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn staged_projection_preserves_current_matching_persisted_scan() {
+    use std::io::Read;
+    use std::sync::Arc;
+
+    for rotated in [false, true] {
+        for changed in [false, true] {
+            let (home, store, thread_id, root, ancestors) = persistent_source_scan_fixture(4).await;
+            let (_, original) = uncertified_items::indexed_sources(&store, thread_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(staged_scan_rows(&store, thread_id).await, 1);
+
+            let RolloutItem::EventMsg(event) =
+                timeline_user_item(thread_id, "local", "after-append", "new")
+            else {
+                unreachable!();
+            };
+            append_with_leaf_proof(&store, thread_id, &root, 15, event).await;
+            assert_eq!(staged_scan_rows(&store, thread_id).await, 1);
+
+            let staging = ThreadId::new();
+            let db = history_db(&store).await;
+            for statement in [
+                "INSERT INTO thread_turns \
+                 (thread_id, turn_id, rollout_ordinal, status, error_json, started_at, \
+                  completed_at, duration_ms, first_user_item_id, final_agent_item_id, \
+                  rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset, root_turn_id) \
+                 SELECT ?, turn_id, rollout_ordinal, status, error_json, started_at, \
+                  completed_at, duration_ms, first_user_item_id, final_agent_item_id, \
+                  rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset, root_turn_id \
+                 FROM thread_turns WHERE thread_id = ?",
+                "INSERT INTO thread_items \
+                 (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, \
+                  item_type, updated_at_ordinal, started_at_ms, completed_at_ms) \
+                 SELECT ?, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, \
+                  item_type, updated_at_ordinal, started_at_ms, completed_at_ms \
+                 FROM thread_items WHERE thread_id = ?",
+                "INSERT INTO thread_realtime_items \
+                 (thread_id, item_id, rollout_ordinal, created_at_ms, item_type, item_json) \
+                 SELECT ?, item_id, rollout_ordinal, created_at_ms, item_type, item_json \
+                 FROM thread_realtime_items WHERE thread_id = ?",
+            ] {
+                sqlx::query(statement)
+                    .bind(staging.to_string())
+                    .bind(thread_id.to_string())
+                    .execute(db)
+                    .await
+                    .unwrap();
+            }
+            let staged = sqlx::query(
+                "INSERT INTO thread_history_projection_state \
+                 (thread_id, next_rollout_byte_offset, next_rollout_ordinal) \
+                 SELECT ?, next_rollout_byte_offset, next_rollout_ordinal \
+                 FROM thread_history_projection_state WHERE thread_id = ?",
+            )
+            .bind(staging.to_string())
+            .bind(thread_id.to_string())
+            .execute(db)
+            .await
+            .unwrap();
+            assert_eq!(staged.rows_affected(), 1);
+
+            let mut rollback = db.begin().await.unwrap();
+            sqlx::query("DELETE FROM thread_history_projection_state WHERE thread_id = ?")
+                .bind(thread_id.to_string())
+                .execute(&mut *rollback)
+                .await
+                .unwrap();
+            let inside: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM frodex_source_scan_cache WHERE root_id = ?",
+            )
+            .bind(thread_id.to_string())
+            .fetch_one(&mut *rollback)
+            .await
+            .unwrap();
+            assert_eq!(inside, 0, "the trigger runs inside the transaction");
+            rollback.rollback().await.unwrap();
+            assert_eq!(staged_scan_rows(&store, thread_id).await, 1);
+
+            let completed = uncertified_items::inject_swap_completion(thread_id);
+            super::super::publish_staged_projection(&store, thread_id, staging, None)
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), completed.notified())
+                .await
+                .expect("optional restoration completed");
+            assert_eq!(staged_scan_rows(&store, thread_id).await, 1);
+            if changed {
+                rewrite_first_ancestor_in_place(&ancestors[0]);
+            }
+
+            let root_id = if rotated {
+                let cutoff = history_position(&root, thread_id, 16);
+                append_timeline_record(
+                    &root,
+                    16,
+                    timeline_user_item(thread_id, "local", "after-cutoff", "excluded"),
+                );
+                let compressed = root.with_extension("jsonl.zst");
+                fs::write(
+                    &compressed,
+                    zstd::stream::encode_all(fs::read(&root).unwrap().as_slice(), 0).unwrap(),
+                )
+                .unwrap();
+                fs::remove_file(&root).unwrap();
+                let root_id = ThreadId::new();
+                let new_root = selected_rollout_path(home.path(), thread_id, root_id);
+                write_rollout(&new_root, thread_id, Some(cutoff));
+                append_timeline_record(
+                    &new_root,
+                    17,
+                    timeline_user_item(thread_id, "local", "rotation-item", "new"),
+                );
+                select_rollout_path(&store, thread_id, new_root.clone()).await;
+                sqlx::query(
+                    "INSERT INTO thread_history_projection_state \
+                     (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, ?, ?)",
+                )
+                .bind(root_id.to_string())
+                .bind(i64::try_from(fs::metadata(&new_root).unwrap().len()).unwrap())
+                .bind(18_i64)
+                .execute(db)
+                .await
+                .unwrap();
+                root_id
+            } else {
+                thread_id
+            };
+
+            let mut watch = watch_history_file_opens(&ancestors[0]);
+            let (graph, current) = uncertified_items::indexed_sources(&store, thread_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(graph.lineage.root_rollout_id(), root_id);
+            assert_eq!(Arc::ptr_eq(&original, &current), !rotated && !changed);
+            let mut events = [0_u8; 1024];
+            let observed = watch.read(&mut events);
+            if changed {
+                assert!(observed.unwrap() > 0, "changed ancestor must be rescanned");
+            } else {
+                assert_eq!(observed.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+            }
+            let rows_before_restart = staged_scan_rows(&store, root_id).await;
+            assert_eq!(rows_before_restart, 1);
+            drop(current);
+            drop(original);
+            drop(store);
+
+            let child = std::process::Command::new("timeout")
+                .args(["--kill-after=5s", "60"])
+                .arg(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "local::thread_history::read::tests::staged_scan_restart_observer_subprocess",
+                    "--nocapture",
+                ])
+                .env("FRODEX_TEST_STAGED_SCAN_HOME", home.path())
+                .env("FRODEX_TEST_STAGED_SCAN_THREAD", thread_id.to_string())
+                .env("FRODEX_TEST_STAGED_SCAN_ROOT", root_id.to_string())
+                .env(
+                    "FRODEX_TEST_STAGED_SCAN_ROWS",
+                    rows_before_restart.to_string(),
+                )
+                .env(
+                    "FRODEX_TEST_STAGED_SCAN_CHANGED",
+                    if changed { "1" } else { "0" },
+                )
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success(),
+                "rotated={rotated} changed={changed}: stdout={} stderr={}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&child.stdout).contains("FRODEX_STAGED_SCAN_RESTART_OK")
+            );
+            let observed = watch.read(&mut events);
+            assert_eq!(observed.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+            drop(watch);
+
+            let restarted = reopen_history_store(home.path()).await;
+            let page = restarted
+                .list_items(item_params(
+                    thread_id,
+                    Some("local"),
+                    None,
+                    20,
+                    SortDirection::Desc,
+                ))
+                .await
+                .unwrap();
+            let ids = item_ids(&page);
+            assert!(ids.contains(&"after-append"));
+            assert!(ids.contains(&"local-item"));
+            assert_eq!(ids.contains(&"rotation-item"), rotated);
+            assert!(!ids.contains(&"after-cutoff"));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn staged_projection_does_not_preserve_missing_or_stale_scan() {
+    for change in [
+        "missing_row",
+        "corrupt_digest",
+        "unsupported_version",
+        "different_row",
+        "missing_source",
+        "changed_source",
+        "ordinal_cutoff",
+        "byte_cutoff",
+        "selected_root",
+        "no_memory_scan",
+        "incomplete_checkpoint",
+    ] {
+        let (home, store, thread_id, root, ancestors) = persistent_source_scan_fixture(4).await;
+        uncertified_items::indexed_sources(&store, thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(staged_scan_rows(&store, thread_id).await, 1);
+        let db = history_db(&store).await;
+        match change {
+            "missing_row" => {
+                sqlx::query("DELETE FROM frodex_source_scan_cache WHERE root_id = ?")
+                    .bind(thread_id.to_string())
+                    .execute(db)
+                    .await
+                    .unwrap();
+            }
+            "corrupt_digest" | "unsupported_version" => {
+                let statement = if change == "corrupt_digest" {
+                    "UPDATE frodex_source_scan_cache SET sha256 = X'00' WHERE root_id = ?"
+                } else {
+                    "UPDATE frodex_source_scan_cache SET version = 999 WHERE root_id = ?"
+                };
+                sqlx::query(statement)
+                    .bind(thread_id.to_string())
+                    .execute(db)
+                    .await
+                    .unwrap();
+            }
+            "different_row" => {
+                use sha2::Digest;
+
+                let bytes: Vec<u8> = sqlx::query_scalar(
+                    "SELECT scan FROM frodex_source_scan_cache WHERE root_id = ?",
+                )
+                .bind(thread_id.to_string())
+                .fetch_one(db)
+                .await
+                .unwrap();
+                let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                value["anchors"][0]["item_id"] = serde_json::json!("different-item");
+                let bytes = serde_json::to_vec(&value).unwrap();
+                let digest = sha2::Sha256::digest(&bytes).to_vec();
+                sqlx::query(
+                    "UPDATE frodex_source_scan_cache SET scan = ?, sha256 = ? WHERE root_id = ?",
+                )
+                .bind(bytes)
+                .bind(digest)
+                .bind(thread_id.to_string())
+                .execute(db)
+                .await
+                .unwrap();
+            }
+            "missing_source" => fs::remove_file(&ancestors[0]).unwrap(),
+            "changed_source" => rewrite_first_ancestor_in_place(&ancestors[0]),
+            "ordinal_cutoff" | "byte_cutoff" => {
+                let contents = fs::read_to_string(&root).unwrap();
+                let (head, rest) = contents.split_once('\n').unwrap();
+                let mut head: serde_json::Value = serde_json::from_str(head).unwrap();
+                let field = if change == "ordinal_cutoff" {
+                    "end_ordinal_exclusive"
+                } else {
+                    "end_byte_offset"
+                };
+                let old = head["payload"]["history_base"][field].as_u64().unwrap();
+                head["payload"]["history_base"][field] = serde_json::json!(old + 1);
+                fs::write(
+                    &root,
+                    format!("{}\n{rest}", serde_json::to_string(&head).unwrap()),
+                )
+                .unwrap();
+            }
+            "selected_root" => {
+                let replacement_id = ThreadId::new();
+                let replacement = selected_rollout_path(home.path(), thread_id, replacement_id);
+                fs::copy(&root, &replacement).unwrap();
+                select_rollout_path(&store, thread_id, replacement).await;
+            }
+            "no_memory_scan" => store.uncertified_item_scans.lock().await.clear(),
+            "incomplete_checkpoint" => {}
+            _ => unreachable!(),
+        }
+        let staging = ThreadId::new();
+        let staged_offset = if change == "incomplete_checkpoint" {
+            -1_i64
+        } else {
+            i64::try_from(fs::metadata(&root).unwrap().len()).unwrap()
+        };
+        sqlx::query(
+            "INSERT INTO thread_history_projection_state \
+             (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, ?, ?)",
+        )
+        .bind(staging.to_string())
+        .bind(staged_offset)
+        .bind(15_i64)
+        .execute(db)
+        .await
+        .unwrap();
+        super::super::publish_staged_projection(&store, thread_id, staging, None)
+            .await
+            .unwrap();
+        assert_eq!(staged_scan_rows(&store, thread_id).await, 0, "{change}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn canceled_projection_caller_does_not_cancel_post_commit_scan_restore() {
+    let (_home, store, thread_id, root, _) = persistent_source_scan_fixture(4).await;
+    uncertified_items::indexed_sources(&store, thread_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let db = history_db(&store).await;
+    let before: (i64, Vec<u8>, Vec<u8>) = sqlx::query_as(
+        "SELECT rowid, scan, sha256 FROM frodex_source_scan_cache WHERE root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .fetch_one(db)
+    .await
+    .unwrap();
+    let staging = ThreadId::new();
+    sqlx::query(
+        "INSERT INTO thread_history_projection_state \
+         (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, ?, ?)",
+    )
+    .bind(staging.to_string())
+    .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+    .bind(15_i64)
+    .execute(db)
+    .await
+    .unwrap();
+    let pause = uncertified_items::inject_swap_restore_pause(thread_id);
+    let worker_store = store.clone();
+    let task = tokio::spawn(async move {
+        super::super::publish_staged_projection(&worker_store, thread_id, staging, None).await
+    });
+    tokio::time::timeout(Duration::from_secs(30), pause.entered.notified())
+        .await
+        .expect("projection committed before optional restoration");
+    assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+    let staged_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM thread_history_projection_state WHERE thread_id = ?",
+    )
+    .bind(staging.to_string())
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert_eq!(staged_rows, 0, "the projection was already committed");
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    pause.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let rows = staged_scan_rows(&store, thread_id).await;
+            if rows == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("owned restoration continued after caller cancellation");
+    let after: (i64, Vec<u8>, Vec<u8>) = sqlx::query_as(
+        "SELECT rowid, scan, sha256 FROM frodex_source_scan_cache WHERE root_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert_eq!(after, before);
+    assert_eq!(staged_scan_rows(&store, thread_id).await, 1);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn stalled_scan_preparation_does_not_block_projection_commit() {
+    let (_home, store, thread_id, _root, _) = persistent_source_scan_fixture(4).await;
+    uncertified_items::indexed_sources(&store, thread_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let staging = stage_scan_checkpoint(&store, thread_id).await;
+    let pause = uncertified_items::inject_swap_preparation_pause(thread_id);
+    let worker_store = store.clone();
+    let task = tokio::spawn(async move {
+        super::super::publish_staged_projection(&worker_store, thread_id, staging, None).await
+    });
+    tokio::time::timeout(Duration::from_secs(5), pause.entered.notified())
+        .await
+        .expect("preparation reached the controlled stall");
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("bounded preparation must let projection finish")
+        .unwrap()
+        .unwrap();
+    assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn canceled_preparation_keeps_blocking_encoder_capacity_bounded() {
+    struct ReleaseEncoder(std::sync::Arc<uncertified_items::SwapEncoderPause>);
+    impl Drop for ReleaseEncoder {
+        fn drop(&mut self) {
+            self.0.release();
+        }
+    }
+
+    let mut fixtures = Vec::new();
+    for _ in 0..4 {
+        let (home, store, thread_id, _root, _) = persistent_source_scan_fixture(4).await;
+        uncertified_items::indexed_sources(&store, thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let staging = stage_scan_checkpoint(&store, thread_id).await;
+        fixtures.push((home, store, thread_id, staging));
+    }
+    let mut fixtures = fixtures.into_iter();
+    let (_home, store, thread_id, staging) = fixtures.next().unwrap();
+    let pause = uncertified_items::inject_swap_encoder_pause(thread_id);
+    let release = ReleaseEncoder(pause.clone());
+    let worker_store = store.clone();
+    let task = tokio::spawn(async move {
+        super::super::publish_staged_projection(&worker_store, thread_id, staging, None).await
+    });
+    tokio::time::timeout(Duration::from_secs(5), pause.entered.notified())
+        .await
+        .expect("blocking encoder reached the controlled stall");
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    assert!(!uncertified_items::swap_encoder_available());
+    assert_eq!(staged_scan_rows(&store, thread_id).await, 1);
+    for (_home, store, thread_id, staging) in fixtures {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            super::super::publish_staged_projection(&store, thread_id, staging, None),
+        )
+        .await
+        .expect("busy optional encoder must not block projection")
+        .unwrap();
+        assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+        assert!(!uncertified_items::swap_encoder_available());
+    }
+    drop(release);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !uncertified_items::swap_encoder_available() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("blocking worker released its permit");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn canceled_projection_callers_cannot_accumulate_stalled_restore_tasks() {
+    let mut fixtures = Vec::new();
+    for _ in 0..3 {
+        let (home, store, thread_id, _root, _) = persistent_source_scan_fixture(4).await;
+        uncertified_items::indexed_sources(&store, thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let staging = stage_scan_checkpoint(&store, thread_id).await;
+        fixtures.push((home, store, thread_id, staging));
+    }
+    let mut fixtures = fixtures.into_iter();
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        let (home, store, thread_id, staging) = fixtures.next().unwrap();
+        let pause = uncertified_items::inject_swap_discovery_pause(thread_id);
+        let completed = uncertified_items::inject_swap_completion(thread_id);
+        let worker_store = store.clone();
+        let task = tokio::spawn(async move {
+            super::super::publish_staged_projection(&worker_store, thread_id, staging, None).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), pause.entered.notified())
+            .await
+            .expect("restore reached the controlled stall");
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+        held.push((home, store, thread_id, completed));
+    }
+    let (_home, store, thread_id, staging) = fixtures.next().unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        super::super::publish_staged_projection(&store, thread_id, staging, None),
+    )
+    .await
+    .expect("capacity exhaustion must not block projection")
+    .unwrap();
+    assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+    for (_home, store, thread_id, completed) in held {
+        tokio::time::timeout(Duration::from_secs(5), completed.notified())
+            .await
+            .expect("stalled owned task reached its deadline");
+        assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn runtime_shutdown_during_optional_restore_keeps_projection_recoverable() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (home, thread_id) = runtime.block_on(async {
+        let (home, store, thread_id, _root, _) = persistent_source_scan_fixture(4).await;
+        uncertified_items::indexed_sources(&store, thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let staging = stage_scan_checkpoint(&store, thread_id).await;
+        let pause = uncertified_items::inject_swap_restore_pause(thread_id);
+        let worker_store = store.clone();
+        let task = tokio::spawn(async move {
+            super::super::publish_staged_projection(&worker_store, thread_id, staging, None).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), pause.entered.notified())
+            .await
+            .expect("restore reached the controlled stall");
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("response must not wait for a stalled restore")
+            .unwrap()
+            .unwrap();
+        assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+        (home, thread_id)
+    });
+    runtime.shutdown_timeout(Duration::from_secs(2));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let store = reopen_history_store(home.path()).await;
+        assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+        let (_, scan) = uncertified_items::indexed_sources(&store, thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(scan.anchors.iter().any(|anchor| anchor.item_id == "item-0"));
+        assert_eq!(staged_scan_rows(&store, thread_id).await, 1);
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn optional_scan_restore_failure_cannot_roll_back_projection_and_restart_recovers() {
+    for fault in ["before_insert", "after_insert", "sqlite_error"] {
+        let (home, store, thread_id, root, _) = persistent_source_scan_fixture(4).await;
+        uncertified_items::indexed_sources(&store, thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let db = history_db(&store).await;
+        let staging = ThreadId::new();
+        insert_item(db, staging, "staged-turn", "staged-item", 7).await;
+        let expected: String = sqlx::query_scalar(
+            "SELECT item_json FROM thread_items WHERE thread_id = ? AND item_id = ?",
+        )
+        .bind(staging.to_string())
+        .bind("staged-item")
+        .fetch_one(db)
+        .await
+        .unwrap();
+        let root_len = i64::try_from(fs::metadata(&root).unwrap().len()).unwrap();
+        sqlx::query(
+            "INSERT INTO thread_history_projection_state \
+             (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, ?, ?)",
+        )
+        .bind(staging.to_string())
+        .bind(root_len)
+        .bind(15_i64)
+        .execute(db)
+        .await
+        .unwrap();
+        match fault {
+            "before_insert" => uncertified_items::inject_swap_restore_fault(
+                thread_id,
+                uncertified_items::SwapRestoreFault::BeforeInsert,
+            ),
+            "after_insert" => uncertified_items::inject_swap_restore_fault(
+                thread_id,
+                uncertified_items::SwapRestoreFault::AfterInsert,
+            ),
+            "sqlite_error" => {
+                sqlx::query(
+                    "CREATE TRIGGER test_reject_scan_restore BEFORE INSERT ON frodex_source_scan_cache \
+                     BEGIN SELECT RAISE(ABORT, 'injected cache write failure'); END",
+                )
+                .execute(db)
+                .await
+                .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let completed = uncertified_items::inject_swap_completion(thread_id);
+        super::super::publish_staged_projection(&store, thread_id, staging, None)
+            .await
+            .expect("optional failure must not fail committed projection");
+        tokio::time::timeout(Duration::from_secs(5), completed.notified())
+            .await
+            .expect("optional failure completed");
+        assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+        let actual: String = sqlx::query_scalar(
+            "SELECT item_json FROM thread_items WHERE thread_id = ? AND item_id = ?",
+        )
+        .bind(thread_id.to_string())
+        .bind("staged-item")
+        .fetch_one(db)
+        .await
+        .unwrap();
+        assert_eq!(actual, expected);
+        let state: (i64, i64) = sqlx::query_as(
+            "SELECT next_rollout_byte_offset, next_rollout_ordinal \
+             FROM thread_history_projection_state WHERE thread_id = ?",
+        )
+        .bind(thread_id.to_string())
+        .fetch_one(db)
+        .await
+        .unwrap();
+        assert_eq!(state, (root_len, 15));
+        let staged: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM thread_history_projection_state WHERE thread_id = ?",
+        )
+        .bind(staging.to_string())
+        .fetch_one(db)
+        .await
+        .unwrap();
+        assert_eq!(staged, 0);
+        if fault == "sqlite_error" {
+            sqlx::query("DROP TRIGGER test_reject_scan_restore")
+                .execute(db)
+                .await
+                .unwrap();
+        }
+        drop(store);
+        let restarted = reopen_history_store(home.path()).await;
+        let (_, scan) = uncertified_items::indexed_sources(&restarted, thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(scan.anchors.iter().any(|anchor| anchor.item_id == "item-0"));
+        assert_eq!(staged_scan_rows(&restarted, thread_id).await, 1);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn optional_scan_restore_never_evicts_or_replaces_an_intervening_row() {
+    for change in ["same_root", "rowid", "capacity"] {
+        let (_home, store, thread_id, root, _) = persistent_source_scan_fixture(4).await;
+        uncertified_items::indexed_sources(&store, thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let db = history_db(&store).await;
+        let original_rowid: i64 =
+            sqlx::query_scalar("SELECT rowid FROM frodex_source_scan_cache WHERE root_id = ?")
+                .bind(thread_id.to_string())
+                .fetch_one(db)
+                .await
+                .unwrap();
+        let staging = ThreadId::new();
+        sqlx::query(
+            "INSERT INTO thread_history_projection_state \
+             (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, ?, ?)",
+        )
+        .bind(staging.to_string())
+        .bind(i64::try_from(fs::metadata(&root).unwrap().len()).unwrap())
+        .bind(15_i64)
+        .execute(db)
+        .await
+        .unwrap();
+        let pause = uncertified_items::inject_swap_restore_pause(thread_id);
+        let completed = uncertified_items::inject_swap_completion(thread_id);
+        let worker_store = store.clone();
+        let task = tokio::spawn(async move {
+            super::super::publish_staged_projection(&worker_store, thread_id, staging, None).await
+        });
+        tokio::time::timeout(Duration::from_secs(30), pause.entered.notified())
+            .await
+            .expect("projection committed before optional restoration");
+        assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+        let count = if change == "capacity" { 8 } else { 1 };
+        for index in 0..count {
+            let other = if change == "same_root" {
+                thread_id
+            } else {
+                ThreadId::new()
+            };
+            let rowid = if change == "rowid" && index == 0 {
+                original_rowid
+            } else {
+                original_rowid + 100 + index
+            };
+            sqlx::query(
+                "INSERT INTO frodex_source_scan_cache \
+                 (rowid, thread_id, root_id, version, scan, sha256) VALUES (?, ?, ?, 1, X'01', X'02')",
+            )
+            .bind(rowid)
+            .bind(other.to_string())
+            .bind(other.to_string())
+            .execute(db)
+            .await
+            .unwrap();
+        }
+        pause.release.notify_one();
+        task.await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), completed.notified())
+            .await
+            .expect("optional restoration completed");
+        let count_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM frodex_source_scan_cache")
+            .fetch_one(db)
+            .await
+            .unwrap();
+        assert_eq!(count_after, count, "{change} must not evict or add a row");
+        if change == "same_root" {
+            let bytes: Vec<u8> =
+                sqlx::query_scalar("SELECT scan FROM frodex_source_scan_cache WHERE root_id = ?")
+                    .bind(thread_id.to_string())
+                    .fetch_one(db)
+                    .await
+                    .unwrap();
+            assert_eq!(bytes, [1]);
+        } else {
+            assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn optional_scan_restore_revalidates_sources_and_can_resurrect_an_evicted_snapshot() {
+    for change in ["evicted", "changed_source"] {
+        let (_home, store, thread_id, _root, ancestors) = persistent_source_scan_fixture(4).await;
+        uncertified_items::indexed_sources(&store, thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let db = history_db(&store).await;
+        let before: (i64, Vec<u8>, Vec<u8>) = sqlx::query_as(
+            "SELECT rowid, scan, sha256 FROM frodex_source_scan_cache WHERE root_id = ?",
+        )
+        .bind(thread_id.to_string())
+        .fetch_one(db)
+        .await
+        .unwrap();
+        let staging = stage_scan_checkpoint(&store, thread_id).await;
+        let pause = uncertified_items::inject_swap_capture_pause(thread_id);
+        let completed = uncertified_items::inject_swap_completion(thread_id);
+        let worker_store = store.clone();
+        let task = tokio::spawn(async move {
+            super::super::publish_staged_projection(&worker_store, thread_id, staging, None).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), pause.entered.notified())
+            .await
+            .expect("captured the exact row before projection transaction");
+        if change == "evicted" {
+            sqlx::query("DELETE FROM frodex_source_scan_cache WHERE root_id = ?")
+                .bind(thread_id.to_string())
+                .execute(db)
+                .await
+                .unwrap();
+        } else {
+            rewrite_first_ancestor_in_place(&ancestors[0]);
+        }
+        pause.release.notify_one();
+        task.await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), completed.notified())
+            .await
+            .expect("optional task completed");
+        if change == "evicted" {
+            let after: (i64, Vec<u8>, Vec<u8>) = sqlx::query_as(
+                "SELECT rowid, scan, sha256 FROM frodex_source_scan_cache WHERE root_id = ?",
+            )
+            .bind(thread_id.to_string())
+            .fetch_one(db)
+            .await
+            .unwrap();
+            assert_eq!(after, before);
+        } else {
+            assert_eq!(staged_scan_rows(&store, thread_id).await, 0);
+        }
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn rollout_path_snapshot_tracks_collisions_compression_and_directory_replacement()
