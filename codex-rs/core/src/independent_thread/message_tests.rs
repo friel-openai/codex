@@ -20,6 +20,7 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadHistoryMode;
+use codex_protocol::user_input::UserInput;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
@@ -228,20 +229,22 @@ fn native_mail_injected_while_busy_reopens_once_without_starting_work() -> anyho
                 WaitingTask(TaskKind::Regular),
             )
             .await;
-        let item = ResponseItem::AgentMessage {
-            id: Some(ResponseItemId::with_suffix("amsg", "injected")),
+        let item = |suffix: &str, text: &str| ResponseItem::AgentMessage {
+            id: Some(ResponseItemId::with_suffix("amsg", suffix)),
             author: "/root/peer".into(),
             recipient: "/root".into(),
             content: vec![
-                codex_protocol::models::AgentMessageInputContent::InputText {
-                    text: "queued from a peer".into(),
-                },
+                codex_protocol::models::AgentMessageInputContent::InputText { text: text.into() },
             ],
             internal_chat_message_metadata_passthrough: None,
         };
+        let items = vec![
+            item("first", "first queued message"),
+            item("second", "second queued message"),
+        ];
         for _ in 0..2 {
             destination
-                .inject_response_items_with_retention(vec![item.clone()])
+                .inject_response_items_with_retention(items.clone())
                 .await?;
         }
         let queued = destination
@@ -250,7 +253,7 @@ fn native_mail_injected_while_busy_reopens_once_without_starting_work() -> anyho
             .get_pending_input(&destination.session.active_turn)
             .await
             .0;
-        assert_eq!(queued.len(), 1);
+        assert_eq!(queued.len(), items.len());
         let path = destination.rollout_path().unwrap();
         destination.shutdown_and_wait().await?;
         host.manager.remove_thread(&recipient).await;
@@ -266,12 +269,78 @@ fn native_mail_injected_while_busy_reopens_once_without_starting_work() -> anyho
             .await?;
         assert_eq!(reopened.thread_id, recipient);
         let session = &reopened.thread.session;
-        let unread = session.input_queue.drain_mailbox().await;
-        assert_eq!(unread.len(), 1);
-        assert_eq!(unread[0].communication.id.as_ref(), item.id());
-        assert!(!unread[0].communication.trigger_turn);
+        for item in &items {
+            assert!(
+                session
+                    .input_queue
+                    .has_mailbox_items_matching(
+                        |mail| mail.id.as_ref() == item.id() && !mail.trigger_turn
+                    )
+                    .await
+            );
+        }
         assert!(session.active_turn.lock().await.is_none());
         assert!(server.received_requests().await.unwrap().is_empty());
+
+        let response = mount_sse_once(
+            &server,
+            sse(vec![
+                ev_response_created("explicit-turn"),
+                ev_assistant_message("answer", "received"),
+                ev_completed("explicit-turn"),
+            ]),
+        )
+        .await;
+        let submission = reopened
+            .thread
+            .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "explicit user message".into(),
+                text_elements: vec![],
+            }]))
+            .await?;
+        let TurnInputSubmission::Started { turn_id, .. } = submission else {
+            panic!("expected an explicit user turn");
+        };
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let EventMsg::TurnComplete(event) = reopened.thread.next_event().await?.msg
+                    && event.turn_id == turn_id
+                {
+                    assert!(event.error.is_none());
+                    break;
+                }
+            }
+            anyhow::Ok(())
+        })
+        .await??;
+        // A turn can persist queue-only mail when it finishes without ever sampling it.
+        let request = response.single_request().body_json();
+        let input = request["input"].as_array().unwrap();
+        let delivered: Vec<_> = input
+            .iter()
+            .filter(|item| {
+                item["type"] == "agent_message"
+                    || item["content"][0]["text"] == "explicit user message"
+            })
+            .map(|item| item["content"][0]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            delivered,
+            [
+                "explicit user message",
+                "first queued message",
+                "second queued message"
+            ]
+        );
+        assert!(
+            session
+                .state_db()
+                .unwrap()
+                .thread_queue()
+                .pending_native_mail(recipient)
+                .await?
+                .is_empty()
+        );
         reopened.thread.shutdown_and_wait().await?;
         host.source.thread.shutdown_and_wait().await?;
         Ok(())
