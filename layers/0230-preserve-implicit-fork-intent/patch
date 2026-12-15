@@ -1,0 +1,551 @@
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index eeaa7cf1f21e45d6a7d7303df06f4221c6e893d6..557b8239cab44cc2da7da8fe0eb9f374ceb25ca2 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -3810,22 +3810,71 @@ impl TurnEnvironmentSnapshot {
+             let original = &inherited.original;
+             let mut request = original.rejection.clone().into_request();
+             request.config = EnvironmentConfigState::FromThread;
+-            inherited.fork_selection = inherited.eviction_transfer.is_none()
+-                && !inherited.authority.is_cancelled()
+-                && !original.revoked.is_cancelled()
+-                && (original.fork_selection
+-                    || (original.owns_registration_capture
+-                        && original.inherited_config.is_none()
+-                        && original.eviction_authority.is_none()
+-                        && original.worker_permission_profile.is_none()))
+-                && inherited.worker_permission_profile.is_none()
+-                && original.registration_is_current_or_pending()
+-                && inherited.selection.has_same_workspace(&original.rejection)
+-                && original.rejection.selected_capability_roots == Default::default()
+-                && workers.contains(&request);
++            inherited.fork_selection =
++                Self::can_retain_fork_selection(inherited) && workers.contains(&request);
+         }
+     }
+
++    fn can_retain_fork_selection(inherited: &InheritedDefaultSecondary) -> bool {
++        let original = &inherited.original;
++        inherited.eviction_transfer.is_none()
++            && !inherited.authority.is_cancelled()
++            && !original.revoked.is_cancelled()
++            && (original.fork_selection
++                || (original.owns_registration_capture
++                    && original.inherited_config.is_none()
++                    && original.eviction_authority.is_none()
++                    && original.worker_permission_profile.is_none()))
++            && inherited.worker_permission_profile.is_none()
++            && original.registration_is_current_or_pending()
++            && inherited.selection.has_same_workspace(&original.rejection)
++            && original.rejection.selected_capability_roots == Default::default()
++    }
++
++    /// The implicit marker lets a cold root retry every startup rejection. Do not
++    /// copy it if even one rejection lacks a current, captured registry verifier.
++    pub(crate) fn retain_implicit_fork_selections(
++        &mut self,
++        current: &[TurnEnvironmentSelection],
++    ) -> bool {
++        let Some((primary, workers)) = current.split_first() else {
++            return false;
++        };
++        if primary.environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
++            || primary.config != EnvironmentConfigState::FromThread
++        {
++            return false;
++        }
++        let mut ids = HashSet::from([&primary.environment_id]);
++        let mut retained = Vec::new();
++        for worker in workers {
++            if !ids.insert(&worker.environment_id) {
++                return false;
++            }
++            if worker.config == EnvironmentConfigState::FromThread {
++                continue;
++            }
++            if worker.config != EnvironmentConfigState::StartupUnavailable {
++                return false;
++            }
++            let Some(index) = self
++                .inherited_default_secondaries
++                .iter()
++                .position(|inherited| {
++                    inherited.original.rejection == *worker
++                        && Self::can_retain_fork_selection(inherited)
++                })
++            else {
++                return false;
++            };
++            retained.push(index);
++        }
++        for index in retained {
++            self.inherited_default_secondaries[index].fork_selection = true;
++        }
++        true
++    }
++
+     /// Derives independent child verifiers bounded by the parent's captured configuration.
+     pub(crate) fn child_default_secondaries(
+         &self,
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index e8ea37b4d3c5caa4883de1df48ded8db1409e020..7ddaaab2e353dcd79b882e134def8b2ae931e430 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -534,6 +534,22 @@ async fn independent_fork_saves_a_request_not_a_grant_or_a_replacement() {
+         children[0].owns_deferred_selection(&rejection)
+     };
+     assert!(!saved(&snapshot));
++    let implicit = [local.clone(), rejection.clone()];
++    let mut implicit_fork = snapshot.clone();
++    let mut changed = implicit.clone();
++    changed[1].config = EnvironmentConfigState::Pending;
++    assert!(!implicit_fork.retain_implicit_fork_selections(&changed));
++    let mut changed = implicit.clone();
++    changed[1].cwd = changed[1].cwd.join("another-workspace").unwrap();
++    assert!(!implicit_fork.retain_implicit_fork_selections(&changed));
++    let mut changed = implicit.to_vec();
++    changed.push(rejection.clone());
++    assert!(!implicit_fork.retain_implicit_fork_selections(&changed));
++    changed[2].environment_id = "unbound".into();
++    assert!(!implicit_fork.retain_implicit_fork_selections(&changed));
++    assert!(!saved(&implicit_fork));
++    assert!(implicit_fork.retain_implicit_fork_selections(&implicit));
++    assert!(saved(&implicit_fork));
+     let mut requests = vec![local.into_request(), rejection.clone().into_request()];
+     snapshot.retain_fork_selections(&requests);
+     assert!(!saved(&snapshot));
+@@ -558,6 +574,7 @@ async fn independent_fork_saves_a_request_not_a_grant_or_a_replacement() {
+         .unwrap();
+     assert!(!children[0].owns_deferred_selection(&rejection));
+     assert!(!saved(&snapshot));
++    assert!(!snapshot.retain_implicit_fork_selections(&implicit));
+     drop(first);
+     assert!(!capture.is_pending());
+     assert!(!saved(&snapshot));
+diff --git a/codex-rs/core/src/independent_thread/fork.rs b/codex-rs/core/src/independent_thread/fork.rs
+index 3d270329355ace12fe2c3a80b23596fd6b61a1ab..cfa724fc30c74463f8b72b5440d1614fbc8c53e6 100644
+--- a/codex-rs/core/src/independent_thread/fork.rs
++++ b/codex-rs/core/src/independent_thread/fork.rs
+@@ -187,7 +187,7 @@ impl Handler {
+         let mut thread_extension_init = ExtensionDataInit::new();
+         thread_extension_init.insert(session.services.selected_capability_roots.clone());
+         thread_extension_init.insert(session.tool_policy.as_ref().clone());
+-        thread_extension_init.insert(session.pending_fork_requests().await);
++        thread_extension_init.insert(session.fork_registry_requests().await);
+         let options = StartThreadOptions {
+             history_mode: Some(turn.history_mode),
+             session_source: Some(session.session_source().await),
+diff --git a/codex-rs/core/src/independent_thread/fork/tests.rs b/codex-rs/core/src/independent_thread/fork/tests.rs
+index 0b9ed0d47fbdbfc174a269141c14f3d267364c20..1c9efe90517c7a7b4d16f431398c0a2e15a353a5 100644
+--- a/codex-rs/core/src/independent_thread/fork/tests.rs
++++ b/codex-rs/core/src/independent_thread/fork/tests.rs
+@@ -6,6 +6,7 @@ use crate::ThreadManager;
+ use crate::init_state_db;
+ use crate::session::step_context::StepContext;
+ use crate::session::tests::make_session_and_context;
++use crate::session::turn_context::NewTurnContextOptions;
+ use crate::thread_manager::NewThread;
+ use crate::thread_manager::thread_store_from_config;
+ use crate::tools::context::ToolCallSource;
+@@ -25,6 +26,7 @@ use codex_protocol::dynamic_tools::DynamicToolSpec;
+ use codex_protocol::items::TurnItem;
+ use codex_protocol::models::ContentItem;
+ use codex_protocol::models::ResponseItem;
++use codex_protocol::protocol::EnvironmentConfigState;
+ use codex_protocol::protocol::EventMsg;
+ use codex_protocol::protocol::SessionSource;
+ use codex_protocol::protocol::ThreadHistoryMode;
+@@ -104,12 +106,15 @@ async fn invalid_fork_arguments_are_rejected_before_creation(
+ }
+
+ /// Both persistence formats must exclude the unfinished turn and keep root identity.
+-#[test_case::test_case(ThreadHistoryMode::Legacy, false; "legacy")]
+-#[test_case::test_case(ThreadHistoryMode::Paginated, false; "paginated")]
+-#[test_case::test_case(ThreadHistoryMode::Legacy, true; "failed_placement")]
++#[test_case::test_case(ThreadHistoryMode::Legacy, false, None; "legacy")]
++#[test_case::test_case(ThreadHistoryMode::Paginated, false, None; "paginated")]
++#[test_case::test_case(ThreadHistoryMode::Legacy, true, None; "failed_placement")]
++#[test_case::test_case(ThreadHistoryMode::Paginated, false, Some(true); "implicit_worker")]
++#[test_case::test_case(ThreadHistoryMode::Paginated, false, Some(false); "pending_worker")]
+ fn fork_runs_from_completed_history_without_a_goal(
+     history_mode: ThreadHistoryMode,
+     placement_fails: bool,
++    implicit_worker: Option<bool>,
+ ) -> anyhow::Result<()> {
+     run_test_with_large_stack("independent fork", move || async move {
+         let server = MockServer::start().await;
+@@ -171,25 +176,37 @@ fn fork_runs_from_completed_history_without_a_goal(
+             None,
+             None,
+         ));
+-        let source = manager
+-            .start_thread(StartThreadOptions {
+-                history_mode: Some(history_mode),
+-                dynamic_tools,
+-                thread_extension_init: {
+-                    let mut init = ExtensionDataInit::new();
+-                    init.insert(codex_extension_api::ToolPolicy {
+-                        allowed_tools: Some(vec![
+-                            ToolName::namespaced("frodex", "fork_thread"),
+-                            ToolName::plain("codex_app__list_threads"),
+-                            ToolName::plain("codex_app__move_thread_to_sidebar_section"),
+-                        ]),
+-                        ..Default::default()
+-                    });
+-                    init
+-                },
+-                ..StartThreadOptions::new(config)
+-            })
+-            .await?;
++        let mut options = StartThreadOptions {
++            history_mode: Some(history_mode),
++            dynamic_tools,
++            thread_extension_init: {
++                let mut init = ExtensionDataInit::new();
++                init.insert(codex_extension_api::ToolPolicy {
++                    allowed_tools: Some(vec![
++                        ToolName::namespaced("frodex", "fork_thread"),
++                        ToolName::plain("codex_app__list_threads"),
++                        ToolName::plain("codex_app__move_thread_to_sidebar_section"),
++                    ]),
++                    ..Default::default()
++                });
++                init
++            },
++            ..StartThreadOptions::new(config.clone())
++        };
++        if let Some(implicit) = implicit_worker {
++            let registry = manager.environment_manager();
++            registry.upsert_environment("worker".into(), "ws://127.0.0.1:1".into(), None)?;
++            let requests = (!implicit).then(|| {
++                manager.default_environment_requests(&config.cwd, &config.workspace_roots)
++            });
++            if !implicit {
++                registry
++                    .remove_environment("worker")
++                    .expect("registered worker");
++            }
++            options.bound_startup_environment_discovery(&manager, requests);
++        }
++        let source = manager.start_thread(options).await?;
+         let mut collaboration_mode = turn.collaboration_mode();
+         collaboration_mode.mode = ModeKind::Plan;
+         source
+@@ -203,7 +220,13 @@ fn fork_runs_from_completed_history_without_a_goal(
+         let turn = source
+             .thread
+             .session
+-            .new_turn_with_default_settings("unfinished".to_string(), Default::default())
++            .new_turn_with_default_settings(
++                "unfinished".to_string(),
++                NewTurnContextOptions {
++                    allow_initial_default_recovery: true,
++                    ..Default::default()
++                },
++            )
+             .await;
+         source
+             .thread
+@@ -297,6 +320,15 @@ fn fork_runs_from_completed_history_without_a_goal(
+         );
+         assert_eq!(settings.cwd(), &expected_cwd);
+         assert!(!settings.ephemeral);
++        if let Some(implicit) = implicit_worker {
++            let parent = source.thread.session.thread_settings_snapshot().await;
++            let saved = fork.session.thread_settings_snapshot().await;
++            assert_eq!(saved.environments, parent.environments);
++            let selection = saved.environments.as_ref().unwrap();
++            assert_eq!(selection.implicit_selection, implicit);
++            assert_eq!(selection.environments.len(), 2);
++            assert_eq!(selection.environments[1].environment_id, "worker");
++        }
+         source.thread.shutdown_and_wait().await?;
+         tokio::time::timeout(Duration::from_secs(10), async {
+             loop {
+@@ -348,11 +380,136 @@ fn fork_runs_from_completed_history_without_a_goal(
+                 .await?,
+             Some(goal)
+         );
+-        fork.shutdown_and_wait().await?;
++        if let Some(implicit) = implicit_worker {
++            check_compacted_worker_fork(&manager, &fork, config, implicit).await?;
++        } else {
++            fork.shutdown_and_wait().await?;
++        }
+         Ok(())
+     })
+ }
+
++/// Compact before a new user turn can rewrite the fork's settings. Check both
++/// the app-server fork and a cold rejoin against the same persisted checkpoint.
++async fn check_compacted_worker_fork(
++    manager: &ThreadManager,
++    fork: &Arc<crate::CodexThread>,
++    config: crate::config::Config,
++    implicit: bool,
++) -> anyhow::Result<()> {
++    let fork_id = fork.session.thread_id();
++    let turn = fork.session.new_default_turn().await;
++    let step = fork
++        .session
++        .capture_step_context(Arc::clone(&turn), &CancellationToken::new())
++        .await?;
++    let world = fork.session.build_world_state_for_step(&step, true).await?;
++    let items = fork
++        .session
++        .clone_history()
++        .await
++        .annotated_items()
++        .to_vec();
++    let prepared_window_advance = fork.session.prepare_auto_compact_window_advance().await;
++    assert!(
++        fork.session
++            .replace_compacted_history(
++                &turn,
++                items,
++                step.to_turn_context_item(),
++                world.render_full().0,
++                Default::default(),
++                crate::compact::CompactedHistoryMetadata {
++                    input_goal_ids: Default::default(),
++                    message: String::new(),
++                    compaction_response_id: None,
++                    compaction_model_hash: None,
++                    reviewer_compaction_hash: None,
++                    prepared_window_advance,
++                },
++            )
++            .await?
++    );
++    fork.flush_rollout().await?;
++    let stored = fork.read_thread(true, true).await?;
++    let history = stored.history.expect("fork history");
++    let saved = history
++        .items
++        .iter()
++        .rev()
++        .find_map(|item| match item {
++            RolloutItem::EventMsg {
++                event: EventMsg::ThreadSettingsApplied(event),
++                ..
++            } if event.thread_id == Some(fork_id) => Some(&event.thread_settings),
++            _ => None,
++        })
++        .expect("fork's own settings");
++    assert_eq!(
++        saved.environments,
++        fork.session.thread_settings_snapshot().await.environments
++    );
++    // thread/fork uses the same checkpoint without a live, model-supplied snapshot.
++    let prepared = fork
++        .session
++        .services
++        .thread_store
++        .prepare_fork(PrepareForkParams {
++            thread_id: fork_id,
++            boundary: ForkBoundary::Latest,
++        })
++        .await?;
++    let (copy, _) = manager
++        .fork_prepared_thread(
++            StartThreadOptions::new(config.clone()),
++            prepared,
++            codex_thread_store::InheritedHistoryVisibility::Full,
++        )
++        .await?;
++    let copy_settings = copy.thread.session.thread_settings_snapshot().await;
++    let copied = copy_settings.environments.unwrap();
++    assert_eq!(copied.implicit_selection, implicit);
++    assert_eq!(copied.environments.len(), 2);
++    assert_eq!(copied.environments[1].environment_id, "worker");
++    assert!(!copied.environments[1].startup_unavailable);
++    copy.thread.shutdown_and_wait().await?;
++    let mut cold = StartThreadOptions::new(config);
++    cold.restore_startup_environment_discovery(Some(saved), false, false, None, true)?;
++    let requests = cold.environments.as_ref().expect("saved worker requests");
++    assert_eq!(requests.len(), 2);
++    assert_eq!(requests[1].config, EnvironmentConfigState::FromThread);
++    cold.initial_history = InitialHistory::Resumed(ResumedHistory {
++        conversation_id: fork_id,
++        history_revision: history.revision,
++        history: Arc::new(history.items),
++        rollout_path: stored.rollout_path,
++    });
++    fork.shutdown_and_wait().await?;
++    let _ = manager.remove_thread(&fork_id).await;
++    let resumed = manager.start_thread(cold).await?;
++    assert_eq!(resumed.thread_id, fork_id);
++    let next = resumed
++        .thread
++        .session
++        .new_turn_with_default_settings(
++            "after-reopen".into(),
++            NewTurnContextOptions {
++                allow_initial_default_recovery: true,
++                ..Default::default()
++            },
++        )
++        .await;
++    let selections = next.initial_environments.all_selections();
++    assert_eq!(selections.len(), 2);
++    assert_eq!(selections[1].environment_id, "worker");
++    assert_eq!(
++        selections[1].config,
++        EnvironmentConfigState::StartupUnavailable
++    );
++    resumed.thread.shutdown_and_wait().await?;
++    Ok(())
++}
++
+ /// A host drain rejects assignment submission without hiding the saved fork ID.
+ #[test]
+ fn rejected_start_returns_the_created_thread() -> anyhow::Result<()> {
+diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
+index d8a64bdd7cc740a586368d924c479462ae632459..9778f2996dc8d9cabd4d1952412f1c74f3fa40cb 100644
+--- a/codex-rs/core/src/session/mod.rs
++++ b/codex-rs/core/src/session/mod.rs
+@@ -377,9 +377,14 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
+ #[cfg(test)]
+ mod rollout_reconstruction_tests;
+
+-/// Saved requests for absent workers. No connection or worker grant crosses this boundary.
++/// The independent fork can retain requests, never a connection or an execution grant.
+ #[derive(Clone)]
+-pub(crate) struct PendingForkRequests(Vec<TurnEnvironmentRequest>);
++pub(crate) enum ForkRegistryRequests {
++    /// Only explicit workers still awaiting their first registration.
++    Pending(Vec<TurnEnvironmentRequest>),
++    /// Registry provenance applies to the entire ordered selection, not individual IDs.
++    Implicit(Vec<TurnEnvironmentSelection>),
++}
+
+ const ROOT_AGENT_PROMPT_FALLBACK: &str = include_str!("../../root_agent_prompt.md");
+ const ROOT_AGENT_SUPERVISOR_PROMPT_FALLBACK: &str =
+@@ -1188,7 +1193,8 @@ impl Session {
+             .unwrap_or_default();
+         // Compare with the fork boundary before removing the parent's recovery grants.
+         let mut pending_fork_ids = Vec::new();
+-        if let Some(pending) = thread_extension_init.remove::<PendingForkRequests>()
++        let mut implicit_fork = None;
++        if let Some(registry) = thread_extension_init.remove::<ForkRegistryRequests>()
+             && forked_from_thread_id.is_some()
+             && parent_thread_id.is_none()
+             && !session_source.is_non_root_agent()
+@@ -1201,13 +1207,23 @@ impl Session {
+                     && primary.config == EnvironmentConfigState::FromThread
+             })
+         {
+-            for request in environment_requests.iter().skip(1) {
+-                if pending.0.contains(request)
+-                    && environment_manager
+-                        .get_environment(&request.environment_id)
+-                        .is_none()
++            match registry.as_ref() {
++                ForkRegistryRequests::Implicit(current)
++                    if current.len() == environment_requests.len() =>
+                 {
+-                    pending_fork_ids.push(request.environment_id.clone());
++                    implicit_fork = Some(current.clone());
++                }
++                ForkRegistryRequests::Implicit(_) => {}
++                ForkRegistryRequests::Pending(pending) => {
++                    for request in environment_requests.iter().skip(1) {
++                        if pending.contains(request)
++                            && environment_manager
++                                .get_environment(&request.environment_id)
++                                .is_none()
++                        {
++                            pending_fork_ids.push(request.environment_id.clone());
++                        }
++                    }
+                 }
+             }
+         }
+@@ -1237,6 +1253,12 @@ impl Session {
+             };
+         let mut environment_selections =
+             TurnEnvironmentSelection::select_all(environment_requests, &selected_capability_roots);
++        // Inheriting a registry selection requires the same ordered bindings after
++        // stripping active grants and attaching the fork's own capability roots.
++        let implicit_fork = implicit_fork.as_ref() == Some(&environment_selections)
++            && inherited_environments.as_mut().is_some_and(|bindings| {
++                bindings.retain_implicit_fork_selections(&environment_selections)
++            });
+         // Enforce snapshot-only instructions for both managed and inline isolated sessions.
+         let instructions = if isolation == codex_extension_api::SessionIsolation::Isolated {
+             SessionInstructions {
+@@ -1559,7 +1581,8 @@ impl Session {
+             environments: environment_selections.clone(),
+             implicit_environment_selection: startup_environment_discovery
+                 .as_ref()
+-                .is_some_and(|discovery| discovery.implicit_selection),
++                .is_some_and(|discovery| discovery.implicit_selection)
++                || implicit_fork,
+             resume_optional_environment_ids: startup_environment_discovery
+                 .as_ref()
+                 .map(|discovery| Arc::clone(&discovery.optional_on_resume))
+@@ -3597,18 +3620,20 @@ impl Session {
+         state.session_configuration.environments.clone()
+     }
+
+-    /// Only the model's independent fork copies the parent's explicit pending requests.
+-    pub(crate) async fn pending_fork_requests(&self) -> PendingForkRequests {
++    /// A child or a spawn-restricted root cannot confer registry provenance on a fork.
++    pub(crate) async fn fork_registry_requests(&self) -> ForkRegistryRequests {
+         let state = self.state.lock().await;
+         let config = &state.session_configuration;
+         let mut requests = Vec::new();
+-        if !config.implicit_environment_selection
+-            && config.parent_thread_id.is_none()
++        if config.parent_thread_id.is_none()
+             && config
+                 .original_config_do_not_use
+                 .spawn_environment_ids
+                 .is_none()
+         {
++            if config.implicit_environment_selection {
++                return ForkRegistryRequests::Implicit(config.environments.clone());
++            }
+             for worker in &config.default_secondary_environments {
+                 if let Some(request) = worker.pending_fork_request()
+                     && config
+@@ -3624,7 +3649,7 @@ impl Session {
+                 }
+             }
+         }
+-        PendingForkRequests(requests)
++        ForkRegistryRequests::Pending(requests)
+     }
+
+     pub(crate) async fn thread_settings_snapshot(&self) -> ThreadSettingsSnapshot {
+diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
+index d956c09e8be7a5c0494a793f192cdb7eaa7cf3b0..247b6bb9012dee833704befbb50cfcb950ef176e 100644
+--- a/codex-rs/core/src/thread_manager.rs
++++ b/codex-rs/core/src/thread_manager.rs
+@@ -41,6 +41,7 @@ use crate::rollout::truncation;
+ use crate::session::ChildServiceTier;
+ use crate::session::ForkModelState;
+ use crate::session::ForkPersistence;
++use crate::session::ForkRegistryRequests;
+ use crate::session::ForkStartupItems;
+ use crate::session::GitEnrichmentPolicy;
+ use crate::session::INITIAL_SUBMIT_ID;
+@@ -3116,6 +3117,18 @@ impl ThreadManager {
+         options.initial_history = history;
+         let inherited_selection = options.environments.is_none();
+         options.environments = options.environments.or(environments);
++        // An independent fork can precede the turn that changed the live selection.
++        // Never infer registry provenance from matching worker IDs alone.
++        if let Some(registry) = options.thread_extension_init.get::<ForkRegistryRequests>()
++            && (!inherited_selection
++                || options.environments.is_none()
++                || matches!(registry.as_ref(), ForkRegistryRequests::Implicit(_))
++                    != implicit_saved_selection)
++        {
++            options
++                .thread_extension_init
++                .remove::<ForkRegistryRequests>();
++        }
+         if inherited_selection
+             && !implicit_saved_selection
+             && options

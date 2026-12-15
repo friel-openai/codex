@@ -1,0 +1,5 @@
+Preserve terminal handles on ambiguous writes and bound final output collection
+
+A transport failure can hide a successful stdin write. Report uncertain delivery without resending it or deleting the command. Keep collecting ordered output on the original process while the authenticated session recovers, and retain the transcript with an explicit failure if the drain times out.
+
+Exclude prior account sessions from terminal discovery and control. Track exit watchers before publishing their handles and report an incomplete shutdown when they cannot finish saving command results in time.

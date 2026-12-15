@@ -1,0 +1,3 @@
+Reject ambiguous worker lists when restoring a workspace child
+
+A named workspace child can retry a deferred worker under an unnamed owner only if both saved selections agree. Reject duplicate IDs and check each worker against both spawn restrictions before reusing the owner verifier.

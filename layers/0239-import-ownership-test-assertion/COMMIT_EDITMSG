@@ -1,0 +1,1 @@
+Import the assertion macro explicitly in the cold ownership test

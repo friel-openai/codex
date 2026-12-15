@@ -1,0 +1,3 @@
+Commit native agent messages before acknowledging delivery
+
+Keep per-recipient message IDs and payloads in the thread queue database. Retire the payload after a successful rollout append and flush. On reopen, reconcile the recorded IDs and restore unread messages without replaying a wake or granting authority.

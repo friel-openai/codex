@@ -1,0 +1,125 @@
+diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
+index 2db392dbddf8646dd868c7d5aea2d340d2d30558..f94bae153b1ac30a4fbabde12b5ddf62a5b2f669 100644
+--- a/codex-rs/core/src/agent/control_tests.rs
++++ b/codex-rs/core/src/agent/control_tests.rs
+@@ -2317,6 +2317,21 @@ async fn rejected_native_mail_batch_publishes_no_prefix() -> anyhow::Result<()>
+         mail.to_model_input_item()
+     };
+     let db = recipient.session.state_db().unwrap();
++    let mut old = assistant_message("prior response", None);
++    let prior = ResponseItemId::with_suffix("msg", "existing");
++    old.set_id(Some(prior.clone()));
++    recipient.inject_response_items(vec![old]).await?;
++    let mut collision = message("unrelated");
++    collision.set_id(Some(prior));
++    assert!(
++        recipient
++            .inject_response_items(vec![message("original"), collision])
++            .await
++            .unwrap_err()
++            .to_string()
++            .contains("conflicts with existing history")
++    );
++    assert!(db.thread_queue().pending_native_mail(id).await?.is_empty());
+     assert!(
+         recipient
+             .inject_response_items(vec![message("original"), message("conflict")])
+diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
+index 5e32a84fc4ac16f75cab6eb5158c345811a323a3..f56ca390e015d155775c56dbc0ae3d892c827b46 100644
+--- a/codex-rs/core/src/codex_thread.rs
++++ b/codex-rs/core/src/codex_thread.rs
+@@ -1491,10 +1491,10 @@ impl CodexThread {
+                     .session
+                     .inject_client_response_items(items, &turn)
+                     .await?;
+-                return self
+-                    .session
++                self.session
+                     .checkpoint_client_injection(Some(through))
+-                    .await;
++                    .await?;
++                return Ok(());
+             };
+             items = items
+                 .into_iter()
+@@ -1510,7 +1510,7 @@ impl CodexThread {
+             }
+             // A client retry with fresh IDs must not duplicate a committed batch.
+             // An interrupted publication leaves the original IDs in the inbox.
+-            let published: CodexResult<()> = async {
++            let published: std::io::Result<()> = async {
+                 let through = self
+                     .session
+                     .inject_client_response_items(items, &turn)
+diff --git a/codex-rs/core/src/session/native_mail.rs b/codex-rs/core/src/session/native_mail.rs
+index d6ae548e53696fc3f130b5cac23fd846d5928276..3a62952f23dcf4870cea19c1845c6e8045e25e56 100644
+--- a/codex-rs/core/src/session/native_mail.rs
++++ b/codex-rs/core/src/session/native_mail.rs
+@@ -178,6 +178,38 @@ pub(crate) async fn accept(
+ }
+
+ impl Session {
++    /// Imported or inherited history can predate the receipt table. Its IDs
++    /// cannot be used as evidence that a different message was delivered.
++    async fn check_existing_mail_ids(
++        &self,
++        messages: &[InterAgentCommunication],
++    ) -> CodexResult<()> {
++        let assigned: std::collections::HashMap<_, _> = messages
++            .iter()
++            .filter_map(|message| message.id.as_deref().map(|id| (id, message)))
++            .collect();
++        if assigned.is_empty() {
++            return Ok(());
++        }
++        let owner = self.session_id();
++        let state = self.state.lock().await;
++        for item in state.history.raw_items() {
++            if let Some(&message) = item.id().and_then(|id| assigned.get(id.as_str())) {
++                let saved = Envelope::Agent {
++                    owner,
++                    sender: None,
++                    communication: message.clone(),
++                };
++                if !saved.matches_item(owner, item) {
++                    return Err(CodexErr::InvalidRequest(
++                        "agent message ID conflicts with existing history".into(),
++                    ));
++                }
++            }
++        }
++        Ok(())
++    }
++
+     /// Preserve the client's retention and idle-wake behavior. A live turn can
+     /// acknowledge a batch before any of its response items reach the writer.
+     pub(crate) async fn accept_client_mail(
+@@ -193,6 +225,7 @@ impl Session {
+         self.try_ensure_rollout_materialized(PersistContext::Standard)
+             .await
+             .map_err(storage_error)?;
++        self.check_existing_mail_ids(messages).await?;
+         let batch = messages
+             .iter_mut()
+             .map(|communication| {
+@@ -300,6 +333,8 @@ impl Session {
+         if self.persistence_restart_required() {
+             return Err(storage_error("recipient history requires restart"));
+         }
++        self.check_existing_mail_ids(std::slice::from_ref(communication))
++            .await?;
+         // A durable inbox without a durable recipient cannot be reopened.
+         self.try_ensure_rollout_materialized(PersistContext::Standard)
+             .await
+@@ -398,7 +433,10 @@ impl Session {
+             }
+             if let Some(existing) = recorded(&id) {
+                 if !saved.matches_item(self.session_id(), existing) {
+-                    return Err(storage_error("conflicting native mail ID"));
++                    // An older coordinator may have written this ID after
++                    // admission. Keep the receipt and both bodies for review.
++                    warn!("native mail retained without delivery: conflicting history ID");
++                    continue;
+                 }
+                 // The rollout reached disk but the process died before cleanup.
+                 queue

@@ -1,0 +1,3 @@
+Require new worker admission after a saved fork and respect local read restrictions
+
+An implicit selection records which worker to request, not authority for a later registration. Apply selected-worker admission when that registration was absent at capture. Reject cold restoration of a named workspace child when a legacy owner now prohibits writes under its writable roots. Exercise both comparisons and record source settings before the synthetic fork boundary.

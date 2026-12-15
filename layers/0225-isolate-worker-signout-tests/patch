@@ -1,0 +1,28 @@
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index 3c1429a88c0b51d6f6e72084759090df72aa6006..e8ea37b4d3c5caa4883de1df48ded8db1409e020 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -2171,7 +2171,8 @@ async fn check_appended_root(sign_out: bool) {
+         assert!(worker.on_demand_grant.is_none());
+     }
+     if sign_out {
+-        // No credentials exist in this isolated home, so reload clears the test login.
++        // An empty test home does not exclude credentials supplied by the host.
++        auth.restrict_auth_modes(Vec::new()).expect("disable sign-in");
+         auth.reload().await;
+         assert!(!captured.turn.is_current());
+         assert!(matches!(
+diff --git a/codex-rs/core/src/session/worker_publication_tests.rs b/codex-rs/core/src/session/worker_publication_tests.rs
+index 3eeb1d10a6bb544952d6ed05c83a5ae197533c4c..a4db6b6defd31aa5f3c54b76bbfc8991747e5fdb 100644
+--- a/codex-rs/core/src/session/worker_publication_tests.rs
++++ b/codex-rs/core/src/session/worker_publication_tests.rs
+@@ -169,6 +169,9 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
+                 assert!(futures::poll!(publication.as_mut()).is_pending());
+                 if matches!(interruption, Interruption::SignedOut) {
+                     let owner = auth.auth_owner();
++                    // An empty test home does not exclude credentials supplied by the host.
++                    auth.restrict_auth_modes(Vec::new())
++                        .expect("disable sign-in");
+                     auth.reload().await;
+                     assert!(!owner.is_current());
+                 }

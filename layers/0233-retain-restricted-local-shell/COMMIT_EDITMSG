@@ -1,0 +1,3 @@
+Preserve local login shell restrictions when a child reloads after parent eviction
+
+A saved FromThread request can outlive the owner’s decision to disable login shells. Pin that restriction only for a V2 child with the same sole local workspace and an otherwise identical current configuration. Reject the reverse comparison and changes to roots.

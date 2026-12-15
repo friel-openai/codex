@@ -1,0 +1,544 @@
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index f8b87ef6a6f19a81143d5ebdd4a5b940f4b258cd..eeaa7cf1f21e45d6a7d7303df06f4221c6e893d6 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -2425,13 +2425,14 @@ impl ThreadEnvironments {
+             .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
+     }
+
+-    /// A failed config read invalidates this view, not the worker's original
+-    /// eligibility. A later explicit request must verify from scratch.
++    /// An interrupted discovery or publication invalidates this view, not the
++    /// original selection. A later explicit request must verify from scratch.
+     pub(crate) fn revoke_failed_discovery(&self, recovery: &Arc<InitialTurnEnvironmentRecovery>) {
+         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+         let eligible = state
+             .default_secondary_admissions
+             .as_ref()
++            .filter(|admissions| admissions.turn.is_current())
+             .and_then(|admissions| {
+                 admissions.secondaries.iter().position(|admission| {
+                     admission.verified.as_ref().is_some_and(|environment| {
+diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
+index d64dafb0b047b00a1177d5ba99d521684036778a..359dc0ee8e587cd34aa42fb2acdc46813c89a32e 100644
+--- a/codex-rs/core/src/session/environment.rs
++++ b/codex-rs/core/src/session/environment.rs
+@@ -551,7 +551,7 @@ impl Session {
+             if !current().await || cancelled.is_cancelled() || !guard.commit(cancelled) {
+                 return Ok(false);
+             }
+-            self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
++            self.mark_mcp_runtime_dirty(McpRefreshReason::RequestedWorkerVerified);
+             return Ok(true);
+         }
+         let Some(selected) = snapshot
+@@ -665,7 +665,7 @@ impl Session {
+         if committed != Some(true) {
+             return Ok(false);
+         }
+-        self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
++        self.mark_mcp_runtime_dirty(McpRefreshReason::RequestedWorkerVerified);
+         Ok(true)
+     }
+
+diff --git a/codex-rs/core/src/session/mcp_publication_recovery_tests.rs b/codex-rs/core/src/session/mcp_publication_recovery_tests.rs
+index 4e7b192e3beb84327806815f950ba94df8a3699b..4a2653c511651887a8fe4ea85b11f26f38d7d339 100644
+--- a/codex-rs/core/src/session/mcp_publication_recovery_tests.rs
++++ b/codex-rs/core/src/session/mcp_publication_recovery_tests.rs
+@@ -11,6 +11,9 @@ use tokio::sync::Notify;
+ use tokio_tungstenite::accept_async;
+ use tokio_tungstenite::tungstenite::Message;
+
++#[path = "worker_publication_tests.rs"]
++mod worker_publication_tests;
++
+ #[test_case::test_case(false; "shutdown")]
+ #[test_case::test_case(true; "disabled_required_reload")]
+ #[tokio::test]
+@@ -31,11 +34,25 @@ async fn paused_executor(
+     Arc<codex_exec_server::Environment>,
+     tokio::task::JoinHandle<()>,
+ ) {
++    let (url, server) = executor_server(
++        Some((Arc::clone(read_started), Arc::clone(release_read))),
++        process_starts,
++    )
++    .await;
++    let remote = Arc::new(
++        codex_exec_server::Environment::create_for_tests(Some(url)).expect("remote environment"),
++    );
++    remote.wait_until_ready().await.expect("remote connection");
++    (remote, server)
++}
++
++async fn executor_server(
++    pause: Option<(Arc<Notify>, Arc<Notify>)>,
++    process_starts: &Arc<AtomicUsize>,
++) -> (String, tokio::task::JoinHandle<()>) {
+     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+     let address = listener.local_addr().expect("address");
+     let server = {
+-        let read_started = Arc::clone(read_started);
+-        let release_read = Arc::clone(release_read);
+         let process_starts = Arc::clone(process_starts);
+         tokio::spawn(async move {
+             let (stream, _) = listener.accept().await.expect("connection");
+@@ -51,8 +68,10 @@ async fn paused_executor(
+                         "capabilities": {"environmentConfigRead": true}
+                     }),
+                     Some("environmentConfig/read") => {
+-                        read_started.notify_one();
+-                        release_read.notified().await;
++                        if let Some((started, release)) = &pause {
++                            started.notify_one();
++                            release.notified().await;
++                        }
+                         json!({
+                             "codexHomeDir": "file:///codex-home",
+                             "config": {"layers": [], "cloudInsertionIndex": 0},
+@@ -76,12 +95,7 @@ async fn paused_executor(
+             }
+         })
+     };
+-    let remote = Arc::new(
+-        codex_exec_server::Environment::create_for_tests(Some(format!("ws://{address}")))
+-            .expect("remote environment"),
+-    );
+-    remote.wait_until_ready().await.expect("remote connection");
+-    (remote, server)
++    (format!("ws://{address}"), server)
+ }
+
+ #[tokio::test]
+diff --git a/codex-rs/core/src/session/mcp_refresh.rs b/codex-rs/core/src/session/mcp_refresh.rs
+index de0d34f0e9b87f7316eb6e3615827f7a3bd8949e..6524b84bc4610fdebc2479db2e87e24fd58ea196 100644
+--- a/codex-rs/core/src/session/mcp_refresh.rs
++++ b/codex-rs/core/src/session/mcp_refresh.rs
+@@ -60,20 +60,22 @@ impl McpRefresh {
+             .is_empty()
+     }
+
+-    /// A discovery error can be retried even when nothing changed. Failed publication
+-    /// cannot: it needs positive evidence of a credential refresh, not a policy change.
+-    /// In both cases the caller must also check the original account generation.
+-    pub(super) fn permits_worker_retry(&self, discovery_failed: bool) -> bool {
++    /// A cancelled refresh or interrupted read needs a new verification. A rejected
++    /// publication also needs evidence that credentials or another worker superseded
++    /// it. The caller must check the original account generation in either case.
++    pub(super) fn permits_worker_retry(&self, interrupted: bool) -> bool {
+         let pending = self
+             .pending
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         if pending.is_empty() {
+-            return discovery_failed;
++            return interrupted;
+         }
+         let mut credentials = false;
++        let mut reapplied = false;
+         for reason in pending.iter() {
+             match reason {
++                McpRefreshReason::RequestedWorkerVerified => {}
+                 McpRefreshReason::AccountAuthReloaded
+                 | McpRefreshReason::AccountLoginCompleted
+                 | McpRefreshReason::AuthChangeNotification
+@@ -81,15 +83,15 @@ impl McpRefresh {
+                 // Login also refreshes these. Neither by itself explains an
+                 // interrupted publication; a changed config is a different reason.
+                 McpRefreshReason::AccountPluginCacheChanged
+-                | McpRefreshReason::McpConfigReapplied => {}
++                | McpRefreshReason::McpConfigReapplied => reapplied = true,
+                 _ => return false,
+             }
+         }
+-        credentials
++        credentials || !reapplied
+     }
+
+-    /// Only the directory update itself and a same-owner credential refresh
+-    /// can overlap a fresh check of an otherwise unchanged registration.
++    /// A directory update can overlap verification of another selected worker
++    /// or a credential refresh by the same owner, but not a policy change.
+     pub(super) fn blocks_workspace_recheck(&self) -> bool {
+         let pending = self
+             .pending
+@@ -99,7 +101,8 @@ impl McpRefresh {
+         let mut reapplied = false;
+         for reason in pending.iter() {
+             match reason {
+-                McpRefreshReason::CurrentEnvironmentsChanged
++                McpRefreshReason::RequestedWorkerVerified
++                | McpRefreshReason::CurrentEnvironmentsChanged
+                 | McpRefreshReason::EnvironmentBindingsChanged => {}
+                 McpRefreshReason::AccountAuthReloaded
+                 | McpRefreshReason::AccountLoginCompleted
+diff --git a/codex-rs/core/src/session/mcp_refresh_tests.rs b/codex-rs/core/src/session/mcp_refresh_tests.rs
+index 11343f5401f4334e4bfd0768474c2558121866e8..d92028ef25ade5d3073ee402b5b9191ac0904c12 100644
+--- a/codex-rs/core/src/session/mcp_refresh_tests.rs
++++ b/codex-rs/core/src/session/mcp_refresh_tests.rs
+@@ -12,14 +12,14 @@ fn login_with_reapplied_config_still_reloads_workers() {
+     let refresh = McpRefresh::new();
+     refresh.invalidate(McpRefreshReason::McpConfigReapplied);
+     refresh.invalidate(McpRefreshReason::AccountPluginCacheChanged);
+-    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
++    assert!(!refresh.permits_worker_retry(/*interrupted*/ false));
+     refresh.invalidate(McpRefreshReason::AccountLoginCompleted);
+-    assert!(refresh.permits_worker_retry(/*discovery_failed*/ false));
++    assert!(refresh.permits_worker_retry(/*interrupted*/ false));
+     let mut claimed = refresh.claim(ThreadId::new()).expect("pending login");
+     assert!(claimed.reloads_admitted_workers());
+     claimed.mark_published();
+     drop(claimed);
+-    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
++    assert!(!refresh.permits_worker_retry(/*interrupted*/ false));
+ }
+
+ #[test]
+@@ -38,10 +38,26 @@ fn directory_updates_cannot_erase_concurrent_mcp_refusals() {
+ }
+
+ #[test]
+-fn retry_after_publication_requires_only_credential_invalidations() {
++fn worker_verification_never_masks_a_pending_policy_change() {
+     let refresh = McpRefresh::new();
+-    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
+-    assert!(refresh.permits_worker_retry(/*discovery_failed*/ true));
++    refresh.invalidate(McpRefreshReason::RequestedWorkerVerified);
++    assert!(refresh.permits_worker_retry(/*interrupted*/ false));
++    assert!(refresh.permits_worker_retry(/*interrupted*/ true));
++    assert!(!refresh.blocks_workspace_recheck());
++    refresh.invalidate(McpRefreshReason::McpConfigReapplied);
++    assert!(!refresh.permits_worker_retry(/*interrupted*/ false));
++    refresh.invalidate(McpRefreshReason::AccountAuthReloaded);
++    assert!(refresh.permits_worker_retry(/*interrupted*/ false));
++    refresh.invalidate(McpRefreshReason::CurrentEnvironmentsChanged);
++    assert!(!refresh.permits_worker_retry(/*interrupted*/ false));
++    assert!(!refresh.permits_worker_retry(/*interrupted*/ true));
++}
++
++#[test]
++fn credential_refresh_never_masks_a_pending_policy_change() {
++    let refresh = McpRefresh::new();
++    assert!(!refresh.permits_worker_retry(/*interrupted*/ false));
++    assert!(refresh.permits_worker_retry(/*interrupted*/ true));
+     for cause in [
+         McpRefreshReason::AccountAuthReloaded,
+         McpRefreshReason::AccountLoginCompleted,
+@@ -49,8 +65,8 @@ fn retry_after_publication_requires_only_credential_invalidations() {
+         McpRefreshReason::RuntimeAuthChanged,
+     ] {
+         refresh.invalidate(cause);
+-        assert!(refresh.permits_worker_retry(/*discovery_failed*/ false));
+-        assert!(refresh.permits_worker_retry(/*discovery_failed*/ true));
++        assert!(refresh.permits_worker_retry(/*interrupted*/ false));
++        assert!(refresh.permits_worker_retry(/*interrupted*/ true));
+     }
+     for cause in [
+         McpRefreshReason::AccountLoggedOut,
+@@ -64,8 +80,8 @@ fn retry_after_publication_requires_only_credential_invalidations() {
+         let mixed = McpRefresh::new();
+         mixed.invalidate(McpRefreshReason::RuntimeAuthChanged);
+         mixed.invalidate(cause);
+-        assert!(!mixed.permits_worker_retry(/*discovery_failed*/ false));
+-        assert!(!mixed.permits_worker_retry(/*discovery_failed*/ true));
++        assert!(!mixed.permits_worker_retry(/*interrupted*/ false));
++        assert!(!mixed.permits_worker_retry(/*interrupted*/ true));
+     }
+ }
+
+diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
+index d38246c81b08c0445b081cb57957b103486eb677..264218a1b9f6ec68929e154ebb3c5b46a0c7d00a 100644
+--- a/codex-rs/core/src/session/mcp_runtime.rs
++++ b/codex-rs/core/src/session/mcp_runtime.rs
+@@ -40,10 +40,6 @@ struct ExecutorMcpServers<'a> {
+     complete: bool,
+ }
+
+-#[cfg(test)]
+-#[path = "worker_publication_tests.rs"]
+-mod worker_publication_tests;
+-
+ #[cfg(test)]
+ mod publication_tests {
+     use super::PendingExecutorMcpPublication;
+@@ -73,9 +69,10 @@ mod publication_tests {
+         let task = tokio::spawn({
+             let dispatch = Arc::clone(&dispatch);
+             async move {
+-                let refresh = crate::session::mcp_refresh::McpRefresh::new();
++                let (session, _) = crate::session::tests::make_session_and_context().await;
+                 let _guard = PendingExecutorMcpPublication {
+-                    refresh: &refresh,
++                    session: &session,
++                    owner: None,
+                     dispatch,
+                     recoveries: vec![recovery],
+                     completed: false,
+@@ -101,7 +98,8 @@ pub(super) enum McpPublishOutcome {
+
+ /// Revokes a recovered executor if its MCP publication is abandoned before validation.
+ struct PendingExecutorMcpPublication<'a> {
+-    refresh: &'a super::mcp_refresh::McpRefresh,
++    session: &'a Session,
++    owner: Option<&'a AuthOwner>,
+     dispatch: Arc<codex_exec_server::DispatchAdmission>,
+     recoveries: Vec<Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>>,
+     completed: bool,
+@@ -111,19 +109,41 @@ impl Drop for PendingExecutorMcpPublication<'_> {
+     fn drop(&mut self) {
+         if !self.completed {
+             self.dispatch.revoke();
+-            let block_recheck = self.refresh.blocks_workspace_recheck();
+-            for recovery in &self.recoveries {
+-                if block_recheck {
+-                    recovery.revoke_authority();
+-                } else {
+-                    recovery.revoke();
+-                }
+-            }
++            self.session.revoke_unpublished_workers(
++                &self.recoveries,
++                self.owner,
++                /*interrupted*/ true,
++            );
+         }
+     }
+ }
+
+ impl Session {
++    /// Cancellation can strand a committed verification between the tool call
++    /// and the next step. Revoke the view before allowing fresh discovery, never
++    /// the other way around. A rejected view cannot be reset a second time.
++    fn revoke_unpublished_workers(
++        &self,
++        recoveries: &[Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>],
++        owner: Option<&AuthOwner>,
++        interrupted: bool,
++    ) {
++        let retry = self.mcp_refresh.permits_worker_retry(interrupted)
++            && owner.is_some_and(AuthOwner::is_current);
++        let block_recheck = self.mcp_refresh.blocks_workspace_recheck();
++        for recovery in recoveries {
++            if block_recheck {
++                recovery.revoke_authority();
++            } else if retry {
++                self.services
++                    .turn_environments
++                    .revoke_failed_discovery(recovery);
++            } else {
++                recovery.revoke();
++            }
++        }
++    }
++
+     pub(super) fn mcp_inputs_differ(
+         &self,
+         current: &SessionConfiguration,
+@@ -237,11 +257,7 @@ impl Session {
+     ) {
+         // An account switch can close the socket holding this discovery. Do
+         // not mistake that disconnect for a retryable worker failure.
+-        if self
+-            .mcp_refresh
+-            .permits_worker_retry(/*discovery_failed*/ true)
+-            && owner.is_current()
+-        {
++        if self.mcp_refresh.permits_worker_retry(/*interrupted*/ true) && owner.is_current() {
+             self.services
+                 .turn_environments
+                 .revoke_failed_discovery(recovery);
+@@ -699,22 +715,11 @@ impl Session {
+             .as_ref()
+             .and_then(|auth| self.services.auth_manager.auth_owner_for(auth));
+         let revoke_unpublished = || {
+-            // A refresh can race the first publication of every requested worker.
+-            // Discard all captured views, not the right to verify a worker from
+-            // scratch after a credential refresh by the same account.
+-            let retry = self
+-                .mcp_refresh
+-                .permits_worker_retry(/*discovery_failed*/ false)
+-                && owner.as_ref().is_some_and(|owner| owner.is_current());
+-            for recovery in &guarded_recoveries {
+-                if retry {
+-                    self.services
+-                        .turn_environments
+-                        .revoke_failed_discovery(recovery);
+-                } else {
+-                    recovery.revoke();
+-                }
+-            }
++            self.revoke_unpublished_workers(
++                &guarded_recoveries,
++                owner.as_ref(),
++                /*interrupted*/ false,
++            );
+         };
+         let reservation = if guarded_recoveries.is_empty() {
+             None
+@@ -733,7 +738,8 @@ impl Session {
+             reservation
+                 .as_ref()
+                 .map(|reservation| PendingExecutorMcpPublication {
+-                    refresh: &self.mcp_refresh,
++                    session: self,
++                    owner: owner.as_ref(),
+                     dispatch: reservation.dispatch_admission(),
+                     recoveries: guarded_recoveries.clone(),
+                     completed: false,
+diff --git a/codex-rs/core/src/session/worker_publication_tests.rs b/codex-rs/core/src/session/worker_publication_tests.rs
+index 0ea6877f83509d9e9ada586965ba093f2172d246..3eeb1d10a6bb544952d6ed05c83a5ae197533c4c 100644
+--- a/codex-rs/core/src/session/worker_publication_tests.rs
++++ b/codex-rs/core/src/session/worker_publication_tests.rs
+@@ -1,8 +1,10 @@
+ //! A tool call can finish verification before the next step publishes its MCP runtime.
+
+-use super::*;
++use super::executor_server;
++use crate::McpRefreshReason;
+ use crate::environment_selection::ThreadEnvironments;
+ use crate::session::environment::ThreadEnvironmentDefaults;
++use crate::session::mcp_runtime::McpPublishOutcome;
+ use crate::session::tests::HeldStepTask;
+ use crate::session::tests::install_initial_secondary_for_test;
+ use crate::session::tests::make_session_and_context_with_config;
+@@ -11,8 +13,13 @@ use crate::thread_manager::StartupEnvironmentDiscovery;
+ use codex_protocol::config_types::TrustLevel;
+ use codex_protocol::protocol::EnvironmentConfigState;
+ use codex_protocol::protocol::TurnEnvironmentSelection;
++use pretty_assertions::assert_eq;
++use std::collections::HashMap;
++use std::sync::Arc;
++use std::sync::atomic::AtomicUsize;
+ use std::sync::atomic::Ordering;
+ use tokio::sync::Notify;
++use tokio_util::sync::CancellationToken;
+
+ /// Interruptions after successful verification but before publication.
+ #[derive(Clone, Copy)]
+@@ -20,12 +27,14 @@ enum Interruption {
+     Cancelled,
+     SecondWorker,
+     ChangedPolicy,
++    SignedOut,
+     ReplacedRegistration,
+ }
+
+ #[test_case::test_case(Interruption::Cancelled; "cancelled_publication")]
+ #[test_case::test_case(Interruption::SecondWorker; "second_worker_verified")]
+ #[test_case::test_case(Interruption::ChangedPolicy; "policy_changed")]
++#[test_case::test_case(Interruption::SignedOut; "signed_out_during_publication")]
+ #[test_case::test_case(Interruption::ReplacedRegistration; "registration_replaced")]
+ #[tokio::test]
+ async fn interrupted_publication_requires_fresh_worker_verification(interruption: Interruption) {
+@@ -40,14 +49,13 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
+     let manager = environments.environment_manager();
+     let mut selections = session.configured_environment_selections().await;
+     let mut servers = Vec::new();
++    let starts = Arc::new(AtomicUsize::new(0));
+     for id in ["first", "second"] {
+-        let (url, starts, server) = codex_exec_server_test_support::counting_executor()
+-            .await
+-            .expect("executor");
++        let (url, server) = executor_server(None, &starts).await;
+         manager
+             .upsert_environment(id.into(), url, None)
+             .expect("register");
+-        servers.push((starts, server));
++        servers.push(server);
+         selections.push(TurnEnvironmentSelection {
+             environment_id: id.into(),
+             config: EnvironmentConfigState::FromThread,
+@@ -140,7 +148,7 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
+                 .upsert_environment("first".into(), "ws://127.0.0.1:1".into(), None)
+                 .expect("replace registration");
+         }
+-        Interruption::Cancelled => {}
++        Interruption::Cancelled | Interruption::SignedOut => {}
+     }
+     {
+         let publication = session.publish_mcp_runtime(
+@@ -157,7 +165,14 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
+                     std::task::Poll::Ready(McpPublishOutcome::NotPublished)
+                 ));
+             }
+-            _ => assert!(futures::poll!(publication.as_mut()).is_pending()),
++            _ => {
++                assert!(futures::poll!(publication.as_mut()).is_pending());
++                if matches!(interruption, Interruption::SignedOut) {
++                    let owner = auth.auth_owner();
++                    auth.reload().await;
++                    assert!(!owner.is_current());
++                }
++            }
+         }
+     }
+     drop(claim);
+@@ -177,19 +192,43 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
+                 .resolve_env(Some("first"))
+                 .expect("fresh verification");
+             assert!(!Arc::ptr_eq(previous.environment(), worker.environment()));
++            assert!(!Arc::ptr_eq(
++                previous
++                    .verified_project_instructions
++                    .as_ref()
++                    .expect("old instructions"),
++                worker
++                    .verified_project_instructions
++                    .as_ref()
++                    .expect("fresh instructions"),
++            ));
+             assert!(previous.environment().check_connected_view().is_err());
+             assert!(step.environments.resolve_env(Some("first")).is_err());
++            let published = session
++                .capture_step_context(Arc::clone(&turn), &cancelled)
++                .await
++                .expect("publish verified workers");
++            let selected = published
++                .environments
++                .resolve_env(Some("first"))
++                .expect("available on the next step");
++            assert!(Arc::ptr_eq(worker.environment(), selected.environment()));
+             if matches!(interruption, Interruption::SecondWorker) {
+-                fresh.resolve_env(Some("second")).expect("second worker");
++                published
++                    .environments
++                    .resolve_env(Some("second"))
++                    .expect("second worker");
+             }
+         }
+-        Interruption::ChangedPolicy | Interruption::ReplacedRegistration => {
++        Interruption::ChangedPolicy
++        | Interruption::SignedOut
++        | Interruption::ReplacedRegistration => {
+             assert!(retry.is_err(), "a revoked selection cannot be reverified");
+         }
+     }
+     finish.notify_one();
+-    for (starts, server) in servers {
+-        assert_eq!(starts.load(Ordering::SeqCst), 0);
++    assert_eq!(starts.load(Ordering::SeqCst), 0);
++    for server in servers {
+         server.abort();
+         let _ = server.await;
+     }
+diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
+index c8b5f879e4b61b39a04cbd21cba4213153eca427..1c7ae6f3b6c238b74e646ad0b006b1b7b9f0858d 100644
+--- a/codex-rs/core/src/thread_manager.rs
++++ b/codex-rs/core/src/thread_manager.rs
+@@ -529,6 +529,8 @@ pub enum McpRefreshReason {
+     PluginUninstalled,
+     PreviousRefreshUnpublished,
+     RemotePluginUninstalled,
++    /// An explicit request verified a previously selected worker, without changing settings.
++    RequestedWorkerVerified,
+     RuntimeAuthChanged,
+     SelectedCapabilityRootsChanged,
+     ServerStartupFailed,
+@@ -575,6 +577,7 @@ impl McpRefreshReason {
+             Self::PluginUninstalled => "plugin_uninstalled",
+             Self::PreviousRefreshUnpublished => "previous_refresh_unpublished",
+             Self::RemotePluginUninstalled => "remote_plugin_uninstalled",
++            Self::RequestedWorkerVerified => "requested_worker_verified",
+             Self::RuntimeAuthChanged => "runtime_auth_changed",
+             Self::SelectedCapabilityRootsChanged => "selected_capability_roots_changed",
+             Self::ServerStartupFailed => "server_startup_failed",

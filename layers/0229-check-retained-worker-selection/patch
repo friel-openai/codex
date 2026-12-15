@@ -1,0 +1,73 @@
+diff --git a/codex-rs/core/src/agent/control/resume.rs b/codex-rs/core/src/agent/control/resume.rs
+index d27c0610f1f1ffbc9370537874af8dd07968678b..366bd23df49bbaf8ab01c64fe393374f31fc525c 100644
+--- a/codex-rs/core/src/agent/control/resume.rs
++++ b/codex-rs/core/src/agent/control/resume.rs
+@@ -102,16 +102,25 @@ fn same_deferred_workers(child: &ThreadSettingsSnapshot, owner: &ThreadSettingsS
+     use codex_protocol::protocol::EnvironmentConfigState;
+     use codex_protocol::protocol::TurnEnvironmentRequest;
+
++    let grants = [&child.spawn_environment_ids, &owner.spawn_environment_ids];
+     let (Some(child), Some(owner)) = (&child.environments, &owner.environments) else {
+         return false;
+     };
+     let Some((primary, workers)) = child.environments.split_first() else {
+         return false;
+     };
++    let mut seen = HashSet::new();
+     !child.implicit_selection
+         && !owner.implicit_selection
+         && child.legacy_fallback_cwd == owner.legacy_fallback_cwd
+         && !workers.is_empty()
++        && child.environments.iter().all(|entry| {
++            seen.insert(&entry.environment_id)
++                && grants.iter().all(|ids| {
++                    ids.as_ref()
++                        .is_none_or(|ids| ids.contains(&entry.environment_id))
++                })
++        })
+         && primary.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
+         && TurnEnvironmentRequest::from(primary.clone()).config
+             == EnvironmentConfigState::FromThread
+@@ -1560,6 +1569,42 @@ mod owner_resume_version_tests {
+                 resume(&child),
+                 saved_child_permission_profile(&concrete, &child)
+             );
++            let mut restricted = child.clone();
++            restricted.spawn_environment_ids = Some(vec!["local".into(), "worker".into()]);
++            assert_eq!(resume(&restricted), resume(&child));
++            restricted.spawn_environment_ids = Some(vec!["local".into()]);
++            assert!(resume(&restricted).is_none());
++            let mut changed = child.clone();
++            changed.environments.as_mut().unwrap().implicit_selection = true;
++            assert!(resume(&changed).is_none());
++            let mut changed = child.clone();
++            changed.environments.as_mut().unwrap().environments[1].startup_unavailable = false;
++            assert!(resume(&changed).is_none());
++            let mut changed_owner = owner.clone();
++            changed_owner
++                .environments
++                .as_mut()
++                .unwrap()
++                .implicit_selection = true;
++            assert!(!same_deferred_workers(&child, &changed_owner));
++            let mut changed_owner = owner.clone();
++            changed_owner.spawn_environment_ids = Some(vec!["local".into()]);
++            assert!(!same_deferred_workers(&child, &changed_owner));
++
++            let mut pair = child.clone();
++            let mut paired_owner = owner.clone();
++            for settings in [&mut pair, &mut paired_owner] {
++                let entries = &mut settings.environments.as_mut().unwrap().environments;
++                entries.push(entries[1].clone());
++            }
++            assert!(!same_deferred_workers(&pair, &paired_owner));
++            for settings in [&mut pair, &mut paired_owner] {
++                settings.environments.as_mut().unwrap().environments[2].environment_id =
++                    "second".into();
++            }
++            assert!(same_deferred_workers(&pair, &paired_owner));
++            pair.environments.as_mut().unwrap().environments.swap(1, 2);
++            assert!(!same_deferred_workers(&pair, &paired_owner));
+             let mut changed = child.clone();
+             changed.environments.as_mut().unwrap().environments[1].environment_id =
+                 "other".to_owned();

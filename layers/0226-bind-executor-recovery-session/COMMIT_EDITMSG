@@ -1,0 +1,3 @@
+Confirm the resumed executor session before accepting process output
+
+A reconnect can receive process notifications before initialize returns. Drain the socket without publishing those notifications or consulting existing network approvals until the session ID matches. Read retained output from the last confirmed sequence. Require the requested ID on an explicit resume even when the new client has no cached ID.

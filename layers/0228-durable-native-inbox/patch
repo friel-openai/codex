@@ -1,0 +1,2186 @@
+diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
+index 74a5ca72b9033db58c5ea4c148a2789193c6810e..4be6f7d6b689ec006822bf0c04c23a443bb2cd5f 100644
+--- a/codex-rs/Cargo.lock
++++ b/codex-rs/Cargo.lock
+@@ -3051,6 +3051,7 @@ dependencies = [
+  "assert_matches",
+  "async-channel",
+  "base64 0.22.1",
++ "blake3",
+  "bm25",
+  "chrono",
+  "codex-agent-graph-store",
+diff --git a/codex-rs/core/Cargo.toml b/codex-rs/core/Cargo.toml
+index d16e4e4dd94893cd70e56237b22fadc649527023..c3a9f6e17734f383856d98e51712a36003799913 100644
+--- a/codex-rs/core/Cargo.toml
++++ b/codex-rs/core/Cargo.toml
+@@ -18,6 +18,7 @@ anyhow = { workspace = true }
+ arc-swap = { workspace = true }
+ async-channel = { workspace = true }
+ base64 = { workspace = true }
++blake3 = { workspace = true }
+ bm25 = { workspace = true }
+ chrono = { workspace = true, features = ["serde"] }
+ codex-analytics = { workspace = true }
+diff --git a/codex-rs/core/src/agent/control.rs b/codex-rs/core/src/agent/control.rs
+index 46dddfa36dfd47d01215c56ebba1916ed89ad7dd..33ebfb18bbf09dd2fe0964ee8139df0931d5626a 100644
+--- a/codex-rs/core/src/agent/control.rs
++++ b/codex-rs/core/src/agent/control.rs
+@@ -429,7 +429,7 @@ impl LocalAgentControl {
+         &self,
+         agent_id: ThreadId,
+         state: &Arc<ThreadManagerState>,
+-        communication: InterAgentCommunication,
++        mut communication: InterAgentCommunication,
+         context: AgentCommunicationContext,
+         start_options: TurnStartOptions,
+     ) -> CodexResult<String> {
+@@ -464,12 +464,50 @@ impl LocalAgentControl {
+                 if thread.is_none() {
+                     self.runtime.ensure_agent_known(agent_id)?;
+                 }
+-                let submission_id = Uuid::now_v7().to_string();
+-                self.runtime.mailboxes.enqueue(
++                let mut submission_id = Uuid::now_v7().to_string();
++                let db = match thread {
++                    Some(thread) => thread.session.native_mail_db().await?,
++                    None if self.runtime.registry.evicted_ephemeral(agent_id) == Some(true) => None,
++                    None => {
++                        let db = state.state_db().await;
++                        if db.is_none()
++                            && state
++                                .thread_store
++                                .as_any()
++                                .is::<codex_thread_store::LocalThreadStore>()
++                        {
++                            return Err(CodexErr::Fatal(
++                                "Evicted recipient has no durable inbox.".into(),
++                            ));
++                        }
++                        db
++                    }
++                };
++                if let Some(db) = &db {
++                    let receipt = crate::session::native_mail::accept(
++                        db,
++                        agent_id,
++                        self.session_id(),
++                        &mut communication,
++                        Some(&context),
++                        &submission_id,
++                    )
++                    .await?;
++                    submission_id = receipt.id;
++                    if !receipt.inserted {
++                        return Ok(submission_id);
++                    }
++                }
++                if let Err(error) = self.runtime.mailboxes.enqueue(
+                     agent_id,
+                     Some(submission_id.clone()),
+                     vec![crate::PendingAgentMessage::new(communication, publish())],
+-                )?;
++                ) {
++                    if db.is_none() {
++                        return Err(error);
++                    }
++                    warn!("recipient mailbox closed after durable mail acceptance");
++                }
+                 match last_task_message {
+                     Some(message) => self
+                         .runtime
+@@ -496,6 +534,19 @@ impl LocalAgentControl {
+             Some(guard) => Some(guard),
+             None => self.runtime.pin_v2_residency(&thread).await?,
+         };
++        let receipt = thread
++            .session
++            .accept_native_mail(
++                &mut communication,
++                Some(&context),
++                &crate::session::new_submission_id(),
++            )
++            .await?;
++        if let Some(receipt) = &receipt
++            && !receipt.inserted
++        {
++            return Ok(receipt.id.clone());
++        }
+         let delivery = publish();
+         let result = submit_loaded_agent_communication(
+             agent_id,
+@@ -504,7 +555,14 @@ impl LocalAgentControl {
+             log_content.as_deref(),
+             start_options,
+             |op, parent_turn_id, root_turn_id| {
+-                state.send_pinned_op(&thread, op, parent_turn_id, root_turn_id, guard, delivery)
++                state.send_pinned_op(
++                    &thread,
++                    op,
++                    parent_turn_id,
++                    root_turn_id,
++                    guard,
++                    Some(crate::session::native_mail::MailSubmission { delivery, receipt }),
++                )
+             },
+         )
+         .await;
+diff --git a/codex-rs/core/src/agent/control/completion.rs b/codex-rs/core/src/agent/control/completion.rs
+index af5df0740ae8f617a6ce893e53ab0b7d6bb08b2d..a42d0d20b015d1af65f4b5d470cc4eb865d74c68 100644
+--- a/codex-rs/core/src/agent/control/completion.rs
++++ b/codex-rs/core/src/agent/control/completion.rs
+@@ -134,7 +134,15 @@ impl LocalAgentControl {
+             message,
+             /*trigger_turn*/ false,
+         );
+-        communication.id = Some(ResponseItemId::with_suffix("amsg", uuid::Uuid::now_v7()));
++        // A retry of this child's terminal notification is the same result.
++        let key = format!(
++            "{parent_thread_id}:{}:{}",
++            outcome.thread_id, outcome.turn_id
++        );
++        communication.id = Some(ResponseItemId::with_suffix(
++            "amsg_result",
++            &blake3::hash(key.as_bytes()).to_hex()[..40],
++        ));
+         let delivery = self
+             .send_inter_agent_communication(
+                 parent_thread_id,
+diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
+index 9ae0571257d9c857ad06ce5d879954d9e255d142..2db392dbddf8646dd868c7d5aea2d340d2d30558 100644
+--- a/codex-rs/core/src/agent/control_tests.rs
++++ b/codex-rs/core/src/agent/control_tests.rs
+@@ -230,9 +230,17 @@ mod continuity_restoration_tests;
+ mod request_restoration_tests;
+
+ async fn test_config_with_cli_overrides(
+-    mut cli_overrides: Vec<(String, TomlValue)>,
++    cli_overrides: Vec<(String, TomlValue)>,
+ ) -> (TempDir, Config) {
+     let home = TempDir::new().expect("create temp dir");
++    let config = test_config_for_home(home.path(), cli_overrides).await;
++    (home, config)
++}
++
++async fn test_config_for_home(
++    home: &std::path::Path,
++    mut cli_overrides: Vec<(String, TomlValue)>,
++) -> Config {
+     cli_overrides.push((
+         "model".to_string(),
+         TomlValue::String("gpt-5.5".to_string()),
+@@ -242,13 +250,12 @@ async fn test_config_with_cli_overrides(
+         "features.api_key_model_discovery".to_string(),
+         TomlValue::Boolean(false),
+     ));
+-    let config = ConfigBuilder::without_managed_config_for_tests()
+-        .codex_home(home.path().to_path_buf())
++    ConfigBuilder::without_managed_config_for_tests()
++        .codex_home(home.to_path_buf())
+         .cli_overrides(cli_overrides)
+         .build()
+         .await
+-        .expect("load default test config");
+-    (home, config)
++        .expect("load default test config")
+ }
+
+ async fn test_config() -> (TempDir, Config) {
+@@ -308,7 +315,18 @@ fn captured_op_matches(actual: &(ThreadId, Op), expected: &(ThreadId, Op)) -> bo
+                 communication: expected,
+                 ..
+             },
+-        ) => actual == expected,
++        ) => {
++            let mut expected = expected.clone();
++            if expected.id.is_none()
++                && actual
++                    .id
++                    .as_deref()
++                    .is_some_and(|id| id.starts_with("amsg_mail_"))
++            {
++                expected.id.clone_from(&actual.id);
++            }
++            actual == &expected
++        }
+         _ => false,
+     }
+ }
+@@ -2280,6 +2298,248 @@ async fn send_input_submits_user_message() {
+     wait_for_recorded_user_message(thread.as_ref(), "hello from tests").await;
+ }
+
++#[tokio::test]
++async fn rejected_native_mail_batch_publishes_no_prefix() -> anyhow::Result<()> {
++    let (home, mut config) = test_config().await;
++    config.features.enable(Feature::MultiAgentV2).unwrap();
++    config.features.enable(Feature::Sqlite).unwrap();
++    let harness = AgentControlHarness::new_with_config(home, config).await;
++    let (id, recipient) = harness.start_paginated_thread().await;
++    let message = |text: &str| {
++        let mut mail = InterAgentCommunication::new(
++            AgentPath::root().join("peer").unwrap(),
++            AgentPath::root(),
++            vec![],
++            text.to_string(),
++            false,
++        );
++        mail.id = Some(ResponseItemId::with_suffix("amsg", "one-call"));
++        mail.to_model_input_item()
++    };
++    let db = recipient.session.state_db().unwrap();
++    assert!(
++        recipient
++            .inject_response_items(vec![message("original"), message("conflict")])
++            .await
++            .is_err()
++    );
++    assert!(db.thread_queue().pending_native_mail(id).await?.is_empty());
++    recipient
++        .inject_response_items(vec![message("original"), message("original")])
++        .await?;
++    recipient
++        .inject_response_items(vec![message("original")])
++        .await?;
++    assert_eq!(db.thread_queue().pending_native_mail(id).await?.len(), 1);
++    recipient.shutdown_and_wait().await?;
++    Ok(())
++}
++
++#[tokio::test]
++async fn native_mail_crash_after_ack_restores_paginated_recipient() -> anyhow::Result<()> {
++    const CHILD_HOME: &str = "CODEX_TEST_NATIVE_INBOX_DIRECTORY";
++    const EXIT_AFTER_ACK: i32 = 91;
++    let mail = InterAgentCommunication::new(
++        AgentPath::root().join("child").expect("path"),
++        AgentPath::root(),
++        vec![],
++        "same body, two calls".into(),
++        false,
++    );
++    let context = |sender, call: &str| AgentCommunicationContext {
++        kind: AgentCommunicationKind::Message,
++        sender_thread_id: sender,
++        source_tool_call_id: Some(call.into()),
++    };
++    if let Some(dir) = std::env::var_os(CHILD_HOME) {
++        let dir = std::path::PathBuf::from(dir);
++        let config = test_config_for_home(&dir, Vec::new()).await;
++        let harness = AgentControlHarness::new_with_config(TempDir::new_in(&dir)?, config).await;
++        let (id, recipient) = harness.start_paginated_thread().await;
++        let session = &recipient.session;
++        let control = session
++            .services
++            .local_agent_runtime
++            .control(session.session_id());
++        let sender = ThreadId::new();
++        let mut receipts = Vec::new();
++        for call in ["one", "two"] {
++            receipts.push(
++                control
++                    .send_inter_agent_communication(
++                        id,
++                        mail.clone(),
++                        context(sender, call),
++                        Default::default(),
++                    )
++                    .await?,
++            );
++        }
++        std::fs::write(
++            dir.join("accepted.json"),
++            serde_json::to_vec(&(id, sender, recipient.rollout_path().unwrap(), receipts))?,
++        )?;
++        // Deliberately skip session shutdown, destructor cleanup and queue drain.
++        std::process::exit(EXIT_AFTER_ACK);
++    }
++    let home = TempDir::new()?;
++    let status = std::process::Command::new(std::env::current_exe()?)
++        .args([
++            "--exact",
++            "agent::control::tests::native_mail_crash_after_ack_restores_paginated_recipient",
++        ])
++        .env(CHILD_HOME, home.path())
++        .status()?;
++    assert_eq!(status.code(), Some(EXIT_AFTER_ACK));
++    let (id, sender, path, receipts): (ThreadId, ThreadId, std::path::PathBuf, Vec<String>) =
++        serde_json::from_slice(&std::fs::read(home.path().join("accepted.json"))?)?;
++    assert_ne!(receipts[0], receipts[1]);
++    let config = test_config_for_home(home.path(), Vec::new()).await;
++    let harness = AgentControlHarness::new_with_config(home, config).await;
++    let saved = LocalThreadStore::new(
++        LocalThreadStoreConfig::from_config(&harness.config),
++        harness.state_db.clone(),
++    )
++    .load_latest_model_context(LoadThreadHistoryParams {
++        thread_id: id,
++        include_archived: false,
++    })
++    .await?;
++    let reopened = harness
++        .manager
++        .resume_thread_with_history(
++            harness.config.clone(),
++            InitialHistory::Resumed(ResumedHistory {
++                conversation_id: id,
++                history_revision: saved.revision,
++                history: Arc::new(saved.items),
++                rollout_path: Some(path),
++            }),
++            AuthManager::from_auth_for_testing(CodexAuth::from_api_key("dummy")),
++            None,
++            ClientMcpExtensions::default(),
++        )
++        .await?;
++    let session = &reopened.thread.session;
++    let control = session
++        .services
++        .local_agent_runtime
++        .control(session.session_id());
++    assert_eq!(
++        control
++            .send_inter_agent_communication(id, mail, context(sender, "one"), Default::default())
++            .await?,
++        receipts[0]
++    );
++    let pending = session.input_queue.drain_mailbox().await;
++    assert_eq!(pending.len(), 2);
++    assert_ne!(pending[0].communication.id, pending[1].communication.id);
++    assert!(
++        pending
++            .iter()
++            .all(|entry| !entry.communication.trigger_turn)
++    );
++    assert!(session.active_turn.lock().await.is_none());
++    reopened.thread.shutdown_and_wait().await?;
++    Ok(())
++}
++
++#[tokio::test]
++async fn native_mail_restores_unread_once_after_losing_the_session_queue() -> anyhow::Result<()> {
++    let harness = AgentControlHarness::new().await;
++    let root = harness
++        .manager
++        .start_thread(StartThreadOptions {
++            history_mode: Some(ThreadHistoryMode::Legacy),
++            ..StartThreadOptions::new(harness.config.clone())
++        })
++        .await?;
++    let id = root.thread_id;
++    let session = &root.thread.session;
++    let control = session
++        .services
++        .local_agent_runtime
++        .control(session.session_id());
++    let context = AgentCommunicationContext {
++        kind: AgentCommunicationKind::Message,
++        sender_thread_id: ThreadId::new(),
++        source_tool_call_id: Some("one-call".into()),
++    };
++    let mail = InterAgentCommunication::new(
++        AgentPath::root().join("worker").expect("path"),
++        AgentPath::root(),
++        vec![],
++        "accepted before restart".to_string(),
++        false,
++    );
++    let first = control
++        .send_inter_agent_communication(id, mail.clone(), context.clone(), Default::default())
++        .await?;
++    let repeated = control
++        .send_inter_agent_communication(id, mail.clone(), context.clone(), Default::default())
++        .await?;
++    assert_eq!(first, repeated);
++    let db = session.state_db().expect("durable mailbox");
++    let pending = db.thread_queue().pending_native_mail(id).await?;
++    assert_eq!(pending.len(), 1);
++    let path = root.thread.rollout_path().expect("materialized before ack");
++    let mut conflict = mail.clone();
++    conflict.content = "changed".into();
++    assert!(
++        control
++            .send_inter_agent_communication(id, conflict, context.clone(), Default::default(),)
++            .await
++            .is_err()
++    );
++    // Lose the in-memory copy after drain, before any history write.
++    tokio::time::timeout(Duration::from_secs(5), async {
++        while !session.input_queue.has_pending_mailbox_items().await {
++            tokio::task::yield_now().await;
++        }
++    })
++    .await?;
++    assert_eq!(session.input_queue.drain_mailbox().await.len(), 1);
++    root.thread.shutdown_and_wait().await?;
++    harness.manager.remove_thread(&id).await;
++    let reopened = harness
++        .manager
++        .resume_legacy_thread_from_rollout(
++            harness.config.clone(),
++            path,
++            AuthManager::from_auth_for_testing(CodexAuth::from_api_key("dummy")),
++            None,
++            ClientMcpExtensions::default(),
++        )
++        .await?;
++    assert_eq!(reopened.thread_id, id);
++    let session = &reopened.thread.session;
++    let mut restored = session.input_queue.drain_mailbox().await;
++    assert_eq!(restored.len(), 1);
++    let restored = restored.pop().unwrap().communication;
++    assert_eq!(restored.content, mail.content);
++    assert_eq!(restored.id.as_deref(), Some(pending[0].0.as_str()));
++    assert!(!restored.trigger_turn);
++    assert!(session.active_turn.lock().await.is_none());
++    let turn = session.new_default_turn().await;
++    session
++        .record_inter_agent_communication(&turn, turn.model_info(), restored)
++        .await;
++    assert!(db.thread_queue().pending_native_mail(id).await?.is_empty());
++    let control = session
++        .services
++        .local_agent_runtime
++        .control(session.session_id());
++    assert_eq!(
++        control
++            .send_inter_agent_communication(id, mail, context, Default::default(),)
++            .await?,
++        first
++    );
++    assert!(!session.input_queue.has_pending_mailbox_items().await);
++    reopened.thread.shutdown_and_wait().await?;
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn send_inter_agent_communication_without_turn_queues_message_without_triggering_turn() {
+     let harness = AgentControlHarness::new().await;
+@@ -2402,6 +2662,38 @@ async fn evicted_v2_child() -> (AgentControlHarness, LocalAgentControl, ThreadId
+     (harness, control, parent_id, child)
+ }
+
++#[tokio::test]
++async fn closed_eviction_mailbox_keeps_committed_native_mail_receipt() -> anyhow::Result<()> {
++    let (harness, control, parent_id, child) = evicted_v2_child().await;
++    control.runtime.mailboxes.close();
++    let request = || SendRequest {
++        caller: parent_id,
++        target: AgentTarget::Id(child.thread_id),
++        resume_config: harness.config.clone(),
++        input: AgentInput::Message {
++            message: AgentMessage::Plaintext("accepted on shutdown".into()),
++            mode: MessageDeliveryMode::QueueOnly,
++            source_tool_call_id: Some("receipt-test".into()),
++        },
++        start_options: Default::default(),
++    };
++    let first = control.send(request()).await?;
++    assert_eq!(
++        control.send(request()).await?.submission_id,
++        first.submission_id
++    );
++    let db = harness.state_db.as_ref().unwrap();
++    assert_eq!(
++        db.thread_queue()
++            .pending_native_mail(child.thread_id)
++            .await?
++            .len(),
++        1
++    );
++    assert_thread_not_loaded(&harness.manager, child.thread_id).await;
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn queue_only_send_keeps_source_tool_call_id_in_evicted_mailbox() {
+     let (harness, control, parent_id, child) = evicted_v2_child().await;
+diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
+index 60e0c1b224f5423bdd65db47201bfff85132d0c2..5e32a84fc4ac16f75cab6eb5158c345811a323a3 100644
+--- a/codex-rs/core/src/codex_thread.rs
++++ b/codex-rs/core/src/codex_thread.rs
+@@ -662,7 +662,7 @@ impl CodexThread {
+
+     pub async fn submit_with_trace(
+         &self,
+-        op: Op,
++        mut op: Op,
+         trace: Option<W3cTraceContext>,
+     ) -> CodexResult<String> {
+         // Use the same admission guard as MAv2 sends, retaining it through dispatch.
+@@ -675,14 +675,29 @@ impl CodexThread {
+         } else {
+             None
+         };
++        let receipt = if let Op::InterAgentCommunication { communication, .. } = &mut op {
++            self.session
++                .accept_native_mail(communication, None, &crate::session::new_submission_id())
++                .await?
++        } else {
++            None
++        };
++        if let Some(receipt) = &receipt
++            && !receipt.inserted
++        {
++            return Ok(receipt.id.clone());
++        }
+         self.io
+             .submit_with_trace(
+                 op,
+                 trace,
+                 /*parent_turn_id*/ None,
+                 /*root_turn_id*/ None,
+-                residency_guard,
+-                /*message_delivery*/ None,
++                residency_guard.map(Arc::new),
++                receipt.map(|receipt| crate::session::native_mail::MailSubmission {
++                    delivery: None,
++                    receipt: Some(receipt),
++                }),
+             )
+             .await
+     }
+@@ -1396,7 +1411,7 @@ impl CodexThread {
+         // mixed history and multipart/encrypted items on the raw injection path.
+         if !config.multi_agent_v2.disable_native_tools
+             && !items.is_empty()
+-            && let Some(messages) = plaintext_agent_messages(&items)
++            && let Some(mut messages) = plaintext_agent_messages(&items)
+             && match self.multi_agent_version() {
+                 Some(version) => version,
+                 None => self.session.resolve_multi_agent_version_for_model(
+@@ -1406,20 +1421,38 @@ impl CodexThread {
+             }
+             .uses_v2_runtime()
+         {
+-            // Keep capacity eviction out between individual submissions. Each
+-            // submission retains its own pin through dispatch after this batch returns.
+-            let _batch_residency = self
++            // One pin covers the whole commit and each queued submission. Acquiring
++            // another read lock here could deadlock a pending ownership transfer.
++            let pin = self
+                 .session
+                 .services
+                 .local_agent_runtime
+                 .pin_v2_residency(self)
+-                .await?;
++                .await?
++                .map(Arc::new);
++            let receipts = self.session.accept_client_mail(&mut messages).await?;
++            let mut receipts = receipts.into_iter().flatten();
+             for communication in messages {
+-                self.submit(Op::InterAgentCommunication {
+-                    communication,
+-                    start_options: TurnStartOptions::default(),
+-                })
+-                .await?;
++                let receipt = receipts.next();
++                if receipt.as_ref().is_some_and(|receipt| !receipt.inserted) {
++                    continue;
++                }
++                self.io
++                    .submit_with_trace(
++                        Op::InterAgentCommunication {
++                            communication,
++                            start_options: TurnStartOptions::default(),
++                        },
++                        None,
++                        None,
++                        None,
++                        pin.clone(),
++                        receipt.map(|receipt| crate::session::native_mail::MailSubmission {
++                            delivery: None,
++                            receipt: Some(receipt),
++                        }),
++                    )
++                    .await?;
+             }
+             return Ok(());
+         }
+@@ -1432,14 +1465,69 @@ impl CodexThread {
+         &self,
+         items: Vec<impl Into<InjectedResponseItem>>,
+     ) -> CodexResult<()> {
+-        let items: Vec<InjectedResponseItem> = items.into_iter().map(Into::into).collect();
++        let mut items: Vec<InjectedResponseItem> = items.into_iter().map(Into::into).collect();
+         let agent_mail = items
+             .iter()
+             .all(|item| item.retention == ItemRetention::Unspecified)
+-            && plaintext_agent_messages(items.iter().map(|item| &item.item)).is_some();
++            .then(|| plaintext_agent_messages(items.iter().map(|item| &item.item)))
++            .flatten();
++        let is_mail = agent_mail.is_some();
++        if let Some(mut messages) = agent_mail
++            && !messages.is_empty()
++            && !self
++                .session
++                .get_config()
++                .await
++                .multi_agent_v2
++                .disable_native_tools
++        {
++            for item in &items {
++                validate_injected_response_item(&item.item)?;
++            }
++            // Resolve the recipient's history and policy before committing the batch.
++            let turn = self.session.history_injection_context().await?;
++            let Some(accepted) = self.session.accept_client_mail(&mut messages).await? else {
++                let through = self
++                    .session
++                    .inject_client_response_items(items, &turn)
++                    .await?;
++                return self
++                    .session
++                    .checkpoint_client_injection(Some(through))
++                    .await;
++            };
++            items = items
++                .into_iter()
++                .zip(messages)
++                .zip(accepted)
++                .filter_map(|((mut item, message), receipt)| {
++                    item.item.set_id(message.id);
++                    receipt.inserted.then_some(item)
++                })
++                .collect();
++            if items.is_empty() {
++                return Ok(());
++            }
++            // A client retry with fresh IDs must not duplicate a committed batch.
++            // An interrupted publication leaves the original IDs in the inbox.
++            let published: CodexResult<()> = async {
++                let through = self
++                    .session
++                    .inject_client_response_items(items, &turn)
++                    .await?;
++                self.session
++                    .checkpoint_client_injection(Some(through))
++                    .await
++            }
++            .await;
++            if let Err(error) = published {
++                tracing::warn!(%error, "native mail accepted but immediate publication failed");
++            }
++            return Ok(());
++        }
+         let recorded_through = self.record_injected_items(items).await?;
+         self.session
+-            .checkpoint_client_injection(agent_mail.then_some(recorded_through))
++            .checkpoint_client_injection(is_mail.then_some(recorded_through))
+             .await?;
+         Ok(())
+     }
+diff --git a/codex-rs/core/src/independent_thread/fork.rs b/codex-rs/core/src/independent_thread/fork.rs
+index 901f5bbc4abde73215ba43237fa492d10f4444a6..3d270329355ace12fe2c3a80b23596fd6b61a1ab 100644
+--- a/codex-rs/core/src/independent_thread/fork.rs
++++ b/codex-rs/core/src/independent_thread/fork.rs
+@@ -106,6 +106,8 @@ struct Outcome {
+ #[derive(Serialize)]
+ #[serde(tag = "status", rename_all = "snake_case")]
+ enum Execution {
++    /// The inbox committed the assignment but no live turn was confirmed.
++    Accepted { message_id: String },
+     /// The host accepted the initial assignment.
+     Started {
+         /// Turn created for the assignment.
+@@ -265,12 +267,13 @@ impl Handler {
+                     .await
+                     .map_err(|error| error.to_string())?;
+             }
++            let message_id = super::message::message_id(&invocation, fork.thread_id);
+             let submitted = fork
+                 .thread
+                 .start_or_steer_turn(
+                     TurnInputRequest::new(TurnInput::ResponseItem(
+                         ResponseItem::FunctionCallOutput {
+-                            id: None,
++                            id: Some(message_id.clone()),
+                             call_id: None,
+                             name: Some("fork_thread".to_string()),
+                             namespace: Some("frodex".to_string()),
+@@ -288,9 +291,9 @@ impl Handler {
+             match submitted {
+                 TurnInputSubmission::Started { turn_id, .. } => Ok(Execution::Started { turn_id }),
+                 TurnInputSubmission::Steered { turn_id, .. } => Ok(Execution::Steered { turn_id }),
+-                TurnInputSubmission::Accepted => {
+-                    unreachable!("response item input returns a turn outcome")
+-                }
++                TurnInputSubmission::Accepted => Ok(Execution::Accepted {
++                    message_id: message_id.to_string(),
++                }),
+                 TurnInputSubmission::NotSubmitted { reason } => {
+                     Err(format!("initial assignment was not submitted: {reason:?}"))
+                 }
+diff --git a/codex-rs/core/src/independent_thread/message.rs b/codex-rs/core/src/independent_thread/message.rs
+index f1e20e1b122f8987235e2c4c50eba414bb77bd58..3f454b2986ec185befd119e076f7fcaa4cb5f611 100644
+--- a/codex-rs/core/src/independent_thread/message.rs
++++ b/codex-rs/core/src/independent_thread/message.rs
+@@ -4,6 +4,7 @@
+ use std::collections::BTreeMap;
+ use std::sync::Arc;
+
++use codex_protocol::ResponseItemId;
+ use codex_protocol::ThreadId;
+ use codex_protocol::models::FunctionCallOutputPayload;
+ use codex_protocol::models::ResponseItem;
+@@ -63,7 +64,8 @@ struct Args {
+ struct Receipt {
+     thread_id: ThreadId,
+     source_thread_id: ThreadId,
+-    turn_id: String,
++    message_id: String,
++    turn_id: Option<String>,
+     status: Delivery,
+ }
+
+@@ -73,6 +75,17 @@ struct Receipt {
+ enum Delivery {
+     Started,
+     Steered,
++    Accepted,
++}
++
++pub(super) fn message_id(invocation: &ToolInvocation, recipient: ThreadId) -> ResponseItemId {
++    let key = format!(
++        "{}:{}:{}:{recipient}",
++        invocation.session.thread_id(),
++        invocation.turn.sub_id,
++        invocation.call_id
++    );
++    ResponseItemId::with_suffix("fco_mail", &blake3::hash(key.as_bytes()).to_hex()[..40])
+ }
+
+ impl Handler {
+@@ -128,9 +141,10 @@ impl Handler {
+             None
+         };
+         // A standalone tool output is agent content, not a user request or a grant
+-        // of the sender's authority. Runtime admission assigns its durable item ID.
++        // of the sender's authority. A retry of this call keeps its item ID.
++        let message_id = message_id(&invocation, thread_id);
+         let message = ResponseItem::FunctionCallOutput {
+-            id: None,
++            id: Some(message_id.clone()),
+             call_id: None,
+             name: Some("send_message_to_thread".to_string()),
+             namespace: Some("frodex".to_string()),
+@@ -153,11 +167,9 @@ impl Handler {
+             .await
+             .map_err(invalid)?;
+         let (status, turn_id) = match submitted {
+-            TurnInputSubmission::Started { turn_id, .. } => (Delivery::Started, turn_id),
+-            TurnInputSubmission::Steered { turn_id, .. } => (Delivery::Steered, turn_id),
+-            TurnInputSubmission::Accepted => {
+-                unreachable!("response item input returns a turn outcome")
+-            }
++            TurnInputSubmission::Started { turn_id, .. } => (Delivery::Started, Some(turn_id)),
++            TurnInputSubmission::Steered { turn_id, .. } => (Delivery::Steered, Some(turn_id)),
++            TurnInputSubmission::Accepted => (Delivery::Accepted, None),
+             TurnInputSubmission::NotSubmitted { reason } => {
+                 return Err(invalid(format!("message was not submitted: {reason:?}")));
+             }
+@@ -166,6 +178,7 @@ impl Handler {
+             serde_json::to_value(Receipt {
+                 thread_id,
+                 source_thread_id,
++                message_id: message_id.to_string(),
+                 turn_id,
+                 status,
+             })
+diff --git a/codex-rs/core/src/independent_thread/message_tests.rs b/codex-rs/core/src/independent_thread/message_tests.rs
+index 44f2445f46db937668a84a979618a0a3e1f9cc75..d32588781dde9ad4a6db2ea3814e4fe3897e5eb9 100644
+--- a/codex-rs/core/src/independent_thread/message_tests.rs
++++ b/codex-rs/core/src/independent_thread/message_tests.rs
+@@ -104,6 +104,31 @@ fn idle_delivery_preserves_destination_and_persists_attribution(
+         let saved_json = serde_json::to_string(&saved)?;
+         assert!(saved_json.contains("handoff-marker"));
+         assert!(saved_json.contains(&host.source.thread_id.to_string()));
++        assert!(saved_json.contains(receipt["message_id"].as_str().unwrap()));
++        let queue = host.destination.thread.session.state_db().unwrap();
++        assert!(
++            queue
++                .thread_queue()
++                .pending_native_mail(host.destination.thread_id)
++                .await?
++                .is_empty()
++        );
++        let retry = host
++            .send(host.destination.thread_id, "handoff-marker")
++            .await?;
++        assert_eq!(retry["status"], "accepted");
++        assert!(retry["turn_id"].is_null());
++        assert_eq!(retry["message_id"], receipt["message_id"]);
++        assert!(
++            host.destination
++                .thread
++                .session
++                .active_turn
++                .lock()
++                .await
++                .is_none()
++        );
++        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+         host.shutdown().await
+     })
+ }
+@@ -128,7 +153,26 @@ fn active_delivery_preserves_running_task(kind: TaskKind, steerable: bool) -> an
+             let receipt = result?;
+             assert_eq!(receipt["status"], "steered");
+             assert_eq!(receipt["turn_id"], "active-destination-turn");
++            let retry = host
++                .send(host.destination.thread_id, "steering-marker")
++                .await?;
++            assert_eq!(retry["status"], "accepted");
++            assert_eq!(retry["message_id"], receipt["message_id"]);
++            let db = host.destination.thread.session.state_db().expect("state");
++            let pending = db
++                .thread_queue()
++                .pending_native_mail(host.destination.thread_id)
++                .await?;
++            assert_eq!(pending.len(), 1);
++            assert_eq!(pending[0].0, receipt["message_id"].as_str().unwrap());
+         } else {
++            let db = host.destination.thread.session.state_db().expect("state");
++            assert!(
++                db.thread_queue()
++                    .pending_native_mail(host.destination.thread_id)
++                    .await?
++                    .is_empty()
++            );
+             assert!(
+                 result
+                     .unwrap_err()
+@@ -167,6 +211,73 @@ fn active_delivery_preserves_running_task(kind: TaskKind, steerable: bool) -> an
+     })
+ }
+
++#[test]
++fn native_mail_injected_while_busy_reopens_once_without_starting_work() -> anyhow::Result<()> {
++    run_test_with_large_stack("native injected mail restart", || async {
++        let server = MockServer::start().await;
++        let host = TestHost::new(&server, ThreadHistoryMode::Legacy).await?;
++        let destination = &host.destination.thread;
++        let recipient = host.destination.thread_id;
++        let config = destination.session.get_config().await;
++        let (_, context) = make_session_and_context().await;
++        destination
++            .session
++            .spawn_task(
++                Arc::new(context),
++                Vec::new(),
++                WaitingTask(TaskKind::Regular),
++            )
++            .await;
++        let item = ResponseItem::AgentMessage {
++            id: Some(ResponseItemId::with_suffix("amsg", "injected")),
++            author: "/root/peer".into(),
++            recipient: "/root".into(),
++            content: vec![
++                codex_protocol::models::AgentMessageInputContent::InputText {
++                    text: "queued from a peer".into(),
++                },
++            ],
++            internal_chat_message_metadata_passthrough: None,
++        };
++        for _ in 0..2 {
++            destination
++                .inject_response_items_with_retention(vec![item.clone()])
++                .await?;
++        }
++        let queued = destination
++            .session
++            .input_queue
++            .get_pending_input(&destination.session.active_turn)
++            .await
++            .0;
++        assert_eq!(queued.len(), 1);
++        let path = destination.rollout_path().unwrap();
++        destination.shutdown_and_wait().await?;
++        host.manager.remove_thread(&recipient).await;
++        let reopened = host
++            .manager
++            .resume_legacy_thread_from_rollout(
++                config.as_ref().clone(),
++                path,
++                AuthManager::from_auth_for_testing(CodexAuth::from_api_key("dummy")),
++                None,
++                codex_protocol::mcp::ClientMcpExtensions::default(),
++            )
++            .await?;
++        assert_eq!(reopened.thread_id, recipient);
++        let session = &reopened.thread.session;
++        let unread = session.input_queue.drain_mailbox().await;
++        assert_eq!(unread.len(), 1);
++        assert_eq!(unread[0].communication.id.as_ref(), item.id());
++        assert!(!unread[0].communication.trigger_turn);
++        assert!(session.active_turn.lock().await.is_none());
++        assert!(server.received_requests().await.unwrap().is_empty());
++        reopened.thread.shutdown_and_wait().await?;
++        host.source.thread.shutdown_and_wait().await?;
++        Ok(())
++    })
++}
++
+ #[test]
+ fn unloaded_foreign_and_subagent_destinations_are_rejected() -> anyhow::Result<()> {
+     run_test_with_large_stack("independent message boundaries", || async {
+diff --git a/codex-rs/core/src/session/inject.rs b/codex-rs/core/src/session/inject.rs
+index 77bb389f3782e827777522722c8fb9f57f53f4aa..40309aea077b1a65254ca2f2ea9a9dd4a41ea682 100644
+--- a/codex-rs/core/src/session/inject.rs
++++ b/codex-rs/core/src/session/inject.rs
+@@ -261,14 +261,15 @@ impl Session {
+         let (items, images) = self
+             .prepare_input_items(turn_context, turn_context.model_info(), items)
+             .await?;
+-        Ok(self
+-            .record_prepared_conversation_items(
+-                turn_context,
+-                turn_context.model_info(),
+-                items,
+-                images,
+-            )
+-            .await)
++        self.record_prepared_items(
++            turn_context,
++            turn_context.model_info(),
++            items,
++            images,
++            None,
++            None,
++        )
++        .await
+     }
+
+     pub(crate) fn annotate_client_response_item(
+diff --git a/codex-rs/core/src/session/input_queue.rs b/codex-rs/core/src/session/input_queue.rs
+index 8083bf005176e655c73dc9e4f0a4d2e72b107aa3..a97d4c4535722d8a1296d02ac6ad0f318e376a62 100644
+--- a/codex-rs/core/src/session/input_queue.rs
++++ b/codex-rs/core/src/session/input_queue.rs
+@@ -252,6 +252,41 @@ impl InputQueue {
+         (activity_rx, pending_activity)
+     }
+
++    /// Merge once in commit order. Eviction may have retained a subset with
++    /// live delivery observers; keep those instead of their deserialized copy.
++    pub(super) async fn restore_mailbox(&self, unread: Vec<crate::PendingAgentMessage>) {
++        if unread.is_empty() {
++            return;
++        }
++        let mut pending = self.mailbox_pending_mails.lock().await;
++        self.read_mailbox(&mut pending);
++        let mut by_id = BTreeMap::new();
++        let mut ordered = VecDeque::with_capacity(unread.len());
++        for message in unread {
++            if let Some(id) = &message.id {
++                by_id.insert(id.to_string(), ordered.len());
++            }
++            ordered.push_back(PendingMailboxCommunication::new(
++                message,
++                Default::default(),
++            ));
++        }
++        for mail in pending.drain(..) {
++            if let Some(index) = mail
++                .communication
++                .id
++                .as_deref()
++                .and_then(|id| by_id.get(id))
++            {
++                ordered[*index] = mail;
++            } else {
++                ordered.push_back(mail);
++            }
++        }
++        *pending = ordered;
++        self.activity_tx.send_replace(InputQueueActivity::Mailbox);
++    }
++
+     pub(crate) async fn enqueue_mailbox_communication(
+         &self,
+         communication: crate::PendingAgentMessage,
+diff --git a/codex-rs/core/src/session/mail_publication_tests.rs b/codex-rs/core/src/session/mail_publication_tests.rs
+index 3db44468c6b53997ab7d143712b9929636f99b43..bca3b0501d7954acfbe1b2b439a2393408cacb75 100644
+--- a/codex-rs/core/src/session/mail_publication_tests.rs
++++ b/codex-rs/core/src/session/mail_publication_tests.rs
+@@ -83,7 +83,8 @@ async fn record_inter_agent_communication_sets_turn_id_in_rollout_and_resume() {
+     let (resumed_session, _resumed_turn_context) = make_session_and_context().await;
+     resumed_session
+         .record_initial_history(InitialHistory::Resumed(resumed))
+-        .await;
++        .await
++        .expect("reload recorded agent mail");
+     assert_eq!(
+         strip_response_item_ids(&raw_history_items(&resumed_session.clone_history().await)),
+         strip_response_item_ids(std::slice::from_ref(&expected_item))
+diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
+index 4f058997c8961aebfaaff74257021c7c81727325..d8a64bdd7cc740a586368d924c479462ae632459 100644
+--- a/codex-rs/core/src/session/mod.rs
++++ b/codex-rs/core/src/session/mod.rs
+@@ -311,6 +311,7 @@ mod model_catalog_settings;
+ mod model_id_mapping;
+ mod model_routing;
+ pub(crate) mod multi_agents;
++pub(crate) mod native_mail;
+ mod persistence_repair;
+ mod plugin_selection;
+ pub(crate) mod prompts;
+@@ -1794,10 +1795,14 @@ impl SessionIo {
+         trace: Option<W3cTraceContext>,
+         parent_turn_id: Option<String>,
+         root_turn_id: Option<String>,
+-        residency_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
+-        message_delivery: Option<crate::agent_communication::MessageDelivery>,
++        residency_guard: Option<Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
++        mail: Option<native_mail::MailSubmission>,
+     ) -> CodexResult<String> {
+-        let id = new_submission_id();
++        let (message_delivery, receipt) = mail
++            .map(|mail| (mail.delivery, mail.receipt))
++            .unwrap_or_default();
++        let durable = receipt.is_some();
++        let id = receipt.map_or_else(new_submission_id, |receipt| receipt.id);
+         let WithTurnExtensionData {
+             request: op,
+             turn_extension_init,
+@@ -1812,7 +1817,14 @@ impl SessionIo {
+             residency_guard,
+             message_delivery,
+         };
+-        self.submit_with_id(Box::new(sub)).await?;
++        if let Err(error) = self.submit_with_id(Box::new(sub)).await {
++            if !durable {
++                return Err(error);
++            }
++            // The durable recipient owns this message even if the session loop
++            // stopped before enqueue. The next open restores it without a wake.
++            warn!("recipient stopped after durable mail acceptance");
++        }
+         Ok(id)
+     }
+
+@@ -2507,6 +2519,8 @@ impl Session {
+                 let previous_turn_settings = self
+                     .apply_rollout_reconstruction(&turn_context, &logical_rollout_items)
+                     .await;
++                self.restore_native_mail(&turn_context, &logical_rollout_items)
++                    .await?;
+
+                 // If resuming, warn when the last recorded model differs from the current one.
+                 let curr: &str = turn_context.model_info().slug.as_str();
+@@ -5688,15 +5702,27 @@ impl Session {
+                 .map(RolloutItem::EventMsg)
+                 .chain(items.into_iter().map(RolloutItem::ResponseItem))
+                 .collect::<Vec<_>>();
+-            if let Some(write) = review_write {
+-                if let Some(recording) =
+-                    self.start_review_write(rollout_items, write, early_guard.take(), persistence)
++            let saved = if let Some(write) = review_write {
++                match self.start_review_write(rollout_items, write, early_guard.take(), persistence)
+                 {
+-                    let _ = recording.await;
++                    retained_context::ReviewWrite::Finished(saved) => saved,
++                    retained_context::ReviewWrite::Pending(recording) => {
++                        recording.await.unwrap_or(false)
++                    }
+                 }
+             } else {
+-                self.persist_rollout_items_locked(&rollout_items).await;
++                let saved = self.persist_rollout_items_locked(&rollout_items).await;
+                 drop(persistence);
++                saved
++            };
++            for item in response_items
++                .iter()
++                .filter(|item| native_mail::is_mail_item(item))
++            {
++                if !saved {
++                    return Err(std::io::Error::other("native agent mail append failed"));
++                }
++                self.confirm_injected_mail(item).await?;
+             }
+         }
+         drop(early_guard);
+@@ -6361,11 +6387,11 @@ impl Session {
+                 RolloutItem::ResponseItem(response_item),
+             ])
+             .await;
+-        if saved
+-            && self.live_thread().is_some()
+-            && let Some(write) = result_write
+-        {
+-            write.confirm();
++        if saved && self.live_thread().is_some() {
++            let confirmed = self.confirm_native_mail(communication.id.as_ref()).await;
++            if confirmed && let Some(write) = result_write {
++                write.confirm();
++            }
+         }
+         drop(persistence);
+         drop(boundary);
+diff --git a/codex-rs/core/src/session/native_mail.rs b/codex-rs/core/src/session/native_mail.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d6ae548e53696fc3f130b5cac23fd846d5928276
+--- /dev/null
++++ b/codex-rs/core/src/session/native_mail.rs
+@@ -0,0 +1,527 @@
++//! Store attributed input before acknowledging it. A restarted coordinator
++//! restores unread mail, never an old wake request, grant, or tool invocation.
++
++use super::Session;
++use super::TurnContext;
++use super::TurnInput;
++use crate::PendingAgentMessage;
++use crate::agent_communication::AgentCommunicationContext;
++use crate::independent_thread::retention::is_independent_thread_message;
++use codex_history::ResponseItemEnvelope;
++use codex_history::RolloutItem;
++use codex_protocol::ResponseItemId;
++use codex_protocol::SessionId;
++use codex_protocol::ThreadId;
++use codex_protocol::error::CodexErr;
++use codex_protocol::error::Result as CodexResult;
++use codex_protocol::models::ResponseItem;
++use codex_protocol::protocol::InterAgentCommunication;
++use codex_state::NativeMail;
++use codex_state::StateRuntime;
++use codex_thread_store::PersistContext;
++use serde::Deserialize;
++use serde::Serialize;
++use tracing::warn;
++
++pub(super) fn is_mail_item(item: &ResponseItem) -> bool {
++    matches!(item, ResponseItem::AgentMessage { .. })
++        || (item.id().is_some_and(|id| id.starts_with("fco_mail_"))
++            && is_independent_thread_message(item))
++}
++
++/// A retry receives the original submission ID without a second publication.
++pub(crate) struct Receipt {
++    pub(crate) id: String,
++    pub(crate) inserted: bool,
++}
++
++/// A durable send and the live delivery share one submission ID. Ephemeral
++/// mail keeps its delivery tracker but has no durable receipt.
++pub(crate) struct MailSubmission {
++    pub(crate) delivery: Option<crate::agent_communication::MessageDelivery>,
++    pub(crate) receipt: Option<Receipt>,
++}
++
++/// Only data needed to restore the message belongs here. In particular the
++/// recipient must never load turn overrides or sender permissions from mail.
++#[derive(Serialize, Deserialize)]
++enum Envelope {
++    Agent {
++        owner: SessionId,
++        sender: Option<ThreadId>,
++        communication: InterAgentCommunication,
++    },
++    Independent {
++        owner: SessionId,
++        item: Box<ResponseItem>,
++    },
++}
++
++impl Envelope {
++    fn matches_item(&self, owner: SessionId, item: &ResponseItem) -> bool {
++        match self {
++            Self::Agent {
++                owner: expected_owner,
++                communication,
++                ..
++            } => {
++                *expected_owner == owner
++                    && communication.id.as_ref() == item.id()
++                    && [
++                        communication.to_model_input_item(),
++                        communication.to_model_input_item_as_message(),
++                    ]
++                    .iter()
++                    .any(|expected| {
++                        matches!((item, expected), (
++                            ResponseItem::AgentMessage { author, recipient, content, .. },
++                            ResponseItem::AgentMessage { author: a, recipient: r, content: c, .. }
++                        ) if author == a && recipient == r && content == c)
++                    })
++            }
++            Self::Independent {
++                owner: expected_owner,
++                item: expected,
++            } => {
++                *expected_owner == owner
++                    && expected.id() == item.id()
++                    && matches!((item, expected.as_ref()), (
++                        ResponseItem::FunctionCallOutput { output: saved, name, .. },
++                        ResponseItem::FunctionCallOutput { output: expected, name: expected_name, .. }
++                    ) if is_independent_thread_message(item)
++                        && name == expected_name && saved.body == expected.body)
++            }
++        }
++    }
++
++    fn fingerprint(&self, payload: &str) -> CodexResult<[u8; 32]> {
++        // The sender may be renamed between retries. Retain its original
++        // display name, but compare the source ID, operation and prompt.
++        if let Self::Independent { owner, item } = self
++            && let ResponseItem::FunctionCallOutput { output, name, .. } = item.as_ref()
++            && let Some(text) = output.body.to_text()
++        {
++            let mut value: serde_json::Value =
++                serde_json::from_str(&text).map_err(storage_error)?;
++            if let Some(fields) = value.as_object_mut() {
++                fields.remove("source_thread_name");
++            }
++            let stable =
++                serde_json::to_vec(&(owner, item.id(), name, value)).map_err(storage_error)?;
++            return Ok(*blake3::hash(&stable).as_bytes());
++        }
++        Ok(*blake3::hash(payload.as_bytes()).as_bytes())
++    }
++}
++
++fn storage_error(error: impl std::fmt::Display) -> CodexErr {
++    warn!(%error, "native agent inbox unavailable");
++    CodexErr::Fatal("Cannot verify the native agent inbox. Check storage before retrying.".into())
++}
++
++fn prepare(
++    recipient: ThreadId,
++    owner: SessionId,
++    communication: &mut InterAgentCommunication,
++    context: Option<&AgentCommunicationContext>,
++    submission_id: &str,
++) -> CodexResult<NativeMail> {
++    let sender = context.map(|context| context.sender_thread_id);
++    let id = communication
++        .id
++        .get_or_insert_with(|| {
++            // A fresh call with identical text is a different delivery. A retry of
++            // the same call is not. Do not expose tool call IDs in the item ID.
++            let key = match context.and_then(|c| c.source_tool_call_id.as_ref().map(|id| (c, id))) {
++                Some((context, call)) => {
++                    format!("{owner}:{recipient}:{}:{call}", context.sender_thread_id)
++                }
++                None => submission_id.to_owned(),
++            };
++            ResponseItemId::with_suffix("amsg_mail", &blake3::hash(key.as_bytes()).to_hex()[..40])
++        })
++        .to_string();
++    let payload = serde_json::to_string(&Envelope::Agent {
++        owner,
++        sender,
++        communication: communication.clone(),
++    })
++    .map_err(storage_error)?;
++    Ok(NativeMail {
++        message_id: id,
++        submission_id: submission_id.to_owned(),
++        fingerprint: *blake3::hash(payload.as_bytes()).as_bytes(),
++        payload,
++    })
++}
++
++pub(crate) async fn accept(
++    db: &StateRuntime,
++    recipient: ThreadId,
++    owner: SessionId,
++    communication: &mut InterAgentCommunication,
++    context: Option<&AgentCommunicationContext>,
++    submission_id: &str,
++) -> CodexResult<Receipt> {
++    let mail = prepare(recipient, owner, communication, context, submission_id)?;
++    let existing = db
++        .thread_queue()
++        .accept_native_mail_batch(recipient, &[mail])
++        .await
++        .map_err(storage_error)?
++        .pop()
++        .expect("one receipt");
++    Ok(Receipt {
++        inserted: existing.is_none(),
++        id: existing.unwrap_or_else(|| submission_id.to_owned()),
++    })
++}
++
++impl Session {
++    /// Preserve the client's retention and idle-wake behavior. A live turn can
++    /// acknowledge a batch before any of its response items reach the writer.
++    pub(crate) async fn accept_client_mail(
++        &self,
++        messages: &mut [InterAgentCommunication],
++    ) -> CodexResult<Option<Vec<Receipt>>> {
++        let Some(db) = self.native_mail_db().await? else {
++            return Ok(None);
++        };
++        if self.persistence_restart_required() {
++            return Err(storage_error("recipient history requires restart"));
++        }
++        self.try_ensure_rollout_materialized(PersistContext::Standard)
++            .await
++            .map_err(storage_error)?;
++        let batch = messages
++            .iter_mut()
++            .map(|communication| {
++                prepare(
++                    self.thread_id,
++                    self.session_id(),
++                    communication,
++                    None,
++                    &super::new_submission_id(),
++                )
++            })
++            .collect::<CodexResult<Vec<_>>>()?;
++        let prior = db
++            .thread_queue()
++            .accept_native_mail_batch(self.thread_id, &batch)
++            .await
++            .map_err(storage_error)?;
++        Ok(Some(
++            prior
++                .into_iter()
++                .zip(batch)
++                .map(|(prior, mail)| Receipt {
++                    inserted: prior.is_none(),
++                    id: prior.unwrap_or(mail.submission_id),
++                })
++                .collect(),
++        ))
++    }
++
++    pub(crate) async fn native_mail_db(&self) -> CodexResult<Option<std::sync::Arc<StateRuntime>>> {
++        let db = self.state_db();
++        if db.is_none()
++            && self.live_thread().is_some()
++            && self
++                .services
++                .thread_store
++                .as_any()
++                .is::<super::LocalThreadStore>()
++            && !self.get_config().await.ephemeral
++        {
++            return Err(storage_error("local recipient has no durable inbox"));
++        }
++        Ok(db)
++    }
++
++    /// Independent root messages are standalone tool outputs, not user steers.
++    /// Persist only the item. Sender review evidence belongs to the live turn.
++    pub(super) async fn accept_independent_mail(
++        &self,
++        input: &TurnInput,
++        turn_id: &str,
++    ) -> CodexResult<Option<Receipt>> {
++        let TurnInput::FunctionCallOutput(output) = input else {
++            return Ok(None);
++        };
++        let Some(id) = output.item.id().filter(|id| id.starts_with("fco_mail_")) else {
++            return Ok(None);
++        };
++        if !is_independent_thread_message(&output.item) {
++            return Err(CodexErr::InvalidRequest(
++                "invalid independent thread message".into(),
++            ));
++        }
++        let Some(db) = self.native_mail_db().await? else {
++            return Ok(None);
++        };
++        if self.persistence_restart_required() {
++            return Err(storage_error("recipient history requires restart"));
++        }
++        self.try_ensure_rollout_materialized(PersistContext::Standard)
++            .await
++            .map_err(storage_error)?;
++        let envelope = Envelope::Independent {
++            owner: self.session_id(),
++            item: Box::new(output.item.clone()),
++        };
++        let payload = serde_json::to_string(&envelope).map_err(storage_error)?;
++        let previous = db
++            .thread_queue()
++            .accept_native_mail(
++                self.thread_id,
++                id,
++                turn_id,
++                &envelope.fingerprint(&payload)?,
++                &payload,
++            )
++            .await
++            .map_err(storage_error)?;
++        Ok(Some(Receipt {
++            inserted: previous.is_none(),
++            id: previous.unwrap_or_else(|| turn_id.to_string()),
++        }))
++    }
++
++    pub(crate) async fn accept_native_mail(
++        &self,
++        communication: &mut InterAgentCommunication,
++        context: Option<&AgentCommunicationContext>,
++        submission_id: &str,
++    ) -> CodexResult<Option<Receipt>> {
++        let Some(db) = self.native_mail_db().await? else {
++            // Ephemeral agents and external thread stores have no local inbox.
++            return Ok(None);
++        };
++        if self.persistence_restart_required() {
++            return Err(storage_error("recipient history requires restart"));
++        }
++        // A durable inbox without a durable recipient cannot be reopened.
++        self.try_ensure_rollout_materialized(PersistContext::Standard)
++            .await
++            .map_err(storage_error)?;
++        accept(
++            &db,
++            self.thread_id,
++            self.session_id(),
++            communication,
++            context,
++            submission_id,
++        )
++        .await
++        .map(Some)
++    }
++
++    pub(super) async fn confirm_injected_mail(&self, item: &ResponseItem) -> std::io::Result<()> {
++        let (Some(id), Some(db)) = (item.id(), self.state_db()) else {
++            return Ok(());
++        };
++        let Some(payload) = db
++            .thread_queue()
++            .unread_native_mail(self.thread_id, id)
++            .await
++            .map_err(std::io::Error::other)?
++        else {
++            return Ok(());
++        };
++        let saved: Envelope = serde_json::from_str(&payload).map_err(std::io::Error::other)?;
++        if self.live_thread().is_none()
++            || !saved.matches_item(self.session_id(), item)
++            || !self.confirm_native_mail(Some(id)).await
++        {
++            self.require_restart_after_checkpoint_failure();
++            return Err(std::io::Error::other(
++                "could not confirm native mail append",
++            ));
++        }
++        Ok(())
++    }
++
++    pub(super) async fn confirm_native_mail(&self, id: Option<&ResponseItemId>) -> bool {
++        let (Some(id), Some(db)) = (id, self.state_db()) else {
++            return true;
++        };
++        if let Err(error) = self.flush_rollout().await {
++            warn!(%error, "retaining agent mail until its rollout is durable");
++            return false;
++        }
++        if let Err(error) = db
++            .thread_queue()
++            .confirm_native_mail(self.thread_id, id)
++            .await
++        {
++            // The synced response ID also proves delivery on the next open.
++            // Do not let compaction discard the evidence before reconciliation.
++            self.require_restart_after_checkpoint_failure();
++            warn!(%error, "could not retire synced agent mail; reopen required");
++            return false;
++        }
++        true
++    }
++
++    pub(super) async fn restore_native_mail(
++        &self,
++        turn: &TurnContext,
++        history: &[RolloutItem],
++    ) -> CodexResult<()> {
++        let Some(db) = self.state_db() else {
++            return Ok(());
++        };
++        let queue = db.thread_queue();
++        let pending = queue
++            .pending_native_mail(self.thread_id)
++            .await
++            .map_err(storage_error)?;
++        if pending.is_empty() {
++            return Ok(());
++        }
++        // A recent paginated context can contain the only selected copy in
++        // replacement_history rather than a top-level response.
++        let reconstructed = self.clone_history().await;
++        let recorded = |id: &str| {
++            recorded_item(history, id).or_else(|| {
++                reconstructed
++                    .raw_items()
++                    .rev()
++                    .find(|item| item.id().map(ResponseItemId::as_str) == Some(id))
++            })
++        };
++        let mut unread = Vec::new();
++        for (id, fingerprint, payload) in pending {
++            let saved: Envelope = serde_json::from_str(&payload).map_err(storage_error)?;
++            if saved.fingerprint(&payload)?.as_slice() != fingerprint {
++                return Err(storage_error("agent mail checksum mismatch"));
++            }
++            if let Some(existing) = recorded(&id) {
++                if !saved.matches_item(self.session_id(), existing) {
++                    return Err(storage_error("conflicting native mail ID"));
++                }
++                // The rollout reached disk but the process died before cleanup.
++                queue
++                    .confirm_native_mail(self.thread_id, &id)
++                    .await
++                    .map_err(storage_error)?;
++                continue;
++            }
++            let mut communication = match saved {
++                Envelope::Independent { owner, item } => {
++                    if owner != self.session_id() || turn.session_source.is_non_root_agent() {
++                        warn!("retaining independent thread mail for the original root");
++                        continue;
++                    }
++                    if item.id().map(ResponseItemId::as_str) != Some(id.as_str())
++                        || !id.starts_with("fco_mail_")
++                        || !is_independent_thread_message(&item)
++                    {
++                        return Err(storage_error("invalid stored independent thread message"));
++                    }
++                    // Preserve the original attribution without starting inference.
++                    self.record_input_item(
++                        turn,
++                        turn.model_info(),
++                        ResponseItemEnvelope::new(*item),
++                        super::InputOrigin::UNKNOWN,
++                    )
++                    .await
++                    .map_err(storage_error)?;
++                    continue;
++                }
++                Envelope::Agent {
++                    owner,
++                    communication,
++                    ..
++                } => {
++                    if owner != self.session_id() {
++                        warn!("retaining native mail for the original agent tree");
++                        continue;
++                    }
++                    communication
++                }
++            };
++            if communication.id.as_deref() != Some(id.as_str()) {
++                return Err(storage_error("agent mail identity mismatch"));
++            }
++            communication.trigger_turn = false;
++            unread.push(PendingAgentMessage::from(communication));
++        }
++        self.input_queue.restore_mailbox(unread).await;
++        Ok(())
++    }
++}
++
++fn recorded_item<'a>(history: &'a [RolloutItem], id: &str) -> Option<&'a ResponseItem> {
++    history.iter().rev().find_map(|entry| match entry {
++        RolloutItem::ResponseItem(envelope)
++            if envelope.item.id().map(ResponseItemId::as_str) == Some(id) =>
++        {
++            Some(&envelope.item)
++        }
++        _ => None,
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::session::tests::attach_thread_persistence;
++    use crate::session::tests::make_session_and_context;
++    use codex_protocol::models::FunctionCallOutputPayload;
++
++    #[tokio::test]
++    async fn failed_append_then_successful_flush_retains_native_mail() -> anyhow::Result<()> {
++        for review in [false, true] {
++            let (mut session, turn) = make_session_and_context().await;
++            session.preserve_review_writes = review;
++            let path = attach_thread_persistence(&mut session).await;
++            let db = crate::init_state_db(&turn.config)
++                .await
++                .expect("test database");
++            session.services.state_db = Some(db.clone());
++            let item = ResponseItemEnvelope::new(ResponseItem::FunctionCallOutput {
++                id: Some(ResponseItemId::with_suffix("fco_mail", "ack")),
++                call_id: None,
++                name: Some("fork_thread".into()),
++                namespace: Some("frodex".into()),
++                output: FunctionCallOutputPayload::from_text(
++                    serde_json::json!({
++                        "source_thread_id": ThreadId::new(), "input": "accepted-assignment"
++                    })
++                    .to_string(),
++                ),
++                internal_chat_message_metadata_passthrough: None,
++            });
++            let receipt = session
++                .accept_independent_mail(&TurnInput::FunctionCallOutput(item.clone()), "test-turn")
++                .await?
++                .unwrap();
++            assert!(receipt.inserted);
++            // Deny this append without breaking the writer's next flush.
++            session.require_restart_after_checkpoint_failure();
++            assert!(
++                session
++                    .record_input_item(
++                        &turn,
++                        turn.model_info(),
++                        item,
++                        super::super::InputOrigin::UNKNOWN
++                    )
++                    .await
++                    .is_err()
++            );
++            session.flush_rollout().await?;
++            assert!(!std::fs::read_to_string(path)?.contains("accepted-assignment"));
++            assert_eq!(
++                db.thread_queue()
++                    .pending_native_mail(session.thread_id)
++                    .await?
++                    .len(),
++                1
++            );
++        }
++        Ok(())
++    }
++}
+diff --git a/codex-rs/core/src/session/retained_context.rs b/codex-rs/core/src/session/retained_context.rs
+index 47a6bb16983a6df7dc70d9353771a50f030af578..cf868c5bb1e4b5042c2e4a6c252dd03c976ab167 100644
+--- a/codex-rs/core/src/session/retained_context.rs
++++ b/codex-rs/core/src/session/retained_context.rs
+@@ -50,7 +50,14 @@ pub(super) struct AcceptedUserInputResponse {
+     /// Order reserved when the host accepts this response.
+     pub(super) acceptance_order: u64,
+     /// Dropping the waiter detaches the session's history append.
+-    pub(super) recording: Option<JoinHandle<()>>,
++    pub(super) recording: Option<JoinHandle<bool>>,
++}
++
++/// An append can finish in its first poll. A failed append must not look
++/// like a successful synchronous write when confirming a durable receipt.
++pub(super) enum ReviewWrite {
++    Finished(bool),
++    Pending(JoinHandle<bool>),
+ }
+
+ impl AcceptedUserInputResponse {
+@@ -233,7 +240,7 @@ impl Session {
+     pub(super) async fn start_retained_context(
+         &self,
+         mut event: RetainedContextEvent,
+-    ) -> Option<JoinHandle<()>> {
++    ) -> Option<JoinHandle<bool>> {
+         // Share the checkpoint persistence lock so a fact cannot land on the wrong side
+         // of the checkpoint/suffix boundary. Ephemeral threads use the same live state.
+         let guard = thread_settings::acquire_owned_persistence_lock(self).await;
+@@ -250,7 +257,10 @@ impl Session {
+         };
+         let item = RolloutItem::RetainedContext(event);
+         if let Some(write) = write {
+-            return self.start_review_write(vec![item], write, Some(guard), persistence);
++            return match self.start_review_write(vec![item], write, Some(guard), persistence) {
++                ReviewWrite::Finished(_) => None,
++                ReviewWrite::Pending(task) => Some(task),
++            };
+         }
+         self.persist_rollout_items_locked(&[item]).await;
+         None
+@@ -284,12 +294,12 @@ impl Session {
+         token: TaskTrackerToken,
+         settings: Option<OwnedSemaphorePermit>,
+         persistence: OwnedMutexGuard<PersistenceRepairState>,
+-    ) -> Option<JoinHandle<()>> {
++    ) -> ReviewWrite {
+         if self.persistence_restart_required() {
+             tracing::error!(
+                 "failed to record rollout items: thread persistence requires a restart"
+             );
+-            return None;
++            return ReviewWrite::Finished(false);
+         }
+         let live_thread = self.live_thread().cloned();
+         let runtime = self.services.local_agent_runtime.clone();
+@@ -299,13 +309,13 @@ impl Session {
+             let _settings = settings;
+             // A cancelled caller must not let repair attach a writer until this append finishes.
+             let _persistence = persistence;
+-            Self::append_rollout_items(live_thread.as_ref(), &runtime, thread_id, &items).await;
++            Self::append_rollout_items(live_thread.as_ref(), &runtime, thread_id, &items).await
+         });
+         // Reserve the writer's queue position even if this poll exhausted its Tokio budget.
+-        tokio::task::unconstrained(append.as_mut())
+-            .now_or_never()
+-            .is_none()
+-            .then(|| tokio::spawn(append))
++        match tokio::task::unconstrained(append.as_mut()).now_or_never() {
++            Some(saved) => ReviewWrite::Finished(saved),
++            None => ReviewWrite::Pending(tokio::spawn(append)),
++        }
+     }
+
+     pub(crate) fn track_code_mode_message(&self) -> Option<TaskTrackerToken> {
+diff --git a/codex-rs/core/src/session/submission.rs b/codex-rs/core/src/session/submission.rs
+index 99146e022d57a6939f51d14f1eff99b24a2206b7..2e8a589f99dc18b22ce8b2ed6fd865fb7216bad0 100644
+--- a/codex-rs/core/src/session/submission.rs
++++ b/codex-rs/core/src/session/submission.rs
+@@ -8,6 +8,7 @@ use codex_protocol::turn_input::TurnInputMode;
+ use codex_protocol::turn_input::TurnInputRequest;
+ use codex_protocol::turn_input::TurnInputSubmission;
+ use codex_user_input::ResolvedUserInput;
++use std::sync::Arc;
+ use tokio::sync::OwnedRwLockReadGuard;
+ use tokio::sync::oneshot;
+
+@@ -78,7 +79,7 @@ pub(crate) struct Submission {
+     pub parent_turn_id: Option<String>,
+     pub root_turn_id: Option<String>,
+     /// Keeps a V2 recipient resident until this submission is handled or dropped.
+-    pub residency_guard: Option<OwnedRwLockReadGuard<()>>,
++    pub residency_guard: Option<Arc<OwnedRwLockReadGuard<()>>>,
+     /// Owns delivery until dispatch; failed or abandoned submissions discard it.
+     pub message_delivery: Option<crate::agent_communication::MessageDelivery>,
+ }
+diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
+index 315c77459a53ed6ead54a5bdfcf6c532d1503270..a860aac4ea512e6c8366105b3ad8002eb1597303 100644
+--- a/codex-rs/core/src/session/turn_input.rs
++++ b/codex-rs/core/src/session/turn_input.rs
+@@ -614,7 +614,6 @@ async fn start_or_steer(
+             else {
+                 unreachable!("explicit user input can enter Plan mode");
+             };
+-            crate::goal_supervisor::invalidate_snooze_for_new_user_turn(session).await;
+             turn_context
+                 .turn_metadata_state
+                 .apply_start_responsesapi_client_metadata(responsesapi_client_metadata);
+@@ -639,9 +638,27 @@ async fn start_or_steer(
+                     .await,
+                 );
+             }
+-            Ok(session
++            let receipt = match task_input.first() {
++                Some(item) => {
++                    session
++                        .accept_independent_mail(item, &turn_context.sub_id)
++                        .await?
++                }
++                None => None,
++            };
++            if receipt.as_ref().is_some_and(|receipt| !receipt.inserted) {
++                return Ok(TurnInputSubmission::Accepted);
++            }
++            crate::goal_supervisor::invalidate_snooze_for_new_user_turn(session).await;
++            let result = session
+                 .spawn_task(turn_context, task_input, RegularTask::new())
+-                .await)
++                .await;
++            // Shutdown can win after the durable insert but before task registration.
++            // A sender must not interpret an accepted message as safe to resubmit.
++            if receipt.is_some() && matches!(result, TurnInputSubmission::NotSubmitted { .. }) {
++                return Ok(TurnInputSubmission::Accepted);
++            }
++            Ok(result)
+         }
+         outcome => Ok(outcome),
+     }
+@@ -1283,6 +1300,11 @@ impl Session {
+         };
+         self.save_text_steer_receipt(&active_task.turn_context, &input)
+             .await?;
++        if let Some(receipt) = self.accept_independent_mail(&input, active_turn_id).await?
++            && !receipt.inserted
++        {
++            return Ok(TurnInputSubmission::Accepted);
++        }
+         active_task
+             .turn_context
+             .turn_metadata_state
+diff --git a/codex-rs/core/src/session/turn_input_agent.rs b/codex-rs/core/src/session/turn_input_agent.rs
+index ad871395687a5a0d577ff978ceb5e8ce06b3c75b..a26a60b8cf238e51c24d513c4223b008761d59f2 100644
+--- a/codex-rs/core/src/session/turn_input_agent.rs
++++ b/codex-rs/core/src/session/turn_input_agent.rs
+@@ -49,6 +49,13 @@ pub(super) async fn submit(
+     }
+     // Calling start-or-steer requests work.
+     communication.trigger_turn = true;
++    if let Some(receipt) = session
++        .accept_native_mail(&mut communication, None, &submission_id)
++        .await?
++        && !receipt.inserted
++    {
++        return Ok(TurnInputSubmission::Accepted);
++    }
+     let pending = PendingAgentMessage::from(communication);
+     // Bound the future layout depth of this additional native-delivery path.
+     Box::pin(handlers::inter_agent_communication(
+diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
+index 1c7ae6f3b6c238b74e646ad0b006b1b7b9f0858d..d956c09e8be7a5c0494a793f192cdb7eaa7cf3b0 100644
+--- a/codex-rs/core/src/thread_manager.rs
++++ b/codex-rs/core/src/thread_manager.rs
+@@ -4109,7 +4109,7 @@ impl ThreadManagerState {
+         parent_turn_id: Option<String>,
+         root_turn_id: Option<String>,
+         residency_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
+-        message_delivery: Option<crate::agent_communication::MessageDelivery>,
++        mail: Option<crate::session::native_mail::MailSubmission>,
+     ) -> CodexResult<String> {
+         if let Some(ops_log) = &self.ops_log
+             && let Ok(mut log) = ops_log.lock()
+@@ -4124,8 +4124,8 @@ impl ThreadManagerState {
+                 /*trace*/ None,
+                 parent_turn_id,
+                 root_turn_id,
+-                residency_guard,
+-                message_delivery,
++                residency_guard.map(Arc::new),
++                mail,
+             )
+             .await
+     }
+diff --git a/codex-rs/core/src/thread_manager/shutdown.rs b/codex-rs/core/src/thread_manager/shutdown.rs
+index 147583e650f7869d1cce06230dbbe0a4db6e96f5..6b506a65a64451413685e3456ffdc9ce983ad75a 100644
+--- a/codex-rs/core/src/thread_manager/shutdown.rs
++++ b/codex-rs/core/src/thread_manager/shutdown.rs
+@@ -300,7 +300,13 @@ impl ThreadManagerState {
+         let saved = writer.append_items(&items).await;
+         // Shutdown flushes pending items and always releases the acquired writer.
+         saved.and(writer.shutdown().await)?;
++        let db = self.state_db().await;
+         for result in results {
++            if let (Some(db), Some(id)) = (&db, result.id.as_ref())
++                && let Err(error) = db.thread_queue().confirm_native_mail(parent, id).await
++            {
++                tracing::warn!(%error, "retaining evicted parent mail for reconciliation");
++            }
+             if let Some(write) = result.consumed(parent) {
+                 write.confirm();
+             }
+diff --git a/codex-rs/core/src/tools/handlers/multi_agents_common.rs b/codex-rs/core/src/tools/handlers/multi_agents_common.rs
+index 9a6af0ee8a9cb0179d2bfeaa544c91b8517fba50..0e8ce03d12f45e2dcbeab04b9585832f48246f8d 100644
+--- a/codex-rs/core/src/tools/handlers/multi_agents_common.rs
++++ b/codex-rs/core/src/tools/handlers/multi_agents_common.rs
+@@ -27,14 +27,11 @@ pub(crate) const DEFAULT_WAIT_TIMEOUT_MS: i64 = 30_000;
+ pub(crate) const MAX_WAIT_TIMEOUT_MS: i64 = HARD_MAX_MULTI_AGENT_V2_TIMEOUT_MS;
+
+ pub(crate) fn message_source_tool_call_id(
+-    session: &Session,
++    _session: &Session,
+     call_id: &ToolCallId,
+ ) -> Option<ToolCallId> {
+-    session
+-        .services
+-        .rollout_thread_trace
+-        .is_enabled()
+-        .then(|| call_id.clone())
++    // Mail idempotency must not depend on diagnostic tracing.
++    Some(call_id.clone())
+ }
+
+ pub(crate) fn function_arguments(payload: ToolPayload) -> Result<String, FunctionCallError> {
+diff --git a/codex-rs/state/queue_migrations/900000001_frodex_native_mail.sql b/codex-rs/state/queue_migrations/900000001_frodex_native_mail.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..8cd52f3cf0869aadbf9f37db2741b8d4457b7fbd
+--- /dev/null
++++ b/codex-rs/state/queue_migrations/900000001_frodex_native_mail.sql
+@@ -0,0 +1,14 @@
++-- Native mail is not editable, reorderable or dispatchable by the user queue.
++-- Keep the high migration number out of the upstream queue migration sequence.
++CREATE TABLE frodex_native_mail (
++    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
++    thread_id TEXT NOT NULL,
++    message_id TEXT NOT NULL,
++    submission_id TEXT NOT NULL,
++    fingerprint BLOB NOT NULL,
++    payload TEXT,
++    UNIQUE(thread_id, message_id)
++);
++
++CREATE INDEX frodex_native_mail_unread
++    ON frodex_native_mail(thread_id, sequence) WHERE payload IS NOT NULL;
+diff --git a/codex-rs/state/src/lib.rs b/codex-rs/state/src/lib.rs
+index 6df458004b7c69ace8392e76e4aaa68473bc6bd4..4988b2ce4b81d829a15aeb5990694d2e69ab01b4 100644
+--- a/codex-rs/state/src/lib.rs
++++ b/codex-rs/state/src/lib.rs
+@@ -102,6 +102,7 @@ pub use runtime::GoalStore;
+ pub use runtime::GoalUpdate;
+ pub use runtime::ListActiveGoalSupervisorSchedulesParams;
+ pub use runtime::MemoryStore;
++pub use runtime::NativeMail;
+ pub use runtime::ReadStateOperation;
+ pub use runtime::ReadStateUpdate;
+ pub use runtime::RemoteControlEnrollmentRecord;
+diff --git a/codex-rs/state/src/runtime.rs b/codex-rs/state/src/runtime.rs
+index d26b4382237d99e45d5cbf73b58fb6a9e2a3ddc6..ea1714fbae86f496efe9270404667291bdfdbbe3 100644
+--- a/codex-rs/state/src/runtime.rs
++++ b/codex-rs/state/src/runtime.rs
+@@ -82,6 +82,7 @@ pub use guardian_feedback::MAX_GUARDIAN_REVIEW_BYTES;
+ pub use guardian_feedback::MAX_GUARDIAN_REVIEW_RECORDS;
+ pub use guardian_feedback::MAX_GUARDIAN_REVIEW_RECORDS_PER_THREAD;
+ pub use memories::MemoryStore;
++pub use queued_items::NativeMail;
+ pub use queued_items::SqliteQueueStore;
+ pub use recovery::backup_runtime_db_for_fresh_start;
+ pub use recovery::collect_runtime_db_backups;
+diff --git a/codex-rs/state/src/runtime/queued_items.rs b/codex-rs/state/src/runtime/queued_items.rs
+index 9a6b387522a3b33806525282beb271dd4016a609..b74a0359c622e4692502c5c584e6554dc5ac41bc 100644
+--- a/codex-rs/state/src/runtime/queued_items.rs
++++ b/codex-rs/state/src/runtime/queued_items.rs
+@@ -7,6 +7,16 @@ use sqlx::Connection;
+ use tokio::sync::Mutex;
+ use uuid::Uuid;
+
++/// One attributed input in a native mailbox transaction. Only the receiver
++/// interprets the serialized payload; it is never a queued user request.
++pub struct NativeMail {
++    pub message_id: String,
++    pub submission_id: String,
++    /// Binds an ID to one sender, recipient session and message.
++    pub fingerprint: [u8; 32],
++    pub payload: String,
++}
++
+ /// SQLite-backed persistence for durable, thread-scoped user messages.
+ #[derive(Clone)]
+ pub struct SqliteQueueStore {
+@@ -15,6 +25,124 @@ pub struct SqliteQueueStore {
+ }
+
+ impl SqliteQueueStore {
++    /// Commit before reporting acceptance. Only the first insert publishes to
++    /// the live mailbox; retries must name the identical sender and envelope.
++    pub async fn accept_native_mail(
++        &self,
++        thread_id: ThreadId,
++        message_id: &str,
++        submission_id: &str,
++        fingerprint: &[u8; 32],
++        payload: &str,
++    ) -> anyhow::Result<Option<String>> {
++        let mail = NativeMail {
++            message_id: message_id.into(),
++            submission_id: submission_id.into(),
++            fingerprint: *fingerprint,
++            payload: payload.into(),
++        };
++        let mut prior = self.accept_native_mail_batch(thread_id, &[mail]).await?;
++        Ok(prior.pop().expect("one receipt per message"))
++    }
++
++    /// An injectItems request cannot publish an accepted prefix of a refused batch.
++    pub async fn accept_native_mail_batch(
++        &self,
++        thread_id: ThreadId,
++        messages: &[NativeMail],
++    ) -> anyhow::Result<Vec<Option<String>>> {
++        let mut conn = self.pool.acquire().await?;
++        // The ordinary user queue uses NORMAL. Do not change the durability
++        // of a pooled connection borrowed later by another caller.
++        conn.close_on_drop();
++        sqlx::query("PRAGMA synchronous = FULL")
++            .execute(&mut *conn)
++            .await?;
++        let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
++        let thread = thread_id.to_string();
++        let mut receipts = Vec::with_capacity(messages.len());
++        for NativeMail {
++            message_id,
++            submission_id,
++            fingerprint,
++            payload,
++        } in messages
++        {
++            let inserted = sqlx::query(
++            "INSERT INTO frodex_native_mail(thread_id, message_id, submission_id, fingerprint, payload)
++             VALUES (?, ?, ?, ?, ?) ON CONFLICT(thread_id, message_id) DO NOTHING",
++        )
++        .bind(&thread)
++        .bind(message_id)
++        .bind(submission_id)
++        .bind(fingerprint.as_slice())
++        .bind(payload)
++        .execute(tx.as_mut())
++        .await?
++        .rows_affected() == 1;
++            let existing = if inserted {
++                None
++            } else {
++                let (prior, id): (Vec<u8>, String) = sqlx::query_as(
++                "SELECT fingerprint, submission_id FROM frodex_native_mail WHERE thread_id = ? AND message_id = ?",
++            )
++            .bind(&thread)
++            .bind(message_id)
++            .fetch_one(tx.as_mut())
++            .await?;
++                anyhow::ensure!(prior == fingerprint.as_slice(), "native mail ID conflict");
++                Some(id)
++            };
++            receipts.push(existing);
++        }
++        tx.commit().await?;
++        Ok(receipts)
++    }
++
++    /// Reading does not claim delivery: a receiver can crash or be evicted.
++    pub async fn pending_native_mail(
++        &self,
++        thread_id: ThreadId,
++    ) -> anyhow::Result<Vec<(String, Vec<u8>, String)>> {
++        Ok(sqlx::query_as(
++            "SELECT message_id, fingerprint, payload FROM frodex_native_mail
++             WHERE thread_id = ? AND payload IS NOT NULL ORDER BY sequence",
++        )
++        .bind(thread_id.to_string())
++        .fetch_all(self.pool.as_ref())
++        .await?)
++    }
++
++    /// A raw injected item can carry an arbitrary ID. Compare its contents
++    /// with the accepted message before letting it retire a receipt.
++    pub async fn unread_native_mail(
++        &self,
++        thread_id: ThreadId,
++        message_id: &str,
++    ) -> anyhow::Result<Option<String>> {
++        Ok(sqlx::query_scalar(
++            "SELECT payload FROM frodex_native_mail WHERE thread_id = ? AND message_id = ? AND payload IS NOT NULL"
++        ).bind(thread_id.to_string()).bind(message_id).fetch_optional(self.pool.as_ref()).await?)
++    }
++
++    /// A synced history item replaces its pending body. Keep the receipt so a
++    /// duplicate submission after restart cannot enqueue it a second time.
++    pub async fn confirm_native_mail(
++        &self,
++        thread_id: ThreadId,
++        message_id: &str,
++    ) -> anyhow::Result<()> {
++        sqlx::query(
++            "UPDATE frodex_native_mail SET payload = NULL
++             WHERE thread_id = ? AND message_id = ? AND payload IS NOT NULL",
++        )
++        .bind(thread_id.to_string())
++        .bind(message_id)
++        .execute_with_busy_retry(self.pool.as_ref())
++        .await?;
++        Ok(())
++    }
++
+     pub(crate) fn new(pool: Arc<SqlitePool>) -> Self {
+         Self {
+             pool,
+@@ -203,12 +331,19 @@ impl SqliteQueueStore {
+     }
+
+     pub(crate) async fn delete_thread_queue(&self, thread_id: ThreadId) -> anyhow::Result<bool> {
+-        Ok(sqlx::query("DELETE FROM queued_items WHERE thread_id = ?")
++        let mut tx = self.pool.begin_immediate().await?;
++        sqlx::query("DELETE FROM frodex_native_mail WHERE thread_id = ?")
++            .bind(thread_id.to_string())
++            .execute(tx.as_mut())
++            .await?;
++        let deleted = sqlx::query("DELETE FROM queued_items WHERE thread_id = ?")
+             .bind(thread_id.to_string())
+-            .execute_with_busy_retry(self.pool.as_ref())
++            .execute(tx.as_mut())
+             .await?
+             .rows_affected()
+-            > 0)
++            > 0;
++        tx.commit().await?;
++        Ok(deleted)
+     }
+ }
+
+diff --git a/codex-rs/state/src/runtime/queued_items_tests.rs b/codex-rs/state/src/runtime/queued_items_tests.rs
+index 3f97eb3bde7c91a3a944f64d9e9556d63395a604..24ccf1e75c6f652cb91b66d339728eeeaacebdac 100644
+--- a/codex-rs/state/src/runtime/queued_items_tests.rs
++++ b/codex-rs/state/src/runtime/queued_items_tests.rs
+@@ -21,6 +21,85 @@ async fn runtime_with_thread() -> (Arc<StateRuntime>, ThreadId) {
+     (runtime, thread_id)
+ }
+
++#[tokio::test]
++async fn native_mail_acceptance_survives_reopen_and_never_enters_user_queue() {
++    let (runtime, thread) = runtime_with_thread().await;
++    let other = ThreadId::new();
++    let queue = runtime.thread_queue();
++    let (a, b) = tokio::join!(
++        queue.accept_native_mail(thread, "first", "one", &[1; 32], "payload"),
++        queue.accept_native_mail(thread, "first", "one", &[1; 32], "payload"),
++    );
++    assert_ne!(a.unwrap(), b.unwrap());
++    assert!(
++        queue
++            .accept_native_mail(thread, "second", "two", &[2; 32], "payload")
++            .await
++            .unwrap()
++            .is_none()
++    );
++    assert!(queue.list_page(thread, 0, 10).await.unwrap().is_empty());
++    assert!(!queue.delete(thread, "first").await.unwrap());
++    let config = runtime.sqlite().clone();
++    drop(runtime);
++    let reopened = StateRuntime::init(config, "test-provider".into())
++        .await
++        .unwrap();
++    let queue = reopened.thread_queue();
++    queue.confirm_native_mail(other, "first").await.unwrap();
++    let pending = queue.pending_native_mail(thread).await.unwrap();
++    assert_eq!(pending[0].0, "first");
++    assert_eq!(pending[1].0, "second");
++    queue.confirm_native_mail(thread, "first").await.unwrap();
++    assert_eq!(
++        queue
++            .accept_native_mail(thread, "first", "retry", &[1; 32], "payload")
++            .await
++            .unwrap()
++            .as_deref(),
++        Some("one")
++    );
++    assert!(
++        queue
++            .accept_native_mail(thread, "first", "retry", &[3; 32], "other")
++            .await
++            .is_err()
++    );
++    assert_eq!(
++        queue.pending_native_mail(thread).await.unwrap(),
++        pending[1..]
++    );
++    queue.delete_thread_queue(thread).await.unwrap();
++    assert!(queue.pending_native_mail(thread).await.unwrap().is_empty());
++}
++
++#[tokio::test]
++async fn conflicting_native_mail_rolls_back_the_entire_batch() {
++    let (runtime, thread) = runtime_with_thread().await;
++    let queue = runtime.thread_queue();
++    let message = |index: u8| NativeMail {
++        message_id: "same-id".into(),
++        submission_id: index.to_string(),
++        fingerprint: [index; 32],
++        payload: index.to_string(),
++    };
++    assert!(
++        queue
++            .accept_native_mail_batch(thread, &[message(1), message(2)])
++            .await
++            .is_err()
++    );
++    assert!(queue.pending_native_mail(thread).await.unwrap().is_empty());
++    assert_eq!(
++        queue
++            .accept_native_mail_batch(thread, &[message(2), message(2)])
++            .await
++            .unwrap(),
++        vec![None, Some("2".into())]
++    );
++    assert_eq!(queue.pending_native_mail(thread).await.unwrap().len(), 1);
++}
++
+ #[tokio::test]
+ async fn competing_runtimes_preserve_fifo_queue_order() {
+     let (runtime, thread_id) = runtime_with_thread().await;

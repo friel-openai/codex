@@ -1,0 +1,225 @@
+diff --git a/codex-rs/core/src/agent/control/resume.rs b/codex-rs/core/src/agent/control/resume.rs
+index 366bd23df49bbaf8ab01c64fe393374f31fc525c..cb84c014664c2b9d54ef74e934d70cd137e71986 100644
+--- a/codex-rs/core/src/agent/control/resume.rs
++++ b/codex-rs/core/src/agent/control/resume.rs
+@@ -143,6 +143,62 @@ fn same_deferred_workers(child: &ThreadSettingsSnapshot, owner: &ThreadSettingsS
+             })
+ }
+
++/// A worker's restricted profile cannot protect local execution. Reject a saved
++/// workspace child that could write through the owner's read-only subtree.
++fn conflicts_with_owner_read_only_paths(
++    child: &ThreadSettingsSnapshot,
++    owner: &ThreadSettingsSnapshot,
++) -> bool {
++    use codex_protocol::permissions::FileSystemAccessMode;
++    use codex_protocol::permissions::FileSystemPath;
++    use codex_protocol::permissions::FileSystemSandboxPolicyContext;
++    use codex_utils_path_uri::PathUri;
++
++    if owner.active_permission_profile.is_some()
++        || !child
++            .active_permission_profile
++            .as_ref()
++            .is_some_and(|active| {
++                active.id == BUILT_IN_PERMISSION_PROFILE_WORKSPACE && active.extends.is_none()
++            })
++    {
++        return false;
++    }
++    let policy = child.permission_profile.file_system_sandbox_policy();
++    let cwd = PathUri::from_abs_path(&child.cwd);
++    let roots: Vec<_> = child
++        .workspace_roots
++        .iter()
++        .flatten()
++        .map(PathUri::from_abs_path)
++        .collect();
++    let context = FileSystemSandboxPolicyContext {
++        cwd: &cwd,
++        workspace_roots: &roots,
++        user_home_dir: None,
++        temporary_directories: None,
++    };
++    owner
++        .permission_profile
++        .file_system_sandbox_policy()
++        .entries
++        .iter()
++        .any(|entry| {
++            let FileSystemPath::Path { path } = &entry.path else {
++                return false;
++            };
++            if entry.access != FileSystemAccessMode::Read || policy.entries.contains(entry) {
++                return false;
++            }
++            // Check the recorded path as well as native aliases and temporary roots.
++            let Ok(local) = path.to_abs_path() else {
++                return true;
++            };
++            policy.can_write_path(path, &context)
++                || policy.can_write_local_path_with_cwd(local.as_path(), child.cwd.as_path())
++        })
++}
++
+ /// Keep the recorded profile only if the current owner still covers its worker grants.
+ fn matching_inherited_child_permission_profile(
+     live: &PermissionProfileSnapshot,
+@@ -203,6 +259,7 @@ fn matching_inherited_child_permission_profile(
+                 || !config.is_permission_profile_allowed(&active.id, stored)
+                 || !same_deferred_workers(child_settings, parent_settings)
+                 || !crate::environment_selection::has_workspace_defaults(live)
++                || conflicts_with_owner_read_only_paths(child_settings, parent_settings)
+                 || PermissionProfile::workspace_write()
+                     .materialize_project_roots_with_workspace_roots(
+                         child_settings.workspace_roots.as_ref()?,
+@@ -829,6 +886,12 @@ impl LocalAgentControl {
+                         .inherited_environment_snapshot_and_settings()
+                         .await;
+                     captured_parent_environments = Some(bindings);
++                    // Discarding inherited workers alone still leaves the local executor.
++                    if conflicts_with_owner_read_only_paths(settings, &parent_settings) {
++                        return Err(CodexErr::InvalidRequest(format!(
++                            "cannot restore agent {thread_id}: its workspace permissions conflict with the parent's current read-only paths"
++                        )));
++                    }
+                     match saved_child_permission_profile(
+                         &stored_thread.permission_profile,
+                         settings,
+@@ -1569,6 +1632,47 @@ mod owner_resume_version_tests {
+                 resume(&child),
+                 saved_child_permission_profile(&concrete, &child)
+             );
++            let protected = PathUri::from_abs_path(&child.cwd.join("protected"));
++            let mut restricted_fs = live.permission_profile().file_system_sandbox_policy();
++            restricted_fs
++                .entries
++                .push(codex_protocol::permissions::FileSystemSandboxEntry::new(
++                    protected.clone().into(),
++                    codex_protocol::permissions::FileSystemAccessMode::Read,
++                ));
++            let restricted_live =
++                PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
++                    &restricted_fs,
++                    NetworkSandboxPolicy::Enabled,
++                ));
++            let mut restricted_owner = owner.clone();
++            restricted_owner.permission_profile = restricted_live
++                .permission_profile()
++                .clone()
++                .materialize_project_roots_with_workspace_roots(&roots);
++            let protected_file = protected.join("nested.txt").unwrap().to_abs_path().unwrap();
++            let can_write = |settings: &ThreadSettingsSnapshot| {
++                settings
++                    .permission_profile
++                    .file_system_sandbox_policy()
++                    .can_write_local_path_with_cwd(protected_file.as_path(), settings.cwd.as_path())
++            };
++            assert!(can_write(&child));
++            assert!(!can_write(&restricted_owner));
++            assert!(conflicts_with_owner_read_only_paths(
++                &child,
++                &restricted_owner
++            ));
++            assert!(
++                matching_inherited_child_permission_profile(
++                    &restricted_live,
++                    &concrete,
++                    &child,
++                    &restricted_owner,
++                    &config,
++                )
++                .is_none()
++            );
+             let mut restricted = child.clone();
+             restricted.spawn_environment_ids = Some(vec!["local".into(), "worker".into()]);
+             assert_eq!(resume(&restricted), resume(&child));
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index 7ddaaab2e353dcd79b882e134def8b2ae931e430..d3105b9744d739ce27044dfdc42c77e9db207257 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -2895,16 +2895,7 @@ async fn mixed_cold_resume_tracks_target_registration_at_capture(
+         ));
+     }
+     let expected = selections.clone();
+-    let startup = StartupEnvironmentDiscovery {
+-        implicit_selection: implicit,
+-        cold_resume: true,
+-        defer_registry_secondaries: true,
+-        capture_missing_secondaries: true,
+-        require_late_worker_admission: true,
+-        optional_on_resume: Arc::default(),
+-        default_registrations: HashMap::new(),
+-        secondary_capture_pause: None,
+-    };
++    let startup = StartupEnvironmentDiscovery::for_saved_fork(implicit, true);
+     let admission = ThreadEnvironments::admit_startup_remotes(
+         Arc::clone(&manager),
+         crate::shell::default_user_shell(),
+diff --git a/codex-rs/core/src/independent_thread/fork/tests.rs b/codex-rs/core/src/independent_thread/fork/tests.rs
+index 1c9efe90517c7a7b4d16f431398c0a2e15a353a5..e3c4293d5a6c566502bcc3e48630900fc22aaffc 100644
+--- a/codex-rs/core/src/independent_thread/fork/tests.rs
++++ b/codex-rs/core/src/independent_thread/fork/tests.rs
+@@ -231,6 +231,9 @@ fn fork_runs_from_completed_history_without_a_goal(
+         source
+             .thread
+             .append_rollout_items(&[
++                RolloutItem::EventMsg(
++                    crate::session::thread_settings_applied_event(&source.thread.session).await,
++                ),
+                 user_message("completed-history-marker"),
+                 turn_started("unfinished"),
+                 user_message("unfinished-history-marker"),
+diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
+index 247b6bb9012dee833704befbb50cfcb950ef176e..b923fc5668bd279e26d6dcd447a6b5942eeafd3a 100644
+--- a/codex-rs/core/src/thread_manager.rs
++++ b/codex-rs/core/src/thread_manager.rs
+@@ -769,6 +769,26 @@ pub(crate) struct StartupEnvironmentDiscovery {
+     pub(crate) secondary_capture_pause: Option<Arc<SecondaryCapturePause>>,
+ }
+
++impl StartupEnvironmentDiscovery {
++    pub(crate) fn for_saved_fork(
++        implicit_selection: bool,
++        defer_registry_secondaries: bool,
++    ) -> Self {
++        Self {
++            implicit_selection,
++            cold_resume: true,
++            defer_registry_secondaries,
++            capture_missing_secondaries: defer_registry_secondaries,
++            // A saved registry default identifies a request, not a future registration.
++            require_late_worker_admission: defer_registry_secondaries,
++            optional_on_resume: Arc::default(),
++            default_registrations: HashMap::new(),
++            #[cfg(test)]
++            secondary_capture_pause: None,
++        }
++    }
++}
++
+ /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
+ struct InheritedThreadInstructions(Instructions);
+
+@@ -3162,17 +3182,10 @@ impl ThreadManager {
+             }
+             options
+                 .thread_extension_init
+-                .insert(StartupEnvironmentDiscovery {
+-                    implicit_selection: implicit_saved_selection,
+-                    cold_resume: true,
+-                    defer_registry_secondaries: defer_secondaries,
+-                    capture_missing_secondaries: defer_secondaries,
+-                    require_late_worker_admission: !implicit_saved_selection,
+-                    optional_on_resume: Arc::default(),
+-                    default_registrations: HashMap::new(),
+-                    #[cfg(test)]
+-                    secondary_capture_pause: None,
+-                });
++                .insert(StartupEnvironmentDiscovery::for_saved_fork(
++                    implicit_saved_selection,
++                    defer_secondaries,
++                ));
+         }
+         let mut request =
+             ThreadSpawnRequest::new(options, Arc::clone(&self.state.auth_manager), agent_control);

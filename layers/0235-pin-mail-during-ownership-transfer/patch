@@ -1,0 +1,237 @@
+diff --git a/codex-rs/core/src/agent/control/ownership.rs b/codex-rs/core/src/agent/control/ownership.rs
+index d26bc82c6da559c35772ca3f4980afe6b8e71e38..7e81d08718668b1775cbbba200af8eb7b14e2854 100644
+--- a/codex-rs/core/src/agent/control/ownership.rs
++++ b/codex-rs/core/src/agent/control/ownership.rs
+@@ -50,16 +50,35 @@ impl LocalAgentControl {
+         &self,
+         thread_id: ThreadId,
+     ) -> CodexResult<()> {
+-        let loaded_mail = match self.upgrade()?.get_thread(thread_id).await {
++        let state = self.upgrade()?;
++        let (loaded_mail, db) = match state.get_thread(thread_id).await {
+             Ok(thread) => {
+                 if !is_unloadable(thread.as_ref()).await {
+                     return Err(CodexErr::InvalidRequest(format!(
+                         "thread {thread_id} started work during ownership transfer"
+                     )));
+                 }
+-                thread.session.input_queue.has_pending_mailbox_items().await
++                (
++                    thread.session.input_queue.has_pending_mailbox_items().await,
++                    thread.session.native_mail_db().await?,
++                )
++            }
++            Err(err) if matches!(err.details(), CodexErrorDetails::ThreadNotFound(_)) => {
++                let db = if self.runtime.registry.evicted_ephemeral(thread_id) == Some(true) {
++                    None
++                } else if let Some(store) = state
++                    .thread_store
++                    .as_any()
++                    .downcast_ref::<codex_thread_store::LocalThreadStore>()
++                {
++                    Some(store.state_db().await.ok_or_else(|| {
++                        CodexErr::Fatal("Cannot verify the original thread's native inbox.".into())
++                    })?)
++                } else {
++                    None
++                };
++                (false, db)
+             }
+-            Err(err) if matches!(err.details(), CodexErrorDetails::ThreadNotFound(_)) => false,
+             Err(err) => return Err(err),
+         };
+         if loaded_mail || self.runtime.mailboxes.has_pending(thread_id) {
+@@ -67,6 +86,22 @@ impl LocalAgentControl {
+                 "cannot transfer thread {thread_id} with queued non-triggering messages"
+             )));
+         }
++        // A restart can leave the only copy in SQLite. The new owner cannot
++        // consume a message accepted for the original session.
++        if let Some(db) = db
++            && db
++                .thread_queue()
++                .has_pending_native_mail(thread_id)
++                .await
++                .map_err(|error| {
++                    tracing::warn!(%error, "could not check native mail before ownership transfer");
++                    CodexErr::Fatal("Cannot verify the original thread's native inbox.".into())
++                })?
++        {
++            return Err(CodexErr::InvalidRequest(format!(
++                "cannot transfer thread {thread_id} with unread native mail; resume it with its original owner first"
++            )));
++        }
+         Ok(())
+     }
+
+diff --git a/codex-rs/core/src/agent/control/ownership_mail_tests.rs b/codex-rs/core/src/agent/control/ownership_mail_tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..612bdb5744171a4a4e717d49742c4dba34f4f308
+--- /dev/null
++++ b/codex-rs/core/src/agent/control/ownership_mail_tests.rs
+@@ -0,0 +1,41 @@
++use super::*;
++
++#[tokio::test]
++async fn sqlite_only_native_mail_blocks_evicted_ownership_transfer() -> anyhow::Result<()> {
++    let (harness, control, parent, child) = evicted_v2_child().await;
++    let id = child.thread_id;
++    control.ensure_no_ownership_transfer_mail(id).await?;
++    control
++        .send(SendRequest {
++            caller: parent,
++            target: AgentTarget::Id(id),
++            resume_config: harness.config.clone(),
++            input: AgentInput::Message {
++                message: AgentMessage::Plaintext("original owner only".into()),
++                mode: MessageDeliveryMode::QueueOnly,
++                source_tool_call_id: Some("before-restart".into()),
++            },
++            start_options: Default::default(),
++        })
++        .await?;
++
++    // A coordinator restart loses the runtime mailbox, not the accepted receipt.
++    control.runtime.mailboxes.remove(id);
++    assert_thread_not_loaded(&harness.manager, id).await;
++    let db = harness.state_db.as_ref().unwrap();
++    let queue = db.thread_queue();
++    let pending = queue.pending_native_mail(id).await?;
++    assert_eq!(pending.len(), 1);
++    let error = control
++        .ensure_no_ownership_transfer_mail(id)
++        .await
++        .expect_err("unread mail must stay with its original owner");
++    assert!(error.to_string().contains("unread native mail"));
++    assert_eq!(queue.pending_native_mail(id).await?, pending);
++    assert_thread_not_loaded(&harness.manager, id).await;
++
++    // A retired receipt still deduplicates retries but must not block a transfer.
++    queue.confirm_native_mail(id, &pending[0].0).await?;
++    control.ensure_no_ownership_transfer_mail(id).await?;
++    Ok(())
++}
+diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
+index 509a7540e058a4aefedb8290ae0c696ce78179b9..d24545eb12065d64b78c2032e3453499593e5828 100644
+--- a/codex-rs/core/src/agent/control_tests.rs
++++ b/codex-rs/core/src/agent/control_tests.rs
+@@ -174,6 +174,9 @@ use toml::Value as TomlValue;
+ #[path = "control/spawn_publication_tests.rs"]
+ mod spawn_publication;
+
++#[path = "control/ownership_mail_tests.rs"]
++mod ownership_mail_tests;
++
+ impl LocalAgentControl {
+     async fn resume_agent_from_rollout(
+         &self,
+diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
+index f56ca390e015d155775c56dbc0ae3d892c827b46..066d22ffa53d9931afa2774b7b67c0339df7fbe9 100644
+--- a/codex-rs/core/src/codex_thread.rs
++++ b/codex-rs/core/src/codex_thread.rs
+@@ -983,6 +983,26 @@ impl CodexThread {
+             )
+             .await?;
+         }
++        let native_mail = match &request.request.input {
++            TurnInput::InterAgentCommunication(_) => true,
++            TurnInput::ResponseItem(item) => crate::session::native_mail::is_mail_item(item),
++            TurnInput::AnnotatedResponseItem(input) => {
++                crate::session::native_mail::is_mail_item(&input.item)
++            }
++            TurnInput::UserInput { .. } => false,
++        };
++        if native_mail && self.session.state_db().is_some() {
++            let pin = self
++                .session
++                .services
++                .local_agent_runtime
++                .pin_v2_residency(self)
++                .await?;
++            return self
++                .io
++                .submit_turn_input_pinned(request, mode, pin.map(Arc::new))
++                .await;
++        }
+         self.io.submit_turn_input(request, mode).await
+     }
+
+@@ -1486,6 +1506,17 @@ impl CodexThread {
+             }
+             // Resolve the recipient's history and policy before committing the batch.
+             let turn = self.session.history_injection_context().await?;
++            // Root injection bypasses the submission loop. Keep adoption out
++            // until both the receipt and its live publication are accounted for.
++            let _pin = if self.session.state_db().is_some() {
++                self.session
++                    .services
++                    .local_agent_runtime
++                    .pin_v2_residency(self)
++                    .await?
++            } else {
++                None
++            };
+             let Some(accepted) = self.session.accept_client_mail(&mut messages).await? else {
+                 let through = self
+                     .session
+diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
+index 942561a60ea13e87f462272fdc1d7c4b072b4549..21e574fd8d438b4a362fa991d40c6e290b8f877e 100644
+--- a/codex-rs/core/src/session/mod.rs
++++ b/codex-rs/core/src/session/mod.rs
+@@ -1914,13 +1914,24 @@ impl SessionIo {
+         &self,
+         request: impl Into<WithTurnExtensionData<TurnInputRequest<ResolvedUserInput>>>,
+         mode: TurnInputMode,
++    ) -> CodexResult<TurnInputSubmission> {
++        self.submit_turn_input_pinned(request.into(), mode, None)
++            .await
++    }
++
++    /// The submission owns the pin even if its caller stops waiting for a reply.
++    pub(crate) async fn submit_turn_input_pinned(
++        &self,
++        request: WithTurnExtensionData<TurnInputRequest<ResolvedUserInput>>,
++        mode: TurnInputMode,
++        residency_guard: Option<Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
+     ) -> CodexResult<TurnInputSubmission> {
+         let id = new_submission_id();
+         let (reply_tx, reply_rx) = oneshot::channel();
+         let WithTurnExtensionData {
+             mut request,
+             turn_extension_init,
+-        } = request.into();
++        } = request;
+         let trace = request.trace.take();
+         self.submit_with_id(Box::new(Submission {
+             id,
+@@ -1933,7 +1944,7 @@ impl SessionIo {
+             turn_extension_init,
+             parent_turn_id: None,
+             root_turn_id: None,
+-            residency_guard: None,
++            residency_guard,
+             message_delivery: None,
+         }))
+         .await?;
+diff --git a/codex-rs/state/src/runtime/queued_items.rs b/codex-rs/state/src/runtime/queued_items.rs
+index b74a0359c622e4692502c5c584e6554dc5ac41bc..b8c8fc792bceeb1cd45763912b0cfada19b453d5 100644
+--- a/codex-rs/state/src/runtime/queued_items.rs
++++ b/codex-rs/state/src/runtime/queued_items.rs
+@@ -99,6 +99,17 @@ impl SqliteQueueStore {
+         Ok(receipts)
+     }
+
++    /// Ownership transfer must not strand mail addressed to the original session.
++    pub async fn has_pending_native_mail(&self, thread_id: ThreadId) -> anyhow::Result<bool> {
++        Ok(sqlx::query_scalar(
++            "SELECT EXISTS(SELECT 1 FROM frodex_native_mail
++             WHERE thread_id = ? AND payload IS NOT NULL)",
++        )
++        .bind(thread_id.to_string())
++        .fetch_one(self.pool.as_ref())
++        .await?)
++    }
++
+     /// Reading does not claim delivery: a receiver can crash or be evicted.
+     pub async fn pending_native_mail(
+         &self,

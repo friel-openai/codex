@@ -1,0 +1,724 @@
+diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
+index 7f34d1202adb355a683fab0bfdaddb772890a172..5427a4aee255c349613f6574a33b9bb59c5350f6 100644
+--- a/codex-rs/core/src/session/handlers.rs
++++ b/codex-rs/core/src/session/handlers.rs
+@@ -595,6 +595,23 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+     sess.approval_publications.wait().await;
+
+     writes.wait().await;
++    if sess
++        .services
++        .unified_exec_manager
++        .wait_for_exit_publications()
++        .await
++        .is_err()
++    {
++        runtime.record_shutdown_failure(AgentTreeShutdownFailure::operation_failed(
++            "session_shutdown",
++            "terminal_output",
++            Some(sess.thread_id),
++            "timeout",
++        ));
++        warn!(
++            "shutdown timed out waiting for final terminal output; command history may be incomplete"
++        );
++    }
+
+     crate::hook_runtime::run_session_end_hooks(sess).await;
+     emit_thread_stop_lifecycle(sess).await;
+diff --git a/codex-rs/core/src/unified_exec/command_sessions.rs b/codex-rs/core/src/unified_exec/command_sessions.rs
+index 6069250054974ea3c6cb9750e0dcd98cdf8cb154..b65b6e3e50483aab52751257cedd01a62abcbf6f 100644
+--- a/codex-rs/core/src/unified_exec/command_sessions.rs
++++ b/codex-rs/core/src/unified_exec/command_sessions.rs
+@@ -15,7 +15,10 @@ pub(crate) async fn command_sessions_state(
+         store
+             .processes
+             .values()
+-            .filter(|entry| !entry.initial_exec_command_active.load(Ordering::Acquire))
++            .filter(|entry| {
++                !entry.initial_exec_command_active.load(Ordering::Acquire)
++                    && entry.auth_owner.is_current()
++            })
+             .map(|entry| CommandSession {
+                 session_id: entry.process_id,
+                 status: if entry.process.has_exited() {
+diff --git a/codex-rs/core/src/unified_exec/errors.rs b/codex-rs/core/src/unified_exec/errors.rs
+index 405397e0ce2d3b5c098e80ed8dee4a1db5f36907..40c1daa2c86ee2705476361d85ec09c9c6edf1b7 100644
+--- a/codex-rs/core/src/unified_exec/errors.rs
++++ b/codex-rs/core/src/unified_exec/errors.rs
+@@ -12,7 +12,9 @@ pub(crate) enum UnifiedExecError {
+     #[error("Unified exec process failed: {message}")]
+     ProcessFailed { message: String },
+     // The model is trained on `session_id`, but internally we track a `process_id`.
+-    #[error("Unknown process id {process_id}")]
++    #[error(
++        "Unknown process id {process_id}. This session has no handle for that command. It may still be running; check its status before starting another."
++    )]
+     UnknownProcessId { process_id: i32 },
+     #[error(
+         "Terminal belongs to a previous account session. Check the original command before retrying."
+@@ -22,6 +24,10 @@ pub(crate) enum UnifiedExecError {
+     StdinApproval(crate::tools::sandboxing::ToolError),
+     #[error("failed to write to stdin")]
+     WriteToStdin,
++    #[error(
++        "Terminal input delivery could not be confirmed. Do not resend it automatically. Poll the original session with empty input to check its output."
++    )]
++    StdinDeliveryUnknown,
+     #[error(
+         "stdin is closed for this session; rerun exec_command with tty=true to keep stdin open"
+     )]
+diff --git a/codex-rs/core/src/unified_exec/mod.rs b/codex-rs/core/src/unified_exec/mod.rs
+index 54287d59a65e52f91cda7c1fc5cb3a89ae64429d..276ba1072d6799827831b235ee9a3d2960818612 100644
+--- a/codex-rs/core/src/unified_exec/mod.rs
++++ b/codex-rs/core/src/unified_exec/mod.rs
+@@ -161,6 +161,8 @@ impl ProcessStore {
+
+ pub(crate) struct UnifiedExecProcessManager {
+     pub(crate) startup_publications: TaskTracker,
++    // A command can leave the process store before its final transcript is saved.
++    exit_publications: TaskTracker,
+     process_store: Mutex<ProcessStore>,
+     max_write_stdin_yield_time_ms: u64,
+ }
+@@ -169,6 +171,7 @@ impl UnifiedExecProcessManager {
+     pub(crate) fn new(max_write_stdin_yield_time_ms: u64) -> Self {
+         Self {
+             startup_publications: TaskTracker::new(),
++            exit_publications: TaskTracker::new(),
+             process_store: Mutex::new(ProcessStore::default()),
+             max_write_stdin_yield_time_ms: max_write_stdin_yield_time_ms
+                 .max(MIN_EMPTY_YIELD_TIME_MS),
+diff --git a/codex-rs/core/src/unified_exec/process.rs b/codex-rs/core/src/unified_exec/process.rs
+index d974ab33ba54a10b609fb86c2e9bdf9fa5b5c30f..c2caa1ae573998987dbe5aa0211ea01479a7ef0e 100644
+--- a/codex-rs/core/src/unified_exec/process.rs
++++ b/codex-rs/core/src/unified_exec/process.rs
+@@ -11,11 +11,15 @@ use tokio::sync::oneshot::error::TryRecvError;
+ use tokio::sync::watch;
+ use tokio::task::JoinHandle;
+ use tokio::time::Duration;
++use tokio::time::Instant;
++use tokio::time::sleep_until;
++use tokio::time::timeout_at;
+ use tokio_util::sync::CancellationToken;
+
+ use codex_exec_server::ExecOutputStream;
+ use codex_exec_server::ExecProcess;
+ use codex_exec_server::ExecProcessEvent;
++use codex_exec_server::ExecServerError;
+ use codex_exec_server::ProcessSignal as ExecServerProcessSignal;
+ use codex_exec_server::ReadResponse as ExecReadResponse;
+ use codex_exec_server::StartedExecProcess;
+@@ -40,6 +44,9 @@ use crate::shell_snapshot::ShellSnapshotFile;
+
+ const EARLY_EXIT_GRACE_PERIOD: Duration = Duration::from_millis(150);
+ const REMOTE_OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
++// Allow exec-server's 50-second session recovery and one retained-output read.
++const REMOTE_RECOVERY_TIMEOUT: Duration = Duration::from_secs(55);
++const INCOMPLETE_REMOTE_OUTPUT: &str = "Terminal output is incomplete: the executor did not confirm output closure. Check the original command before retrying.";
+
+ /// Output pending model polling and the retained completion transcript.
+ /// Append both under the same lock so cancellation cannot split an update.
+@@ -164,7 +171,15 @@ impl UnifiedExecProcess {
+                 .await
+                 .map_err(|_| UnifiedExecError::WriteToStdin),
+             ProcessHandle::ExecServer(process_handle) => {
+-                match process_handle.write(data.to_vec()).await {
++                // A lost reply must not hold the interaction lock forever. The
++                // worker may already have accepted the bytes.
++                let reply = tokio::time::timeout(
++                    REMOTE_RECOVERY_TIMEOUT,
++                    process_handle.write(data.to_vec()),
++                )
++                .await
++                .map_err(|_| UnifiedExecError::StdinDeliveryUnknown)?;
++                match reply {
+                     Ok(response) => match response.status {
+                         WriteStatus::Accepted => Ok(()),
+                         WriteStatus::UnknownProcess | WriteStatus::StdinClosed => {
+@@ -174,6 +189,11 @@ impl UnifiedExecProcess {
+                         }
+                         WriteStatus::Starting => Err(UnifiedExecError::WriteToStdin),
+                     },
++                    Err(
++                        ExecServerError::Disconnected(_)
++                        | ExecServerError::Closed
++                        | ExecServerError::RpcTimedOut { .. },
++                    ) => Err(UnifiedExecError::StdinDeliveryUnknown),
+                     Err(err) => Err(UnifiedExecError::process_failed(err.to_string())),
+                 }
+             }
+@@ -536,22 +556,49 @@ impl UnifiedExecProcess {
+                 collection_finished.cancelled().await;
+                 let _ = state_rx.wait_for(|state| state.has_exited).await;
+                 tokio::time::sleep(REMOTE_OUTPUT_DRAIN_GRACE).await;
+-                // An active poll keeps its own deadline, including transport recovery.
+-                interaction_lock.lock_owned().await
++                // Give an active poll its own window without letting a stuck
++                // stdin call hold the collector open forever.
++                let deadline = Instant::now() + REMOTE_RECOVERY_TIMEOUT;
++                let _ = timeout_at(deadline, interaction_lock.lock_owned()).await;
++                deadline
+             };
+             tokio::pin!(drain);
+-            let mut final_drain = false;
++            let mut drain_deadline = None;
+             let mut last_seq: u64 = 0;
+             loop {
++                let mut final_read = None;
+                 let received = tokio::select! {
+-                    received = events.recv() => Some(received),
+-                    guard = &mut drain, if output_drain_policy == OutputDrainPolicy::WaitForOutputClosure
+-                        && !final_drain => {
+-                        // Later polls must remain able to collect output while this read recovers.
+-                        drop(guard);
+-                        final_drain = true;
+-                        None
++                    biased;
++                    _ = async { sleep_until(drain_deadline.expect("active drain")).await }, if drain_deadline.is_some() => {
++                        state_tx.send_modify(|state| state.failed(INCOMPLETE_REMOTE_OUTPUT.to_string()));
++                        break;
++                    }
++                    deadline = &mut drain, if output_drain_policy == OutputDrainPolicy::WaitForOutputClosure
++                        && drain_deadline.is_none() => {
++                        drain_deadline = Some(deadline);
++                        // The original process's ordered events survive a same-session
++                        // reconnect. Its old policy view must not dispatch on the new socket.
++                        tokio::select! {
++                            biased;
++                            received = events.recv() => Some(received),
++                            result = timeout_at(deadline, process.read(Some(last_seq), None, Some(0))) => {
++                                match result {
++                                    Ok(Ok(response)) => final_read = Some(response),
++                                    Ok(Err(ExecServerError::Disconnected(_) | ExecServerError::Closed)) => continue,
++                                    Ok(Err(err)) => {
++                                        state_tx.send_modify(|state| state.failed(err.to_string()));
++                                        break;
++                                    }
++                                    Err(_) => {
++                                        state_tx.send_modify(|state| state.failed(INCOMPLETE_REMOTE_OUTPUT.to_string()));
++                                        break;
++                                    }
++                                }
++                                None
++                            }
++                        }
+                     }
++                    received = events.recv() => Some(received),
+                 };
+                 let event = match received {
+                     Some(Ok(event)) => Some(event),
+@@ -581,20 +628,30 @@ impl UnifiedExecProcess {
+                     || event_seq.is_some_and(|seq| seq > last_seq.saturating_add(1))
+                     || missing_sandbox_denial
+                 {
+-                    // The final drain read waits for transport recovery and collects retained
+-                    // output before closing an idle session with inherited pipes still open.
+-                    let response = match process
+-                        .read(
+-                            Some(last_seq),
+-                            /*max_bytes*/ None,
+-                            /*wait_ms*/ Some(0),
+-                        )
+-                        .await
+-                    {
+-                        Ok(response) => response,
+-                        Err(err) => {
+-                            state_tx.send_modify(|state| state.failed(err.to_string()));
+-                            break;
++                    let idle_read = final_read.is_some();
++                    let response = match final_read {
++                        Some(response) => response,
++                        None => {
++                            let deadline = drain_deadline
++                                .unwrap_or_else(|| Instant::now() + REMOTE_RECOVERY_TIMEOUT);
++                            let read = process.read(
++                                Some(last_seq),
++                                /*max_bytes*/ None,
++                                /*wait_ms*/ Some(0),
++                            );
++                            match timeout_at(deadline, read).await {
++                                Ok(Ok(response)) => response,
++                                Ok(Err(err)) => {
++                                    state_tx.send_modify(|state| state.failed(err.to_string()));
++                                    break;
++                                }
++                                Err(_) => {
++                                    state_tx.send_modify(|state| {
++                                        state.failed(INCOMPLETE_REMOTE_OUTPUT.to_string())
++                                    });
++                                    break;
++                                }
++                            }
+                         }
+                     };
+                     let ExecReadResponse {
+@@ -627,7 +684,12 @@ impl UnifiedExecProcess {
+                             }
+                         });
+                     }
+-                    if closed || final_drain {
++                    if idle_read && !closed {
++                        tracing::warn!(
++                            "Executor still has open output streams after the final retained-output read"
++                        );
++                    }
++                    if closed || idle_read {
+                         break;
+                     }
+                     if exited && output_drain_policy == OutputDrainPolicy::BoundedAfterExit {
+@@ -683,9 +745,10 @@ impl UnifiedExecProcess {
+             }
+             drop(close_output);
+             cancellation_token.cancel();
+-            if final_drain {
++            if drain_deadline.is_some() {
+                 tokio::spawn(async move {
+-                    let _ = process.terminate().await;
++                    let _ =
++                        tokio::time::timeout(REMOTE_OUTPUT_DRAIN_GRACE, process.terminate()).await;
+                 });
+             }
+         })
+diff --git a/codex-rs/core/src/unified_exec/process_manager.rs b/codex-rs/core/src/unified_exec/process_manager.rs
+index 53808bc07a9aaa4e9c1ae509fdb336b19781c539..07e972d251567a4a3e4f28c36636c3bf01650edb 100644
+--- a/codex-rs/core/src/unified_exec/process_manager.rs
++++ b/codex-rs/core/src/unified_exec/process_manager.rs
+@@ -1166,14 +1166,17 @@ impl UnifiedExecProcessManager {
+                 } else {
+                     return Err(UnifiedExecError::StdinClosed);
+                 }
+-            } else if let Err(err) = process.write(request.input.as_bytes()).await
+-                && !process.has_exited()
+-            {
+-                if matches!(err, UnifiedExecError::ProcessFailed { .. }) {
+-                    process.terminate();
+-                    self.release_process(process_id, Some(locked_process)).await;
++            } else if let Err(err) = process.write(request.input.as_bytes()).await {
++                if matches!(err, UnifiedExecError::StdinDeliveryUnknown) {
++                    return Err(err);
++                }
++                if !process.has_exited() {
++                    if matches!(err, UnifiedExecError::ProcessFailed { .. }) {
++                        process.terminate();
++                        self.release_process(process_id, Some(locked_process)).await;
++                    }
++                    return Err(err);
+                 }
+-                return Err(err);
+             }
+         }
+
+@@ -1411,6 +1414,16 @@ impl UnifiedExecProcessManager {
+             last_used: started_at,
+         };
+         let stopped = store.is_none();
++        // Register before releasing the store lock: shutdown can otherwise
++        // remove the process and finish waiting before its watcher starts.
++        let exit_publication = store.as_ref().map(|_| {
++            context
++                .session
++                .services
++                .unified_exec_manager
++                .exit_publications
++                .token()
++        });
+         let pruned_entry = store.and_then(|mut store| {
+             let pruned_entry = Self::prune_processes_if_needed(&mut store);
+             store.processes.insert(process_id, entry);
+@@ -1451,7 +1464,10 @@ impl UnifiedExecProcessManager {
+                 .startup_publications
+                 .spawn(publish.in_current_span());
+         } else {
+-            tokio::spawn(watcher);
++            tokio::spawn(async move {
++                let _exit_publication = exit_publication;
++                watcher.await;
++            });
+         }
+         // Install the watcher before cancellable cleanup, and outside the process-store lock.
+         if let Some(pruned_entry) = pruned_entry {
+@@ -1934,6 +1950,13 @@ impl UnifiedExecProcessManager {
+             .map(|(process_id, _, _)| process_id)
+     }
+
++    pub(crate) async fn wait_for_exit_publications(
++        &self,
++    ) -> Result<(), tokio::time::error::Elapsed> {
++        self.exit_publications.close();
++        tokio::time::timeout(Duration::from_secs(5), self.exit_publications.wait()).await
++    }
++
+     pub(crate) async fn terminate_all_processes(&self, graceful: bool) {
+         let entries: Vec<ProcessEntry> = {
+             let mut processes = self.process_store.lock().await;
+@@ -1983,7 +2006,7 @@ impl UnifiedExecProcessManager {
+         let mut entries = store
+             .processes
+             .values()
+-            .filter(|entry| !entry.process.has_exited())
++            .filter(|entry| !entry.process.has_exited() && entry.auth_owner.is_current())
+             .collect::<Vec<_>>();
+         entries.sort_by_key(|entry| entry.process_id);
+         entries
+@@ -2000,7 +2023,11 @@ impl UnifiedExecProcessManager {
+     pub(crate) async fn terminate_process(&self, process_id: i32) -> bool {
+         let (process, already_exited) = {
+             let store = self.process_store.lock().await;
+-            let Some(entry) = store.processes.get(&process_id) else {
++            let Some(entry) = store
++                .processes
++                .get(&process_id)
++                .filter(|entry| entry.auth_owner.is_current())
++            else {
+                 return false;
+             };
+             (Arc::clone(&entry.process), entry.process.has_exited())
+diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
+index c0c0fc604782d626ae2bb579723d189703599c3a..cf0c4cb9bcfaf30dc028fd2cdf1cf61ace611717 100644
+--- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
++++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
+@@ -4,6 +4,7 @@ use crate::tools::handlers::unified_exec::preparation::ExecCommandLifetime;
+ use crate::tools::handlers::unified_exec::preparation::ParsedExecCommand;
+ use crate::unified_exec::clamp_yield_time;
+ use crate::unified_exec::process_tests::Cleanup;
++use crate::unified_exec::process_tests::RpcStep;
+ use crate::unified_exec::process_tests::remote_process_with_cleanup;
+ use codex_exec_server::ExecOutputStream;
+ use codex_network_proxy::ManagedNetworkSandboxContext;
+@@ -584,7 +585,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
+ }
+
+ async fn remote_terminal(
+-    write_status: codex_exec_server::WriteStatus,
++    write_status: impl Into<RpcStep<codex_exec_server::WriteStatus>>,
+     tty: bool,
+ ) -> (
+     UnifiedExecContext,
+@@ -646,6 +647,38 @@ async fn remote_terminal(
+     (context, terminal, observed)
+ }
+
++#[test_case::test_case(true; "released_during_shutdown")]
++#[test_case::test_case(false; "still_blocked_at_deadline")]
++#[tokio::test(start_paused = true)]
++async fn shutdown_waits_for_registered_command_output_after_removal(release: bool) {
++    let (context, terminal, _cleanup) =
++        remote_terminal(codex_exec_server::WriteStatus::Accepted, /*tty*/ true).await;
++    let manager = &context.session.services.unified_exec_manager;
++    let guard = terminal.process.interaction_lock().lock_owned().await;
++    manager.startup_publications.close();
++    manager.terminate_all_processes(/*graceful*/ false).await;
++    assert!(manager.resolve_terminal(terminal.process_id).await.is_err());
++    let mut awaiting_output = Box::pin(manager.wait_for_exit_publications());
++    assert!(futures::poll!(&mut awaiting_output).is_pending());
++    if release {
++        drop(guard);
++        awaiting_output
++            .await
++            .expect("released watcher should finish");
++    } else {
++        let started = Instant::now();
++        awaiting_output
++            .await
++            .expect_err("a blocked watcher must not hang shutdown");
++        assert_eq!(started.elapsed(), Duration::from_secs(5));
++        drop(guard);
++        manager
++            .wait_for_exit_publications()
++            .await
++            .expect("timeout must not abort the watcher");
++    }
++}
++
+ #[tokio::test(start_paused = true)]
+ async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
+     let (context, terminal, _cleanup) =
+@@ -674,8 +707,18 @@ async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
+         .get_mut(&process_id)
+         .unwrap()
+         .auth_owner = owner.clone();
++    assert_ne!(
++        crate::unified_exec::command_sessions_state(manager).await,
++        Default::default()
++    );
+     previous.reload().await;
+     assert!(!owner.is_current());
++    assert_eq!(
++        crate::unified_exec::command_sessions_state(manager).await,
++        Default::default()
++    );
++    assert!(manager.list_processes().await.is_empty());
++    assert!(!manager.terminate_process(process_id).await);
+     assert!(matches!(
+         manager.resolve_terminal(process_id).await,
+         Err(UnifiedExecError::TerminalOwnerChanged)
+@@ -705,6 +748,78 @@ async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
+     manager.release_process_id(process_id).await;
+ }
+
++#[test_case::test_case(RpcStep::Stall; "withheld_reply")]
++#[test_case::test_case(RpcStep::Disconnect; "disconnected")]
++#[tokio::test(start_paused = true)]
++async fn lost_stdin_reply_preserves_the_original_terminal_for_an_empty_poll(
++    step: RpcStep<codex_exec_server::WriteStatus>,
++) {
++    let (context, terminal, mut cleanup) = remote_terminal(step, /*tty*/ true).await;
++    let manager = &context.session.services.unified_exec_manager;
++    let request = |input| WriteStdinRequest {
++        terminal: &terminal,
++        input,
++        yield_time_ms: MIN_YIELD_TIME_MS,
++        max_output_tokens: None,
++        truncation_policy: context
++            .step_context
++            .turn
++            .model_info()
++            .truncation_policy
++            .into(),
++        interaction_event: None,
++    };
++    assert!(matches!(
++        tokio::time::timeout(
++            Duration::from_secs(60),
++            manager.write_stdin(&context, request("once"))
++        )
++        .await
++        .expect("a withheld reply must not block the terminal"),
++        Err(UnifiedExecError::StdinDeliveryUnknown)
++    ));
++    // The next step selects only the local environment. Reading the original
++    // terminal must not redirect the poll to that environment.
++    manager
++        .process_store
++        .lock()
++        .await
++        .processes
++        .get_mut(&terminal.process_id)
++        .unwrap()
++        .environment_id = "previous-worker".to_string();
++    let resolved = manager.resolve_terminal(terminal.process_id).await.unwrap();
++    assert!(Arc::ptr_eq(&resolved.process, &terminal.process));
++    assert_eq!(resolved.environment_id, "previous-worker");
++    terminal
++        .process
++        .output_handles()
++        .output_buffer
++        .lock()
++        .await
++        .push_chunk(ExecOutputStream::Stdout, b"original output");
++    let poll = manager
++        .write_stdin(
++            &context,
++            WriteStdinRequest {
++                terminal: &resolved,
++                ..request("")
++            },
++        )
++        .await
++        .unwrap();
++    assert_eq!(poll.raw_output, CapturedStream::from("original output"));
++    assert_eq!(poll.process_id, Some(terminal.process_id));
++    assert_eq!(poll.event_call_id, terminal.call_id);
++    assert_eq!(poll.tool_cwd, None);
++    assert!(matches!(
++        cleanup.try_recv(),
++        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
++    ));
++    terminal.process.terminate();
++    manager.release_process_id(terminal.process_id).await;
++}
++
+ #[tokio::test(start_paused = true)]
+ async fn accepted_terminal_input_starts_the_output_window_immediately() {
+     let (context, terminal, _cleanup) =
+diff --git a/codex-rs/core/src/unified_exec/process_tests.rs b/codex-rs/core/src/unified_exec/process_tests.rs
+index 270a5f972b0ec185a1521804469fb9c5c7b91c1f..0be24e708923423ef9ddd3f119cdf354a39643c1 100644
+--- a/codex-rs/core/src/unified_exec/process_tests.rs
++++ b/codex-rs/core/src/unified_exec/process_tests.rs
+@@ -29,21 +29,43 @@ pub(super) enum Cleanup {
+
+ struct MockExecProcess {
+     process_id: ProcessId,
+-    write_response: WriteResponse,
+-    read_responses: Mutex<VecDeque<ReadResponse>>,
++    write_response: RpcStep<WriteStatus>,
++    read_responses: Mutex<VecDeque<RpcStep<ReadResponse>>>,
+     terminate_error: Option<String>,
+     wake_tx: watch::Sender<u64>,
+     cleanup: mpsc::UnboundedSender<Cleanup>,
+ }
+
++/// A lost response is ambiguous even if the RPC transport stays connected.
++#[derive(Clone)]
++pub(super) enum RpcStep<T> {
++    Reply(T),
++    Disconnect,
++    Stall,
++}
++
++impl<T> From<T> for RpcStep<T> {
++    fn from(value: T) -> Self {
++        Self::Reply(value)
++    }
++}
++
++impl<T> RpcStep<T> {
++    async fn resolve(self) -> Result<T, ExecServerError> {
++        match self {
++            Self::Reply(response) => Ok(response),
++            Self::Disconnect => Err(ExecServerError::Closed),
++            Self::Stall => std::future::pending().await,
++        }
++    }
++}
++
+ impl MockExecProcess {
+     async fn read(&self) -> Result<ReadResponse, ExecServerError> {
+-        Ok(self
+-            .read_responses
+-            .lock()
+-            .await
+-            .pop_front()
+-            .unwrap_or(ReadResponse {
++        let step = self.read_responses.lock().await.pop_front();
++        match step {
++            Some(step) => step.resolve().await,
++            None => Ok(ReadResponse {
+                 chunks: Vec::new(),
+                 next_seq: 1,
+                 exited: false,
+@@ -51,7 +73,8 @@ impl MockExecProcess {
+                 closed: false,
+                 failure: None,
+                 sandbox_denied: false,
+-            }))
++            }),
++        }
+     }
+
+     async fn terminate(&self) -> Result<(), ExecServerError> {
+@@ -86,7 +109,10 @@ impl ExecProcess for MockExecProcess {
+     }
+
+     fn write(&self, _chunk: Vec<u8>) -> ExecProcessFuture<'_, WriteResponse> {
+-        Box::pin(async { Ok(self.write_response.clone()) })
++        Box::pin(async {
++            let status = self.write_response.clone().resolve().await?;
++            Ok(WriteResponse { status })
++        })
+     }
+
+     fn signal(&self, _signal: ProcessSignal) -> ExecProcessFuture<'_, ()> {
+@@ -103,7 +129,7 @@ impl ExecProcess for MockExecProcess {
+ }
+
+ fn remote_start(
+-    write_status: WriteStatus,
++    write_status: impl Into<RpcStep<WriteStatus>>,
+     terminate_error: Option<String>,
+     sandbox_type: impl Into<Option<codex_sandboxing::SandboxType>>,
+ ) -> (StartedExecProcess, mpsc::UnboundedReceiver<Cleanup>) {
+@@ -112,9 +138,7 @@ fn remote_start(
+     let started = StartedExecProcess {
+         process: Arc::new(MockExecProcess {
+             process_id: "test-process".to_string().into(),
+-            write_response: WriteResponse {
+-                status: write_status,
+-            },
++            write_response: write_status.into(),
+             read_responses: Mutex::new(VecDeque::new()),
+             terminate_error,
+             wake_tx,
+@@ -137,7 +161,7 @@ pub(super) async fn remote_process(
+ }
+
+ pub(super) async fn remote_process_with_cleanup(
+-    write_status: WriteStatus,
++    write_status: impl Into<RpcStep<WriteStatus>>,
+     terminate_error: Option<String>,
+     sandbox_type: impl Into<Option<codex_sandboxing::SandboxType>>,
+ ) -> (UnifiedExecProcess, mpsc::UnboundedReceiver<Cleanup>) {
+@@ -259,10 +283,8 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
+         StartedExecProcess {
+             process: Arc::new(MockExecProcess {
+                 process_id: "test-process".to_string().into(),
+-                write_response: WriteResponse {
+-                    status: write_status,
+-                },
+-                read_responses: Mutex::new(VecDeque::from([ReadResponse {
++                write_response: write_status.into(),
++                read_responses: Mutex::new(VecDeque::from([RpcStep::Reply(ReadResponse {
+                     chunks: Vec::new(),
+                     next_seq: 1,
+                     exited: true,
+@@ -270,7 +292,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
+                     closed: true,
+                     failure: None,
+                     sandbox_denied: true,
+-                }])),
++                })])),
+                 terminate_error: None,
+                 wake_tx,
+                 cleanup: mpsc::unbounded_channel().0,
+@@ -317,6 +339,60 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
+     ));
+ }
+
++#[test_case::test_case(RpcStep::Stall; "withheld_reply")]
++#[test_case::test_case(RpcStep::Disconnect; "disconnected_without_replay")]
++#[tokio::test(start_paused = true)]
++async fn stalled_final_read_reports_incomplete_output_and_retains_transcript(
++    step: RpcStep<ReadResponse>,
++) {
++    let (cleanup, mut observed) = mpsc::unbounded_channel();
++    let process = UnifiedExecProcess::from_exec_server_started(
++        StartedExecProcess {
++            process: Arc::new(MockExecProcess {
++                process_id: "original-process".to_string().into(),
++                write_response: WriteStatus::StdinClosed.into(),
++                read_responses: Mutex::new(VecDeque::from([step])),
++                terminate_error: None,
++                wake_tx: watch::channel(0).0,
++                cleanup,
++            }),
++            sandbox_type: None,
++        },
++        OutputDrainPolicy::WaitForOutputClosure,
++    )
++    .await
++    .unwrap();
++    let output = process.output_handles();
++    output
++        .output_buffer
++        .lock()
++        .await
++        .push_chunk(ExecOutputStream::Stdout, b"retained");
++    output.collection_finished.cancel();
++    assert!(matches!(
++        process.write(b"input").await,
++        Err(UnifiedExecError::WriteToStdin)
++    ));
++    let start = tokio::time::Instant::now();
++    tokio::time::timeout(
++        std::time::Duration::from_secs(65),
++        output.output_closed.cancelled(),
++    )
++    .await
++    .expect("a missing reply must not keep output open indefinitely");
++    assert!(start.elapsed() >= std::time::Duration::from_secs(50));
++    assert!(
++        process
++            .failure_message()
++            .unwrap()
++            .contains("output is incomplete")
++    );
++    let buffers = output.output_buffer.lock().await;
++    assert_eq!(buffers.transcript.to_bytes(), b"retained");
++    assert_eq!(buffers.pending.to_bytes(), b"retained");
++    assert_eq!(observed.recv().await, Some(Cleanup::Terminate));
++}
++
+ #[tokio::test]
+ async fn remote_terminate_confirmed_updates_state_on_success_only() {
+     let process = remote_process(

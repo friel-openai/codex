@@ -1,0 +1,13 @@
+diff --git a/codex-rs/core/src/session/native_mail.rs b/codex-rs/core/src/session/native_mail.rs
+index 3a62952f23dcf4870cea19c1845c6e8045e25e56..e7cbd877285ced95565c6b3359dce87e1af29985 100644
+--- a/codex-rs/core/src/session/native_mail.rs
++++ b/codex-rs/core/src/session/native_mail.rs
+@@ -23,7 +23,7 @@ use serde::Deserialize;
+ use serde::Serialize;
+ use tracing::warn;
+
+-pub(super) fn is_mail_item(item: &ResponseItem) -> bool {
++pub(crate) fn is_mail_item(item: &ResponseItem) -> bool {
+     matches!(item, ResponseItem::AgentMessage { .. })
+         || (item.id().is_some_and(|id| id.starts_with("fco_mail_"))
+             && is_independent_thread_message(item))

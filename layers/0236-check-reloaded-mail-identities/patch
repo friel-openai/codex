@@ -1,0 +1,49 @@
+diff --git a/codex-rs/core/src/agent/control_lazy_target_tests.rs b/codex-rs/core/src/agent/control_lazy_target_tests.rs
+index bb46db523eb393a8f40aac012e3f6cb1621e780f..4e273a0abc14ec06fb457dfafa3dada5b8457b6a 100644
+--- a/codex-rs/core/src/agent/control_lazy_target_tests.rs
++++ b/codex-rs/core/src/agent/control_lazy_target_tests.rs
+@@ -171,12 +171,16 @@ async fn queue_only_delivery_restores_cold_indexed_recipient_without_starting_tu
+     .await
+     .expect("queue-only message should remain pending");
+     assert!(resumed.session.active_turn.lock().await.is_none());
+-    let communication = AgentMessage::Plaintext("queued after restart".to_string())
++    let mut communication = AgentMessage::Plaintext("queued after restart".to_string())
+         .into_communication(
+             AgentPath::root(),
+             child.metadata.agent_path.expect("recipient path"),
+             MessageDeliveryMode::QueueOnly,
+         );
++    communication.id = Some(ResponseItemId::with_suffix(
++        "amsg_mail",
++        &blake3::hash(receipt.submission_id.as_bytes()).to_hex()[..40],
++    ));
+     assert!(harness.manager.captured_ops().into_iter().any(|(id, op)| {
+         matches!(op, Op::InterAgentCommunication { communication: actual, start_options }
+             if id == child.thread_id && actual == communication && start_options.parent_turn_id.is_none())
+diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
+index d24545eb12065d64b78c2032e3453499593e5828..f4e08e2297148303207e33dc20b21cd8838a8ad3 100644
+--- a/codex-rs/core/src/agent/control_tests.rs
++++ b/codex-rs/core/src/agent/control_tests.rs
+@@ -2846,16 +2846,18 @@ async fn cancelled_v2_send_finishes_reload_registration() {
+             _ => None,
+         })
+         .collect();
+-    assert_eq!(
+-        messages,
+-        vec![InterAgentCommunication::new(
++    let mut expected = InterAgentCommunication::new(
+             AgentPath::root(),
+             child.metadata.agent_path.unwrap(),
+             Vec::new(),
+             "Message Type: NEW_TASK\nTask name: /root/worker\nSender: /root\nPayload:\nfollow-up after cancellation".to_string(),
+             /*trigger_turn*/ true,
+-        )],
+     );
++    expected.id = Some(ResponseItemId::with_suffix(
++        "amsg_mail",
++        &blake3::hash(receipt.submission_id.as_bytes()).to_hex()[..40],
++    ));
++    assert_eq!(messages, vec![expected]);
+ }
+
+ #[tokio::test]

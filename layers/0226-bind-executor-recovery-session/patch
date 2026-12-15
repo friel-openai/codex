@@ -1,0 +1,348 @@
+diff --git a/codex-rs/exec-server/src/client.rs b/codex-rs/exec-server/src/client.rs
+index a485bcf7336141bf0a4ee7407d19050eb03b4715..062e6e285172852f2bdaecbac689a1570af0fbd4 100644
+--- a/codex-rs/exec-server/src/client.rs
++++ b/codex-rs/exec-server/src/client.rs
+@@ -1177,15 +1177,21 @@ impl ExecServerClient {
+             } else {
+                 rpc_client.call(INITIALIZE_METHOD, &params).await?
+             };
+-            let session_id = self
+-                .inner
+-                .session_id
+-                .get_or_init(|| response.session_id.clone());
+-            if session_id != &response.session_id {
+-                return Err(ExecServerError::Protocol(format!(
+-                    "exec-server initialized an unexpected session {}",
+-                    response.session_id
+-                )));
++            // A freshly created client may also be resuming an existing session.
++            // Do not adopt a new session just because the local cache is empty.
++            if params
++                .resume_session_id
++                .as_ref()
++                .is_some_and(|expected| expected != &response.session_id)
++                || self
++                    .inner
++                    .session_id
++                    .get_or_init(|| response.session_id.clone())
++                    != &response.session_id
++            {
++                return Err(ExecServerError::Protocol(
++                    "exec-server initialized an unexpected session".to_string(),
++                ));
+             }
+             rpc_client
+                 .notify(INITIALIZED_METHOD, &serde_json::json!({}))
+@@ -1818,7 +1824,7 @@ impl ExecServerClient {
+         // An explicit resume can redirect notifications from running processes
+         // before initialize returns. Drain them immediately so a burst cannot
+         // fill the bounded event channel and block the initialize response.
+-        client.spawn_rpc_reader(&rpc_client, events_rx);
++        client.spawn_rpc_reader(&rpc_client, events_rx, /*resume_confirmed*/ None);
+         let initialize_response = client
+             .initialize_rpc(
+                 &rpc_client,
+@@ -4604,6 +4610,179 @@ mod tests {
+         server.await.expect("server task should finish");
+     }
+
++    #[test_case::test_case(true; "same_session")]
++    #[test_case::test_case(false; "wrong_session")]
++    #[tokio::test]
++    async fn resume_confirms_session_before_publishing_process_output(same_session: bool) {
++        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let websocket_url = format!("ws://{}", listener.local_addr().unwrap());
++        let (disconnect, disconnect_rx) = oneshot::channel();
++        let (finish, finish_rx) = oneshot::channel();
++        let server = tokio::spawn(async move {
++            let mut first = accept_websocket(&listener).await;
++            complete_websocket_initialize(&mut first, "original", None).await;
++            let JSONRPCMessage::Request(start) = read_jsonrpc_websocket(&mut first).await else {
++                panic!("expected process/start");
++            };
++            assert_eq!(start.method, EXEC_METHOD);
++            let params: ExecParams = serde_json::from_value(start.params.unwrap()).unwrap();
++            write_jsonrpc_websocket(
++                &mut first,
++                JSONRPCMessage::Response(JSONRPCResponse {
++                    id: start.id,
++                    result: serde_json::to_value(ExecResponse {
++                        process_id: params.process_id.clone(),
++                        sandbox_type: None,
++                    })
++                    .unwrap(),
++                }),
++            )
++            .await;
++            disconnect_rx.await.unwrap();
++            drop(first);
++
++            let mut next = accept_websocket(&listener).await;
++            let JSONRPCMessage::Request(init) = read_jsonrpc_websocket(&mut next).await else {
++                panic!("expected initialize");
++            };
++            assert_eq!(init.method, INITIALIZE_METHOD);
++            assert_eq!(init.params.unwrap()["resumeSessionId"], "original");
++            write_jsonrpc_websocket(
++                &mut next,
++                JSONRPCMessage::Notification(JSONRPCNotification {
++                    method: EXEC_OUTPUT_DELTA_METHOD.to_string(),
++                    params: Some(
++                        serde_json::to_value(ExecOutputDeltaNotification {
++                            process_id: params.process_id.clone(),
++                            seq: 1,
++                            stream: ExecOutputStream::Stdout,
++                            chunk: b"unconfirmed".to_vec().into(),
++                        })
++                        .unwrap(),
++                    ),
++                }),
++            )
++            .await;
++            // Wait for the reader to drain the notification before acknowledging initialize.
++            write_jsonrpc_websocket(
++                &mut next,
++                JSONRPCMessage::Request(codex_exec_server_protocol::JSONRPCRequest {
++                    id: codex_exec_server_protocol::RequestId::Integer(42),
++                    method: "test/barrier".to_string(),
++                    params: None,
++                    trace: None,
++                }),
++            )
++            .await;
++            assert!(matches!(
++                read_jsonrpc_websocket(&mut next).await,
++                JSONRPCMessage::Error(_)
++            ));
++            write_jsonrpc_websocket(
++                &mut next,
++                JSONRPCMessage::Response(JSONRPCResponse {
++                    id: init.id,
++                    result: serde_json::to_value(InitializeResponse {
++                        session_id: if same_session {
++                            "original"
++                        } else {
++                            "unrelated"
++                        }
++                        .to_string(),
++                        environment_info: None,
++                    })
++                    .unwrap(),
++                }),
++            )
++            .await;
++            if same_session {
++                assert!(matches!(read_jsonrpc_websocket(&mut next).await,
++                    JSONRPCMessage::Notification(n) if n.method == INITIALIZED_METHOD));
++                let JSONRPCMessage::Request(read) = read_jsonrpc_websocket(&mut next).await else {
++                    panic!("expected process/read");
++                };
++                assert_eq!(read.method, EXEC_READ_METHOD);
++                let read_params: crate::protocol::ReadParams =
++                    serde_json::from_value(read.params.unwrap()).unwrap();
++                assert_eq!(read_params.process_id, params.process_id);
++                assert_eq!(read_params.after_seq, Some(0));
++                write_jsonrpc_websocket(
++                    &mut next,
++                    JSONRPCMessage::Response(JSONRPCResponse {
++                        id: read.id,
++                        result: serde_json::to_value(ReadResponse {
++                            chunks: vec![ProcessOutputChunk {
++                                seq: 1,
++                                stream: ExecOutputStream::Stdout,
++                                chunk: b"retained".to_vec().into(),
++                            }],
++                            next_seq: 4,
++                            exited: true,
++                            exit_code: Some(7),
++                            closed: true,
++                            failure: None,
++                            sandbox_denied: false,
++                        })
++                        .unwrap(),
++                    }),
++                )
++                .await;
++            }
++            finish_rx.await.unwrap();
++        });
++
++        let client = LazyRemoteExecServerClient::new(
++            ExecServerTransportParams::WebSocketUrl {
++                websocket_url,
++                connect_timeout: Duration::from_secs(1),
++                initialize_timeout: Duration::from_secs(1),
++                http_headers: HeaderMap::new(),
++            },
++            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
++        );
++        let bound = client
++            .get()
++            .await
++            .unwrap()
++            .bind_current_transport(None)
++            .unwrap();
++        let session = bound
++            .start_process(
++                controlled_start_params(ProcessId::from("original-command")),
++                crate::ExecStartOptions::default(),
++            )
++            .await
++            .unwrap();
++        let mut events = session.subscribe_events();
++        disconnect.send(()).unwrap();
++        timeout(Duration::from_secs(2), async {
++            let first = events.recv().await.unwrap();
++            if same_session {
++                assert!(matches!(first, ExecProcessEvent::Output(chunk)
++                    if chunk.seq == 1 && chunk.chunk.as_ref() == b"retained"));
++                assert!(matches!(
++                    events.recv().await.unwrap(),
++                    ExecProcessEvent::Exited {
++                        seq: 2,
++                        exit_code: 7,
++                        ..
++                    }
++                ));
++                assert_eq!(
++                    events.recv().await.unwrap(),
++                    ExecProcessEvent::Closed { seq: 3 }
++                );
++            } else {
++                assert!(matches!(first, ExecProcessEvent::Failed(_)));
++            }
++            assert!(session.write(b"stale input".to_vec()).await.is_err());
++        })
++        .await
++        .unwrap();
++        finish.send(()).unwrap();
++        server.await.unwrap();
++    }
++
+     #[tokio::test]
+     async fn session_write_retries_same_write_id_after_recovery() {
+         let listener = TcpListener::bind("127.0.0.1:0")
+@@ -4724,8 +4903,10 @@ mod tests {
+         server.await.expect("server task should finish");
+     }
+
++    #[test_case::test_case(true; "same_session")]
++    #[test_case::test_case(false; "wrong_session")]
+     #[tokio::test]
+-    async fn explicit_resume_drains_notifications_before_initialize_response() {
++    async fn explicit_resume_drains_notifications_before_initialize_response(same_session: bool) {
+         let listener = TcpListener::bind("127.0.0.1:0")
+             .await
+             .expect("listener should bind");
+@@ -4770,7 +4951,12 @@ mod tests {
+                 JSONRPCMessage::Response(JSONRPCResponse {
+                     id: request.id,
+                     result: serde_json::to_value(InitializeResponse {
+-                        session_id: "session-1".to_string(),
++                        session_id: if same_session {
++                            "session-1"
++                        } else {
++                            "different-session"
++                        }
++                        .to_string(),
+                         environment_info: None,
+                     })
+                     .expect("initialize response should serialize"),
+@@ -4778,6 +4964,10 @@ mod tests {
+             )
+             .await;
+
++            if !same_session {
++                finish_rx.await.unwrap();
++                return;
++            }
+             let initialized = read_jsonrpc_websocket(&mut websocket).await;
+             match initialized {
+                 JSONRPCMessage::Notification(notification)
+@@ -4804,8 +4994,14 @@ mod tests {
+             }),
+         )
+         .await
+-        .expect("explicit resume should not time out")
+-        .expect("explicit resume should connect");
++        .expect("explicit resume should not time out");
++        if !same_session {
++            assert!(matches!(client, Err(ExecServerError::Protocol(_))));
++            finish_tx.send(()).unwrap();
++            server.await.unwrap();
++            return;
++        }
++        let client = client.expect("explicit resume should connect");
+         assert_eq!(client.session_id().as_deref(), Some("session-1"));
+
+         timeout(Duration::from_secs(1), initialized_rx)
+diff --git a/codex-rs/exec-server/src/client_recovery.rs b/codex-rs/exec-server/src/client_recovery.rs
+index 73a72d510e94ee4f0f88616fad8232fbf6ea3053..608a7f4c854a8469dd764de4442b57334b1a9bae 100644
+--- a/codex-rs/exec-server/src/client_recovery.rs
++++ b/codex-rs/exec-server/src/client_recovery.rs
+@@ -2,6 +2,7 @@ use std::collections::hash_map::DefaultHasher;
+ use std::hash::Hash;
+ use std::hash::Hasher;
+ use std::sync::Arc;
++use std::sync::atomic::AtomicBool;
+ use std::sync::atomic::Ordering;
+ use std::time::Duration;
+
+@@ -581,7 +582,8 @@ impl Inner {
+         // to this connection during initialize. Drain them immediately so a
+         // burst cannot fill the bounded event channel and block the initialize
+         // response behind it.
+-        client.spawn_rpc_reader(&rpc_client, events_rx);
++        let resume_confirmed = Arc::new(AtomicBool::new(false));
++        client.spawn_rpc_reader(&rpc_client, events_rx, Some(Arc::clone(&resume_confirmed)));
+         *stage = "initialize";
+         client
+             .initialize_rpc(
+@@ -591,6 +593,7 @@ impl Inner {
+                 Some(registry_retry_attempt),
+             )
+             .await?;
++        resume_confirmed.store(true, Ordering::Release);
+
+         Ok((rpc_client, attempt_permit, executor_registration_id))
+     }
+@@ -679,6 +682,7 @@ impl ExecServerClient {
+         &self,
+         rpc_client: &Arc<RpcClient>,
+         mut events_rx: mpsc::Receiver<RpcClientEvent>,
++        resume_confirmed: Option<Arc<AtomicBool>>,
+     ) {
+         let inner = Arc::downgrade(&self.inner);
+         let rpc_inbound_request_slots = Arc::clone(&self.inner.rpc_inbound_request_slots);
+@@ -692,6 +696,12 @@ impl ExecServerClient {
+                 else {
+                     return;
+                 };
++                // Drain the socket while initialize is pending, but never let an
++                // unconfirmed session publish output or use an existing approval.
++                // recover_processes reads from the last confirmed sequence.
++                let confirmed = resume_confirmed
++                    .as_ref()
++                    .is_none_or(|ready| ready.load(Ordering::Acquire));
+                 match event {
+                     RpcClientEvent::Request {
+                         request,
+@@ -784,7 +794,7 @@ impl ExecServerClient {
+                             && request.host.len() <= MAX_NETWORK_POLICY_HOST_BYTES
+                             && !request.host.chars().any(char::is_control)
+                             && !request.host.chars().any(char::is_whitespace);
+-                        let session = (process_id_valid && host_valid)
++                        let session = (confirmed && process_id_valid && host_valid)
+                             .then(|| inner.get_session(&process_id))
+                             .flatten();
+                         let controller = session
+@@ -912,6 +922,9 @@ impl ExecServerClient {
+                         tokio::spawn(task.instrument(task_span));
+                     }
+                     RpcClientEvent::Notification(notification) => {
++                        if !confirmed {
++                            continue;
++                        }
+                         if let Err(error) = handle_server_notification(&inner, notification).await {
+                             rpc_client.close_transport().await;
+                             inner.request_recovery(

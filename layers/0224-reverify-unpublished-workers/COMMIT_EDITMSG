@@ -1,0 +1,3 @@
+Allow fresh worker verification after interrupted MCP publication
+
+A verified tool request commits a view before the next model step. If publication is cancelled or a second verified worker supersedes it, discard the captured view without permanently rejecting its selected registration. Require a current account, the original policy and registration, and a new instruction check. Distinguish a successful verification from a settings change so a pending policy update still blocks retry.

@@ -1,0 +1,5 @@
+Keep verified registry selection on independent forks after restart
+
+frodex.fork_thread inherits live bindings without startup discovery. It used to save an implicit worker as a permanent owner refusal. Keep implicit_selection only when the source and fork checkpoint agree and each deferred worker still has its original verifier. Cold startup must verify the worker again.
+
+Exercise both fork entry points, a compacted checkpoint, an unregistered explicit worker and a new turn on the same saved ID.
