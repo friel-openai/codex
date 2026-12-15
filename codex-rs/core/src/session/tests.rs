@@ -5589,6 +5589,7 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren
 -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
     let mut config = crate::config::test_config().await;
+    config.model_catalog = Some(codex_models_manager::bundled_models_response()?);
     config.codex_home = home.path().join("codex-home").abs();
     config.cwd = config.codex_home.abs();
     std::fs::create_dir_all(&config.codex_home)?;
