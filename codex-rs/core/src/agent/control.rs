@@ -429,7 +429,7 @@ impl LocalAgentControl {
         &self,
         agent_id: ThreadId,
         state: &Arc<ThreadManagerState>,
-        communication: InterAgentCommunication,
+        mut communication: InterAgentCommunication,
         context: AgentCommunicationContext,
         start_options: TurnStartOptions,
     ) -> CodexResult<String> {
@@ -464,12 +464,50 @@ impl LocalAgentControl {
                 if thread.is_none() {
                     self.runtime.ensure_agent_known(agent_id)?;
                 }
-                let submission_id = Uuid::now_v7().to_string();
-                self.runtime.mailboxes.enqueue(
+                let mut submission_id = Uuid::now_v7().to_string();
+                let db = match thread {
+                    Some(thread) => thread.session.native_mail_db().await?,
+                    None if self.runtime.registry.evicted_ephemeral(agent_id) == Some(true) => None,
+                    None => {
+                        let db = state.state_db().await;
+                        if db.is_none()
+                            && state
+                                .thread_store
+                                .as_any()
+                                .is::<codex_thread_store::LocalThreadStore>()
+                        {
+                            return Err(CodexErr::Fatal(
+                                "Evicted recipient has no durable inbox.".into(),
+                            ));
+                        }
+                        db
+                    }
+                };
+                if let Some(db) = &db {
+                    let receipt = crate::session::native_mail::accept(
+                        db,
+                        agent_id,
+                        self.session_id(),
+                        &mut communication,
+                        Some(&context),
+                        &submission_id,
+                    )
+                    .await?;
+                    submission_id = receipt.id;
+                    if !receipt.inserted {
+                        return Ok(submission_id);
+                    }
+                }
+                if let Err(error) = self.runtime.mailboxes.enqueue(
                     agent_id,
                     Some(submission_id.clone()),
                     vec![crate::PendingAgentMessage::new(communication, publish())],
-                )?;
+                ) {
+                    if db.is_none() {
+                        return Err(error);
+                    }
+                    warn!("recipient mailbox closed after durable mail acceptance");
+                }
                 match last_task_message {
                     Some(message) => self
                         .runtime
@@ -496,6 +534,19 @@ impl LocalAgentControl {
             Some(guard) => Some(guard),
             None => self.runtime.pin_v2_residency(&thread).await?,
         };
+        let receipt = thread
+            .session
+            .accept_native_mail(
+                &mut communication,
+                Some(&context),
+                &crate::session::new_submission_id(),
+            )
+            .await?;
+        if let Some(receipt) = &receipt
+            && !receipt.inserted
+        {
+            return Ok(receipt.id.clone());
+        }
         let delivery = publish();
         let result = submit_loaded_agent_communication(
             agent_id,
@@ -504,7 +555,14 @@ impl LocalAgentControl {
             log_content.as_deref(),
             start_options,
             |op, parent_turn_id, root_turn_id| {
-                state.send_pinned_op(&thread, op, parent_turn_id, root_turn_id, guard, delivery)
+                state.send_pinned_op(
+                    &thread,
+                    op,
+                    parent_turn_id,
+                    root_turn_id,
+                    guard,
+                    Some(crate::session::native_mail::MailSubmission { delivery, receipt }),
+                )
             },
         )
         .await;
