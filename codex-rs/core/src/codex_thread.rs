@@ -662,7 +662,7 @@ impl CodexThread {
 
     pub async fn submit_with_trace(
         &self,
-        op: Op,
+        mut op: Op,
         trace: Option<W3cTraceContext>,
     ) -> CodexResult<String> {
         // Use the same admission guard as MAv2 sends, retaining it through dispatch.
@@ -675,14 +675,29 @@ impl CodexThread {
         } else {
             None
         };
+        let receipt = if let Op::InterAgentCommunication { communication, .. } = &mut op {
+            self.session
+                .accept_native_mail(communication, None, &crate::session::new_submission_id())
+                .await?
+        } else {
+            None
+        };
+        if let Some(receipt) = &receipt
+            && !receipt.inserted
+        {
+            return Ok(receipt.id.clone());
+        }
         self.io
             .submit_with_trace(
                 op,
                 trace,
                 /*parent_turn_id*/ None,
                 /*root_turn_id*/ None,
-                residency_guard,
-                /*message_delivery*/ None,
+                residency_guard.map(Arc::new),
+                receipt.map(|receipt| crate::session::native_mail::MailSubmission {
+                    delivery: None,
+                    receipt: Some(receipt),
+                }),
             )
             .await
     }
@@ -1396,7 +1411,7 @@ impl CodexThread {
         // mixed history and multipart/encrypted items on the raw injection path.
         if !config.multi_agent_v2.disable_native_tools
             && !items.is_empty()
-            && let Some(messages) = plaintext_agent_messages(&items)
+            && let Some(mut messages) = plaintext_agent_messages(&items)
             && match self.multi_agent_version() {
                 Some(version) => version,
                 None => self.session.resolve_multi_agent_version_for_model(
@@ -1406,20 +1421,38 @@ impl CodexThread {
             }
             .uses_v2_runtime()
         {
-            // Keep capacity eviction out between individual submissions. Each
-            // submission retains its own pin through dispatch after this batch returns.
-            let _batch_residency = self
+            // One pin covers the whole commit and each queued submission. Acquiring
+            // another read lock here could deadlock a pending ownership transfer.
+            let pin = self
                 .session
                 .services
                 .local_agent_runtime
                 .pin_v2_residency(self)
-                .await?;
+                .await?
+                .map(Arc::new);
+            let receipts = self.session.accept_client_mail(&mut messages).await?;
+            let mut receipts = receipts.into_iter().flatten();
             for communication in messages {
-                self.submit(Op::InterAgentCommunication {
-                    communication,
-                    start_options: TurnStartOptions::default(),
-                })
-                .await?;
+                let receipt = receipts.next();
+                if receipt.as_ref().is_some_and(|receipt| !receipt.inserted) {
+                    continue;
+                }
+                self.io
+                    .submit_with_trace(
+                        Op::InterAgentCommunication {
+                            communication,
+                            start_options: TurnStartOptions::default(),
+                        },
+                        None,
+                        None,
+                        None,
+                        pin.clone(),
+                        receipt.map(|receipt| crate::session::native_mail::MailSubmission {
+                            delivery: None,
+                            receipt: Some(receipt),
+                        }),
+                    )
+                    .await?;
             }
             return Ok(());
         }
@@ -1432,14 +1465,69 @@ impl CodexThread {
         &self,
         items: Vec<impl Into<InjectedResponseItem>>,
     ) -> CodexResult<()> {
-        let items: Vec<InjectedResponseItem> = items.into_iter().map(Into::into).collect();
+        let mut items: Vec<InjectedResponseItem> = items.into_iter().map(Into::into).collect();
         let agent_mail = items
             .iter()
             .all(|item| item.retention == ItemRetention::Unspecified)
-            && plaintext_agent_messages(items.iter().map(|item| &item.item)).is_some();
+            .then(|| plaintext_agent_messages(items.iter().map(|item| &item.item)))
+            .flatten();
+        let is_mail = agent_mail.is_some();
+        if let Some(mut messages) = agent_mail
+            && !messages.is_empty()
+            && !self
+                .session
+                .get_config()
+                .await
+                .multi_agent_v2
+                .disable_native_tools
+        {
+            for item in &items {
+                validate_injected_response_item(&item.item)?;
+            }
+            // Resolve the recipient's history and policy before committing the batch.
+            let turn = self.session.history_injection_context().await?;
+            let Some(accepted) = self.session.accept_client_mail(&mut messages).await? else {
+                let through = self
+                    .session
+                    .inject_client_response_items(items, &turn)
+                    .await?;
+                return self
+                    .session
+                    .checkpoint_client_injection(Some(through))
+                    .await;
+            };
+            items = items
+                .into_iter()
+                .zip(messages)
+                .zip(accepted)
+                .filter_map(|((mut item, message), receipt)| {
+                    item.item.set_id(message.id);
+                    receipt.inserted.then_some(item)
+                })
+                .collect();
+            if items.is_empty() {
+                return Ok(());
+            }
+            // A client retry with fresh IDs must not duplicate a committed batch.
+            // An interrupted publication leaves the original IDs in the inbox.
+            let published: CodexResult<()> = async {
+                let through = self
+                    .session
+                    .inject_client_response_items(items, &turn)
+                    .await?;
+                self.session
+                    .checkpoint_client_injection(Some(through))
+                    .await
+            }
+            .await;
+            if let Err(error) = published {
+                tracing::warn!(%error, "native mail accepted but immediate publication failed");
+            }
+            return Ok(());
+        }
         let recorded_through = self.record_injected_items(items).await?;
         self.session
-            .checkpoint_client_injection(agent_mail.then_some(recorded_through))
+            .checkpoint_client_injection(is_mail.then_some(recorded_through))
             .await?;
         Ok(())
     }

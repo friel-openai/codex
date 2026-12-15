@@ -27,14 +27,11 @@ pub(crate) const DEFAULT_WAIT_TIMEOUT_MS: i64 = 30_000;
 pub(crate) const MAX_WAIT_TIMEOUT_MS: i64 = HARD_MAX_MULTI_AGENT_V2_TIMEOUT_MS;
 
 pub(crate) fn message_source_tool_call_id(
-    session: &Session,
+    _session: &Session,
     call_id: &ToolCallId,
 ) -> Option<ToolCallId> {
-    session
-        .services
-        .rollout_thread_trace
-        .is_enabled()
-        .then(|| call_id.clone())
+    // Mail idempotency must not depend on diagnostic tracing.
+    Some(call_id.clone())
 }
 
 pub(crate) fn function_arguments(payload: ToolPayload) -> Result<String, FunctionCallError> {

@@ -230,9 +230,17 @@ mod continuity_restoration_tests;
 mod request_restoration_tests;
 
 async fn test_config_with_cli_overrides(
-    mut cli_overrides: Vec<(String, TomlValue)>,
+    cli_overrides: Vec<(String, TomlValue)>,
 ) -> (TempDir, Config) {
     let home = TempDir::new().expect("create temp dir");
+    let config = test_config_for_home(home.path(), cli_overrides).await;
+    (home, config)
+}
+
+async fn test_config_for_home(
+    home: &std::path::Path,
+    mut cli_overrides: Vec<(String, TomlValue)>,
+) -> Config {
     cli_overrides.push((
         "model".to_string(),
         TomlValue::String("gpt-5.5".to_string()),
@@ -242,13 +250,12 @@ async fn test_config_with_cli_overrides(
         "features.api_key_model_discovery".to_string(),
         TomlValue::Boolean(false),
     ));
-    let config = ConfigBuilder::without_managed_config_for_tests()
-        .codex_home(home.path().to_path_buf())
+    ConfigBuilder::without_managed_config_for_tests()
+        .codex_home(home.to_path_buf())
         .cli_overrides(cli_overrides)
         .build()
         .await
-        .expect("load default test config");
-    (home, config)
+        .expect("load default test config")
 }
 
 async fn test_config() -> (TempDir, Config) {
@@ -308,7 +315,18 @@ fn captured_op_matches(actual: &(ThreadId, Op), expected: &(ThreadId, Op)) -> bo
                 communication: expected,
                 ..
             },
-        ) => actual == expected,
+        ) => {
+            let mut expected = expected.clone();
+            if expected.id.is_none()
+                && actual
+                    .id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("amsg_mail_"))
+            {
+                expected.id.clone_from(&actual.id);
+            }
+            actual == &expected
+        }
         _ => false,
     }
 }
@@ -2281,6 +2299,248 @@ async fn send_input_submits_user_message() {
 }
 
 #[tokio::test]
+async fn rejected_native_mail_batch_publishes_no_prefix() -> anyhow::Result<()> {
+    let (home, mut config) = test_config().await;
+    config.features.enable(Feature::MultiAgentV2).unwrap();
+    config.features.enable(Feature::Sqlite).unwrap();
+    let harness = AgentControlHarness::new_with_config(home, config).await;
+    let (id, recipient) = harness.start_paginated_thread().await;
+    let message = |text: &str| {
+        let mut mail = InterAgentCommunication::new(
+            AgentPath::root().join("peer").unwrap(),
+            AgentPath::root(),
+            vec![],
+            text.to_string(),
+            false,
+        );
+        mail.id = Some(ResponseItemId::with_suffix("amsg", "one-call"));
+        mail.to_model_input_item()
+    };
+    let db = recipient.session.state_db().unwrap();
+    assert!(
+        recipient
+            .inject_response_items(vec![message("original"), message("conflict")])
+            .await
+            .is_err()
+    );
+    assert!(db.thread_queue().pending_native_mail(id).await?.is_empty());
+    recipient
+        .inject_response_items(vec![message("original"), message("original")])
+        .await?;
+    recipient
+        .inject_response_items(vec![message("original")])
+        .await?;
+    assert_eq!(db.thread_queue().pending_native_mail(id).await?.len(), 1);
+    recipient.shutdown_and_wait().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_mail_crash_after_ack_restores_paginated_recipient() -> anyhow::Result<()> {
+    const CHILD_HOME: &str = "CODEX_TEST_NATIVE_INBOX_DIRECTORY";
+    const EXIT_AFTER_ACK: i32 = 91;
+    let mail = InterAgentCommunication::new(
+        AgentPath::root().join("child").expect("path"),
+        AgentPath::root(),
+        vec![],
+        "same body, two calls".into(),
+        false,
+    );
+    let context = |sender, call: &str| AgentCommunicationContext {
+        kind: AgentCommunicationKind::Message,
+        sender_thread_id: sender,
+        source_tool_call_id: Some(call.into()),
+    };
+    if let Some(dir) = std::env::var_os(CHILD_HOME) {
+        let dir = std::path::PathBuf::from(dir);
+        let config = test_config_for_home(&dir, Vec::new()).await;
+        let harness = AgentControlHarness::new_with_config(TempDir::new_in(&dir)?, config).await;
+        let (id, recipient) = harness.start_paginated_thread().await;
+        let session = &recipient.session;
+        let control = session
+            .services
+            .local_agent_runtime
+            .control(session.session_id());
+        let sender = ThreadId::new();
+        let mut receipts = Vec::new();
+        for call in ["one", "two"] {
+            receipts.push(
+                control
+                    .send_inter_agent_communication(
+                        id,
+                        mail.clone(),
+                        context(sender, call),
+                        Default::default(),
+                    )
+                    .await?,
+            );
+        }
+        std::fs::write(
+            dir.join("accepted.json"),
+            serde_json::to_vec(&(id, sender, recipient.rollout_path().unwrap(), receipts))?,
+        )?;
+        // Deliberately skip session shutdown, destructor cleanup and queue drain.
+        std::process::exit(EXIT_AFTER_ACK);
+    }
+    let home = TempDir::new()?;
+    let status = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "agent::control::tests::native_mail_crash_after_ack_restores_paginated_recipient",
+        ])
+        .env(CHILD_HOME, home.path())
+        .status()?;
+    assert_eq!(status.code(), Some(EXIT_AFTER_ACK));
+    let (id, sender, path, receipts): (ThreadId, ThreadId, std::path::PathBuf, Vec<String>) =
+        serde_json::from_slice(&std::fs::read(home.path().join("accepted.json"))?)?;
+    assert_ne!(receipts[0], receipts[1]);
+    let config = test_config_for_home(home.path(), Vec::new()).await;
+    let harness = AgentControlHarness::new_with_config(home, config).await;
+    let saved = LocalThreadStore::new(
+        LocalThreadStoreConfig::from_config(&harness.config),
+        harness.state_db.clone(),
+    )
+    .load_latest_model_context(LoadThreadHistoryParams {
+        thread_id: id,
+        include_archived: false,
+    })
+    .await?;
+    let reopened = harness
+        .manager
+        .resume_thread_with_history(
+            harness.config.clone(),
+            InitialHistory::Resumed(ResumedHistory {
+                conversation_id: id,
+                history_revision: saved.revision,
+                history: Arc::new(saved.items),
+                rollout_path: Some(path),
+            }),
+            AuthManager::from_auth_for_testing(CodexAuth::from_api_key("dummy")),
+            None,
+            ClientMcpExtensions::default(),
+        )
+        .await?;
+    let session = &reopened.thread.session;
+    let control = session
+        .services
+        .local_agent_runtime
+        .control(session.session_id());
+    assert_eq!(
+        control
+            .send_inter_agent_communication(id, mail, context(sender, "one"), Default::default())
+            .await?,
+        receipts[0]
+    );
+    let pending = session.input_queue.drain_mailbox().await;
+    assert_eq!(pending.len(), 2);
+    assert_ne!(pending[0].communication.id, pending[1].communication.id);
+    assert!(
+        pending
+            .iter()
+            .all(|entry| !entry.communication.trigger_turn)
+    );
+    assert!(session.active_turn.lock().await.is_none());
+    reopened.thread.shutdown_and_wait().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_mail_restores_unread_once_after_losing_the_session_queue() -> anyhow::Result<()> {
+    let harness = AgentControlHarness::new().await;
+    let root = harness
+        .manager
+        .start_thread(StartThreadOptions {
+            history_mode: Some(ThreadHistoryMode::Legacy),
+            ..StartThreadOptions::new(harness.config.clone())
+        })
+        .await?;
+    let id = root.thread_id;
+    let session = &root.thread.session;
+    let control = session
+        .services
+        .local_agent_runtime
+        .control(session.session_id());
+    let context = AgentCommunicationContext {
+        kind: AgentCommunicationKind::Message,
+        sender_thread_id: ThreadId::new(),
+        source_tool_call_id: Some("one-call".into()),
+    };
+    let mail = InterAgentCommunication::new(
+        AgentPath::root().join("worker").expect("path"),
+        AgentPath::root(),
+        vec![],
+        "accepted before restart".to_string(),
+        false,
+    );
+    let first = control
+        .send_inter_agent_communication(id, mail.clone(), context.clone(), Default::default())
+        .await?;
+    let repeated = control
+        .send_inter_agent_communication(id, mail.clone(), context.clone(), Default::default())
+        .await?;
+    assert_eq!(first, repeated);
+    let db = session.state_db().expect("durable mailbox");
+    let pending = db.thread_queue().pending_native_mail(id).await?;
+    assert_eq!(pending.len(), 1);
+    let path = root.thread.rollout_path().expect("materialized before ack");
+    let mut conflict = mail.clone();
+    conflict.content = "changed".into();
+    assert!(
+        control
+            .send_inter_agent_communication(id, conflict, context.clone(), Default::default(),)
+            .await
+            .is_err()
+    );
+    // Lose the in-memory copy after drain, before any history write.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !session.input_queue.has_pending_mailbox_items().await {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    assert_eq!(session.input_queue.drain_mailbox().await.len(), 1);
+    root.thread.shutdown_and_wait().await?;
+    harness.manager.remove_thread(&id).await;
+    let reopened = harness
+        .manager
+        .resume_legacy_thread_from_rollout(
+            harness.config.clone(),
+            path,
+            AuthManager::from_auth_for_testing(CodexAuth::from_api_key("dummy")),
+            None,
+            ClientMcpExtensions::default(),
+        )
+        .await?;
+    assert_eq!(reopened.thread_id, id);
+    let session = &reopened.thread.session;
+    let mut restored = session.input_queue.drain_mailbox().await;
+    assert_eq!(restored.len(), 1);
+    let restored = restored.pop().unwrap().communication;
+    assert_eq!(restored.content, mail.content);
+    assert_eq!(restored.id.as_deref(), Some(pending[0].0.as_str()));
+    assert!(!restored.trigger_turn);
+    assert!(session.active_turn.lock().await.is_none());
+    let turn = session.new_default_turn().await;
+    session
+        .record_inter_agent_communication(&turn, turn.model_info(), restored)
+        .await;
+    assert!(db.thread_queue().pending_native_mail(id).await?.is_empty());
+    let control = session
+        .services
+        .local_agent_runtime
+        .control(session.session_id());
+    assert_eq!(
+        control
+            .send_inter_agent_communication(id, mail, context, Default::default(),)
+            .await?,
+        first
+    );
+    assert!(!session.input_queue.has_pending_mailbox_items().await);
+    reopened.thread.shutdown_and_wait().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn send_inter_agent_communication_without_turn_queues_message_without_triggering_turn() {
     let harness = AgentControlHarness::new().await;
     let (thread_id, thread) = harness.start_thread().await;
@@ -2400,6 +2660,38 @@ async fn evicted_v2_child() -> (AgentControlHarness, LocalAgentControl, ThreadId
     );
 
     (harness, control, parent_id, child)
+}
+
+#[tokio::test]
+async fn closed_eviction_mailbox_keeps_committed_native_mail_receipt() -> anyhow::Result<()> {
+    let (harness, control, parent_id, child) = evicted_v2_child().await;
+    control.runtime.mailboxes.close();
+    let request = || SendRequest {
+        caller: parent_id,
+        target: AgentTarget::Id(child.thread_id),
+        resume_config: harness.config.clone(),
+        input: AgentInput::Message {
+            message: AgentMessage::Plaintext("accepted on shutdown".into()),
+            mode: MessageDeliveryMode::QueueOnly,
+            source_tool_call_id: Some("receipt-test".into()),
+        },
+        start_options: Default::default(),
+    };
+    let first = control.send(request()).await?;
+    assert_eq!(
+        control.send(request()).await?.submission_id,
+        first.submission_id
+    );
+    let db = harness.state_db.as_ref().unwrap();
+    assert_eq!(
+        db.thread_queue()
+            .pending_native_mail(child.thread_id)
+            .await?
+            .len(),
+        1
+    );
+    assert_thread_not_loaded(&harness.manager, child.thread_id).await;
+    Ok(())
 }
 
 #[tokio::test]

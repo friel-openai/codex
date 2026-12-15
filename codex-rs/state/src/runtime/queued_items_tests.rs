@@ -22,6 +22,85 @@ async fn runtime_with_thread() -> (Arc<StateRuntime>, ThreadId) {
 }
 
 #[tokio::test]
+async fn native_mail_acceptance_survives_reopen_and_never_enters_user_queue() {
+    let (runtime, thread) = runtime_with_thread().await;
+    let other = ThreadId::new();
+    let queue = runtime.thread_queue();
+    let (a, b) = tokio::join!(
+        queue.accept_native_mail(thread, "first", "one", &[1; 32], "payload"),
+        queue.accept_native_mail(thread, "first", "one", &[1; 32], "payload"),
+    );
+    assert_ne!(a.unwrap(), b.unwrap());
+    assert!(
+        queue
+            .accept_native_mail(thread, "second", "two", &[2; 32], "payload")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(queue.list_page(thread, 0, 10).await.unwrap().is_empty());
+    assert!(!queue.delete(thread, "first").await.unwrap());
+    let config = runtime.sqlite().clone();
+    drop(runtime);
+    let reopened = StateRuntime::init(config, "test-provider".into())
+        .await
+        .unwrap();
+    let queue = reopened.thread_queue();
+    queue.confirm_native_mail(other, "first").await.unwrap();
+    let pending = queue.pending_native_mail(thread).await.unwrap();
+    assert_eq!(pending[0].0, "first");
+    assert_eq!(pending[1].0, "second");
+    queue.confirm_native_mail(thread, "first").await.unwrap();
+    assert_eq!(
+        queue
+            .accept_native_mail(thread, "first", "retry", &[1; 32], "payload")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("one")
+    );
+    assert!(
+        queue
+            .accept_native_mail(thread, "first", "retry", &[3; 32], "other")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        queue.pending_native_mail(thread).await.unwrap(),
+        pending[1..]
+    );
+    queue.delete_thread_queue(thread).await.unwrap();
+    assert!(queue.pending_native_mail(thread).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn conflicting_native_mail_rolls_back_the_entire_batch() {
+    let (runtime, thread) = runtime_with_thread().await;
+    let queue = runtime.thread_queue();
+    let message = |index: u8| NativeMail {
+        message_id: "same-id".into(),
+        submission_id: index.to_string(),
+        fingerprint: [index; 32],
+        payload: index.to_string(),
+    };
+    assert!(
+        queue
+            .accept_native_mail_batch(thread, &[message(1), message(2)])
+            .await
+            .is_err()
+    );
+    assert!(queue.pending_native_mail(thread).await.unwrap().is_empty());
+    assert_eq!(
+        queue
+            .accept_native_mail_batch(thread, &[message(2), message(2)])
+            .await
+            .unwrap(),
+        vec![None, Some("2".into())]
+    );
+    assert_eq!(queue.pending_native_mail(thread).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn competing_runtimes_preserve_fifo_queue_order() {
     let (runtime, thread_id) = runtime_with_thread().await;
     let other = StateRuntime::init(runtime.sqlite().clone(), "test-provider".to_string())

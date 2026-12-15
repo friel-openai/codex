@@ -50,7 +50,14 @@ pub(super) struct AcceptedUserInputResponse {
     /// Order reserved when the host accepts this response.
     pub(super) acceptance_order: u64,
     /// Dropping the waiter detaches the session's history append.
-    pub(super) recording: Option<JoinHandle<()>>,
+    pub(super) recording: Option<JoinHandle<bool>>,
+}
+
+/// An append can finish in its first poll. A failed append must not look
+/// like a successful synchronous write when confirming a durable receipt.
+pub(super) enum ReviewWrite {
+    Finished(bool),
+    Pending(JoinHandle<bool>),
 }
 
 impl AcceptedUserInputResponse {
@@ -233,7 +240,7 @@ impl Session {
     pub(super) async fn start_retained_context(
         &self,
         mut event: RetainedContextEvent,
-    ) -> Option<JoinHandle<()>> {
+    ) -> Option<JoinHandle<bool>> {
         // Share the checkpoint persistence lock so a fact cannot land on the wrong side
         // of the checkpoint/suffix boundary. Ephemeral threads use the same live state.
         let guard = thread_settings::acquire_owned_persistence_lock(self).await;
@@ -250,7 +257,10 @@ impl Session {
         };
         let item = RolloutItem::RetainedContext(event);
         if let Some(write) = write {
-            return self.start_review_write(vec![item], write, Some(guard), persistence);
+            return match self.start_review_write(vec![item], write, Some(guard), persistence) {
+                ReviewWrite::Finished(_) => None,
+                ReviewWrite::Pending(task) => Some(task),
+            };
         }
         self.persist_rollout_items_locked(&[item]).await;
         None
@@ -284,12 +294,12 @@ impl Session {
         token: TaskTrackerToken,
         settings: Option<OwnedSemaphorePermit>,
         persistence: OwnedMutexGuard<PersistenceRepairState>,
-    ) -> Option<JoinHandle<()>> {
+    ) -> ReviewWrite {
         if self.persistence_restart_required() {
             tracing::error!(
                 "failed to record rollout items: thread persistence requires a restart"
             );
-            return None;
+            return ReviewWrite::Finished(false);
         }
         let live_thread = self.live_thread().cloned();
         let runtime = self.services.local_agent_runtime.clone();
@@ -299,13 +309,13 @@ impl Session {
             let _settings = settings;
             // A cancelled caller must not let repair attach a writer until this append finishes.
             let _persistence = persistence;
-            Self::append_rollout_items(live_thread.as_ref(), &runtime, thread_id, &items).await;
+            Self::append_rollout_items(live_thread.as_ref(), &runtime, thread_id, &items).await
         });
         // Reserve the writer's queue position even if this poll exhausted its Tokio budget.
-        tokio::task::unconstrained(append.as_mut())
-            .now_or_never()
-            .is_none()
-            .then(|| tokio::spawn(append))
+        match tokio::task::unconstrained(append.as_mut()).now_or_never() {
+            Some(saved) => ReviewWrite::Finished(saved),
+            None => ReviewWrite::Pending(tokio::spawn(append)),
+        }
     }
 
     pub(crate) fn track_code_mode_message(&self) -> Option<TaskTrackerToken> {

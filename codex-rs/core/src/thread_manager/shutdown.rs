@@ -300,7 +300,13 @@ impl ThreadManagerState {
         let saved = writer.append_items(&items).await;
         // Shutdown flushes pending items and always releases the acquired writer.
         saved.and(writer.shutdown().await)?;
+        let db = self.state_db().await;
         for result in results {
+            if let (Some(db), Some(id)) = (&db, result.id.as_ref())
+                && let Err(error) = db.thread_queue().confirm_native_mail(parent, id).await
+            {
+                tracing::warn!(%error, "retaining evicted parent mail for reconciliation");
+            }
             if let Some(write) = result.consumed(parent) {
                 write.confirm();
             }

@@ -261,14 +261,15 @@ impl Session {
         let (items, images) = self
             .prepare_input_items(turn_context, turn_context.model_info(), items)
             .await?;
-        Ok(self
-            .record_prepared_conversation_items(
-                turn_context,
-                turn_context.model_info(),
-                items,
-                images,
-            )
-            .await)
+        self.record_prepared_items(
+            turn_context,
+            turn_context.model_info(),
+            items,
+            images,
+            None,
+            None,
+        )
+        .await
     }
 
     pub(crate) fn annotate_client_response_item(

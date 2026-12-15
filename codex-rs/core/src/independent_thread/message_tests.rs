@@ -104,6 +104,31 @@ fn idle_delivery_preserves_destination_and_persists_attribution(
         let saved_json = serde_json::to_string(&saved)?;
         assert!(saved_json.contains("handoff-marker"));
         assert!(saved_json.contains(&host.source.thread_id.to_string()));
+        assert!(saved_json.contains(receipt["message_id"].as_str().unwrap()));
+        let queue = host.destination.thread.session.state_db().unwrap();
+        assert!(
+            queue
+                .thread_queue()
+                .pending_native_mail(host.destination.thread_id)
+                .await?
+                .is_empty()
+        );
+        let retry = host
+            .send(host.destination.thread_id, "handoff-marker")
+            .await?;
+        assert_eq!(retry["status"], "accepted");
+        assert!(retry["turn_id"].is_null());
+        assert_eq!(retry["message_id"], receipt["message_id"]);
+        assert!(
+            host.destination
+                .thread
+                .session
+                .active_turn
+                .lock()
+                .await
+                .is_none()
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
         host.shutdown().await
     })
 }
@@ -128,7 +153,26 @@ fn active_delivery_preserves_running_task(kind: TaskKind, steerable: bool) -> an
             let receipt = result?;
             assert_eq!(receipt["status"], "steered");
             assert_eq!(receipt["turn_id"], "active-destination-turn");
+            let retry = host
+                .send(host.destination.thread_id, "steering-marker")
+                .await?;
+            assert_eq!(retry["status"], "accepted");
+            assert_eq!(retry["message_id"], receipt["message_id"]);
+            let db = host.destination.thread.session.state_db().expect("state");
+            let pending = db
+                .thread_queue()
+                .pending_native_mail(host.destination.thread_id)
+                .await?;
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].0, receipt["message_id"].as_str().unwrap());
         } else {
+            let db = host.destination.thread.session.state_db().expect("state");
+            assert!(
+                db.thread_queue()
+                    .pending_native_mail(host.destination.thread_id)
+                    .await?
+                    .is_empty()
+            );
             assert!(
                 result
                     .unwrap_err()
@@ -164,6 +208,73 @@ fn active_delivery_preserves_running_task(kind: TaskKind, steerable: bool) -> an
         );
         assert!(server.received_requests().await.unwrap().is_empty());
         host.shutdown().await
+    })
+}
+
+#[test]
+fn native_mail_injected_while_busy_reopens_once_without_starting_work() -> anyhow::Result<()> {
+    run_test_with_large_stack("native injected mail restart", || async {
+        let server = MockServer::start().await;
+        let host = TestHost::new(&server, ThreadHistoryMode::Legacy).await?;
+        let destination = &host.destination.thread;
+        let recipient = host.destination.thread_id;
+        let config = destination.session.get_config().await;
+        let (_, context) = make_session_and_context().await;
+        destination
+            .session
+            .spawn_task(
+                Arc::new(context),
+                Vec::new(),
+                WaitingTask(TaskKind::Regular),
+            )
+            .await;
+        let item = ResponseItem::AgentMessage {
+            id: Some(ResponseItemId::with_suffix("amsg", "injected")),
+            author: "/root/peer".into(),
+            recipient: "/root".into(),
+            content: vec![
+                codex_protocol::models::AgentMessageInputContent::InputText {
+                    text: "queued from a peer".into(),
+                },
+            ],
+            internal_chat_message_metadata_passthrough: None,
+        };
+        for _ in 0..2 {
+            destination
+                .inject_response_items_with_retention(vec![item.clone()])
+                .await?;
+        }
+        let queued = destination
+            .session
+            .input_queue
+            .get_pending_input(&destination.session.active_turn)
+            .await
+            .0;
+        assert_eq!(queued.len(), 1);
+        let path = destination.rollout_path().unwrap();
+        destination.shutdown_and_wait().await?;
+        host.manager.remove_thread(&recipient).await;
+        let reopened = host
+            .manager
+            .resume_legacy_thread_from_rollout(
+                config.as_ref().clone(),
+                path,
+                AuthManager::from_auth_for_testing(CodexAuth::from_api_key("dummy")),
+                None,
+                codex_protocol::mcp::ClientMcpExtensions::default(),
+            )
+            .await?;
+        assert_eq!(reopened.thread_id, recipient);
+        let session = &reopened.thread.session;
+        let unread = session.input_queue.drain_mailbox().await;
+        assert_eq!(unread.len(), 1);
+        assert_eq!(unread[0].communication.id.as_ref(), item.id());
+        assert!(!unread[0].communication.trigger_turn);
+        assert!(session.active_turn.lock().await.is_none());
+        assert!(server.received_requests().await.unwrap().is_empty());
+        reopened.thread.shutdown_and_wait().await?;
+        host.source.thread.shutdown_and_wait().await?;
+        Ok(())
     })
 }
 

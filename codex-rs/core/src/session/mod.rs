@@ -311,6 +311,7 @@ mod model_catalog_settings;
 mod model_id_mapping;
 mod model_routing;
 pub(crate) mod multi_agents;
+pub(crate) mod native_mail;
 mod persistence_repair;
 mod plugin_selection;
 pub(crate) mod prompts;
@@ -1794,10 +1795,14 @@ impl SessionIo {
         trace: Option<W3cTraceContext>,
         parent_turn_id: Option<String>,
         root_turn_id: Option<String>,
-        residency_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
-        message_delivery: Option<crate::agent_communication::MessageDelivery>,
+        residency_guard: Option<Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
+        mail: Option<native_mail::MailSubmission>,
     ) -> CodexResult<String> {
-        let id = new_submission_id();
+        let (message_delivery, receipt) = mail
+            .map(|mail| (mail.delivery, mail.receipt))
+            .unwrap_or_default();
+        let durable = receipt.is_some();
+        let id = receipt.map_or_else(new_submission_id, |receipt| receipt.id);
         let WithTurnExtensionData {
             request: op,
             turn_extension_init,
@@ -1812,7 +1817,14 @@ impl SessionIo {
             residency_guard,
             message_delivery,
         };
-        self.submit_with_id(Box::new(sub)).await?;
+        if let Err(error) = self.submit_with_id(Box::new(sub)).await {
+            if !durable {
+                return Err(error);
+            }
+            // The durable recipient owns this message even if the session loop
+            // stopped before enqueue. The next open restores it without a wake.
+            warn!("recipient stopped after durable mail acceptance");
+        }
         Ok(id)
     }
 
@@ -2507,6 +2519,8 @@ impl Session {
                 let previous_turn_settings = self
                     .apply_rollout_reconstruction(&turn_context, &logical_rollout_items)
                     .await;
+                self.restore_native_mail(&turn_context, &logical_rollout_items)
+                    .await?;
 
                 // If resuming, warn when the last recorded model differs from the current one.
                 let curr: &str = turn_context.model_info().slug.as_str();
@@ -5688,15 +5702,27 @@ impl Session {
                 .map(RolloutItem::EventMsg)
                 .chain(items.into_iter().map(RolloutItem::ResponseItem))
                 .collect::<Vec<_>>();
-            if let Some(write) = review_write {
-                if let Some(recording) =
-                    self.start_review_write(rollout_items, write, early_guard.take(), persistence)
+            let saved = if let Some(write) = review_write {
+                match self.start_review_write(rollout_items, write, early_guard.take(), persistence)
                 {
-                    let _ = recording.await;
+                    retained_context::ReviewWrite::Finished(saved) => saved,
+                    retained_context::ReviewWrite::Pending(recording) => {
+                        recording.await.unwrap_or(false)
+                    }
                 }
             } else {
-                self.persist_rollout_items_locked(&rollout_items).await;
+                let saved = self.persist_rollout_items_locked(&rollout_items).await;
                 drop(persistence);
+                saved
+            };
+            for item in response_items
+                .iter()
+                .filter(|item| native_mail::is_mail_item(item))
+            {
+                if !saved {
+                    return Err(std::io::Error::other("native agent mail append failed"));
+                }
+                self.confirm_injected_mail(item).await?;
             }
         }
         drop(early_guard);
@@ -6361,11 +6387,11 @@ impl Session {
                 RolloutItem::ResponseItem(response_item),
             ])
             .await;
-        if saved
-            && self.live_thread().is_some()
-            && let Some(write) = result_write
-        {
-            write.confirm();
+        if saved && self.live_thread().is_some() {
+            let confirmed = self.confirm_native_mail(communication.id.as_ref()).await;
+            if confirmed && let Some(write) = result_write {
+                write.confirm();
+            }
         }
         drop(persistence);
         drop(boundary);

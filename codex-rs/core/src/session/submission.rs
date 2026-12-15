@@ -8,6 +8,7 @@ use codex_protocol::turn_input::TurnInputMode;
 use codex_protocol::turn_input::TurnInputRequest;
 use codex_protocol::turn_input::TurnInputSubmission;
 use codex_user_input::ResolvedUserInput;
+use std::sync::Arc;
 use tokio::sync::OwnedRwLockReadGuard;
 use tokio::sync::oneshot;
 
@@ -78,7 +79,7 @@ pub(crate) struct Submission {
     pub parent_turn_id: Option<String>,
     pub root_turn_id: Option<String>,
     /// Keeps a V2 recipient resident until this submission is handled or dropped.
-    pub residency_guard: Option<OwnedRwLockReadGuard<()>>,
+    pub residency_guard: Option<Arc<OwnedRwLockReadGuard<()>>>,
     /// Owns delivery until dispatch; failed or abandoned submissions discard it.
     pub message_delivery: Option<crate::agent_communication::MessageDelivery>,
 }
