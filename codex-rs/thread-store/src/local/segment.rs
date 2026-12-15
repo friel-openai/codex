@@ -825,6 +825,14 @@ async fn append_checkpoint_atomically_reserved(
         });
     }
 
+    // A failed rotation may have rejected a disputed source. The atomic
+    // append fallback must enforce the same checkpoint before appending.
+    let checkpoint = if history_mode == ThreadHistoryMode::Paginated {
+        super::live_writer::check_active_resume_padding(store, thread_id, &source_path).await?;
+        super::live_writer::history_checkpoint(store, rollout_id).await?
+    } else {
+        None
+    };
     cleanup_stale_staged_rollouts(stable_path.as_path()).await?;
     let staged_path = staged_rollout_path(stable_path.as_path());
     if let Err(error) = copy_active_rollout(source_path.as_path(), staged_path.as_path()).await {
@@ -842,7 +850,10 @@ async fn append_checkpoint_atomically_reserved(
     let writer_lock = reserved_writer_lock(store, thread_id, reservation).await?;
     let staged_recorder = match RolloutRecorder::new_with_writer_lock(
         &config,
-        RolloutRecorderParams::resume(staged_path.clone()),
+        RolloutRecorderParams::Resume {
+            path: staged_path.clone(),
+            checkpoint,
+        },
         Arc::clone(&writer_lock),
     )
     .await
@@ -956,6 +967,13 @@ async fn append_checkpoint_atomically_reserved(
     Ok(AtomicCheckpointAppend::Committed)
 }
 
+/// Tokio's sync_all may wait for an outstanding write without returning its
+/// error. Check flush before publishing either an immutable or active inode.
+async fn sync_staged_rollout(file: &mut fs::File) -> io::Result<()> {
+    file.flush().await?;
+    file.sync_all().await
+}
+
 async fn copy_active_rollout(source_path: &Path, staged_path: &Path) -> ThreadStoreResult<()> {
     let mut source = fs::File::open(source_path)
         .await
@@ -971,7 +989,9 @@ async fn copy_active_rollout(source_path: &Path, staged_path: &Path) -> ThreadSt
     tokio::io::copy(&mut source, &mut staged)
         .await
         .map_err(thread_store_io_error)?;
-    staged.sync_all().await.map_err(thread_store_io_error)
+    sync_staged_rollout(&mut staged)
+        .await
+        .map_err(thread_store_io_error)
 }
 
 async fn freeze_thread_segment_reserved_with_publication(
@@ -1042,7 +1062,14 @@ async fn freeze_thread_segment_reserved_with_publication(
         SourceRolloutValidation::Rotation
     };
     let (source_meta, next_rollout_ordinal, existing_reference, source_lines, skipped_records) =
-        validate_source_rollout(source_path.as_path(), thread_id, validation).await?;
+        validate_source_rollout(
+            store,
+            source_path.as_path(),
+            thread_id,
+            source_rollout_id,
+            validation,
+        )
+        .await?;
     let history_mode = source_meta.meta.history_mode;
     if let Some((_recorder, _rollout_id, live_history_mode)) = live_entry.as_ref()
         && *live_history_mode != history_mode
@@ -1932,8 +1959,10 @@ async fn freeze_paginated_prefix_reserved_inner(
     debug_assert!(reservation.contains(source_thread_id));
     debug_assert!(reservation.contains(prefix_thread_id));
     let (source_session_meta, _, _, _, _) = validate_source_rollout(
+        store,
         source_rollout_path,
         source_thread_id,
+        codex_rollout::rollout_id_from_path(source_rollout_path).unwrap_or(source_thread_id),
         SourceRolloutValidation::Snapshot,
     )
     .await?;
@@ -2385,8 +2414,10 @@ enum SourceRolloutValidation {
 }
 
 async fn validate_source_rollout(
+    store: &LocalThreadStore,
     path: &Path,
     thread_id: ThreadId,
+    rollout_id: RolloutId,
     validation: SourceRolloutValidation,
 ) -> ThreadStoreResult<(
     SessionMetaLine,
@@ -2417,6 +2448,36 @@ async fn validate_source_rollout(
             });
         }
     };
+    // A cold fork or rotation need not open a writer. Compare the physical
+    // ordinals before repair_source_ordinals can conceal a lost record.
+    if source_meta.meta.history_mode == ThreadHistoryMode::Paginated
+        && let Some(checkpoint) = super::live_writer::history_checkpoint(store, rollout_id).await?
+    {
+        let next = lines
+            .last()
+            .and_then(|line| line.ordinal)
+            .and_then(|last| last.checked_add(1))
+            .ok_or_else(|| ThreadStoreError::Conflict {
+                message: "cannot verify the last ordinal before freezing history".to_owned(),
+            })?;
+        let physical = codex_rollout::existing_rollout_path(path)
+            .await
+            .ok_or(ThreadStoreError::ThreadNotFound { thread_id })?;
+        let len = super::rollout_lineage::exact_decoded_length(&physical).await?;
+        codex_rollout::check_rollout_checkpoint(
+            checkpoint,
+            lines.first().and_then(|line| line.ordinal),
+            source_meta.meta.history_base,
+            len,
+            next,
+        )
+        .map_err(|error| ThreadStoreError::Conflict {
+            message: error.to_string(),
+        })?;
+        if parse_errors != 0 {
+            super::live_writer::check_active_resume_padding(store, thread_id, &physical).await?;
+        }
+    }
     let (next_rollout_ordinal, repaired_ordinals) =
         if parse_errors != 0 && source_meta.meta.history_mode == ThreadHistoryMode::Paginated {
             if matches!(validation, SourceRolloutValidation::Rotation) {
@@ -2503,6 +2564,9 @@ fn repair_source_ordinals(
             message: "paginated rollout is empty or starts without an ordinal".to_string(),
         });
     };
+    // Legacy checkpoint repair can preserve physical order when an interior
+    // ordinal repeats. It must never invent or move the terminal boundary.
+    let last = lines.last().and_then(|line| line.ordinal);
     let mut expected = first;
     let mut repaired = false;
     for line in lines {
@@ -2515,6 +2579,12 @@ fn repair_source_ordinals(
             .ok_or_else(|| ThreadStoreError::Internal {
                 message: "paginated rollout ordinal overflow".to_string(),
             })?;
+    }
+    if repaired && last.and_then(|ordinal| ordinal.checked_add(1)) != Some(expected) {
+        return Err(ThreadStoreError::Conflict {
+            message: "cannot change the terminal ordinal while freezing paginated history"
+                .to_owned(),
+        });
     }
     Ok((Some(expected), repaired))
 }
@@ -2560,7 +2630,7 @@ async fn install_snapshot_segment(
                 pause_immutable_segment_install(destination, /*published*/ false).await;
             }
         }
-        temporary_file.sync_all().await?;
+        sync_staged_rollout(&mut temporary_file).await?;
         Ok::<(), io::Error>(())
     }
     .await;
@@ -2806,7 +2876,7 @@ async fn install_immutable_segment(source: &Path, destination: &Path) -> ThreadS
         tokio::io::copy(&mut source_file, &mut temporary_file).await?;
         #[cfg(test)]
         pause_immutable_segment_install(destination, /*published*/ false).await;
-        temporary_file.sync_all().await
+        sync_staged_rollout(&mut temporary_file).await
     }
     .await;
     if let Err(err) = copy_result {
