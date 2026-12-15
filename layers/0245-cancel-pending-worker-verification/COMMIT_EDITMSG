@@ -1,0 +1,3 @@
+Consume requested verification before checking pending worker startup
+
+Cancellation must not queue the same worker for optional verification or report a failed check. Drop a cancelled demand and restart observation without retaining a registration or optional permit.

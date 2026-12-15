@@ -318,6 +318,8 @@
       "kind": "lib",
       "target": null,
       "tests": [
+        "environment_selection::secondary_verifier::tests::cancelled_demand_during_startup_does_not_queue_or_publish_failure",
+        "environment_selection::secondary_verifier::tests::pending_startup_does_not_publish_optional_failure_or_hold_the_registration",
         "session::input_queue::tests::user_turn_appends_only_restored_mail_before_sampling",
         "session::input_queue::tests::restored_mail_never_overtakes_a_retained_followup_or_its_attachment",
         "environment_selection::secondary_verifier::tests::explicit_verification_preempts_silent_optional_metadata_and_resumes_the_worker",

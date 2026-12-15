@@ -1,0 +1,3 @@
+Keep optional worker verification pending until registry startup settles
+
+Do not publish a failed verification while the registry is still retrying its first handshake. Observe startup with bounded backoff outside the permit queue, release the worker handle while waiting, and let an explicit request or cancellation wake the verifier immediately.
