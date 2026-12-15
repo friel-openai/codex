@@ -932,6 +932,482 @@ async fn initially_unavailable_default_secondary_joins_an_ordinary_later_turn() 
 }
 
 #[tokio::test]
+async fn requested_secondary_is_verified_before_its_first_command() -> Result<()> {
+    for fork in [false, true] {
+        check_requested_secondary_before_first_command(fork)
+            .await
+            .with_context(|| format!("forked thread: {fork}"))?;
+    }
+    Ok(())
+}
+
+async fn check_requested_secondary_before_first_command(fork: bool) -> Result<()> {
+    const REMOTE_ID: &str = "requested-worker";
+    const STALLED_ID: &str = "unrelated-stalled-worker";
+    const FIRST_CALL: &str = "request-verification";
+    const CONCURRENT_CALL: &str = "concurrent-verification";
+    const RETRY_CALL: &str = "command-after-instructions";
+
+    let server = responses::start_mock_server().await;
+    let call = |id: &str| {
+        responses::sse(vec![
+            responses::ev_response_created(id),
+            responses::ev_exec_command_call_with_args(
+                id,
+                &json!({"cmd": "hostname -s", "environment_id": REMOTE_ID, "login": false}),
+            ),
+            responses::ev_completed(id),
+        ])
+    };
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            responses::sse(vec![
+                responses::ev_response_created("two-verifications"),
+                responses::ev_exec_command_call_with_args(
+                    FIRST_CALL,
+                    &json!({"cmd": "hostname -s", "environment_id": REMOTE_ID, "login": false}),
+                ),
+                responses::ev_exec_command_call_with_args(
+                    CONCURRENT_CALL,
+                    &json!({"cmd": "hostname -s", "environment_id": REMOTE_ID, "login": false}),
+                ),
+                responses::ev_completed("two-verifications"),
+            ]),
+            call(RETRY_CALL),
+            create_final_assistant_message_sse_response("done")?,
+        ],
+    )
+    .await;
+    let codex_home = TempDir::new()?;
+    let workspace_dir = TempDir::new()?;
+    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
+    std::fs::write(workspace.join("AGENTS.md"), "local workspace instructions")?;
+    let remote_source = PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?;
+    let target = TcpListener::bind("127.0.0.1:0").await?;
+    let stalled = TcpListener::bind("127.0.0.1:0").await?;
+    std::fs::write(
+        codex_home.path().join("environments.toml"),
+        format!(
+            "[[environments]]\nid = {REMOTE_ID:?}\nurl = \"ws://{}\"\n\n[[environments]]\nid = {STALLED_ID:?}\nurl = \"ws://{}\"\n",
+            target.local_addr()?,
+            stalled.local_addr()?,
+        ),
+    )?;
+    MockResponsesConfig::new(&server.uri())
+        .with_model("gpt-5.4")
+        .with_sandbox_mode("danger-full-access")
+        .with_provider_config("supports_websockets = false")
+        .enable_feature(Feature::UnifiedExec)
+        .write(codex_home.path())?;
+    let source_id = if fork {
+        Some(seed_resume_with_saved_environments(
+            codex_home.path(),
+            &workspace,
+            &[LOCAL_ENVIRONMENT_ID, REMOTE_ID, STALLED_ID],
+            true,
+            Some(REMOTE_ID),
+        )?)
+    } else {
+        None
+    };
+    let gate = Arc::new(Semaphore::new(0));
+    let target_requests = Arc::new(InstructionDiscoveryRequests::default());
+    let stalled_requests = Arc::new(InstructionDiscoveryRequests::default());
+    let (stop_target, target_stop) = oneshot::channel();
+    let target_task = tokio::spawn(serve_instruction_discovery_executor(
+        target,
+        InstructionDiscoveryExecutor::HeldMetadata {
+            source: remote_source,
+            gate: Arc::clone(&gate),
+            process_call_id: RETRY_CALL,
+        },
+        Arc::clone(&target_requests),
+        target_stop,
+    ));
+    let (stop_stalled, stalled_stop) = oneshot::channel();
+    let stalled_task = tokio::spawn(serve_instruction_discovery_executor(
+        stalled,
+        InstructionDiscoveryExecutor::Stalled,
+        Arc::clone(&stalled_requests),
+        stalled_stop,
+    ));
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .with_json_logging(OPTIONAL_VERIFICATION_LOG_FILTER)
+        .build_initialized()
+        .await?;
+    let thread_id = if let Some(source_id) = source_id {
+        let request = app
+            .send_raw_request(
+                "thread/fork",
+                Some(json!({"threadId": source_id, "excludeTurns": true})),
+            )
+            .await?;
+        let fork: ThreadForkResponse =
+            timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
+        fork.thread.id
+    } else {
+        let request = app
+            .send_thread_start_request(ThreadStartParams {
+                cwd: Some(workspace.to_string_lossy().into_owned()),
+                ephemeral: Some(true),
+                ..Default::default()
+            })
+            .await?;
+        let thread: ThreadStartResponse =
+            timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
+        thread.thread.id
+    };
+    timeout(
+        LOCAL_CONVERSATION_TIMEOUT,
+        target_requests.stalled_metadata_seen.notified(),
+    )
+    .await?;
+    timeout(
+        LOCAL_CONVERSATION_TIMEOUT,
+        stalled_requests.stalled_metadata_seen.notified(),
+    )
+    .await?;
+
+    let (completed, ()) = timeout(LOCAL_CONVERSATION_TIMEOUT, async {
+        tokio::join!(
+            app.start_turn_and_wait_for_completion(text_turn_params(
+                thread_id,
+                "Use the selected worker.",
+            )),
+            async {
+                while mock.requests().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                gate.add_permits(1);
+            }
+        )
+    })
+    .await?;
+    assert_eq!(completed?.turn.status, TurnStatus::Completed);
+    let model_requests = mock.requests();
+    assert_eq!(model_requests.len(), 3);
+    let target_label = format!("for `{REMOTE_ID}`");
+    assert!(
+        model_requests[0]
+            .message_input_texts("user")
+            .iter()
+            .all(|text| !text.contains(&target_label))
+    );
+    assert!(
+        model_requests[1]
+            .message_input_texts("user")
+            .iter()
+            .any(|text| text.contains(&target_label) && text.contains(AGENTS_INSTRUCTIONS))
+    );
+    for call_id in [FIRST_CALL, CONCURRENT_CALL] {
+        let (output, success) = model_requests[1]
+            .function_call_output_content_and_success(call_id)
+            .context("first command is deferred")?;
+        assert_ne!(success, Some(true));
+        assert!(
+            output
+                .as_deref()
+                .is_some_and(|output| output.contains("command was not run"))
+        );
+    }
+    assert_eq!(target_requests.process_starts.load(Ordering::Relaxed), 1);
+    assert_eq!(stalled_requests.process_starts.load(Ordering::Relaxed), 0);
+    let _ = stop_target.send(());
+    let _ = stop_stalled.send(());
+    timeout(DEFAULT_READ_TIMEOUT, target_task).await???;
+    timeout(DEFAULT_READ_TIMEOUT, stalled_task).await???;
+    Ok(())
+}
+
+#[tokio::test]
+async fn requested_secondary_bypasses_saturated_optional_verifiers() -> Result<()> {
+    use codex_app_server_protocol::EnvironmentAddResponse;
+    const TARGET: &str = "late-target";
+    const FIRST_CALL: &str = "priority-verification";
+    const RETRY_CALL: &str = "priority-command";
+
+    let server = responses::start_mock_server().await;
+    let call = |id: &str| {
+        responses::sse(vec![
+            responses::ev_response_created(id),
+            responses::ev_exec_command_call_with_args(
+                id,
+                &json!({"cmd": "hostname -s", "environment_id": TARGET, "login": false}),
+            ),
+            responses::ev_completed(id),
+        ])
+    };
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            call(FIRST_CALL),
+            call(RETRY_CALL),
+            create_final_assistant_message_sse_response("done")?,
+        ],
+    )
+    .await;
+    let codex_home = TempDir::new()?;
+    let workspace_dir = TempDir::new()?;
+    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
+    std::fs::write(workspace.join("AGENTS.md"), "local workspace instructions")?;
+    let remote_source = PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?;
+    let mut registrations = String::new();
+    let mut stalled_tasks = Vec::new();
+    let mut names = vec![LOCAL_ENVIRONMENT_ID.to_string()];
+    for index in 0..16 {
+        let name = format!("stalled-{index}");
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        registrations.push_str(&format!(
+            "[[environments]]\nid = {name:?}\nurl = \"ws://{}\"\n\n",
+            listener.local_addr()?
+        ));
+        names.push(name);
+        let requests = Arc::new(InstructionDiscoveryRequests::default());
+        let (stop, stopped) = oneshot::channel();
+        let task = tokio::spawn(serve_instruction_discovery_executor(
+            listener,
+            InstructionDiscoveryExecutor::Stalled,
+            Arc::clone(&requests),
+            stopped,
+        ));
+        stalled_tasks.push((requests, stop, task));
+    }
+    names.push(TARGET.to_string());
+    std::fs::write(codex_home.path().join("environments.toml"), registrations)?;
+    MockResponsesConfig::new(&server.uri())
+        .with_model("gpt-5.4")
+        .with_sandbox_mode("danger-full-access")
+        .with_provider_config("supports_websockets = false")
+        .enable_feature(Feature::UnifiedExec)
+        .write(codex_home.path())?;
+    let ids = names.iter().map(String::as_str).collect::<Vec<_>>();
+    let source_id = seed_resume_with_saved_environments(
+        codex_home.path(),
+        &workspace,
+        &ids,
+        true,
+        Some(TARGET),
+    )?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    let request = app
+        .send_raw_request(
+            "thread/fork",
+            Some(json!({"threadId": source_id, "excludeTurns": true})),
+        )
+        .await?;
+    let fork: ThreadForkResponse =
+        timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
+    for (requests, _, _) in &stalled_tasks {
+        timeout(
+            LOCAL_CONVERSATION_TIMEOUT,
+            requests.stalled_metadata_seen.notified(),
+        )
+        .await?;
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let target_requests = Arc::new(InstructionDiscoveryRequests::default());
+    let (stop_target, target_stop) = oneshot::channel();
+    let target_task = tokio::spawn(serve_instruction_discovery_executor(
+        listener,
+        InstructionDiscoveryExecutor::ReadyWithProcess {
+            source: remote_source,
+            process_call_id: RETRY_CALL,
+        },
+        Arc::clone(&target_requests),
+        target_stop,
+    ));
+    let request = app
+        .send_raw_request(
+            "environment/add",
+            Some(json!({"environmentId": TARGET, "execServerUrl": format!("ws://{address}")})),
+        )
+        .await?;
+    let _: EnvironmentAddResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    let completed = timeout(
+        LOCAL_CONVERSATION_TIMEOUT,
+        app.start_turn_and_wait_for_completion(text_turn_params(
+            fork.thread.id,
+            "Use the selected worker.",
+        )),
+    )
+    .await??;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(
+        requests[0]
+            .message_input_texts("user")
+            .iter()
+            .all(|text| !text.contains(AGENTS_INSTRUCTIONS))
+    );
+    assert!(
+        requests[1]
+            .message_input_texts("user")
+            .iter()
+            .any(|text| text.contains(AGENTS_INSTRUCTIONS))
+    );
+    assert_eq!(target_requests.instruction_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(target_requests.process_starts.load(Ordering::Relaxed), 1);
+    let _ = stop_target.send(());
+    timeout(DEFAULT_READ_TIMEOUT, target_task).await???;
+    for (_, stop, task) in stalled_tasks {
+        let _ = stop.send(());
+        timeout(DEFAULT_READ_TIMEOUT, task).await???;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn instruction_budget_denies_requested_worker_without_blocking_local_turns() -> Result<()> {
+    const TARGET: &str = "budget-worker";
+    const CALL: &str = "budget-worker-command";
+    const RETRY: &str = "budget-worker-retry";
+    let server = responses::start_mock_server().await;
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            responses::sse(vec![
+                responses::ev_response_created("budget-attempt"),
+                responses::ev_exec_command_call_with_args(
+                    CALL,
+                    &json!({"cmd": "hostname -s", "environment_id": TARGET, "login": false}),
+                ),
+                responses::ev_completed("budget-attempt"),
+            ]),
+            responses::sse(vec![
+                responses::ev_response_created("budget-retry"),
+                responses::ev_exec_command_call_with_args(
+                    RETRY,
+                    &json!({"cmd": "hostname -s", "environment_id": TARGET, "login": false}),
+                ),
+                responses::ev_completed("budget-retry"),
+            ]),
+            create_final_assistant_message_sse_response("continued locally")?,
+            create_final_assistant_message_sse_response("continued locally again")?,
+        ],
+    )
+    .await;
+    let codex_home = TempDir::new()?;
+    let workspace_dir = TempDir::new()?;
+    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
+    let local_instructions = "L".repeat(AGENTS_INSTRUCTIONS.len());
+    std::fs::write(workspace.join("AGENTS.md"), &local_instructions)?;
+    let remote_source = PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    std::fs::write(
+        codex_home.path().join("environments.toml"),
+        format!(
+            "[[environments]]\nid = {TARGET:?}\nurl = \"ws://{}\"\n",
+            listener.local_addr()?
+        ),
+    )?;
+    MockResponsesConfig::new(&server.uri())
+        .with_model("gpt-5.4")
+        .with_sandbox_mode("danger-full-access")
+        .with_root_config(&format!(
+            "project_doc_max_bytes = {}",
+            AGENTS_INSTRUCTIONS.len()
+        ))
+        .with_provider_config("supports_websockets = false")
+        .enable_feature(Feature::UnifiedExec)
+        .write(codex_home.path())?;
+    let gate = Arc::new(Semaphore::new(0));
+    let requests = Arc::new(InstructionDiscoveryRequests::default());
+    let (stop, stopped) = oneshot::channel();
+    let executor = tokio::spawn(serve_instruction_discovery_executor(
+        listener,
+        InstructionDiscoveryExecutor::HeldMetadata {
+            source: remote_source,
+            gate: Arc::clone(&gate),
+            process_call_id: CALL,
+        },
+        Arc::clone(&requests),
+        stopped,
+    ));
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .with_json_logging(OPTIONAL_VERIFICATION_LOG_FILTER)
+        .build_initialized()
+        .await?;
+    let start = app
+        .send_thread_start_request(ThreadStartParams {
+            cwd: Some(workspace.to_string_lossy().into_owned()),
+            ephemeral: Some(true),
+            ..Default::default()
+        })
+        .await?;
+    let thread: ThreadStartResponse =
+        timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(start)).await??;
+    timeout(
+        LOCAL_CONVERSATION_TIMEOUT,
+        requests.stalled_metadata_seen.notified(),
+    )
+    .await?;
+    let thread_id = thread.thread.id;
+    let (completed, ()) = timeout(LOCAL_CONVERSATION_TIMEOUT, async {
+        tokio::join!(
+            app.start_turn_and_wait_for_completion(text_turn_params(
+                thread_id.clone(),
+                "Try the worker."
+            )),
+            async {
+                while mock.requests().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                gate.add_permits(1);
+            }
+        )
+    })
+    .await?;
+    assert_eq!(completed?.turn.status, TurnStatus::Completed);
+    let first = mock.requests();
+    for (request, call) in [(&first[1], CALL), (&first[2], RETRY)] {
+        let (output, success) = request
+            .function_call_output_content_and_success(call)
+            .context("budget denial")?;
+        assert_ne!(success, Some(true));
+        assert!(
+            output
+                .as_deref()
+                .is_some_and(|text| text.contains("budget cannot include"))
+        );
+    }
+    assert_eq!(requests.process_starts.load(Ordering::Relaxed), 0);
+
+    let previous = app.json_log_events()?;
+    wait_for_optional_secondary_verification(&app, TARGET, &previous, true).await?;
+    let later = timeout(
+        LOCAL_CONVERSATION_TIMEOUT,
+        app.start_turn_and_wait_for_completion(text_turn_params(thread_id, "Continue locally.")),
+    )
+    .await??;
+    assert_eq!(later.turn.status, TurnStatus::Completed);
+    let model_requests = mock.requests();
+    assert_eq!(model_requests.len(), 4);
+    assert!(
+        model_requests[3]
+            .message_input_texts("user")
+            .iter()
+            .all(|text| !text.contains(AGENTS_INSTRUCTIONS))
+    );
+    assert_eq!(requests.process_starts.load(Ordering::Relaxed), 0);
+    let _ = stop.send(());
+    timeout(DEFAULT_READ_TIMEOUT, executor).await???;
+    Ok(())
+}
+
+#[tokio::test]
 async fn initially_unavailable_default_secondary_rejects_replaced_registration() -> Result<()> {
     check_initial_default_secondary_admission(
         /*replace_registration*/ true, /*expire_verification*/ false,
@@ -2229,11 +2705,13 @@ async fn fork_with_unregistered_implicit_secondary_verifies_first_registration()
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let requests = Arc::new(InstructionDiscoveryRequests::default());
+    let gate = Arc::new(Semaphore::new(0));
     let (stop, stop_receiver) = oneshot::channel();
     let executor = tokio::spawn(serve_instruction_discovery_executor(
         listener,
-        InstructionDiscoveryExecutor::ReadyWithProcess {
+        InstructionDiscoveryExecutor::HeldMetadata {
             source: remote_source,
+            gate: Arc::clone(&gate),
             process_call_id: LATER_CALL,
         },
         Arc::clone(&requests),
@@ -2276,6 +2754,7 @@ async fn fork_with_unregistered_implicit_secondary_verifies_first_registration()
         .context("denial while AGENTS.md verification is pending")?;
     assert_ne!(success, Some(true));
     assert_eq!(output.as_deref(), Some(UNAVAILABLE));
+    gate.add_permits(1);
     wait_for_optional_secondary_verification(&app, "late", &previous_events, true).await?;
     let resumed = timeout(
         BOUNDED_RESUME_TIMEOUT,
@@ -3389,6 +3868,19 @@ async fn serve_instruction_discovery_executor(
                 };
                 anyhow::ensure!(request["params"]["metadata"]["toolCallId"] == *process_call_id);
                 requests.process_starts.fetch_add(1, Ordering::Relaxed);
+                let process_id = &request["params"]["processId"];
+                for message in [
+                    json!({"method": "process/exited", "params": {
+                        "processId": process_id, "seq": 1, "exitCode": 0,
+                    }}),
+                    json!({"method": "process/closed", "params": {
+                        "processId": process_id, "seq": 2,
+                    }}),
+                ] {
+                    websocket
+                        .send(Message::Text(message.to_string().into()))
+                        .await?;
+                }
                 json!({"processId": request["params"]["processId"], "sandboxType": "none"})
             }
             Some("process/read")
@@ -3399,7 +3891,7 @@ async fn serve_instruction_discovery_executor(
                 ) =>
             {
                 json!({
-                    "chunks": [], "nextSeq": 0, "exited": true, "exitCode": 0, "closed": true, "failure": null,
+                    "chunks": [], "nextSeq": 3, "exited": true, "exitCode": 0, "closed": true, "failure": null,
                 })
             }
             _ => {
