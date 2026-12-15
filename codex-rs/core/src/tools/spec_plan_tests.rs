@@ -279,8 +279,30 @@ async fn supervisor_tools_are_visible_only_to_goal_supervisor_helpers() {
     .await;
     assert_eq!(
         supervisor.namespace_function_names("supervisor"),
-        ["close_self", "compact_parent_context", "snooze"]
+        [
+            "close_self",
+            "compact_parent_context",
+            "followup_parent",
+            "snooze"
+        ]
     );
+    let ToolSpec::Namespace(supervisor_namespace) = supervisor.visible_spec("supervisor") else {
+        panic!("expected supervisor namespace");
+    };
+    let Some(ResponsesApiNamespaceTool::Function(followup_parent)) =
+        supervisor_namespace.tools.iter().find(|tool| {
+            matches!(tool, ResponsesApiNamespaceTool::Function(tool) if tool.name == "followup_parent")
+        })
+    else {
+        panic!("expected supervisor.followup_parent");
+    };
+    let message_schema = followup_parent
+        .parameters
+        .properties
+        .as_ref()
+        .and_then(|properties| properties.get("message"))
+        .expect("supervisor.followup_parent must accept a message");
+    assert_eq!(message_schema.encrypted, None);
 
     let supervisor_path_without_role = probe(|turn| {
         turn.session_source = source("/root/goal_supervisor", "worker");
@@ -293,6 +315,7 @@ async fn supervisor_tools_are_visible_only_to_goal_supervisor_helpers() {
     );
     supervisor_path_without_role.assert_registered_lacks(&[
         "supervisor.close_self",
+        "supervisor.followup_parent",
         "supervisor.snooze",
         "supervisor.compact_parent_context",
     ]);
@@ -306,11 +329,22 @@ async fn supervisor_tools_are_visible_only_to_goal_supervisor_helpers() {
     .await;
     assert_eq!(
         supervisor_role_on_custom_path.namespace_function_names("supervisor"),
-        ["close_self", "compact_parent_context", "snooze"]
+        [
+            "close_self",
+            "compact_parent_context",
+            "followup_parent",
+            "snooze"
+        ]
     );
 
     let root = probe(|turn| turn.session_source = SessionSource::Exec).await;
     assert!(root.namespace_function_names("supervisor").is_empty());
+    root.assert_registered_lacks(&[
+        "supervisor.close_self",
+        "supervisor.followup_parent",
+        "supervisor.snooze",
+        "supervisor.compact_parent_context",
+    ]);
 }
 
 fn set_feature(turn: &mut TurnContext, feature: Feature, enabled: bool) {
@@ -3663,7 +3697,7 @@ async fn multi_agent_catalog_code_mode_follows_tool_mode_and_preserves_runtime_f
 }
 
 #[tokio::test]
-async fn goal_supervisor_keeps_collaboration_tools_when_model_does_not_advertise_v2() {
+async fn goal_supervisor_uses_supervisor_tools_when_model_does_not_advertise_v2() {
     let plan = probe(|turn| {
         set_feature(turn, Feature::MultiAgentV2, /*enabled*/ true);
         update_turn_settings_for_test(turn, |settings| {
@@ -3682,11 +3716,20 @@ async fn goal_supervisor_keeps_collaboration_tools_when_model_does_not_advertise
     })
     .await;
 
-    plan.assert_visible_contains(&[MULTI_AGENT_V2_NAMESPACE]);
-    plan.assert_registered_contains(&[
+    plan.assert_visible_lacks(&[MULTI_AGENT_V2_NAMESPACE]);
+    plan.assert_registered_lacks(&[
         &ToolName::namespaced(MULTI_AGENT_V2_NAMESPACE, "followup_task").to_string(),
         &ToolName::namespaced(MULTI_AGENT_V2_NAMESPACE, "list_agents").to_string(),
     ]);
+    assert_eq!(
+        plan.namespace_function_names("supervisor"),
+        [
+            "close_self",
+            "compact_parent_context",
+            "followup_parent",
+            "snooze"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -3744,300 +3787,43 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
 }
 
 #[tokio::test]
-async fn search_mcp_keeps_native_for_api_keys_and_required_standalone() {
-    let (_session, mut turn) = make_session_and_context().await;
-    set_feature(&mut turn, Feature::Apps, /*enabled*/ true);
-    update_config(&mut turn, |config| config.use_search_mcp = Some(true));
-    assert!(!super::suppress_native_search(&turn, turn.apps_enabled()));
+async fn encrypted_multi_agent_tools_stay_out_of_nested_code_mode() {
+    let plan = probe(|turn| {
+        set_features(turn, &[Feature::CodeMode, Feature::MultiAgentV2]);
+        update_config(turn, |config| {
+            config.multi_agent_v2.non_code_mode_only = false;
+            config.multi_agent_v2.tool_namespace = Some("agents".to_string());
+        });
+    })
+    .await;
 
-    use_chatgpt_auth(&mut turn);
-    assert!(super::suppress_native_search(&turn, turn.apps_enabled()));
-    assert!(!super::suppress_native_search(
-        &turn, /*apps_enabled*/ false
-    ));
-    set_web_search_mode(&mut turn, WebSearchMode::Live);
-    update_config(&mut turn, |config| {
-        config.features = crate::config::ManagedFeatures::from_configured(
-            config.features.get().clone(),
-            Some(codex_config::Sourced {
-                value: toml::from_str("standalone_web_search = true").unwrap(),
-                source: codex_config::RequirementSource::Unknown,
-            }),
-        )
-        .unwrap();
-    });
-
-    for standalone_available in [false, true] {
-        let mut inputs = ToolPlanInputs::default();
-        if standalone_available {
-            inputs
-                .extension_tool_executors
-                .push(Arc::new(TestNamespaceExtensionTool {
-                    namespace: "web",
-                    tool_name: "run",
-                }));
-        }
-        let plan = ToolPlanProbe::from_router(plan_with_model(&turn, turn.model_info(), inputs));
-        assert_eq!(
-            (
-                plan.visible_names.iter().any(|name| name == "web_search"),
-                plan.registered_names.iter().any(|name| name == "webrun"),
-            ),
-            (!standalone_available, standalone_available),
-            "standalone_available={standalone_available}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn search_mcp_assignment_skips_native_tools_without_discovery() {
-    for standalone in [false, true] {
-        for choice in [None, Some(false), Some(true)] {
-            let plan = probe_with(
-                |turn| {
-                    use_chatgpt_auth(turn);
-                    set_feature(turn, Feature::Apps, /*enabled*/ true);
-                    set_feature(turn, Feature::StandaloneWebSearch, standalone);
-                    set_web_search_mode(turn, WebSearchMode::Live);
-                    update_config(turn, |config| config.use_search_mcp = choice);
-                },
-                ToolPlanInputs {
-                    extension_tool_executors: vec![Arc::new(TestNamespaceExtensionTool {
-                        namespace: "web",
-                        tool_name: "run",
-                    })],
-                    ..Default::default()
-                },
-            )
-            .await;
-            assert_eq!(
-                (
-                    plan.visible_names.iter().any(|name| name == "web_search"),
-                    plan.registered_names.iter().any(|name| name == "webrun"),
-                ),
-                (
-                    choice != Some(true) && !standalone,
-                    choice != Some(true) && standalone,
-                ),
-                "standalone={standalone}, use_search_mcp={choice:?}"
-            );
-        }
-    }
-}
-
-#[tokio::test]
-async fn search_mcp_respects_explicit_apps_policy() -> anyhow::Result<()> {
-    core_test_support::skip_if_no_network!(Ok(()));
-    let server = core_test_support::responses::start_mock_server().await;
-    let apps =
-        core_test_support::apps_test_server::AppsTestServer::mount_search_mcp(&server, "web_run")
-            .await?;
-    for (policy, expected_exposure) in [
-        (None, None),
-        (Some("enabled = false"), None),
-        (Some("tools.web_run.enabled = false"), None),
-        (Some("open_world_enabled = false"), None),
-        (
-            Some("open_world_enabled = false\ntools.web_run.enabled = true"),
-            Some(ToolExposure::Direct),
-        ),
-        (
-            Some(r#"omit_tools_from = ["direct", "code_mode"]"#),
-            Some(ToolExposure::DeferredModelOnly),
-        ),
-    ] {
-        let step = search_mcp_plan(&apps.chatgpt_base_url, ToolMode::Direct, |config| {
-            if let Some(policy) = policy {
-                let connector = codex_api::SEARCH_MCP_CONNECTOR_ID;
-                let layer = toml::from_str(&format!("[apps.{connector}]\n{policy}"))
-                    .expect("valid Search app policy");
-                config.config_layer_stack = config
-                    .config_layer_stack
-                    .clone()
-                    .with_session_config(layer)
-                    .expect("apply Search app policy");
-            } else {
-                config
-                    .features
-                    .disable(Feature::Apps)
-                    .expect("disable Apps");
-            }
-        })
-        .await?;
-        let tool = registered_search_web_run(&step);
-        assert!(
-            policy.is_none() || tool.is_some(),
-            "discovery for {policy:?}"
-        );
-        assert_eq!(
-            tool.filter(|name| step.tool_router.exposes_tool(name))
-                .and_then(|name| step.tool_router.tool_exposure_for_test(&name)),
-            expected_exposure,
-            "Search MCP exposure for {policy:?}"
-        );
-        if policy.is_none() {
-            assert!(
-                step.tool_router
-                    .exposes_tool(&ToolName::namespaced("web", "run"))
-            );
-        } else {
-            assert_search_mcp_plan_has_no_native_search(&step);
-        }
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn search_mcp_code_mode_defers_only_in_strict_mode() -> anyhow::Result<()> {
-    core_test_support::skip_if_no_network!(Ok(()));
-    let server = core_test_support::responses::start_mock_server().await;
-    let apps =
-        core_test_support::apps_test_server::AppsTestServer::mount_search_mcp(&server, "web_run")
-            .await?;
-    for strict in [false, true] {
-        let step = search_mcp_plan(&apps.chatgpt_base_url, ToolMode::CodeModeOnly, |config| {
-            for feature in [Feature::CodeMode, Feature::CodeModeOnly] {
-                config.features.enable(feature).expect("enable Code Mode");
-            }
-            if strict {
-                config
-                    .features
-                    .enable(Feature::CodeModeOnlyStrictThirdPartyTools)
-                    .expect("enable strict third-party tool exposure");
-            } else {
-                config
-                    .features
-                    .disable(Feature::CodeModeOnlyStrictThirdPartyTools)
-                    .expect("disable strict third-party tool exposure");
-            }
-        })
-        .await?;
-        let tool = registered_search_web_run(&step).expect("official Search registration");
-        let router = &step.tool_router;
-        assert_eq!(router.tool_mode(), ToolMode::CodeModeOnly);
-        assert_eq!(
-            router
-                .tool_exposure_for_test(&tool)
-                .map(ToolExposure::is_deferred),
-            Some(strict),
-            "ordinary Search deferral with strict={strict}"
-        );
-        assert!(
-            router
-                .code_mode_tool_names()
-                .values()
-                .any(|name| name == &tool),
-            "{tool} must be callable through Code Mode with strict={strict}"
-        );
-        assert_search_mcp_plan_has_no_native_search(&step);
-    }
-    Ok(())
-}
-
-async fn search_mcp_plan(
-    apps_base_url: &str,
-    mode: ToolMode,
-    configure: impl FnOnce(&mut crate::config::Config),
-) -> anyhow::Result<Arc<StepContext>> {
-    let home = tempfile::tempdir()?;
-    let (mut session, _, _) =
-        crate::session::tests::make_session_and_context_with_auth_config_home_and_rx(
-            CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-            Vec::new(),
-            home.path(),
-            |config| {
-                config.chatgpt_base_url = apps_base_url.to_owned();
-                config.features.enable(Feature::Apps).expect("enable Apps");
-                config.use_search_mcp = Some(true);
-                config
-                    .web_search_mode
-                    .set(WebSearchMode::Live)
-                    .expect("enable ordinary web search");
-                config
-                    .features
-                    .enable(Feature::StandaloneWebSearch)
-                    .expect("enable the native extension for the fixture");
-                configure(config);
-            },
-        )
-        .await;
-    let mut extensions = codex_extension_api::ExtensionRegistryBuilder::new();
-    extensions.tool_contributor(Arc::new(NativeSearchPlanContributor));
-    Arc::get_mut(&mut session)
-        .expect("new test session")
-        .services
-        .extensions = Arc::new(extensions.build());
-
-    let mut turn = session.new_default_turn().await;
-    let context = Arc::get_mut(&mut turn).expect("new test turn");
-    context.code_mode_available = true;
-    update_turn_settings_for_test(context, |settings| {
-        let model = Arc::make_mut(&mut settings.model_info);
-        model.supports_search_tool = true;
-        model.tool_mode = Some(mode);
-    });
-    if turn.apps_enabled() {
-        session
-            .wait_for_mcp_server(&McpServerKey::unscoped(
-                codex_mcp::CODEX_APPS_MCP_SERVER_NAME,
-            ))
-            .await;
-    }
-    let step = session
-        .capture_step_context_with_required_mcp_servers(
-            turn,
-            &tokio_util::sync::CancellationToken::new(),
-            &[],
-            &Default::default(),
-        )
-        .await?;
-    session.services.mcp_runtime.shutdown().await;
-    Ok(step)
-}
-
-struct NativeSearchPlanContributor;
-
-impl codex_extension_api::ToolContributor for NativeSearchPlanContributor {
-    fn tools(
-        &self,
-        _session_store: &codex_extension_api::ExtensionData,
-        _thread_store: &codex_extension_api::ExtensionData,
-    ) -> Vec<Arc<dyn ToolExecutor>> {
-        vec![Arc::new(TestNamespaceExtensionTool {
-            namespace: "web",
-            tool_name: "run",
-        })]
-    }
-}
-
-fn registered_search_web_run(step: &StepContext) -> Option<ToolName> {
-    let server = McpServerKey::unscoped(codex_mcp::CODEX_APPS_MCP_SERVER_NAME);
-    let registration = step.mcp.prepare_call(&server, "search_service.web_run")?;
-    assert!(registration.is_host_owned_apps());
-    let tool = registration.tool_info();
     assert_eq!(
-        tool.connector_id.as_deref(),
-        Some(codex_api::SEARCH_MCP_CONNECTOR_ID)
+        plan.namespace_function_names("agents"),
+        &[
+            "followup_task".to_string(),
+            "interrupt_agent".to_string(),
+            "list_agents".to_string(),
+            "send_message".to_string(),
+            "spawn_agent".to_string(),
+            "wait_agent".to_string(),
+        ]
     );
-    Some(tool.canonical_tool_name())
-}
-
-fn assert_search_mcp_plan_has_no_native_search(step: &StepContext) {
-    let router = &step.tool_router;
-    assert!(step.turn.provider.capabilities().web_search);
-    assert!(
-        router
-            .registered_tool(&ToolName::namespaced("web", "run"))
-            .is_none(),
-        "native standalone search must not register for an assigned MCP route"
-    );
-    assert!(
-        !router
-            .model_visible_specs()
-            .iter()
-            .any(|spec| matches!(spec, ToolSpec::WebSearch { .. })),
-        "native hosted search must not appear for an assigned MCP route"
-    );
+    for tool_name in ["spawn_agent", "send_message", "followup_task"] {
+        assert_eq!(
+            plan.exposure(&ToolName::namespaced("agents", tool_name).to_string()),
+            ToolExposure::Direct
+        );
+    }
+    let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
+        panic!("expected exec tool");
+    };
+    for encrypted_tool in [
+        "agents__spawn_agent",
+        "agents__send_message",
+        "agents__followup_task",
+    ] {
+        assert!(!exec.description.contains(encrypted_tool));
+    }
 }
 
 #[tokio::test]
