@@ -2282,7 +2282,16 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() -> 
             }
         })
         .with_config(move |config| {
-            for feature in [Feature::Apps, Feature::Plugins, Feature::ToolSuggest] {
+            config
+                .features
+                .disable(Feature::MultiAgentV2)
+                .expect("the fixture calls multi_agent_v1 tools");
+            for feature in [
+                Feature::Collab,
+                Feature::Apps,
+                Feature::Plugins,
+                Feature::ToolSuggest,
+            ] {
                 if let Err(err) = config.features.enable(feature) {
                     panic!("test config should allow enabling {feature:?}: {err}");
                 }
@@ -2303,13 +2312,17 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() -> 
         .await?;
 
     test.submit_turn(TURN_1_PROMPT).await?;
-    let root_tool_names = tool_names(&spawn_turn.single_request().body_json());
+    let mut root_tool_names = tool_names(&spawn_turn.single_request().body_json());
     let child_request = wait_for_child_request(&child_turn).await?;
     let child_tool_names = tool_names(&child_request.body_json());
 
-    // `request_plugin_install` is controlled by client-sensitive discoverable-tool
-    // filtering. Forked children must inherit the parent client metadata so the
-    // backend-visible tool list stays byte-compatible with the parent request.
+    // Only the spawning parent exposes model lookup. All client-sensitive tool
+    // filters, including the exclusion of request_plugin_install, must match.
+    let lookup = root_tool_names
+        .iter()
+        .position(|name| name == "list_agent_models")
+        .expect("parent can look up spawn models");
+    root_tool_names.remove(lookup);
     assert_eq!(child_tool_names, root_tool_names);
     assert!(
         !root_tool_names

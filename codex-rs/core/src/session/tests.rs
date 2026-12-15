@@ -7426,7 +7426,7 @@ async fn assert_compacted_history_freezes_the_previous_rollout_segment(
     let (mut session, turn_context, _) = make_session_and_context_with_auth_and_config_and_rx(
         CodexAuth::from_api_key("Test API Key"),
         Vec::new(),
-        |_| {},
+        |config| config.guardian_sync_elastic_budget = None,
     )
     .await;
     let world_state = Arc::new(build_world_state_from_turn_context(&session, &turn_context).await);
@@ -10271,9 +10271,16 @@ pub(crate) async fn install_initial_secondary_for_test(
 }
 
 pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
+    make_session_and_context_with_config(|_| {}).await
+}
+
+pub(super) async fn make_session_and_context_with_config(
+    configure_config: impl FnOnce(&mut Config),
+) -> (Session, TurnContext) {
     let (tx_event, _rx_event) = async_channel::unbounded();
     let codex_home = tempfile::tempdir().expect("create temp dir");
-    let config = build_test_config(codex_home.path()).await;
+    let mut config = build_test_config(codex_home.path()).await;
+    configure_config(&mut config);
     let config = Arc::new(config);
     let thread_id = ThreadId::default();
     let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("Test API Key"));
