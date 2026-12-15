@@ -183,6 +183,11 @@ const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl TestAppServer {
+    /// Returns the process ID while the app-server child is running.
+    pub fn process_id(&self) -> Option<u32> {
+        self.process.id()
+    }
+
     /// Starts building a server with a temporary CODEX_HOME and the standard
     /// automatic test environment.
     pub fn builder() -> TestAppServerBuilder {
