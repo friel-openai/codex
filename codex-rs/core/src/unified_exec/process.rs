@@ -11,11 +11,15 @@ use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::Duration;
+use tokio::time::Instant;
+use tokio::time::sleep_until;
+use tokio::time::timeout_at;
 use tokio_util::sync::CancellationToken;
 
 use codex_exec_server::ExecOutputStream;
 use codex_exec_server::ExecProcess;
 use codex_exec_server::ExecProcessEvent;
+use codex_exec_server::ExecServerError;
 use codex_exec_server::ProcessSignal as ExecServerProcessSignal;
 use codex_exec_server::ReadResponse as ExecReadResponse;
 use codex_exec_server::StartedExecProcess;
@@ -40,6 +44,9 @@ use crate::shell_snapshot::ShellSnapshotFile;
 
 const EARLY_EXIT_GRACE_PERIOD: Duration = Duration::from_millis(150);
 const REMOTE_OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
+// Allow exec-server's 50-second session recovery and one retained-output read.
+const REMOTE_RECOVERY_TIMEOUT: Duration = Duration::from_secs(55);
+const INCOMPLETE_REMOTE_OUTPUT: &str = "Terminal output is incomplete: the executor did not confirm output closure. Check the original command before retrying.";
 
 /// Output pending model polling and the retained completion transcript.
 /// Append both under the same lock so cancellation cannot split an update.
@@ -164,7 +171,15 @@ impl UnifiedExecProcess {
                 .await
                 .map_err(|_| UnifiedExecError::WriteToStdin),
             ProcessHandle::ExecServer(process_handle) => {
-                match process_handle.write(data.to_vec()).await {
+                // A lost reply must not hold the interaction lock forever. The
+                // worker may already have accepted the bytes.
+                let reply = tokio::time::timeout(
+                    REMOTE_RECOVERY_TIMEOUT,
+                    process_handle.write(data.to_vec()),
+                )
+                .await
+                .map_err(|_| UnifiedExecError::StdinDeliveryUnknown)?;
+                match reply {
                     Ok(response) => match response.status {
                         WriteStatus::Accepted => Ok(()),
                         WriteStatus::UnknownProcess | WriteStatus::StdinClosed => {
@@ -174,6 +189,11 @@ impl UnifiedExecProcess {
                         }
                         WriteStatus::Starting => Err(UnifiedExecError::WriteToStdin),
                     },
+                    Err(
+                        ExecServerError::Disconnected(_)
+                        | ExecServerError::Closed
+                        | ExecServerError::RpcTimedOut { .. },
+                    ) => Err(UnifiedExecError::StdinDeliveryUnknown),
                     Err(err) => Err(UnifiedExecError::process_failed(err.to_string())),
                 }
             }
@@ -536,22 +556,49 @@ impl UnifiedExecProcess {
                 collection_finished.cancelled().await;
                 let _ = state_rx.wait_for(|state| state.has_exited).await;
                 tokio::time::sleep(REMOTE_OUTPUT_DRAIN_GRACE).await;
-                // An active poll keeps its own deadline, including transport recovery.
-                interaction_lock.lock_owned().await
+                // Give an active poll its own window without letting a stuck
+                // stdin call hold the collector open forever.
+                let deadline = Instant::now() + REMOTE_RECOVERY_TIMEOUT;
+                let _ = timeout_at(deadline, interaction_lock.lock_owned()).await;
+                deadline
             };
             tokio::pin!(drain);
-            let mut final_drain = false;
+            let mut drain_deadline = None;
             let mut last_seq: u64 = 0;
             loop {
+                let mut final_read = None;
                 let received = tokio::select! {
-                    received = events.recv() => Some(received),
-                    guard = &mut drain, if output_drain_policy == OutputDrainPolicy::WaitForOutputClosure
-                        && !final_drain => {
-                        // Later polls must remain able to collect output while this read recovers.
-                        drop(guard);
-                        final_drain = true;
-                        None
+                    biased;
+                    _ = async { sleep_until(drain_deadline.expect("active drain")).await }, if drain_deadline.is_some() => {
+                        state_tx.send_modify(|state| state.failed(INCOMPLETE_REMOTE_OUTPUT.to_string()));
+                        break;
                     }
+                    deadline = &mut drain, if output_drain_policy == OutputDrainPolicy::WaitForOutputClosure
+                        && drain_deadline.is_none() => {
+                        drain_deadline = Some(deadline);
+                        // The original process's ordered events survive a same-session
+                        // reconnect. Its old policy view must not dispatch on the new socket.
+                        tokio::select! {
+                            biased;
+                            received = events.recv() => Some(received),
+                            result = timeout_at(deadline, process.read(Some(last_seq), None, Some(0))) => {
+                                match result {
+                                    Ok(Ok(response)) => final_read = Some(response),
+                                    Ok(Err(ExecServerError::Disconnected(_) | ExecServerError::Closed)) => continue,
+                                    Ok(Err(err)) => {
+                                        state_tx.send_modify(|state| state.failed(err.to_string()));
+                                        break;
+                                    }
+                                    Err(_) => {
+                                        state_tx.send_modify(|state| state.failed(INCOMPLETE_REMOTE_OUTPUT.to_string()));
+                                        break;
+                                    }
+                                }
+                                None
+                            }
+                        }
+                    }
+                    received = events.recv() => Some(received),
                 };
                 let event = match received {
                     Some(Ok(event)) => Some(event),
@@ -581,20 +628,30 @@ impl UnifiedExecProcess {
                     || event_seq.is_some_and(|seq| seq > last_seq.saturating_add(1))
                     || missing_sandbox_denial
                 {
-                    // The final drain read waits for transport recovery and collects retained
-                    // output before closing an idle session with inherited pipes still open.
-                    let response = match process
-                        .read(
-                            Some(last_seq),
-                            /*max_bytes*/ None,
-                            /*wait_ms*/ Some(0),
-                        )
-                        .await
-                    {
-                        Ok(response) => response,
-                        Err(err) => {
-                            state_tx.send_modify(|state| state.failed(err.to_string()));
-                            break;
+                    let idle_read = final_read.is_some();
+                    let response = match final_read {
+                        Some(response) => response,
+                        None => {
+                            let deadline = drain_deadline
+                                .unwrap_or_else(|| Instant::now() + REMOTE_RECOVERY_TIMEOUT);
+                            let read = process.read(
+                                Some(last_seq),
+                                /*max_bytes*/ None,
+                                /*wait_ms*/ Some(0),
+                            );
+                            match timeout_at(deadline, read).await {
+                                Ok(Ok(response)) => response,
+                                Ok(Err(err)) => {
+                                    state_tx.send_modify(|state| state.failed(err.to_string()));
+                                    break;
+                                }
+                                Err(_) => {
+                                    state_tx.send_modify(|state| {
+                                        state.failed(INCOMPLETE_REMOTE_OUTPUT.to_string())
+                                    });
+                                    break;
+                                }
+                            }
                         }
                     };
                     let ExecReadResponse {
@@ -627,7 +684,12 @@ impl UnifiedExecProcess {
                             }
                         });
                     }
-                    if closed || final_drain {
+                    if idle_read && !closed {
+                        tracing::warn!(
+                            "Executor still has open output streams after the final retained-output read"
+                        );
+                    }
+                    if closed || idle_read {
                         break;
                     }
                     if exited && output_drain_policy == OutputDrainPolicy::BoundedAfterExit {
@@ -683,9 +745,10 @@ impl UnifiedExecProcess {
             }
             drop(close_output);
             cancellation_token.cancel();
-            if final_drain {
+            if drain_deadline.is_some() {
                 tokio::spawn(async move {
-                    let _ = process.terminate().await;
+                    let _ =
+                        tokio::time::timeout(REMOTE_OUTPUT_DRAIN_GRACE, process.terminate()).await;
                 });
             }
         })
