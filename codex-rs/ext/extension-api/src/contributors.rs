@@ -94,6 +94,17 @@ pub trait McpServerContributor<C: Sync>: Send + Sync {
     /// Stable identity used for registration provenance and conflict diagnostics.
     fn id(&self) -> &'static str;
 
+    /// Whether adding an executor with no selected capability roots leaves every contribution
+    /// unchanged when executor capability discovery V2 is disabled and whether any contributor
+    /// refresh is pending. Unknown contributors must retain the default denial.
+    fn unchanged_by_rootless_executor(
+        &self,
+        _thread_store: &ExtensionData,
+        _current_config: &codex_mcp::McpConfig,
+    ) -> bool {
+        false
+    }
+
     fn contribute<'a>(
         &'a self,
         context: McpServerContributionContext<'a, C>,
