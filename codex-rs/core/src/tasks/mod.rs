@@ -32,13 +32,11 @@ use crate::codex_thread::BackgroundTerminalInfo;
 use crate::config::Config;
 use crate::context::ContextualUserFragment;
 use crate::hook_runtime::run_turn_interrupt_hooks;
-use crate::session::InputQueueEntry;
 use crate::session::SamplingInterrupt;
 use crate::session::TurnInput;
 use crate::session::session::Session;
 use crate::session::turn::McpStartupRequirements;
 use crate::session::turn::RunTurnProviderStartup;
-use crate::session::turn::record_delivered_additional_context;
 use crate::session::turn::run_hooks_and_record_input_entries;
 use crate::session::turn_context::NewTurnContextOptions;
 use crate::session::turn_context::TurnContext;
@@ -1449,43 +1447,35 @@ impl Session {
             .await;
 
         if reason == TurnAbortReason::Interrupted {
-            // Injection acknowledges queueing. Preserve accepted agent mail before
-            // teardown discards pending input and the host observes TurnAborted.
-            let model_info = task.turn_context.capture_current_model_info();
-            let mut remaining_input = Vec::new();
-            for input in self
+            // A steer can be acknowledged while startup still holds the original prompt.
+            // Record queued messages once, in order, before the interrupted-turn marker.
+            let (messages, remaining_input): (Vec<_>, Vec<_>) = self
                 .input_queue
                 .take_pending_input_for_turn_state(turn_state)
                 .await
-            {
-                match input {
-                    InputQueueEntry {
-                        input: TurnInput::ResponseItem(item),
-                        additional_context,
-                    } if matches!(item.item, ResponseItem::AgentMessage { .. }) => {
-                        if let Some(context) = additional_context {
-                            record_delivered_additional_context(
-                                self,
-                                &task.turn_context,
-                                &model_info,
-                                &context,
-                            )
-                            .await;
-                        }
-                        self.record_annotated_conversation_items(
-                            &task.turn_context,
-                            &model_info,
-                            vec![item],
-                        )
-                        .await;
+                .into_iter()
+                .partition(|entry| match &entry.input {
+                    TurnInput::UserInput { .. } => true,
+                    TurnInput::ResponseItem(item) => {
+                        matches!(item.item, ResponseItem::AgentMessage { .. })
                     }
-                    input => remaining_input.push(input),
-                }
-            }
+                    _ => false,
+                });
             // Existing cleanup requeues native terminal results from this input.
             self.input_queue
                 .extend_pending_input_for_turn_state(turn_state, remaining_input)
                 .await;
+            if !messages.is_empty()
+                && let Err(error) = self
+                    .record_interrupted_input(&task.turn_context, None, &messages)
+                    .await
+            {
+                self.send_event(
+                    &task.turn_context,
+                    EventMsg::Error(error.to_error_event(/*message_prefix*/ None)),
+                )
+                .await;
+            }
             if record_interrupted_turn_marker {
                 self.record_interrupted_turn_history(
                     &task.turn_context,
