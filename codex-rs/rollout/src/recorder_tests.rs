@@ -158,8 +158,8 @@ fn append_repair_terminates_nonempty_rollout_tail() -> std::io::Result<()> {
     let home = TempDir::new().expect("temp dir");
     let rollout_path = home.path().join("rollout.jsonl");
     fs::write(&rollout_path, b"{\"type\":\"event_msg\"}")?;
-    drop(open_log_file(&rollout_path)?);
-    drop(open_log_file(&rollout_path)?);
+    drop(open_log_file(&rollout_path, /*create_new*/ false)?);
+    drop(open_log_file(&rollout_path, /*create_new*/ false)?);
 
     assert_eq!(fs::read(&rollout_path)?, b"{\"type\":\"event_msg\"}\n");
     Ok(())
@@ -176,7 +176,7 @@ async fn opening_existing_rollout_preserves_modified_time() -> std::io::Result<(
         .open(&rollout_path)?
         .set_times(std::fs::FileTimes::new().set_modified(modified))?;
 
-    drop(open_log_file(&rollout_path)?);
+    drop(open_log_file(&rollout_path, /*create_new*/ false)?);
     assert_eq!(fs::metadata(&rollout_path)?.modified()?, modified);
 
     drop(
@@ -197,9 +197,12 @@ fn open_log_file_materializes_rollout_when_acl_denies_timestamp_changes() -> any
     let home = TempDir::new()?;
     let rollout_path = home.path().join("rollout.jsonl");
     let compressed_path = rollout_path.with_extension("jsonl.zst");
+    write_paginated_rollout(&rollout_path, ThreadId::new(), &[])?;
+    let mut original = fs::read(&rollout_path)?;
+    fs::remove_file(&rollout_path)?;
     fs::write(
         &compressed_path,
-        zstd::stream::encode_all(&b"original\n"[..], 0)?,
+        zstd::stream::encode_all(original.as_slice(), 0)?,
     )?;
     let acl = std::process::Command::new("/bin/chmod")
         .args(["+a", "everyone deny writeattr"])
@@ -207,12 +210,13 @@ fn open_log_file_materializes_rollout_when_acl_denies_timestamp_changes() -> any
         .output()?;
     assert!(acl.status.success(), "{acl:?}");
 
-    let mut file = open_log_file(&rollout_path)?;
+    let mut file = open_log_file(&rollout_path, /*create_new*/ false)?;
     file.write_all(b"appended\n")?;
     drop(file);
 
     assert!(!compressed_path.exists());
-    assert_eq!(fs::read(&rollout_path)?, b"original\nappended\n");
+    original.extend_from_slice(b"appended\n");
+    assert_eq!(fs::read(&rollout_path)?, original);
     Ok(())
 }
 
@@ -1583,7 +1587,10 @@ async fn terminal_turn_retries_disk_sync_without_rewriting_items() -> std::io::R
         recorder
             .record_canonical_items(&[agent_message_item("ordinary")])
             .await?;
-        recorder.flush().await?;
+        assert_eq!(
+            recorder.flush().await.unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
         recorder
             .record_canonical_items(&[RolloutItem::EventMsg(event)])
             .await?;
@@ -1611,7 +1618,8 @@ async fn ordinary_shutdown_retries_directory_sync_without_rewriting_items() -> s
     let parent = home.path().join("sessions");
     fs::create_dir(&parent)?;
     let path = parent.join("rollout.jsonl");
-    write_paginated_rollout(&path, ThreadId::new(), &[4])?;
+    // An empty resumed rollout uses legacy history and syncs on shutdown.
+    fs::write(&path, b"")?;
     let recorder = RolloutRecorder::new(
         &test_config(home.path()),
         RolloutRecorderParams::resume(path.clone()),
@@ -1659,6 +1667,7 @@ async fn ordinary_shutdown_reports_file_sync_failure() -> std::io::Result<()> {
         rollout_path: PathBuf::new(),
         ordinal_state: RolloutOrdinalState::Legacy,
         last_logged_error: None,
+        terminal_failure: None,
     };
     state.flush().await?;
     state
@@ -1712,6 +1721,7 @@ async fn writer_state_retries_write_error_before_reporting_flush_success() -> st
         rollout_path: rollout_path.clone(),
         ordinal_state: RolloutOrdinalState::Legacy,
         last_logged_error: None,
+        terminal_failure: None,
     };
     state.add_items(vec![RolloutItem::EventMsg(EventMsg::AgentMessage(
         AgentMessageEvent {
@@ -1937,7 +1947,8 @@ async fn writer_preserves_unresolved_zero_tails_on_resume_and_reopen() -> std::i
                 .contains(&format!("NUL at byte {}", end - 1))
         );
         assert_eq!(fs::read(&path)?, bytes);
-        let err = open_log_file(&path).expect_err("retry must also preserve the tail");
+        let err = open_log_file(&path, /*create_new*/ false)
+            .expect_err("retry must also preserve the tail");
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         assert_eq!(fs::read(&path)?, bytes);
     }
@@ -1953,7 +1964,8 @@ fn reopened_writer_rejects_zero_inside_a_multi_buffer_record() -> std::io::Resul
     bytes.resize(20_000, b'b');
     bytes.extend_from_slice(b"\"}\n\r\n");
     fs::write(&path, &bytes)?;
-    let err = open_log_file(&path).expect_err("literal NUL before a nonzero suffix");
+    let err = open_log_file(&path, /*create_new*/ false)
+        .expect_err("literal NUL before a nonzero suffix");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains(&format!("NUL at byte {offset}")));
     assert_eq!(fs::read(path)?, bytes);
@@ -1969,7 +1981,8 @@ fn rejected_compressed_tail_preserves_the_original_archive() -> std::io::Result<
     raw.resize(8200, b'\n');
     let compressed = zstd::stream::encode_all(raw.as_slice(), 1)?;
     fs::write(&archive, &compressed)?;
-    let err = open_log_file(&path).expect_err("must not publish a damaged rollout");
+    let err =
+        open_log_file(&path, /*create_new*/ false).expect_err("must not publish a damaged rollout");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(err.to_string().contains("NUL at byte 4"));
     assert_eq!(fs::read(archive)?, compressed);
@@ -1983,7 +1996,7 @@ fn reopened_writer_appends_at_physical_eof_after_escaped_zero() -> std::io::Resu
     let path = home.path().join("rollout.jsonl");
     let record = br#"{"text":"\u0000"}"#;
     fs::write(&path, record)?;
-    let mut writer = open_log_file(&path)?;
+    let mut writer = open_log_file(&path, /*create_new*/ false)?;
     // Truncation leaves the file cursor past EOF. Append must not create a hole.
     writer.set_len(record.len() as u64)?;
     writer.write_all(b"\n{}\n")?;
@@ -1998,47 +2011,28 @@ async fn resumed_paginated_rollout_repairs_unsafe_tail() -> std::io::Result<()> 
         ordinal: Some(5),
         item: agent_message_item("valid unterminated"),
     })?;
-    for (name, tail, expected_ordinals) in [
-        (
-            "valid unterminated",
-            valid_unterminated,
-            vec![Some(0), Some(4), Some(5), Some(6)],
-        ),
-        (
-            "invalid unterminated",
-            "{\"timestamp\":\"unterminated\"".to_string(),
-            vec![Some(0), Some(4), Some(5)],
-        ),
-    ] {
-        let home = TempDir::new().expect("temp dir");
-        let config = test_config(home.path());
-        let rollout_path = home.path().join("rollout.jsonl");
-        write_paginated_rollout(&rollout_path, ThreadId::new(), &[4])?;
-        let mut file = fs::OpenOptions::new().append(true).open(&rollout_path)?;
-        write!(file, "{tail}")?;
-        drop(file);
-
-        let recorder =
-            RolloutRecorder::new(&config, RolloutRecorderParams::resume(rollout_path.clone()))
-                .await?;
-        recorder
-            .record_canonical_items(&[agent_message_item("after-tail-repair")])
-            .await?;
-        recorder.flush().await?;
-
-        let contents = fs::read_to_string(&rollout_path)?;
-        assert!(contents.ends_with('\n'), "{name} tail should be terminated");
-        let ordinals = contents
-            .lines()
-            .filter_map(|line| crate::parse_rollout_line(line).ok())
-            .map(|line| line.ordinal)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            ordinals, expected_ordinals,
-            "unexpected ordinals after repairing {name} tail"
-        );
-        recorder.shutdown().await?;
-    }
+    let home = TempDir::new()?;
+    let config = test_config(home.path());
+    let rollout_path = home.path().join("rollout.jsonl");
+    write_paginated_rollout(&rollout_path, ThreadId::new(), &[4])?;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&rollout_path)?
+        .write_all(valid_unterminated.as_bytes())?;
+    let recorder =
+        RolloutRecorder::new(&config, RolloutRecorderParams::resume(rollout_path.clone())).await?;
+    recorder
+        .record_canonical_items(&[agent_message_item("after-tail-repair")])
+        .await?;
+    recorder.flush().await?;
+    let contents = fs::read_to_string(&rollout_path)?;
+    assert!(contents.ends_with('\n'));
+    let ordinals = read_rollout_lines(&rollout_path)?
+        .iter()
+        .map(|line| line.ordinal)
+        .collect::<Vec<_>>();
+    assert_eq!(ordinals, vec![Some(0), Some(4), Some(5), Some(6)]);
+    recorder.shutdown().await?;
     Ok(())
 }
 
@@ -3362,5 +3356,144 @@ async fn create_at_path_starts_at_explicit_paginated_ordinal() -> std::io::Resul
     };
     assert_eq!(meta.meta.id, thread_id);
     assert!(meta.meta.segment_id.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn paginated_writer_preserves_unverifiable_terminal_records() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let path = home.path().join("rollout.jsonl");
+    let archive = compression::compressed_rollout_path(&path);
+    for tail in [
+        br#"{"ordinal":5,"type":"event_msg","payload":"#.as_slice(),
+        br#"{"ordinal":5}"#,
+        b"{\"ordinal\":5,\n \t\n",
+        b"{\"ordinal\":5,\"ordinal\":6}\n",
+        b"{\"ordinal\":\"bad\"}\n",
+    ] {
+        write_paginated_rollout(&path, ThreadId::new(), &[4])?;
+        let mut bytes = fs::read(&path)?;
+        bytes.extend_from_slice(tail);
+        fs::write(&path, &bytes)?;
+        for source in [&path, &archive] {
+            if source == &archive {
+                fs::remove_file(&path)?;
+                fs::write(&archive, zstd::stream::encode_all(bytes.as_slice(), 1)?)?;
+            }
+            let original = fs::read(source)?;
+            let err = open_rollout_for_append(
+                source, /*writer_lock*/ None, /*checkpoint*/ None,
+            )
+            .await
+            .expect_err("must not infer an ordinal across ambiguous terminal bytes");
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(fs::read(source)?, original);
+            assert_eq!(path.exists(), source == &path);
+        }
+        fs::remove_file(&archive)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn paginated_writer_does_not_acknowledge_an_unsyncable_batch() -> std::io::Result<()> {
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    let home = TempDir::new()?;
+    let (socket, _peer) = UnixStream::pair()?;
+    let mut state = RolloutWriterState {
+        writer: Some(JsonlWriter {
+            file: tokio::fs::File::from_std(File::from(OwnedFd::from(socket))),
+        }),
+        deferred_creation: false,
+        sync_pending: false,
+        directories_to_sync: Vec::new(),
+        pending_items: Vec::new(),
+        meta: None,
+        cwd: home.path().to_owned(),
+        rollout_path: home.path().join("rollout.jsonl"),
+        ordinal_state: RolloutOrdinalState::Paginated { next: Some(1) },
+        last_logged_error: None,
+        terminal_failure: None,
+    };
+    // The socket accepts all bytes but rejects sync_data. An idle barrier should
+    // do no work, and an ordinary batch must not report success on this device.
+    state.flush().await?;
+    state.add_items(vec![
+        agent_message_item("first"),
+        agent_message_item("second"),
+    ]);
+    state.flush_if_materialized().await;
+    state
+        .flush()
+        .await
+        .expect_err("ordinary events need a disk barrier");
+    assert_eq!(state.ordinal_state.current()?, Some(3));
+    // A later sync can succeed on an inode whose failed writeback lost data.
+    // Substituting a syncable descriptor must not permit an acknowledgment.
+    let file = File::create(&state.rollout_path)?;
+    state.writer = Some(JsonlWriter {
+        file: tokio::fs::File::from_std(file),
+    });
+    assert!(state.flush().await.is_err());
+    state.add_items(vec![agent_message_item("must not append")]);
+    assert!(state.persist().await.is_err());
+    assert!(state.shutdown().await.is_err());
+    assert!(fs::read(&state.rollout_path)?.is_empty());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn paginated_writer_stops_after_a_full_disk_without_reopening() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let rollout_path = home.path().join("rollout.jsonl");
+    write_paginated_rollout(&rollout_path, ThreadId::new(), &[1])?;
+    let original = fs::read(&rollout_path)?;
+    let mut state = RolloutWriterState {
+        writer: Some(JsonlWriter {
+            file: tokio::fs::File::from_std(File::options().write(true).open("/dev/full")?),
+        }),
+        deferred_creation: false,
+        sync_pending: false,
+        directories_to_sync: Vec::new(),
+        pending_items: Vec::new(),
+        meta: None,
+        cwd: home.path().to_owned(),
+        rollout_path: rollout_path.clone(),
+        ordinal_state: RolloutOrdinalState::Paginated { next: Some(2) },
+        last_logged_error: None,
+        terminal_failure: None,
+    };
+    state.add_items(vec![agent_message_item("uncertain")]);
+    state.flush_if_materialized().await;
+    assert_eq!(
+        state.flush().await.unwrap_err().kind(),
+        std::io::ErrorKind::StorageFull
+    );
+    assert!(state.persist().await.is_err());
+    assert_eq!(state.ordinal_state.current()?, Some(2));
+    assert_eq!(fs::read(rollout_path)?, original);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn paginated_writer_syncs_concurrently_created_ancestor_entries() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    for subdir in ["sessions/2026/01/01", "sessions/segments/2026/01/01"] {
+        let parent = home.path().join(subdir);
+        let path = parent.join("history.jsonl");
+        let expected = parent
+            .ancestors()
+            .take_while(|p| p.starts_with(home.path()))
+            .map(Path::to_path_buf)
+            .collect::<Vec<_>>();
+        assert_eq!(rollout_directories_to_sync(&path)?, expected);
+        fs::create_dir_all(&parent)?;
+        assert_eq!(rollout_directories_to_sync(&path)?, expected);
+    }
     Ok(())
 }

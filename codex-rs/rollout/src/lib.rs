@@ -22,6 +22,8 @@ mod persistence_metrics;
 pub(crate) mod policy;
 mod record_loader;
 pub(crate) mod recorder;
+#[cfg(unix)]
+pub use recorder::sync_rollout_directories;
 mod reference;
 mod reverse_jsonl_scanner;
 mod review_input;
