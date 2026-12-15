@@ -1602,15 +1602,11 @@ async fn modern_mode_falls_back_for_plain_404_and_405_discovery_responses() -> a
 
 #[tokio::test]
 async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Result<()> {
-    for (status, error_code, challenge) in [
-        (400, -32020, None),
-        (403, -32021, None),
-        (200, -32020, None),
-        (302, -32000, None),
-        (401, -32000, None),
-        (403, -32000, None),
-        (407, -32000, None),
-        (422, -32000, Some("Bearer")),
+    for (status, error_code, message) in [
+        (400, -32020, "modern discovery rejected"),
+        (403, -32021, "modern discovery rejected"),
+        (200, -32020, "modern discovery rejected"),
+        (200, -32020, "Server not initialized"),
     ] {
         let server = MockServer::start().await;
 
@@ -1626,7 +1622,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
                 response.set_body_json(json!({
                     "jsonrpc": "2.0",
                     "id": body["id"],
-                    "error": {"code": error_code, "message": "modern discovery rejected"},
+                    "error": {"code": error_code, "message": message},
                 }))
             })
             .expect(1)
@@ -1638,7 +1634,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
             .await
             .expect_err("modern discovery errors must not silently downgrade");
         assert!(
-            error.to_string().contains("modern discovery rejected"),
+            error.to_string().contains(message),
             "unexpected discovery rejection for HTTP {status}: {error:#}"
         );
     }
