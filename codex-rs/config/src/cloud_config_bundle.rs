@@ -361,6 +361,12 @@ pub enum CloudConfigBundleBindingStatus {
 }
 
 impl CloudConfigBundleBinding {
+    /// Compares revision and publisher without acquiring a second read guard.
+    /// The caller must still verify that the revision is current.
+    pub fn same_revision(&self, other: &Self) -> bool {
+        self.revision == other.revision && self.policy.0.same_channel(&other.policy.0)
+    }
+
     /// A newer revision of the same authority, not a replacement policy source.
     /// The caller must still hold a current read guard through publication.
     pub fn supersedes(&self, previous: &Self) -> bool {
