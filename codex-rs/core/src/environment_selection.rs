@@ -2425,13 +2425,14 @@ impl ThreadEnvironments {
             .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
     }
 
-    /// A failed config read invalidates this view, not the worker's original
-    /// eligibility. A later explicit request must verify from scratch.
+    /// An interrupted discovery or publication invalidates this view, not the
+    /// original selection. A later explicit request must verify from scratch.
     pub(crate) fn revoke_failed_discovery(&self, recovery: &Arc<InitialTurnEnvironmentRecovery>) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let eligible = state
             .default_secondary_admissions
             .as_ref()
+            .filter(|admissions| admissions.turn.is_current())
             .and_then(|admissions| {
                 admissions.secondaries.iter().position(|admission| {
                     admission.verified.as_ref().is_some_and(|environment| {
