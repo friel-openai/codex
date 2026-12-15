@@ -910,6 +910,9 @@ async fn append_checkpoint_atomically_reserved(
         }
     };
     if let StableRolloutPublication::DurabilityUnknown { error } = publication {
+        if let Some(entry) = store.live_recorders.lock().await.get_mut(&thread_id) {
+            entry.publication_uncertain = true;
+        }
         return Ok(AtomicCheckpointAppend::Indeterminate { error });
     }
 
@@ -957,9 +960,11 @@ async fn copy_active_rollout(source_path: &Path, staged_path: &Path) -> ThreadSt
     let mut source = fs::File::open(source_path)
         .await
         .map_err(thread_store_io_error)?;
-    let mut staged = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut staged = options
         .open(staged_path)
         .await
         .map_err(thread_store_io_error)?;
@@ -1413,6 +1418,29 @@ async fn freeze_thread_segment_reserved_with_publication(
         } else {
             publication
         };
+        let result = FrozenRolloutSegmentResult {
+            frozen: FrozenRolloutSegment {
+                reference,
+                history_base: native_history_base,
+                source_session_meta: source_meta,
+                history_mode,
+                next_rollout_ordinal,
+            },
+            publication: FrozenSegmentPublication::ActiveRolloutReplaced(publication),
+        };
+        if matches!(
+            &result.publication,
+            FrozenSegmentPublication::ActiveRolloutReplaced(
+                StableRolloutPublication::DurabilityUnknown { .. }
+            )
+        ) {
+            // The rename is visible but the old inode can reappear after host loss.
+            // Keep its checkpoint and rows until publication is known to be durable.
+            if let Some(entry) = store.live_recorders.lock().await.get_mut(&thread_id) {
+                entry.publication_uncertain = true;
+            }
+            return Ok(result);
+        }
         if live_entry.is_some() {
             let mut live_recorders = store.live_recorders.lock().await;
             let entry = live_recorders
@@ -1487,16 +1515,7 @@ async fn freeze_thread_segment_reserved_with_publication(
         if let Err(err) = projection_result {
             warn!(%thread_id, %err, "native segment rotation committed but paginated projection repair failed");
         }
-        return Ok(FrozenRolloutSegmentResult {
-            frozen: FrozenRolloutSegment {
-                reference,
-                history_base: native_history_base,
-                source_session_meta: source_meta,
-                history_mode,
-                next_rollout_ordinal,
-            },
-            publication: FrozenSegmentPublication::ActiveRolloutReplaced(publication),
-        });
+        return Ok(result);
     }
 
     cleanup_stale_staged_rollouts(stable_path.as_path()).await?;
@@ -2548,7 +2567,7 @@ async fn install_snapshot_segment(
     if let Err(err) = write_result {
         return Err(thread_store_io_error(err));
     }
-    commit_immutable_segment(temporary_path, destination, parent).await
+    commit_immutable_segment(temporary_path, destination).await
 }
 
 fn canonical_snapshot_lines(
@@ -2793,7 +2812,7 @@ async fn install_immutable_segment(source: &Path, destination: &Path) -> ThreadS
     if let Err(err) = copy_result {
         return Err(thread_store_io_error(err));
     }
-    commit_immutable_segment(temporary_path, destination, parent).await
+    commit_immutable_segment(temporary_path, destination).await
 }
 
 fn immutable_segment_parent(destination: &Path) -> ThreadStoreResult<PathBuf> {
@@ -2817,7 +2836,6 @@ fn immutable_segment_temporary_path(destination: &Path) -> PathBuf {
 async fn commit_immutable_segment(
     temporary_path: tempfile::TempPath,
     destination: &Path,
-    parent: PathBuf,
 ) -> ThreadStoreResult<()> {
     async {
         match fs::hard_link(&*temporary_path, destination).await {
@@ -2877,14 +2895,17 @@ async fn commit_immutable_segment(
         // hard-linking it does not require reopening and synchronizing the same inode again. The
         // pre-existing branch compared and synchronized through its verified descriptor above.
         #[cfg(unix)]
-        tokio::task::spawn_blocking(move || std::fs::File::open(parent)?.sync_all())
+        {
+            let destination = destination.to_owned();
+            tokio::task::spawn_blocking(move || {
+                codex_rollout::sync_rollout_directories(&destination)
+            })
             .await
             .map_err(|err| ThreadStoreError::Internal {
                 message: format!("failed to join immutable segment directory sync: {err}"),
             })?
             .map_err(thread_store_io_error)?;
-        #[cfg(not(unix))]
-        let _ = parent;
+        }
         Ok(())
     }
     .await
@@ -3018,27 +3039,27 @@ async fn replace_stable_rollout(
     writer_lock: Arc<codex_rollout::WriterLockGuard>,
     reservation: RolloutWriterReservation,
 ) -> io::Result<StableRolloutPublication> {
-    let staged_for_write = staged.clone();
-    let stable_for_write = stable.clone();
     let replace_result = tokio::task::spawn_blocking(move || {
-        // A cancelled caller cannot release ownership while atomic publication still runs.
+        // Shutdown synced the private staged inode. Copying its contents into
+        // a new inode before rename would expose unsynced bytes after a crash.
+        // Keep both locks through the directory sync even if the caller exits.
         let _writer_lock = writer_lock;
         let _reservation = reservation;
-        let contents = std::fs::read_to_string(staged_for_write.as_path())?;
-        codex_utils_path::write_atomically(stable_for_write.as_path(), contents.as_str())
+        std::fs::rename(staged, &stable)?;
+        #[cfg(unix)]
+        if let Err(error) = codex_rollout::sync_rollout_directories(&stable) {
+            return Ok(StableRolloutPublication::DurabilityUnknown {
+                error: thread_store_io_error(error),
+            });
+        }
+        Ok(StableRolloutPublication::Durable)
     })
     .await;
     match replace_result {
-        Ok(result) => result?,
+        Ok(result) => result,
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
         Err(error) => panic!("rollout replacement task was cancelled: {error}"),
     }
-    let _ = fs::remove_file(staged).await;
-    let publication = match sync_stable_rollout_publication(stable.as_path()).await {
-        Ok(()) => StableRolloutPublication::Durable,
-        Err(error) => StableRolloutPublication::DurabilityUnknown { error },
-    };
-    Ok(publication)
 }
 
 async fn sync_stable_rollout_publication(stable: &Path) -> ThreadStoreResult<()> {
