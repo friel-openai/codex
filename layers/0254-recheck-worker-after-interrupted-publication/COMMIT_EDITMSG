@@ -1,0 +1,3 @@
+Keep explicit worker retries eligible when an identical upsert interrupts MCP publication
+
+Require the exact recovery and a committed grant for the same owner, workspace and authenticated registration sequence. Revoke the old view before clearing it; only a new request can bind the replacement and read its instructions.

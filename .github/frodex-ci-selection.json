@@ -735,7 +735,11 @@
         "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::identical_upsert_requires_fresh_worker_verification::different_primary_roots",
         "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::identical_upsert_requires_fresh_worker_verification::next_admission",
         "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::identical_upsert_requires_fresh_worker_verification::same_turn",
-        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::identical_upsert_requires_fresh_worker_verification::upsert_during_read_then_removal"
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::identical_upsert_requires_fresh_worker_verification::upsert_during_read_then_removal",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::upsert_during_worker_publication::different_bearer",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::upsert_during_worker_publication::identical",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::upsert_during_worker_publication::policy_changed",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::upsert_during_worker_publication::signed_out"
       ]
     },
     {
