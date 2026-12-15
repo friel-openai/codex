@@ -191,7 +191,8 @@ pub(crate) fn materialize_rollout_for_append_blocking(path: &Path) -> io::Result
         stage = "set_metadata";
         access_metadata::copy(&input, output.as_file())?;
         stage = "verify";
-        File::open(output.path())?;
+        // Reject an unresolved tail before replacing the compressed original.
+        crate::recorder::rollout_needs_newline_for_append(&mut File::open(output.path())?)?;
         stage = "sync";
         output.as_file().sync_all()?;
         stage = "publish";
