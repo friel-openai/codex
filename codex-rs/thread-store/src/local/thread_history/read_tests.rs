@@ -702,6 +702,117 @@ async fn complete_fork_checks_projection_conflicts_past_forty_thousand_rows() {
 }
 
 #[tokio::test]
+async fn event_window_reduces_multiple_updates_to_one_item() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    for n in 0..10 {
+        append_timeline_record(
+            &root,
+            n + 10,
+            timeline_user_item(id, "turn", "existing", &"y".repeat(1024)),
+        );
+    }
+    append_timeline_record(&root, 20, timeline_user_item(id, "turn", "other", "other"));
+    append_timeline_record(
+        &root,
+        21,
+        timeline_user_item(id, "turn", "existing", "last"),
+    );
+    let (_, expected) = super::fork_pages(&store, id).await.unwrap();
+    let (_, received) = uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
+        .scope(4096, super::fork_pages(&store, id))
+        .await
+        .unwrap();
+    assert_eq!(item_ids(&received), ["existing", "other"]);
+    assert_eq!(received.items[0].updated_at_ordinal, 21);
+    assert_eq!(received.items, expected.items);
+    assert!(received.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn event_window_returns_all_requested_ids_without_an_implicit_cursor() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    let mut ids = Vec::new();
+    for n in 0..9 {
+        let name = format!("entry-{n}");
+        append_timeline_record(
+            &root,
+            n + 10,
+            timeline_user_item(id, "turn", &name, &"z".repeat(1400)),
+        );
+        if n % 2 == 0 {
+            ids.push(name);
+        }
+    }
+    let mut params = item_params(id, Some("turn"), None, 100, SortDirection::Asc);
+    params.item_ids = Some(ids.clone());
+    let page = uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
+        .scope(4096, super::source_backed_items(&store, &params))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(item_ids(&page), ids);
+    assert!(page.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn event_window_preserves_the_same_summary_across_many_updates() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    for n in 0..10 {
+        append_timeline_record(
+            &root,
+            n + 10,
+            timeline_user_item(id, "turn", "existing", &"y".repeat(1024)),
+        );
+    }
+    append_timeline_record(
+        &root,
+        20,
+        timeline_user_item(id, "turn", "existing", "final"),
+    );
+    let params = turn_params(
+        id,
+        None,
+        1,
+        SortDirection::Desc,
+        StoredTurnItemsView::Summary,
+    );
+    let get = || super::source_backed_turns(&store, &params, super::TurnReadOptions::default());
+    let expected = get().await.unwrap().unwrap();
+    let actual = uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
+        .scope(4096, get())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(actual.turns[0].items.len(), 1);
+    assert_eq!(actual.turns[0].items[0].updated_at_ordinal, 20);
+    assert_eq!(actual.turns[0].items, expected.turns[0].items);
+}
+
+#[tokio::test]
+async fn event_window_reads_complete_turns_without_falling_back_per_turn() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    for n in 0..10 {
+        append_timeline_record(
+            &root,
+            n + 10,
+            timeline_user_item(id, "turn", &format!("u{n}"), &"y".repeat(1024)),
+        );
+    }
+    let ids = ["turn".to_string()];
+    let expected = try_source_backed_full_turn_items(&store, id, &ids)
+        .await
+        .unwrap()
+        .unwrap();
+    let actual = uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
+        .scope(4096, try_source_backed_full_turn_items(&store, id, &ids))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(actual["turn"].len(), 11);
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
 async fn complete_fork_rejects_an_indivisible_oversized_item() {
     let (_home, store, id, root, _) = source_item_race_fixture().await;
     append_timeline_record(
@@ -721,7 +832,7 @@ async fn complete_fork_rejects_an_indivisible_oversized_item() {
 }
 
 #[tokio::test]
-async fn source_full_turn_batch_falls_back_when_combined_sources_exceed_limit() {
+async fn source_full_turn_batch_verifies_large_combined_sources_in_order() {
     let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
     let predecessor_id = ThreadId::new();
     let predecessor = selected_rollout_path(home.path(), thread_id, predecessor_id);
@@ -745,12 +856,10 @@ async fn source_full_turn_batch_falls_back_when_combined_sources_exceed_limit() 
         );
     }
     let ids = ["older".to_string(), "newer".to_string()];
-    assert!(
-        try_source_backed_full_turn_items(&store, thread_id, &ids)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    let full = try_source_backed_full_turn_items(&store, thread_id, &ids)
+        .await
+        .unwrap()
+        .unwrap();
     for turn in ["older", "newer"] {
         let page = store
             .list_items(item_params(
@@ -769,6 +878,7 @@ async fn source_full_turn_batch_falls_back_when_combined_sources_exceed_limit() 
                 .collect::<Vec<_>>()
         );
         assert!(page.next_cursor.is_none());
+        assert_eq!(full[turn], page.items);
     }
 }
 
@@ -7452,7 +7562,8 @@ async fn source_index_survives_append_during_revalidation() {
         &graph,
         &scan,
         ["turn".to_string()].into_iter().collect(),
-        uncertified_items::ItemPayloads::All,
+        uncertified_items::ItemPayloads::All.into(),
+        0..=u64::MAX,
         root_scan.root_snapshot.as_ref(),
     )
     .await
@@ -8844,7 +8955,8 @@ async fn source_item_scans_share_the_same_root_prefix_during_append() {
         &graph,
         &scan,
         ["turn".to_string()].into_iter().collect(),
-        uncertified_items::ItemPayloads::All,
+        uncertified_items::ItemPayloads::All.into(),
+        0..=u64::MAX,
         first.root_snapshot.as_ref(),
     )
     .await
