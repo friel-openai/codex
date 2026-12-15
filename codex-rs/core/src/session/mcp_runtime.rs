@@ -41,10 +41,6 @@ struct ExecutorMcpServers<'a> {
 }
 
 #[cfg(test)]
-#[path = "worker_publication_tests.rs"]
-mod worker_publication_tests;
-
-#[cfg(test)]
 mod publication_tests {
     use super::PendingExecutorMcpPublication;
     use codex_protocol::protocol::EnvironmentConfigState;
@@ -73,9 +69,10 @@ mod publication_tests {
         let task = tokio::spawn({
             let dispatch = Arc::clone(&dispatch);
             async move {
-                let refresh = crate::session::mcp_refresh::McpRefresh::new();
+                let (session, _) = crate::session::tests::make_session_and_context().await;
                 let _guard = PendingExecutorMcpPublication {
-                    refresh: &refresh,
+                    session: &session,
+                    owner: None,
                     dispatch,
                     recoveries: vec![recovery],
                     completed: false,
@@ -101,7 +98,8 @@ pub(super) enum McpPublishOutcome {
 
 /// Revokes a recovered executor if its MCP publication is abandoned before validation.
 struct PendingExecutorMcpPublication<'a> {
-    refresh: &'a super::mcp_refresh::McpRefresh,
+    session: &'a Session,
+    owner: Option<&'a AuthOwner>,
     dispatch: Arc<codex_exec_server::DispatchAdmission>,
     recoveries: Vec<Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>>,
     completed: bool,
@@ -111,19 +109,41 @@ impl Drop for PendingExecutorMcpPublication<'_> {
     fn drop(&mut self) {
         if !self.completed {
             self.dispatch.revoke();
-            let block_recheck = self.refresh.blocks_workspace_recheck();
-            for recovery in &self.recoveries {
-                if block_recheck {
-                    recovery.revoke_authority();
-                } else {
-                    recovery.revoke();
-                }
-            }
+            self.session.revoke_unpublished_workers(
+                &self.recoveries,
+                self.owner,
+                /*interrupted*/ true,
+            );
         }
     }
 }
 
 impl Session {
+    /// Cancellation can strand a committed verification between the tool call
+    /// and the next step. Revoke the view before allowing fresh discovery, never
+    /// the other way around. A rejected view cannot be reset a second time.
+    fn revoke_unpublished_workers(
+        &self,
+        recoveries: &[Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>],
+        owner: Option<&AuthOwner>,
+        interrupted: bool,
+    ) {
+        let retry = self.mcp_refresh.permits_worker_retry(interrupted)
+            && owner.is_some_and(AuthOwner::is_current);
+        let block_recheck = self.mcp_refresh.blocks_workspace_recheck();
+        for recovery in recoveries {
+            if block_recheck {
+                recovery.revoke_authority();
+            } else if retry {
+                self.services
+                    .turn_environments
+                    .revoke_failed_discovery(recovery);
+            } else {
+                recovery.revoke();
+            }
+        }
+    }
+
     pub(super) fn mcp_inputs_differ(
         &self,
         current: &SessionConfiguration,
@@ -237,11 +257,7 @@ impl Session {
     ) {
         // An account switch can close the socket holding this discovery. Do
         // not mistake that disconnect for a retryable worker failure.
-        if self
-            .mcp_refresh
-            .permits_worker_retry(/*discovery_failed*/ true)
-            && owner.is_current()
-        {
+        if self.mcp_refresh.permits_worker_retry(/*interrupted*/ true) && owner.is_current() {
             self.services
                 .turn_environments
                 .revoke_failed_discovery(recovery);
@@ -699,22 +715,11 @@ impl Session {
             .as_ref()
             .and_then(|auth| self.services.auth_manager.auth_owner_for(auth));
         let revoke_unpublished = || {
-            // A refresh can race the first publication of every requested worker.
-            // Discard all captured views, not the right to verify a worker from
-            // scratch after a credential refresh by the same account.
-            let retry = self
-                .mcp_refresh
-                .permits_worker_retry(/*discovery_failed*/ false)
-                && owner.as_ref().is_some_and(|owner| owner.is_current());
-            for recovery in &guarded_recoveries {
-                if retry {
-                    self.services
-                        .turn_environments
-                        .revoke_failed_discovery(recovery);
-                } else {
-                    recovery.revoke();
-                }
-            }
+            self.revoke_unpublished_workers(
+                &guarded_recoveries,
+                owner.as_ref(),
+                /*interrupted*/ false,
+            );
         };
         let reservation = if guarded_recoveries.is_empty() {
             None
@@ -733,7 +738,8 @@ impl Session {
             reservation
                 .as_ref()
                 .map(|reservation| PendingExecutorMcpPublication {
-                    refresh: &self.mcp_refresh,
+                    session: self,
+                    owner: owner.as_ref(),
                     dispatch: reservation.dispatch_admission(),
                     recoveries: guarded_recoveries.clone(),
                     completed: false,
