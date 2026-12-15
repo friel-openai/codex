@@ -508,6 +508,30 @@ impl DefaultSecondaryEnvironment {
             && self.matches_saved_selection(selection)
     }
 
+    /// A missing worker can have a saved request without an executable child verifier.
+    pub(crate) fn pending_fork_request(&self) -> Option<TurnEnvironmentRequest> {
+        let Self::InitiallyUnavailable(original) = self else {
+            return None;
+        };
+        let InitialSecondaryRegistration::First(capture) = &original.registration else {
+            return None;
+        };
+        if !capture.is_pending()
+            || original.revoked.is_cancelled()
+            || original.background.is_none()
+            || !original.owns_registration_capture
+            || original.worker_permission_profile.is_some()
+            || original.inherited_config.is_some()
+            || original.eviction_authority.is_some()
+            || original.rejection.selected_capability_roots != Default::default()
+        {
+            return None;
+        }
+        let mut request = original.rejection.clone().into_request();
+        request.config = EnvironmentConfigState::FromThread;
+        Some(request)
+    }
+
     pub(crate) fn matches_saved_selection(&self, current: &TurnEnvironmentSelection) -> bool {
         match self {
             Self::Ready(original) => {
