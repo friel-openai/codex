@@ -3466,6 +3466,87 @@ pub(crate) fn repeats_concrete_permissions(
     parent == *child
 }
 
+/// Match the symbolic workspace defaults, not just the materialized directories
+/// on the coordinator. A worker can have different workspace roots.
+pub(crate) fn has_workspace_defaults(owner: &PermissionProfileSnapshot) -> bool {
+    use codex_protocol::permissions::NetworkSandboxPolicy;
+
+    if owner.active_permission_profile().is_some() || !owner.profile_workspace_roots().is_empty() {
+        return false;
+    }
+    let mut policy = owner.permission_profile().file_system_sandbox_policy();
+    policy.entries.retain(|entry| {
+        !matches!(
+            (&entry.path, entry.access),
+            (
+                FileSystemPath::Path { .. },
+                FileSystemAccessMode::Read | FileSystemAccessMode::Write
+            )
+        )
+    });
+    PermissionProfile::from_runtime_permissions(&policy, NetworkSandboxPolicy::Restricted)
+        == PermissionProfile::workspace_write()
+}
+
+/// Restrict a recorded built-in workspace child to the worker roots granted
+/// by both snapshots. Keep read-only rules from either input, even under /tmp.
+fn retained_workspace_worker(
+    owner: &PermissionProfileSnapshot,
+    retained: &PermissionProfileSnapshot,
+    roots: &[PathUri],
+) -> Option<PermissionProfileSnapshot> {
+    let active = retained.active_permission_profile()?;
+    if roots.is_empty()
+        || active.id != BUILT_IN_PERMISSION_PROFILE_WORKSPACE
+        || active.extends.is_some()
+        || !retained.profile_workspace_roots().is_empty()
+        || !has_workspace_defaults(owner)
+    {
+        return None;
+    }
+    let workspace =
+        PermissionProfile::workspace_write().materialize_project_roots_with_path_uris(roots);
+    let mut policy = workspace.file_system_sandbox_policy();
+    for snapshot in [owner, retained] {
+        let other = snapshot
+            .permission_profile()
+            .clone()
+            .materialize_project_roots_with_path_uris(roots)
+            .file_system_sandbox_policy();
+        if other.kind != policy.kind
+            || other.glob_scan_max_depth != policy.glob_scan_max_depth
+            || policy
+                .entries
+                .iter()
+                .any(|entry| !other.entries.contains(entry))
+            || other
+                .entries
+                .iter()
+                .any(|entry| entry.access == FileSystemAccessMode::Deny)
+        {
+            return None;
+        }
+    }
+    for snapshot in [owner, retained] {
+        for entry in snapshot
+            .permission_profile()
+            .file_system_sandbox_policy()
+            .entries
+        {
+            if entry.access == FileSystemAccessMode::Read
+                && matches!(entry.path, FileSystemPath::Path { .. })
+                && !policy.entries.contains(&entry)
+            {
+                policy.entries.push(entry);
+            }
+        }
+    }
+    Some(PermissionProfileSnapshot::active(
+        PermissionProfile::from_runtime_permissions(&policy, workspace.network_sandbox_policy()),
+        active,
+    ))
+}
+
 /// Restricts a built-in workspace profile to the grants present in both snapshots.
 fn restricted_workspace_worker_profile(
     live: &PermissionProfileSnapshot,
@@ -3617,6 +3698,21 @@ impl TurnEnvironmentSnapshot {
                 && (config.permission_profile == *live || config.permission_profile == *retained)
             {
                 let roots = &inherited.selection.workspace_roots;
+                if live.active_permission_profile().is_none()
+                    && retained.active_permission_profile().is_some()
+                {
+                    if config.permission_profile != *live
+                        || inherited.worker_permission_profile.is_some()
+                    {
+                        return false;
+                    }
+                    let Some(restricted) = retained_workspace_worker(live, retained, roots) else {
+                        return false;
+                    };
+                    inherited.worker_permission_profile = Some(restricted);
+                    config.permission_profile = retained.clone();
+                    return true;
+                }
                 let current = live
                     .permission_profile()
                     .clone()
