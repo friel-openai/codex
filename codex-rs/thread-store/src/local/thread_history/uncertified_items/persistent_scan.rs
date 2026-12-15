@@ -6,6 +6,7 @@ use std::io;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
+use std::time::Instant;
 
 use codex_protocol::ThreadId;
 use sha2::Digest;
@@ -435,7 +436,8 @@ struct BoundedBytes(Vec<u8>);
 impl Write for BoundedBytes {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > MAX_PERSISTED_BYTES.saturating_sub(self.0.len()) {
-            return Err(io::Error::other(
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
                 "source scan exceeds persistent cache limit",
             ));
         }
@@ -565,12 +567,14 @@ fn validate(
 }
 
 /// Best-effort publication; cache contention or an absent checkpoint never blocks history reads.
-pub(super) async fn save(
+pub(in crate::local::thread_history) async fn save(
     store: &LocalThreadStore,
     thread_id: ThreadId,
     root_rollout_id: ThreadId,
     scan: Arc<UncertifiedItemScan>,
-) {
+) -> &'static str {
+    let started = Instant::now();
+    let ancestor_count = scan.ancestors.len();
     let eligible = tokio::time::timeout(WRITE_TIMEOUT, async {
         let pool = store.thread_history_db().await.ok()?;
         let found = sqlx::query_scalar::<_, i64>(
@@ -582,74 +586,120 @@ pub(super) async fn save(
         .ok()?;
         Some(found != 0)
     })
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or(false);
-    if !eligible {
-        return;
-    }
-    let encoded = tokio::task::spawn_blocking(move || {
-        let mut bytes = BoundedBytes::default();
-        serde_json::to_writer(&mut bytes, &*scan).ok()?;
-        let digest = Sha256::digest(&bytes.0).to_vec();
-        Some((bytes.0, digest))
-    })
-    .await
-    .ok()
-    .flatten();
-    let Some((bytes, digest)) = encoded else {
-        return;
-    };
-    let _ = tokio::time::timeout(WRITE_TIMEOUT, async {
-        let pool = store.thread_history_db().await.ok()?;
-        let mut transaction = pool.begin().await.ok()?;
-        for statement in [
-            "CREATE TABLE IF NOT EXISTS frodex_source_scan_cache \
-             (thread_id TEXT NOT NULL, root_id TEXT PRIMARY KEY, version INTEGER NOT NULL, \
-              scan BLOB NOT NULL, sha256 BLOB NOT NULL)",
-            "CREATE TRIGGER IF NOT EXISTS frodex_source_scan_root_delete \
-             AFTER DELETE ON thread_history_projection_state BEGIN \
-             DELETE FROM frodex_source_scan_cache WHERE root_id = OLD.thread_id; END",
-            "CREATE TRIGGER IF NOT EXISTS frodex_source_scan_root_move \
-             AFTER UPDATE OF thread_id ON thread_history_projection_state \
-             WHEN OLD.thread_id != NEW.thread_id BEGIN \
-             DELETE FROM frodex_source_scan_cache WHERE root_id = OLD.thread_id; END",
-        ] {
-            sqlx::query(statement)
-                .execute(&mut *transaction)
-                .await
-                .ok()?;
-        }
-        sqlx::query(
-            "INSERT OR REPLACE INTO frodex_source_scan_cache \
-             (thread_id, root_id, version, scan, sha256) \
-             SELECT ?, ?, ?, ?, ? WHERE EXISTS \
-             (SELECT 1 FROM thread_history_projection_state WHERE thread_id = ?)",
-        )
-        .bind(thread_id.to_string())
-        .bind(root_rollout_id.to_string())
-        .bind(SCAN_VERSION)
-        .bind(bytes)
-        .bind(digest)
-        .bind(root_rollout_id.to_string())
-        .execute(&mut *transaction)
-        .await
-        .ok()?;
-        sqlx::query(
-            "DELETE FROM frodex_source_scan_cache WHERE rowid IN \
-             (SELECT rowid FROM frodex_source_scan_cache ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
-        )
-        .bind(MAX_PERSISTED_SCANS)
-        .execute(&mut *transaction)
-        .await
-        .ok()?;
-        #[cfg(test)]
-        pause_before_commit(thread_id).await;
-        transaction.commit().await.ok()?;
-        Some(())
-    })
     .await;
+    let checkpoint_us = started.elapsed().as_micros();
+    let mut encode_us = None;
+    let mut write_us = None;
+    let mut encoded_bytes = None;
+    // Only log fixed outcomes. SQLite and serializer errors can contain rollout data.
+    let outcome = async {
+        match eligible {
+            Err(_) => return "checkpoint_timeout",
+            Ok(None) => return "checkpoint_error",
+            Ok(Some(false)) => return "no_checkpoint",
+            Ok(Some(true)) => {}
+        }
+        let encoding = Instant::now();
+        let encoded = tokio::task::spawn_blocking(move || {
+            let mut bytes = BoundedBytes::default();
+            serde_json::to_writer(&mut bytes, &*scan)?;
+            let digest = Sha256::digest(&bytes.0).to_vec();
+            Ok::<_, serde_json::Error>((bytes.0, digest))
+        })
+        .await;
+        encode_us = Some(encoding.elapsed().as_micros());
+        let (bytes, digest) = match encoded {
+            Err(_) => return "encoder_failed",
+            Ok(Err(error)) if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) => {
+                return "too_large";
+            }
+            Ok(Err(_)) => return "encode_error",
+            Ok(Ok(encoded)) => encoded,
+        };
+        encoded_bytes = Some(bytes.len());
+        let writing = Instant::now();
+        let result = tokio::time::timeout(
+            WRITE_TIMEOUT,
+            write_scan(store, thread_id, root_rollout_id, bytes, digest),
+        )
+        .await;
+        write_us = Some(writing.elapsed().as_micros());
+        match result {
+            Err(_) => "write_timeout",
+            Ok(None) => "write_error",
+            Ok(Some(false)) => "not_inserted",
+            Ok(Some(true)) => "committed",
+        }
+    }
+    .await;
+    tracing::debug!(
+        outcome,
+        ancestor_count,
+        encoded_bytes,
+        checkpoint_us,
+        encode_us,
+        write_us,
+        elapsed_us = started.elapsed().as_micros(),
+        "optional predecessor scan save"
+    );
+    outcome
+}
+
+/// Reports an insertion only after the transaction commits. A checkpoint can disappear
+/// while the scan is being encoded, leaving the conditional insert with no rows.
+async fn write_scan(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+    root_rollout_id: ThreadId,
+    bytes: Vec<u8>,
+    digest: Vec<u8>,
+) -> Option<bool> {
+    let pool = store.thread_history_db().await.ok()?;
+    let mut transaction = pool.begin().await.ok()?;
+    for statement in [
+        "CREATE TABLE IF NOT EXISTS frodex_source_scan_cache \
+         (thread_id TEXT NOT NULL, root_id TEXT PRIMARY KEY, version INTEGER NOT NULL, \
+          scan BLOB NOT NULL, sha256 BLOB NOT NULL)",
+        "CREATE TRIGGER IF NOT EXISTS frodex_source_scan_root_delete \
+         AFTER DELETE ON thread_history_projection_state BEGIN \
+         DELETE FROM frodex_source_scan_cache WHERE root_id = OLD.thread_id; END",
+        "CREATE TRIGGER IF NOT EXISTS frodex_source_scan_root_move \
+         AFTER UPDATE OF thread_id ON thread_history_projection_state \
+         WHEN OLD.thread_id != NEW.thread_id BEGIN \
+         DELETE FROM frodex_source_scan_cache WHERE root_id = OLD.thread_id; END",
+    ] {
+        sqlx::query(statement)
+            .execute(&mut *transaction)
+            .await
+            .ok()?;
+    }
+    let inserted = sqlx::query(
+        "INSERT OR REPLACE INTO frodex_source_scan_cache \
+         (thread_id, root_id, version, scan, sha256) \
+         SELECT ?, ?, ?, ?, ? WHERE EXISTS \
+         (SELECT 1 FROM thread_history_projection_state WHERE thread_id = ?)",
+    )
+    .bind(thread_id.to_string())
+    .bind(root_rollout_id.to_string())
+    .bind(SCAN_VERSION)
+    .bind(bytes)
+    .bind(digest)
+    .bind(root_rollout_id.to_string())
+    .execute(&mut *transaction)
+    .await
+    .ok()?;
+    sqlx::query(
+        "DELETE FROM frodex_source_scan_cache WHERE rowid IN \
+         (SELECT rowid FROM frodex_source_scan_cache ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+    )
+    .bind(MAX_PERSISTED_SCANS)
+    .execute(&mut *transaction)
+    .await
+    .ok()?;
+    #[cfg(test)]
+    pause_before_commit(thread_id).await;
+    transaction.commit().await.ok()?;
+    Some(inserted.rows_affected() == 1)
 }
 
 /// Removes only the exact scan published by a failed native decision.
