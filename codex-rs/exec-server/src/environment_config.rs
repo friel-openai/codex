@@ -1,4 +1,7 @@
 use std::collections::HashMap;
+use std::io;
+use std::io::Write;
+use std::sync::Arc;
 
 use codex_config::CONFIG_TOML_FILE;
 use codex_config::ConfigLayerSource;
@@ -95,12 +98,89 @@ fn include_startup_preference(
 }
 
 impl Environment {
+    /// Reads only optional executor-local MCP servers on this exact bound connection.
+    pub async fn discover_selected_optional_mcp_servers(
+        self: &Arc<Self>,
+        cwd: PathUri,
+    ) -> Result<Vec<(String, McpServerConfig)>, ExecServerError> {
+        if !self.is_remote() {
+            return Err(ExecServerError::Protocol(
+                "selected-worker MCP discovery requires a remote executor".into(),
+            ));
+        }
+        self.check_connected_view()?;
+        let capabilities = self.info().await?.capabilities;
+        self.check_connected_view()?;
+        if !capabilities.environment_config_read {
+            return Err(ExecServerError::Protocol(
+                "executor MCP configuration is unknown".into(),
+            ));
+        }
+        let response = self
+            .read_environment_config(EnvironmentConfigReadParams {
+                cwd,
+                config_paths: vec![vec!["mcp_servers".to_string()]],
+                requirements_paths: vec![vec!["mcp_servers".to_string()]],
+            })
+            .await?;
+        self.check_connected_view()?;
+        let servers =
+            parse_selected_optional_mcp_response(response, capabilities.http_header_env_vars)?;
+        self.check_connected_view()?;
+        Ok(servers)
+    }
+
+    /// Verifies an empty executor-local MCP declaration set on this bound connection.
+    ///
+    /// This is a point-in-time read, matching ordinary MCP refresh semantics. Later executor
+    /// configuration writes are not ordered with this read.
+    pub async fn verify_empty_executor_mcp_config(
+        self: &Arc<Self>,
+        cwd: PathUri,
+    ) -> Result<(), ExecServerError> {
+        if !self.is_remote() {
+            return Err(ExecServerError::Protocol(
+                "selected-worker MCP discovery requires a remote executor".to_string(),
+            ));
+        }
+        self.check_connected_view()?;
+        let capabilities = self.info().await?.capabilities;
+        self.check_connected_view()?;
+        if !capabilities.environment_config_read {
+            return Err(ExecServerError::Protocol(
+                "executor MCP configuration is unknown: environmentConfig/read is unsupported"
+                    .to_string(),
+            ));
+        }
+        let response = self
+            .read_environment_config(EnvironmentConfigReadParams {
+                cwd,
+                config_paths: vec![vec!["mcp_servers".to_string()]],
+                requirements_paths: vec![vec!["mcp_servers".to_string()]],
+            })
+            .await?;
+        self.check_connected_view()?;
+        require_empty_executor_mcp_response(response)?;
+        self.check_connected_view()
+    }
+
     /// Reads executor-owned HTTP MCP servers, allowing the full timeout after `timeout_start`.
     pub async fn discover_http_mcp_servers(
         &self,
         cwd: PathUri,
         timeout_start: impl Future<Output = ()>,
     ) -> Result<Vec<(String, McpServerConfig)>, ExecServerError> {
+        self.discover_http_mcp_servers_with_empty_proof(cwd, timeout_start)
+            .await
+            .map(|(servers, _, _)| servers)
+    }
+
+    /// Also reports whether a supported read proved that no executor MCP declarations exist.
+    pub async fn discover_http_mcp_servers_with_empty_proof(
+        &self,
+        cwd: PathUri,
+        timeout_start: impl Future<Output = ()>,
+    ) -> Result<(Vec<(String, McpServerConfig)>, bool, bool), ExecServerError> {
         let request = async {
             let capabilities = self.info().await?.capabilities;
             if !capabilities.environment_config_read {
@@ -117,7 +197,7 @@ impl Environment {
         let (response, http_header_env_vars) =
             mcp_discovery_with_timeout(request, timeout_start).await?;
         let Some(response) = response else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false, false));
         };
         let requirements = compose_requirements_for_hostname(
             response.requirements.layers.into_iter().map(|layer| {
@@ -140,19 +220,15 @@ impl Environment {
             .get("mcp_servers")
             .cloned()
             .unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
-        if let Some(servers) = servers.as_table_mut() {
-            servers.retain(|_, server| {
-                server.get("url").is_some()
-                    && (http_header_env_vars || server.get("bearer_token_env_var").is_none())
-            });
-        }
+        let empty = servers.as_table().is_some_and(|servers| servers.is_empty());
+        let complete = retain_supported_http_servers(&mut servers, http_header_env_vars);
         let servers = servers
             .try_into::<HashMap<String, McpServerConfig>>()
             .map_err(|error| {
                 ExecServerError::Protocol(format!("invalid executor-local MCP servers: {error}"))
             })?;
 
-        Ok(servers
+        let servers = servers
             .into_iter()
             .map(|(name, mut server)| {
                 if let Some(requirements) = requirements.as_ref()
@@ -168,7 +244,163 @@ impl Environment {
                 }
                 (name, server)
             })
-            .collect())
+            .collect();
+        Ok((servers, empty, complete))
+    }
+}
+
+fn retain_supported_http_servers(servers: &mut toml::Value, http_header_env_vars: bool) -> bool {
+    let Some(servers) = servers.as_table_mut() else {
+        return false;
+    };
+    let original_count = servers.len();
+    servers.retain(|_, server| {
+        server.get("url").is_some()
+            && (http_header_env_vars || server.get("bearer_token_env_var").is_none())
+    });
+    servers.len() == original_count
+}
+
+fn parse_selected_optional_mcp_response(
+    response: EnvironmentConfigReadResponse,
+    http_header_env_vars: bool,
+) -> Result<Vec<(String, McpServerConfig)>, ExecServerError> {
+    serde_json::to_writer(LimitedMcpResponse(0), &response).map_err(|_| {
+        ExecServerError::Protocol("executor MCP configuration response exceeds size limit".into())
+    })?;
+    let requirements =
+        compose_requirements_for_hostname(
+            response.requirements.layers.into_iter().map(|layer| {
+                RequirementsLayerEntry::from_toml(RequirementSource::Unknown, layer.toml)
+            }),
+            response.hostname.as_deref(),
+        )
+        .map_err(|_| ExecServerError::Protocol("invalid executor MCP requirements".into()))?
+        .and_then(|requirements| requirements.mcp_servers);
+    let mut merged = toml::Value::Table(toml::map::Map::new());
+    for layer in response.config.layers {
+        let config = toml::from_str::<toml::Value>(&layer.toml)
+            .map_err(|_| ExecServerError::Protocol("invalid executor MCP config".into()))?;
+        codex_config::merge_toml_values(&mut merged, &config);
+    }
+    let servers = merged
+        .get("mcp_servers")
+        .cloned()
+        .unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
+    let servers = servers
+        .try_into::<HashMap<String, McpServerConfig>>()
+        .map_err(|_| ExecServerError::Protocol("invalid executor MCP servers".into()))?;
+    let mut result = Vec::with_capacity(servers.len());
+    for (name, mut server) in servers {
+        if server.required || !server.is_local_environment() {
+            return Err(ExecServerError::Protocol(
+                "selected-worker MCP server requires unproven authority".into(),
+            ));
+        }
+        if server.enabled
+            && matches!(
+                server.auth,
+                codex_config::McpServerAuth::ChatGpt | codex_config::McpServerAuth::EmaAuth
+            )
+        {
+            return Err(ExecServerError::Protocol(
+                "executor MCP config cannot use host authentication".into(),
+            ));
+        }
+        if let codex_config::McpServerTransportConfig::Stdio { env_vars, .. } =
+            &mut server.transport
+        {
+            for variable in env_vars {
+                if variable.source().is_some_and(|source| source != "remote") {
+                    return Err(ExecServerError::Protocol(
+                        "executor MCP config cannot request host environment variables".into(),
+                    ));
+                }
+                *variable = codex_config::McpServerEnvVar::Config {
+                    name: variable.name().to_string(),
+                    source: Some("remote".to_string()),
+                };
+            }
+        }
+        if let Some(requirements) = requirements.as_ref()
+            && !requirements
+                .value
+                .get(&name)
+                .is_some_and(|requirement| server.matches_requirement(requirement))
+        {
+            server.enabled = false;
+            server.disabled_reason = Some(McpServerDisabledReason::Requirements {
+                source: requirements.source.clone(),
+            });
+        }
+        if server.enabled
+            && let codex_config::McpServerTransportConfig::StreamableHttp {
+                bearer_token_env_var,
+                env_http_headers,
+                http_headers_helper,
+                ..
+            } = &server.transport
+            && (http_headers_helper.is_some()
+                || env_http_headers
+                    .as_ref()
+                    .is_some_and(|headers| !headers.is_empty())
+                || (!http_header_env_vars && bearer_token_env_var.is_some()))
+        {
+            return Err(ExecServerError::Protocol(
+                "unsupported selected-worker MCP credentials".into(),
+            ));
+        }
+        result.push((name, server));
+    }
+    Ok(result)
+}
+
+fn require_empty_executor_mcp_response(
+    response: EnvironmentConfigReadResponse,
+) -> Result<(), ExecServerError> {
+    serde_json::to_writer(LimitedMcpResponse(0), &response).map_err(|_| {
+        ExecServerError::Protocol("executor MCP configuration response exceeds size limit".into())
+    })?;
+    compose_requirements_for_hostname(
+        response.requirements.layers.iter().map(|layer| {
+            RequirementsLayerEntry::from_toml(RequirementSource::Unknown, layer.toml.clone())
+        }),
+        response.hostname.as_deref(),
+    )
+    .map_err(|_| ExecServerError::Protocol("invalid executor MCP requirements".into()))?;
+    let mut merged = toml::Value::Table(toml::map::Map::new());
+    for layer in &response.config.layers {
+        let config = toml::from_str::<toml::Value>(&layer.toml)
+            .map_err(|_| ExecServerError::Protocol("invalid executor MCP config".into()))?;
+        codex_config::merge_toml_values(&mut merged, &config);
+    }
+    if let Some(servers) = merged.get("mcp_servers") {
+        let servers = servers.as_table().ok_or_else(|| {
+            ExecServerError::Protocol("executor MCP servers are not a table".into())
+        })?;
+        if !servers.is_empty() {
+            return Err(ExecServerError::Protocol(
+                "selected-worker MCP declarations require startup and are not supported".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+struct LimitedMcpResponse(usize);
+
+impl Write for LimitedMcpResponse {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_add(bytes.len())
+            .filter(|size| *size <= 1024 * 1024)
+            .ok_or_else(|| io::Error::other("executor MCP configuration response is too large"))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 

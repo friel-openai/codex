@@ -862,6 +862,104 @@ fn checkpoint_settings_item(
 }
 
 #[tokio::test]
+async fn saved_secondaries_retain_their_selection_provenance_on_cold_resume() {
+    let config = test_config().await;
+    let cwd = config.cwd.clone();
+    let root = PathUri::from_abs_path(&cwd);
+    let selection = |id: &str, state| TurnEnvironmentSelection {
+        environment_id: id.to_owned(),
+        cwd: root.clone(),
+        workspace_roots: vec![root.clone()],
+        config: state,
+        selected_capability_roots: Default::default(),
+    };
+    for (saved_state, implicit, expected) in [
+        (
+            EnvironmentConfigState::FromThread,
+            false,
+            EnvironmentConfigState::FromThread,
+        ),
+        (
+            EnvironmentConfigState::StartupUnavailable,
+            true,
+            EnvironmentConfigState::FromThread,
+        ),
+        (
+            EnvironmentConfigState::StartupUnavailable,
+            false,
+            EnvironmentConfigState::StartupUnavailable,
+        ),
+    ] {
+        let local = selection(
+            codex_exec_server::LOCAL_ENVIRONMENT_ID,
+            EnvironmentConfigState::FromThread,
+        );
+        let remote = selection("synthetic-worker", saved_state);
+        let RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(mut event)) =
+            checkpoint_settings_item(&config, ThreadId::new(), cwd.clone(), local.clone())
+        else {
+            panic!("settings fixture");
+        };
+        let mut selections: codex_protocol::protocol::PersistedEnvironmentSelections =
+            TurnEnvironmentSelections::new(cwd.clone(), vec![local, remote]).into();
+        selections.implicit_selection = implicit;
+        event.thread_settings.environments = Some(selections);
+        let mut options = StartThreadOptions::new(config.clone());
+        options
+            .restore_startup_environment_discovery(
+                Some(&event.thread_settings),
+                false,
+                false,
+                None,
+                true,
+            )
+            .unwrap();
+        assert!(
+            options
+                .thread_extension_init
+                .get::<StartupEnvironmentDiscovery>()
+                .expect("startup discovery")
+                .capture_missing_secondaries
+        );
+        let restored = options.environments.as_ref().expect("saved selections");
+        assert_eq!(restored[1].environment_id, "synthetic-worker");
+        assert_eq!(restored[1].cwd, root);
+        assert_eq!(restored[1].workspace_roots, vec![root.clone()]);
+        assert_eq!(restored[1].config, expected);
+        for (optional_ids, ordinary_resume) in [(Some(Vec::new()), true), (None, false)] {
+            let mut options = StartThreadOptions::new(config.clone());
+            options
+                .restore_startup_environment_discovery(
+                    Some(&event.thread_settings),
+                    false,
+                    false,
+                    optional_ids,
+                    ordinary_resume,
+                )
+                .unwrap();
+            assert!(
+                !options
+                    .thread_extension_init
+                    .get::<StartupEnvironmentDiscovery>()
+                    .expect("startup discovery")
+                    .capture_missing_secondaries
+            );
+        }
+    }
+    let mut options = StartThreadOptions::new(config);
+    options
+        .restore_startup_environment_discovery(None, false, false, None, true)
+        .unwrap();
+    assert!(
+        !options
+            .thread_extension_init
+            .get::<StartupEnvironmentDiscovery>()
+            .expect("startup discovery")
+            .capture_missing_secondaries
+    );
+}
+
+#[tokio::test]
 async fn resumed_root_reuses_retained_agent_control() {
     let temp_dir = tempdir().expect("tempdir");
     let mut config = test_config().await;
