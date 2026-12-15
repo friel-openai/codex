@@ -1,4 +1,5 @@
 use super::*;
+use pretty_assertions::assert_eq;
 
 #[tokio::test]
 async fn sqlite_only_native_mail_blocks_evicted_ownership_transfer() -> anyhow::Result<()> {
