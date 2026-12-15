@@ -4,6 +4,7 @@ use crate::ThreadManager;
 use crate::agent::LocalAgentControl;
 use crate::agent::types::AgentMetadata;
 use crate::codex_thread::CodexThread;
+use crate::codex_thread::CodexThreadSettingsOverrides;
 use crate::config::Config;
 use crate::config::test_config;
 use crate::context::ContextualUserFragment;
@@ -15,6 +16,7 @@ use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::ContentItem;
+use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InterAgentCommunication;
@@ -53,6 +55,42 @@ fn goal_supervisor_helper_is_not_an_agent_resident() {
 
     assert!(is_resident_session_source(&worker_source));
     assert!(!is_resident_session_source(&supervisor_source));
+}
+
+#[tokio::test]
+async fn eviction_capture_fences_settings_and_environment_updates() {
+    let mut config = test_config().await;
+    let home = tempfile::tempdir().expect("temp home");
+    config.codex_home = home.path().to_path_buf().try_into().unwrap();
+    config.cwd = home.path().to_path_buf().try_into().unwrap();
+    let manager = ThreadManager::with_models_provider_and_home_for_tests(
+        CodexAuth::from_api_key("dummy"),
+        config.model_provider.clone(),
+        config.codex_home.to_path_buf(),
+        Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+    );
+    let root = manager
+        .start_thread(StartThreadOptions::new(config))
+        .await
+        .expect("root");
+    let _captured = root.thread.session.eviction_environment_snapshot().await;
+    let error = root
+        .thread
+        .restore_thread_settings(CodexThreadSettingsOverrides {
+            permission_profile: Some(PermissionProfile::read_only()),
+            ..Default::default()
+        })
+        .await
+        .expect_err("settings must not commit after capture");
+    assert!(error.to_string().contains("session is shutting down"));
+    let selection = root.thread.environment_selections().await.remove(0);
+    assert!(
+        root.thread
+            .environment_failed(&selection, "owner denied".to_string())
+            .await
+            .is_err()
+    );
+    root.thread.shutdown_and_wait().await.expect("shutdown");
 }
 
 #[tokio::test]
