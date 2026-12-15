@@ -7211,6 +7211,76 @@ async fn open_thread_persistence_with_history_mode(
 }
 
 #[tokio::test]
+async fn paginated_steers_commit_distinct_display_items_before_acknowledgment() {
+    let (mut session, mut turn, _rx) = make_session_and_context_with_rx().await;
+    let path = open_thread_persistence_with_history_mode(
+        Arc::get_mut(&mut session).unwrap(),
+        ThreadPersistenceMode::Durable,
+        ThreadHistoryMode::Paginated,
+    )
+    .await;
+    Arc::get_mut(&mut turn).unwrap().history_mode = ThreadHistoryMode::Paginated;
+    session
+        .spawn_task(
+            Arc::clone(&turn),
+            Vec::new(),
+            NeverEndingTask {
+                kind: TaskKind::Regular,
+                listen_to_cancellation_token: true,
+            },
+        )
+        .await;
+    session
+        .record_user_prompt_and_emit_turn_item(
+            &turn,
+            turn.model_info(),
+            &[ResolvedUserInput::text("opening".to_string())],
+            None,
+            UserInputMetadata {
+                acceptance_order: Some(session.reserve_user_input_order().await),
+                ..Default::default()
+            },
+            codex_thread_store::PersistContext::Standard,
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let submission = submit_steer_only(
+            &session,
+            vec![ResolvedUserInput::text("same follow-up".to_string())],
+            &turn.sub_id,
+        )
+        .await;
+        assert!(matches!(submission, TurnInputSubmission::Steered { .. }));
+    }
+    let saved_ids = || async {
+        let (items, _, errors) = RolloutRecorder::load_rollout_items(&path).await.unwrap();
+        assert_eq!(errors, 0);
+        items
+            .into_iter()
+            .filter_map(|item| match item {
+                RolloutItem::EventMsg {
+                    event:
+                        EventMsg::ItemCompleted(ItemCompletedEvent {
+                            item: TurnItem::UserMessage(item),
+                            ..
+                        }),
+                    ..
+                } => Some(item.id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // The task has not consumed either input. No extra flush before this read.
+    let ids = saved_ids().await;
+    assert_eq!(ids.len(), 3);
+    assert_ne!(ids[1], ids[2]);
+    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+    session.flush_rollout().await.unwrap();
+    assert_eq!(saved_ids().await, ids);
+}
+
+#[tokio::test]
 async fn paginated_writer_failure_cannot_publish_a_successful_turn() {
     for fail_before_completion in [false, true] {
         let (mut session, turn, rx) = make_session_and_context_with_rx().await;
