@@ -2895,16 +2895,7 @@ async fn mixed_cold_resume_tracks_target_registration_at_capture(
         ));
     }
     let expected = selections.clone();
-    let startup = StartupEnvironmentDiscovery {
-        implicit_selection: implicit,
-        cold_resume: true,
-        defer_registry_secondaries: true,
-        capture_missing_secondaries: true,
-        require_late_worker_admission: true,
-        optional_on_resume: Arc::default(),
-        default_registrations: HashMap::new(),
-        secondary_capture_pause: None,
-    };
+    let startup = StartupEnvironmentDiscovery::for_saved_fork(implicit, true);
     let admission = ThreadEnvironments::admit_startup_remotes(
         Arc::clone(&manager),
         crate::shell::default_user_shell(),
