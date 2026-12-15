@@ -8,8 +8,8 @@ use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadTurnsListParams;
-use codex_app_server_protocol::ThreadTurnsListResponse;
 use codex_app_server_protocol::TurnItemsView;
+use codex_app_server_protocol::TurnsPage;
 use codex_core::StartThreadOptions;
 use codex_history::InitialHistory;
 use codex_history::ResumedHistory;
@@ -215,7 +215,7 @@ fn saved_thread_read_repairs_live_runtime_and_rejects_stale_fallback() -> Result
             assert!(broken.has_persistence());
             assert_live_message_once(read.thread.turns.iter().flat_map(|turn| &turn.items));
 
-            let turns: ThreadTurnsListResponse = harness
+            let turns: TurnsPage = harness
                 .request(
                     ClientRequest::ThreadTurnsList {
                         request_id: RequestId::Integer(request_id + 3),

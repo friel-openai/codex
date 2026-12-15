@@ -14,6 +14,7 @@ use crate::protocol::v2::WebSearchAction;
 use codex_extension_items::ExtensionItem as CoreExtensionItem;
 use codex_extension_items::image_generation::ImageGenerationInputImage;
 use codex_extension_items::sleep::SleepItem as CoreSleepItem;
+use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem as CoreDynamicToolCallOutputContentItem;
 use codex_protocol::items::CommandExecutionItem as CoreCommandExecutionItem;
@@ -42,6 +43,8 @@ use codex_protocol::protocol::ExecCommandEndEvent;
 use codex_protocol::protocol::ExecCommandSource;
 use codex_protocol::protocol::ExecCommandStatus as CoreExecCommandStatus;
 use codex_protocol::protocol::ExitedReviewModeEvent;
+use codex_protocol::protocol::InterAgentCommunication;
+use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::ItemStartedEvent;
 use codex_protocol::protocol::McpInvocation;
 use codex_protocol::protocol::McpToolCallEndEvent;
@@ -2494,6 +2497,7 @@ fn preserves_compaction_only_turn() {
             message: String::new(),
             replacement_history: None,
             retained_context: None,
+            retained_context_replay: None,
             guardian_history: None,
             mcp_resource_origins: None,
             window_number: None,
@@ -2503,6 +2507,7 @@ fn preserves_compaction_only_turn() {
             compaction_response_id: None,
             latest_token_usage_record: None,
             resume_metadata: None,
+            segment_state_checkpoint: None,
         })),
         RolloutItem::EventMsg(turn_completed("turn-compact")),
     ];
@@ -2562,6 +2567,8 @@ fn reconstructs_collab_resume_end_item() {
             status: CollabAgentToolCallStatus::Completed,
             sender_thread_id: "00000000-0000-0000-0000-000000000001".into(),
             receiver_thread_ids: vec!["00000000-0000-0000-0000-000000000002".into()],
+            receiver_agent_nickname: None,
+            receiver_agent_role: None,
             prompt: None,
             model: None,
             reasoning_effort: None,
@@ -2580,6 +2587,9 @@ fn reconstructs_collab_resume_end_item() {
 
 #[test]
 fn reconstructs_collab_spawn_end_item_with_model_metadata() {
+    // Rollout replay must preserve the
+    // spawn nickname and role that the live app-server notification exposes, or resumed TUI
+    // history regresses to a bare thread id.
     let sender_thread_id =
         ThreadId::try_from("00000000-0000-0000-0000-000000000001").expect("valid sender thread id");
     let spawned_thread_id = ThreadId::try_from("00000000-0000-0000-0000-000000000002")
@@ -2615,6 +2625,8 @@ fn reconstructs_collab_spawn_end_item_with_model_metadata() {
             status: CollabAgentToolCallStatus::Completed,
             sender_thread_id: "00000000-0000-0000-0000-000000000001".into(),
             receiver_thread_ids: vec!["00000000-0000-0000-0000-000000000002".into()],
+            receiver_agent_nickname: Some("Scout".into()),
+            receiver_agent_role: Some("explorer".into()),
             prompt: Some("inspect the repo".into()),
             model: Some("gpt-5.4-mini".into()),
             reasoning_effort: Some(codex_protocol::openai_models::ReasoningEffort::Medium),
@@ -2628,6 +2640,106 @@ fn reconstructs_collab_spawn_end_item_with_model_metadata() {
             .into_iter()
             .collect(),
         }
+    );
+}
+
+#[test]
+fn reconstructs_typed_inter_agent_communication() {
+    let communication = InterAgentCommunication::new(
+        AgentPath::try_from("/root/worker").expect("valid agent path"),
+        AgentPath::root(),
+        Vec::new(),
+        "ready for review".to_string(),
+        /*trigger_turn*/ true,
+    );
+    let items = vec![RolloutItem::InterAgentCommunication(communication.clone())];
+
+    let turns = build_turns_from_rollout_items(&items);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(
+        turns[0].items,
+        vec![ThreadItem::untimed(
+            ThreadItemPayload::InterAgentCommunication {
+                id: "item-1".into(),
+                communication,
+            }
+        )],
+    );
+}
+
+#[test]
+fn changed_rollout_inter_agent_communication_reports_new_item_snapshot() {
+    let mut builder = ThreadHistoryBuilder::new();
+    builder.handle_rollout_item_with_changes(&RolloutItem::EventMsg(EventMsg::UserMessage(
+        UserMessageEvent {
+            client_id: None,
+            message: "delegate the task".into(),
+            images: None,
+            text_elements: Vec::new(),
+            local_images: Vec::new(),
+            ..Default::default()
+        },
+    )));
+
+    let first_communication = InterAgentCommunication::new(
+        AgentPath::try_from("/root/worker").expect("valid agent path"),
+        AgentPath::root(),
+        Vec::new(),
+        "ready for review".to_string(),
+        /*trigger_turn*/ true,
+    );
+    let first_changes = builder.handle_rollout_item_with_changes(
+        &RolloutItem::InterAgentCommunication(first_communication.clone()),
+    );
+    assert_eq!(
+        first_changes,
+        ThreadHistoryChangeSet {
+            changed_items: vec![ThreadHistoryItemChange {
+                turn_id: "rollout-0".into(),
+                item: ThreadItem::untimed(ThreadItemPayload::InterAgentCommunication {
+                    id: "item-2".into(),
+                    communication: first_communication.clone(),
+                }),
+            }],
+            changed_turns: Vec::new(),
+            removed_turn_ids: Vec::new(),
+        }
+    );
+
+    let second_communication = InterAgentCommunication::new(
+        AgentPath::try_from("/root/worker").expect("valid agent path"),
+        AgentPath::root(),
+        Vec::new(),
+        "review complete".to_string(),
+        /*trigger_turn*/ false,
+    );
+    let second_changes = builder.handle_rollout_item_with_changes(
+        &RolloutItem::InterAgentCommunication(second_communication.clone()),
+    );
+    assert_eq!(
+        second_changes.changed_items,
+        vec![ThreadHistoryItemChange {
+            turn_id: "rollout-0".into(),
+            item: ThreadItem::untimed(ThreadItemPayload::InterAgentCommunication {
+                id: "item-3".into(),
+                communication: second_communication.clone(),
+            }),
+        }],
+    );
+
+    let turns = builder.finish();
+    assert_eq!(
+        turns[0].items[1..],
+        [
+            ThreadItem::untimed(ThreadItemPayload::InterAgentCommunication {
+                id: "item-2".into(),
+                communication: first_communication,
+            }),
+            ThreadItem::untimed(ThreadItemPayload::InterAgentCommunication {
+                id: "item-3".into(),
+                communication: second_communication,
+            }),
+        ],
     );
 }
 
@@ -2680,6 +2792,8 @@ fn reconstructs_interrupted_send_input_as_completed_collab_call() {
             status: CollabAgentToolCallStatus::Completed,
             sender_thread_id: sender.to_string(),
             receiver_thread_ids: vec![receiver.to_string()],
+            receiver_agent_nickname: None,
+            receiver_agent_role: None,
             prompt: Some("new task".into()),
             model: None,
             reasoning_effort: None,

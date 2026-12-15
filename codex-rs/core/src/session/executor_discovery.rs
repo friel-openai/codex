@@ -80,7 +80,7 @@ impl ExecutorDiscovery {
 
 impl Session {
     pub(crate) fn invalidate_executor_discovery(&self) {
-        if !self.skip_executor_capability_discovery {
+        if self.discover_executor_capabilities {
             self.services
                 .thread_extension_data
                 .get_or_init(ExecutorDiscovery::default)

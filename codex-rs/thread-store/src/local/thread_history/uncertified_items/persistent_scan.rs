@@ -356,6 +356,8 @@ pub(super) mod turn_events {
         ordinal: u64,
         owner: ThreadId,
         turn_id: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        client_turn_id: &'a Option<String>,
         root_turn_id: &'a Option<String>,
         status: &'a TurnStatus,
         error: &'a Option<TurnError>,
@@ -369,6 +371,7 @@ pub(super) mod turn_events {
         ordinal: u64,
         owner: ThreadId,
         turn_id: String,
+        client_turn_id: Option<String>,
         root_turn_id: Option<String>,
         status: TurnStatus,
         error: Option<TurnError>,
@@ -392,6 +395,7 @@ pub(super) mod turn_events {
                 ordinal: *ordinal,
                 owner: *owner,
                 turn_id: &turn.turn_id,
+                client_turn_id: &turn.client_turn_id,
                 root_turn_id: &turn.root_turn_id,
                 status: &turn.status,
                 error: &turn.error,
@@ -415,6 +419,7 @@ pub(super) mod turn_events {
                         turn.owner,
                         ThreadHistoryTurnMetadata {
                             turn_id: turn.turn_id,
+                            client_turn_id: turn.client_turn_id,
                             root_turn_id: turn.root_turn_id,
                             status: turn.status,
                             error: turn.error,

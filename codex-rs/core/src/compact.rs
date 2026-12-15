@@ -51,7 +51,6 @@ use codex_context_fragments::set_annotated_content;
 use codex_context_fragments::truncate_annotated_text;
 use codex_history::CodexHarnessMetadata;
 use codex_history::ResponseItemEnvelope;
-use codex_http_client::RetryAfter;
 use codex_protocol::AgentPath;
 use codex_protocol::ResponseItemId;
 use codex_protocol::error::CodexErr;
@@ -359,8 +358,10 @@ async fn run_compact_task_inner_impl(
         fallback_instructions.text.clear();
     }
 
-    let max_retries = turn_context.provider.info().stream_max_retries();
-    let mut retries = 0;
+    let mut retry_state = ResponsesStreamRetryState::default();
+    let mut audio_retries = 0;
+    let budget_audio =
+        crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
     // Reuse the caller's route session so a failed candidate cannot cache its WebSocket.
     let compaction_response = loop {
         // Clone is required because of the loop
@@ -403,15 +404,32 @@ async fn run_compact_task_inner_impl(
         let responses_metadata = sess
             .compaction_responses_metadata(&step_context, compaction_metadata)
             .await;
-        let attempt_result = drain_to_completed(
-            &mut request,
-            &sess,
-            &step_context,
-            client_session,
-            &responses_metadata,
-            &Arc::new(prompt),
-        )
-        .await;
+        let mut prompt = Arc::new(prompt);
+        let attempt_result = loop {
+            let result = drain_to_completed(
+                &mut request,
+                &sess,
+                &step_context,
+                client_session,
+                &responses_metadata,
+                &prompt,
+            )
+            .await;
+            if budget_audio
+                && let Err(error) = &result
+                && crate::compact_audio::retry_compaction(
+                    error.details(),
+                    &mut audio_retries,
+                    turn_context.history_sequence_at_start,
+                    &mut Arc::make_mut(&mut prompt).input,
+                    &mut metadata,
+                )
+            {
+                client_session.discard_websocket_continuation("audio_retry");
+                continue;
+            }
+            break result;
+        };
 
         match attempt_result {
             Ok(response) => {
@@ -450,19 +468,13 @@ async fn run_compact_task_inner_impl(
                 return Err(e);
             }
             Err(e) => {
-                if !reporting.emits_error() || retries >= max_retries {
+                if !reporting.emits_error() {
                     return Err(e);
                 }
-                retries += 1;
-                let Some(delay) = e.retry_delay(retries) else {
-                    return Err(e);
-                };
-                let retry_after = e.retry_after();
-                sess.notify_stream_error(
-                    turn_context.as_ref(),
-                    format!("Reconnecting... {retries}/{max_retries}"),
+                handle_response_stream_error(
+                    &mut retry_state,
                     e,
-                    &mut client_session,
+                    client_session,
                     &sess,
                     &step_context,
                     ResponsesStreamRequest::LocalCompaction(compaction_metadata.phase()),

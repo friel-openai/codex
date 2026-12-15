@@ -83,15 +83,20 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
         ..NetworkProxyConfig::default()
     };
     config.set_allowed_domains(vec![Ipv4Addr::LOCALHOST.to_string()]);
-    let mut builder = NetworkProxy::builder()
-        .state(Arc::new(network_proxy_state_for_policy(config)))
-        .managed_by_codex(!cfg!(target_os = "windows"))
-        .http_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-        .socks_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+    let mut builder =
+        NetworkProxy::builder().state(Arc::new(network_proxy_state_for_policy(config)));
     if matches!(stop, StopProxy::IdleRetirement) {
         builder = builder.environment_proxy_idle_timeout(Duration::from_millis(25));
     }
-    let proxy = builder.build().await?;
+    let proxy = if cfg!(target_os = "windows") {
+        builder
+            .http_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+            .socks_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+            .build_standalone()
+            .await?
+    } else {
+        builder.build().await?
+    };
     let handle = proxy.run().await?;
     // Environment listeners reserve ephemeral ports on every platform. Managed main
     // listeners do so off Windows, whose shared ingress has separate route tests.
@@ -208,7 +213,8 @@ async fn assert_stop_closes_connections(stop: StopProxy) -> Result<()> {
             .with_context(|| format!("retired environment listener {addr} remained open"))?;
         }
         #[cfg(not(target_os = "windows"))]
-        for addr in [proxy.http_addr(), proxy.socks_addr()] {
+        let local = proxy.local_runtime().context("expected local listeners")?;
+        for addr in [local.http_addr(), local.socks_addr()] {
             timeout(Duration::from_secs(2), TcpStream::connect(addr))
                 .await
                 .context("main listener did not respond after environment retirement")??;

@@ -164,6 +164,7 @@ use tokio::sync::OwnedMutexGuard;
 use tokio::sync::OwnedRwLockReadGuard;
 use tokio::sync::OwnedRwLockWriteGuard;
 use tokio::sync::RwLock;
+use tokio::sync::Semaphore;
 use tokio::sync::broadcast;
 use tokio::sync::watch;
 use tracing::instrument;
@@ -3117,9 +3118,9 @@ impl ThreadManager {
                 .is_none()
             && let Some(environments) = options.environments.as_mut()
         {
-            let defer_secondaries = environments.first().is_some_and(|primary| {
-                primary.config == EnvironmentConfigState::FromThread
-            });
+            let defer_secondaries = environments
+                .first()
+                .is_some_and(|primary| primary.config == EnvironmentConfigState::FromThread);
             if defer_secondaries && implicit_saved_selection {
                 // A fork inherits the parent's implicit default secondaries, not a new requirement
                 // that they be reachable before the child starts.

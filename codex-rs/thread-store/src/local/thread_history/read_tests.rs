@@ -79,6 +79,7 @@ fn source_turns_preserve_inherited_abort_and_distinct_reused_turn() {
     parent_segment.uses_history_base = false;
     let segments = [parent_segment, segment.clone()];
     let turn = |status| ThreadHistoryTurnMetadata {
+        client_turn_id: (status == TurnStatus::InProgress).then(|| "client".to_string()),
         turn_id: "shared".to_string(),
         root_turn_id: Some("root".to_string()),
         status,
@@ -103,6 +104,7 @@ fn source_turns_preserve_inherited_abort_and_distinct_reused_turn() {
     assert_eq!(inherited.owner, parent);
     assert_eq!(inherited.metadata.status, TurnStatus::Interrupted);
     assert_eq!(inherited.metadata.started_at, Some(123));
+    assert_eq!(inherited.metadata.client_turn_id.as_deref(), Some("client"));
     assert_eq!(inherited.metadata.root_turn_id.as_deref(), Some("root"));
 
     let mut reused = vec![
@@ -173,6 +175,7 @@ async fn source_item_race_fixture() -> (
         &root,
         7,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -191,6 +194,7 @@ async fn source_item_race_fixture() -> (
         &root,
         9,
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -217,6 +221,7 @@ async fn full_turn_batch_fixture() -> (TempDir, LocalThreadStore, ThreadId, std:
         &root,
         10,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "second".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -235,6 +240,7 @@ async fn full_turn_batch_fixture() -> (TempDir, LocalThreadStore, ThreadId, std:
         &root,
         12,
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "second".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -410,6 +416,7 @@ async fn oversized_source_turn_can_page_updates_and_display_a_summary() {
                     SortDirection::Desc,
                     StoredTurnItemsView::Summary,
                 ),
+                super::TurnReadOptions::default(),
             )
             .await
             .unwrap()
@@ -567,6 +574,7 @@ async fn source_full_turn_batch_respects_fork_cutoff_and_rejects_split_turn() {
         &parent_path,
         1,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "parent-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -593,6 +601,7 @@ async fn source_full_turn_batch_respects_fork_cutoff_and_rejects_split_turn() {
         &root,
         4,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "child-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -707,6 +716,7 @@ async fn descending_turn_page_depends_on_ancestor_start_not_root_checkpoint() {
     let predecessor = selected_rollout_path(home.path(), thread_id, predecessor_id);
     let started = |id: &str| {
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: id.to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -765,6 +775,7 @@ async fn missing_predecessor_cannot_determine_descending_parent_page() {
     let predecessor = selected_rollout_path(home.path(), parent, predecessor_id);
     let started = |id: &str| {
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: id.to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -838,6 +849,7 @@ async fn missing_predecessor_item_fixture() -> (
         &predecessor,
         1,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -1164,6 +1176,7 @@ async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
         timestamp: "2026-07-16T00:00:00.000Z".to_string(),
         ordinal: Some(6),
         item: RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "new".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -1287,6 +1300,7 @@ async fn unaligned_root_padding_requires_an_existing_exact_projection_checkpoint
         &root,
         6,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "new".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -1550,6 +1564,7 @@ async fn rotated_source_verification_distinguishes_valid_rollback_from_missing_a
             &predecessor,
             1,
             RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                client_turn_id: None,
                 turn_id: "turn".to_string(),
                 root_turn_id: None,
                 turn_attribution: None,
@@ -1685,6 +1700,7 @@ async fn fork_pages_survive_large_compacted_predecessor_and_restart() {
     drop(compacted);
     let start = |name: &str| {
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: name.to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -1696,6 +1712,7 @@ async fn fork_pages_survive_large_compacted_predecessor_and_restart() {
     };
     let finish = |name: &str| {
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: name.to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -1803,6 +1820,7 @@ async fn source_scan_fixture(
     let inherited_owner = ThreadId::new();
     let started = |turn_id: String| {
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id,
             root_turn_id: None,
             turn_attribution: None,
@@ -5282,6 +5300,7 @@ async fn migration_enabled_fork_pages_keep_split_turns_cutoffs_and_cursors() {
         &root,
         base + 3,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "later".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -6075,6 +6094,7 @@ async fn persisted_source_scan_rejects_root_rotation() {
         &root,
         10,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "new-root".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -6207,6 +6227,7 @@ async fn repeated_cursorless_turn_pages_reuse_scan_until_rotation() {
         &root,
         next_ordinal + 1,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "new-root".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -7301,6 +7322,7 @@ async fn large_source_item_race_fixture() -> (
         &root,
         9,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -7321,6 +7343,7 @@ async fn large_source_item_race_fixture() -> (
         &root,
         17,
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -7470,6 +7493,7 @@ async fn empty_active_root_turn_preserves_late_split_and_sqlite_items() {
         write_rollout_with_end(&predecessor, thread_id, None, 6);
         let started = || {
             RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                client_turn_id: None,
                 turn_id: "turn".to_string(),
                 root_turn_id: None,
                 turn_attribution: None,
@@ -7542,6 +7566,7 @@ async fn empty_active_turn_linearizes_at_sqlite_query() {
             &root,
             8,
             RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                client_turn_id: None,
                 turn_id: "turn".to_string(),
                 root_turn_id: None,
                 turn_attribution: None,
@@ -7613,6 +7638,7 @@ async fn empty_active_turn_old_cursor_excludes_late_item_and_fresh_cursor_includ
         &root,
         8,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -8179,6 +8205,7 @@ async fn compressed_compacted_predecessor_fixture() -> (
         &predecessor,
         2,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "ancestor".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -8207,6 +8234,7 @@ async fn compressed_compacted_predecessor_fixture() -> (
         &root,
         5,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "root-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -8329,6 +8357,7 @@ async fn deferred_compressed_compacted_predecessor_preserves_inherited_cutoff() 
         &predecessor,
         2,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "inherited".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -8362,6 +8391,7 @@ async fn deferred_compressed_compacted_predecessor_preserves_inherited_cutoff() 
         &root,
         5,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "root-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -8989,6 +9019,7 @@ async fn uncertified_turn_page_checks_sources_and_reuses_only_unchanged_ancestor
     };
     let started = |turn: &str| {
         EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: turn.to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -9006,6 +9037,7 @@ async fn uncertified_turn_page_checks_sources_and_reuses_only_unchanged_ancestor
         &root,
         6,
         EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "target".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -9642,6 +9674,7 @@ async fn certified_multi_owner_items_use_materialized_sources_and_cutoff() {
         &parent,
         1,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "split".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -9825,6 +9858,7 @@ async fn lineage_certificate_survives_participating_leaf_append() {
         &root,
         13,
         EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "new-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -10200,6 +10234,7 @@ async fn lineage_certificate_rejects_leaf_change_after_writer_preflight() {
     bytes[index + 3] = b'7';
     fs::write(&root, bytes).unwrap();
     let projection = super::super::ProjectedRolloutLine {
+        verifiable: false,
         ordinal: 13,
         start_byte_offset: start,
         end_byte_offset: end,
@@ -10277,6 +10312,7 @@ async fn lineage_certificate_rejects_projection_bytes_that_differ_from_leaf() {
     let end = fs::metadata(&root).unwrap().len();
     let captured = super::super::projection_leaf_identity(&root).await.unwrap();
     let projection = super::super::ProjectedRolloutLine {
+        verifiable: false,
         ordinal: 13,
         start_byte_offset: start,
         end_byte_offset: end,
@@ -10576,6 +10612,7 @@ async fn descending_turns_include_uncertified_aggregate_projection_across_rotati
                 &path,
                 start,
                 RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                    client_turn_id: None,
                     turn_id: turn_id.to_string(),
                     root_turn_id: None,
                     turn_attribution: None,
@@ -10614,6 +10651,7 @@ async fn descending_turns_include_uncertified_aggregate_projection_across_rotati
                     &path,
                     completed,
                     RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+                        client_turn_id: None,
                         turn_id: turn_id.to_string(),
                         root_turn_id: None,
                         last_agent_message: None,
@@ -10662,6 +10700,7 @@ async fn descending_turns_include_uncertified_aggregate_projection_across_rotati
         &root_path,
         3704,
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "turn-5".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -10961,6 +11000,7 @@ async fn descending_turns_include_uncertified_aggregate_projection_across_rotati
         &root_path,
         3706,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "failed-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -10974,6 +11014,7 @@ async fn descending_turns_include_uncertified_aggregate_projection_across_rotati
         &root_path,
         3707,
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "failed-turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -11019,6 +11060,7 @@ async fn descending_aggregate_turns_exclude_attached_foreign_history() {
         &parent_path,
         1,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "foreign-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -11032,6 +11074,7 @@ async fn descending_aggregate_turns_exclude_attached_foreign_history() {
         &parent_path,
         2,
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "foreign-turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -11074,6 +11117,7 @@ async fn descending_aggregate_turns_exclude_attached_foreign_history() {
         &root_path,
         7,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "child-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -11087,6 +11131,7 @@ async fn descending_aggregate_turns_exclude_attached_foreign_history() {
         &root_path,
         8,
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "child-turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -12910,6 +12955,7 @@ INSERT INTO thread_realtime_items (
         &source_path,
         /*ordinal*/ 1,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "source-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -13030,6 +13076,7 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
             content: RealtimeItemContent::RealtimeSessionStarted,
         }),
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "recent-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -13041,6 +13088,7 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
         item("original text"),
         item("updated recent text"),
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "recent-turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -13384,6 +13432,7 @@ async fn timeline_unprojected_tail_keeps_ordinal_gaps_without_reading_old_checkp
         &snapshot,
         /*ordinal*/ 5,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "recent-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -13440,6 +13489,7 @@ async fn timeline_unprojected_tail_keeps_ordinal_gaps_without_reading_old_checkp
         &snapshot,
         /*ordinal*/ 10,
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "recent-turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -13544,6 +13594,7 @@ async fn timeline_reasoning_updates_across_rotation_keep_first_position_on_older
         &older,
         /*ordinal*/ 1,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -13604,6 +13655,7 @@ async fn timeline_reasoning_updates_across_rotation_keep_first_position_on_older
         &snapshot,
         /*ordinal*/ 6,
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -15376,6 +15428,7 @@ async fn source_history_preserves_attached_visibility() {
         write_rollout(&parent_path, parent, None);
         let started = |id: &str| {
             RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                client_turn_id: None,
                 turn_id: id.to_string(),
                 root_turn_id: None,
                 turn_attribution: None,
@@ -15470,6 +15523,7 @@ async fn child_lookup_fixture() -> ChildLookupFixture {
     .await;
     let start = |id: &str| {
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: id.to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -15481,6 +15535,7 @@ async fn child_lookup_fixture() -> ChildLookupFixture {
     };
     let complete = |id: &str| {
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: id.to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -15712,6 +15767,7 @@ async fn child_source_snapshot_revalidates_cutoff_and_selected_root() {
         &replacement,
         3,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "replacement".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -15902,6 +15958,7 @@ async fn attached_rotated_visibility_fixture() -> (
     let hidden = rollout_path(home.path(), parent);
     let started = |id: &str| {
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: id.to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -15913,6 +15970,7 @@ async fn attached_rotated_visibility_fixture() -> (
     };
     let completed = |id: &str| {
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: id.to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -16242,6 +16300,7 @@ async fn reference_backed_fork_reselects_each_same_rollout_segment() {
             path,
             start,
             RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                client_turn_id: None,
                 turn_id: turn_id.clone(),
                 root_turn_id: None,
                 turn_attribution: None,
@@ -16260,6 +16319,7 @@ async fn reference_backed_fork_reselects_each_same_rollout_segment() {
             path,
             start + 2,
             RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+                client_turn_id: None,
                 turn_id,
                 root_turn_id: None,
                 last_agent_message: None,
@@ -16527,6 +16587,7 @@ async fn indexed_native_history_admission_preserves_attached_visibility() {
         let parent_path = rollout_path(home.path(), parent_id);
         let started = |turn_id: &str| {
             RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                client_turn_id: None,
                 turn_id: turn_id.to_string(),
                 root_turn_id: None,
                 turn_attribution: None,
@@ -16538,6 +16599,7 @@ async fn indexed_native_history_admission_preserves_attached_visibility() {
         };
         let completed = |turn_id: &str| {
             RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+                client_turn_id: None,
                 turn_id: turn_id.to_string(),
                 root_turn_id: None,
                 last_agent_message: None,
@@ -16803,6 +16865,7 @@ async fn complete_root_search_finds_item_after_turn_start_segment() {
         &predecessor,
         1,
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: "shared-turn".to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -16832,6 +16895,7 @@ async fn complete_root_search_finds_item_after_turn_start_segment() {
         &active,
         5,
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: "shared-turn".to_string(),
             root_turn_id: None,
             last_agent_message: None,
@@ -17730,6 +17794,7 @@ fn append_segmented_legacy_turn(home: &std::path::Path, thread_id: ThreadId, tur
         .expect("open segmented legacy rollout");
     let items = [
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_id: turn_id.to_string(),
             root_turn_id: None,
             turn_attribution: None,
@@ -17743,6 +17808,7 @@ fn append_segmented_legacy_turn(home: &std::path::Path, thread_id: ThreadId, tur
             ..Default::default()
         })),
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+            client_turn_id: None,
             turn_id: turn_id.to_string(),
             root_turn_id: None,
             last_agent_message: None,

@@ -348,7 +348,7 @@ use self::side::SideParentStatus;
 use self::side::SideParentStatusChange;
 use self::side::SideThreadState;
 use self::startup_prompts::*;
-pub(crate) use self::thread_events::ThreadEventChannelIdentity;
+pub(crate) use self::thread_events::ThreadInterruptFailure;
 use self::thread_events::*;
 use self::thread_views::ThreadView;
 use self::thread_views::ThreadViews;
@@ -711,7 +711,6 @@ pub(crate) struct App {
     passive_link_drag: Option<(ThreadId, Rect)>,
     sidebar_press: Option<side_focus::SidebarPress>,
     standalone_side_active: bool,
-    active_thread_id: Option<ThreadId>,
     primary_thread_id: Option<ThreadId>,
     last_subagent_backfill_attempt: Option<ThreadId>,
     primary_session_configured: Option<ThreadSessionState>,

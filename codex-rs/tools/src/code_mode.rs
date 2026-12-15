@@ -206,7 +206,7 @@ fn code_mode_tool_definitions_for_spec(
     spec: &ToolSpec,
     schema_options: CodeModeSchemaOptions,
 ) -> Vec<CodeModeToolDefinition> {
-    code_mode_tool_definitions_for_spec_unfiltered(spec, code_mode_input_schema_max_bytes)
+    code_mode_tool_definitions_for_spec_unfiltered(spec, schema_options)
         .into_iter()
         .filter(|definition| !code_mode_definition_has_encrypted_input(definition))
         .collect()
@@ -214,7 +214,7 @@ fn code_mode_tool_definitions_for_spec(
 
 fn code_mode_tool_definitions_for_spec_unfiltered(
     spec: &ToolSpec,
-    code_mode_input_schema_max_bytes: Option<usize>,
+    schema_options: CodeModeSchemaOptions,
 ) -> Vec<CodeModeToolDefinition> {
     match spec {
         ToolSpec::Function(tool) => {

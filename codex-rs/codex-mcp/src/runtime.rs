@@ -846,6 +846,11 @@ impl McpRuntime {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 superseded.retain(|connections| connections.strong_count() > 0);
+                if self.ema_auth.get().is_some() {
+                    current
+                        .connections
+                        .revoke_retired_ema(&published.connections);
+                }
                 let previous = self.current.swap(Arc::clone(&published));
                 superseded.push(Arc::downgrade(&previous.connections));
                 let _ = publish.send(true);
