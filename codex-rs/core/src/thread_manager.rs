@@ -518,6 +518,8 @@ pub enum McpRefreshReason {
     ExtensionCatalogChanged,
     HardRefreshCodexAppsTools,
     MarketplaceUpgraded,
+    /// Same policy publisher, revision, and effective worker inputs.
+    McpConfigReapplied,
     McpConfigReloaded,
     McpOAuthLoginCompleted,
     NonCuratedPluginCacheRefreshed,
@@ -563,6 +565,7 @@ impl McpRefreshReason {
             Self::ExtensionCatalogChanged => "extension_catalog_changed",
             Self::HardRefreshCodexAppsTools => "hard_refresh_codex_apps_tools",
             Self::MarketplaceUpgraded => "marketplace_upgraded",
+            Self::McpConfigReapplied => "mcp_config_reapplied",
             Self::McpConfigReloaded => "mcp_config_reloaded",
             Self::McpOAuthLoginCompleted => "mcp_oauth_login_completed",
             Self::NonCuratedPluginCacheRefreshed => "non_curated_plugin_cache_refreshed",

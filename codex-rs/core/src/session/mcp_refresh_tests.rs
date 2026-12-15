@@ -8,6 +8,53 @@ use pretty_assertions::assert_eq;
 use tracing_subscriber::prelude::*;
 
 #[test]
+fn login_with_reapplied_config_still_reloads_workers() {
+    let refresh = McpRefresh::new();
+    refresh.invalidate(McpRefreshReason::McpConfigReapplied);
+    refresh.invalidate(McpRefreshReason::AccountPluginCacheChanged);
+    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
+    refresh.invalidate(McpRefreshReason::AccountLoginCompleted);
+    assert!(refresh.permits_worker_retry(/*discovery_failed*/ false));
+    let mut claimed = refresh.claim(ThreadId::new()).expect("pending login");
+    assert!(claimed.reloads_admitted_workers());
+    claimed.mark_published();
+    drop(claimed);
+    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
+}
+
+#[test]
+fn retry_after_publication_requires_only_credential_invalidations() {
+    let refresh = McpRefresh::new();
+    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
+    assert!(refresh.permits_worker_retry(/*discovery_failed*/ true));
+    for cause in [
+        McpRefreshReason::AccountAuthReloaded,
+        McpRefreshReason::AccountLoginCompleted,
+        McpRefreshReason::AuthChangeNotification,
+        McpRefreshReason::RuntimeAuthChanged,
+    ] {
+        refresh.invalidate(cause);
+        assert!(refresh.permits_worker_retry(/*discovery_failed*/ false));
+        assert!(refresh.permits_worker_retry(/*discovery_failed*/ true));
+    }
+    for cause in [
+        McpRefreshReason::AccountLoggedOut,
+        McpRefreshReason::AccountWorkspaceSwitched,
+        McpRefreshReason::McpConfigReloaded,
+        McpRefreshReason::EnvironmentBindingsChanged,
+        McpRefreshReason::SessionPermissionsGranted,
+        McpRefreshReason::ServerStartupFailed,
+        McpRefreshReason::PreviousRefreshUnpublished,
+    ] {
+        let mixed = McpRefresh::new();
+        mixed.invalidate(McpRefreshReason::RuntimeAuthChanged);
+        mixed.invalidate(cause);
+        assert!(!mixed.permits_worker_retry(/*discovery_failed*/ false));
+        assert!(!mixed.permits_worker_retry(/*discovery_failed*/ true));
+    }
+}
+
+#[test]
 fn next_turn_reprojection_is_not_claimed_by_prewarm() {
     let refresh = McpRefresh::new();
     let thread_id = ThreadId::new();
