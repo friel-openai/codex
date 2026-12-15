@@ -402,8 +402,44 @@ struct ResumeConfigState {
 #[derive(Default)]
 struct ResumeRetryState<'a> {
     prepared_config: Option<PreparedResumeConfig>,
+    rejoin_permissions: Option<PreparedRejoinPermissions>,
     force_exclusive: bool,
     held_permit: Option<ResumePermit<'a>>,
+}
+
+/// A permission request resolved outside the resume permit for one loaded session.
+struct PreparedRejoinPermissions {
+    thread: Arc<CodexThread>,
+    cwd: PathBuf,
+    workspace_roots: Vec<AbsolutePathBuf>,
+    active_profile: codex_protocol::models::PermissionProfile,
+    requested_profile: codex_protocol::models::PermissionProfile,
+    requested_approval_policy: codex_protocol::protocol::AskForApproval,
+    requested_approvals_reviewer: codex_protocol::config_types::ApprovalsReviewer,
+    active_config: Config,
+    network_unchanged: bool,
+    features_unchanged: bool,
+}
+
+impl PreparedRejoinPermissions {
+    fn matches(
+        &self,
+        thread: &Arc<CodexThread>,
+        snapshot: &ThreadConfigSnapshot,
+        config: &Config,
+    ) -> bool {
+        Arc::ptr_eq(&self.thread, thread)
+            && self.cwd == snapshot.cwd().as_path()
+            && self.workspace_roots == snapshot.workspace_roots
+            && self.active_profile == snapshot.permission_profile
+            && self.requested_profile == snapshot.permission_profile
+            && self.requested_approval_policy == snapshot.approval_policy
+            && self.requested_approvals_reviewer == snapshot.approvals_reviewer
+            && self.active_config.permissions.network == config.permissions.network
+            && self.active_config.features == config.features
+            && self.network_unchanged
+            && self.features_unchanged
+    }
 }
 
 impl<'a> ResumeRetryState<'a> {
@@ -449,7 +485,8 @@ fn collect_resume_override_mismatches(
     request: &ThreadResumeParams,
     config_snapshot: &ThreadConfigSnapshot,
     selected_service_tier: Option<&str>,
-) -> Result<Vec<String>, JSONRPCErrorError> {
+    equivalent_permissions: bool,
+) -> Vec<String> {
     let mut mismatch_details = Vec::new();
 
     if let Some(requested_model) = request.model.as_deref()
@@ -513,27 +550,15 @@ fn collect_resume_override_mismatches(
             ));
         }
     }
-    if let Some(requested_sandbox) = request.sandbox.as_ref() {
-        let active_sandbox_label = config_snapshot
-            .permission_profile
-            .legacy_sandbox_policy_label(config_snapshot.cwd().as_path());
-        let sandbox_matches = match requested_sandbox {
-            SandboxMode::ReadOnly => active_sandbox_label == "read-only",
-            SandboxMode::WorkspaceWrite => active_sandbox_label == "workspace-write",
-            SandboxMode::DangerFullAccess => {
-                matches!(
-                    active_sandbox_label,
-                    "danger-full-access" | "external-sandbox"
-                )
-            }
-        };
-        if !sandbox_matches {
-            mismatch_details.push(format!(
-                "sandbox requested={requested_sandbox:?} active={active_sandbox_label}"
-            ));
-        }
+    if let Some(requested_sandbox) = request.sandbox.as_ref()
+        && !equivalent_permissions
+    {
+        mismatch_details.push(format!(
+            "sandbox requested={requested_sandbox:?} active={:?}",
+            config_snapshot.permission_profile
+        ));
     }
-    if request.permissions.is_some() {
+    if request.permissions.is_some() && !equivalent_permissions {
         mismatch_details.push(format!(
             "permissions override was provided and ignored while running; active={:?}",
             config_snapshot.active_permission_profile
@@ -562,6 +587,53 @@ fn collect_resume_override_mismatches(
         );
     }
     Ok(mismatch_details)
+}
+
+fn rejoin_has_unapplied_security_override(
+    request: &ThreadResumeParams,
+    snapshot: &ThreadConfigSnapshot,
+    equivalent_permissions: bool,
+) -> bool {
+    let approval_mismatch = request.approval_policy.as_ref().is_some_and(|requested| {
+        let active: AskForApproval = snapshot.approval_policy.into();
+        requested != &active
+    });
+    let reviewer_mismatch = request
+        .approvals_reviewer
+        .as_ref()
+        .is_some_and(|requested| {
+            let active: codex_app_server_protocol::ApprovalsReviewer =
+                snapshot.approvals_reviewer.into();
+            requested != &active
+        });
+    (request.permissions.is_some() && !equivalent_permissions)
+        || (request.sandbox.is_some() && !equivalent_permissions)
+        || approval_mismatch
+        || reviewer_mismatch
+        || request
+            .cwd
+            .as_ref()
+            .is_some_and(|cwd| PathBuf::from(cwd) != snapshot.cwd().as_path())
+        || request
+            .runtime_workspace_roots
+            .as_ref()
+            .is_some_and(|roots| roots.as_slice() != snapshot.workspace_roots.as_slice())
+        || request.config.as_ref().is_some_and(|config| {
+            !equivalent_permissions || config_has_masked_workspace_override(config)
+        })
+}
+
+fn config_has_masked_workspace_override(config: &HashMap<String, serde_json::Value>) -> bool {
+    config.iter().any(|(key, value)| {
+        matches!(
+            key.as_str(),
+            "cwd" | "workspace_roots" | "sandbox_workspace_write.writable_roots"
+        ) || key.starts_with("workspace_roots.")
+            || (key == "sandbox_workspace_write"
+                && value
+                    .as_object()
+                    .is_some_and(|table| table.contains_key("writable_roots")))
+    })
 }
 
 fn merge_persisted_resume_metadata(
@@ -966,6 +1038,87 @@ impl ThreadRequestProcessor {
         client_mcp_extensions: ClientMcpExtensions,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let mut retry = ResumeRetryState::default();
+        // Resolving a profile can call back into the client. Do it before taking
+        // the resume permit, then verify that the loaded session has not changed.
+        if (params.permissions.is_some() || params.sandbox.is_some() || params.config.is_some())
+            && params.history.is_none()
+            && !(params.permissions.is_some() && params.sandbox.is_some())
+            && let Ok(thread_id) = ThreadId::from_string(&params.thread_id)
+            && let Ok(thread) = self.thread_manager.get_thread(thread_id).await
+        {
+            let snapshot = thread.resume_config_snapshot().await.0;
+            let current_config = thread.effective_config().await;
+            let cwd = snapshot.cwd().as_path().to_path_buf();
+            let roots = snapshot.workspace_roots.clone();
+            let config_has = |key: &str| {
+                params
+                    .config
+                    .as_ref()
+                    .is_some_and(|config| config.contains_key(key))
+            };
+            let requested_features = params.config.as_ref().is_some_and(|config| {
+                config
+                    .keys()
+                    .any(|key| key == "features" || key.starts_with("features."))
+            });
+            let overrides = ConfigOverrides {
+                cwd: Some(cwd.clone()),
+                workspace_roots: Some(roots.clone()),
+                default_permissions: params.permissions.clone().or_else(|| {
+                    (params.sandbox.is_none()
+                        && !config_has("sandbox_mode")
+                        && !config_has("default_permissions"))
+                    .then(|| {
+                        snapshot
+                            .active_permission_profile
+                            .as_ref()
+                            .map(|profile| profile.id.clone())
+                    })
+                    .flatten()
+                }),
+                sandbox_mode: params.sandbox.clone().map(SandboxMode::to_core),
+                approval_policy: params
+                    .approval_policy
+                    .clone()
+                    .map(AskForApproval::to_core)
+                    .or_else(|| {
+                        (!config_has("approval_policy")).then_some(snapshot.approval_policy)
+                    }),
+                approvals_reviewer: params
+                    .approvals_reviewer
+                    .clone()
+                    .map(codex_app_server_protocol::ApprovalsReviewer::to_core)
+                    .or_else(|| {
+                        (!config_has("approvals_reviewer")).then_some(snapshot.approvals_reviewer)
+                    }),
+                ..Default::default()
+            };
+            if let Ok(config) = self
+                .config_manager
+                .load_for_resume(
+                    Some(&snapshot.model_provider_id),
+                    params.config.clone(),
+                    overrides,
+                    Some(cwd.clone()),
+                )
+                .await
+            {
+                retry.rejoin_permissions = Some(PreparedRejoinPermissions {
+                    thread,
+                    cwd,
+                    workspace_roots: roots,
+                    active_profile: snapshot.permission_profile,
+                    requested_profile: config.permissions.effective_permission_profile(),
+                    requested_approval_policy: config.permissions.approval_policy.value(),
+                    requested_approvals_reviewer: config.approvals_reviewer,
+                    network_unchanged: config.permissions.network
+                        == current_config.permissions.network,
+                    features_unchanged: !requested_features
+                        || config.features == current_config.features,
+                    active_config: current_config,
+                });
+            }
+        }
         let mut timings = crate::thread_state::ThreadResumeTimings::new(
             !params.exclude_turns,
             params.initial_turns_page.is_some(),
@@ -1606,6 +1759,48 @@ impl ThreadRequestProcessor {
         self.thread_state_manager
             .remove_thread_state(thread_id)
             .await;
+    }
+
+    pub(super) async fn finish_abandoned_idle_shutdown(
+        &self,
+        thread_id: ThreadId,
+        old_thread: &Arc<CodexThread>,
+    ) {
+        let params = ThreadResumeParams {
+            thread_id: thread_id.to_string(),
+            ..Default::default()
+        };
+        let _permit = match resume_permit::ResumePermit::acquire(self, &params, true).await {
+            Ok(permit) => permit,
+            Err(err) => {
+                warn!("failed to acquire resume permit for abandoned thread {thread_id}: {err:?}");
+                return;
+            }
+        };
+        match self.thread_manager.get_thread(thread_id).await {
+            Ok(current) if Arc::ptr_eq(&current, old_thread) => {
+                if self
+                    .thread_manager
+                    .remove_thread_if_matches(&thread_id, old_thread)
+                    .await
+                    .is_some()
+                {
+                    self.finalize_thread_teardown(thread_id).await;
+                }
+            }
+            Ok(_) => {}
+            Err(err)
+                if matches!(
+                    err.details(),
+                    codex_protocol::error::CodexErrorDetails::ThreadNotFound(_)
+                ) =>
+            {
+                // The cancelled request may have removed the old thread before
+                // it could finish clearing the listener.
+                self.finalize_thread_teardown(thread_id).await;
+            }
+            Err(err) => warn!("failed to inspect abandoned thread {thread_id}: {err}"),
+        }
     }
 
     async fn thread_unsubscribe_response_inner(
@@ -6024,6 +6219,7 @@ impl ThreadRequestProcessor {
                     app_server_client_name.clone(),
                     app_server_client_version.clone(),
                     /*cold_resume_history*/ None,
+                    retry.rejoin_permissions.as_ref(),
                     timings,
                 )
                 .await?
@@ -6384,6 +6580,7 @@ impl ThreadRequestProcessor {
                     app_server_client_name,
                     app_server_client_version,
                     cold_resume_history,
+                    /*rejoin_permissions*/ None,
                     timings,
                 )
                 .await?
@@ -6985,6 +7182,7 @@ impl ThreadRequestProcessor {
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
         cold_resume_history: Option<&[RolloutItem]>,
+        rejoin_permissions: Option<&PreparedRejoinPermissions>,
         timings: &mut crate::thread_state::ThreadResumeTimings,
     ) -> Result<RunningThreadResumeResult, JSONRPCErrorError> {
         let running_thread = if params.history.is_some() {
@@ -7099,11 +7297,18 @@ impl ThreadRequestProcessor {
             {
                 return Ok(RunningThreadResumeResult::NeedsExclusive);
             }
+            let equivalent_permissions = if let Some(prepared) = rejoin_permissions {
+                let current_config = existing_thread.effective_config().await;
+                prepared.matches(&existing_thread, &config_snapshot, &current_config)
+            } else {
+                false
+            };
             let mismatch_details = collect_resume_override_mismatches(
                 params,
                 &config_snapshot,
                 selected_service_tier.as_deref(),
-            )?;
+                equivalent_permissions,
+            );
             if !mismatch_details.is_empty() {
                 let has_subscribers = !self
                     .thread_state_manager
@@ -7126,25 +7331,70 @@ impl ThreadRequestProcessor {
                     && matches!(loaded_status, ThreadStatus::Idle)
                     && !is_running
                     && !existing_thread.has_active_turn().await
+                    && let Some(supervisor_fence) = existing_thread
+                        .try_fence_goal_supervisor_for_idle_shutdown()
+                        .await
                 {
                     // A loaded idle thread is only a cache entry. Shut it down
                     // before removing it so cold resume cannot duplicate a
                     // thread that timed out during shutdown.
-                    match wait_for_thread_shutdown(&existing_thread).await {
-                        ThreadShutdownResult::Complete => {
-                            self.thread_manager.remove_thread(&existing_thread_id).await;
+                    // Keep the supervisor fence with the shutdown task if the
+                    // request is cancelled or times out after submitting Shutdown.
+                    let shutdown_thread = Arc::clone(&existing_thread);
+                    let processor = self.clone();
+                    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
+                    let (cleanup_tx, cleanup_rx) = tokio::sync::oneshot::channel();
+                    tokio::spawn(async move {
+                        let _supervisor_fence = supervisor_fence;
+                        let result = shutdown_thread.shutdown_and_wait().await;
+                        if result.is_err() {
+                            let _ = shutdown_tx.send(false);
+                            return;
+                        }
+                        if shutdown_tx.send(true).is_err() || cleanup_rx.await.is_err() {
+                            processor
+                                .finish_abandoned_idle_shutdown(
+                                    existing_thread_id,
+                                    &shutdown_thread,
+                                )
+                                .await;
+                        }
+                    });
+                    match tokio::time::timeout(Duration::from_secs(10), shutdown_rx).await {
+                        Ok(Ok(true)) => {
+                            if self
+                                .thread_manager
+                                .remove_thread_if_matches(&existing_thread_id, &existing_thread)
+                                .await
+                                .is_none()
+                            {
+                                let _ = cleanup_tx.send(());
+                                return Err(thread_closing_for_resume(existing_thread_id));
+                            }
                             self.finalize_thread_teardown(existing_thread_id).await;
+                            let _ = cleanup_tx.send(());
                             // Shutdown can flush newer rollout items, so reload the
                             // stored thread before starting the replacement session.
                             return Ok(RunningThreadResumeResult::NotRunning(None));
                         }
-                        ThreadShutdownResult::SubmitFailed => {
+                        Ok(Ok(false)) | Ok(Err(_)) => {
                             warn!("failed to submit Shutdown to thread {existing_thread_id}");
                         }
-                        ThreadShutdownResult::TimedOut => {
+                        Err(_) => {
                             warn!("thread {existing_thread_id} shutdown timed out");
+                            return Err(thread_closing_for_resume(existing_thread_id));
                         }
                     }
+                }
+
+                if rejoin_has_unapplied_security_override(
+                    params,
+                    &config_snapshot,
+                    equivalent_permissions,
+                ) {
+                    return Err(invalid_request(format!(
+                        "cannot apply or verify the requested permission or security overrides while thread {existing_thread_id} is in use; retry after it is idle and unsubscribed"
+                    )));
                 }
 
                 // Preserve rejoin semantics when another client can still observe
