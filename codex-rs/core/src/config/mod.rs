@@ -203,6 +203,8 @@ mod requirements;
 mod resolved_permission_profile;
 pub(crate) use guardian_policy::resolve_guardian_policy_text;
 pub(crate) use guardian_policy::resolve_guardian_reviewer;
+mod desktop_mcp;
+pub use desktop_mcp::DesktopMcpUpdate;
 mod runtime_refresh;
 pub(crate) use runtime_refresh::RuntimeConfigRefresh;
 #[cfg(test)]
