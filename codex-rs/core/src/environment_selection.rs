@@ -757,6 +757,14 @@ impl InitialTurnEnvironmentRecovery {
         &self.revoked
     }
 
+    /// Before the next model step, several requests may recover workers from
+    /// the same captured set of unavailable selections.
+    pub(crate) fn pending_for(&self, selection: &TurnEnvironmentSelection) -> bool {
+        self.reuse_unrelated_mcp_pending()
+            && !self.revoked.is_cancelled()
+            && self.rejection == *selection
+    }
+
     pub(crate) fn reuse_unrelated_mcp_pending(&self) -> bool {
         self.reuse_unrelated_mcp_pending.load(Ordering::Acquire)
     }
