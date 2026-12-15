@@ -398,7 +398,8 @@ impl App {
                         .requested_permission_profiles
                         .insert(thread_id, selection.clone());
                 }
-                self.pending_server_profiles
+                self.threads
+                    .pending_server_profiles
                     .insert(thread_id, selection.clone());
                 self.chat_widget.add_info_message(
                     format!(
