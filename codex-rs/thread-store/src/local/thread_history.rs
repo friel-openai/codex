@@ -61,6 +61,7 @@ pub(super) use uncertified_items::prepare_native_lineage_scan;
 pub(super) use uncertified_items::prepared_native_lineage_is_current;
 pub(super) use uncertified_items::publish_native_lineage_scan;
 pub(super) use uncertified_items::try_list_uncertified_turn_items;
+pub(super) use uncertified_items::verify_active_rollout_padding;
 pub(super) use uncertified_root_head::read_deferred_compacted_head;
 
 /// Request-scoped counters for source opens and migration decisions in history tests.
