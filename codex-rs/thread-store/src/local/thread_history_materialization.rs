@@ -199,21 +199,6 @@ async fn materialize_to_sqlite_with_state_db(
     {
         return Ok(());
     }
-    if let Some(state) = projection_state.as_ref()
-        && !rollout.reads.tracks(&rollout.path)
-        && start_offset != 0
-        && first_rollout_ordinal(&rollout.path, false).await? == Some(state.next_ordinal)
-    {
-        // The stable rollout was replaced after its immutable prefix was projected. Recover the
-        // physical cursor without changing the lineage ordinal or deleting the existing rows.
-        super::thread_history::reset_projection_for_replacement(
-            store,
-            thread_id,
-            state.next_ordinal,
-        )
-        .await?;
-        start_offset = 0;
-    }
     if end.is_none()
         && projection_state.is_none()
         && !rollout.reads.tracks(&rollout.path)
@@ -238,6 +223,35 @@ async fn materialize_to_sqlite_with_state_db(
         }
     })?
     .meta;
+    if rollout.participating_leaf.is_none()
+        && let Some(entry) = store.live_recorders.lock().await.get(&session_meta.id)
+        && entry.recorder.rollout_path() == rollout.path
+    {
+        entry.check_writer_failure()?;
+    }
+    if let Some(state) = projection_state.as_ref()
+        && !rollout.reads.tracks(&rollout.path)
+        && start_offset != 0
+        && first_rollout_ordinal(&rollout.path, false).await? == Some(state.next_ordinal)
+    {
+        // The stable rollout was replaced after its immutable prefix was projected. Recover the
+        // physical cursor without changing the lineage ordinal or deleting the existing rows.
+        #[cfg(unix)]
+        if rollout.participating_leaf.is_none() {
+            let path = rollout.path.clone();
+            tokio::task::spawn_blocking(move || codex_rollout::sync_rollout_directories(&path))
+                .await
+                .map_err(|error| thread_store_io_error(io::Error::other(error)))?
+                .map_err(thread_store_io_error)?;
+        }
+        super::thread_history::reset_projection_for_replacement(
+            store,
+            thread_id,
+            state.next_ordinal,
+        )
+        .await?;
+        start_offset = 0;
+    }
     let initial_ordinal = match session_meta.history_base {
         Some(base) => base.end_ordinal_exclusive,
         None => first_rollout_ordinal(&rollout.path, rollout.reads.tracks(&rollout.path))
@@ -514,6 +528,18 @@ fn read_projection_batches(
             ),
         }
     })?;
+    // Recovery may observe complete cache pages left by an interrupted writer.
+    // Freeze EOF first, then sync the same inode before committing any of those
+    // records. Live batches have already crossed the recorder's disk barrier.
+    #[cfg(unix)]
+    if byte_count > 0 && rollout.participating_leaf.is_none() {
+        if !rollout_path.extension().is_some_and(|ext| ext == "zst") {
+            file.as_ref().sync_data().map_err(thread_store_io_error)?;
+        }
+        if start_offset == 0 {
+            codex_rollout::sync_rollout_directories(rollout_path).map_err(thread_store_io_error)?;
+        }
+    }
     // An older projector could checkpoint the separator without the successor.
     // Starting there must not create apparent coverage of an unverified gap.
     if start_offset >= 2 && byte_count != 0 {
