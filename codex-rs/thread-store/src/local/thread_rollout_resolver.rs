@@ -254,7 +254,7 @@ async fn resolve_path(
     let rollout_id = match codex_rollout::rollout_id_from_path(path.as_path()) {
         Some(rollout_id) => rollout_id,
         None => {
-            let metadata_thread_id = match &session_meta {
+            let metadata_thread_id = match &authenticated_session_meta {
                 Some(meta) => meta.id,
                 None => codex_rollout::read_session_meta_line(&path)
                     .await
@@ -267,7 +267,7 @@ async fn resolve_path(
             rollout_id_from_path_or_authenticated_thread_id(path.as_path(), thread_id, metadata_thread_id)?
         }
     };
-    Ok(Some(ResolvedThreadRollout {
+    Ok(ResolvedThreadRollout {
         thread_id,
         rollout_id,
         path,
