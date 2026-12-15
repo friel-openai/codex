@@ -8,7 +8,6 @@ use super::rate_limit_refresh::RateLimitRefreshOutcome;
 use super::session_lifecycle::FreshSessionStart;
 use super::session_lifecycle::ThreadAttachPresentation;
 use super::*;
-use crate::app_event::CapturedSideStream;
 use crate::app_event::ForkPanePlacement;
 use crate::app_event::RecapTrigger;
 use crate::app_event::ThreadTitleDestination;
@@ -346,6 +345,14 @@ impl App {
         match event {
             AppEvent::ThreadViewEvent { .. } | AppEvent::BackendCompletion { .. } => {}
             AppEvent::ThreadInterruptFailed(failure) => {
+                let thread_id = failure.key.thread_id;
+                if let Some(store) = failure.source.upgrade()
+                    && self.threads.thread_event_channels.get(&thread_id)
+                        .is_some_and(|channel| Arc::ptr_eq(&channel.store, &store))
+                {
+                    let pending = store.lock().await.has_pending_thread_approvals();
+                    self.update_pending_thread_approval(thread_id, pending);
+                }
                 self.report_interrupt_failure(failure);
             }
             AppEvent::OpenDaemonMenu => {
@@ -1759,21 +1766,6 @@ impl App {
             }
             AppEvent::SubmitThreadOp { thread_id, op } => {
                 self.submit_thread_op(app_server, thread_id, op).await?;
-            }
-            AppEvent::ThreadNotification {
-                thread_id,
-                channel_identity,
-                notification,
-            } => {
-                if self
-                    .threads
-                    .thread_event_channels
-                    .get(&thread_id)
-                    .is_some_and(|channel| channel_identity.matches(channel))
-                {
-                    self.enqueue_thread_notification(thread_id, notification)
-                        .await?;
-                }
             }
             AppEvent::ThreadHistoryEntryResponse { thread_id, event } => {
                 self.enqueue_thread_history_entry_response(thread_id, event)

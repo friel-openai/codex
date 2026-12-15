@@ -99,11 +99,10 @@ sandbox = "unelevated"
     assert!(app.config.active_project.trust_level.is_none());
     assert_eq!(app.config.workspace_roots, vec![app.config.cwd.clone()]);
     let synthetic_thread_id = ThreadId::new();
-    app.chat_widget
-        .handle_thread_session_quiet(test_thread_session(
-            synthetic_thread_id,
-            source.path().to_path_buf(),
-        ));
+    app.configure_test_session_quiet(test_thread_session(
+        synthetic_thread_id,
+        source.path().to_path_buf(),
+    ));
     let mut server = crate::start_embedded_app_server_for_picker(&app.config).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.pause_events();

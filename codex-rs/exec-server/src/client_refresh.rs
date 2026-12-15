@@ -121,7 +121,8 @@ impl LazyRemoteExecServerClient {
                     if let Some(attempt) = reconnect.take() {
                         attempt.cancelled.cancel();
                     }
-                    let client = current.take();
+                    current.revoked.cancel();
+                    let client = current.client.take();
                     if let Some(client) = &client {
                         client.inner.retired.cancel();
                     }
@@ -372,7 +373,7 @@ impl LazyRemoteExecServerClient {
                     .current_client
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !attempt.cancelled.is_cancelled() {
+                if !attempt.cancelled.is_cancelled() && !self.retired.is_cancelled() {
                     let can_reverify =
                         attempt.transport.is_none() && is_authenticated_loopback(transport);
                     client.attach_environment_connection_state(

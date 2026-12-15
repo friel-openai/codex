@@ -43,8 +43,6 @@ use codex_login::AuthManager;
 use codex_protocol::user_input::UserInput;
 use codex_thread_store::PersistContext;
 use core_test_support::responses;
-use core_test_support::streaming_sse::StreamingSseChunk;
-use core_test_support::streaming_sse::start_streaming_sse_server;
 use core_test_support::test_codex::TestCodex;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
@@ -310,6 +308,7 @@ async fn deferred_idle_checkin_respects_goal_service_mutations() -> Result<()> {
             Arc::downgrade(&test.thread_manager),
             Arc::clone(&service),
             |config: &codex_core::config::Config| GoalExtensionConfig {
+                deferred: false,
                 enabled: config.features.enabled(codex_features::Feature::Goals),
                 max_goal_token_budget: config.max_goal_token_budget,
             },

@@ -48,7 +48,7 @@ async fn reconnect_restores_launch_reviewer_without_a_profile_override() -> Resu
 #[tokio::test]
 async fn automatic_daemon_reconnect_rejects_changed_release_without_resuming() -> Result<()> {
     let mut app = make_test_app().await;
-    let mut session = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let session = crate::start_embedded_app_server_for_picker(&app.config).await?;
     let server = crate::daemon_identity_tests::InitializeServer::start(
         vec![Some(format!("codex/{}+other", env!("CARGO_PKG_VERSION")))],
         Vec::new(),
@@ -59,7 +59,7 @@ async fn automatic_daemon_reconnect_rejects_changed_release_without_resuming() -
         endpoint: server.endpoint.clone(),
         allow_embedded_fallback: false,
     };
-    app.active_thread_id = Some(thread_id);
+    app.bind_thread_view(Some(thread_id));
     app.primary_thread_id = Some(thread_id);
     app.chat_widget
         .restore_user_message_to_composer("keep this offline draft".into());
@@ -86,7 +86,7 @@ async fn automatic_daemon_reconnect_rejects_changed_release_without_resuming() -
             .is_some()
     );
     assert!(app.is_offline());
-    assert_eq!(app.active_thread_id, Some(thread_id));
+    assert_eq!(app.active_thread_id(), Some(thread_id));
     assert_eq!(
         app.chat_widget.composer_text_with_pending(),
         "keep this offline draft"

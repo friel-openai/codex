@@ -155,38 +155,13 @@ WHERE items.thread_id = ?
           items.item_type = 'agentMessage'
           AND json_extract(items.item_json, '$.phase') = 'partial_answer'
       )
-      AND items.rollout_ordinal >= ?
-      AND items.rollout_ordinal < ?
-      AND (? OR (turns.rollout_ordinal >= ? AND turns.rollout_ordinal < ?))
-
-    UNION ALL
-
-    SELECT
-        items.turn_id,
-        items.item_id,
-        items.rollout_ordinal,
-        items.item_json,
-        turns.rollout_ordinal AS turn_rollout_ordinal
-    FROM thread_turns AS turns
-    JOIN thread_items AS items
-      ON items.thread_id = turns.thread_id
-     AND items.turn_id = turns.turn_id
-     AND items.item_id = turns.final_agent_item_id
-    WHERE turns.thread_id = ?
-      AND turns.final_agent_item_id IS NOT NULL
-      AND items.rollout_ordinal >= ?
-      AND items.rollout_ordinal < ?
-      AND (? OR (turns.rollout_ordinal >= ? AND turns.rollout_ordinal < ?))
-)
-ORDER BY rollout_ordinal ASC
+  )
+  AND items.rollout_ordinal >= ?
+  AND items.rollout_ordinal < ?
+  AND (? OR (turns.rollout_ordinal >= ? AND turns.rollout_ordinal < ?))
+ORDER BY items.rollout_ordinal ASC
         "#,
         )
-        .bind(projection_rollout_id.to_string())
-        .bind(next_rollout_ordinal)
-        .bind(end_rollout_ordinal)
-        .bind(complete_root_projection)
-        .bind(segment_start_ordinal)
-        .bind(end_rollout_ordinal)
         .bind(projection_rollout_id.to_string())
         .bind(next_rollout_ordinal)
         .bind(end_rollout_ordinal)
