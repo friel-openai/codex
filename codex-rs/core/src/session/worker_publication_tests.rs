@@ -3,11 +3,13 @@
 use super::executor_server;
 use crate::McpRefreshReason;
 use crate::environment_selection::ThreadEnvironments;
+use crate::session::Session;
 use crate::session::environment::ThreadEnvironmentDefaults;
 use crate::session::mcp_runtime::McpPublishOutcome;
 use crate::session::tests::HeldStepTask;
 use crate::session::tests::install_initial_secondary_for_test;
 use crate::session::tests::make_session_and_context_with_config;
+use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
 use crate::thread_manager::StartupEnvironmentDiscovery;
 use codex_protocol::config_types::TrustLevel;
@@ -20,6 +22,9 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+
+#[path = "worker_reissue_tests.rs"]
+mod worker_reissue_tests;
 
 /// Interruptions after successful verification but before publication.
 #[derive(Clone, Copy)]
@@ -62,61 +67,8 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
             ..selections[0].clone()
         });
     }
-    let defaults = {
-        let state = session.state.lock().await;
-        let settings = &state.session_configuration;
-        ThreadEnvironmentDefaults::new(
-            settings.inferred_environment_config(),
-            settings.windows_sandbox_type,
-        )
-    };
-    let startup = StartupEnvironmentDiscovery {
-        implicit_selection: false,
-        cold_resume: true,
-        defer_registry_secondaries: true,
-        capture_missing_secondaries: true,
-        require_late_worker_admission: true,
-        optional_on_resume: Arc::default(),
-        default_registrations: HashMap::new(),
-        secondary_capture_pause: None,
-    };
-    let admission = ThreadEnvironments::admit_startup_remotes(
-        Arc::clone(&manager),
-        crate::shell::default_user_shell(),
-        defaults,
-        &turn.config,
-        &mut selections,
-        &startup,
-    )
-    .await
-    .expect("startup")
-    .expect("deferred workers");
-    install_initial_secondary_for_test(
-        &session,
-        selections.clone(),
-        admission.initially_unavailable.clone(),
-        turn.config.workspace_roots.clone(),
-    )
-    .await;
+    let finish = begin_selected_turn(&session, &turn, &mut selections, /*cold_resume*/ true).await;
     let auth = &session.services.auth_manager;
-    environments
-        .begin_default_secondary_admissions_for_owner(
-            auth.auth_owner(),
-            &selections,
-            &admission.initially_unavailable,
-        )
-        .expect("worker eligibility");
-    let finish = Arc::new(Notify::new());
-    session
-        .spawn_task(
-            Arc::clone(&turn),
-            Vec::new(),
-            HeldStepTask {
-                kind: TaskKind::Regular,
-                finish: Arc::clone(&finish),
-            },
-        )
-        .await;
     let cancelled = CancellationToken::new();
     let step = session
         .capture_step_context(Arc::clone(&turn), &cancelled)
@@ -235,4 +187,69 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
         server.abort();
         let _ = server.await;
     }
+}
+
+async fn begin_selected_turn(
+    session: &Arc<Session>,
+    turn: &Arc<TurnContext>,
+    selections: &mut [TurnEnvironmentSelection],
+    cold_resume: bool,
+) -> Arc<Notify> {
+    let environments = &session.services.turn_environments;
+    let defaults = {
+        let state = session.state.lock().await;
+        let settings = &state.session_configuration;
+        ThreadEnvironmentDefaults::new(
+            settings.inferred_environment_config(),
+            settings.windows_sandbox_type,
+        )
+    };
+    let startup = StartupEnvironmentDiscovery {
+        implicit_selection: false,
+        cold_resume,
+        defer_registry_secondaries: true,
+        capture_missing_secondaries: true,
+        require_late_worker_admission: true,
+        optional_on_resume: Arc::default(),
+        default_registrations: HashMap::new(),
+        secondary_capture_pause: None,
+    };
+    let admission = ThreadEnvironments::admit_startup_remotes(
+        environments.environment_manager(),
+        crate::shell::default_user_shell(),
+        defaults,
+        &turn.config,
+        selections,
+        &startup,
+    )
+    .await
+    .expect("startup")
+    .expect("deferred workers");
+    install_initial_secondary_for_test(
+        session,
+        selections.to_vec(),
+        admission.initially_unavailable.clone(),
+        turn.config.workspace_roots.clone(),
+    )
+    .await;
+    let auth = &session.services.auth_manager;
+    environments
+        .begin_default_secondary_admissions_for_owner(
+            auth.auth_owner(),
+            selections,
+            &admission.initially_unavailable,
+        )
+        .expect("worker eligibility");
+    let finish = Arc::new(Notify::new());
+    session
+        .spawn_task(
+            Arc::clone(turn),
+            Vec::new(),
+            HeldStepTask {
+                kind: TaskKind::Regular,
+                finish: Arc::clone(&finish),
+            },
+        )
+        .await;
+    finish
 }
