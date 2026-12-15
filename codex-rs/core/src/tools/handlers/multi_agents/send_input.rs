@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent::child_config::build_agent_resume_config;
+use crate::agent::control::AgentInputDelivery;
 use crate::agent::control::render_input_preview;
 use crate::agent_communication::AgentCommunicationContext;
 use crate::agent_communication::AgentCommunicationKind;
@@ -63,26 +64,19 @@ impl Handler {
             .local_agent_runtime
             .control(session.session_id());
         let receiver_agent = local_agent_control.get_agent_metadata(receiver_thread_id);
-        let residency_pin = if receiver_agent.is_some() {
-            local_agent_control
-                .ensure_agent_in_session(receiver_thread_id)
-                .await
-                .map_err(|err| collab_agent_error(receiver_thread_id, err))?;
-            let resume_config = build_agent_resume_config(turn.as_ref())
-                .map_err(FunctionCallError::RespondToModel)?;
-            local_agent_control
-                .ensure_v2_agent_loaded(resume_config, receiver_thread_id, /*parent*/ None)
-                .await
-                .map_err(|err| collab_agent_error(receiver_thread_id, err))?
-        } else {
-            None
-        };
-        let receiver_agent = receiver_agent.unwrap_or_default();
-        let thread = local_agent_control
-            .owned_live_thread(receiver_thread_id)
+        local_agent_control
+            .ensure_agent_in_session(receiver_thread_id)
             .await
             .map_err(|err| collab_agent_error(receiver_thread_id, err))?;
-        if args.interrupt {
+        let resume_config = receiver_agent
+            .as_ref()
+            .map(|_| build_agent_resume_config(turn.as_ref()))
+            .transpose()
+            .map_err(FunctionCallError::RespondToModel)?;
+        let receiver_agent = receiver_agent.unwrap_or_default();
+        if args.interrupt && resume_config.is_none() {
+            let thread = local_agent_control.owned_live_thread(receiver_thread_id).await
+                .map_err(|err| collab_agent_error(receiver_thread_id, err))?;
             local_agent_control
                 .interrupt_thread(&thread, Op::Interrupt)
                 .await
@@ -106,7 +100,7 @@ impl Handler {
             )
             .await;
         let sender_is_subagent = matches!(&turn.session_source, SessionSource::SubAgent(_));
-        let result = match (sender_is_subagent, message, items) {
+        let communication = match (sender_is_subagent, message, items) {
             (true, Some(message), None) => {
                 let sender_path = turn
                     .session_source
@@ -121,54 +115,76 @@ impl Handler {
                     .agent_path
                     .clone()
                     .unwrap_or_else(|| fallback_agent_path(receiver_thread_id));
+                Some(InterAgentCommunication::new(
+                    sender_path,
+                    receiver_path,
+                    Vec::new(),
+                    message,
+                    /*trigger_turn*/ true,
+                ))
+            }
+            _ => None,
+        };
+        let context =
+            AgentCommunicationContext::new(AgentCommunicationKind::Followup, session.thread_id);
+        let delivery = if args.interrupt {
+            AgentInputDelivery::Interrupt
+        } else {
+            AgentInputDelivery::Queue
+        };
+        let start_options = crate::TurnStartOptions {
+            parent_turn_id: Some(turn.sub_id.clone()),
+            root_turn_id: turn.turn_metadata_state.root_turn_id(),
+            turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
+            cyber_access_program: turn.cyber_access_program,
+            ..Default::default()
+        };
+        let result = match (resume_config, communication) {
+            (Some(resume_config), Some(communication)) => {
+                local_agent_control
+                    .deliver_inter_agent_communication_to_agent(
+                        resume_config,
+                        receiver_thread_id,
+                        communication,
+                        context,
+                        delivery,
+                        start_options,
+                    )
+                    .await
+            }
+            (Some(resume_config), None) => {
+                local_agent_control
+                    .deliver_input_to_agent(
+                        resume_config,
+                        receiver_thread_id,
+                        input_items,
+                        delivery,
+                        start_options,
+                    )
+                    .await
+            }
+            (None, Some(communication)) => {
                 local_agent_control
                     .send_inter_agent_communication(
                         receiver_thread_id,
-                        InterAgentCommunication::new(
-                            sender_path,
-                            receiver_path,
-                            Vec::new(),
-                            message,
-                            /*trigger_turn*/ true,
-                        ),
-                        AgentCommunicationContext::new(
-                            AgentCommunicationKind::Followup,
-                            session.thread_id,
-                        ),
-                        crate::TurnStartOptions {
-                            parent_turn_id: Some(turn.sub_id.clone()),
-                            root_turn_id: turn.turn_metadata_state.root_turn_id(),
-                            turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
-                            cyber_access_program: turn.cyber_access_program,
-                            ..Default::default()
-                        },
+                        communication,
+                        context,
+                        start_options,
                     )
                     .await
             }
-            _ => {
+            (None, None) => {
                 local_agent_control
-                    .send_input_to_thread(
-                        &thread,
-                        input_items,
-                        crate::TurnStartOptions {
-                            parent_turn_id: Some(turn.sub_id.clone()),
-                            root_turn_id: turn.turn_metadata_state.root_turn_id(),
-                            turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
-                            cyber_access_program: turn.cyber_access_program,
-                            ..Default::default()
-                        },
-                    )
+                    .send_input(receiver_thread_id, input_items, start_options)
                     .await
             }
         };
-        drop(residency_pin);
-        let status = if result
-            .as_ref()
-            .is_err_and(|err| matches!(err.details(), CodexErrorDetails::InternalAgentDied))
-        {
+        let status = if result.as_ref().is_err_and(|err| matches!(err.details(), CodexErrorDetails::InternalAgentDied)) {
             AgentStatus::NotFound
-        } else {
+        } else if let Ok(thread) = local_agent_control.owned_live_thread(receiver_thread_id).await {
             thread.agent_status().await
+        } else {
+            AgentStatus::NotFound
         };
         session
             .emit_turn_item_completed(
