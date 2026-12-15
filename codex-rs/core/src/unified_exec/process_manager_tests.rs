@@ -621,6 +621,7 @@ async fn remote_terminal(
         "command".to_string(),
         environment.cwd().clone(),
         environment.selection.environment_id.clone(),
+        session.services.auth_manager.auth_owner(),
         super::super::TerminalPermissions::for_launch(
             environment,
             &turn,
@@ -643,6 +644,65 @@ async fn remote_terminal(
     );
     let terminal = manager.resolve_terminal(process_id).await.unwrap();
     (context, terminal, observed)
+}
+
+#[tokio::test(start_paused = true)]
+async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
+    let (context, terminal, _cleanup) =
+        remote_terminal(codex_exec_server::WriteStatus::Accepted, /*tty*/ true).await;
+    let manager = &context.session.services.unified_exec_manager;
+    let process_id = terminal.process_id;
+    terminal
+        .process
+        .output_handles()
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stdout, b"old session");
+    // Use a private credential source so the test never reads real credentials.
+    let home = tempfile::tempdir().unwrap();
+    let previous = codex_login::AuthManager::from_auth_for_testing_with_home(
+        codex_login::CodexAuth::from_api_key("test"),
+        home.path().to_path_buf(),
+    );
+    let owner = previous.auth_owner();
+    manager
+        .process_store
+        .lock()
+        .await
+        .processes
+        .get_mut(&process_id)
+        .unwrap()
+        .auth_owner = owner.clone();
+    previous.reload().await;
+    assert!(!owner.is_current());
+    assert!(matches!(
+        manager.resolve_terminal(process_id).await,
+        Err(UnifiedExecError::TerminalOwnerChanged)
+    ));
+    let result = manager
+        .write_stdin(
+            &context,
+            WriteStdinRequest {
+                terminal: &terminal,
+                input: "",
+                yield_time_ms: MIN_YIELD_TIME_MS,
+                max_output_tokens: None,
+                truncation_policy: context
+                    .step_context
+                    .turn
+                    .model_info()
+                    .truncation_policy
+                    .into(),
+                interaction_event: None,
+            },
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(UnifiedExecError::TerminalOwnerChanged)
+    ));
+    manager.release_process_id(process_id).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -880,7 +940,7 @@ fn pruning_protects_recent_processes_even_if_exited() {
 #[cfg(unix)]
 #[tokio::test]
 async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing() {
-    let (_, turn) = crate::session::tests::make_session_and_context().await;
+    let (session, turn) = crate::session::tests::make_session_and_context().await;
     let exited_process = Arc::new(
         crate::unified_exec::process_tests::remote_process(
             codex_exec_server::WriteStatus::Accepted,
@@ -926,6 +986,7 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
                 hook_command: format!("command-{process_id}"),
                 tty: false,
                 environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
+                auth_owner: session.services.auth_manager.auth_owner(),
                 permissions: super::super::TerminalPermissions::for_launch(
                     turn.initial_environments
                         .resolve_env(/*target*/ None)
