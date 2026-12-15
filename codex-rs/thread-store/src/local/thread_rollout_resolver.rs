@@ -24,14 +24,14 @@ use crate::ThreadStoreResult;
 ///
 /// For ordinary threads, `thread_id` and `rollout_id` are the same. After `thread/revert`,
 /// `thread_id` stays stable while `rollout_id` identifies the new immutable rollout file.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct ResolvedThreadRollout {
     pub(super) thread_id: ThreadId,
     pub(super) rollout_id: ThreadId,
     pub(super) path: PathBuf,
     pub(super) location: RolloutLocation,
-    /// Header already read to verify the SQLite path belongs to this thread.
-    pub(super) session_meta: Option<SessionMeta>,
+    /// Session metadata authenticated while resolving a state-database path.
+    pub(super) authenticated_session_meta: Option<SessionMeta>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,8 +128,10 @@ async fn resolve(
         && codex_rollout::existing_rollout_path(path.as_path())
             .await
             .is_some()
-        && let Some(resolved) =
-            resolve_path_in_scope(store, thread_id, path, scope, /*session_meta*/ None).await?
+        && let Some(resolved) = resolve_path_in_scope(
+            store, thread_id, path, scope, /*authenticated_session_meta*/ None,
+        )
+        .await?
     {
         return Ok(Some(resolved));
     }
@@ -145,16 +147,23 @@ async fn resolve(
                 if let Some(path) =
                     codex_rollout::existing_rollout_path(metadata.rollout_path.as_path()).await
                 {
-                    let session_meta = codex_rollout::read_session_meta_line(&path)
+                    let session_meta = codex_rollout::read_session_meta_line(path.as_path())
                         .await
-                        .ok()
-                        .map(|line| line.meta);
-                    if session_meta
+                        .ok();
+                    let belongs_to_thread = session_meta
                         .as_ref()
-                        .is_none_or(|meta| meta.id == thread_id)
-                    {
-                        return resolve_path_in_scope(store, thread_id, path, scope, session_meta)
-                            .await;
+                        .is_none_or(|session_meta| session_meta.meta.id == thread_id);
+                    if belongs_to_thread {
+                        let authenticated_session_meta =
+                            session_meta.map(|session_meta| session_meta.meta);
+                        return resolve_path_in_scope(
+                            store,
+                            thread_id,
+                            path,
+                            scope,
+                            authenticated_session_meta,
+                        )
+                        .await;
                     }
                 }
                 if metadata.history_mode == ThreadHistoryMode::Paginated {
@@ -182,8 +191,10 @@ async fn resolve(
     .await
     .map_err(|err| ThreadStoreError::InvalidRequest {
         message: format!("failed to locate thread id {thread_id}: {err}"),
-    })? && let Some(resolved) =
-        resolve_path_in_scope(store, thread_id, path, scope, /*session_meta*/ None).await?
+    })? && let Some(resolved) = resolve_path_in_scope(
+        store, thread_id, path, scope, /*authenticated_session_meta*/ None,
+    )
+    .await?
     {
         return Ok(Some(resolved));
     }
@@ -201,7 +212,10 @@ async fn resolve(
     })?;
     match path {
         Some(path) => {
-            resolve_path_in_scope(store, thread_id, path, scope, /*session_meta*/ None).await
+            resolve_path_in_scope(
+                store, thread_id, path, scope, /*authenticated_session_meta*/ None,
+            )
+            .await
         }
         None => Ok(None),
     }
@@ -212,12 +226,31 @@ async fn resolve_path_in_scope(
     thread_id: ThreadId,
     path: PathBuf,
     scope: LookupScope,
-    session_meta: Option<SessionMeta>,
+    authenticated_session_meta: Option<SessionMeta>,
 ) -> ThreadStoreResult<Option<ResolvedThreadRollout>> {
     let location = location_for_path(store, path.as_path());
     if !scope.accepts(location) {
         return Ok(None);
     }
+    resolve_path(thread_id, path, location, authenticated_session_meta)
+        .await
+        .map(Some)
+}
+
+fn location_for_path(store: &LocalThreadStore, path: &std::path::Path) -> RolloutLocation {
+    if rollout_path_is_archived(store.config.codex_home.as_path(), path) {
+        RolloutLocation::Archived
+    } else {
+        RolloutLocation::Unarchived
+    }
+}
+
+async fn resolve_path(
+    thread_id: ThreadId,
+    path: PathBuf,
+    location: RolloutLocation,
+    authenticated_session_meta: Option<SessionMeta>,
+) -> ThreadStoreResult<ResolvedThreadRollout> {
     let rollout_id = match codex_rollout::rollout_id_from_path(path.as_path()) {
         Some(rollout_id) => rollout_id,
         None => {
@@ -239,16 +272,8 @@ async fn resolve_path_in_scope(
         rollout_id,
         path,
         location,
-        session_meta,
-    }))
-}
-
-fn location_for_path(store: &LocalThreadStore, path: &std::path::Path) -> RolloutLocation {
-    if rollout_path_is_archived(store.config.codex_home.as_path(), path) {
-        RolloutLocation::Archived
-    } else {
-        RolloutLocation::Unarchived
-    }
+        authenticated_session_meta,
+    })
 }
 
 /// Returns the physical rollout ID for a canonical filename or the authenticated stable thread
