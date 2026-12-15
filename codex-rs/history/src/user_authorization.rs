@@ -1,9 +1,9 @@
 //! Shared bounded retention of user authorization and original assistant context.
 
-use codex_protocol::ItemIdGenerator;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::TruncationPolicy;
+use codex_thread_context_ids::ThreadContextIds;
 
 use crate::CodexHarnessMetadata;
 use crate::RetainedContext;
@@ -91,14 +91,14 @@ pub fn record_user_authorization(
     item: &ResponseItem,
     metadata: Option<&CodexHarnessMetadata>,
     source: UserMessageSource,
-    item_id_generator: &ItemIdGenerator,
+    context_ids: &ThreadContextIds,
 ) -> bool {
     if metadata.is_some_and(|metadata| metadata.compaction_output)
         || !is_user_authorization_message(item)
     {
         return false;
     }
-    let _ = record_retained_message(context, item, metadata, source, item_id_generator);
+    let _ = record_retained_message(context, item, metadata, source, context_ids);
     true
 }
 
@@ -109,7 +109,7 @@ pub fn record_retained_message(
     item: &ResponseItem,
     metadata: Option<&CodexHarnessMetadata>,
     source: RetainedMessageSource,
-    item_id_generator: &ItemIdGenerator,
+    context_ids: &ThreadContextIds,
 ) -> Option<RetainedSource> {
     let is_assistant = matches!(item, ResponseItem::Message { role, .. } if role == "assistant");
     if metadata.is_some_and(|metadata| metadata.compaction_output)
@@ -168,9 +168,9 @@ pub fn record_retained_message(
         origin: UserInputOrigin::from_message(item),
     };
     if is_assistant {
-        context.record_assistant_message(message, metadata.into(), item_id_generator)
+        context.record_assistant_message(message, metadata.into(), context_ids)
     } else {
-        context.record_user_message(message, metadata.into(), item_id_generator)
+        context.record_user_message(message, metadata.into(), context_ids)
     }
 }
 
