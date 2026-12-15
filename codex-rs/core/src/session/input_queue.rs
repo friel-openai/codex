@@ -1,9 +1,8 @@
 use crate::agent::api::AgentControl;
-use crate::agent_communication::PENDING_MAILBOX_MESSAGES;
+use crate::agent_communication::PendingMailGuard;
 use crate::state::ActiveTurn;
 use crate::state::MailboxDeliveryPhase;
 use crate::state::TurnState;
-use codex_diagnostics::GaugeGuard;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::ThreadId;
 use codex_protocol::models::ResponseItem;
@@ -174,16 +173,16 @@ pub(crate) struct PendingMailboxCommunication {
     pub(crate) communication: crate::PendingAgentMessage,
     start_options: TurnStartOptions,
     injected_after: Vec<ResponseItemEnvelope>,
-    _diagnostics_guard: GaugeGuard,
+    _diagnostics_guard: PendingMailGuard,
 }
 
 impl PendingMailboxCommunication {
     fn new(communication: crate::PendingAgentMessage, start_options: TurnStartOptions) -> Self {
         Self {
+            _diagnostics_guard: PendingMailGuard::track(communication.kind()),
             communication,
             start_options,
             injected_after: Vec::new(),
-            _diagnostics_guard: PENDING_MAILBOX_MESSAGES.track(),
         }
     }
 }
