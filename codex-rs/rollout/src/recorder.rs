@@ -1030,20 +1030,7 @@ impl RolloutRecorder {
                     context_window: initial_window_id.map(SessionContextWindow::new),
                 };
 
-                RolloutWriterState {
-                    writer: None,
-                    deferred_creation: true,
-                    pending_items: Vec::new(),
-                    sync_pending: ordinal_state != RolloutOrdinalState::Legacy,
-                    #[cfg(unix)]
-                    directories_to_sync: Vec::new(),
-                    meta: Some(session_meta),
-                    cwd: cwd.clone(),
-                    rollout_path: path,
-                    ordinal_state,
-                    last_logged_error: None,
-                    terminal_failure: None,
-                }
+                RolloutWriterState::deferred(path, session_meta, ordinal_state, writer_lock)
             }
             RolloutRecorderParams::CreateAtPath {
                 path,
@@ -1066,20 +1053,7 @@ impl RolloutRecorder {
                 session_meta.memory_mode =
                     (!config.generate_memories()).then_some("disabled".to_string());
 
-                RolloutWriterState {
-                    writer: None,
-                    deferred_creation: true,
-                    pending_items: Vec::new(),
-                    sync_pending: ordinal_state != RolloutOrdinalState::Legacy,
-                    #[cfg(unix)]
-                    directories_to_sync: Vec::new(),
-                    meta: Some(session_meta),
-                    cwd: cwd.clone(),
-                    rollout_path: path,
-                    ordinal_state,
-                    last_logged_error: None,
-                    terminal_failure: None,
-                }
+                RolloutWriterState::deferred(path, session_meta, ordinal_state, writer_lock)
             }
             RolloutRecorderParams::Resume { path, checkpoint } => {
                 let (path, file, ordinal_state) =
@@ -1115,10 +1089,9 @@ impl RolloutRecorder {
         // Spawn a Tokio task that owns the file handle and performs async
         // writes. Using `tokio::fs::File` keeps everything on the async I/O
         // driver instead of blocking the runtime.
-        let writer_task = Arc::new(RolloutWriterTask::new(writer_lock));
-        let writer_task_for_spawn = Arc::clone(&writer_task);
+        let writer_task = Arc::clone(&state.writer_task);
         let handle = tokio::task::spawn(async move {
-            rollout_writer(state, rx, &writer_task_for_spawn).await;
+            rollout_writer(&mut state, rx).await;
         });
         writer_task.set_handle(handle);
 
@@ -1137,6 +1110,14 @@ impl RolloutRecorder {
 
     pub fn rollout_path(&self) -> &Path {
         self.rollout_path.as_path()
+    }
+
+    /// Whether this recorder created the rollout and flushed its first metadata line.
+    pub fn has_flushed_creation_meta(&self) -> bool {
+        self.writer_task
+            .creation_meta_flushed
+            .as_ref()
+            .is_some_and(|flushed| flushed.load(Ordering::Acquire))
     }
 
     /// Returns the timestamp captured for a newly created rollout without reading its file.
@@ -2028,6 +2009,7 @@ impl RolloutWriterState {
     fn deferred(
         rollout_path: PathBuf,
         meta: SessionMeta,
+        ordinal_state: RolloutOrdinalState,
         writer_lock: Option<Arc<crate::WriterLockGuard>>,
     ) -> Self {
         Self {
@@ -2039,17 +2021,15 @@ impl RolloutWriterState {
             writer: None,
             deferred_creation: true,
             pending_items: Vec::new(),
-            realtime_sync_pending: false,
+            sync_pending: ordinal_state != RolloutOrdinalState::Legacy,
             #[cfg(unix)]
             directories_to_sync: Vec::new(),
             cwd: meta.cwd.clone(),
-            ordinal_state: RolloutOrdinalState::for_new_rollout(
-                meta.history_mode,
-                meta.history_base,
-            ),
+            ordinal_state,
             meta: Some(meta),
             rollout_path,
             last_logged_error: None,
+            terminal_failure: None,
         }
     }
 
@@ -2274,11 +2254,7 @@ impl RolloutWriterState {
     }
 }
 
-async fn rollout_writer(
-    state: &mut RolloutWriterState,
-    mut rx: mpsc::Receiver<RolloutCmd>,
-    task: &RolloutWriterTask,
-) {
+async fn rollout_writer(state: &mut RolloutWriterState, mut rx: mpsc::Receiver<RolloutCmd>) {
     while let Some(cmd) = rx.recv().await {
         let shutdown = matches!(&cmd, RolloutCmd::Shutdown { .. });
         let barrier = match cmd {
@@ -2310,7 +2286,7 @@ async fn rollout_writer(
         };
         if let Some(error) = state.terminal_failure.take() {
             // Publish the failure before dropping this or any queued acknowledgments.
-            task.mark_failed(&error);
+            state.writer_task.mark_failed(&error);
             error!(path = %state.rollout_path.display(), %error, "rollout write failed");
             break;
         }

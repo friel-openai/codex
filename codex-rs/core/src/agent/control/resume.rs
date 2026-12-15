@@ -605,6 +605,58 @@ impl LocalAgentControl {
         }
         let evicted_environments = self.runtime.registry.evicted_environments(thread_id);
         let mut config = config;
+        // Follow-up delivery may come from a sibling with a different grant. For a
+        // cold restricted child, restore its actual owner before intersecting the
+        // saved grant with the owner's current environments.
+        let mut restored_owner = None;
+        if validated_owner.is_none() {
+            config.spawn_environment_ids = evicted_environments
+                .as_ref()
+                .and_then(|evicted| evicted.config.spawn_environment_ids.clone());
+            if evicted_environments.is_none()
+                && initial_history.resumed_spawn_environment_ids().is_some()
+            {
+                validate_owner_resume_version(multi_agent_version, thread_id)?;
+                let parent_id = session_source.parent_thread_id().ok_or_else(|| {
+                    CodexErr::InvalidRequest(format!(
+                        "missing parent for restricted child {thread_id}"
+                    ))
+                })?;
+                if stored_parent_thread_id.is_some_and(|id| id != parent_id)
+                    || initial_history
+                        .get_resumed_parent_thread_id()
+                        .is_some_and(|id| id != parent_id)
+                {
+                    return Err(CodexErr::InvalidRequest(format!(
+                        "cannot resume multi-agent v2 child {thread_id}: recorded parent ownership is inconsistent"
+                    )));
+                }
+                let owner = if let Ok(owner) = state.get_thread(parent_id).await {
+                    owner
+                } else {
+                    let root_id = self
+                        .runtime
+                        .registry
+                        .agent_id_for_path(&AgentPath::root())
+                        .ok_or(CodexErr::ThreadNotFound(parent_id))?;
+                    let root = state.get_thread(root_id).await?;
+                    Box::pin(self.load_suspended_child(&root, parent_id))
+                        .await?
+                        .thread
+                };
+                self.validate_resume_owner(state, &owner, thread_id).await?;
+                let turn = owner
+                    .session
+                    .new_turn_with_default_settings(
+                        uuid::Uuid::now_v7().to_string(),
+                        Default::default(),
+                    )
+                    .await;
+                config = crate::agent::child_config::build_agent_resume_config(&turn)
+                    .map_err(CodexErr::InvalidRequest)?;
+                restored_owner = Some(owner);
+            }
+        }
         let runtime_approval_policy = config.permissions.approval_policy.value();
         let runtime_approvals_reviewer = config.approvals_reviewer;
         config.model_reasoning_effort = stored_thread.reasoning_effort.clone();
@@ -867,7 +919,7 @@ impl LocalAgentControl {
         }
         let inherited_exec_policy =
             inherited_exec_policy_for_source(state, Some(&session_source), &config).await;
-        if let Some(owner) = validated_owner {
+        if let Some(owner) = validated_owner.or(restored_owner.as_ref()) {
             self.validate_resume_owner(state, owner, thread_id).await?;
             if inherited_exec_policy.is_none() {
                 return Err(CodexErr::InvalidRequest(format!(
@@ -882,6 +934,7 @@ impl LocalAgentControl {
                     &config,
                     multi_agent_version,
                     &membership,
+                    thread_id,
                     Some(thread_id),
                 )
                 .await?,
@@ -922,7 +975,7 @@ impl LocalAgentControl {
                     );
                     lifecycle.clear_cold_terminal_status();
                     if let Some(residency_slot) = residency_slot {
-                        residency_slot.commit(reloaded_thread.thread_id);
+                        residency_slot.commit();
                     }
                     state.notify_thread_created(reloaded_thread.thread_id);
                     Ok((multi_agent_version, residency_pin))
@@ -1102,6 +1155,7 @@ impl LocalAgentControl {
                     &config,
                     multi_agent_version,
                     &membership,
+                    thread_id,
                     Some(thread_id),
                 )
                 .await?,
@@ -1109,7 +1163,7 @@ impl LocalAgentControl {
         } else {
             None
         };
-        let agent_max_threads = config.effective_agent_max_threads(multi_agent_version);
+        let agent_max_threads = self.runtime.subagent_limit(&config, multi_agent_version);
         let reservation_max_threads = if uses_residency {
             None
         } else {
@@ -1262,7 +1316,7 @@ impl LocalAgentControl {
             )
             .await;
         if let Some(residency_slot) = residency_slot {
-            residency_slot.commit(resumed_thread.thread_id);
+            residency_slot.commit();
         }
         self.runtime
             .registry
@@ -1298,6 +1352,7 @@ mod owner_resume_version_tests {
             .clone()
             .materialize_project_roots_with_workspace_roots(&roots);
         let settings = ThreadSettingsSnapshot {
+            spawn_environment_ids: None,
             spawn_service_tier_override: None,
             model: "test-model".to_string(),
             model_provider_id: "test-provider".to_string(),

@@ -537,9 +537,9 @@ mod worker {
             return Ok(());
         };
         let maintenance = Arc::new(maintenance);
-        let marker = match CompressionRunMarker::try_claim(codex_home.as_path()) {
-            Ok(Some(marker)) => marker,
-            Ok(None) => {
+        let marker_path = codex_home.join(".tmp").join(RUN_MARKER_FILE_NAME);
+        match std::fs::metadata(&marker_path).and_then(|metadata| metadata.modified()) {
+            Ok(modified) if modified.elapsed().unwrap_or_default() < RUN_MARKER_STALE_AFTER => {
                 metrics::run(trigger, "skipped_already_running");
                 debug!(
                     "rollout compression worker recently ran for {}",
@@ -560,10 +560,7 @@ mod worker {
         let started_at = Instant::now();
         let mut stage = "temp_cleanup";
         let result = async {
-            let pass = Arc::new(CompressionPass {
-                _maintenance: maintenance_guard,
-                writer_locks: crate::WriterLockCoordinator::new(&codex_home),
-            });
+            let writer_locks = Arc::new(crate::WriterLockCoordinator::new(&codex_home));
             let mut stats = CompressionStats {
                 cleanup_errors: cleanup_stale_temps(codex_home.as_path(), &maintenance, trigger)
                     .await?,
@@ -594,6 +591,9 @@ mod worker {
             }
 
             // Publish only completed passes, but keep measuring the cooldown from the start.
+            if maintenance.should_yield()? {
+                return Ok((stats, true));
+            }
             stage = "run_marker";
             // The maintenance lock makes it safe to reclaim a previous interrupted write.
             let pending = marker_path.with_extension("pending");
@@ -611,10 +611,10 @@ mod worker {
             marker.set_modified(run_started_at)?;
             drop(marker);
             std::fs::rename(pending, marker_path)?;
-            Ok::<_, io::Error>(stats)
+            Ok::<_, io::Error>((stats, false))
         }
         .await;
-        let stats = match result {
+        let (stats, yielded) = match result {
             Ok(stats) => stats,
             Err(err) => {
                 FailureMetric::Run(trigger).record(stage, &err);
@@ -632,7 +632,6 @@ mod worker {
         );
         // Keep the existing completed outcome: it means the pass returned, not
         // that every directory was scanned or every file was compressed.
-        let yielded = maintenance.should_yield()?;
         let completion = if yielded {
             "foreground_maintenance"
         } else if stats.time_budget_exhausted {
@@ -663,23 +662,6 @@ mod worker {
         ];
         metrics::counter(metrics::RUN_COUNTER, &tags);
         metrics::duration_histogram(metrics::RUN_DURATION_HISTOGRAM, started_at.elapsed(), &tags);
-        if !yielded {
-            marker.persist();
-        }
-        Ok(())
-    }
-
-    fn create_run_marker_file(path: &Path) -> io::Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)?;
-        writeln!(
-            file,
-            "pid={} started_at={:?}",
-            std::process::id(),
-            SystemTime::now()
-        )?;
         Ok(())
     }
 
@@ -1383,15 +1365,10 @@ mod worker {
                     continue;
                 }
                 if file_type.is_file()
-                    && path
-                        .file_name()
-                        .and_then(OsStr::to_str)
-                        .is_some_and(|name| {
-                            name.ends_with(TEMP_SUFFIX)
-                                && (root.file_name()
-                                    != Some(OsStr::new(ROTATED_ROLLOUT_SEGMENTS_SUBDIR))
-                                    || name.starts_with("rollout-compress-"))
-                        })
+                    && let Some(name) = path.file_name().and_then(OsStr::to_str)
+                    && name.ends_with(TEMP_SUFFIX)
+                    && (root.file_name() != Some(OsStr::new(ROTATED_ROLLOUT_SEGMENTS_SUBDIR))
+                        || name.starts_with("rollout-compress-"))
                 {
                     let stale = name.starts_with(LOCKED_TEMP_PREFIX)
                         || entry

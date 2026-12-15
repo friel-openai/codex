@@ -429,6 +429,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
         let started_at = 10 + index;
         let mut items = vec![RolloutItem::EventMsg(EventMsg::TurnStarted(
             TurnStartedEvent {
+                client_turn_id: None,
                 turn_attribution: None,
                 turn_id: turn_id.clone(),
                 root_turn_id: None,
@@ -473,6 +474,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
         if index < 2 {
             items.push(RolloutItem::EventMsg(EventMsg::TurnComplete(
                 TurnCompleteEvent {
+                    client_turn_id: None,
                     turn_id,
                     root_turn_id: None,
                     last_agent_message: None,

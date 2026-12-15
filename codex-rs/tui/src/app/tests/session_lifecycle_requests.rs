@@ -4926,6 +4926,7 @@ fn create_history_rollout(
         let start = EventMsg::TurnStarted(TurnStartedEvent {
             turn_attribution: None,
             turn_id: "fixture-turn".to_string(),
+            client_turn_id: None,
             root_turn_id: None,
             trace_id: None,
             started_at: None,
@@ -8893,7 +8894,7 @@ terminal_visualization_instructions = true
     for mode in [ManagedWorktreeMode::New, ManagedWorktreeMode::Fork] {
         requests.lock().expect("request recorder lock").clear();
         let previous = app.chat_widget.thread_id();
-        let previous_rollout = app.chat_widget.rollout_path().expect("previous rollout");
+        app.chat_widget.rollout_path().expect("previous rollout");
         crate::boxed_future!(app.handle_event(
             &mut tui,
             &mut server,

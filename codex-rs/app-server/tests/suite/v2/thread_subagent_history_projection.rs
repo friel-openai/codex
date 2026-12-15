@@ -19,9 +19,9 @@ use codex_app_server_protocol::ThreadResumeInitialTurnsPageParams;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadTurnsListParams;
-use codex_app_server_protocol::ThreadTurnsListResponse;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnItemsView;
+use codex_app_server_protocol::TurnsPage;
 #[cfg(target_os = "linux")]
 use codex_app_server_protocol::UserInput as ApiUserInput;
 use codex_protocol::AgentPath;
@@ -342,7 +342,7 @@ async fn long_paginated_history_pages_match_cold_resume() -> Result<()> {
         app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
     )
     .await;
-    let recent = to_response::<ThreadTurnsListResponse>(response??)?;
+    let recent = to_response::<TurnsPage>(response??)?;
     assert_eq!(
         recent
             .data
@@ -841,7 +841,7 @@ async fn compressed_348_fork_cutoff_materializer_and_cursor_diagnostic() -> Resu
                 app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
             )
             .await??;
-            let page = to_response::<ThreadTurnsListResponse>(response)?;
+            let page = to_response::<TurnsPage>(response)?;
             let turns = page
                 .data
                 .iter()
@@ -950,7 +950,7 @@ async fn measure_compressed_348_sources(
             app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
         )
         .await??;
-        let page = to_response::<ThreadTurnsListResponse>(response)?;
+        let page = to_response::<TurnsPage>(response)?;
         let actual = page
             .data
             .iter()
@@ -978,7 +978,7 @@ async fn measure_compressed_348_sources(
                 app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
             )
             .await??;
-            let next = to_response::<ThreadTurnsListResponse>(response)?;
+            let next = to_response::<TurnsPage>(response)?;
             let actual = next
                 .data
                 .iter()
@@ -1538,7 +1538,7 @@ async fn read_all_turn_pages(
             app_server.read_stream_until_response_message(RequestId::Integer(request_id)),
         )
         .await??;
-        let page = to_response::<ThreadTurnsListResponse>(response)?;
+        let page = to_response::<TurnsPage>(response)?;
         turns.extend(page.data);
         let Some(next_cursor) = page.next_cursor else {
             return Ok(turns);
@@ -1644,6 +1644,7 @@ fn subagent_activity_event(id: &str, agent_thread_id: ThreadId, path: &str) -> R
 
 fn turn_started(turn_id: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+        client_turn_id: None,
         turn_attribution: None,
         turn_id: turn_id.to_string(),
         root_turn_id: None,
@@ -1656,6 +1657,7 @@ fn turn_started(turn_id: &str) -> RolloutItem {
 
 fn turn_completed(turn_id: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+        client_turn_id: None,
         turn_id: turn_id.to_string(),
         root_turn_id: None,
         last_agent_message: None,

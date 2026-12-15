@@ -34,6 +34,7 @@ impl McpConnectionSet {
                 if view.allows_cached_startup()
                     && view
                         .cached_startup_tools(server_name.name(), /*fallback*/ None)
+                        .await
                         .is_some()
                 {
                     continue;

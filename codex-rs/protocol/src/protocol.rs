@@ -5357,6 +5357,7 @@ mod tests {
             cwd: cwd.clone(),
             runtime_workspace_roots: Some(vec![cwd.clone()]),
             environments: Some(TurnEnvironmentSelections::new(cwd.clone(), Vec::new()).into()),
+            spawn_environment_ids: None,
             workspace_roots: Some(vec![cwd]),
             profile_workspace_roots,
             windows_sandbox_level: Some(WindowsSandboxLevel::Disabled),
@@ -7367,6 +7368,20 @@ mod tests {
         };
 
         assert_eq!(user_message_preview(&event), Some("[Image]".to_string()));
+    }
+
+    #[test]
+    fn turn_complete_event_deserializes_without_client_turn_id() -> Result<()> {
+        let event: EventMsg = serde_json::from_value(json!({
+            "type": "task_complete",
+            "turn_id": "turn-1",
+        }))?;
+        let EventMsg::TurnComplete(event) = event else {
+            panic!("expected turn complete event");
+        };
+        assert_eq!(event.turn_id, "turn-1");
+        assert_eq!(event.client_turn_id, None);
+        Ok(())
     }
 
     #[test]

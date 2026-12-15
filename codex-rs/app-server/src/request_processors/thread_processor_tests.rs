@@ -2,6 +2,14 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_thread_store::ThreadStoreError;
 use pretty_assertions::assert_eq;
 
+impl super::ThreadRequestProcessor {
+    pub(crate) async fn block_connection_registration(&self) -> impl Drop + '_ {
+        self.thread_state_manager
+            .block_connection_registration()
+            .await
+    }
+}
+
 #[test]
 fn a_running_thread_does_not_revive_previously_unfinished_turns() {
     use codex_app_server_protocol::Turn;
@@ -9,6 +17,7 @@ fn a_running_thread_does_not_revive_previously_unfinished_turns() {
     use codex_app_server_protocol::TurnStatus;
 
     let turn = |id: &str, status| Turn {
+        client_turn_id: None,
         id: id.to_string(),
         root_turn_id: Some("root".to_string()),
         items: vec![],
@@ -50,6 +59,7 @@ fn a_compatibility_cursor_does_not_revive_a_turn_before_the_live_turn() {
 
     let items = [RolloutItem::EventMsg(EventMsg::TurnStarted(
         TurnStartedEvent {
+            client_turn_id: None,
             turn_attribution: None,
             turn_id: "old".to_string(),
             root_turn_id: None,
@@ -240,6 +250,7 @@ mod persisted_resume_approval_policy_tests {
             ThreadSettingsAppliedEvent {
                 thread_id: None,
                 thread_settings: ThreadSettingsSnapshot {
+                    spawn_environment_ids: None,
                     spawn_service_tier_override: None,
                     guardian_retention: None,
                     model: "gpt-5".to_string(),
@@ -275,6 +286,7 @@ mod persisted_resume_approval_policy_tests {
 
     fn turn_started_item(turn_id: &str) -> RolloutItem {
         RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            client_turn_id: None,
             turn_attribution: None,
             turn_id: turn_id.to_string(),
             root_turn_id: None,

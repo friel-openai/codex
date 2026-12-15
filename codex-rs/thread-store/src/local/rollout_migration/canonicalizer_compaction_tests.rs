@@ -23,6 +23,7 @@ fn checkpoint() -> CompactedItem {
         compaction_response_id: None,
         latest_token_usage_record: None,
         resume_metadata: Some(CompactionResumeMetadata {
+            spawn_environment_grant: None,
             next_item_ordinal: None,
             observation_clock_floor_ms: None,
             rejected_audio_file_ids: Default::default(),
@@ -38,6 +39,7 @@ fn checkpoint() -> CompactedItem {
 
 fn started() -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+        client_turn_id: None,
         turn_id: "parent".to_string(),
         root_turn_id: None,
         turn_attribution: None,
@@ -50,6 +52,7 @@ fn started() -> RolloutItem {
 
 fn completed() -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+        client_turn_id: None,
         turn_id: "parent".to_string(),
         root_turn_id: None,
         last_agent_message: None,
