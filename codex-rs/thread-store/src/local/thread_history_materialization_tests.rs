@@ -2912,13 +2912,7 @@ async fn latest_fork_reads_frozen_ancestor_cutoff_owned_by_another_store() {
     };
     // Older forks recorded this boundary only in the leading RolloutReference.
     meta.meta.history_base = None;
-    let encoded = lines
-        .iter()
-        .map(serde_json::to_string)
-        .collect::<Result<Vec<_>, _>>()
-        .expect("encode old reference rollout");
-    fs::write(&middle_path, format!("{}\n", encoded.join("\n")))
-        .expect("write old reference rollout");
+    rewrite_legacy_reference_header(&middle_path, &lines[0]);
     let middle = parent_store
         .freeze_thread_segment(middle_id, FreezeRolloutSegmentParams::snapshot())
         .await
@@ -4692,12 +4686,19 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
             store.rebuild_history_projection(thread_id).await,
             Err(crate::ThreadStoreError::Conflict { .. })
         ));
-        let rollout_id =
-            codex_rollout::rollout_id_from_path(&active_path).expect("active rollout ID");
-        crate::local::thread_history::delete_thread(&store, rollout_id)
-            .await
-            .expect("retire the replaced fixture's projection");
     }
+    // Neither filtered nor unfiltered ancestry may freeze this renumbered
+    // fixture until we retire the projection of the deliberately replaced bytes.
+    assert!(matches!(
+        store
+            .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::snapshot())
+            .await,
+        Err(crate::ThreadStoreError::Conflict { .. })
+    ));
+    let rollout_id = codex_rollout::rollout_id_from_path(&active_path).expect("active rollout ID");
+    crate::local::thread_history::delete_thread(&store, rollout_id)
+        .await
+        .expect("retire the replaced fixture's projection");
     assert_eq!(
         store
             .rebuild_history_projection(thread_id)
@@ -7687,6 +7688,20 @@ SELECT
     assert_eq!(counts, (0, 0, 0));
 }
 
+/// Preserve committed byte offsets when simulating a metadata-only format change.
+fn rewrite_legacy_reference_header(path: &Path, header: &RolloutLine) {
+    let mut bytes = fs::read(path).expect("read fixture");
+    let end = bytes
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .expect("header line");
+    let replacement = serde_json::to_vec(header).expect("encode legacy header");
+    assert!(replacement.len() <= end);
+    bytes[..end].fill(b' ');
+    bytes[..replacement.len()].copy_from_slice(&replacement);
+    fs::write(path, bytes).expect("update reference header");
+}
+
 async fn projection_store(codex_home: &Path) -> LocalThreadStore {
     let config = test_config(codex_home);
     let state_db = codex_state::StateRuntime::init(
@@ -8188,12 +8203,7 @@ async fn paginated_fork_reads_compressed_legacy_reference_without_materializing(
         panic!("source must start with metadata");
     };
     meta.meta.history_base = None;
-    let encoded = lines
-        .iter()
-        .map(serde_json::to_string)
-        .collect::<Result<Vec<_>, _>>()
-        .expect("encode legacy reference");
-    fs::write(&source_path, format!("{}\n", encoded.join("\n"))).expect("write legacy reference");
+    rewrite_legacy_reference_header(&source_path, &lines[0]);
     let ancestor_compressed_path = inherited_path.with_extension("jsonl.zst");
     let source_compressed_path = source_path.with_extension("jsonl.zst");
     compress_rollout(inherited_path.as_path());

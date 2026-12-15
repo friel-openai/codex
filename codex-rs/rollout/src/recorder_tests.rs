@@ -1845,7 +1845,7 @@ async fn ahead_checkpoint_preserves_plain_and_compressed_rollouts() -> std::io::
             fs::write(source, &compressed)?;
         }
         let before = fs::read(source)?;
-        for (end_byte_offset, end_ordinal_exclusive) in [(len + 1, 5), (len, 6)] {
+        for (end_byte_offset, end_ordinal_exclusive) in [(len + 1, 5), (len, 6), (len, 4)] {
             let checkpoint = codex_protocol::protocol::HistoryPosition {
                 thread_id,
                 end_byte_offset,
