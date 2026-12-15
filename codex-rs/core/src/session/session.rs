@@ -293,9 +293,28 @@ impl SessionConfiguration {
             .materialize_project_roots_with_workspace_roots(&workspace_roots)
     }
 
+    /// A multi-executor turn has no default worker. Its thread-owned profile uses the
+    /// host roots from `build_per_turn_config`, never the union of the workers' roots.
+    fn snapshot_workspace_roots(
+        &self,
+        environments: &[TurnEnvironmentSelection],
+    ) -> Vec<AbsolutePathBuf> {
+        if environments.len() <= 1 {
+            return ThreadEnvironments::default_workspace_roots_for(environments);
+        }
+        environments
+            .iter()
+            .find(|environment| environment.environment_id == LOCAL_ENVIRONMENT_ID)
+            .map(|local| {
+                ThreadEnvironments::default_workspace_roots_for(std::slice::from_ref(local))
+            })
+            .unwrap_or_else(|| self.runtime_workspace_roots.clone())
+    }
+
     fn effective_permission_profile(
         &self,
         environments: &[TurnEnvironmentSelection],
+        workspace_roots: &[AbsolutePathBuf],
     ) -> PermissionProfile {
         ThreadEnvironments::default_config_for(environments)
             .map(|config| {
@@ -305,7 +324,10 @@ impl SessionConfiguration {
                     .clone()
                     .materialize_project_roots_with_path_uris(&config.workspace_roots)
             })
-            .unwrap_or_else(|| self.materialized_permission_profile(environments))
+            .unwrap_or_else(|| {
+                self.permission_profile()
+                    .materialize_project_roots_with_workspace_roots(workspace_roots)
+            })
     }
 
     pub(super) fn active_permission_profile(&self) -> Option<ActivePermissionProfile> {
@@ -340,8 +362,7 @@ impl SessionConfiguration {
         &self,
         environment_selections: Vec<TurnEnvironmentSelection>,
     ) -> ThreadConfigSnapshot {
-        let workspace_roots =
-            ThreadEnvironments::default_workspace_roots_for(&environment_selections);
+        let workspace_roots = self.snapshot_workspace_roots(&environment_selections);
         // TODO(anp): Render each selected environment's effective permissions in the thread summary.
         let permission_profile = ThreadEnvironments::default_config_for(&environment_selections)
             .map(|config| config.permission_profile.clone())
@@ -353,7 +374,8 @@ impl SessionConfiguration {
             service_tier: self.step_settings.service_tier.clone(),
             approval_policy: self.step_settings.approval_policy.value(),
             approvals_reviewer: self.step_settings.approvals_reviewer,
-            permission_profile: self.effective_permission_profile(&environment_selections),
+            permission_profile: self
+                .effective_permission_profile(&environment_selections, &workspace_roots),
             full_access: codex_protocol::protocol::has_full_access(
                 self.step_settings.approval_policy.value(),
                 &self.permission_profile(),
@@ -409,6 +431,7 @@ impl SessionConfiguration {
             TurnEnvironmentSelections::new(self.legacy_fallback_cwd.clone(), environments),
         );
         environments.implicit_selection = self.implicit_environment_selection;
+        let workspace_roots = self.snapshot_workspace_roots(environment_selections);
         ThreadSettingsSnapshot {
             spawn_environment_ids: self
                 .original_config_do_not_use
@@ -423,7 +446,9 @@ impl SessionConfiguration {
             requested_approvals_reviewer: self
                 .original_config_do_not_use
                 .requested_approvals_reviewer,
-            permission_profile: self.materialized_permission_profile(environment_selections),
+            permission_profile: self
+                .permission_profile()
+                .materialize_project_roots_with_workspace_roots(&workspace_roots),
             active_permission_profile: self.active_permission_profile(),
             cwd: self.legacy_fallback_cwd.clone(),
             runtime_workspace_roots: Some(self.runtime_workspace_roots.clone()),
@@ -434,9 +459,7 @@ impl SessionConfiguration {
             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
             guardian_retention: self.guardian_retention,
             environments: Some(environments),
-            workspace_roots: Some(ThreadEnvironments::default_workspace_roots_for(
-                environment_selections,
-            )),
+            workspace_roots: Some(workspace_roots),
             profile_workspace_roots: Some(
                 self.permission_profile_state
                     .profile_workspace_roots()

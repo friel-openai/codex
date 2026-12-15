@@ -4,8 +4,11 @@ use super::ownership::wait_for_adoptable_root;
 use super::residency::is_unloadable;
 use super::*;
 use crate::agent::registry::AgentLifecycle;
+use crate::agent::registry::RolloutOwner;
+use crate::agent::registry::TransferredRollout;
 use crate::agents_md_manager::SessionInstructions;
 use codex_agent_graph_store::ThreadSpawnEdgeStatus;
+use codex_thread_store::LoadThreadHistoryParams;
 use codex_thread_store::PersistContext;
 use codex_thread_store::StoredThread;
 use codex_thread_store::ThreadMetadataPatch;
@@ -18,6 +21,9 @@ struct OwnedDescendant {
     parent_thread_id: ThreadId,
     original_source: SessionSource,
     original_control: LocalAgentControl,
+    /// Checked against the original tree before the destination registration is reserved.
+    rollout_owner: RolloutOwner,
+    original_transfer: Option<TransferredRollout>,
     original_config: Config,
     /// Trusted runtime country captured before unloading a live descendant.
     original_request_country: Option<codex_protocol::RequestCountry>,
@@ -214,6 +220,34 @@ impl LocalAgentControl {
                 }
             };
             let original_lifecycle = original_control.runtime.registry.agent_lifecycle(thread_id);
+            if original_control.session_id() != self.session_id()
+                || original_source.parent_thread_id() != Some(parent_thread_id)
+                || original_metadata.source.parent_thread_id() != Some(parent_thread_id)
+                || original_metadata
+                    .parent_thread_id
+                    .is_some_and(|parent| parent != parent_thread_id)
+            {
+                return Err(CodexErr::ThreadNotFound(thread_id));
+            }
+            // An open edge alone cannot authorize moving a foreign rollout. A previous
+            // explicit transfer may have left the immutable header in its former session.
+            let meta = state
+                .thread_store
+                .read_session_meta(LoadThreadHistoryParams {
+                    thread_id,
+                    include_archived: false,
+                })
+                .await
+                .map_err(|_| CodexErr::ThreadNotFound(thread_id))?;
+            let rollout_owner = self.rollout_owner(thread_id, &meta).await?;
+            let original_transfer = original_control.runtime.registry.check_rollout_owner(
+                thread_id,
+                RolloutOwner {
+                    session_id: self.session_id(),
+                    parent_thread_id: Some(parent_thread_id),
+                },
+                rollout_owner,
+            )?;
             let original_visible_when_cold = original_lifecycle
                 .as_ref()
                 .is_some_and(|lifecycle| lifecycle.is_visible_when_cold());
@@ -225,6 +259,8 @@ impl LocalAgentControl {
                 parent_thread_id,
                 original_source,
                 original_control,
+                rollout_owner,
+                original_transfer,
                 original_config,
                 original_request_country: None,
                 original_instructions,
@@ -456,6 +492,13 @@ impl LocalAgentControl {
 
         for (descendant, prepared_descendant) in tree.descendants.iter().zip(prepared.descendants) {
             let lifecycle = descendant.original_lifecycle.clone().unwrap_or_default();
+            let transfer = TransferredRollout {
+                registered: RolloutOwner {
+                    session_id: self.session_id(),
+                    parent_thread_id: Some(descendant.parent_thread_id),
+                },
+                original: descendant.rollout_owner,
+            };
             if prepared_descendant.metadata.agent_role.as_deref()
                 != Some(crate::goal_supervisor::GOAL_SUPERVISOR_ROLE_NAME)
             {
@@ -468,9 +511,11 @@ impl LocalAgentControl {
                     lifecycle.mark_visible_when_cold();
                 }
             }
-            prepared_descendant
-                .reservation
-                .commit_with_lifecycle(prepared_descendant.metadata, lifecycle);
+            prepared_descendant.reservation.commit_with_transfer(
+                prepared_descendant.metadata,
+                lifecycle,
+                Some(transfer),
+            );
         }
         for descendant in &tree.descendants {
             descendant
@@ -623,7 +668,7 @@ impl LocalAgentControl {
                 } else if descendant.original_visible_when_cold {
                     lifecycle.mark_visible_when_cold();
                 }
-                reservation.commit_with_lifecycle(metadata, lifecycle);
+                reservation.commit_with_transfer(metadata, lifecycle, descendant.original_transfer);
             }
             if !descendant.was_loaded
                 && let Some(instructions) = &descendant.original_instructions
