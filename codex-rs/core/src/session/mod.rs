@@ -3319,6 +3319,7 @@ impl Session {
                         .environments
                         .first()
                         .map(|primary| &primary.workspace_roots);
+            let defaults_changed = current.inferred_environment_config() != updated_defaults;
             if state
                 .session_configuration
                 .default_secondary_environments
@@ -3329,12 +3330,14 @@ impl Session {
                         DefaultSecondaryEnvironment::InitiallyUnavailable(_)
                     )
                 })
-                && (state.session_configuration.inferred_environment_config() != updated_defaults
-                    || workspace_roots_changed)
+                && (defaults_changed || workspace_roots_changed)
             {
+                let recheck = (!defaults_changed
+                    && environment::only_appends_local_roots(current, &updated))
+                .then_some(updated.default_secondary_environments.as_slice());
                 self.services
                     .turn_environments
-                    .revoke_active_initial_recovery();
+                    .revoke_active_initial_recovery(recheck);
                 for default in &state.session_configuration.default_secondary_environments {
                     if let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default {
                         if workspace_roots_changed {

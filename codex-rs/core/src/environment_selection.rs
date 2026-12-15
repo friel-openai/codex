@@ -25,6 +25,7 @@ use codex_exec_server::FirstEnvironmentRegistration;
 use codex_exec_server::SelectedCapabilityRootsStatus;
 use codex_exec_server::SelectedWorkerAdmissionError;
 use codex_exec_server::require_selected_worker_admission;
+use codex_login::AuthOwner;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::EnvironmentCapabilityRoots;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
@@ -433,7 +434,9 @@ struct ThreadEnvironmentsState {
 /// A local-primary turn must verify its default secondaries before using their tools.
 #[derive(Clone)]
 pub(crate) struct DefaultSecondaryAdmissions {
-    turn: Arc<()>,
+    // Rechecking a directory invalidates the old verification (pointer
+    // identity), but must never adopt the account now signed in.
+    turn: Arc<AuthOwner>,
     secondaries: Vec<DefaultSecondaryAdmission>,
     pending: Vec<InheritedDefaultSecondary>,
 }
@@ -724,6 +727,9 @@ impl InitialDefaultSecondaryAttempt {
 
 /// The inherited denial and the lifetime of a verified active-turn execution view.
 pub(crate) struct InitialTurnEnvironmentRecovery {
+    turn: Arc<AuthOwner>,
+    // A reload may reject this publication after a directory change revoked the view.
+    authority: CancellationToken,
     rejection: TurnEnvironmentSelection,
     revoked: CancellationToken,
     requires_empty_mcp: bool,
@@ -738,6 +744,8 @@ impl InitialTurnEnvironmentRecovery {
         revoked: CancellationToken,
     ) -> Arc<Self> {
         Arc::new(Self {
+            turn: Arc::new(tests::worker_auth_owner()),
+            authority: CancellationToken::new(),
             rejection,
             revoked,
             requires_empty_mcp: true,
@@ -747,6 +755,11 @@ impl InitialTurnEnvironmentRecovery {
 
     pub(crate) fn requires_empty_mcp(&self) -> bool {
         self.requires_empty_mcp
+    }
+
+    pub(crate) fn revoke_authority(&self) {
+        self.authority.cancel();
+        self.revoke();
     }
 
     pub(crate) fn revoke(&self) {
@@ -761,6 +774,7 @@ impl InitialTurnEnvironmentRecovery {
     /// the same captured set of unavailable selections.
     pub(crate) fn pending_for(&self, selection: &TurnEnvironmentSelection) -> bool {
         self.reuse_unrelated_mcp_pending()
+            && self.turn.is_current()
             && !self.revoked.is_cancelled()
             && self.rejection == *selection
     }
@@ -1837,9 +1851,44 @@ impl ThreadEnvironments {
         self.set_thread_defaults(&self.state, defaults);
     }
 
-    pub(crate) fn revoke_active_initial_recovery(&self) {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        Self::revoke_initial_attempts(state.default_secondary_admissions.as_ref());
+    pub(crate) fn revoke_active_initial_recovery(
+        &self,
+        recheck: Option<&[DefaultSecondaryEnvironment]>,
+    ) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(admissions) = &mut state.default_secondary_admissions else {
+            return;
+        };
+        let Some(defaults) = recheck.filter(|_| admissions.turn.is_current()) else {
+            return Self::revoke_initial_attempts(Some(admissions));
+        };
+        // In-flight verification checks this identity before it publishes.
+        // The next explicit request must read instructions and policy again.
+        admissions.turn = Arc::new((*admissions.turn).clone());
+        for admission in &mut admissions.secondaries {
+            let Some(attempt) = &admission.initial_recovery else {
+                continue;
+            };
+            let original = &attempt.original;
+            let eligible = !attempt.authority.is_cancelled()
+                && !attempt.revoked.is_cancelled()
+                && original.owns_registration_capture
+                && original.inherited_config.is_none()
+                && original.worker_permission_profile.is_none()
+                && original.permits_execution()
+                && self.is_current_registration(admission)
+                && defaults.iter().any(|default| {
+                    matches!(default, DefaultSecondaryEnvironment::InitiallyUnavailable(kept)
+                        if Arc::ptr_eq(kept, original))
+                });
+            if eligible {
+                // A concurrent policy rejection must still reach the replacement.
+                attempt.revoked.cancel();
+                admission.clear_verified_view();
+            } else {
+                attempt.revoke();
+            }
+        }
     }
 
     fn revoke_initial_attempts(admissions: Option<&DefaultSecondaryAdmissions>) {
@@ -2137,6 +2186,7 @@ impl ThreadEnvironments {
         let Some(admission) = state
             .default_secondary_admissions
             .as_ref()
+            .filter(|admissions| admissions.turn.is_current())
             .and_then(|admissions| {
                 admissions.secondaries.iter().find(|admission| {
                     admission.on_demand_turn_id.as_deref() == Some(turn_id)
@@ -2217,8 +2267,9 @@ impl ThreadEnvironments {
     }
 
     /// Keep default secondaries unavailable while their instructions are being checked.
-    pub(crate) fn begin_default_secondary_admissions(
+    pub(crate) fn begin_default_secondary_admissions_for_owner(
         &self,
+        owner: AuthOwner,
         requested: &[TurnEnvironmentSelection],
         defaults: &[DefaultSecondaryEnvironment],
     ) -> Option<DefaultSecondaryAdmissions> {
@@ -2295,7 +2346,7 @@ impl ThreadEnvironments {
         }
         let admissions =
             (!secondaries.is_empty() || !pending.is_empty()).then(|| DefaultSecondaryAdmissions {
-                turn: Arc::new(()),
+                turn: Arc::new(owner),
                 secondaries,
                 pending,
             });
@@ -2389,6 +2440,7 @@ impl ThreadEnvironments {
             state
                 .default_secondary_admissions
                 .as_ref()
+                .filter(|admissions| admissions.turn.is_current())
                 .and_then(|admissions| {
                     admissions
                         .secondaries
@@ -2429,7 +2481,8 @@ impl ThreadEnvironments {
                 .default_secondary_admissions
                 .as_ref()
                 .and_then(|admissions| {
-                    Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
+                    (Arc::ptr_eq(&admissions.turn, &turn) && turn.is_current())
+                        .then_some(admissions)?;
                     admissions
                         .secondaries
                         .iter()
@@ -2460,7 +2513,8 @@ impl ThreadEnvironments {
                 .default_secondary_admissions
                 .as_ref()
                 .and_then(|admissions| {
-                    Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
+                    (Arc::ptr_eq(&admissions.turn, &turn) && turn.is_current())
+                        .then_some(admissions)?;
                     admissions.pending.iter().position(|pending| {
                         Arc::ptr_eq(&pending.original, &original)
                             && !pending.authority.is_cancelled()
@@ -2504,15 +2558,15 @@ impl ThreadEnvironments {
                 .and_then(OnDemandGrant::acquire)
                 .ok_or(OnDemandFailure::Incomplete);
         }
+        let attempt = admission
+            .initial_recovery
+            .as_ref()
+            .expect("initial recovery");
         let verified = if original.background.is_some() {
             original
                 .verify_on_demand(config, &admission.selection, cancelled, deadline)
                 .await
         } else {
-            let attempt = admission
-                .initial_recovery
-                .as_ref()
-                .expect("initial recovery");
             let verified = secondary_verifier::with_on_demand_permit(
                 cancelled,
                 &attempt.authority,
@@ -2568,7 +2622,8 @@ impl ThreadEnvironments {
             .default_secondary_admissions
             .as_ref()
             .and_then(|admissions| {
-                Arc::ptr_eq(&admissions.turn, &turn).then_some(admissions)?;
+                (Arc::ptr_eq(&admissions.turn, &turn) && turn.is_current())
+                    .then_some(admissions)?;
                 admissions.secondaries.iter().position(|current| {
                     current.initial_recovery.as_ref().is_some_and(|attempt| {
                         Arc::ptr_eq(&attempt.original, &original)
@@ -2586,6 +2641,8 @@ impl ThreadEnvironments {
             return Err(incomplete());
         };
         environment.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
+            turn,
+            authority: attempt.authority.clone(),
             rejection: original.rejection.clone(),
             revoked: revoked.clone(),
             requires_empty_mcp: !original.permits_execution(),
@@ -2662,13 +2719,16 @@ impl ThreadEnvironments {
             state
                 .default_secondary_admissions
                 .as_ref()
-                .filter(|current| Arc::ptr_eq(&current.turn, &admissions.turn))
+                .filter(|current| {
+                    Arc::ptr_eq(&current.turn, &admissions.turn) && current.turn.is_current()
+                })
                 .map(|_| Self::snapshot_state(&state).refresh_readiness())
         };
         let Some(raw) = raw else {
             return self.resolve_snapshot(denied).await;
         };
         let deadline = Instant::now() + REMOTE_AGENTS_MD_DISCOVERY_BUDGET;
+        let turn = &admissions.turn;
         futures::stream::iter(admissions.secondaries.iter_mut())
             .for_each_concurrent(16, |admission| {
                 let raw = &raw;
@@ -2706,6 +2766,8 @@ impl ThreadEnvironments {
                         );
                         environment.initial_recovery =
                             Some(Arc::new(InitialTurnEnvironmentRecovery {
+                                turn: Arc::clone(turn),
+                                authority: attempt.authority.clone(),
                                 rejection: attempt.original.rejection.clone(),
                                 revoked: attempt.revoked.clone(),
                                 requires_empty_mcp: false,
@@ -2756,6 +2818,7 @@ impl ThreadEnvironments {
                 .as_ref()
                 .is_some_and(|current| {
                     Arc::ptr_eq(&current.turn, &admissions.turn)
+                        && current.turn.is_current()
                         && current.secondaries.iter().all(|admission| {
                             admission
                                 .initial_recovery
@@ -2822,12 +2885,14 @@ impl ThreadEnvironments {
     ) -> TurnEnvironmentSnapshot {
         let mut snapshot = Self::snapshot_state(state);
         if let Some(admissions) = admissions {
+            let same_owner = admissions.turn.is_current();
             snapshot.inherited_default_secondaries.extend(
                 admissions
                     .pending
                     .iter()
                     .filter(|pending| {
-                        !pending.authority.is_cancelled()
+                        same_owner
+                            && !pending.authority.is_cancelled()
                             && matches_initial_rejection(
                                 state,
                                 &pending.selection,
@@ -2838,6 +2903,7 @@ impl ThreadEnvironments {
             );
             for admission in &admissions.secondaries {
                 if let Some(attempt) = &admission.initial_recovery
+                    && same_owner
                     && admission.matches_initial_rejection(state)
                 {
                     snapshot.inherited_default_secondaries.push(
@@ -2874,6 +2940,7 @@ impl ThreadEnvironments {
                                             .is_some_and(|pending| Arc::ptr_eq(pending, grant))
                                 });
                             return (normally_admitted || selected_grant)
+                                && same_owner
                                 && include_initial_recovery
                                 && admission.matches_initial_rejection(state)
                                 && verified.environment().check_connected_view().is_ok();
@@ -3042,9 +3109,15 @@ impl TurnEnvironmentState {
         let Self::Ready(environment) = self else {
             return None;
         };
-        (environment.initial_recovery.is_none()
-            || environment.environment().check_connected_view().is_ok())
-        .then_some(environment)
+        environment
+            .initial_recovery
+            .as_ref()
+            .is_none_or(|recovery| {
+                recovery.turn.is_current()
+                    && !recovery.authority.is_cancelled()
+                    && environment.environment().check_connected_view().is_ok()
+            })
+            .then_some(environment)
     }
 
     pub(crate) fn selection(&self) -> &TurnEnvironmentSelection {
@@ -3668,6 +3741,27 @@ impl TurnEnvironmentSnapshot {
                     }
                 }),
         )
+    }
+
+    /// Only an explicit revocation back to the same startup rejection permits
+    /// removing instructions. A missing connection or changed selection does not.
+    pub(crate) fn revoked_secondary_ids(&self, next: &Self) -> Vec<&str> {
+        self.environments
+            .iter()
+            .zip(&next.environments)
+            .filter_map(|(before, after)| {
+                let (
+                    TurnEnvironmentState::Ready(worker),
+                    TurnEnvironmentState::Failed { selection, .. },
+                ) = (before, after)
+                else {
+                    return None;
+                };
+                let recovery = worker.initial_recovery.as_ref()?;
+                (recovery.revoked.is_cancelled() && &recovery.rejection == selection)
+                    .then_some(worker.selection.environment_id.as_str())
+            })
+            .collect()
     }
 
     /// Promotes completed startup work without adopting newer thread selections.
