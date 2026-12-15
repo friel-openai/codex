@@ -769,6 +769,26 @@ pub(crate) struct StartupEnvironmentDiscovery {
     pub(crate) secondary_capture_pause: Option<Arc<SecondaryCapturePause>>,
 }
 
+impl StartupEnvironmentDiscovery {
+    pub(crate) fn for_saved_fork(
+        implicit_selection: bool,
+        defer_registry_secondaries: bool,
+    ) -> Self {
+        Self {
+            implicit_selection,
+            cold_resume: true,
+            defer_registry_secondaries,
+            capture_missing_secondaries: defer_registry_secondaries,
+            // A saved registry default identifies a request, not a future registration.
+            require_late_worker_admission: defer_registry_secondaries,
+            optional_on_resume: Arc::default(),
+            default_registrations: HashMap::new(),
+            #[cfg(test)]
+            secondary_capture_pause: None,
+        }
+    }
+}
+
 /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
 struct InheritedThreadInstructions(Instructions);
 
@@ -3162,17 +3182,10 @@ impl ThreadManager {
             }
             options
                 .thread_extension_init
-                .insert(StartupEnvironmentDiscovery {
-                    implicit_selection: implicit_saved_selection,
-                    cold_resume: true,
-                    defer_registry_secondaries: defer_secondaries,
-                    capture_missing_secondaries: defer_secondaries,
-                    require_late_worker_admission: !implicit_saved_selection,
-                    optional_on_resume: Arc::default(),
-                    default_registrations: HashMap::new(),
-                    #[cfg(test)]
-                    secondary_capture_pause: None,
-                });
+                .insert(StartupEnvironmentDiscovery::for_saved_fork(
+                    implicit_saved_selection,
+                    defer_secondaries,
+                ));
         }
         let mut request =
             ThreadSpawnRequest::new(options, Arc::clone(&self.state.auth_manager), agent_control);
