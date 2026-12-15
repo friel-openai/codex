@@ -78,6 +78,7 @@ use crate::tasks::emit_compact_metric;
 use crate::tools::ToolRouter;
 use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::handlers::is_set_workspace_cwd_tool;
+use crate::tools::parallel::ToolCallResponse;
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::registry::ToolArgumentDiffConsumer;
 use crate::tools::router::ToolSuggestCandidates;
@@ -3918,15 +3919,16 @@ async fn record_interrupted_tool_call(
 
 #[instrument(level = "trace", skip_all)]
 async fn drain_in_flight(
-    in_flight: &mut (impl Stream<Item = CodexResult<ResponseItemEnvelope>> + Unpin),
+    in_flight: &mut (impl Stream<Item = CodexResult<ToolCallResponse>> + Unpin),
     sess: Arc<Session>,
     step_context: &StepContext,
-) -> CodexResult<()> {
+) -> CodexResult<bool> {
     let turn_context = &step_context.turn;
     let mut failure = None;
+    let mut terminal_no_response = false;
     while let Some(res) = in_flight.next().await {
         match res {
-            Ok(envelope) => {
+            Ok(ToolCallResponse::Response(envelope)) => {
                 mark_thread_memory_mode_polluted_if_external_context(
                     sess.as_ref(),
                     turn_context.as_ref(),
@@ -3935,6 +3937,9 @@ async fn drain_in_flight(
                 .await;
                 sess.record_step_items(step_context, vec![envelope], tool_cancellation)
                     .await;
+            }
+            Ok(ToolCallResponse::TerminalNoResponse) => {
+                terminal_no_response = true;
             }
             Err(err) => {
                 error_or_panic(format!("in-flight tool future failed during drain: {err}"));
@@ -3946,7 +3951,7 @@ async fn drain_in_flight(
     }
     match failure {
         Some(err) => Err(err),
-        None => Ok(()),
+        None => Ok(terminal_no_response),
     }
 }
 
@@ -5121,7 +5126,7 @@ async fn try_run_sampling_request(
     if workspace_cwd_call_seen && tool_call_count != 1 {
         step_context.reject_context_transition_mixed_with_sibling_tool();
     }
-    if !in_flight.is_empty() || !completed_tools.is_empty() {
+    let terminal_no_response = if !in_flight.is_empty() || !completed_tools.is_empty() {
         let _tool_blocking_timing_guard = turn_context
             .turn_timing_state
             .begin_tool_blocking(tool_runtime.batch_timing());
@@ -5132,11 +5137,16 @@ async fn try_run_sampling_request(
             turn.id = %turn_context.sub_id,
         );
         let mut outputs = futures::stream::iter(completed_tools).chain(in_flight);
-        if let Err(err) = drain_in_flight(&mut outputs, Arc::clone(&sess), &step_context).await {
-            reroute_safe.store(false, Ordering::Relaxed);
-            return Err(err);
+        match drain_in_flight(&mut outputs, Arc::clone(&sess), &step_context).await {
+            Ok(terminal_no_response) => terminal_no_response,
+            Err(err) => {
+                reroute_safe.store(false, Ordering::Relaxed);
+                return Err(err);
+            }
         }
-    }
+    } else {
+        false
+    };
 
     if should_emit_token_count {
         // A tool call such as request_user_input can intentionally pause the turn. Emit token
@@ -5144,6 +5154,10 @@ async fn try_run_sampling_request(
         // turn is waiting on the user. This also needs to happen before returning cancellation so
         // token usage already recorded from the completed response is still persisted.
         sess.send_token_count_event(&turn_context).await;
+    }
+
+    if terminal_no_response {
+        return Err(CodexErr::TurnAborted);
     }
 
     if cancellation_token.is_cancelled() {
