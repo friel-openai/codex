@@ -1266,14 +1266,11 @@ mod tests {
             internal_chat_message_metadata_passthrough: None,
         };
         let (mut history, _) = build_v2_compacted_history(
+            &Default::default(),
             previous_history
                 .iter()
-                .map(|item| item.item.clone())
-                .collect(),
-            previous_history
-                .iter()
-                .map(|item| item.metadata.clone())
-                .collect(),
+                .map(|item| (item.item.clone(), item.metadata.clone()))
+                .unzip(),
             output.clone(),
             /*quote_guardian_replies*/ false,
             &Features::with_defaults(),
