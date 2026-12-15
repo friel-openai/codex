@@ -41,6 +41,7 @@ use crate::rollout::truncation;
 use crate::session::ChildServiceTier;
 use crate::session::ForkModelState;
 use crate::session::ForkPersistence;
+use crate::session::ForkRegistryRequests;
 use crate::session::ForkStartupItems;
 use crate::session::GitEnrichmentPolicy;
 use crate::session::INITIAL_SUBMIT_ID;
@@ -3116,6 +3117,18 @@ impl ThreadManager {
         options.initial_history = history;
         let inherited_selection = options.environments.is_none();
         options.environments = options.environments.or(environments);
+        // An independent fork can precede the turn that changed the live selection.
+        // Never infer registry provenance from matching worker IDs alone.
+        if let Some(registry) = options.thread_extension_init.get::<ForkRegistryRequests>()
+            && (!inherited_selection
+                || options.environments.is_none()
+                || matches!(registry.as_ref(), ForkRegistryRequests::Implicit(_))
+                    != implicit_saved_selection)
+        {
+            options
+                .thread_extension_init
+                .remove::<ForkRegistryRequests>();
+        }
         if inherited_selection
             && !implicit_saved_selection
             && options
