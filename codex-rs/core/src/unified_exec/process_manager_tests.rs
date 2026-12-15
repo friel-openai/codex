@@ -4,6 +4,7 @@ use crate::tools::handlers::unified_exec::preparation::ExecCommandLifetime;
 use crate::tools::handlers::unified_exec::preparation::ParsedExecCommand;
 use crate::unified_exec::clamp_yield_time;
 use crate::unified_exec::process_tests::Cleanup;
+use crate::unified_exec::process_tests::RpcStep;
 use crate::unified_exec::process_tests::remote_process_with_cleanup;
 use codex_exec_server::ExecOutputStream;
 use codex_network_proxy::ManagedNetworkSandboxContext;
@@ -584,7 +585,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
 }
 
 async fn remote_terminal(
-    write_status: codex_exec_server::WriteStatus,
+    write_status: impl Into<RpcStep<codex_exec_server::WriteStatus>>,
     tty: bool,
 ) -> (
     UnifiedExecContext,
@@ -646,6 +647,38 @@ async fn remote_terminal(
     (context, terminal, observed)
 }
 
+#[test_case::test_case(true; "released_during_shutdown")]
+#[test_case::test_case(false; "still_blocked_at_deadline")]
+#[tokio::test(start_paused = true)]
+async fn shutdown_waits_for_registered_command_output_after_removal(release: bool) {
+    let (context, terminal, _cleanup) =
+        remote_terminal(codex_exec_server::WriteStatus::Accepted, /*tty*/ true).await;
+    let manager = &context.session.services.unified_exec_manager;
+    let guard = terminal.process.interaction_lock().lock_owned().await;
+    manager.startup_publications.close();
+    manager.terminate_all_processes(/*graceful*/ false).await;
+    assert!(manager.resolve_terminal(terminal.process_id).await.is_err());
+    let mut awaiting_output = Box::pin(manager.wait_for_exit_publications());
+    assert!(futures::poll!(&mut awaiting_output).is_pending());
+    if release {
+        drop(guard);
+        awaiting_output
+            .await
+            .expect("released watcher should finish");
+    } else {
+        let started = Instant::now();
+        awaiting_output
+            .await
+            .expect_err("a blocked watcher must not hang shutdown");
+        assert_eq!(started.elapsed(), Duration::from_secs(5));
+        drop(guard);
+        manager
+            .wait_for_exit_publications()
+            .await
+            .expect("timeout must not abort the watcher");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
     let (context, terminal, _cleanup) =
@@ -674,8 +707,18 @@ async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
         .get_mut(&process_id)
         .unwrap()
         .auth_owner = owner.clone();
+    assert_ne!(
+        crate::unified_exec::command_sessions_state(manager).await,
+        Default::default()
+    );
     previous.reload().await;
     assert!(!owner.is_current());
+    assert_eq!(
+        crate::unified_exec::command_sessions_state(manager).await,
+        Default::default()
+    );
+    assert!(manager.list_processes().await.is_empty());
+    assert!(!manager.terminate_process(process_id).await);
     assert!(matches!(
         manager.resolve_terminal(process_id).await,
         Err(UnifiedExecError::TerminalOwnerChanged)
@@ -703,6 +746,78 @@ async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
         Err(UnifiedExecError::TerminalOwnerChanged)
     ));
     manager.release_process_id(process_id).await;
+}
+
+#[test_case::test_case(RpcStep::Stall; "withheld_reply")]
+#[test_case::test_case(RpcStep::Disconnect; "disconnected")]
+#[tokio::test(start_paused = true)]
+async fn lost_stdin_reply_preserves_the_original_terminal_for_an_empty_poll(
+    step: RpcStep<codex_exec_server::WriteStatus>,
+) {
+    let (context, terminal, mut cleanup) = remote_terminal(step, /*tty*/ true).await;
+    let manager = &context.session.services.unified_exec_manager;
+    let request = |input| WriteStdinRequest {
+        terminal: &terminal,
+        input,
+        yield_time_ms: MIN_YIELD_TIME_MS,
+        max_output_tokens: None,
+        truncation_policy: context
+            .step_context
+            .turn
+            .model_info()
+            .truncation_policy
+            .into(),
+        interaction_event: None,
+    };
+    assert!(matches!(
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            manager.write_stdin(&context, request("once"))
+        )
+        .await
+        .expect("a withheld reply must not block the terminal"),
+        Err(UnifiedExecError::StdinDeliveryUnknown)
+    ));
+    // The next step selects only the local environment. Reading the original
+    // terminal must not redirect the poll to that environment.
+    manager
+        .process_store
+        .lock()
+        .await
+        .processes
+        .get_mut(&terminal.process_id)
+        .unwrap()
+        .environment_id = "previous-worker".to_string();
+    let resolved = manager.resolve_terminal(terminal.process_id).await.unwrap();
+    assert!(Arc::ptr_eq(&resolved.process, &terminal.process));
+    assert_eq!(resolved.environment_id, "previous-worker");
+    terminal
+        .process
+        .output_handles()
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stdout, b"original output");
+    let poll = manager
+        .write_stdin(
+            &context,
+            WriteStdinRequest {
+                terminal: &resolved,
+                ..request("")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(poll.raw_output, CapturedStream::from("original output"));
+    assert_eq!(poll.process_id, Some(terminal.process_id));
+    assert_eq!(poll.event_call_id, terminal.call_id);
+    assert_eq!(poll.tool_cwd, None);
+    assert!(matches!(
+        cleanup.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    terminal.process.terminate();
+    manager.release_process_id(terminal.process_id).await;
 }
 
 #[tokio::test(start_paused = true)]
