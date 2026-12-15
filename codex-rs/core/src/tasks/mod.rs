@@ -63,6 +63,8 @@ use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::MultiAgentVersion;
+use codex_protocol::protocol::SessionSource;
+use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::TokenUsage;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
@@ -88,6 +90,14 @@ pub(crate) use user_shell::execute_user_shell_command;
 pub(crate) const GRACEFULL_INTERRUPTION_TIMEOUT_MS: u64 = 100;
 const TASK_COMPACT_METRIC: &str = "codex.task.compact";
 static ACTIVE_TURNS: Gauge = Gauge::new("core.turns.active");
+
+fn allow_triggered_child_default_recovery(triggered: bool, source: &SessionSource) -> bool {
+    triggered
+        && matches!(
+            source,
+            SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
+        )
+}
 
 pub(crate) type SessionTaskResult = CodexResult<Option<regular::RegularTaskOutput>>;
 
@@ -700,6 +710,11 @@ impl Session {
         let wake_options = self.input_queue.pending_wake_options().await;
         let triggered = wake_options.is_some();
         let start_options = wake_options.unwrap_or(previous_options);
+        // Triggered native child turns must independently verify inherited default
+        // secondaries, just like explicit user turns. Other automatic wakes cannot
+        // grant a previously unavailable executor.
+        let allow_initial_default_recovery =
+            allow_triggered_child_default_recovery(triggered, &self.session_source().await);
         let options = NewTurnContextOptions {
             client_turn_id: None,
             direct_only_tool_namespaces: start_options.direct_only_tool_namespaces,
@@ -708,7 +723,7 @@ impl Session {
             cyber_access_program: start_options.cyber_access_program,
             helper_admission: triggered.then_some(helper_admission).flatten(),
             goal_daybreak: None,
-            allow_initial_default_recovery: false,
+            allow_initial_default_recovery,
         };
         let turn_context = self
             .new_turn_with_configuration(sub_id, configuration, options)

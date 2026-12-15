@@ -78,20 +78,17 @@ impl ThreadManagerState {
             let _residency_guard = residency_guard;
             thread.ensure_rollout_materialized().await;
             // Retain configured bindings before shutdown can cancel pending initialization.
-            let (config, snapshot, ..) = thread.session.fork_config().await;
+            let (config, history_mode, selections, bindings) =
+                thread.session.eviction_environment_snapshot().await;
             let environments = EvictedEnvironments {
-                history_mode: snapshot.history_mode,
+                history_mode,
                 config: Arc::new(config),
                 has_independent_service_tier: matches!(
                     &thread.session.agent_runtime,
                     AgentRuntimeServices::Host(services) if services.service_tier.is_none()
                 ),
-                selections: thread.environment_selections().await,
-                bindings: thread
-                    .session
-                    .services
-                    .turn_environments
-                    .configured_snapshot_now(),
+                selections,
+                bindings,
             };
             let ephemeral = thread.config_snapshot().await.ephemeral;
             let status = thread.agent_status().await;
@@ -132,11 +129,17 @@ impl ThreadManagerState {
                     thread.multi_agent_version() == Some(MultiAgentVersion::V2),
                 );
             }
+            let inherited_default_secondaries = environments
+                .bindings
+                .inherited_default_secondary_count();
             runtime
                 .registry
                 .save_evicted_runtime_settings(thread_id, environments, ephemeral);
             let removed = threads.remove(&thread_id).is_some();
             runtime.agent_residency.remove(thread_id);
+            if removed {
+                tracing::debug!(%thread_id, inherited_default_secondaries, "resident agent evicted");
+            }
             teardown.complete();
             Ok(if removed {
                 ThreadEvictionOutcome::Evicted
