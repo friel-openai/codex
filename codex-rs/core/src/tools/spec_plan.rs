@@ -30,6 +30,7 @@ use crate::tools::handlers::RequestPluginInstallHandler;
 use crate::tools::handlers::RequestUserInputAsyncHandler;
 use crate::tools::handlers::RequestUserInputHandler;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
+use crate::tools::handlers::SetWorkspaceCwdHandler;
 use crate::tools::handlers::SleepHandler;
 use crate::tools::handlers::TestSyncHandler;
 use crate::tools::handlers::ToolSearchHandlerCache;
@@ -1625,6 +1626,12 @@ fn add_core_utility_tools(
         if turn_context.supports_elicitation() {
             registry.add_with_exposure(ConfigTool::Update, ToolExposure::Deferred);
         }
+    }
+
+    if features.enabled(Feature::WorkspaceCwdTool)
+        && context.environments.single_local_environment().is_some()
+    {
+        registry.add(SetWorkspaceCwdHandler);
     }
 
     if features.enabled(Feature::TokenBudget) {
