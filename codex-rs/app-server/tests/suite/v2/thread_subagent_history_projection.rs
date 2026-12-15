@@ -1171,19 +1171,15 @@ async fn uncertified_long_history_with_active_checkpoint_cold_resume_and_item_pa
             cursor.is_some(),
             start.elapsed()
         );
-        if cursor.is_some() {
-            assert!(
-                watch.read(&mut events)? > 0,
-                "first requests scan the predecessor"
-            );
-        } else {
-            assert_eq!(
-                watch.read(&mut events).unwrap_err().kind(),
-                std::io::ErrorKind::WouldBlock,
-                "repeated requests must use the source-verified scan"
-            );
-        }
+        assert_eq!(
+            watch.read(&mut events).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "the five newest turns do not need the eighth predecessor"
+        );
     }
+    // Distinguish an unused predecessor from a watch on the wrong inode.
+    drop(std::fs::File::open(&ancestor)?);
+    assert!(watch.read(&mut events)? > 0);
     assert!(
         !cold_opened_older,
         "cold resume opened an unused older segment"
