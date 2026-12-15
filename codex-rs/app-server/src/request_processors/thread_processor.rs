@@ -7281,6 +7281,11 @@ impl ThreadRequestProcessor {
             .await?
         {
             permit.check_id(existing_thread_id)?;
+            // Shutdown can remove an empty rollout before the listener drops the
+            // registration. This is a closing thread, not a missing thread.
+            if existing_thread.has_shutdown_status() {
+                return Err(thread_closing_for_resume(existing_thread_id));
+            }
             let source_thread = crate::thread_state::ThreadResumeTimings::measure(
                 &mut timings.lookup,
                 self.read_stored_thread_for_resume(
@@ -7656,7 +7661,13 @@ impl ThreadRequestProcessor {
                 )
                 .await?;
             }
-            if paginated_resume {
+            // A live recovery turn may still hold the projection writer. A
+            // metadata-only rejoin needs the listener, not a turn snapshot.
+            if paginated_resume
+                && (include_turns
+                    || params.initial_turns_page.is_some()
+                    || cold_resume_history.is_some())
+            {
                 crate::thread_state::ThreadResumeTimings::measure(
                     &mut timings.persist,
                     self.thread_store
