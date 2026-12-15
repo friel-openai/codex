@@ -73,6 +73,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::collections::hash_map::Entry;
 use std::future::Future;
+use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -512,6 +513,15 @@ impl LocalThreadStore {
 
     /// Returns whether the projected visible history can satisfy paginated reads.
     pub async fn has_history_projection(&self, thread_id: ThreadId) -> ThreadStoreResult<bool> {
+        self.has_history_projection_with_verified_native_lineage(thread_id, None)
+            .await
+    }
+
+    async fn has_history_projection_with_verified_native_lineage(
+        &self,
+        thread_id: ThreadId,
+        verified_native_lineage: Option<(ThreadId, &Path)>,
+    ) -> ThreadStoreResult<bool> {
         let Some(resolved) =
             thread_rollout_resolver::resolve_current_including_archived(self, thread_id).await?
         else {
@@ -575,7 +585,22 @@ impl LocalThreadStore {
             "has_history_projection",
         )
         .await?;
-        self.resolve_rollout_lineage(thread_id).await?;
+        let verified_native_lineage = verified_native_lineage.is_some_and(|(rollout_id, path)| {
+            resolved.rollout_id == rollout_id && resolved.path.as_path() == path
+        });
+        if !verified_native_lineage
+            && !thread_history::has_current_cached_native_lineage(
+                self,
+                thread_id,
+                resolved.rollout_id,
+                resolved.path.as_path(),
+            )
+            .await
+        {
+            #[cfg(test)]
+            thread_history::test_observation::resolved_projection(thread_id);
+            self.resolve_rollout_lineage(thread_id).await?;
+        }
         // A complete turn can contain only tool or reasoning items, so its display summary
         // may legitimately be empty. Completeness comes from the durable projection boundary.
         Ok(true)
@@ -1565,9 +1590,18 @@ impl LocalThreadStore {
 
     /// Lists projection-backed turns without enabling app-server routing yet.
     pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
-        self.await_automatic_rollout_migration(params.thread_id)
+        self.await_automatic_rollout_migration_for_history_page(params.thread_id)
             .await?;
         thread_history::list_turns(self, params).await
+    }
+
+    /// Prepares migration and the history index used by Paginated resume cursors.
+    pub async fn prepare_paginated_resume_history(
+        &self,
+        thread_id: ThreadId,
+    ) -> ThreadStoreResult<()> {
+        self.await_automatic_rollout_migration_for_history_page(thread_id)
+            .await
     }
 
     /// Read indexed segmented legacy turns without changing the legacy cursor.
@@ -1848,6 +1882,12 @@ impl ThreadStore for LocalThreadStore {
 
     fn read_thread(&self, params: ReadThreadParams) -> ThreadStoreFuture<'_, StoredThread> {
         Box::pin(async move {
+            if !params.include_history
+                && let Some(thread) =
+                    rollout_migration::try_read_paginated_fork_metadata(self, &params).await
+            {
+                return Ok(thread);
+            }
             self.await_automatic_rollout_migration(params.thread_id)
                 .await?;
             read_thread::read_thread(self, params).await
