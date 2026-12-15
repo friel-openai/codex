@@ -6278,6 +6278,44 @@ async fn source_index_survives_append_during_revalidation() {
     assert!(items.contains_key("later"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn source_index_rechecks_paths_after_unrelated_directory_changes() {
+    let (home, store, thread_id, _root, _cursor) = source_item_race_fixture().await;
+    let sessions = home.path().join("sessions");
+    let (graph, scan) = uncertified_items::indexed_sources(&store, thread_id)
+        .await
+        .unwrap()
+        .unwrap();
+
+    for (new_entry, expect_current) in [
+        (sessions.join("unrelated-file"), true),
+        (
+            sessions.join(
+                graph.lineage.segments()[0]
+                    .rollout_path()
+                    .file_name()
+                    .unwrap(),
+            ),
+            false,
+        ),
+    ] {
+        let pause = uncertified_items::inject_index_pause(thread_id);
+        let store = store.clone();
+        let scan = scan.clone();
+        let request = tokio::spawn(async move {
+            uncertified_items::discover_cached(&store, thread_id, &scan).await
+        });
+        tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
+            .await
+            .expect("indexing reached source revalidation");
+        fs::copy(graph.lineage.segments()[0].rollout_path(), &new_entry).unwrap();
+        pause.release.notify_one();
+        assert_eq!(request.await.unwrap().unwrap().is_some(), expect_current);
+        fs::remove_file(new_entry).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn source_index_reuses_ancestors_after_root_validation_fails() {
     let (_home, store, thread_id, root, _cursor) = source_item_race_fixture().await;
