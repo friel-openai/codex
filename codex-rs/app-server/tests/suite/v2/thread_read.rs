@@ -1160,6 +1160,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
     );
     store
         .create_thread(CreateThreadParams {
+            last_inherited_turn_id: None,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -1768,6 +1769,7 @@ async fn paginated_resume_without_index_does_not_open_obsolete_predecessor() -> 
     );
     store
         .create_thread(CreateThreadParams {
+            last_inherited_turn_id: None,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -2016,6 +2018,7 @@ async fn thread_turns_list_pages_complete_turns_across_rollout_segments() -> Res
     );
     store
         .create_thread(CreateThreadParams {
+            last_inherited_turn_id: None,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -2265,6 +2268,7 @@ async fn rotated_legacy_fork_turns_list_preserves_inherited_parent_turns() -> Re
     let create_params = |thread_id: codex_protocol::ThreadId,
                          forked_from_id: Option<codex_protocol::ThreadId>| {
         CreateThreadParams {
+            last_inherited_turn_id: None,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -2397,6 +2401,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
     );
     store
         .create_thread(CreateThreadParams {
+            last_inherited_turn_id: None,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -3044,6 +3049,7 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
     );
     store
         .create_thread(CreateThreadParams {
+            last_inherited_turn_id: None,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -3488,6 +3494,7 @@ async fn thread_turns_list_reuses_legacy_reference_depths_without_changing_histo
     );
     store
         .create_thread(CreateThreadParams {
+            last_inherited_turn_id: None,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,

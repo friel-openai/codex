@@ -381,8 +381,9 @@ impl App {
         startup_try!(tui.prepare_owned_screen(local_settings.tui.fullscreen_transcript));
         let mut local_settings = local_settings.for_tui(tui);
         let startup_started_at = Instant::now();
-        if let SessionSelection::Resume(target) | SessionSelection::Fork(target) =
-            &session_selection
+        if let SessionSelection::Resume(target)
+        | SessionSelection::Fork(target)
+        | SessionSelection::Side(target) = &session_selection
         {
             startup_try!(target.ensure_backend(app_server.backend_id()));
         }
@@ -987,7 +988,11 @@ impl App {
                         match fork_handoff_socket.as_deref() {
                             Some(path) => {
                                 app_server
-                                    .import_fork_handoff(&local_settings, initial_config.clone(), path)
+                                    .import_fork_handoff(
+                                        &local_settings,
+                                        initial_config.clone(),
+                                        path,
+                                    )
                                     .await
                             }
                             None => {

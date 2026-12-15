@@ -3310,9 +3310,15 @@ impl Session {
             let updated_defaults = updated.inferred_environment_config();
             let workspace_roots_changed = state.session_configuration.runtime_workspace_roots
                 != updated.runtime_workspace_roots
-                || ThreadEnvironments::primary_workspace_roots_for(
-                    &state.session_configuration.environments,
-                ) != ThreadEnvironments::primary_workspace_roots_for(&updated.environments);
+                || state
+                    .session_configuration
+                    .environments
+                    .first()
+                    .map(|primary| &primary.workspace_roots)
+                    != updated
+                        .environments
+                        .first()
+                        .map(|primary| &primary.workspace_roots);
             if state
                 .session_configuration
                 .default_secondary_environments
@@ -6400,13 +6406,6 @@ impl Session {
                 if let Some(previous) = state.history.world_state_baseline() {
                     world_state_baseline.retain_input_context(previous);
                 }
-                let context = world_state_baseline
-                    .restore_input_context(state.history.annotated_items(), &mut items);
-                if !context.is_empty() {
-                    items = compact::insert_initial_context_before_last_real_user_or_summary(
-                        items, context,
-                    );
-                }
                 CompactedHistoryReplacement {
                     items,
                     world_state_baseline,
@@ -6630,6 +6629,7 @@ impl Session {
                 },
                 /*persist*/ false,
                 /*metadata*/ None,
+                || (),
             )
             .await;
         }
@@ -7636,7 +7636,10 @@ impl Session {
             );
             // Let the parent finish the write without delaying the review verdict.
             if let Some(write) = session.track_code_mode_message() {
-                session.start_review_write(vec![item], write, /*settings*/ None);
+                let persistence = Arc::clone(&session.persistence_repair_lock)
+                    .lock_owned()
+                    .await;
+                session.start_review_write(vec![item], write, /*settings*/ None, persistence);
             } else {
                 session.persist_rollout_items(&[item]).await;
             }
