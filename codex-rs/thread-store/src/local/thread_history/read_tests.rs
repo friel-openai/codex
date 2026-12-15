@@ -129,6 +129,7 @@ fn source_turns_preserve_inherited_abort_and_distinct_reused_turn() {
         owner: child,
         turn_id: "shared".to_string(),
         item_id: "item".to_string(),
+        payload_bytes: 100,
     };
     assert!(!normalize_inherited_fork_interruptions(
         &mut [start(), abort()],
@@ -425,16 +426,298 @@ async fn oversized_source_turn_can_page_updates_and_display_a_summary() {
             assert_eq!(summary.turns[0].items[0], first.items[0]);
             params.turn_id = Some("turn".to_string());
             params.page_size = 100;
-            let error = super::source_backed_items(&store, &params)
-                .await
-                .unwrap_err();
-            assert!(
-                error
-                    .to_string()
-                    .contains(uncertified_items::SUMMARY_SOURCE_SIZE_LIMIT_ERROR)
-            );
+            for direction in [SortDirection::Desc, SortDirection::Asc] {
+                params.sort_direction = direction;
+                params.position = None;
+                let mut actual = Vec::new();
+                loop {
+                    let page = get(&params).await;
+                    assert!(!page.items.is_empty());
+                    actual.extend(page.items.into_iter().map(|item| item.item_id));
+                    assert!(actual.len() <= 6);
+                    let Some(cursor) = page.next_cursor else {
+                        break;
+                    };
+                    params.position = Some(ListItemsPosition::Cursor(cursor));
+                }
+                if direction == SortDirection::Desc {
+                    actual.reverse();
+                }
+                assert_eq!(
+                    actual,
+                    [
+                        "existing", "reason-0", "reason-1", "reason-2", "reason-3", "reason-4"
+                    ]
+                );
+            }
         })
         .await;
+}
+
+#[tokio::test]
+async fn complete_fork_reads_one_oversized_turn_in_creation_order() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    for n in 0..12 {
+        append_timeline_record(
+            &root,
+            n + 10,
+            timeline_user_item(id, "turn", &format!("item-{n}"), &"x".repeat(1024)),
+        );
+    }
+    append_timeline_record(
+        &root,
+        22,
+        timeline_user_item(id, "turn", "existing", "latest"),
+    );
+    let params = item_params(id, None, None, 100, SortDirection::Asc);
+    let expected = super::source_backed_items(&store, &params)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(expected.items.len(), 13);
+    assert_eq!(expected.items[0].updated_at_ordinal, 22);
+    let (turns, items) = uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
+        .scope(4096, super::fork_pages(&store, id))
+        .await
+        .unwrap();
+    assert_eq!(turn_ids(&turns), ["turn"]);
+    assert!(items.next_cursor.is_none());
+    assert_eq!(items.items, expected.items);
+}
+
+#[tokio::test]
+async fn complete_fork_revalidates_the_predecessor_after_the_last_batch() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    for n in 0..6 {
+        append_timeline_record(
+            &root,
+            n + 10,
+            timeline_user_item(id, "turn", &format!("item-{n}"), &"x".repeat(1024)),
+        );
+    }
+    let (graph, _) = uncertified_items::indexed_sources(&store, id)
+        .await
+        .unwrap()
+        .unwrap();
+    let predecessor = graph.lineage.segments()[0].rollout_path().to_path_buf();
+    let pause = inject_source_item_pause(id);
+    let request = tokio::spawn(async move {
+        uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
+            .scope(4096, super::fork_pages(&store, id))
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
+        .await
+        .expect("fork reached source revalidation");
+    let replacement = predecessor.with_extension("replacement");
+    fs::write(&replacement, fs::read(&predecessor).unwrap()).unwrap();
+    fs::rename(replacement, &predecessor).unwrap();
+    pause.release.notify_one();
+    assert!(matches!(
+        request.await.unwrap(),
+        Err(ThreadStoreError::Conflict { .. })
+    ));
+}
+
+#[tokio::test]
+async fn complete_fork_reads_a_turn_larger_than_the_production_budget() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    let large = "x".repeat(9 * 1024 * 1024);
+    for n in 0..8 {
+        append_timeline_record(
+            &root,
+            n + 10,
+            timeline_user_item(id, "turn", &format!("large-{n}"), &large),
+        );
+    }
+    append_timeline_record(
+        &root,
+        18,
+        timeline_user_item(id, "turn", "existing", "updated"),
+    );
+    let (turns, items) = super::fork_pages(&store, id).await.unwrap();
+    assert_eq!(turn_ids(&turns), ["turn"]);
+    assert_eq!(items.items.len(), 9);
+    assert!(items.next_cursor.is_none());
+    assert_eq!(items.items[0].item_id, "existing");
+    assert_eq!(items.items[0].updated_at_ordinal, 18);
+    for (index, item) in items.items.iter().skip(1).enumerate() {
+        assert_eq!(item.item_id, format!("large-{index}"));
+        assert!(
+            std::str::from_utf8(&item.item_json)
+                .unwrap()
+                .contains(&large)
+        );
+    }
+}
+
+#[tokio::test]
+async fn fork_and_item_anchor_cross_rotations_without_losing_updates() {
+    let (home, store, id) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let prior = ThreadId::new();
+    let predecessor = selected_rollout_path(home.path(), id, prior);
+    write_rollout(&predecessor, id, None);
+    let large = "a".repeat(2600);
+    for n in 0..3 {
+        append_timeline_record(
+            &predecessor,
+            n + 1,
+            timeline_user_item(id, "same", &format!("item-{n}"), &large),
+        );
+    }
+    let root = rollout_path(home.path(), id);
+    write_rollout(&root, id, Some(history_position(&predecessor, prior, 4)));
+    for n in 3..6 {
+        append_timeline_record(
+            &root,
+            n + 2,
+            timeline_user_item(id, "same", &format!("item-{n}"), &large),
+        );
+    }
+    append_timeline_record(
+        &root,
+        8,
+        timeline_user_item(id, "same", "item-0", "last update"),
+    );
+    let mut params = item_params(id, Some("same"), None, 100, SortDirection::Asc);
+    let reference = super::source_backed_items(&store, &params)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reference.items.len(), 6);
+    assert_eq!(reference.items[0].updated_at_ordinal, 8);
+    uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
+        .scope(4096, async {
+            let (_, all) = super::fork_pages(&store, id).await.unwrap();
+            assert!(all.next_cursor.is_none());
+            assert_eq!(all.items, reference.items);
+            for (direction, anchor) in [
+                (SortDirection::Asc, "item-0"),
+                (SortDirection::Desc, "item-5"),
+            ] {
+                params.sort_direction = direction;
+                params.position = Some(ListItemsPosition::ItemAnchor {
+                    item_id: anchor.to_string(),
+                });
+                let mut items = Vec::new();
+                loop {
+                    let page = super::source_backed_items(&store, &params)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(page.items.len(), 1);
+                    items.extend(page.items);
+                    assert!(items.len() < reference.items.len());
+                    let Some(cursor) = page.next_cursor else {
+                        break;
+                    };
+                    params.position = Some(ListItemsPosition::Cursor(cursor));
+                }
+                if direction == SortDirection::Desc {
+                    items.reverse();
+                    assert_eq!(items, reference.items[..5]);
+                } else {
+                    assert_eq!(items, reference.items[1..]);
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn complete_fork_has_no_fixed_batch_count() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    for n in 0..17 {
+        append_timeline_record(
+            &root,
+            n + 10,
+            timeline_user_item(id, "turn", &format!("item-{n}"), &"x".repeat(2600)),
+        );
+    }
+    let (_, page) = uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
+        .scope(4096, super::fork_pages(&store, id))
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 18);
+    assert_eq!(page.items[17].item_id, "item-16");
+    assert!(page.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn complete_fork_compares_more_turns_than_one_bind_list() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    for n in 0..910 {
+        append_timeline_record(
+            &root,
+            n + 10,
+            timeline_user_item(id, &format!("turn-{n}"), &format!("event-{n}"), "record"),
+        );
+    }
+    let (_, page) = super::fork_pages(&store, id).await.unwrap();
+    assert_eq!(page.items.len(), 911);
+    assert_eq!(page.items[910].turn_id, "turn-909");
+    assert!(page.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn complete_fork_checks_projection_conflicts_past_forty_thousand_rows() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    for n in 0..40_001 {
+        let name = format!("entry-{n}");
+        append_timeline_record(&root, n + 10, timeline_user_item(id, "turn", &name, &name));
+    }
+    let db = history_db(&store).await;
+    sqlx::query(
+        "WITH RECURSIVE ids(n) AS (
+            VALUES(0) UNION ALL SELECT n + 1 FROM ids WHERE n < 40000
+         )
+         INSERT INTO thread_items
+            (thread_id, turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, item_type, item_json)
+         SELECT ?, 'turn', 'entry-' || n, n + 10, n + 10, n * 1000, 'userMessage',
+                json_object('type', 'userMessage', 'id', 'entry-' || n, 'content',
+                    json_array(json_object('type', 'text', 'text', 'entry-' || n)))
+         FROM ids",
+    )
+    .bind(id.to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    let (_, page) = super::fork_pages(&store, id).await.unwrap();
+    assert_eq!(page.items.len(), 40_002);
+    assert_eq!(page.items[40_001].item_id, "entry-40000");
+    assert!(page.next_cursor.is_none());
+    let updated = sqlx::query(
+        "UPDATE thread_items SET item_json = json_set(item_json, '$.content[0].text', 'wrong')
+            WHERE thread_id = ? AND item_id = 'entry-40000'",
+    )
+    .bind(id.to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    assert_eq!(updated.rows_affected(), 1);
+    assert!(matches!(
+        super::fork_pages(&store, id).await,
+        Err(ThreadStoreError::Conflict { .. })
+    ));
+}
+
+#[tokio::test]
+async fn complete_fork_rejects_an_indivisible_oversized_item() {
+    let (_home, store, id, root, _) = source_item_race_fixture().await;
+    append_timeline_record(
+        &root,
+        10,
+        timeline_user_item(id, "turn", "huge", &"x".repeat(5000)),
+    );
+    let error = uncertified_items::TEST_SUMMARY_SOURCE_LIMIT
+        .scope(4096, super::fork_pages(&store, id))
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(uncertified_items::SUMMARY_SOURCE_SIZE_LIMIT_ERROR)
+    );
 }
 
 #[tokio::test]
