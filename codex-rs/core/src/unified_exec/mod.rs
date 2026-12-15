@@ -192,6 +192,9 @@ struct ProcessEntry {
     hook_command: String,
     tty: bool,
     environment_id: String,
+    // The worker can reconnect and an exited process can still have unread
+    // output. Neither the connection nor the process ID identifies the owner.
+    auth_owner: codex_login::AuthOwner,
     permissions: TerminalPermissions,
     network_approval: Option<DeferredNetworkApproval>,
     session: Weak<Session>,
