@@ -958,6 +958,76 @@ async fn paginated_thread_fork_at_named_boundaries_keeps_only_terminal_prefix() 
         .await
 }
 
+#[tokio::test]
+async fn bounded_ephemeral_subagent_fork_never_publishes_a_rollout() -> Result<()> {
+    let server = create_mock_responses_server_repeating_assistant("Done").await;
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized()
+        .await?;
+    let start = mcp
+        .send_thread_start_request_with_auto_env(ThreadStartParams {
+            history_mode: Some(ThreadHistoryMode::Paginated),
+            ..Default::default()
+        })
+        .await?;
+    let parent: ThreadStartResponse = mcp.read_response(start).await?;
+    let turn = |thread_id: &str, text: &str| TurnStartParams {
+        thread_id: thread_id.to_string(),
+        input: vec![UserInput::Text {
+            text: text.to_string(),
+            text_elements: Vec::new(),
+        }],
+        ..Default::default()
+    };
+    let first = mcp
+        .start_turn_and_wait_for_completion(turn(&parent.thread.id, "first"))
+        .await?;
+    mcp.start_turn_and_wait_for_completion(turn(&parent.thread.id, "second"))
+        .await?;
+    let fork: ThreadForkResponse = mcp
+        .request(|request_id| ClientRequest::ThreadFork {
+            request_id,
+            params: ThreadForkParams {
+                thread_id: parent.thread.id,
+                thread_source: Some(ThreadSource::Subagent),
+                last_turn_id: Some(first.turn.id),
+                ephemeral: true,
+                exclude_turns: true,
+                ..Default::default()
+            },
+        })
+        .await?;
+    assert!(fork.thread.ephemeral);
+    assert_eq!(fork.thread.path, None);
+    // The response path is captured before the startup persistence barrier.
+    let id = ThreadId::from_string(&fork.thread.id)?;
+    let sqlite = codex_state::SqliteConfig::new_for_testing(home.path().abs());
+    let pool = sqlite.open_read_write_pool(&sqlite.state_db_path()).await?;
+    let assert_not_saved = async || -> Result<()> {
+        let paths = codex_rollout::find_all_rollout_paths_by_thread_id(home.path(), id).await?;
+        assert!(paths.is_empty(), "ephemeral fork wrote {paths:?}");
+        let saved: Option<String> = sqlx::query_scalar("SELECT id FROM threads WHERE id = ?")
+            .bind(&fork.thread.id)
+            .fetch_optional(&pool)
+            .await?;
+        assert_eq!(saved, None);
+        Ok(())
+    };
+    assert_not_saved().await?;
+    let completed = mcp
+        .start_turn_and_wait_for_completion(turn(&fork.thread.id, "private"))
+        .await?;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    assert_not_saved().await?;
+    mcp.shutdown_gracefully().await?;
+    assert_not_saved().await?;
+    pool.close().await;
+    Ok(())
+}
+
 async fn assert_thread_fork_at_named_boundary_keeps_only_terminal_prefix(
     history_mode: ThreadHistoryMode,
 ) -> Result<()> {
