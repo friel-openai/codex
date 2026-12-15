@@ -420,7 +420,7 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
             .await;
     let original = Arc::new(InitialDefaultSecondary {
         rejection: rejection.clone(),
-        registration: InitialSecondaryRegistration::First(capture),
+        registration: InitialSecondaryRegistration::First(Arc::new(capture)),
         revoked: CancellationToken::new(),
         background: None,
     });
@@ -459,7 +459,7 @@ async fn captured_non_remote_registration_cannot_be_admitted_as_a_secondary() {
             .await;
     let original = Arc::new(InitialDefaultSecondary {
         rejection: rejection.clone(),
-        registration: InitialSecondaryRegistration::First(capture),
+        registration: InitialSecondaryRegistration::First(Arc::new(capture)),
         revoked: CancellationToken::new(),
         background: None,
     });
