@@ -7442,6 +7442,81 @@ async fn event_timestamps_allow_invalid_rollout_timestamps() {
 }
 
 #[tokio::test]
+async fn projection_never_creates_coverage_for_an_unaligned_zero_line() {
+    let home = TempDir::new().expect("temp dir");
+    let store = projection_store(home.path()).await;
+    let thread_id = ThreadId::default();
+    create_paginated_thread(&store, thread_id).await;
+    store
+        .persist_thread(thread_id, PersistContext::Standard)
+        .await
+        .expect("persist session metadata");
+    let pool = store.thread_history_db().await.expect("history db");
+    let before = projection_state(pool, thread_id).await;
+    let path = store.live_rollout_path(thread_id).await.expect("rollout");
+    let start = fs::metadata(&path).expect("metadata").len();
+    let count = if (start + 1244).is_multiple_of(4096) {
+        1245
+    } else {
+        1244
+    };
+    append_suffix(
+        &path,
+        &format!(
+            "{}\n{}\n",
+            "\0".repeat(count),
+            rollout_line(Some(1), turn_started("after"))
+        ),
+    );
+    let bytes = fs::read(&path).expect("rollout");
+    for _ in 0..2 {
+        let error = super::materialize_to_sqlite(&store, thread_id, &path)
+            .await
+            .expect_err("an unverified gap cannot certify its successor");
+        assert!(error.to_string().contains("unverified zero bytes"));
+        assert_eq!(projection_state(pool, thread_id).await, before);
+    }
+    let rollout = super::ProjectionRollout {
+        path: path.clone(),
+        reads: Default::default(),
+        participating_leaf: None,
+    };
+    for offset in [start + count as u64, start + count as u64 + 1] {
+        let error = super::read_projection_batches(
+            &rollout,
+            offset,
+            /*expected_ordinal*/ 1,
+            thread_id,
+            /*subagent_history_start_ordinal*/ None,
+            /*end*/ None,
+            || false,
+            |_, _, _| panic!("must not publish a checkpoint"),
+        )
+        .expect_err("an old cursor at the separator must not certify the successor");
+        assert!(error.to_string().contains("unverified record boundary"));
+    }
+    assert_eq!(fs::read(&path).expect("rollout"), bytes);
+    append_suffix(
+        &path,
+        &format!("{}\n", rollout_line(Some(2), turn_started("later"))),
+    );
+    for expected_ordinal in [1, 3] {
+        let error = super::read_projection_batches(
+            &rollout,
+            bytes.len() as u64,
+            expected_ordinal,
+            thread_id,
+            /*subagent_history_start_ordinal*/ None,
+            /*end*/ None,
+            || false,
+            |_, _, _| panic!("must not replace the mismatched checkpoint"),
+        )
+        .expect_err("an inconsistent frontier must not become a matching one");
+        assert!(error.to_string().contains("checkpoint ordinal"));
+    }
+}
+
+#[tokio::test]
 async fn malformed_rollout_lines_skip_inferred_ordinal_gaps() {
     let home = TempDir::new().expect("temp dir");
     let store = projection_store(home.path()).await;

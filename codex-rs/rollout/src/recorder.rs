@@ -69,6 +69,7 @@ use crate::state_db;
 use crate::state_db::StateDbHandle;
 use codex_git_utils::collect_git_info;
 use codex_git_utils::get_git_repo_root;
+use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::GitInfo as ProtocolGitInfo;
 use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::MultiAgentVersion;
@@ -143,6 +144,8 @@ pub enum RolloutRecorderParams {
     },
     Resume {
         path: PathBuf,
+        /// The last projected physical position, checked before changing the file.
+        checkpoint: Option<HistoryPosition>,
     },
 }
 
@@ -420,7 +423,10 @@ impl RolloutRecorderParams {
     }
 
     pub fn resume(path: PathBuf) -> Self {
-        Self::Resume { path }
+        Self::Resume {
+            path,
+            checkpoint: None,
+        }
     }
 }
 
@@ -1024,7 +1030,19 @@ impl RolloutRecorder {
                     context_window: initial_window_id.map(SessionContextWindow::new),
                 };
 
-                RolloutWriterState::deferred(path, session_meta, writer_lock)
+                RolloutWriterState {
+                    writer: None,
+                    deferred_creation: true,
+                    pending_items: Vec::new(),
+                    sync_pending: false,
+                    #[cfg(unix)]
+                    directories_to_sync: Vec::new(),
+                    meta: Some(session_meta),
+                    cwd: cwd.clone(),
+                    rollout_path: path,
+                    ordinal_state,
+                    last_logged_error: None,
+                }
             }
             RolloutRecorderParams::CreateAtPath {
                 path,
@@ -1051,7 +1069,7 @@ impl RolloutRecorder {
                     writer: None,
                     deferred_creation: true,
                     pending_items: Vec::new(),
-                    realtime_sync_pending: false,
+                    sync_pending: false,
                     #[cfg(unix)]
                     directories_to_sync: Vec::new(),
                     meta: Some(session_meta),
@@ -1061,9 +1079,10 @@ impl RolloutRecorder {
                     last_logged_error: None,
                 }
             }
-            RolloutRecorderParams::Resume { path } => {
+            RolloutRecorderParams::Resume { path, checkpoint } => {
                 let (path, file, ordinal_state) =
-                    open_rollout_for_append(path.as_path(), writer_lock.clone()).await?;
+                    open_rollout_for_append(path.as_path(), writer_lock.clone(), checkpoint)
+                        .await?;
                 RolloutWriterState {
                     writer_task: Arc::new(RolloutWriterTask {
                         _writer_lock: writer_lock,
@@ -1072,7 +1091,7 @@ impl RolloutRecorder {
                     writer: Some(JsonlWriter { file }),
                     deferred_creation: false,
                     pending_items: Vec::new(),
-                    realtime_sync_pending: false,
+                    sync_pending: false,
                     #[cfg(unix)]
                     directories_to_sync: rollout_directories_to_sync(&path)?,
                     meta: None,
@@ -1202,10 +1221,11 @@ impl RolloutRecorder {
         })?
     }
 
-    /// Flush all queued writes and wait until they are committed by the writer task.
+    /// Make queued writes visible. Completed and aborted turns and sealed realtime
+    /// events also require a disk sync before the caller can project them.
     ///
     /// If the first writer attempt fails, the writer drops and reopens the file handle before
-    /// retrying. This returns an error only when that retry also fails or the writer task is gone.
+    /// retrying. A failed sync remains pending for the next barrier.
     pub async fn flush(&self) -> std::io::Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx
@@ -1955,9 +1975,9 @@ struct RolloutWriterState {
     /// True until a newly created rollout is first materialized.
     deferred_creation: bool,
     pending_items: Vec<RolloutItem>,
-    /// A sealed V1 event requires a disk barrier, even if background append drained its item.
-    realtime_sync_pending: bool,
-    /// Directory entries to sync before acknowledging a realtime seal or shutdown.
+    /// A completed turn or realtime seal needs a disk barrier even after background append.
+    sync_pending: bool,
+    /// Directory entries to sync before acknowledging the first disk barrier.
     #[cfg(unix)]
     directories_to_sync: Vec<PathBuf>,
     meta: Option<SessionMeta>,
@@ -1997,9 +2017,16 @@ impl RolloutWriterState {
     }
 
     fn add_items(&mut self, items: Vec<RolloutItem>) {
-        self.realtime_sync_pending |= items
-            .iter()
-            .any(|item| item.realtime_observed_at_ms().is_some());
+        self.sync_pending |= items.iter().any(|item| {
+            item.realtime_observed_at_ms().is_some()
+                || matches!(
+                    item,
+                    RolloutItem::EventMsg {
+                        event: EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
+                        ..
+                    }
+                )
+        });
         self.pending_items.extend(items);
     }
 
@@ -2013,15 +2040,19 @@ impl RolloutWriterState {
     }
 
     async fn persist(&mut self) -> std::io::Result<()> {
-        self.write_pending_with_recovery("persist").await
+        self.write_barrier("persist").await
     }
 
     async fn flush(&mut self) -> std::io::Result<()> {
         if self.is_deferred() && self.pending_items.is_empty() {
             return Ok(());
         }
-        self.write_pending_with_recovery("flush").await?;
-        if self.realtime_sync_pending {
+        self.write_barrier("flush").await
+    }
+
+    async fn write_barrier(&mut self, operation: &str) -> std::io::Result<()> {
+        self.write_pending_with_recovery(operation).await?;
+        if self.sync_pending {
             self.sync_rollout().await?;
         }
         Ok(())
@@ -2050,7 +2081,7 @@ impl RolloutWriterState {
             }
             self.directories_to_sync.clear();
         }
-        self.realtime_sync_pending = false;
+        self.sync_pending = false;
         Ok(())
     }
 
@@ -2264,8 +2295,12 @@ pub async fn append_rollout_item_to_path(
     rollout_path: &Path,
     item: &RolloutItem,
 ) -> std::io::Result<()> {
-    let (_rollout_path, file, ordinal_state) =
-        open_rollout_for_append(rollout_path, /*writer_lock*/ None).await?;
+    let (_rollout_path, file, ordinal_state) = open_rollout_for_append(
+        rollout_path,
+        /*writer_lock*/ None,
+        /*checkpoint*/ None,
+    )
+    .await?;
     let ordinal = ordinal_state.current()?;
     let mut writer = JsonlWriter { file };
     writer.write_rollout_item(item, ordinal).await
@@ -2274,13 +2309,15 @@ pub async fn append_rollout_item_to_path(
 async fn open_rollout_for_append(
     path: &Path,
     writer_lock: Option<Arc<crate::WriterLockGuard>>,
+    checkpoint: Option<HistoryPosition>,
 ) -> std::io::Result<(PathBuf, tokio::fs::File, RolloutOrdinalState)> {
     let refresh_modified_time =
         !tokio::fs::try_exists(compression::plain_rollout_path(path)).await?;
-    let path = compression::materialize_rollout_for_append(path, writer_lock.clone()).await?;
-    let path_for_open = path.clone();
-    let (file, ordinal_state) = tokio::task::spawn_blocking(move || {
+    let requested = path.to_path_buf();
+    let (path, file, ordinal_state) = tokio::task::spawn_blocking(move || {
         let _writer_lock = writer_lock;
+        let path_for_open =
+            compression::materialize_rollout_with_checkpoint(&requested, checkpoint)?;
         let mut file = File::options()
             .read(true)
             .append(true)
@@ -2288,9 +2325,14 @@ async fn open_rollout_for_append(
         if refresh_modified_time {
             refresh_rollout_modified_time(&file)?;
         }
-        ensure_rollout_is_newline_terminated(&mut file)?;
-        let ordinal_state = ordinal_state_for_rollout(&mut file, path_for_open.as_path())?;
-        Ok::<_, std::io::Error>((file, ordinal_state))
+        let needs_newline = rollout_needs_newline_for_append(&mut file)?;
+        let ordinal_state =
+            ordinal_state_for_rollout(&mut file, path_for_open.as_path(), checkpoint)?;
+        if needs_newline {
+            file.write_all(b"\n")?;
+            file.flush()?;
+        }
+        Ok::<_, std::io::Error>((path_for_open, file, ordinal_state))
     })
     .await
     .map_err(IoError::other)??;
@@ -2305,15 +2347,15 @@ fn ensure_rollout_is_newline_terminated(file: &mut File) -> std::io::Result<()> 
     Ok(())
 }
 
-/// A terminal NUL has no following record to verify its ordinal against. Adding
-/// a separator and a new record could make that gap look like verified padding.
-/// Check before changing even the separator, including after a failed retry
-/// that already wrote whitespace. Escaped JSON NULs contain no literal zero.
+/// A literal NUL anywhere in the last nonblank record can indicate an interrupted
+/// write. Check before adding even a separator that could make a terminal gap
+/// look like interior padding. Escaped JSON NULs contain no literal zero.
 pub(crate) fn rollout_needs_newline_for_append(file: &mut File) -> std::io::Result<bool> {
     let len = file.metadata()?.len();
     let mut end = len;
     let mut needs_newline = false;
-    let mut buffer = [0; 4096];
+    let mut in_record = false;
+    let mut buffer = [0; 8192];
     while end > 0 {
         let start = end.saturating_sub(buffer.len() as u64);
         let chunk = &mut buffer[..(end - start) as usize];
@@ -2322,16 +2364,19 @@ pub(crate) fn rollout_needs_newline_for_append(file: &mut File) -> std::io::Resu
         if end == len {
             needs_newline = chunk.last() != Some(&b'\n');
         }
-        if let Some(index) = chunk
-            .iter()
-            .rposition(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-        {
+        let record = if in_record {
+            &chunk[..]
+        } else {
+            chunk.trim_ascii_end()
+        };
+        in_record |= !record.is_empty();
+        if let Some(index) = memchr::memrchr2(b'\n', 0, record) {
             if chunk[index] == 0 {
                 let offset = start + index as u64;
                 return Err(IoError::new(
                     std::io::ErrorKind::InvalidData,
                     format!(
-                        "refusing to append: unresolved rollout tail ends in NUL at byte {offset} (length {len}); preserve the original and verify a backup before recovery"
+                        "refusing to append: unresolved rollout tail contains NUL at byte {offset} (length {len}); preserve the original and verify a backup before recovery"
                     ),
                 ));
             }
