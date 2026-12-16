@@ -628,8 +628,8 @@ async fn accepted_permissions_survive_directory_change_before_notification() -> 
             fixture_errors(),
         );
         let returned = app
-            .primary_session_configured
-            .as_ref()
+            .root_session()
+            .await
             .expect("replacement session response");
         assert_eq!(
             Some(returned.thread_id),

@@ -264,7 +264,8 @@ impl App {
             self.forget_parked_root(owner.thread(thread_id));
             self.abort_thread_event_listener(thread_id);
             self.threads.pending_server_profiles.remove(&thread_id);
-            self.threads.overview
+            self.threads
+                .overview
                 .requested_permission_profiles
                 .remove(&thread_id);
         }

@@ -962,7 +962,9 @@ impl McpRuntime {
                 } else {
                     cached
                         .as_ref()
-                        .filter(|cached| cached.identity == *identity && cached.model.as_deref() == model)
+                        .filter(|cached| {
+                            cached.identity == *identity && cached.model.as_deref() == model
+                        })
                         .and_then(|cached| cached.binding.upgrade())
                 }
             };
@@ -2234,6 +2236,7 @@ mod tests {
         });
         let first = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -2249,6 +2252,7 @@ mod tests {
 
         let replacement = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -2257,6 +2261,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &replacement));
         let repeated = McpRuntime::binding_from_published_runtime(
             published,
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -2289,6 +2294,7 @@ mod tests {
         });
         let _binding = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -2305,6 +2311,7 @@ mod tests {
         assert!(
             McpRuntime::binding_from_published_runtime(
                 Arc::clone(&published),
+                /*model*/ None,
                 /*required_servers*/ &[],
                 /*required_plugins*/ &HashSet::new(),
             )

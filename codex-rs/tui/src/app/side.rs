@@ -745,7 +745,8 @@ impl App {
             .draft_cloud_environments
             .remove(&thread_id);
         self.threads.pending_server_profiles.remove(&thread_id);
-        self.threads.overview
+        self.threads
+            .overview
             .requested_permission_profiles
             .remove(&thread_id);
         self.threads.overview.activity.remove(&thread_id);
