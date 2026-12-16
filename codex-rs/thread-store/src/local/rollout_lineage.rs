@@ -2048,6 +2048,37 @@ async fn resolve_path_iteratively(
                         .is_none_or(|reference| reference.nth_user_message.is_none())
                 })
             {
+                // Check a repeated rollout ID using the same filename selection as full resolution.
+                if head.leading_reference.is_none()
+                    && let Some(base) = head.session_meta.meta.history_base
+                    && (base.thread_id == expected_rollout_id
+                        || pending_segments
+                            .iter()
+                            .any(|segment| segment.rollout_id == base.thread_id))
+                {
+                    if pending_segments.is_empty() {
+                        prefetched_paths = codex_rollout::prefetch_sibling_rollout_paths(
+                            &store.config.codex_home,
+                            &resolved_path,
+                            base.thread_id,
+                        )
+                        .await
+                        .unwrap_or_default();
+                    }
+                    let selected = resolve_indexed_rollout_path_by_id(
+                        store,
+                        base.thread_id,
+                        prefetched_paths.remove(&base.thread_id),
+                        &mut rollout_reference_index,
+                    )
+                    .await?;
+                    if selected
+                        .as_ref()
+                        .is_some_and(|path| active_paths.contains(path))
+                    {
+                        return Err(malformed_lineage(expected_thread_id, "cycle detected"));
+                    }
+                }
                 pending_segments.push(PendingLineageSegment {
                     thread_id: expected_thread_id,
                     rollout_id: expected_rollout_id,
