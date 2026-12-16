@@ -447,15 +447,17 @@ async fn find_thread_names_by_ids_skips_unusable_names_and_reads_across_chunks()
     let temp = TempDir::new()?;
     let path = session_index_path(temp.path());
     let renamed = ThreadId::new();
+    let cleared = ThreadId::new();
     let older = ThreadId::new();
     let missing = ThreadId::new();
     let mut contents = String::new();
     for (id, thread_name) in [
         (renamed, "original".to_string()),
+        (cleared, "previous name".to_string()),
         (older, "  older name  ".to_string()),
         (ThreadId::new(), "unrelated".repeat(/*n*/ 10_000)),
         (renamed, "  最新 café  ".to_string()),
-        (renamed, " \t ".to_string()),
+        (cleared, " \t ".to_string()),
     ] {
         let entry = SessionIndexEntry {
             id,
@@ -470,6 +472,8 @@ async fn find_thread_names_by_ids_skips_unusable_names_and_reads_across_chunks()
     std::fs::write(path, contents)?;
 
     for (ids, expected) in [
+        // A complete blank entry clears the name. Malformed records do not.
+        (HashSet::from([cleared]), HashMap::new()),
         (
             HashSet::from([renamed]),
             HashMap::from([(renamed, "最新 café".to_string())]),
@@ -482,7 +486,7 @@ async fn find_thread_names_by_ids_skips_unusable_names_and_reads_across_chunks()
             ]),
         ),
         (
-            HashSet::from([renamed, older, missing]),
+            HashSet::from([renamed, older, cleared, missing]),
             HashMap::from([
                 (renamed, "最新 café".to_string()),
                 (older, "older name".to_string()),
