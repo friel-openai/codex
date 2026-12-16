@@ -180,6 +180,7 @@ mod thread_queue;
 mod thread_read;
 mod thread_read_state;
 mod thread_resume;
+mod thread_resume_desktop_mcp;
 mod thread_revert;
 mod thread_sample;
 #[cfg(target_os = "linux")]
