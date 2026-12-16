@@ -168,8 +168,11 @@ impl Session {
         scope: RuntimeConfigRefresh,
         desktop: Option<&crate::config::DesktopMcpUpdate>,
     ) -> Result<Arc<Config>, ConfigRefreshOutcome> {
+        // A Desktop reload must merge the validated session registration,
+        // but compare the live owner against the original capture below.
+        let retained = desktop.map_or(&expected_config, |update| &update.next);
         let (mut config, mut outcome, rejection_kind) =
-            match expected_config.resolve_runtime_refresh(&next_config, scope) {
+            match retained.resolve_runtime_refresh(&next_config, scope) {
                 Ok(config) => (config, ConfigRefreshOutcome::Published, None),
                 Err(error) => {
                     let mut config = expected_config.as_ref().clone();
@@ -259,10 +262,11 @@ impl Session {
                 {
                     return Err(ConfigRefreshOutcome::Stale);
                 }
-                // Reload merges retained layers. A Desktop echo must not
-                // publish a different MCP registration from that merge.
+                // Reject changes outside the exact registration prepared for
+                // this owner, including changes from retained config layers.
                 if outcome != ConfigRefreshOutcome::Published
-                    || config.mcp_servers.get() != current.mcp_servers.get()
+                    || config.mcp_servers.get() != desktop.next.mcp_servers.get()
+                    || config.mcp_enterprise_managed_auth != current.mcp_enterprise_managed_auth
                     || desktop.validate_reload(&config).is_err()
                 {
                     return Err(ConfigRefreshOutcome::Rejected);
