@@ -154,6 +154,7 @@ async fn retries_same_model_after_early_close_with_incomplete_custom_tool_call()
     .await;
 
     let model_provider = ModelProviderInfo {
+        usage_url: None,
         name: "openai".into(),
         base_url: Some(format!("{}/v1", server.uri())),
         model_catalog_url: None,
