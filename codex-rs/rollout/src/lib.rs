@@ -14,6 +14,7 @@ mod maintenance;
 pub(crate) mod metadata;
 mod model_context;
 mod ordinal;
+pub use ordinal::check_rollout_checkpoint;
 pub use ordinal::rollout_ordinal_from_slice;
 mod path_identity;
 pub use path_identity::rollout_paths_match;
