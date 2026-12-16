@@ -926,8 +926,10 @@ async fn large_unmarked_paginated_history_uses_compatibility_reader_and_restarts
     file.read_to_string(&mut appended)?;
     assert!(appended.ends_with('\n'));
     for line in appended.lines() {
-        let RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) =
-            codex_rollout::parse_rollout_line(line)?.item
+        let RolloutItem::EventMsg {
+            event: EventMsg::ThreadSettingsApplied(event),
+            ..
+        } = codex_rollout::parse_rollout_line(line)?.item
         else {
             panic!("resume must only append the effective thread settings");
         };

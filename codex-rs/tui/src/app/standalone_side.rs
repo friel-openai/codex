@@ -33,21 +33,21 @@ impl App {
 
     pub(super) async fn start_standalone_side(
         app_server: &mut AppServerSession,
+        local_settings: &crate::local_settings::LocalSettings,
         config: Config,
         target_session: &SessionTarget,
         handoff_socket: Option<&Path>,
     ) -> Result<AppServerStartedThread> {
-        let local_settings = crate::local_settings::LocalSettings::from(&config);
         let mut side = match handoff_socket {
             Some(path) => {
                 app_server
-                    .import_fork_handoff(&local_settings, config, path)
+                    .import_fork_handoff(local_settings, config, path)
                     .await
             }
             None => {
                 app_server
                     .fork_side_thread(
-                        &local_settings,
+                        local_settings,
                         config,
                         /*workspace_roots*/ None,
                         target_session.thread_id,

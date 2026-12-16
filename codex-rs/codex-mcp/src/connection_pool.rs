@@ -135,6 +135,12 @@ struct Entry {
 /// Every strong reference must be consumed by `ConnectionLease::release`.
 struct LeaseOwners;
 
+/// Only the chat that starts a transport reports its startup duration.
+pub(crate) struct ConnectionAttempt {
+    pub(crate) result: Result<ManagedClient, StartupOutcomeError>,
+    pub(crate) measurement: Option<StartupMeasurement>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AcquisitionRole {
     Creator(Instant),
@@ -1260,7 +1266,9 @@ impl McpConnectionPool {
         tool_catalog_cache_context: Option<McpToolCatalogCacheContext>,
         cancellation: CancellationToken,
         start: impl Fn(CancellationToken, Option<CancellationToken>) -> ManagedClientFuture + Sync,
-    ) -> Result<ManagedClient, StartupOutcomeError> {
+    ) -> ConnectionAttempt {
+        let mut started_at = None;
+        let result = async {
         let (lease, role) = self
             .acquire_transport(
                 key,
@@ -1273,6 +1281,9 @@ impl McpConnectionPool {
             .or_cancel(&cancellation)
             .await
             .unwrap_or(Err(StartupOutcomeError::Cancelled))?;
+        if let AcquisitionRole::Creator(start) = role {
+            started_at = Some(start);
+        }
         let outcome = tokio::select! {
             outcome = lease.entry.client.clone() => Some(outcome),
             () = lease.entry.sharing_declined.cancelled(), if role == AcquisitionRole::Joiner => None,
@@ -1280,7 +1291,7 @@ impl McpConnectionPool {
         };
         match outcome {
             Some(Ok(mut client))
-                if role == AcquisitionRole::Creator
+                if matches!(role, AcquisitionRole::Creator(_))
                     || matches!(client.connection_sharing, ConnectionSharing::Negotiated) =>
             {
                 let shared_capabilities = lease
@@ -1312,13 +1323,19 @@ impl McpConnectionPool {
                     };
                 Ok(client)
             }
-            Some(Err(error)) if role == AcquisitionRole::Creator => Err(error),
+            Some(Err(error)) if matches!(role, AcquisitionRole::Creator(_)) => Err(error),
             _ => {
                 // Older or failed servers leave other chats to initialize privately
                 // with their own elicitation authority.
                 drop(lease);
+                started_at = Some(Instant::now());
                 start(cancellation, /*sharing_declined*/ None).await
             }
+        }
+        }.await;
+        ConnectionAttempt {
+            measurement: started_at.map(|start| StartupMeasurement::new(start, &result)),
+            result,
         }
     }
 
@@ -1368,6 +1385,7 @@ impl McpConnectionPool {
                 } else {
                     let startup_cancellation = CancellationToken::new();
                     let sharing_declined = CancellationToken::new();
+                    let started_at = Instant::now();
                     let client =
                         start(startup_cancellation.clone(), Some(sharing_declined.clone()));
                     // Startup belongs to the connection, including if its first chat is cancelled.
@@ -1385,7 +1403,7 @@ impl McpConnectionPool {
                         pool: Arc::downgrade(&self.transport_entries),
                     });
                     entries.push(Arc::downgrade(&entry));
-                    (entry, owner, AcquisitionRole::Creator)
+                    (entry, owner, AcquisitionRole::Creator(started_at))
                 };
                 let lease = Arc::new(ConnectionLease {
                     entry,
@@ -2070,6 +2088,7 @@ impl McpPooledBindingClient {
         let request_router = McpConnectionRequestRouter::default();
         request_router.register(&route);
         let client = AsyncManagedClient {
+            startup_warning_emitted: None,
             ema_authority: None,
             client: futures::future::ready(Ok((*managed).clone()))
                 .boxed()

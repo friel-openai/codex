@@ -2957,6 +2957,7 @@ mod tests {
             store.clone(),
             params,
             &[message("inherited")],
+            /*create_preparation*/ None,
             &mut guard,
         )
         .await

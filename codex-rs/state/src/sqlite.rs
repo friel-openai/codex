@@ -15,6 +15,7 @@ use crate::migrations::repair_frodex_agent_path_migration_collision;
 use crate::migrations::repair_frodex_goal_supervisor_state_migration;
 use crate::migrations::repair_legacy_recency_migration_version;
 use crate::migrations::run_migrations;
+use crate::migrations::state_migrations_are_current;
 use crate::runtime::recovery::RuntimeDbInitError;
 use crate::telemetry;
 use crate::telemetry::DbKind;
@@ -89,13 +90,25 @@ fn is_sqlite_writer_contention(error: &sqlx::Error) -> bool {
 
 async fn begin_runtime_migration_transaction<F>(
     pool: &SqlitePool,
+    migrator: &Migrator,
     mut on_contention: F,
 ) -> anyhow::Result<Transaction<'static, Sqlite>>
 where
     F: FnMut(),
 {
     loop {
-        match pool.begin_with("BEGIN IMMEDIATE").await {
+        let admission = async {
+            let mut snapshot = pool.begin().await?;
+            if state_migrations_are_current(&mut snapshot, migrator).await? {
+                return Ok(snapshot);
+            }
+            // Never upgrade a read snapshot while another writer may also be migrating.
+            // Recheck the ledger and perform all repairs under the same writer reservation.
+            snapshot.rollback().await?;
+            pool.begin_with("BEGIN IMMEDIATE").await
+        }
+        .await;
+        match admission {
             Ok(transaction) => return Ok(transaction),
             Err(error) if is_sqlite_writer_contention(&error) => {
                 on_contention();
@@ -118,7 +131,8 @@ where
 {
     ensure_transactional_migrations(migrator)?;
 
-    let mut transaction = begin_runtime_migration_transaction(pool, on_contention).await?;
+    let mut transaction =
+        begin_runtime_migration_transaction(pool, migrator, on_contention).await?;
     let migration_result = async {
         repair_frodex_goal_supervisor_state_migration(&mut transaction).await?;
         after_step(StateMigrationStep::GoalSupervisorCompatibility)?;
