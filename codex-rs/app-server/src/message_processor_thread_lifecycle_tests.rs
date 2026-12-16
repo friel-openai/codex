@@ -13,6 +13,7 @@ use tokio::sync::oneshot;
 use super::ConnectionSessionState;
 use super::MessageProcessor;
 use super::message_processor_tracing_tests::build_test_processor;
+use super::message_processor_tracing_tests::build_test_processor_with_sqlite;
 use super::message_processor_tracing_tests::read_response_from;
 use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::OutgoingEnvelope;
@@ -332,7 +333,12 @@ async fn disconnected_v2_child_lifecycle(
     let auth =
         AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
             .await?;
-    let (processor, mut outgoing) = build_test_processor(config, auth).await;
+    // A durable child must commit its first task to SQLite before publishing its ID.
+    let (processor, mut outgoing) = if ephemeral {
+        build_test_processor(config, auth).await
+    } else {
+        build_test_processor_with_sqlite(config, auth).await?
+    };
     let mut created = processor.thread_created_receiver();
     let owner_id = ConnectionId(1);
     let owner = Arc::new(ConnectionSessionState::new(ConnectionOrigin::WebSocket));
@@ -377,7 +383,8 @@ async fn disconnected_v2_child_lifecycle(
             Duration::from_secs(/*secs*/ 10),
             server.wait_for_request_count(/*count*/ 1),
         )
-        .await?;
+        .await
+        .context("parent did not request the spawn response")?;
 
         if let Some(observer) = observer {
             processor
@@ -387,7 +394,9 @@ async fn disconnected_v2_child_lifecycle(
             processor.connection_closed(owner_id, &owner).await;
         }
         release_spawn.send(()).expect("parent response is waiting");
-        let child_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv()).await??;
+        let child_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv())
+            .await
+            .context("spawn did not publish the child after disconnect")??;
         let child_runtime = Arc::downgrade(
             &processor
                 .thread_processor
@@ -442,7 +451,8 @@ async fn disconnected_v2_child_lifecycle(
             Duration::from_secs(/*secs*/ 10),
             server.wait_for_request_count(/*count*/ 2),
         )
-        .await?;
+        .await
+        .context("child did not request its first model response")?;
         release_spawn_completion
             .send(())
             .expect("spawn completion is waiting");
@@ -450,7 +460,8 @@ async fn disconnected_v2_child_lifecycle(
             Duration::from_secs(/*secs*/ 10),
             server.wait_for_request_count(/*count*/ 3),
         )
-        .await?;
+        .await
+        .context("parent did not continue after spawn")?;
 
         // The child must stay loaded until its turn completes.
         let premature_close = timeout(Duration::from_millis(/*millis*/ 1200), async {
@@ -636,7 +647,7 @@ decision = "prompt-user"
     let auth =
         AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
             .await?;
-    let (processor, mut outgoing) = build_test_processor(config, auth).await;
+    let (processor, mut outgoing) = build_test_processor_with_sqlite(config, auth).await?;
     let mut created = processor.thread_created_receiver();
     let incompatible_id = ConnectionId(1);
     let capable_id = ConnectionId(2);
@@ -689,7 +700,9 @@ decision = "prompt-user"
         .await;
         let _: TurnStartResponse =
             read_response_from(&mut outgoing, incompatible_id, /*request_id*/ 3).await;
-        let child_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv()).await??;
+        let child_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv())
+            .await
+            .context("spawn did not publish the child before approval routing")??;
 
         while outgoing.try_recv().is_ok() {}
         // Attach the initial client set before draining the child's queued approval.
