@@ -281,6 +281,61 @@ async fn failed_verification_preserves_other_selected_workers(replace: bool) {
     finish.notify_one();
 }
 
+#[test_case::test_case(false; "before_first_verification")]
+#[test_case::test_case(true; "verified_inherited_selection")]
+#[tokio::test]
+async fn identical_upsert_never_establishes_worker_eligibility(inherit: bool) {
+    let (session, turn) = make_session_and_context_with_config(|config| {
+        config.ephemeral = true;
+        config.active_project.trust_level = Some(TrustLevel::Trusted);
+    })
+    .await;
+    let session = Arc::new(session);
+    let turn = Arc::new(turn);
+    let id = "selected";
+    let worker = Arc::new(Worker::default());
+    let _server = worker.register(&session, id).await;
+    let mut selections = session.configured_environment_selections().await;
+    selections.push(TurnEnvironmentSelection {
+        environment_id: id.into(),
+        ..selections[0].clone()
+    });
+    let finish = begin_selected_turn(&session, &turn, &mut selections, /*cold_resume*/ false).await;
+    let cancelled = CancellationToken::new();
+    let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
+    if inherit {
+        let environments = &session.services.turn_environments;
+        let inherited = environments
+            .inherited_snapshot_now()
+            .child_default_secondaries(&environments.environment_manager());
+        assert_eq!(inherited.len(), 1);
+        environments
+            .begin_default_secondary_admissions_for_owner(
+                session.services.auth_manager.auth_owner(),
+                &selections,
+                &inherited,
+            )
+            .expect("inherited selection");
+        let step = capture().await.unwrap();
+        let message = request(&session, &turn, &step, id).await.unwrap_err();
+        assert!(
+            message.contains("is verified. The command was not run"),
+            "{message}"
+        );
+        let verified = capture().await.unwrap();
+        assert!(verified.environments.resolve_env(Some(id)).is_ok());
+    }
+    worker.upsert(&session, id, "Bearer test");
+    let step = capture().await.unwrap();
+    let message = request(&session, &turn, &step, id).await.unwrap_err();
+    assert!(
+        message.contains("registration is no longer current"),
+        "{message}"
+    );
+    assert_eq!(worker.starts.load(Ordering::SeqCst), 0);
+    finish.notify_one();
+}
+
 /// Each case ends with a change that must break the right to reverify.
 #[derive(Clone, Copy, PartialEq)]
 enum Change {
