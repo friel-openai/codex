@@ -34,7 +34,7 @@ pub(super) fn apply_compaction_edits(
                     .zip(edit.first_removed_message_id.as_ref())
                     .is_some_and(|(left, right)| left == right)
                     || (edit.first_removed_fingerprint.is_some()
-                        && rollback::counts_as_boundary(&item.item)
+                        && rollback::counts_as_boundary(item)
                         && Some(instruction_fingerprint(&item.item)?)
                             == edit.first_removed_fingerprint);
                 if matches {
@@ -74,7 +74,7 @@ pub(super) fn apply_compaction_edits(
                 && let Some(boundary) = replacement_history
                     .iter()
                     .rev()
-                    .filter(|item| rollback::counts_as_boundary(&item.item))
+                    .filter(|item| rollback::counts_as_boundary(item))
                     .take(usize::try_from(num_turns).unwrap_or(usize::MAX))
                     .last()
             {

@@ -4,6 +4,7 @@ use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ThreadSettingsAppliedEvent;
 use codex_protocol::protocol::ThreadSettingsSnapshot;
 use codex_rollout::InitialHistory;
 use codex_rollout::RolloutItem;
@@ -80,61 +81,64 @@ fn latest_persisted_resume_settings(history: &[RolloutItem]) -> Option<Persisted
                         .iter()
                         .rev()
                         .find_map(|item| match item {
-                            RolloutItem::EventMsg { event: EventMsg::ThreadSettingsApplied(event), .. } => {
-                                Some(&event.thread_settings)
+                            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
+                                Some(event)
                             }
                             _ => None,
                         })
                 });
-                Some(if let Some(settings) = updated_settings {
-                    PersistedResumeSettings {
-                        approval_policy: settings.approval_policy,
-                        approvals_reviewer: Some(settings.requested_approvals_reviewer.unwrap_or(settings.approvals_reviewer)),
-                        active_permission_profile: settings.active_permission_profile.clone(),
-                        // The owner-aware path above is the only source of raw grants.
-                        unnamed_permission_profile: unattributed_read_only_profile(&turn_context.permission_profile, turn_context.active_permission_profile.as_ref()),
-                    }
-                } else {
-                    PersistedResumeSettings {
-                        approval_policy: turn_context.approval_policy,
-                        approvals_reviewer: turn_context.approvals_reviewer.or_else(|| {
-                            history[..index].iter().rev().find_map(|item| match item {
-                                RolloutItem::TurnContext(turn_context) => {
-                                    turn_context.approvals_reviewer
-                                }
-                                RolloutItem::EventMsg { event: EventMsg::ThreadSettingsApplied(event), .. } => {
-                                    Some(event.thread_settings.requested_approvals_reviewer.unwrap_or(event.thread_settings.approvals_reviewer))
-                                }
-                                _ => None,
-                            })
-                        }),
-                        active_permission_profile: turn_context.active_permission_profile.clone(),
-                        unnamed_permission_profile: unattributed_read_only_profile(&turn_context.permission_profile, turn_context.active_permission_profile.as_ref()),
-                    }
+                if let Some(event) = updated_settings {
+                    return Some(unowned_resume_settings(event));
+                }
+                Some(PersistedResumeSettings {
+                    approval_policy: turn_context.approval_policy,
+                    approvals_reviewer: turn_context.approvals_reviewer.or_else(|| {
+                        history[..index].iter().rev().find_map(|item| match item {
+                            RolloutItem::TurnContext(turn_context) => {
+                                turn_context.approvals_reviewer
+                            }
+                            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => Some(
+                                event
+                                    .thread_settings
+                                    .requested_approvals_reviewer
+                                    .unwrap_or(event.thread_settings.approvals_reviewer),
+                            ),
+                            _ => None,
+                        })
+                    }),
+                    active_permission_profile: turn_context.active_permission_profile.clone(),
+                    unnamed_permission_profile: unattributed_read_only_profile(
+                        &turn_context.permission_profile,
+                        turn_context.active_permission_profile.as_ref(),
+                    ),
                 })
             }
-            RolloutItem::EventMsg { event: EventMsg::ThreadSettingsApplied(event), .. } => {
-                let settings = &event.thread_settings;
-                Some(PersistedResumeSettings {
-                    approval_policy: settings.approval_policy,
-                    approvals_reviewer: Some(
-                        settings
-                            .requested_approvals_reviewer
-                            .unwrap_or(settings.approvals_reviewer),
-                    ),
-                    active_permission_profile: settings.active_permission_profile.clone(),
-                    unnamed_permission_profile: if event.thread_id.is_none() {
-                        unattributed_read_only_profile(
-                            &settings.permission_profile,
-                            settings.active_permission_profile.as_ref(),
-                        )
-                    } else {
-                        None
-                    },
-                })
+            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
+                Some(unowned_resume_settings(event))
             }
             _ => None,
         })
+}
+
+fn unowned_resume_settings(event: &ThreadSettingsAppliedEvent) -> PersistedResumeSettings {
+    let settings = &event.thread_settings;
+    PersistedResumeSettings {
+        approval_policy: settings.approval_policy,
+        approvals_reviewer: Some(
+            settings
+                .requested_approvals_reviewer
+                .unwrap_or(settings.approvals_reviewer),
+        ),
+        active_permission_profile: settings.active_permission_profile.clone(),
+        unnamed_permission_profile: if event.thread_id.is_none() {
+            unattributed_read_only_profile(
+                &settings.permission_profile,
+                settings.active_permission_profile.as_ref(),
+            )
+        } else {
+            None
+        },
+    }
 }
 
 fn unattributed_read_only_profile(

@@ -57,6 +57,7 @@ use codex_rollout::RolloutRecorder;
 use codex_shell_command::shell_detect::ShellType;
 use codex_shell_command::shell_detect::detect_shell_type;
 use codex_utils_absolute_path::AbsolutePathBuf;
+use codex_utils_absolute_path::test_support::PathBufExt;
 use codex_utils_path_uri::LegacyAppPathString;
 use codex_utils_path_uri::PathUri;
 use core_test_support::responses;
@@ -1670,7 +1671,8 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
         .send_thread_start_request(ThreadStartParams {
             cwd: Some(workspace.to_string_lossy().into_owned()),
             permissions: named_start_workspace.then(|| ":workspace".to_string()),
-            runtime_workspace_roots: distinct_parent_worker.then(|| vec![workspace.clone()]),
+            runtime_workspace_roots: distinct_parent_worker
+                .then(|| vec![LegacyAppPathString::from_abs_path(&workspace)]),
             history_mode: distinct_parent_worker
                 .then_some(codex_app_server_protocol::ThreadHistoryMode::Paginated),
             sandbox: if explicit_start_workspace {
@@ -1912,7 +1914,10 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
             timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(request)).await??;
         assert_eq!(resumed.thread.id, root.id);
         if fresh_child_after_late_registration {
-            assert_eq!(resumed.runtime_workspace_roots, workspace_roots);
+            assert_eq!(
+                resumed.runtime_workspace_roots,
+                LegacyAppPathString::from_abs_paths(&workspace_roots)
+            );
             let worker = resumed
                 .thread
                 .environments
