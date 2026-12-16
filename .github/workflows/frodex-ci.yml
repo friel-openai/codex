@@ -114,27 +114,25 @@ jobs:
         working-directory: ${{ steps.projection.outputs.path }}
         run: PYTHONPATH=scripts python3 -m unittest test_frodex_package test_frodex_admission test_frodex_package_smoke test_frodex_six_tool_smoke
 
-      - name: Configure rusty_v8 artifacts
+      - name: Stage the projected V8 setup action
         shell: bash
         env:
-          TARGET: x86_64-unknown-linux-gnu
-          PYTHONPATH: ${{ steps.projection.outputs.path }}/scripts
+          PROJECTION: ${{ steps.projection.outputs.path }}
         run: |
           set -euo pipefail
-          python3 -B - <<'PY'
-          import os
-          from pathlib import Path
-          from codex_package.targets import TARGET_SPECS
-          from codex_package.v8 import fetch_codex_v8_artifacts
+          # The release action reads the version and checksums relative to
+          # GITHUB_WORKSPACE, which contains only the definitions in CI.
+          mkdir -p .github/actions third_party
+          cp -R "$PROJECTION/.github/actions/setup-rusty-v8" .github/actions/
+          ln -s "$PROJECTION/.github/scripts/rusty_v8_bazel.py" .github/scripts/rusty_v8_bazel.py
+          ln -s "$PROJECTION/third_party/v8" third_party/v8
 
-          artifacts = fetch_codex_v8_artifacts(
-              TARGET_SPECS[os.environ["TARGET"]],
-              cache_root=Path(os.environ["RUNNER_TEMP"]) / "rusty_v8",
-          )
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
-              output.write(f"RUSTY_V8_ARCHIVE={artifacts.archive}\n")
-              output.write(f"RUSTY_V8_SRC_BINDING_PATH={artifacts.binding}\n")
-          PY
+      - name: Configure rusty_v8 artifacts
+        uses: ./.github/actions/setup-rusty-v8
+        env:
+          PYTHONPATH: ${{ steps.projection.outputs.path }}/.github/scripts
+        with:
+          target: x86_64-unknown-linux-gnu
 
       - uses: facebook/install-dotslash@1e4e7b3e07eaca387acb98f1d4720e0bee8dbb6a # v2
 
