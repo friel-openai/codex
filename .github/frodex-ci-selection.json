@@ -19,6 +19,7 @@
       "tests": [
         "protocol::event_mapping::tests::collab_spawn_end_preserves_receiver_agent_metadata",
         "protocol::thread_history::tests::changed_rollout_inter_agent_communication_reports_new_item_snapshot",
+        "protocol::thread_history::tests::paginated_message_times_do_not_transfer_to_a_synthetic_legacy_id",
         "protocol::thread_history::tests::reconstructs_typed_inter_agent_communication",
         "protocol::v2::tests::thread_item_accepts_legacy_raw_response_item",
         "schema_fixtures_tests::experimental_precomputed_exports_match_generated",

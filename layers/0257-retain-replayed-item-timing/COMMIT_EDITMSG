@@ -1,0 +1,3 @@
+Keep saved item timestamps when replaying paginated history
+
+Paginated history uses the recorded item ID. Legacy history can assign a synthetic ID to a different message, so only the paginated reader can attach these times by ID.
