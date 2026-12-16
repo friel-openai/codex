@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 643c4875b3778cd400df44995187c54558dcbb2a..774ba34e10331507cc5041d7e826049703e0f295 100644
+index 6502ddca014ee9056ecc3910600f03fb067c18aa..1df0caa984ac097b94bf5861c01234a4b8620ee2 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2391,7 +2391,7 @@ impl ThreadRequestProcessor {
+@@ -2479,7 +2479,7 @@ impl ThreadRequestProcessor {
                          "archive failed for thread {thread_id}; prior archived identities were retired, but runtime shutdown reported an error: {cleanup_err}"
                      );
                  }
@@ -11,7 +11,7 @@ index 643c4875b3778cd400df44995187c54558dcbb2a..774ba34e10331507cc5041d7e8260497
              }
          };
          let mut current_agent_ids_to_evict = already_archived_thread_ids;
-@@ -7279,6 +7279,28 @@ impl ThreadRequestProcessor {
+@@ -7356,6 +7356,28 @@ impl ThreadRequestProcessor {
          &self,
          stored_thread: &StoredThread,
      ) -> Result<(), JSONRPCErrorError> {
@@ -446,10 +446,10 @@ index e53ac994244cee8a31359134572e571419ce94b0..8ddf76a2d9e8bcfc50565d82da07003e
  async fn worker_skips_existing_compressed_archived_rollouts() -> anyhow::Result<()> {
      let home = TempDir::new()?;
 diff --git a/codex-rs/rollout/src/list.rs b/codex-rs/rollout/src/list.rs
-index 4e1b21361ace20f95b84525b82046e7837cd3fd4..90f59c31dfde68e6aff15eb4bf9bd9d1d825df02 100644
+index 9486463dbb7638448928536e685cbf9ba56be179..5fdba437aa1b90e932d5ebd044c8cd4526d4718f 100644
 --- a/codex-rs/rollout/src/list.rs
 +++ b/codex-rs/rollout/src/list.rs
-@@ -1267,12 +1267,12 @@ async fn select_thread_candidates(
+@@ -1261,12 +1261,12 @@ async fn select_thread_candidates(
                  continue;
              }
          }
@@ -976,10 +976,10 @@ index 06c5330733b15d575fc99641ebe1006844e8b1ba..247c9cf657466ffa76d41075fbacd6e2
  mod tests {
      use std::time::Duration;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index eeb3e41f4041d50f09f7d62e5edb18a44d9199ee..c238329bfd7df5089f0046d7d637368e7680de3d 100644
+index 1098eabacd60cd892dfbf4592ea88e118bbd8f87..5b3ba9fc07dccba53013abe9aecb745c12c69866 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1854,8 +1854,6 @@ impl ThreadStore for LocalThreadStore {
+@@ -1860,8 +1860,6 @@ impl ThreadStore for LocalThreadStore {
 
      fn archive_thread(&self, params: ArchiveThreadParams) -> ThreadStoreFuture<'_, ()> {
          Box::pin(async move {
@@ -988,7 +988,7 @@ index eeb3e41f4041d50f09f7d62e5edb18a44d9199ee..c238329bfd7df5089f0046d7d637368e
              archive_thread::archive_threads(
                  self,
                  ArchiveThreadsParams {
-@@ -1872,12 +1870,7 @@ impl ThreadStore for LocalThreadStore {
+@@ -1878,12 +1876,7 @@ impl ThreadStore for LocalThreadStore {
          &self,
          params: ArchiveThreadsParams,
      ) -> ThreadStoreFuture<'_, Vec<ThreadId>> {
@@ -2503,10 +2503,10 @@ index 9a515fe5b4cca172edaa36aa1adeae3928e80a1a..59c7827851332d3cc3b9ca224785379d
              }
              None => {
 diff --git a/codex-rs/tui/src/session_archive_commands_tests.rs b/codex-rs/tui/src/session_archive_commands_tests.rs
-index 18657465d040b1b81b78c1bbf71681aa4a6ca7ff..8b27bbd1651e4b35058c9825280043a46a0e8f98 100644
+index e8edaad8aee55f965ca29167c1b7249787a61872..7f46a4d83caf8e27ef70fef7e5f6137fc8e96510 100644
 --- a/codex-rs/tui/src/session_archive_commands_tests.rs
 +++ b/codex-rs/tui/src/session_archive_commands_tests.rs
-@@ -504,12 +504,35 @@ async fn queues_non_interactive_and_custom_sessions_by_server_label() -> color_e
+@@ -623,12 +623,35 @@ async fn queues_non_interactive_and_custom_sessions_by_server_label() -> color_e
          /*archived*/ false,
      );
      custom_metadata.source = serde_json::to_string(&custom_source)?;
@@ -2544,7 +2544,7 @@ index 18657465d040b1b81b78c1bbf71681aa4a6ca7ff..8b27bbd1651e4b35058c9825280043a4
      let (resolved_custom_thread_id, _) = run_session_queue_action_with_app_server(
          &mut app_server,
          config.codex_home.as_path(),
-@@ -518,11 +541,21 @@ async fn queues_non_interactive_and_custom_sessions_by_server_label() -> color_e
+@@ -637,11 +660,21 @@ async fn queues_non_interactive_and_custom_sessions_by_server_label() -> color_e
          "custom-client-message-id",
      )
      .await?;

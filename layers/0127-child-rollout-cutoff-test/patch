@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 50825dd1beed42f30d230be88d414595e57cd990..349ff9cd002e21b77c0b3d2bb429bde9c6779684 100644
+index 3dc37496c6233df4d41ee3076b7f910cf71dca8b..856cbd93042d8be50c276393dfae4f96c6473b12 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -14476,7 +14476,11 @@ async fn child_source_snapshot_revalidates_cutoff_and_selected_root() {
+@@ -14621,7 +14621,11 @@ async fn child_source_snapshot_revalidates_cutoff_and_selected_root() {
      let cutoff = history_position(&fixture.middle, fixture.middle_id, 7);
      let original = fs::read_to_string(&fixture.root).unwrap();
      let (_, continuation) = original.split_once('\n').unwrap();

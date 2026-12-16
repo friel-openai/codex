@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 39cf628d0101b498009552638524626758c2195d..d537499e15485d384ce974e5af8e5b2ec98a7b8a 100644
+index 58b964bd615834e494a7b8ddc3da2b2a86a601ea..f3f50e4ecf843abb279efc4622c0e33ca3692010 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -8640,10 +8640,8 @@ impl ThreadRequestProcessor {
+@@ -8709,10 +8709,8 @@ impl ThreadRequestProcessor {
          )
          .await?;
          if session_configured.rollout_path.is_some() {
@@ -14,7 +14,7 @@ index 39cf628d0101b498009552638524626758c2195d..d537499e15485d384ce974e5af8e5b2e
              } else {
                  preview_from_rollout_items(&response_history_items)
              };
-@@ -8754,10 +8752,8 @@ impl ThreadRequestProcessor {
+@@ -8823,10 +8821,8 @@ impl ThreadRequestProcessor {
                  &config_snapshot,
                  /*path*/ None,
              );
@@ -61,10 +61,10 @@ index 5fb44c23da0fe9374604cbff2a03fbf21ec9f493..5c24c3a6563b64c7c0c4bc07528d4280
          let mut copied = model_context::load_full_for_fork(lineage.clone(), history_base).await?;
          if let Some(RolloutItem::SessionMeta(meta)) = copied.first_mut() {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 296d4c65ec236c493356dc51f263e7ec0f4e176f..69296b6f5e7f6cc8cad4ae7116c332c222df17e8 100644
+index c071845afd5f43d9462402984b0b8601884bbc64..465d09f360ed5c62813514fb1c34d97178c890c3 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -401,6 +401,25 @@ async fn source_backed_turns(
+@@ -420,6 +420,25 @@ async fn source_backed_turns(
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);
@@ -91,10 +91,10 @@ index 296d4c65ec236c493356dc51f263e7ec0f4e176f..69296b6f5e7f6cc8cad4ae7116c332c2
      if initial.is_empty() && !scan.attached {
          if graph.lineage.segments().len() > 900 {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 93dcc226a3fe5d8596589165e6411dbc0edcf51e..726128610aae065be7138879dcba3918c2ee5029 100644
+index b766c2eaa35921e5a20a98855f97851abf2e3d11..bc791772cc3240035f278243c052da91b87d47d7 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -10414,6 +10414,48 @@ async fn complete_root_search_preserves_latest_visible_duplicate_turn() {
+@@ -10559,6 +10559,48 @@ async fn complete_root_search_preserves_latest_visible_duplicate_turn() {
      assert_eq!(cursor.rollout_ordinal, 4);
  }
 
@@ -188,10 +188,10 @@ index 2da91082513d00f5d5f175892ee3ae90e57e529d..ebe3319f012739671ce72a1baba26227
          && lineage.segments().len() == 1
          && !lineage.segments()[0].filters_items()
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index b65a16bd2db520bd580e7c7f11482acfd34d4f2c..fee34c9d672d7a26f7fdb42988d15661c1a9f606 100644
+index 68a0ae034248ae88bf544716892cb932d76f81cb..fda6b443172714c4cd77091aacbe19b110a5e8cc 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -3316,6 +3316,76 @@ async fn paginated_fork_without_response_history_reuses_bounded_model_context()
+@@ -3325,6 +3325,76 @@ async fn paginated_fork_without_response_history_reuses_bounded_model_context()
      ));
  }
 
@@ -268,7 +268,7 @@ index b65a16bd2db520bd580e7c7f11482acfd34d4f2c..fee34c9d672d7a26f7fdb42988d15661
  #[tokio::test]
  async fn segmented_paginated_explicit_fork_fails_closed_without_a_recent_checkpoint() {
      let home = TempDir::new().expect("temp dir");
-@@ -4655,6 +4725,58 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
+@@ -4664,6 +4734,58 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
      }
  }
 

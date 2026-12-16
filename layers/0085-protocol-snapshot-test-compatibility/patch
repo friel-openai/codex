@@ -1,8 +1,8 @@
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
-index d7d8abd0b165b427e33d0057c6d118fddadd9d4a..eb66250cc4f5d2ded9c1962e4a97e044d73559b9 100644
+index d851870f1cf54dadbeca2f8f8a12f818f2c4c689..a5885753d6faca1f4d358123ecf06ccbce1c8e4c 100644
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
-@@ -5350,6 +5350,7 @@ mod tests {
+@@ -5376,6 +5376,7 @@ mod tests {
              service_tier: None,
              approval_policy: AskForApproval::OnRequest,
              approvals_reviewer: ApprovalsReviewer::User,

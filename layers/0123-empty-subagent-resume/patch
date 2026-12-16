@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 9173841edc936d49577b0e43487ac704540ce088..b1c575daed02a4bad59b596d94e2c6aeeda4a0a7 100644
+index e6024d2881129ac6b021b5c059298051ddd770e4..b5cd52995ae61bff8aebd39517a2d47f20312c4f 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -6845,9 +6845,13 @@ impl ThreadRequestProcessor {
+@@ -6913,9 +6913,13 @@ impl ThreadRequestProcessor {
                      })
                      .filter(|turn_id| !turn_id.is_empty())
                      .filter(|_| !paginated_resume || thread.forked_from_id.is_none());

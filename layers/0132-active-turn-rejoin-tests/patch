@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index a597011759d74ba2324f101e3b7dab2fdee515d9..dc1c093bf397e44cac1014ead388ddbe85c79a05 100644
+index b34fd0699b7910059698f7c3a49d804a51ccb248..374359a692c78bd95d66927a5263d6d997ec2241 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -4099,6 +4099,123 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_supervi
+@@ -4108,6 +4108,123 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_supervi
      Ok(())
  }
 

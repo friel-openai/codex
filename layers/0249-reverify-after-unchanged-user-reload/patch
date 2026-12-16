@@ -339,10 +339,10 @@ index bdadb9e01556bc4808005ece96b810d4e8ab566b..44271a51601a5edaf6bf0800f52186af
          | Interruption::ReplacedRegistration => {
              assert!(retry.is_err(), "a revoked selection cannot be reverified");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index b923fc5668bd279e26d6dcd447a6b5942eeafd3a..03413eaafa54ce419f6eb6e8ce7cde7f7370affb 100644
+index d70b7eb15c82a802f98517dd146b00859ab7eb25..d5de601aeebde4be172142e9c22bad227e9fa877 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -541,6 +541,8 @@ pub enum McpRefreshReason {
+@@ -543,6 +543,8 @@ pub enum McpRefreshReason {
      TaskStartedExecutorDiscovery,
      TurnStartContributorPreparedMcp,
      UserConfigFilesReloaded,
@@ -351,7 +351,7 @@ index b923fc5668bd279e26d6dcd447a6b5942eeafd3a..03413eaafa54ce419f6eb6e8ce7cde7f
      UserConfigReloaded,
      /// Links to the field-level diff logged when the installed plugin cache changed.
      InstalledPluginMetadata(uuid::Uuid),
-@@ -588,6 +590,7 @@ impl McpRefreshReason {
+@@ -590,6 +592,7 @@ impl McpRefreshReason {
              Self::TaskStartedExecutorDiscovery => "task_started_executor_discovery",
              Self::TurnStartContributorPreparedMcp => "turn_start_contributor_prepared_mcp",
              Self::UserConfigFilesReloaded => "user_config_files_reloaded",

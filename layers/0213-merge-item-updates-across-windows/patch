@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 0b3583fc3d9193166e7856810751bf2556b3d53c..c13ac06562d1e68eb1952791a50e76bec941447f 100644
+index 240703588773ef1405bad8cc15ab50cfafae9205..aba8006c8c21424856651ca1c3761634d0aedc78 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -294,14 +294,23 @@ fn latest_summary_id(items: &HashMap<String, AggregateItem>, kind: SummaryKind)
+@@ -313,14 +313,23 @@ fn latest_summary_id(items: &HashMap<String, AggregateItem>, kind: SummaryKind)
          .map(|(id, _)| id.clone())
  }
 
@@ -32,7 +32,7 @@ index 0b3583fc3d9193166e7856810751bf2556b3d53c..c13ac06562d1e68eb1952791a50e76be
      for event in events {
          match event {
              SourceTurnEvent::Turn(ordinal, owner, turn) => {
-@@ -408,6 +417,75 @@ fn reduce_aggregate_sources(
+@@ -427,6 +436,75 @@ fn reduce_aggregate_sources(
              }
          }
      }
@@ -108,7 +108,7 @@ index 0b3583fc3d9193166e7856810751bf2556b3d53c..c13ac06562d1e68eb1952791a50e76be
      Ok((turns, items))
  }
 
-@@ -638,22 +716,15 @@ async fn turns_from_sources(
+@@ -657,22 +735,15 @@ async fn turns_from_sources(
                  repeated.insert(anchor.item_id.clone());
              }
          }
@@ -135,7 +135,7 @@ index 0b3583fc3d9193166e7856810751bf2556b3d53c..c13ac06562d1e68eb1952791a50e76be
      } else {
          (initial, HashMap::new())
      };
-@@ -1376,7 +1447,7 @@ async fn items_from_sources(
+@@ -1396,7 +1467,7 @@ async fn items_from_sources(
              "position outside or ambiguous in thread lineage",
          ));
      }
@@ -144,7 +144,7 @@ index 0b3583fc3d9193166e7856810751bf2556b3d53c..c13ac06562d1e68eb1952791a50e76be
      let mut expected_items = None;
      let mut shortened = false;
      let selected_turns: HashSet<String> = if let Some(turns) = requested_turns {
-@@ -1460,24 +1531,20 @@ async fn items_from_sources(
+@@ -1480,24 +1551,20 @@ async fn items_from_sources(
                  count += 1;
              }
          }
@@ -178,7 +178,7 @@ index 0b3583fc3d9193166e7856810751bf2556b3d53c..c13ac06562d1e68eb1952791a50e76be
              }
              bytes = bytes.saturating_add(size);
              count += 1;
-@@ -1486,13 +1553,10 @@ async fn items_from_sources(
+@@ -1506,13 +1573,10 @@ async fn items_from_sources(
                  .or_default()
                  .insert(item.to_owned());
          }
@@ -193,7 +193,7 @@ index 0b3583fc3d9193166e7856810751bf2556b3d53c..c13ac06562d1e68eb1952791a50e76be
      if selected_turns.is_empty() {
          if scan.anchors.is_empty() && root.anchors.is_empty() && !scan.attached && !scan.subagent {
              return Ok(None);
-@@ -1526,30 +1590,9 @@ async fn items_from_sources(
+@@ -1546,30 +1610,9 @@ async fn items_from_sources(
              return Ok(None);
          }
      }
@@ -228,10 +228,10 @@ index 0b3583fc3d9193166e7856810751bf2556b3d53c..c13ac06562d1e68eb1952791a50e76be
          return Err(ThreadStoreError::Conflict {
              message: "selected item page disagrees with source identities".to_string(),
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 2420582c7f8e66b3a0763221524a0f3558761ef5..8b8c4a88fa0f94f2921c8f0ae73476919793972f 100644
+index 0c0cfffbdaf1ea79e9eaaf1940befa541dc21306..e346599b4c4afcd0ec0b5259412adac57b6cc322 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -701,6 +701,117 @@ async fn complete_fork_checks_projection_conflicts_past_forty_thousand_rows() {
+@@ -846,6 +846,117 @@ async fn complete_fork_checks_projection_conflicts_past_forty_thousand_rows() {
      ));
  }
 
@@ -349,7 +349,7 @@ index 2420582c7f8e66b3a0763221524a0f3558761ef5..8b8c4a88fa0f94f2921c8f0ae7347691
  #[tokio::test]
  async fn complete_fork_rejects_an_indivisible_oversized_item() {
      let (_home, store, id, root, _) = source_item_race_fixture().await;
-@@ -721,7 +832,7 @@ async fn complete_fork_rejects_an_indivisible_oversized_item() {
+@@ -866,7 +977,7 @@ async fn complete_fork_rejects_an_indivisible_oversized_item() {
  }
 
  #[tokio::test]
@@ -358,7 +358,7 @@ index 2420582c7f8e66b3a0763221524a0f3558761ef5..8b8c4a88fa0f94f2921c8f0ae7347691
      let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
      let predecessor_id = ThreadId::new();
      let predecessor = selected_rollout_path(home.path(), thread_id, predecessor_id);
-@@ -745,12 +856,10 @@ async fn source_full_turn_batch_falls_back_when_combined_sources_exceed_limit()
+@@ -890,12 +1001,10 @@ async fn source_full_turn_batch_falls_back_when_combined_sources_exceed_limit()
          );
      }
      let ids = ["older".to_string(), "newer".to_string()];
@@ -375,7 +375,7 @@ index 2420582c7f8e66b3a0763221524a0f3558761ef5..8b8c4a88fa0f94f2921c8f0ae7347691
      for turn in ["older", "newer"] {
          let page = store
              .list_items(item_params(
-@@ -769,6 +878,7 @@ async fn source_full_turn_batch_falls_back_when_combined_sources_exceed_limit()
+@@ -914,6 +1023,7 @@ async fn source_full_turn_batch_falls_back_when_combined_sources_exceed_limit()
                  .collect::<Vec<_>>()
          );
          assert!(page.next_cursor.is_none());
@@ -383,7 +383,7 @@ index 2420582c7f8e66b3a0763221524a0f3558761ef5..8b8c4a88fa0f94f2921c8f0ae7347691
      }
  }
 
-@@ -7452,7 +7562,8 @@ async fn source_index_survives_append_during_revalidation() {
+@@ -7597,7 +7707,8 @@ async fn source_index_survives_append_during_revalidation() {
          &graph,
          &scan,
          ["turn".to_string()].into_iter().collect(),
@@ -393,7 +393,7 @@ index 2420582c7f8e66b3a0763221524a0f3558761ef5..8b8c4a88fa0f94f2921c8f0ae7347691
          root_scan.root_snapshot.as_ref(),
      )
      .await
-@@ -8844,7 +8955,8 @@ async fn source_item_scans_share_the_same_root_prefix_during_append() {
+@@ -8989,7 +9100,8 @@ async fn source_item_scans_share_the_same_root_prefix_during_append() {
          &graph,
          &scan,
          ["turn".to_string()].into_iter().collect(),

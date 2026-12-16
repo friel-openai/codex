@@ -172,10 +172,10 @@ index c82c560988bacf46173af4e4f5e70174e59564ea..e1a835592f609ea98f698225e89ba284
  fn next_turn_reprojection_is_not_claimed_by_prewarm() {
      let refresh = McpRefresh::new();
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b0af4e48f 100644
+index 1e929c574302b80ebb0f39c96c12100a574477e5..165e1142317089bdbc4c78c878633bde8d8cf2bd 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
-@@ -218,6 +218,26 @@ impl Session {
+@@ -223,6 +223,26 @@ impl Session {
          self.services.mcp_runtime.validate_required_servers().await
      }
 
@@ -202,7 +202,7 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
      /// Adds effective executor-owned configuration from this exact thread snapshot.
      pub(super) fn project_selected_environment_mcp_servers<'a>(
          &'a self,
-@@ -227,6 +247,7 @@ impl Session {
+@@ -232,6 +252,7 @@ impl Session {
          projection_future: BoxFuture<'a, McpRuntimeProjection>,
      ) -> BoxFuture<'a, Option<McpRuntimeProjection>> {
          Box::pin(async move {
@@ -210,7 +210,7 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
              let skip_executor_discovery = self.isolation
                  == codex_extension_api::SessionIsolation::Isolated
                  || self
-@@ -252,6 +273,7 @@ impl Session {
+@@ -257,6 +278,7 @@ impl Session {
                      projection_future.inspect(|_| projection_done.notify_one()),
                      self.discover_selected_environment_mcp_servers(
                          environments,
@@ -218,7 +218,7 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
                          reload_admitted_workers,
                          timeout_start_future
                      )
-@@ -316,9 +338,7 @@ impl Session {
+@@ -321,9 +343,7 @@ impl Session {
                          )
                          .await
                      else {
@@ -229,7 +229,7 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
                          return None;
                      };
                      if servers.iter().all(|(_, server)| !server.enabled) {
-@@ -552,6 +572,7 @@ impl Session {
+@@ -557,6 +577,7 @@ impl Session {
      async fn discover_selected_environment_mcp_servers<'a>(
          &self,
          environments: &'a TurnEnvironmentSnapshot,
@@ -237,7 +237,7 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
          reload_admitted_workers: bool,
          timeout_start: impl Future<Output = ()> + Clone,
      ) -> Vec<ExecutorMcpServers<'a>> {
-@@ -616,9 +637,7 @@ impl Session {
+@@ -621,9 +642,7 @@ impl Session {
                          "failed to discover executor-local MCP servers"
                      );
                      if let Some(recovery) = &selected.initial_recovery {
@@ -248,7 +248,7 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
                      }
                      continue;
                  }
-@@ -663,6 +682,28 @@ impl Session {
+@@ -668,6 +687,28 @@ impl Session {
              .turn_environments()
              .filter_map(|selected| selected.initial_recovery.clone())
              .collect::<Vec<_>>();
@@ -277,7 +277,7 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
          let reservation = if guarded_recoveries.is_empty() {
              None
          } else {
-@@ -671,9 +712,7 @@ impl Session {
+@@ -676,9 +717,7 @@ impl Session {
                  .mcp_runtime
                  .reserve_publication_if(|| !self.mcp_refresh.is_pending())
              else {
@@ -288,7 +288,7 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
                  return McpPublishOutcome::NotPublished;
              };
              Some(reservation)
-@@ -716,9 +755,6 @@ impl Session {
+@@ -721,9 +760,6 @@ impl Session {
                      .environment()
                      .with_dispatch_admission(reservation.dispatch_admission())
                  else {
@@ -298,7 +298,7 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
                      return McpPublishOutcome::NotPublished;
                  };
                  guarded.insert(
-@@ -745,9 +781,7 @@ impl Session {
+@@ -750,9 +786,7 @@ impl Session {
              })
              .await;
          if !published {
@@ -309,7 +309,7 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
              return McpPublishOutcome::NotPublished;
          }
          if !pending_recoveries.is_empty() {
-@@ -792,9 +826,7 @@ impl Session {
+@@ -797,9 +831,7 @@ impl Session {
                  })
              });
              if !valid {
@@ -321,26 +321,29 @@ index a4ca698ea49957f8925ddd2bf1905e4f40978e7f..cc641411a1e55964910ece765812429b
              }
              // A recovered worker changes the catalog the fork inherited from its parent.
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 0f6d961bb49f7f87739ee6a89834d3bc70a945f9..113849f6be9bb0eac10715e30ebd234d11245441 100644
+index 6db3df344a3f133d6709e696c9a80f5fde05fbf6..9bd9c3f99c2fdb1ee42a916673c84fdf98e1f4f5 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -5736,14 +5736,25 @@ impl Session {
+@@ -5830,16 +5830,28 @@ impl Session {
          required_servers: &[String],
          required_plugins: &HashSet<String>,
      ) -> CodexResult<Arc<StepContext>> {
--        let step_context = self
+-        let preparation_id = PreparationId::reserve(&turn_context);
+-        let (step_context, timing) = self
 -            .capture_step_context_inner(
 -                turn_context,
-+        let capture = || {
++        let capture = |preparation_id| {
 +            self.capture_step_context_inner(
 +                Arc::clone(&turn_context),
                  cancellation_token,
                  required_servers,
                  required_plugins,
+                 preparation_id,
              )
 -            .await?;
 +        };
-+        let mut step_context = capture().await?;
++        let mut preparation_id = PreparationId::reserve(&turn_context);
++        let (mut step_context, mut timing) = capture(preparation_id).await?;
 +        // MCP publication follows instruction discovery. A worker revoked in
 +        // between must not appear in the next prompt as ready. Recapture once;
 +        // repeated churn cannot block local work, and dispatch still checks
@@ -349,16 +352,17 @@ index 0f6d961bb49f7f87739ee6a89834d3bc70a945f9..113849f6be9bb0eac10715e30ebd234d
 +            matches!(slot, crate::environment_selection::TurnEnvironmentState::Ready(worker)
 +                if worker.initial_recovery.as_ref().is_some_and(|r| r.cancellation().is_cancelled()))
 +        }) {
-+            step_context = capture().await?;
++            preparation_id = PreparationId::reserve(&turn_context);
++            (step_context, timing) = capture(preparation_id).await?;
 +        }
-         self.set_last_known_step_context(&step_context).await;
+         self.retain_step_context(&step_context, preparation_id.map(|id| (id, &timing)))
+             .await;
          Ok(step_context)
-     }
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 59a267d127f6773fc993224ebeec7414b686ddec..275e9d582fa9c6f2bcbd38391f63840cf3a4f226 100644
+index 8eec33e4eb6b3407ef7610bd4d4048b9bfa47ecb..71c1ac0cc19dbde0f18cadcf54f1ca1c07234028 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -518,6 +518,8 @@ pub enum McpRefreshReason {
+@@ -520,6 +520,8 @@ pub enum McpRefreshReason {
      ExtensionCatalogChanged,
      HardRefreshCodexAppsTools,
      MarketplaceUpgraded,
@@ -367,7 +371,7 @@ index 59a267d127f6773fc993224ebeec7414b686ddec..275e9d582fa9c6f2bcbd38391f63840c
      McpConfigReloaded,
      McpOAuthLoginCompleted,
      NonCuratedPluginCacheRefreshed,
-@@ -563,6 +565,7 @@ impl McpRefreshReason {
+@@ -565,6 +567,7 @@ impl McpRefreshReason {
              Self::ExtensionCatalogChanged => "extension_catalog_changed",
              Self::HardRefreshCodexAppsTools => "hard_refresh_codex_apps_tools",
              Self::MarketplaceUpgraded => "marketplace_upgraded",

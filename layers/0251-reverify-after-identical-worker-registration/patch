@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 557b8239cab44cc2da7da8fe0eb9f374ceb25ca2..df6667423369fa570e9d8a33a8cea34913f701af 100644
+index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb4183d893881 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -4,6 +4,7 @@ use std::fmt;
@@ -113,7 +113,7 @@ index 557b8239cab44cc2da7da8fe0eb9f374ceb25ca2..df6667423369fa570e9d8a33a8cea349
      fn registration_is_current_or_pending(&self) -> bool {
          let Some(manager) = self
              .background
-@@ -2248,23 +2319,27 @@ impl ThreadEnvironments {
+@@ -2264,23 +2335,27 @@ impl ThreadEnvironments {
          cancelled: &CancellationToken,
      ) -> bool {
          let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -154,7 +154,7 @@ index 557b8239cab44cc2da7da8fe0eb9f374ceb25ca2..df6667423369fa570e9d8a33a8cea349
              })
          else {
              return false;
-@@ -2273,7 +2348,17 @@ impl ThreadEnvironments {
+@@ -2289,7 +2364,17 @@ impl ThreadEnvironments {
              .with_current_registration(
                  &admission.selection.environment_id,
                  &admission.registration,
@@ -173,7 +173,7 @@ index 557b8239cab44cc2da7da8fe0eb9f374ceb25ca2..df6667423369fa570e9d8a33a8cea349
              )
              .unwrap_or(false)
      }
-@@ -2384,7 +2469,16 @@ impl ThreadEnvironments {
+@@ -2400,7 +2485,16 @@ impl ThreadEnvironments {
                  if !matches_initial_rejection(&state, &selection, original) {
                      continue;
                  }
@@ -191,7 +191,7 @@ index 557b8239cab44cc2da7da8fe0eb9f374ceb25ca2..df6667423369fa570e9d8a33a8cea349
                      pending.push(InheritedDefaultSecondary::capture(
                          Arc::clone(original),
                          selection,
-@@ -2534,6 +2628,11 @@ impl ThreadEnvironments {
+@@ -2550,6 +2644,11 @@ impl ThreadEnvironments {
                  })
          };
          let (turn, original) = candidate.ok_or(OnDemandFailure::Ineligible)?;
@@ -203,7 +203,7 @@ index 557b8239cab44cc2da7da8fe0eb9f374ceb25ca2..df6667423369fa570e9d8a33a8cea349
          // Concurrent requests for the same selection share one verification and installation.
          let _guard = tokio::select! {
              _ = cancelled.cancelled() => return Err(OnDemandFailure::Incomplete),
-@@ -2543,23 +2642,58 @@ impl ThreadEnvironments {
+@@ -2559,23 +2658,58 @@ impl ThreadEnvironments {
          let mut admission = {
              let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
              self.retry_rolled_back_grant(&mut state, rejection, turn_id);
@@ -273,7 +273,7 @@ index 557b8239cab44cc2da7da8fe0eb9f374ceb25ca2..df6667423369fa570e9d8a33a8cea349
          };
          if admission.is_none() {
              let registration = tokio::select! {
-@@ -2628,24 +2762,55 @@ impl ThreadEnvironments {
+@@ -2644,24 +2778,55 @@ impl ThreadEnvironments {
              .initial_recovery
              .as_ref()
              .expect("initial recovery");
@@ -336,7 +336,7 @@ index 557b8239cab44cc2da7da8fe0eb9f374ceb25ca2..df6667423369fa570e9d8a33a8cea349
                      let mut environment = TurnEnvironment::new(
                          admission.selection.clone(),
                          EnvironmentConfigOrigin::Thread,
-@@ -2662,7 +2827,7 @@ impl ThreadEnvironments {
+@@ -2678,7 +2843,7 @@ impl ThreadEnvironments {
              .await
              .flatten();
              match verified {
@@ -345,7 +345,7 @@ index 557b8239cab44cc2da7da8fe0eb9f374ceb25ca2..df6667423369fa570e9d8a33a8cea349
                  Some(Err(error))
                      if !cancelled.is_cancelled()
                          && self.is_current_registration(&admission)
-@@ -2694,6 +2859,14 @@ impl ThreadEnvironments {
+@@ -2710,6 +2875,14 @@ impl ThreadEnvironments {
                      current.initial_recovery.as_ref().is_some_and(|attempt| {
                          Arc::ptr_eq(&attempt.original, &original)
                              && current.matches_initial_rejection(&state)
@@ -679,10 +679,10 @@ index f460720c1efe6b40c9026e0415f223a5dc860498..c82f4285d5a3346dc0430112692d32a8
  }
 
 diff --git a/codex-rs/exec-server/src/environment.rs b/codex-rs/exec-server/src/environment.rs
-index 48790dae7d16b71360ffdab11ffab4286d4a5e6e..56e34f5474da92b1e4b693ddbc4b0bb1b46f6b0b 100644
+index 4894a99cea648c0cbb4584982ad64885b435114f..60a9eb020d22a7bde62901e123dbe31cba3574d2 100644
 --- a/codex-rs/exec-server/src/environment.rs
 +++ b/codex-rs/exec-server/src/environment.rs
-@@ -483,14 +483,20 @@ impl EnvironmentManager {
+@@ -509,14 +509,20 @@ impl EnvironmentManager {
              .inserted(environment_id, environment);
      }
 
@@ -709,7 +709,7 @@ index 48790dae7d16b71360ffdab11ffab4286d4a5e6e..56e34f5474da92b1e4b693ddbc4b0bb1
      }
 
      /// Records a Ready or Failed provisioning result for an environment.
-@@ -653,13 +659,35 @@ impl EnvironmentManager {
+@@ -679,13 +685,35 @@ impl EnvironmentManager {
      fn insert_environment(
          &self,
          environment_id: String,
@@ -746,7 +746,7 @@ index 48790dae7d16b71360ffdab11ffab4286d4a5e6e..56e34f5474da92b1e4b693ddbc4b0bb1
              let replaced = environments.insert(environment_id.clone(), Arc::clone(&environment));
              self.capture_registered_environment(&environment_id, &environment);
              if let Some(client) = replaced.as_ref().and_then(|old| old.remote_client.as_ref()) {
-@@ -771,6 +799,10 @@ fn optional_environment_value(name: &str) -> Option<String> {
+@@ -797,6 +825,10 @@ fn optional_environment_value(name: &str) -> Option<String> {
          .filter(|value| !value.is_empty())
  }
 
@@ -757,39 +757,39 @@ index 48790dae7d16b71360ffdab11ffab4286d4a5e6e..56e34f5474da92b1e4b693ddbc4b0bb1
  /// Concrete execution/filesystem environment selected for a session.
  ///
  /// This bundles the selected backend metadata together with the local runtime
-@@ -778,6 +810,7 @@ fn optional_environment_value(name: &str) -> Option<String> {
+@@ -804,6 +836,7 @@ fn optional_environment_value(name: &str) -> Option<String> {
  #[derive(Clone)]
  pub struct Environment {
      skills: ScopedSkillsConfig,
 +    worker_continuity: Option<Arc<WorkerRegistrationContinuity>>,
      remote_client: Option<LazyRemoteExecServerClient>,
      ready_info: Arc<ArcSwapOption<EnvironmentReadyInfo>>,
-     // No sender means an ordinary environment. A provisioned environment retains a sender whose
-@@ -798,6 +831,7 @@ impl Environment {
+     executor_config: Arc<executor_config::ExecutorConfigCache>,
+@@ -825,6 +858,7 @@ impl Environment {
      pub fn default_for_tests() -> Self {
          Self {
              remote_client: None,
 +            worker_continuity: None,
              skills: ScopedSkillsConfig::default(),
              ready_info: Arc::new(ArcSwapOption::empty()),
-             provisioning_status_tx: None,
-@@ -880,6 +914,7 @@ impl Environment {
+             executor_config: Default::default(),
+@@ -908,6 +942,7 @@ impl Environment {
      ) -> Self {
          Self {
              remote_client: None,
 +            worker_continuity: None,
              skills: ScopedSkillsConfig::default(),
              ready_info: Arc::new(ArcSwapOption::empty()),
-             provisioning_status_tx: None,
-@@ -917,6 +952,7 @@ impl Environment {
+             executor_config: Default::default(),
+@@ -946,6 +981,7 @@ impl Environment {
 
          Self {
              remote_client: Some(client.clone()),
 +            worker_continuity: None,
              skills,
              ready_info: Arc::new(ArcSwapOption::empty()),
-             provisioning_status_tx: None,
-@@ -929,6 +965,10 @@ impl Environment {
+             executor_config: Default::default(),
+@@ -959,6 +995,10 @@ impl Environment {
          }
      }
 
@@ -877,14 +877,14 @@ index ea352643dfc04948c5d135b0e4250c15b5d61edb..14a1cbff9d43d234dd1d0f8b73212be4
  fn remote_environment_options_redact_header_values() {
      let options = RemoteEnvironmentOptions {
 diff --git a/codex-rs/exec-server/src/lib.rs b/codex-rs/exec-server/src/lib.rs
-index f4948f1c33c37b9c0116795144e48d50156f3922..387165fad83906a0091557af37404a73c2734ffa 100644
+index c9a77101b1a1c671cb0eed505d7d5a87f2c3bb04..fe7058b0b63995b64fcbf5ae8a7676aa1968ccd8 100644
 --- a/codex-rs/exec-server/src/lib.rs
 +++ b/codex-rs/exec-server/src/lib.rs
-@@ -130,6 +130,7 @@ pub use environment::LOCAL_ENVIRONMENT_ID;
+@@ -132,6 +132,7 @@ pub use environment::LOCAL_ENVIRONMENT_ID;
  pub use environment::MAX_SELECTED_CAPABILITY_ROOTS;
  pub use environment::REMOTE_ENVIRONMENT_ID;
  pub use environment::RemoteEnvironmentOptions;
 +pub use environment::WorkerRegistrationContinuity;
  pub use environment::supports_capability_discovery_v2;
  pub use environment_bootstrap::PreparedEnvironmentManager;
- pub use environment_provider::DefaultEnvironmentProvider;
+ pub use environment_config::ExecutorConfigConnection;

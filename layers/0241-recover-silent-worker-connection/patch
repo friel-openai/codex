@@ -1,8 +1,8 @@
 diff --git a/codex-rs/exec-server/src/client.rs b/codex-rs/exec-server/src/client.rs
-index 062e6e285172852f2bdaecbac689a1570af0fbd4..01dead5243902ce79df08ee74c999d8d3d5f5c9d 100644
+index 6f1b873356e8f0f40b3c8354dfb7166015c589b1..16029cb7991ad0210628e52ad64ceeb397e9723a 100644
 --- a/codex-rs/exec-server/src/client.rs
 +++ b/codex-rs/exec-server/src/client.rs
-@@ -179,6 +179,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+@@ -181,6 +181,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
  const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(10);
  const ENVIRONMENT_INFO_TIMEOUT: Duration = Duration::from_secs(30);
  const ENVIRONMENT_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -10,7 +10,7 @@ index 062e6e285172852f2bdaecbac689a1570af0fbd4..01dead5243902ce79df08ee74c999d8d
  // The executor may be handling other stops on the same connection.
  const STOP_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
  const PROCESS_EVENT_CHANNEL_CAPACITY: usize = 256;
-@@ -580,7 +581,20 @@ impl LazyRemoteExecServerClient {
+@@ -584,7 +585,20 @@ impl LazyRemoteExecServerClient {
              }
          };
          // Every callable client is probed so callers never receive a cached health result.
@@ -32,7 +32,7 @@ index 062e6e285172852f2bdaecbac689a1570af0fbd4..01dead5243902ce79df08ee74c999d8d
              Ok(_) => crate::EnvironmentObservedStatus::Ready,
              Err(error) => crate::EnvironmentObservedStatus::Disconnected {
                  error: error.to_string(),
-@@ -1277,18 +1291,37 @@ impl ExecServerClient {
+@@ -1281,18 +1295,37 @@ impl ExecServerClient {
      }
 
      pub async fn environment_status(&self) -> Result<EnvironmentStatus, ExecServerError> {
@@ -81,7 +81,7 @@ index 062e6e285172852f2bdaecbac689a1570af0fbd4..01dead5243902ce79df08ee74c999d8d
      }
 
      pub async fn discover_capability_roots(
-@@ -2304,13 +2337,23 @@ impl Session {
+@@ -2318,13 +2351,23 @@ impl Session {
 
      pub(crate) async fn write(&self, chunk: Vec<u8>) -> Result<WriteResponse, ExecServerError> {
          self.client.check_bound_transport()?;
@@ -111,14 +111,14 @@ index 062e6e285172852f2bdaecbac689a1570af0fbd4..01dead5243902ce79df08ee74c999d8d
                  Ok(response) => return Ok(response),
                  Err(error) if self.client.bound_transport.is_some() => return Err(error),
                  Err(error)
-@@ -5500,6 +5543,7 @@ mod tests {
+@@ -5536,6 +5579,7 @@ mod tests {
          server.await.expect("server task should finish");
      }
 
 +    mod cache_recovery_tests;
      mod config_timeout_tests;
+     mod file_open_tests;
      mod network_policy_tests;
- }
 diff --git a/codex-rs/exec-server/src/client/tests/cache_recovery_tests.rs b/codex-rs/exec-server/src/client/tests/cache_recovery_tests.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..d4c30d1b4484faae5b307eeb77947ad075731755
@@ -651,10 +651,10 @@ index eebc03f270644c4d9e08cd68c9cf3985f2dddbc6..ee1ea0dac9b8be2a1eba21808c73f2c2
          let mut completion = self
              .retirement
 diff --git a/codex-rs/exec-server/src/environment.rs b/codex-rs/exec-server/src/environment.rs
-index e17e5b36e8eee861601513cfb2529dbc2a3d9017..48790dae7d16b71360ffdab11ffab4286d4a5e6e 100644
+index 556b729437db51f565edf995a947f6a4aab1acec..4894a99cea648c0cbb4584982ad64885b435114f 100644
 --- a/codex-rs/exec-server/src/environment.rs
 +++ b/codex-rs/exec-server/src/environment.rs
-@@ -1135,11 +1135,32 @@ impl Environment {
+@@ -1165,11 +1165,32 @@ impl Environment {
      )]
      pub async fn force_info(&self) -> Result<EnvironmentInfo, ExecServerError> {
          match &self.remote_client {

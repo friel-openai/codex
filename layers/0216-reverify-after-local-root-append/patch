@@ -48,7 +48,7 @@ index 7d07b3bea8f11f72243bbb37e471b63443b7ff64..40880728a1fb7ec1d34f6bd099c9a6e4
              !manager
                  .prime_verified_secondary(
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923bfa6c8bed 100644
+index c855f57382d664dc0fea9147356af76315e5a3cf..e91ce15553a743add15c67805e4dde139e555bda 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -25,6 +25,7 @@ use codex_exec_server::FirstEnvironmentRegistration;
@@ -109,7 +109,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
              && !self.revoked.is_cancelled()
              && self.rejection == *selection
      }
-@@ -1837,9 +1851,44 @@ impl ThreadEnvironments {
+@@ -1853,9 +1867,44 @@ impl ThreadEnvironments {
          self.set_thread_defaults(&self.state, defaults);
      }
 
@@ -157,7 +157,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
      }
 
      fn revoke_initial_attempts(admissions: Option<&DefaultSecondaryAdmissions>) {
-@@ -2137,6 +2186,7 @@ impl ThreadEnvironments {
+@@ -2153,6 +2202,7 @@ impl ThreadEnvironments {
          let Some(admission) = state
              .default_secondary_admissions
              .as_ref()
@@ -165,7 +165,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
              .and_then(|admissions| {
                  admissions.secondaries.iter().find(|admission| {
                      admission.on_demand_turn_id.as_deref() == Some(turn_id)
-@@ -2217,8 +2267,9 @@ impl ThreadEnvironments {
+@@ -2233,8 +2283,9 @@ impl ThreadEnvironments {
      }
 
      /// Keep default secondaries unavailable while their instructions are being checked.
@@ -176,7 +176,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
          requested: &[TurnEnvironmentSelection],
          defaults: &[DefaultSecondaryEnvironment],
      ) -> Option<DefaultSecondaryAdmissions> {
-@@ -2295,7 +2346,7 @@ impl ThreadEnvironments {
+@@ -2311,7 +2362,7 @@ impl ThreadEnvironments {
          }
          let admissions =
              (!secondaries.is_empty() || !pending.is_empty()).then(|| DefaultSecondaryAdmissions {
@@ -185,7 +185,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
                  secondaries,
                  pending,
              });
-@@ -2389,6 +2440,7 @@ impl ThreadEnvironments {
+@@ -2405,6 +2456,7 @@ impl ThreadEnvironments {
              state
                  .default_secondary_admissions
                  .as_ref()
@@ -193,7 +193,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
                  .and_then(|admissions| {
                      admissions
                          .secondaries
-@@ -2429,7 +2481,8 @@ impl ThreadEnvironments {
+@@ -2445,7 +2497,8 @@ impl ThreadEnvironments {
                  .default_secondary_admissions
                  .as_ref()
                  .and_then(|admissions| {
@@ -203,7 +203,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
                      admissions
                          .secondaries
                          .iter()
-@@ -2460,7 +2513,8 @@ impl ThreadEnvironments {
+@@ -2476,7 +2529,8 @@ impl ThreadEnvironments {
                  .default_secondary_admissions
                  .as_ref()
                  .and_then(|admissions| {
@@ -213,7 +213,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
                      admissions.pending.iter().position(|pending| {
                          Arc::ptr_eq(&pending.original, &original)
                              && !pending.authority.is_cancelled()
-@@ -2504,15 +2558,15 @@ impl ThreadEnvironments {
+@@ -2520,15 +2574,15 @@ impl ThreadEnvironments {
                  .and_then(OnDemandGrant::acquire)
                  .ok_or(OnDemandFailure::Incomplete);
          }
@@ -233,7 +233,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
              let verified = secondary_verifier::with_on_demand_permit(
                  cancelled,
                  &attempt.authority,
-@@ -2568,7 +2622,8 @@ impl ThreadEnvironments {
+@@ -2584,7 +2638,8 @@ impl ThreadEnvironments {
              .default_secondary_admissions
              .as_ref()
              .and_then(|admissions| {
@@ -243,7 +243,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
                  admissions.secondaries.iter().position(|current| {
                      current.initial_recovery.as_ref().is_some_and(|attempt| {
                          Arc::ptr_eq(&attempt.original, &original)
-@@ -2586,6 +2641,8 @@ impl ThreadEnvironments {
+@@ -2602,6 +2657,8 @@ impl ThreadEnvironments {
              return Err(incomplete());
          };
          environment.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
@@ -252,7 +252,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
              rejection: original.rejection.clone(),
              revoked: revoked.clone(),
              requires_empty_mcp: !original.permits_execution(),
-@@ -2662,13 +2719,16 @@ impl ThreadEnvironments {
+@@ -2678,13 +2735,16 @@ impl ThreadEnvironments {
              state
                  .default_secondary_admissions
                  .as_ref()
@@ -270,7 +270,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
          futures::stream::iter(admissions.secondaries.iter_mut())
              .for_each_concurrent(16, |admission| {
                  let raw = &raw;
-@@ -2706,6 +2766,8 @@ impl ThreadEnvironments {
+@@ -2722,6 +2782,8 @@ impl ThreadEnvironments {
                          );
                          environment.initial_recovery =
                              Some(Arc::new(InitialTurnEnvironmentRecovery {
@@ -279,7 +279,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
                                  rejection: attempt.original.rejection.clone(),
                                  revoked: attempt.revoked.clone(),
                                  requires_empty_mcp: false,
-@@ -2756,6 +2818,7 @@ impl ThreadEnvironments {
+@@ -2772,6 +2834,7 @@ impl ThreadEnvironments {
                  .as_ref()
                  .is_some_and(|current| {
                      Arc::ptr_eq(&current.turn, &admissions.turn)
@@ -287,7 +287,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
                          && current.secondaries.iter().all(|admission| {
                              admission
                                  .initial_recovery
-@@ -2822,12 +2885,14 @@ impl ThreadEnvironments {
+@@ -2838,12 +2901,14 @@ impl ThreadEnvironments {
      ) -> TurnEnvironmentSnapshot {
          let mut snapshot = Self::snapshot_state(state);
          if let Some(admissions) = admissions {
@@ -303,7 +303,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
                              && matches_initial_rejection(
                                  state,
                                  &pending.selection,
-@@ -2838,6 +2903,7 @@ impl ThreadEnvironments {
+@@ -2854,6 +2919,7 @@ impl ThreadEnvironments {
              );
              for admission in &admissions.secondaries {
                  if let Some(attempt) = &admission.initial_recovery
@@ -311,7 +311,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
                      && admission.matches_initial_rejection(state)
                  {
                      snapshot.inherited_default_secondaries.push(
-@@ -2874,6 +2940,7 @@ impl ThreadEnvironments {
+@@ -2890,6 +2956,7 @@ impl ThreadEnvironments {
                                              .is_some_and(|pending| Arc::ptr_eq(pending, grant))
                                  });
                              return (normally_admitted || selected_grant)
@@ -319,7 +319,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
                                  && include_initial_recovery
                                  && admission.matches_initial_rejection(state)
                                  && verified.environment().check_connected_view().is_ok();
-@@ -3042,9 +3109,15 @@ impl TurnEnvironmentState {
+@@ -3058,9 +3125,15 @@ impl TurnEnvironmentState {
          let Self::Ready(environment) = self else {
              return None;
          };
@@ -338,7 +338,7 @@ index d5595d7c6c8ae521d6ccadf554c532b7672e81fb..aca7ee14ee4a872c63e1406e1a45923b
      }
 
      pub(crate) fn selection(&self) -> &TurnEnvironmentSelection {
-@@ -3670,6 +3743,27 @@ impl TurnEnvironmentSnapshot {
+@@ -3686,6 +3759,27 @@ impl TurnEnvironmentSnapshot {
          )
      }
 
@@ -677,10 +677,10 @@ index e1a835592f609ea98f698225e89ba2840d19018d..11343f5401f4334e4bfd0768474c2558
  fn retry_after_publication_requires_only_credential_invalidations() {
      let refresh = McpRefresh::new();
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index cc641411a1e55964910ece765812429b0af4e48f..cacd095bd44d8004a8331fc93059c04555149d9e 100644
+index 165e1142317089bdbc4c78c878633bde8d8cf2bd..1604f6b9f336af7add7ea0c9e6ebe6ee131ef490 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
-@@ -69,7 +69,9 @@ mod publication_tests {
+@@ -70,7 +70,9 @@ mod publication_tests {
          let task = tokio::spawn({
              let dispatch = Arc::clone(&dispatch);
              async move {
@@ -690,7 +690,7 @@ index cc641411a1e55964910ece765812429b0af4e48f..cacd095bd44d8004a8331fc93059c045
                      dispatch,
                      recoveries: vec![recovery],
                      completed: false,
-@@ -94,18 +96,24 @@ pub(super) enum McpPublishOutcome {
+@@ -95,18 +97,24 @@ pub(super) enum McpPublishOutcome {
  }
 
  /// Revokes a recovered executor if its MCP publication is abandoned before validation.
@@ -718,7 +718,7 @@ index cc641411a1e55964910ece765812429b0af4e48f..cacd095bd44d8004a8331fc93059c045
              }
          }
      }
-@@ -721,6 +729,7 @@ impl Session {
+@@ -726,6 +734,7 @@ impl Session {
              reservation
                  .as_ref()
                  .map(|reservation| PendingExecutorMcpPublication {
@@ -727,10 +727,10 @@ index cc641411a1e55964910ece765812429b0af4e48f..cacd095bd44d8004a8331fc93059c045
                      recoveries: guarded_recoveries.clone(),
                      completed: false,
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 113849f6be9bb0eac10715e30ebd234d11245441..67dc249a0e207bcb1599eb344d97a2abe5041750 100644
+index 9bd9c3f99c2fdb1ee42a916673c84fdf98e1f4f5..91055691046297f2daaa0813da23192b92f38b73 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3319,6 +3319,7 @@ impl Session {
+@@ -3367,6 +3367,7 @@ impl Session {
                          .environments
                          .first()
                          .map(|primary| &primary.workspace_roots);
@@ -738,7 +738,7 @@ index 113849f6be9bb0eac10715e30ebd234d11245441..67dc249a0e207bcb1599eb344d97a2ab
              if state
                  .session_configuration
                  .default_secondary_environments
-@@ -3329,12 +3330,14 @@ impl Session {
+@@ -3377,12 +3378,14 @@ impl Session {
                          DefaultSecondaryEnvironment::InitiallyUnavailable(_)
                      )
                  })

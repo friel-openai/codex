@@ -2448,7 +2448,7 @@ index 5dcb3947138176e4615ebcbefe601f4ab04d68f5..c8385c51e8ffb5161a1a899dd960f6bb
  async fn completion_watcher_finish_wakes_all_waiters() {
      let lifecycle = Arc::new(AgentLifecycle::default());
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 5226b834b70639e4c21a768dbdad64f4f1abf2af..f2cf0571421366e86ab2f88661cc0383cdea157d 100644
+index cc3978f3ead0a0ca2126a498a882aa36a0bfe988..e2c5194cbd338e69809424dde024b7308959d3f2 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -28,6 +28,7 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
@@ -2515,7 +2515,7 @@ index 5226b834b70639e4c21a768dbdad64f4f1abf2af..f2cf0571421366e86ab2f88661cc0383
  }
 
  /// The rejected selection and the single registration eligible for later verification.
-@@ -2919,6 +2969,54 @@ impl TurnEnvironmentSnapshot {
+@@ -2935,6 +2985,54 @@ impl TurnEnvironmentSnapshot {
          Ok(ids)
      }
 
@@ -2859,10 +2859,10 @@ index e33abff6fb075874338edad177d9809f2dc3aa04..aafd6d2f0b59c9a1ac02504615fb2684
      pub(crate) async fn verify_requested_default_secondary(
          &self,
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index ebf89153d808f894ab3a21a0c60ccc06682efb9a..48bb42b584e9ca4aeb31dc0ebdfd83d6517426c8 100644
+index 8a281862a4aa954237496cfbea2051916359cfe9..959d9b5509eeefcbf73e9363a2a982ecb51ed6e1 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3493,6 +3493,26 @@ impl Session {
+@@ -3541,6 +3541,26 @@ impl Session {
          snapshot.await.without_initial_recovery()
      }
 

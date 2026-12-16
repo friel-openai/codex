@@ -299,10 +299,10 @@ index 0bdbc1ce0a5a2463972e784367bc8e00d0c1c3ac..46ae2d4df99cddce35acb95964890eec
  async fn resumed_paginated_rollout_repairs_unsafe_tail() -> std::io::Result<()> {
      let valid_unterminated = serde_json::to_string(&RolloutLine {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index f810e2f3d631f3503c0044634b7b098c200db7aa..c0fca3a407fb5f69212a5437b51e4b77e110e997 100644
+index 4e02e8f5a399ba71897339903f8d5ecabaf07e3e..af5e52d3e82761de8109c7d65dab881a6c36fb46 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -911,6 +911,91 @@ async fn missing_predecessor_item_page_requires_canonical_creation_and_lookahead
+@@ -1056,6 +1056,91 @@ async fn missing_predecessor_item_page_requires_canonical_creation_and_lookahead
      );
  }
 

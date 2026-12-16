@@ -189,10 +189,10 @@ index a5a518b3d3799db6372a6ae51081d36cd1fca060..d27c0610f1f1ffbc9370537874af8dd0
          different.runtime_workspace_roots = None;
          assert!(check(&different).is_none());
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index bf984e0b513c935486f4f493d2285c5764b09323..f8b87ef6a6f19a81143d5ebdd4a5b940f4b258cd 100644
+index b54213bd9b6e1ce1627eb2c9e7e98ea4ca42e8dd..4f79134fc3748c968f997f1f2d5e32f28dfa8ff3 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -3466,6 +3466,87 @@ pub(crate) fn repeats_concrete_permissions(
+@@ -3482,6 +3482,87 @@ pub(crate) fn repeats_concrete_permissions(
      parent == *child
  }
 
@@ -280,7 +280,7 @@ index bf984e0b513c935486f4f493d2285c5764b09323..f8b87ef6a6f19a81143d5ebdd4a5b940
  /// Restricts a built-in workspace profile to the grants present in both snapshots.
  fn restricted_workspace_worker_profile(
      live: &PermissionProfileSnapshot,
-@@ -3617,6 +3698,21 @@ impl TurnEnvironmentSnapshot {
+@@ -3633,6 +3714,21 @@ impl TurnEnvironmentSnapshot {
                  && (config.permission_profile == *live || config.permission_profile == *retained)
              {
                  let roots = &inherited.selection.workspace_roots;

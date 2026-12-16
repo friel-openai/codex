@@ -243,10 +243,10 @@ index 78a6a2405e5e3d4f9b58fa83d6d3a1eb754606ff..35b459accfc81775fd76fb9daae45309
                  thread_id,
                  path,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 220309e086bb7bfb2fabc2d3d9eb02c937975fa9..8c0a6a2e6c9b8f20b688c8ba942907e2019b5a3e 100644
+index 3cb1ba897f7633ceecc4cf74f96d4e672c8e791f..3cdc580fdc6cd519c60ba870486a3593346eb475 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -12202,24 +12202,9 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
+@@ -12347,24 +12347,9 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
              time_to_first_token_ms: None,
          })),
      ];
@@ -273,7 +273,7 @@ index 220309e086bb7bfb2fabc2d3d9eb02c937975fa9..8c0a6a2e6c9b8f20b688c8ba942907e2
      let cutoff = history_position(&snapshot, snapshot_id, /*end_ordinal_exclusive*/ 6);
      write_rollout_with_end(
          &rollout_path(home.path(), child_id),
-@@ -12455,17 +12440,48 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
+@@ -12600,17 +12585,48 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
          .rebuild_history_projection(child_id)
          .await
          .expect("restore complete realtime projection");
@@ -333,7 +333,7 @@ index 220309e086bb7bfb2fabc2d3d9eb02c937975fa9..8c0a6a2e6c9b8f20b688c8ba942907e2
      assert_eq!(rebuilt.items, page.items);
      assert_eq!(
          rebuilt.active_realtime_session_at_page_start,
-@@ -14693,13 +14709,16 @@ async fn child_source_snapshot_reuses_directory_selection_until_rename_or_replac
+@@ -14838,13 +14854,16 @@ async fn child_source_snapshot_reuses_directory_selection_until_rename_or_replac
      );
      let first = fixture.store.list_turns(turns.clone()).await.unwrap();
      assert_eq!(turn_ids(&first), ["latest", "split"]);

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 1800b7bb05feff4d2e656db2337594b41dcc6565..ec04b7c6a4bb938808b2a5dcab06e226c01fe240 100644
+index 3c3ca6c0928af08bd731ece134fbb911ce28e808..850a4ceaa52f380eebf9a1bece7ff807a23c1025 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -1086,10 +1086,13 @@ fn copy_same_path_rotation(
+@@ -1231,10 +1231,13 @@ fn copy_same_path_rotation(
  ) -> (ThreadId, std::path::PathBuf) {
      let predecessor_id = ThreadId::new();
      let named = codex_rollout::history_rollout_path_with_rollout_id(root, predecessor_id).unwrap();
@@ -17,7 +17,7 @@ index 1800b7bb05feff4d2e656db2337594b41dcc6565..ec04b7c6a4bb938808b2a5dcab06e226
          .join(named.file_name().unwrap());
      fs::create_dir_all(predecessor.parent().unwrap()).unwrap();
      fs::copy(root, &predecessor).unwrap();
-@@ -1341,6 +1344,61 @@ async fn same_path_rotation_revalidates_replaced_or_truncated_copy() {
+@@ -1486,6 +1489,61 @@ async fn same_path_rotation_revalidates_replaced_or_truncated_copy() {
      }
  }
 

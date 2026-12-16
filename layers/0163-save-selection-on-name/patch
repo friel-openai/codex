@@ -181,10 +181,10 @@ index 6a67c7e61f913ef72c85a0ad6c59ef0bfed5f971..2724c88ad5b1a741f22e8582658a6efb
      TurnStartParams {
          thread_id,
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 63f7a3ddfa7a9906006e8384ff6ed701688eac3b..431701bf5d9bd2eb392ae8e9013df34d8f251baa 100644
+index 728c0b60aa86dfa558fe4b11b07e43143b8dc047..06803400a45468905c9a7a7c3d3d6494201a9880 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1632,6 +1632,9 @@ impl CodexThread {
+@@ -1664,6 +1664,9 @@ impl CodexThread {
          include_archived: bool,
      ) -> ThreadStoreResult<StoredThread> {
          self.ensure_saved_target_persistence().await?;
@@ -195,10 +195,10 @@ index 63f7a3ddfa7a9906006e8384ff6ed701688eac3b..431701bf5d9bd2eb392ae8e9013df34d
              .session
              .live_thread_for_persistence("update thread metadata")
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index bba7768eacd0fa7442f25cf96a1d8ca1e6edee12..081fee4614decaabf7247025464dfba01c2de379 100644
+index 4a69ccdf2d68874a43ddb118d4b4871737310566..3250f0f5804d39099e1d815212b444035b43f13e 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -2437,6 +2437,10 @@ impl Session {
+@@ -2485,6 +2485,10 @@ impl Session {
          {
              let mut state = self.state.lock().await;
              state.set_next_turn_is_first(!has_prior_user_turns);
@@ -210,10 +210,10 @@ index bba7768eacd0fa7442f25cf96a1d8ca1e6edee12..081fee4614decaabf7247025464dfba0
          let turn_context = match conversation_history {
              InitialHistory::New | InitialHistory::Cleared => {
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 4ebe7f91867efc847641a6128d7d97946ba75f65..08554777ae56fb59733e3e13c2b58bc07d1c0381 100644
+index 1a08b9aeeeab5fde91f4a40a59039adc9f976557..bb27c15098b4603400dc99ea2e45818f953763b5 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -9019,6 +9019,73 @@ async fn compaction_checkpoint_waits_for_accepted_settings_persistence() {
+@@ -9028,6 +9028,73 @@ async fn compaction_checkpoint_waits_for_accepted_settings_persistence() {
      );
  }
 
@@ -288,10 +288,10 @@ index 4ebe7f91867efc847641a6128d7d97946ba75f65..08554777ae56fb59733e3e13c2b58bc0
  #[test_case(Some(ActiveTurn::default()); "reserved turn")]
  #[test_case(Some(ActiveTurn {
 diff --git a/codex-rs/core/src/session/thread_settings.rs b/codex-rs/core/src/session/thread_settings.rs
-index 09dd74f9a6cac410f6b1c0c957ef17ee7268b491..3b57d51d497556b814732ec24d9176885eadaea6 100644
+index 2db947f94e7a1b8c8acb38aff21252db199bfe91..fc5cada407ef18cae2dfa7c4c7b97928f9658bac 100644
 --- a/codex-rs/core/src/session/thread_settings.rs
 +++ b/codex-rs/core/src/session/thread_settings.rs
-@@ -70,6 +70,25 @@ impl Session {
+@@ -75,6 +75,25 @@ impl Session {
          }
          Ok(())
      }

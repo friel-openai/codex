@@ -370,7 +370,7 @@ index 004f7eacf91aab4a9adbc254bf46317211c9c9ea..6be6ea3b255ddbd1fe9baffd39efdded
      assert_eq!(command["params"]["metadata"]["threadId"], thread_id);
      assert_eq!(command["params"]["metadata"]["toolCallId"], LATER_CALL);
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index e83f2fbf87f891c0d45af1b441211be996be1ad1..d0f34e42e2840b3f39c9d287ffe83b6e54458e8c 100644
+index d078751d0a73502ccf338aa79f17b01405b88904..4c919b2440c23317c85eadf6fd36f2e113ed7789 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -6,6 +6,7 @@ use std::sync::Arc;
@@ -562,7 +562,7 @@ index e83f2fbf87f891c0d45af1b441211be996be1ad1..d0f34e42e2840b3f39c9d287ffe83b6e
                      initially_unavailable
                          .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
                  }
-@@ -1930,12 +1837,8 @@ impl ThreadEnvironments {
+@@ -1946,12 +1853,8 @@ impl ThreadEnvironments {
                          if attempt.original.background.is_some() {
                              let original = Arc::clone(&attempt.original);
                              if let Some(config) = background_config
@@ -849,7 +849,7 @@ index c757db9187f0d82378556e7527a660e61e579ab3..12be9f1bd57be0efb58233f40041ff99
          background: None,
      });
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index 35f17808b915563959df9d27bfa6ae326774c48f..0b74428f2228ad3d85592284957d38a82c46b512 100644
+index 513024f8b6971ffc9adf8bc20aefb976327989af..61b2b918010a3ebca73b9f99b13da1554b362763 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
 @@ -17,6 +17,7 @@ use tracing::debug_span;
@@ -860,7 +860,7 @@ index 35f17808b915563959df9d27bfa6ae326774c48f..0b74428f2228ad3d85592284957d38a8
  use crate::session::thread_settings;
  use crate::session::turn_input;
 
-@@ -472,6 +473,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -476,6 +477,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
          let mut state = sess.state.lock().await;
          // Stop admission and take the current warmup together so resume cannot replace it.
          state.shutting_down = true;
@@ -873,10 +873,10 @@ index 35f17808b915563959df9d27bfa6ae326774c48f..0b74428f2228ad3d85592284957d38a8
      };
      if let Some(startup_prewarm) = startup_prewarm {
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 28c2f119f4e18a2d16a4838f9ab7cd59691eec04..d1c4e0dd84ead40bf5eddb4d113083d89e60090d 100644
+index 5231e69d433ccc231be61d0bd0417f90acc3202f..a9af064729acfe56262cce95aefaefc77da178db 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -513,7 +513,7 @@ impl SessionConfiguration {
+@@ -521,7 +521,7 @@ impl SessionConfiguration {
                          if Arc::ptr_eq(previous, current))
                  })
              {

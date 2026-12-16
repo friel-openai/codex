@@ -255,7 +255,7 @@ index bf354e108948bf10924b80dd62eea44a6c9e4356..68605dad185dd405b3261168f39eb1e4
          cwd=workspace_root,
          env=env,
 diff --git a/codex-rs/app-server/tests/common/test_app_server.rs b/codex-rs/app-server/tests/common/test_app_server.rs
-index 8d9057847297472f723f5fbb9f48afa0ca567ac4..28cfc12530272f883e27e147e41d6dd49d95c13f 100644
+index 688136c2871daf1a4748f282a1c562605a1999b1..07e0204ffe819ccefa2080cd2e51cfb578de9b3b 100644
 --- a/codex-rs/app-server/tests/common/test_app_server.rs
 +++ b/codex-rs/app-server/tests/common/test_app_server.rs
 @@ -190,6 +190,7 @@ impl TestAppServer {
@@ -266,7 +266,7 @@ index 8d9057847297472f723f5fbb9f48afa0ca567ac4..28cfc12530272f883e27e147e41d6dd4
              env_overrides: Vec::new(),
              args: DEFAULT_APP_SERVER_TEST_ARGS.map(str::to_owned).into(),
              exec_server_delay: None,
-@@ -1921,12 +1922,21 @@ pub struct TestAppServerBuilder {
+@@ -1924,12 +1925,21 @@ pub struct TestAppServerBuilder {
      codex_home: Option<PathBuf>,
      environment: TestAppServerEnvironment,
      program: Option<PathBuf>,
@@ -288,7 +288,7 @@ index 8d9057847297472f723f5fbb9f48afa0ca567ac4..28cfc12530272f883e27e147e41d6dd4
  enum TestAppServerEnvironment {
      Auto,
      None,
-@@ -1953,6 +1963,20 @@ impl TestAppServerBuilder {
+@@ -1956,6 +1966,20 @@ impl TestAppServerBuilder {
      /// Uses this app-server binary instead of the standard test binary.
      pub fn with_program(mut self, program: &Path) -> Self {
          self.program = Some(program.to_path_buf());
@@ -309,7 +309,7 @@ index 8d9057847297472f723f5fbb9f48afa0ca567ac4..28cfc12530272f883e27e147e41d6dd4
          self
      }
 
-@@ -2030,6 +2054,7 @@ impl TestAppServerBuilder {
+@@ -2033,6 +2057,7 @@ impl TestAppServerBuilder {
              codex_home,
              environment,
              program,
@@ -317,7 +317,7 @@ index 8d9057847297472f723f5fbb9f48afa0ca567ac4..28cfc12530272f883e27e147e41d6dd4
              mut env_overrides,
              args,
              exec_server_delay,
-@@ -2195,7 +2220,7 @@ impl TestAppServerBuilder {
+@@ -2198,7 +2223,7 @@ impl TestAppServerBuilder {
              .iter()
              .map(|(key, value)| (key.as_str(), value.as_deref()))
              .collect::<Vec<_>>();
@@ -326,7 +326,7 @@ index 8d9057847297472f723f5fbb9f48afa0ca567ac4..28cfc12530272f883e27e147e41d6dd4
          let mut app_server = TestAppServer::new_with_program_env_and_args(
              &codex_home,
              &program,
-@@ -2212,6 +2237,10 @@ impl TestAppServerBuilder {
+@@ -2215,6 +2240,10 @@ impl TestAppServerBuilder {
      }
  }
 
@@ -772,7 +772,7 @@ index ca4d37f6f8fbc774a5b9d1b29f6cac6534444084..ceea24abea67549dcd33e71ec128fc64
  mod fs;
  #[path = "gateway_oauth_tests.rs"]
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index b9514d06e2f3c1b2789c8b3deedc4cf8af7ade35..107d14612c9ec0db35cf41c78920b1dde326a143 100644
+index f41e08e70327892eff1aee37dc65dd04d969f514..24bba2ae96802494f610c50c44754f823426351b 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
 @@ -1,3 +1,6 @@

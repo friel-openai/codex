@@ -1,0 +1,3 @@
+Adapt Frodex to Codex 0.178.0
+
+Keep MCP requirements on model changes, preserve deferred worker verification, and report item revisions only for verified history. Return inline images for compatibility cursors that cannot reload deferred references. Update the protocol exports, model selection, supervisor tools and regression tests for the new APIs.

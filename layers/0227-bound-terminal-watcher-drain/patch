@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index 7f34d1202adb355a683fab0bfdaddb772890a172..5427a4aee255c349613f6574a33b9bb59c5350f6 100644
+index 6b636c9afbbcfd2e058ed90ae7667e07a375e639..ce59a5fe0266dd1d248459d74e76adc12507d751 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
-@@ -595,6 +595,23 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -599,6 +599,23 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
      sess.approval_publications.wait().await;
 
      writes.wait().await;
@@ -90,7 +90,7 @@ index 54287d59a65e52f91cda7c1fc5cb3a89ae64429d..276ba1072d6799827831b235ee9a3d29
              max_write_stdin_yield_time_ms: max_write_stdin_yield_time_ms
                  .max(MIN_EMPTY_YIELD_TIME_MS),
 diff --git a/codex-rs/core/src/unified_exec/process.rs b/codex-rs/core/src/unified_exec/process.rs
-index d974ab33ba54a10b609fb86c2e9bdf9fa5b5c30f..c2caa1ae573998987dbe5aa0211ea01479a7ef0e 100644
+index fc80e87eb11ccce0bdf2135279fc40ae1f0ef0dd..a152375c64ca028139000082e5442b6e6169bb50 100644
 --- a/codex-rs/core/src/unified_exec/process.rs
 +++ b/codex-rs/core/src/unified_exec/process.rs
 @@ -11,11 +11,15 @@ use tokio::sync::oneshot::error::TryRecvError;
@@ -148,7 +148,7 @@ index d974ab33ba54a10b609fb86c2e9bdf9fa5b5c30f..c2caa1ae573998987dbe5aa0211ea014
                      Err(err) => Err(UnifiedExecError::process_failed(err.to_string())),
                  }
              }
-@@ -536,22 +556,49 @@ impl UnifiedExecProcess {
+@@ -531,22 +551,49 @@ impl UnifiedExecProcess {
                  collection_finished.cancelled().await;
                  let _ = state_rx.wait_for(|state| state.has_exited).await;
                  tokio::time::sleep(REMOTE_OUTPUT_DRAIN_GRACE).await;
@@ -208,7 +208,7 @@ index d974ab33ba54a10b609fb86c2e9bdf9fa5b5c30f..c2caa1ae573998987dbe5aa0211ea014
                  };
                  let event = match received {
                      Some(Ok(event)) => Some(event),
-@@ -581,20 +628,30 @@ impl UnifiedExecProcess {
+@@ -576,20 +623,30 @@ impl UnifiedExecProcess {
                      || event_seq.is_some_and(|seq| seq > last_seq.saturating_add(1))
                      || missing_sandbox_denial
                  {
@@ -253,7 +253,7 @@ index d974ab33ba54a10b609fb86c2e9bdf9fa5b5c30f..c2caa1ae573998987dbe5aa0211ea014
                          }
                      };
                      let ExecReadResponse {
-@@ -627,7 +684,12 @@ impl UnifiedExecProcess {
+@@ -622,7 +679,12 @@ impl UnifiedExecProcess {
                              }
                          });
                      }
@@ -267,7 +267,7 @@ index d974ab33ba54a10b609fb86c2e9bdf9fa5b5c30f..c2caa1ae573998987dbe5aa0211ea014
                          break;
                      }
                      if exited && output_drain_policy == OutputDrainPolicy::BoundedAfterExit {
-@@ -683,9 +745,10 @@ impl UnifiedExecProcess {
+@@ -678,9 +740,10 @@ impl UnifiedExecProcess {
              }
              drop(close_output);
              cancellation_token.cancel();
@@ -281,10 +281,10 @@ index d974ab33ba54a10b609fb86c2e9bdf9fa5b5c30f..c2caa1ae573998987dbe5aa0211ea014
              }
          })
 diff --git a/codex-rs/core/src/unified_exec/process_manager.rs b/codex-rs/core/src/unified_exec/process_manager.rs
-index 53808bc07a9aaa4e9c1ae509fdb336b19781c539..07e972d251567a4a3e4f28c36636c3bf01650edb 100644
+index f00c52da3bb6998161bb999d330dee7a25c97865..c0d092c97aaa75a2d7f8f107a72c05eadde70625 100644
 --- a/codex-rs/core/src/unified_exec/process_manager.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager.rs
-@@ -1166,14 +1166,17 @@ impl UnifiedExecProcessManager {
+@@ -1156,14 +1156,17 @@ impl UnifiedExecProcessManager {
                  } else {
                      return Err(UnifiedExecError::StdinClosed);
                  }
@@ -309,7 +309,7 @@ index 53808bc07a9aaa4e9c1ae509fdb336b19781c539..07e972d251567a4a3e4f28c36636c3bf
              }
          }
 
-@@ -1411,6 +1414,16 @@ impl UnifiedExecProcessManager {
+@@ -1401,6 +1404,16 @@ impl UnifiedExecProcessManager {
              last_used: started_at,
          };
          let stopped = store.is_none();
@@ -326,7 +326,7 @@ index 53808bc07a9aaa4e9c1ae509fdb336b19781c539..07e972d251567a4a3e4f28c36636c3bf
          let pruned_entry = store.and_then(|mut store| {
              let pruned_entry = Self::prune_processes_if_needed(&mut store);
              store.processes.insert(process_id, entry);
-@@ -1451,7 +1464,10 @@ impl UnifiedExecProcessManager {
+@@ -1441,7 +1454,10 @@ impl UnifiedExecProcessManager {
                  .startup_publications
                  .spawn(publish.in_current_span());
          } else {
@@ -338,8 +338,8 @@ index 53808bc07a9aaa4e9c1ae509fdb336b19781c539..07e972d251567a4a3e4f28c36636c3bf
          }
          // Install the watcher before cancellable cleanup, and outside the process-store lock.
          if let Some(pruned_entry) = pruned_entry {
-@@ -1934,6 +1950,13 @@ impl UnifiedExecProcessManager {
-             .map(|(process_id, _, _)| process_id)
+@@ -1950,6 +1966,13 @@ impl UnifiedExecProcessManager {
+         !store.processes.is_empty() || !self.startup_publications.is_empty()
      }
 
 +    pub(crate) async fn wait_for_exit_publications(
@@ -352,7 +352,7 @@ index 53808bc07a9aaa4e9c1ae509fdb336b19781c539..07e972d251567a4a3e4f28c36636c3bf
      pub(crate) async fn terminate_all_processes(&self, graceful: bool) {
          let entries: Vec<ProcessEntry> = {
              let mut processes = self.process_store.lock().await;
-@@ -1983,7 +2006,7 @@ impl UnifiedExecProcessManager {
+@@ -1999,7 +2022,7 @@ impl UnifiedExecProcessManager {
          let mut entries = store
              .processes
              .values()
@@ -361,7 +361,7 @@ index 53808bc07a9aaa4e9c1ae509fdb336b19781c539..07e972d251567a4a3e4f28c36636c3bf
              .collect::<Vec<_>>();
          entries.sort_by_key(|entry| entry.process_id);
          entries
-@@ -2000,7 +2023,11 @@ impl UnifiedExecProcessManager {
+@@ -2016,7 +2039,11 @@ impl UnifiedExecProcessManager {
      pub(crate) async fn terminate_process(&self, process_id: i32) -> bool {
          let (process, already_exited) = {
              let store = self.process_store.lock().await;
@@ -375,7 +375,7 @@ index 53808bc07a9aaa4e9c1ae509fdb336b19781c539..07e972d251567a4a3e4f28c36636c3bf
              };
              (Arc::clone(&entry.process), entry.process.has_exited())
 diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
-index c0c0fc604782d626ae2bb579723d189703599c3a..cf0c4cb9bcfaf30dc028fd2cdf1cf61ace611717 100644
+index 315c0b8bcb5e8c5376941732730be97088e5aaae..8fab4cee629066c89d13ec428ce808219c614835 100644
 --- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
 @@ -4,6 +4,7 @@ use crate::tools::handlers::unified_exec::preparation::ExecCommandLifetime;
@@ -386,7 +386,7 @@ index c0c0fc604782d626ae2bb579723d189703599c3a..cf0c4cb9bcfaf30dc028fd2cdf1cf61a
  use crate::unified_exec::process_tests::remote_process_with_cleanup;
  use codex_exec_server::ExecOutputStream;
  use codex_network_proxy::ManagedNetworkSandboxContext;
-@@ -584,7 +585,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
+@@ -585,7 +586,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
  }
 
  async fn remote_terminal(
@@ -395,7 +395,7 @@ index c0c0fc604782d626ae2bb579723d189703599c3a..cf0c4cb9bcfaf30dc028fd2cdf1cf61a
      tty: bool,
  ) -> (
      UnifiedExecContext,
-@@ -646,6 +647,38 @@ async fn remote_terminal(
+@@ -647,6 +648,38 @@ async fn remote_terminal(
      (context, terminal, observed)
  }
 
@@ -434,7 +434,7 @@ index c0c0fc604782d626ae2bb579723d189703599c3a..cf0c4cb9bcfaf30dc028fd2cdf1cf61a
  #[tokio::test(start_paused = true)]
  async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
      let (context, terminal, _cleanup) =
-@@ -674,8 +707,18 @@ async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
+@@ -675,8 +708,18 @@ async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
          .get_mut(&process_id)
          .unwrap()
          .auth_owner = owner.clone();
@@ -453,7 +453,7 @@ index c0c0fc604782d626ae2bb579723d189703599c3a..cf0c4cb9bcfaf30dc028fd2cdf1cf61a
      assert!(matches!(
          manager.resolve_terminal(process_id).await,
          Err(UnifiedExecError::TerminalOwnerChanged)
-@@ -705,6 +748,78 @@ async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
+@@ -706,6 +749,78 @@ async fn account_change_rejects_buffered_output_and_existing_terminal_handle() {
      manager.release_process_id(process_id).await;
  }
 
@@ -533,7 +533,7 @@ index c0c0fc604782d626ae2bb579723d189703599c3a..cf0c4cb9bcfaf30dc028fd2cdf1cf61a
  async fn accepted_terminal_input_starts_the_output_window_immediately() {
      let (context, terminal, _cleanup) =
 diff --git a/codex-rs/core/src/unified_exec/process_tests.rs b/codex-rs/core/src/unified_exec/process_tests.rs
-index 270a5f972b0ec185a1521804469fb9c5c7b91c1f..0be24e708923423ef9ddd3f119cdf354a39643c1 100644
+index 21b4457ed2ba13b5c3e40248a62f9cf0a585d275..410f6dd2fde8cae432fe1142d6b86ea7378293f6 100644
 --- a/codex-rs/core/src/unified_exec/process_tests.rs
 +++ b/codex-rs/core/src/unified_exec/process_tests.rs
 @@ -29,21 +29,43 @@ pub(super) enum Cleanup {
@@ -639,7 +639,7 @@ index 270a5f972b0ec185a1521804469fb9c5c7b91c1f..0be24e708923423ef9ddd3f119cdf354
      terminate_error: Option<String>,
      sandbox_type: impl Into<Option<codex_sandboxing::SandboxType>>,
  ) -> (UnifiedExecProcess, mpsc::UnboundedReceiver<Cleanup>) {
-@@ -259,10 +283,8 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
+@@ -263,10 +287,8 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(
          StartedExecProcess {
              process: Arc::new(MockExecProcess {
                  process_id: "test-process".to_string().into(),
@@ -652,7 +652,7 @@ index 270a5f972b0ec185a1521804469fb9c5c7b91c1f..0be24e708923423ef9ddd3f119cdf354
                      chunks: Vec::new(),
                      next_seq: 1,
                      exited: true,
-@@ -270,7 +292,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
+@@ -274,7 +296,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(
                      closed: true,
                      failure: None,
                      sandbox_denied: true,
@@ -661,7 +661,7 @@ index 270a5f972b0ec185a1521804469fb9c5c7b91c1f..0be24e708923423ef9ddd3f119cdf354
                  terminate_error: None,
                  wake_tx,
                  cleanup: mpsc::unbounded_channel().0,
-@@ -317,6 +339,60 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
+@@ -321,6 +343,60 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(
      ));
  }
 

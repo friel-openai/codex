@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 1ec57c44a852681a8b8d00b6f0b26984785b6fcb..ce9a0dd4f073a3185efa643fc11fcd98b2546d99 100644
+index 5341566eefa7b12f820479759b174fce4bd1e021..88a8f2fc36e81db1ac1bf2b63280b9d433823891 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -6278,6 +6278,44 @@ async fn source_index_survives_append_during_revalidation() {
+@@ -6423,6 +6423,44 @@ async fn source_index_survives_append_during_revalidation() {
      assert!(items.contains_key("later"));
  }
 

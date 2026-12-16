@@ -14,7 +14,7 @@ index 2724c88ad5b1a741f22e8582658a6efb38bd2b7d..88894a0eb77f266b550cf1f2186d0ddf
          .send_thread_read_request(ThreadReadParams {
              thread_id,
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index cde1090a8fa3defd604731b42d77326433851f79..d420577cc007c4c49cb3fac9c8c4fb7059df2d98 100644
+index 294ed308f7708769b4b7c7d53d7a8cb0ab70c4dc..b6778e415479d7b95e084d01a43e63f5cda6a0f3 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -617,12 +617,22 @@ impl InitialSecondaryRegistration {
@@ -59,7 +59,7 @@ index cde1090a8fa3defd604731b42d77326433851f79..d420577cc007c4c49cb3fac9c8c4fb70
  }
 
  /// The current turn's verification may be revoked independently of future eligibility.
-@@ -2276,6 +2289,30 @@ impl ThreadEnvironments {
+@@ -2292,6 +2305,30 @@ impl ThreadEnvironments {
          rejection: &TurnEnvironmentSelection,
          turn_id: &str,
          cancelled: &CancellationToken,
@@ -90,7 +90,7 @@ index cde1090a8fa3defd604731b42d77326433851f79..d420577cc007c4c49cb3fac9c8c4fb70
      ) -> Option<OnDemandGrantGuard> {
          let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
          let candidate = {
-@@ -2398,9 +2435,17 @@ impl ThreadEnvironments {
+@@ -2414,9 +2451,17 @@ impl ThreadEnvironments {
                  .and_then(OnDemandGrant::acquire);
          }
          let verified = if original.background.is_some() {
@@ -109,7 +109,7 @@ index cde1090a8fa3defd604731b42d77326433851f79..d420577cc007c4c49cb3fac9c8c4fb70
          } else {
              let attempt = admission
                  .initial_recovery
-@@ -2425,13 +2470,27 @@ impl ThreadEnvironments {
+@@ -2441,13 +2486,27 @@ impl ThreadEnvironments {
                          Arc::new(bound),
                          /*shell*/ None,
                      );
@@ -140,7 +140,7 @@ index cde1090a8fa3defd604731b42d77326433851f79..d420577cc007c4c49cb3fac9c8c4fb70
          };
          let Some((mut environment, revoked)) = verified else {
              return None;
-@@ -2634,7 +2693,7 @@ impl ThreadEnvironments {
+@@ -2650,7 +2709,7 @@ impl ThreadEnvironments {
                              environment.attachment.bind_environment(Arc::new(bound));
                          environment
                      };

@@ -171,10 +171,10 @@ index 1c9efe90517c7a7b4d16f431398c0a2e15a353a5..e3c4293d5a6c566502bcc3e48630900f
                  turn_started("unfinished"),
                  user_message("unfinished-history-marker"),
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 247b6bb9012dee833704befbb50cfcb950ef176e..b923fc5668bd279e26d6dcd447a6b5942eeafd3a 100644
+index 9c111b3cb0cfced7f891391115af10ca9a8afd35..d70b7eb15c82a802f98517dd146b00859ab7eb25 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -769,6 +769,26 @@ pub(crate) struct StartupEnvironmentDiscovery {
+@@ -771,6 +771,26 @@ pub(crate) struct StartupEnvironmentDiscovery {
      pub(crate) secondary_capture_pause: Option<Arc<SecondaryCapturePause>>,
  }
 
@@ -201,7 +201,7 @@ index 247b6bb9012dee833704befbb50cfcb950ef176e..b923fc5668bd279e26d6dcd447a6b594
  /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
  struct InheritedThreadInstructions(Instructions);
 
-@@ -3162,17 +3182,10 @@ impl ThreadManager {
+@@ -3199,17 +3219,10 @@ impl ThreadManager {
              }
              options
                  .thread_extension_init

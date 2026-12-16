@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 899455181c4d5e797eff6aad9fcc837f57f29ec8..31b049186bd13c81b0ab7d100952cff5e2b96f44 100644
+index 6db6a7ca4beaca75f6a59eb0d4c5fa47ab6e9f28..c3e16bd049228930206b5002bf89340bef8bf0b3 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4708,6 +4708,18 @@ impl ThreadRequestProcessor {
+@@ -4814,6 +4814,18 @@ impl ThreadRequestProcessor {
              .await
              .map_err(thread_read_view_error)?
          };
@@ -21,7 +21,7 @@ index 899455181c4d5e797eff6aad9fcc837f57f29ec8..31b049186bd13c81b0ab7d100952cff5
          let has_live_running_thread = match loaded_thread.as_ref() {
              Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
              None => false,
-@@ -5678,6 +5690,11 @@ impl ThreadRequestProcessor {
+@@ -5740,6 +5752,11 @@ impl ThreadRequestProcessor {
          // Reference expansion still validates ancestors; publication readers remain strict.
          let (active_lines, _, _) =
              codex_rollout::RolloutRecorder::load_rollout_lines(rollout_path).await?;
@@ -33,7 +33,7 @@ index 899455181c4d5e797eff6aad9fcc837f57f29ec8..31b049186bd13c81b0ab7d100952cff5
          if matches!(sort_direction, SortDirection::Asc) && cursor.is_none() {
              return Ok(LegacyHistoryWindow {
                  items: codex_rollout::materialize_recent_rollout_lines_from(
-@@ -5853,7 +5870,7 @@ impl ThreadRequestProcessor {
+@@ -5915,7 +5932,7 @@ impl ThreadRequestProcessor {
              {
                  return Ok(LegacyHistoryWindow {
                      items,
@@ -43,7 +43,7 @@ index 899455181c4d5e797eff6aad9fcc837f57f29ec8..31b049186bd13c81b0ab7d100952cff5
                          && matches!(sort_direction, SortDirection::Desc),
                  });
 diff --git a/codex-rs/app-server/tests/common/test_app_server.rs b/codex-rs/app-server/tests/common/test_app_server.rs
-index e93eb2718cf98a50826463f4667aee067566d5e2..069332977cd63ee9af96378d2c8c4f965592127f 100644
+index e9a328c7c570aa89b4d3ac54654f1cac41719713..0df9dce467a247cfbe0dd3d45e5347eb9b0c8618 100644
 --- a/codex-rs/app-server/tests/common/test_app_server.rs
 +++ b/codex-rs/app-server/tests/common/test_app_server.rs
 @@ -183,6 +183,11 @@ const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
@@ -1034,10 +1034,10 @@ index 19fb723a3604a966bfbbecb6964cfdd7029ff99a..726f4d74a49d630df09d8f7b125abe94
      home: &Path,
  ) -> (ThreadId, PathBuf, PathBuf, HistoryPosition) {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index e04ebc765df7f657bcbb31a35a0d536de029fda3..863afc259bfcdc1397f8fef4b8c196e474cb4422 100644
+index 47973a00bb48342ffdcf8c70b44eb6753d55ee91..bdacd41a045031b414ba67d0e0a77673c53e55a0 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -13650,12 +13650,218 @@ async fn non_attached_rotated_pages_reject_missing_inherited_source() {
+@@ -13795,12 +13795,218 @@ async fn non_attached_rotated_pages_reject_missing_inherited_source() {
          ["last-turn", "first-turn", "older-turn", "parent-turn"]
      );
      fs::remove_file(hidden).unwrap();

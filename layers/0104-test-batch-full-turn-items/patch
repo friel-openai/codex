@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 7925ba17e927018d3b2b1a1b4ce82249f28ce765..bf589a88a50c2cee1658ea16bf97307c0b49f703 100644
+index 962c870bfb66825b02522eee656c2a85e9edfabf..643e41bec90e15e52963754f0bceb03126f13b75 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 @@ -3325,7 +3325,105 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
@@ -152,12 +152,12 @@ index 7925ba17e927018d3b2b1a1b4ce82249f28ce765..bf589a88a50c2cee1658ea16bf97307c
          mcp.start_turn_and_wait_for_completion(TurnStartParams {
              thread_id: forked_thread.id,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 726128610aae065be7138879dcba3918c2ee5029..3b4375a518fbf9d7d0d056ee903afd8dc2e51243 100644
+index bc791772cc3240035f278243c052da91b87d47d7..c4eba070170143ca3ab199714c5cfe708e3d9f28 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -46,6 +46,112 @@ use crate::local::test_support::test_config;
- use crate::local::thread_history::projection_state;
- use crate::local::thread_history::realtime;
+@@ -191,6 +191,112 @@ async fn read_history_head_includes_inherited_history() {
+     assert_eq!(split.items_revision, None);
+ }
 
 +#[test]
 +fn source_turns_preserve_inherited_abort_and_distinct_reused_turn() {
@@ -268,7 +268,7 @@ index 726128610aae065be7138879dcba3918c2ee5029..3b4375a518fbf9d7d0d056ee903afd8d
  async fn source_item_race_fixture() -> (
      TempDir,
      LocalThreadStore,
-@@ -105,6 +211,340 @@ async fn source_item_race_fixture() -> (
+@@ -250,6 +356,340 @@ async fn source_item_race_fixture() -> (
      )
  }
 

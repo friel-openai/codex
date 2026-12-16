@@ -689,7 +689,7 @@ index c53febfbcec5252ce58a29a9f431f88f6e84dda1..004f7eacf91aab4a9adbc254bf463172
                  let error = json!({"code": -32601, "message": "not supported by test executor"});
                  let response = json!({"id": id, "error": error});
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 66f68a55c2ccd13e34689cd8a9af4cc6b8cef14a..e83f2fbf87f891c0d45af1b441211be996be1ad1 100644
+index affdce40e25658bb2f1dea5959ee85deb2b5e188..d078751d0a73502ccf338aa79f17b01405b88904 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -17,6 +17,7 @@ use codex_exec_server::EnvironmentInfo;
@@ -787,7 +787,7 @@ index 66f68a55c2ccd13e34689cd8a9af4cc6b8cef14a..e83f2fbf87f891c0d45af1b441211be9
                          revoked: CancellationToken::new(),
                          background: None,
                      }),
-@@ -1821,7 +1853,10 @@ impl ThreadEnvironments {
+@@ -1837,7 +1869,10 @@ impl ThreadEnvironments {
                  let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default else {
                      return None;
                  };
@@ -913,10 +913,10 @@ index 9dcfe77386ec28ece66a58964accc06740d678f1..c757db9187f0d82378556e7527a660e6
  async fn default_thread_environment_requests_use_manager_default_id() {
      let cwd = AbsolutePathBuf::current_dir().expect("cwd");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 71254fad51285e0c03d0d6523df1b7496bd7b842..b74489564c8283148a0fda8207b7ecdaf4372aa0 100644
+index 172fc34a6d0c5ed7dbd74abbbf732777351b0a92..67f6a04571590d95f83e12b23a80210b8d8a0921 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -680,6 +680,8 @@ pub(crate) struct StartupEnvironmentDiscovery {
+@@ -682,6 +682,8 @@ pub(crate) struct StartupEnvironmentDiscovery {
      pub(crate) cold_resume: bool,
      /// Ordinary local conversation does not await registry secondaries.
      pub(crate) defer_registry_secondaries: bool,
@@ -925,7 +925,7 @@ index 71254fad51285e0c03d0d6523df1b7496bd7b842..b74489564c8283148a0fda8207b7ecda
      /// Explicit exceptions for one cold resume, never part of saved settings.
      pub(crate) optional_on_resume: Arc<HashSet<String>>,
      /// Present only for the actual local-primary registry selection at a new app-server start.
-@@ -750,6 +752,7 @@ impl StartThreadOptions {
+@@ -752,6 +754,7 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: false,
                  defer_registry_secondaries: implicit_selection,
@@ -933,7 +933,7 @@ index 71254fad51285e0c03d0d6523df1b7496bd7b842..b74489564c8283148a0fda8207b7ecda
                  optional_on_resume: Arc::default(),
                  default_registrations,
              });
-@@ -860,6 +863,7 @@ impl StartThreadOptions {
+@@ -862,6 +865,7 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: true,
                  defer_registry_secondaries,
@@ -941,7 +941,7 @@ index 71254fad51285e0c03d0d6523df1b7496bd7b842..b74489564c8283148a0fda8207b7ecda
                  optional_on_resume: Arc::new(optional_on_resume),
                  default_registrations: HashMap::new(),
              });
-@@ -2975,13 +2979,25 @@ impl ThreadManager {
+@@ -3012,13 +3016,25 @@ impl ThreadManager {
          {
              meta.meta.multi_agent_version = Some(multi_agent_version);
          }
@@ -973,7 +973,7 @@ index 71254fad51285e0c03d0d6523df1b7496bd7b842..b74489564c8283148a0fda8207b7ecda
          if options.config.workspace_roots_explicit
              && let Some(environments) = environments.as_mut()
          {
-@@ -3008,7 +3024,42 @@ impl ThreadManager {
+@@ -3045,7 +3061,42 @@ impl ThreadManager {
          }
          let agent_control = self.agent_control_for_config(&options.config);
          options.initial_history = history;
@@ -1017,18 +1017,18 @@ index 71254fad51285e0c03d0d6523df1b7496bd7b842..b74489564c8283148a0fda8207b7ecda
              ThreadSpawnRequest::new(options, Arc::clone(&self.state.auth_manager), agent_control);
          if let Some(native_persistence) = native_persistence {
 diff --git a/codex-rs/exec-server/src/environment.rs b/codex-rs/exec-server/src/environment.rs
-index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39987a62ac 100644
+index d01dbbd7ceaa0724100b7f0a0a5a841cf7ba74ea..8c261ef601d39ec01e318e6fdb9d4389e9640743 100644
 --- a/codex-rs/exec-server/src/environment.rs
 +++ b/codex-rs/exec-server/src/environment.rs
-@@ -1,6 +1,7 @@
- mod connect_options;
+@@ -2,6 +2,7 @@ mod connect_options;
  mod discovery_recovery;
  mod discovery_v2;
+ mod executor_config;
 +mod first_registration;
  pub use discovery_v2::supports_capability_discovery_v2;
+ pub use executor_config::ExecutorPolicyInputs;
 
- use std::collections::HashMap;
-@@ -59,6 +60,8 @@ use tracing::instrument::WithSubscriber;
+@@ -61,6 +62,8 @@ use tracing::instrument::WithSubscriber;
  mod accepted;
 
  pub use connect_options::RemoteEnvironmentOptions;
@@ -1037,7 +1037,7 @@ index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39
 
  pub const CODEX_EXEC_SERVER_URL_ENV_VAR: &str = "CODEX_EXEC_SERVER_URL";
  pub const CODEX_EXEC_SERVER_NOISE_REGISTRY_URL_ENV_VAR: &str =
-@@ -107,11 +110,15 @@ pub enum ConnectionAttemptOutcome {
+@@ -109,11 +112,15 @@ pub enum ConnectionAttemptOutcome {
  pub struct EnvironmentManager {
      default_environment: Option<String>,
      pub(super) environments: RwLock<HashMap<String, Arc<Environment>>>,
@@ -1053,7 +1053,7 @@ index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39
  /// Information supplied by the environment owner when an environment is ready.
  #[derive(Clone, Debug, Default, Eq, PartialEq)]
  pub struct EnvironmentReadyInfo {
-@@ -158,6 +165,7 @@ impl EnvironmentManager {
+@@ -171,6 +178,7 @@ impl EnvironmentManager {
                  LOCAL_ENVIRONMENT_ID.to_string(),
                  Arc::new(Environment::default_for_tests()),
              )])),
@@ -1061,7 +1061,7 @@ index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39
              local_environment: Some(Arc::new(Environment::default_for_tests())),
              local_runtime_paths: None,
              // Test-only construction has no application config from which to resolve proxy policy.
-@@ -170,6 +178,7 @@ impl EnvironmentManager {
+@@ -183,6 +191,7 @@ impl EnvironmentManager {
          Self {
              default_environment: None,
              environments: RwLock::new(HashMap::new()),
@@ -1069,7 +1069,7 @@ index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39
              local_environment: None,
              local_runtime_paths: None,
              http_client_factory,
-@@ -251,6 +260,7 @@ impl EnvironmentManager {
+@@ -264,6 +273,7 @@ impl EnvironmentManager {
          let manager = Self {
              default_environment: Some(REMOTE_ENVIRONMENT_ID.to_string()),
              environments: RwLock::new(HashMap::new()),
@@ -1077,7 +1077,7 @@ index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39
              local_environment: None,
              local_runtime_paths,
              http_client_factory,
-@@ -367,6 +377,7 @@ impl EnvironmentManager {
+@@ -380,6 +390,7 @@ impl EnvironmentManager {
          Ok(Self {
              default_environment,
              environments: RwLock::new(environment_map),
@@ -1085,7 +1085,7 @@ index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39
              local_environment,
              local_runtime_paths,
              http_client_factory,
-@@ -435,6 +446,26 @@ impl EnvironmentManager {
+@@ -461,6 +472,26 @@ impl EnvironmentManager {
              .cloned()
      }
 
@@ -1112,7 +1112,7 @@ index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39
      /// Removes a registration without invalidating existing handles or changing the default ID.
      /// The caller must coordinate removal with use and registration. The returned environment
      /// remains alive until its last handle is dropped, outside the registry lock.
-@@ -496,7 +527,8 @@ impl EnvironmentManager {
+@@ -522,7 +553,8 @@ impl EnvironmentManager {
                  self.provisioning_noise_environment(provider_if_missing, Some(Err(error)))?,
              ),
          };
@@ -1122,7 +1122,7 @@ index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39
          Ok(Some(environment))
      }
 
-@@ -576,7 +608,8 @@ impl EnvironmentManager {
+@@ -602,7 +634,8 @@ impl EnvironmentManager {
 
          let environment =
              Arc::new(self.provisioning_noise_environment(provider, /*initial_result*/ None)?);
@@ -1132,7 +1132,7 @@ index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39
          Ok(environment)
      }
 
-@@ -610,7 +643,8 @@ impl EnvironmentManager {
+@@ -636,7 +669,8 @@ impl EnvironmentManager {
                  .environments
                  .write()
                  .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1142,7 +1142,7 @@ index 18de5f157c9f42f9efb80f1c10214b37981f9049..1f8ea0cadf3f5df26c05457e736ffc39
              if let Some(client) = replaced.as_ref().and_then(|old| old.remote_client.as_ref()) {
                  client.retire_initial_recovery();
              }
-@@ -1777,6 +1811,29 @@ mod tests {
+@@ -1807,6 +1841,29 @@ mod tests {
          assert!(manager.get_environment("does-not-exist").is_none());
      }
 
@@ -1389,13 +1389,13 @@ index 0000000000000000000000000000000000000000..6c119d5c69fc2307c91db2cac68ffa22
 +    }
 +}
 diff --git a/codex-rs/exec-server/src/lib.rs b/codex-rs/exec-server/src/lib.rs
-index 8c3a4d74557552198a2ef6a6d549c417ded798ef..f9402655ab83185fa41adb9aca126c7bbc174ef9 100644
+index 3b59047a2b27088a03670e107b807de4a562993f..e531468ee324d45aba10611d675cbf60ed9a42e6 100644
 --- a/codex-rs/exec-server/src/lib.rs
 +++ b/codex-rs/exec-server/src/lib.rs
-@@ -122,6 +122,7 @@ pub use environment::EnvironmentConnectionState;
- pub use environment::EnvironmentManager;
+@@ -124,6 +124,7 @@ pub use environment::EnvironmentManager;
  pub use environment::EnvironmentObservedStatus;
  pub use environment::EnvironmentReadyInfo;
+ pub use environment::ExecutorPolicyInputs;
 +pub use environment::FirstEnvironmentRegistration;
  pub use environment::LOCAL_ENVIRONMENT_ID;
  pub use environment::MAX_SELECTED_CAPABILITY_ROOTS;

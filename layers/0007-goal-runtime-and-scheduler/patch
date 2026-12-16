@@ -12,10 +12,10 @@ index e85daf1908ddec42e8af02fb89e59eacf26cebd5..ec28637555e96508369de4d2c6852227
              model: None,
              reasoning_effort: None,
 diff --git a/codex-rs/analytics/src/tests/suite/turns/events_tests.rs b/codex-rs/analytics/src/tests/suite/turns/events_tests.rs
-index 85e4f65694d07a698ca6e839fbe5a3ed9f2878ce..edb77935bacd2cb99d6cec18ceabafe6b0ef8d93 100644
+index 86afd4a6ac7bd821e587a831fa58965ee40b37ad..eadd59c339f2925a375681183644c285cb4aee9f 100644
 --- a/codex-rs/analytics/src/tests/suite/turns/events_tests.rs
 +++ b/codex-rs/analytics/src/tests/suite/turns/events_tests.rs
-@@ -536,6 +536,8 @@ async fn turn_event_counts_completed_tool_items() {
+@@ -538,6 +538,8 @@ async fn turn_event_counts_completed_tool_items() {
              status: CollabAgentToolCallStatus::Completed,
              sender_thread_id: "thread-2".to_string(),
              receiver_thread_ids: vec!["thread-child".to_string()],
@@ -25,10 +25,10 @@ index 85e4f65694d07a698ca6e839fbe5a3ed9f2878ce..edb77935bacd2cb99d6cec18ceabafe6
              model: Some("gpt-5".to_string()),
              reasoning_effort: None,
 diff --git a/codex-rs/app-server-protocol/schema/json/ServerNotification.json b/codex-rs/app-server-protocol/schema/json/ServerNotification.json
-index ab762dff5d1467b6ff8d1727ee54e61fcf0d1441..2b72527c1e5e370eb993182e0d50045edc7324ed 100644
+index d7d978b146562c5d0b9843094a79d76799993a76..1fa0bf5be1bbac2a365b754670ca7e752e31e17b 100644
 --- a/codex-rs/app-server-protocol/schema/json/ServerNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/ServerNotification.json
-@@ -5572,6 +5572,20 @@
+@@ -5573,6 +5573,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -50,10 +50,10 @@ index ab762dff5d1467b6ff8d1727ee54e61fcf0d1441..2b72527c1e5e370eb993182e0d50045e
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
-index ea3a591847bc1b48528dbab319be6bacfd885b3d..54b2a818effc57e6d1f26e57ce2d5be60a05c2bf 100644
+index d9a7b3222cf174cfb1a366e83f15d6c2b02ee125..afbbbc0bc70a5e562e3121dd9bb8dde30d5f4fa4 100644
 --- a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
 +++ b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
-@@ -24822,6 +24822,20 @@
+@@ -25288,6 +25288,20 @@
                  ],
                  "description": "Reasoning effort requested for the spawned agent, when applicable."
                },
@@ -75,10 +75,10 @@ index ea3a591847bc1b48528dbab319be6bacfd885b3d..54b2a818effc57e6d1f26e57ce2d5be6
                  "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                  "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
-index 6093825628dcc9bf91d89df2756492fa631adbb6..6da22a83581d57f9e61fa3c6fe434cdae21883c8 100644
+index 0162369e45e66465c14cb5b59bc3d3735d359ead..638a8ce11f93edc7465c96f32dd48863140c1fa1 100644
 --- a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
 +++ b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
-@@ -22447,6 +22447,20 @@
+@@ -22913,6 +22913,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -150,10 +150,10 @@ index e7ce43252445d6672d12f606264680125a0c33fd..9999704a0b0d4a2b5a3a2e9eff7d844f
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json
-index f1ec059f994c313a78dc30e48629cf5207baed9e..59662b666f18902139a3ba9da50715b0890d68e4 100644
+index 0199ba5e6096aa6be54e45d5a20ac03636132984..708989e39e9e5c0ebb6e4a07740c72fe38a3a703 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json
-@@ -1851,6 +1851,20 @@
+@@ -1852,6 +1852,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -175,10 +175,10 @@ index f1ec059f994c313a78dc30e48629cf5207baed9e..59662b666f18902139a3ba9da50715b0
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
-index 1eca464edc6f308cd5451a67065e25418d7b1479..45aa284ccdb5157c7ff918784c8e07d3b706a598 100644
+index 96d8cb22fd27d3fdccb9f921ebde4580f88fb61a..bc23261f83d75d4cd1fa6e7e74db4d4b0abb0f42 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
-@@ -2465,6 +2465,20 @@
+@@ -2466,6 +2466,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -200,10 +200,10 @@ index 1eca464edc6f308cd5451a67065e25418d7b1479..45aa284ccdb5157c7ff918784c8e07d3
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
-index 5b31856dc008366761768c16b1a326da841a7610..f1e26b4e73e4b2d167273b7bb4b5ededd4eb0239 100644
+index 02c597725d79ea96aea2bc94cca5de045ec2e3f0..c171e0785a556ba49acf7df6930cfed3f6d61c64 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
-@@ -2256,6 +2256,20 @@
+@@ -2257,6 +2257,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -225,10 +225,10 @@ index 5b31856dc008366761768c16b1a326da841a7610..f1e26b4e73e4b2d167273b7bb4b5eded
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
-index de930f337ead7f667c10da9dc61a5a4303dc8d86..d3abb330d2e89ec08dbd3ac8e821abd0f519750c 100644
+index 739e4ba4a91478627ddfabd05bfd4008d394743f..5aa4fe73cd91f7bceb073c5cb18e0112d88c5075 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
-@@ -2256,6 +2256,20 @@
+@@ -2257,6 +2257,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -250,10 +250,10 @@ index de930f337ead7f667c10da9dc61a5a4303dc8d86..d3abb330d2e89ec08dbd3ac8e821abd0
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
-index 6f9ca52cb83e91fcfa6eea7eba7f23c2e5a37540..340c19a96de322fed30669daf21e1742722d8964 100644
+index 9e2ce00051ff3d8bfc6f4cdfe108f04caf5d2a9f..bc6b44936ebef709b7cc14abf9645ec75bdf6b5f 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
-@@ -2256,6 +2256,20 @@
+@@ -2257,6 +2257,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -275,10 +275,10 @@ index 6f9ca52cb83e91fcfa6eea7eba7f23c2e5a37540..340c19a96de322fed30669daf21e1742
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
-index 3e22492b30b05121b6a89371d4ca7307ff0daade..694ab7a6fe47fdae71f7796f538bb036593045c8 100644
+index a972371061f7ebe6b551d6872484a5b0fd95f87e..62d0fca59cc1c52c1c63fa0ed392942726f4bad5 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
-@@ -2517,6 +2517,20 @@
+@@ -2518,6 +2518,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -300,10 +300,10 @@ index 3e22492b30b05121b6a89371d4ca7307ff0daade..694ab7a6fe47fdae71f7796f538bb036
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
-index 832466f7660ca01bca553bb9c6a1317996bfae90..54ffe30470446afadf0aaa2668e0b568325dad4a 100644
+index 60380451a0d16e521ec76e5aa70787625cde148f..2e899b17c54acd0a3747369647a2f90af18e149c 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
-@@ -2465,6 +2465,20 @@
+@@ -2466,6 +2466,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -325,10 +325,10 @@ index 832466f7660ca01bca553bb9c6a1317996bfae90..54ffe30470446afadf0aaa2668e0b568
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
-index 4b434a62d3b13bae058df1d7b6a6309cb6edc339..842b246779271c65bdda206056bba21997d752c5 100644
+index a4652cc982941d7d08a3c13ba2ca68ae73678fef..a6ab0d701f29144b8ebf8317bad4df6a26fd2db8 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
-@@ -2256,6 +2256,20 @@
+@@ -2257,6 +2257,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -350,10 +350,10 @@ index 4b434a62d3b13bae058df1d7b6a6309cb6edc339..842b246779271c65bdda206056bba219
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
-index 8cb6a78e05b210837b1552e67e5b701b200e2a80..3a7531136918ecfad5cb5fd7ab55fd93683d0791 100644
+index baea320bfe80935255d2d0c209da2162bda34c37..50b14f8276570fb46304c24378c50da20c75d31b 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
-@@ -2256,6 +2256,20 @@
+@@ -2257,6 +2257,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -375,10 +375,10 @@ index 8cb6a78e05b210837b1552e67e5b701b200e2a80..3a7531136918ecfad5cb5fd7ab55fd93
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json
-index 3c4a56687dbb7d54b75f4a3eafa8a28ce4d4e6fa..7533a863b370f50400e5c40aa976a9129828eee2 100644
+index a37e115da97201694a59967293bc9569d56da4d6..4076822d4784f49368790621a76338a92d92a38b 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json
-@@ -1851,6 +1851,20 @@
+@@ -1852,6 +1852,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -400,10 +400,10 @@ index 3c4a56687dbb7d54b75f4a3eafa8a28ce4d4e6fa..7533a863b370f50400e5c40aa976a912
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json b/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json
-index 0eeee07caf3542b8dd439d629554d6ce9e8069b5..67934da4e4726eabcca7395103403db001e793e7 100644
+index 59adf30ce62be13a9c1bff53e3d49c420b7a6e69..63949e007da629da6fb93f6f49a69f02fad78ef9 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json
-@@ -1851,6 +1851,20 @@
+@@ -1852,6 +1852,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -425,10 +425,10 @@ index 0eeee07caf3542b8dd439d629554d6ce9e8069b5..67934da4e4726eabcca7395103403db0
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json
-index 3960fdf2dcde692ec8ea201cc8d7ab91ff02e11f..760051aa90c88fb6606e913c506db4a2f40b884f 100644
+index 023580a57c8e23fc8ed44820dd8ae7f6fddbb487..77ed20a3af84f099390722e8afb7842a96b79087 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json
-@@ -1851,6 +1851,20 @@
+@@ -1852,6 +1852,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -812,10 +812,10 @@ index 323b9f0bfd6f4a58ff5b2b63fdc03477863d3085..57805f1d448f01cde7d66e8bcf1133cc
                      model: None,
                      reasoning_effort: None,
 diff --git a/codex-rs/app-server-protocol/src/protocol/thread_history.rs b/codex-rs/app-server-protocol/src/protocol/thread_history.rs
-index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea954850c6a1 100644
+index b5af1362accc43ad1765828f0f9dab58e071611f..b090032a5971632880240171fd32520ff0fa623f 100644
 --- a/codex-rs/app-server-protocol/src/protocol/thread_history.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/thread_history.rs
-@@ -1129,6 +1129,8 @@ impl ThreadHistoryBuilder {
+@@ -1031,6 +1031,8 @@ impl ThreadHistoryBuilder {
              status: CollabAgentToolCallStatus::InProgress,
              sender_thread_id: payload.sender_thread_id.to_string(),
              receiver_thread_ids: Vec::new(),
@@ -824,7 +824,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
              prompt: Some(payload.prompt.clone()),
              model: Some(payload.model.clone()),
              reasoning_effort: Some(payload.reasoning_effort.clone()),
-@@ -1165,6 +1167,8 @@ impl ThreadHistoryBuilder {
+@@ -1067,6 +1069,8 @@ impl ThreadHistoryBuilder {
              status,
              sender_thread_id: payload.sender_thread_id.to_string(),
              receiver_thread_ids,
@@ -833,7 +833,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
              prompt: Some(payload.prompt.clone()),
              model: Some(payload.model.clone()),
              reasoning_effort: Some(payload.reasoning_effort.clone()),
-@@ -1184,6 +1188,8 @@ impl ThreadHistoryBuilder {
+@@ -1086,6 +1090,8 @@ impl ThreadHistoryBuilder {
              status: CollabAgentToolCallStatus::InProgress,
              sender_thread_id: payload.sender_thread_id.to_string(),
              receiver_thread_ids: vec![payload.receiver_thread_id.to_string()],
@@ -842,7 +842,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
              prompt: Some(payload.prompt.clone()),
              model: None,
              reasoning_effort: None,
-@@ -1209,6 +1215,8 @@ impl ThreadHistoryBuilder {
+@@ -1111,6 +1117,8 @@ impl ThreadHistoryBuilder {
              status,
              sender_thread_id: payload.sender_thread_id.to_string(),
              receiver_thread_ids: vec![receiver_id.clone()],
@@ -851,7 +851,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
              prompt: Some(payload.prompt.clone()),
              model: None,
              reasoning_effort: None,
-@@ -1248,6 +1256,8 @@ impl ThreadHistoryBuilder {
+@@ -1150,6 +1158,8 @@ impl ThreadHistoryBuilder {
                  .iter()
                  .map(ToString::to_string)
                  .collect(),
@@ -860,7 +860,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
              prompt: None,
              model: None,
              reasoning_effort: None,
-@@ -1299,6 +1309,8 @@ impl ThreadHistoryBuilder {
+@@ -1201,6 +1211,8 @@ impl ThreadHistoryBuilder {
              status,
              sender_thread_id: payload.sender_thread_id.to_string(),
              receiver_thread_ids,
@@ -869,7 +869,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
              prompt: None,
              model: None,
              reasoning_effort: None,
-@@ -1318,6 +1330,8 @@ impl ThreadHistoryBuilder {
+@@ -1220,6 +1232,8 @@ impl ThreadHistoryBuilder {
              status: CollabAgentToolCallStatus::InProgress,
              sender_thread_id: payload.sender_thread_id.to_string(),
              receiver_thread_ids: vec![payload.receiver_thread_id.to_string()],
@@ -878,7 +878,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
              prompt: None,
              model: None,
              reasoning_effort: None,
-@@ -1345,6 +1359,8 @@ impl ThreadHistoryBuilder {
+@@ -1247,6 +1261,8 @@ impl ThreadHistoryBuilder {
              status,
              sender_thread_id: payload.sender_thread_id.to_string(),
              receiver_thread_ids: vec![receiver_id],
@@ -887,7 +887,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
              prompt: None,
              model: None,
              reasoning_effort: None,
-@@ -1364,6 +1380,8 @@ impl ThreadHistoryBuilder {
+@@ -1266,6 +1282,8 @@ impl ThreadHistoryBuilder {
              status: CollabAgentToolCallStatus::InProgress,
              sender_thread_id: payload.sender_thread_id.to_string(),
              receiver_thread_ids: vec![payload.receiver_thread_id.to_string()],
@@ -896,7 +896,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
              prompt: None,
              model: None,
              reasoning_effort: None,
-@@ -1394,6 +1412,8 @@ impl ThreadHistoryBuilder {
+@@ -1296,6 +1314,8 @@ impl ThreadHistoryBuilder {
              status,
              sender_thread_id: payload.sender_thread_id.to_string(),
              receiver_thread_ids: vec![receiver_id],
@@ -905,7 +905,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
              prompt: None,
              model: None,
              reasoning_effort: None,
-@@ -5180,6 +5200,8 @@ mod tests {
+@@ -5093,6 +5113,8 @@ mod tests {
                  status: CollabAgentToolCallStatus::Completed,
                  sender_thread_id: "00000000-0000-0000-0000-000000000001".into(),
                  receiver_thread_ids: vec!["00000000-0000-0000-0000-000000000002".into()],
@@ -914,7 +914,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
                  prompt: None,
                  model: None,
                  reasoning_effort: None,
-@@ -5198,6 +5220,9 @@ mod tests {
+@@ -5111,6 +5133,9 @@ mod tests {
 
      #[test]
      fn reconstructs_collab_spawn_end_item_with_model_metadata() {
@@ -924,7 +924,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
          let sender_thread_id = ThreadId::try_from("00000000-0000-0000-0000-000000000001")
              .expect("valid sender thread id");
          let spawned_thread_id = ThreadId::try_from("00000000-0000-0000-0000-000000000002")
-@@ -5240,6 +5265,8 @@ mod tests {
+@@ -5153,6 +5178,8 @@ mod tests {
                  status: CollabAgentToolCallStatus::Completed,
                  sender_thread_id: "00000000-0000-0000-0000-000000000001".into(),
                  receiver_thread_ids: vec!["00000000-0000-0000-0000-000000000002".into()],
@@ -933,7 +933,7 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
                  prompt: Some("inspect the repo".into()),
                  model: Some("gpt-5.4-mini".into()),
                  reasoning_effort: Some(codex_protocol::openai_models::ReasoningEffort::Medium),
-@@ -5412,6 +5439,8 @@ mod tests {
+@@ -5325,6 +5352,8 @@ mod tests {
                  status: CollabAgentToolCallStatus::Completed,
                  sender_thread_id: sender.to_string(),
                  receiver_thread_ids: vec![receiver.to_string()],
@@ -943,10 +943,10 @@ index c81048a1f1bd43614e1dd3c34e7b3792b2d35a87..2ae9b827748c37699a64aee860baea95
                  model: None,
                  reasoning_effort: None,
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/item.rs b/codex-rs/app-server-protocol/src/protocol/v2/item.rs
-index 03e28d48d1a528d998a48599eb551e034fa34775..dc2fee1ae57a04982b7407e02b3171e7660a83bb 100644
+index ea3df1c0bd11d1dbf59d0de79ede6fd784220a52..af4c1c007711d3255e835d053e9eedbf84ce238f 100644
 --- a/codex-rs/app-server-protocol/src/protocol/v2/item.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/item.rs
-@@ -492,6 +492,10 @@ pub enum ThreadItemPayload {
+@@ -493,6 +493,10 @@ pub enum ThreadItemPayload {
          /// Thread ID of the receiving agent, when applicable. In case of spawn operation,
          /// this corresponds to the newly spawned agent.
          receiver_thread_ids: Vec<String>,
@@ -957,7 +957,7 @@ index 03e28d48d1a528d998a48599eb551e034fa34775..dc2fee1ae57a04982b7407e02b3171e7
          /// Prompt text sent as part of the collab tool call, when available.
          prompt: Option<String>,
          /// Model requested for the spawned agent, when applicable.
-@@ -1071,25 +1075,36 @@ impl From<CoreTurnItem> for ThreadItemPayload {
+@@ -1072,25 +1076,36 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                      .duration
                      .and_then(|duration| i64::try_from(duration.as_millis()).ok()),
              },
@@ -1014,7 +1014,7 @@ index 03e28d48d1a528d998a48599eb551e034fa34775..dc2fee1ae57a04982b7407e02b3171e7
                  model: activity.model,
                  reasoning_effort: activity.reasoning_effort,
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/tests.rs b/codex-rs/app-server-protocol/src/protocol/v2/tests.rs
-index 0432132235df5884741a9528893ac37284ed4cda..4ebf6f9872e819c467f4ea5bb3928b8680bcdc4d 100644
+index 77762779d3f42e12e96a408ebb67ee609e6e2f93..e9a841966f28617e90cc817b41697cf04a2f7af9 100644
 --- a/codex-rs/app-server-protocol/src/protocol/v2/tests.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/tests.rs
 @@ -44,6 +44,7 @@ use codex_protocol::permissions::FileSystemSpecialPath as CoreFileSystemSpecialP
@@ -1025,7 +1025,7 @@ index 0432132235df5884741a9528893ac37284ed4cda..4ebf6f9872e819c467f4ea5bb3928b86
  use codex_protocol::protocol::ConversationTextRole;
  use codex_protocol::protocol::ExecCommandSource as CoreExecCommandSource;
  use codex_protocol::protocol::GranularApprovalConfig as CoreGranularApprovalConfig;
-@@ -3686,7 +3687,11 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
+@@ -3713,7 +3714,11 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
          status: CoreCollabAgentToolCallStatus::Completed,
          sender_thread_id,
          receiver_thread_ids: vec![receiver_thread_id],
@@ -1038,7 +1038,7 @@ index 0432132235df5884741a9528893ac37284ed4cda..4ebf6f9872e819c467f4ea5bb3928b86
          prompt: Some("continue".to_string()),
          model: None,
          reasoning_effort: None,
-@@ -3703,6 +3708,8 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
+@@ -3730,6 +3735,8 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
              status: CollabAgentToolCallStatus::Completed,
              sender_thread_id: sender_thread_id.to_string(),
              receiver_thread_ids: vec![receiver_thread_id.to_string()],
@@ -1048,7 +1048,7 @@ index 0432132235df5884741a9528893ac37284ed4cda..4ebf6f9872e819c467f4ea5bb3928b86
              model: None,
              reasoning_effort: None,
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index bb03cfbf5097e69e980b830da58fbfbbb3d7c546..e4fc47150b9911fdf1ddc07311c8cb8c67704a01 100644
+index b37b8a43e7220ea3f423a1ac691eac0b44a1500f..2d5de816b7b204c0919cb5f32ec8a62f5e889fe4 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
 @@ -85,6 +85,7 @@ use codex_app_server_protocol::TurnStatus;
@@ -1067,7 +1067,7 @@ index bb03cfbf5097e69e980b830da58fbfbbb3d7c546..e4fc47150b9911fdf1ddc07311c8cb8c
  use codex_protocol::plan_tool::UpdatePlanArgs;
  use codex_protocol::protocol::Event;
  use codex_protocol::protocol::EventMsg;
-@@ -1218,17 +1220,14 @@ pub(crate) async fn apply_bespoke_event_handling(
+@@ -1229,17 +1231,14 @@ pub(crate) async fn apply_bespoke_event_handling(
          EventMsg::RawResponseItem(mut raw_response_item_event) => {
              // Keep warehouse metadata out of app-server notifications.
              raw_response_item_event.item.clear_executed_tool_calls();
@@ -1093,8 +1093,8 @@ index bb03cfbf5097e69e980b830da58fbfbbb3d7c546..e4fc47150b9911fdf1ddc07311c8cb8c
          }
          EventMsg::RawResponseCompleted(raw_response_completed_event) => {
              let notification = RawResponseCompletedNotification {
-@@ -1558,6 +1557,52 @@ async fn complete_command_execution_item(
-         .await;
+@@ -1606,6 +1605,52 @@ async fn complete_command_execution_item(
+     .await;
  }
 
 +async fn maybe_emit_raw_response_item_completed(
@@ -1146,7 +1146,7 @@ index bb03cfbf5097e69e980b830da58fbfbbb3d7c546..e4fc47150b9911fdf1ddc07311c8cb8c
  async fn handle_turn_complete(
      conversation_id: ThreadId,
      event_turn_id: String,
-@@ -3970,4 +4015,116 @@ mod tests {
+@@ -4096,4 +4141,116 @@ mod tests {
          assert!(rx.try_recv().is_err(), "no extra messages expected");
          Ok(())
      }
@@ -1264,7 +1264,7 @@ index bb03cfbf5097e69e980b830da58fbfbbb3d7c546..e4fc47150b9911fdf1ddc07311c8cb8c
 +    }
  }
 diff --git a/codex-rs/app-server/src/message_processor.rs b/codex-rs/app-server/src/message_processor.rs
-index 28fc1759e5e8966b6712d4e9f881dd41c880d36b..4f36a7fc2ad07ef6a3598ddf236ed05b3bc8b98b 100644
+index 4057daae6fc9d485b7df8aa5b5692a3a7da63c59..2d9fbaa676c9b2b5aa467fb6808c4309ccbcc32a 100644
 --- a/codex-rs/app-server/src/message_processor.rs
 +++ b/codex-rs/app-server/src/message_processor.rs
 @@ -95,6 +95,8 @@ use codex_exec_server::EnvironmentManager;
@@ -1292,7 +1292,7 @@ index 28fc1759e5e8966b6712d4e9f881dd41c880d36b..4f36a7fc2ad07ef6a3598ddf236ed05b
          let thread_state_manager = ThreadStateManager::new();
          outgoing.watch_user_verification_auth(Arc::clone(&auth_manager));
          // The thread store is intentionally process-scoped. Config reloads can
-@@ -647,6 +651,22 @@ impl MessageProcessor {
+@@ -646,6 +650,22 @@ impl MessageProcessor {
              config_warnings.clone(),
              sample_responses,
          );
@@ -1315,7 +1315,7 @@ index 28fc1759e5e8966b6712d4e9f881dd41c880d36b..4f36a7fc2ad07ef6a3598ddf236ed05b
          let turn_processor = TurnRequestProcessor::new(
              Arc::clone(&thread_manager),
              Arc::clone(&thread_store),
-@@ -740,6 +760,7 @@ impl MessageProcessor {
+@@ -739,6 +759,7 @@ impl MessageProcessor {
              project_processor,
              remote_control_processor,
              search_processor,
@@ -1323,7 +1323,7 @@ index 28fc1759e5e8966b6712d4e9f881dd41c880d36b..4f36a7fc2ad07ef6a3598ddf236ed05b
              thread_goal_processor,
              thread_queue_processor,
              thread_processor,
-@@ -754,6 +775,9 @@ impl MessageProcessor {
+@@ -753,6 +774,9 @@ impl MessageProcessor {
          self.apps_processor.shutdown();
          self.models_refresh_worker.shutdown();
          self.skills_watcher.shutdown();
@@ -1334,18 +1334,18 @@ index 28fc1759e5e8966b6712d4e9f881dd41c880d36b..4f36a7fc2ad07ef6a3598ddf236ed05b
 
      pub(crate) async fn process_request(
 diff --git a/codex-rs/app-server/src/request_processors/thread_lifecycle.rs b/codex-rs/app-server/src/request_processors/thread_lifecycle.rs
-index 367f4c1d3a93c2f26c4b0da0e8d0a699465c6a39..d1a3e3a2b383a894269e876d87b596cfe32853bd 100644
+index d3dc982e6cd806ca2356d52391dd602f13185853..cbf29badd8f052f2779ff2b40846d73d009760db 100644
 --- a/codex-rs/app-server/src/request_processors/thread_lifecycle.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_lifecycle.rs
-@@ -1,6 +1,7 @@
+@@ -2,6 +2,7 @@ use super::mcp_processor::McpRequests;
  use super::thread_processor::THREAD_ITEMS_MAX_LIMIT;
  use super::thread_processor::thread_turns_page_size;
  use super::*;
 +use crate::bespoke_event_handling::is_inter_agent_message_item;
  use crate::extensions::send_thread_warning;
+ use crate::notification_media::without_notification_media;
  use crate::thread_state::ListenerStateCandidate;
- use codex_app_server_protocol::McpToolCallStatus;
-@@ -578,11 +579,14 @@ async fn start_listener(
+@@ -601,11 +602,14 @@ async fn start_listener(
                              .then(|| thread_state.turn_summaries.get(&event.id).cloned().unwrap_or_default());
                          (thread_state.experimental_raw_events, terminal)
                      };
@@ -1366,10 +1366,10 @@ index 367f4c1d3a93c2f26c4b0da0e8d0a699465c6a39..d1a3e3a2b383a894269e876d87b596cf
                      }
                      let subscribed_connection_ids = thread_state_manager
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 244e6a4a3536b758ef0dbd31b938d9d6331f5022..f574d033eb3da87a236d08731a78a51a0c9ef4f1 100644
+index 7cc88d5f5fde4e5b2bde863ce60db6cc621b4de9..24e1f8cd1b1d3ca852a580076932a0a5f379a294 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5133,7 +5133,10 @@ impl ThreadRequestProcessor {
+@@ -5194,7 +5194,10 @@ impl ThreadRequestProcessor {
                  let thread_id = ThreadId::from_string(&params.thread_id)
                      .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
                  // Recheck under the same permit as client resume, including after config loading.
@@ -1381,7 +1381,7 @@ index 244e6a4a3536b758ef0dbd31b938d9d6331f5022..f574d033eb3da87a236d08731a78a51a
                      if let Some(saved) = saved {
                          self.continue_daemon_turn(&params.thread_id, saved.clone())
                              .await;
-@@ -9003,6 +9006,22 @@ fn paginate_background_terminals(
+@@ -9066,6 +9069,22 @@ fn paginate_background_terminals(
      Ok((terminals[start..end].to_vec(), next_cursor))
  }
 
@@ -1863,10 +1863,10 @@ index a19b468c27fc85315de80d6770fa848f0866b3bf..5759f7cbd67dd409b336228212c51ef3
      if recovery == Some("interrupt") {
          config = config
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4cee1c098 100644
+index 18afb22e4ac2b366d73207c7430d422cf6476e2a..06e5e6f061660e634a60290329ee1a649983847a 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -103,6 +103,8 @@ use codex_protocol::config_types::CollaborationMode;
+@@ -104,6 +104,8 @@ use codex_protocol::config_types::CollaborationMode;
  use codex_protocol::config_types::ModeKind;
  use codex_protocol::config_types::Personality;
  use codex_protocol::config_types::Settings;
@@ -1875,7 +1875,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
  use codex_protocol::mcp::CallToolResult;
  use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
  use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
-@@ -116,6 +118,7 @@ use codex_protocol::protocol::AgentMessageEvent;
+@@ -117,6 +119,7 @@ use codex_protocol::protocol::AgentMessageEvent;
  use codex_protocol::protocol::EventMsg;
  use codex_protocol::protocol::ImageGenerationEndEvent;
  use codex_protocol::protocol::InterAgentCommunication;
@@ -1883,7 +1883,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
  use codex_protocol::protocol::McpInvocation;
  use codex_protocol::protocol::McpToolCallEndEvent;
  use codex_protocol::protocol::MultiAgentVersion;
-@@ -130,6 +133,7 @@ use codex_protocol::protocol::TokenUsage;
+@@ -131,6 +134,7 @@ use codex_protocol::protocol::TokenUsage;
  use codex_protocol::protocol::TokenUsageInfo;
  use codex_protocol::protocol::TurnAbortReason;
  use codex_protocol::protocol::TurnAbortedEvent;
@@ -1891,7 +1891,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
  use codex_protocol::protocol::TurnStartedEvent;
  use codex_protocol::turn_input::CyberAccessProgram as ProtocolCyberAccessProgram;
  use codex_protocol::user_input::ByteRange;
-@@ -408,7 +412,45 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() ->
+@@ -409,7 +413,45 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() ->
          Some("mock_provider"),
          /*git_info*/ None,
      )?;
@@ -1937,7 +1937,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
      let settings: ThreadSettingsAppliedEvent = serde_json::from_value(json!({
          "thread_id": conversation_id,
          "thread_settings": {
-@@ -1730,9 +1772,11 @@ async fn thread_resume_preserves_goal_first_and_fork_approvals_reviewer() -> Res
+@@ -1731,9 +1773,11 @@ async fn thread_resume_preserves_goal_first_and_fork_approvals_reviewer() -> Res
          } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(fork_id)).await??;
          assert_eq!(approvals_reviewer, ApprovalsReviewer::User);
          timeout(DEFAULT_READ_TIMEOUT, mcp.shutdown_gracefully()).await??;
@@ -1952,7 +1952,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
          assert_eq!(
              items
                  .into_iter()
-@@ -3775,6 +3819,305 @@ async fn thread_resume_keeps_tool_paused_goal_paused() -> Result<()> {
+@@ -3784,6 +3828,305 @@ async fn thread_resume_keeps_tool_paused_goal_paused() -> Result<()> {
      Ok(())
  }
 
@@ -2258,7 +2258,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
  #[tokio::test]
  async fn thread_goal_set_enforces_configured_maximum_token_budget() -> Result<()> {
      let server = create_mock_responses_server_repeating_assistant("Done").await;
-@@ -3820,7 +4163,7 @@ async fn thread_goal_set_enforces_configured_maximum_token_budget() -> Result<()
+@@ -3829,7 +4172,7 @@ async fn thread_goal_set_enforces_configured_maximum_token_budget() -> Result<()
      .await??;
      assert_eq!(
          creation_error.error.message,
@@ -2267,7 +2267,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
      );
 
      let creation_id = mcp
-@@ -3834,7 +4177,7 @@ async fn thread_goal_set_enforces_configured_maximum_token_budget() -> Result<()
+@@ -3843,7 +4186,7 @@ async fn thread_goal_set_enforces_configured_maximum_token_budget() -> Result<()
          .await?;
      let creation: ThreadGoalSetResponse =
          timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(creation_id)).await??;
@@ -2276,7 +2276,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
 
      let clear_budget_id = mcp
          .send_raw_request(
-@@ -3844,7 +4187,7 @@ async fn thread_goal_set_enforces_configured_maximum_token_budget() -> Result<()
+@@ -3853,7 +4196,7 @@ async fn thread_goal_set_enforces_configured_maximum_token_budget() -> Result<()
          .await?;
      let clear_budget: ThreadGoalSetResponse =
          timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(clear_budget_id)).await??;
@@ -2285,7 +2285,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
 
      let oversized_update_id = mcp
          .send_raw_request(
-@@ -3862,7 +4205,7 @@ async fn thread_goal_set_enforces_configured_maximum_token_budget() -> Result<()
+@@ -3871,7 +4214,7 @@ async fn thread_goal_set_enforces_configured_maximum_token_budget() -> Result<()
      .await??;
      assert_eq!(
          update_error.error.message,
@@ -2294,7 +2294,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
      );
 
      Ok(())
-@@ -3913,26 +4256,21 @@ async fn thread_goal_set_preserves_budget_limited_same_objective() -> Result<()>
+@@ -3922,26 +4265,21 @@ async fn thread_goal_set_preserves_budget_limited_same_objective() -> Result<()>
      )
      .await??;
 
@@ -2334,7 +2334,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
 
      let replacement_id = mcp
          .send_raw_request(
-@@ -3947,7 +4285,7 @@ async fn thread_goal_set_preserves_budget_limited_same_objective() -> Result<()>
+@@ -3956,7 +4294,7 @@ async fn thread_goal_set_preserves_budget_limited_same_objective() -> Result<()>
          timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(replacement_id)).await??;
 
      assert_eq!(replacement.goal.status, ThreadGoalStatus::BudgetLimited);
@@ -2343,7 +2343,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
      assert_eq!(replacement.goal.tokens_used, 0);
      assert_eq!(replacement.goal.time_used_seconds, 0);
 
-@@ -4061,7 +4399,7 @@ async fn thread_goal_set_edits_objective_without_resetting_usage() -> Result<()>
+@@ -4070,7 +4408,7 @@ async fn thread_goal_set_edits_objective_without_resetting_usage() -> Result<()>
                  "threadId": thread_id,
                  "objective": "keep polishing",
                  "status": "active",
@@ -2352,7 +2352,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
              })),
          )
          .await?;
-@@ -4107,7 +4445,7 @@ async fn thread_goal_set_edits_objective_without_resetting_usage() -> Result<()>
+@@ -4116,7 +4454,7 @@ async fn thread_goal_set_edits_objective_without_resetting_usage() -> Result<()>
                  "threadId": thread_id.to_string(),
                  "objective": "keep polishing with clearer wording",
                  "status": "active",
@@ -2361,7 +2361,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
              })),
          )
          .await?;
-@@ -4126,8 +4464,8 @@ async fn thread_goal_set_edits_objective_without_resetting_usage() -> Result<()>
+@@ -4135,8 +4473,8 @@ async fn thread_goal_set_edits_objective_without_resetting_usage() -> Result<()>
      assert_eq!(persisted_goal.goal_id, updated_goal.goal_id);
      assert_eq!(thread_metadata.preview.as_deref(), Some("keep polishing"));
      assert_eq!(edit.goal.objective, "keep polishing with clearer wording");
@@ -2372,7 +2372,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
      assert_eq!(edit.goal.tokens_used, 50);
      assert_eq!(edit.goal.time_used_seconds, 12);
      assert_eq!(edit.goal.created_at, goal.goal.created_at);
-@@ -4135,6 +4473,117 @@ async fn thread_goal_set_edits_objective_without_resetting_usage() -> Result<()>
+@@ -4144,6 +4482,117 @@ async fn thread_goal_set_edits_objective_without_resetting_usage() -> Result<()>
      Ok(())
  }
 
@@ -2490,7 +2490,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
  #[tokio::test]
  async fn thread_goal_keeps_original_root_until_external_objective_edit() -> Result<()> {
      check_thread_goal_continuation_program(/*enrolled*/ true).await
-@@ -4488,6 +4937,7 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
+@@ -4497,6 +4946,7 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
      let codex_home = TempDir::new()?;
      mock_responses_config(&server.uri())
          .enable_feature(Feature::Goals)
@@ -2498,7 +2498,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
          .with_root_config(&format!(r#"chatgpt_base_url = "{}""#, server.uri()))
          .write(codex_home.path())?;
      mount_analytics_capture(&server, codex_home.path()).await?;
-@@ -4535,7 +4985,7 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
+@@ -4544,7 +4994,7 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
              Some(json!({
                  "threadId": thread.id,
                  "objective": "do not serialize this objective",
@@ -2507,7 +2507,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
              })),
          )
          .await?;
-@@ -4553,30 +5003,39 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
+@@ -4562,30 +5012,39 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
          .expect("created goal id");
      assert_eq!(created["event_params"]["thread_id"], thread.id);
      assert_eq!(created["event_params"]["turn_id"], serde_json::Value::Null);
@@ -2565,7 +2565,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
 
      let requests = server
          .received_requests()
-@@ -4593,17 +5052,17 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
+@@ -4602,17 +5061,17 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
          .expect("goal continuation should include turn metadata")
          .to_str()?;
      let metadata: serde_json::Value = serde_json::from_str(metadata_header)?;
@@ -2592,7 +2592,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
      assert_eq!(
          status["event_params"]["cumulative_tokens_accounted"],
          serde_json::Value::Null
-@@ -4620,11 +5079,15 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
+@@ -4629,11 +5088,15 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
          .nth(1)
          .expect("externally created goal continuation request");
      let goal_request_body = goal_request.body_json::<serde_json::Value>()?;
@@ -2611,7 +2611,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
      responses::assert_parent_turn(&goal_request_body, /*expected*/ None)?;
 
      let clear_id = mcp
-@@ -4645,8 +5108,7 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
+@@ -4654,8 +5117,7 @@ async fn thread_goal_lifecycle_emits_analytics_and_clear_deletes_goal() -> Resul
      )
      .await??;
 
@@ -2621,7 +2621,7 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
      assert_eq!(cleared["event_params"]["goal_id"], persisted_goal_id);
      assert_eq!(cleared["event_params"]["turn_id"], serde_json::Value::Null);
 
-@@ -7072,7 +7534,9 @@ async fn thread_resume_supports_history_and_overrides() -> Result<()> {
+@@ -7150,7 +7612,9 @@ async fn thread_resume_supports_history_and_overrides() -> Result<()> {
  async fn thread_resume_reconstructs_typed_inter_agent_communication() -> Result<()> {
      let server = create_mock_responses_server_repeating_assistant("Done").await;
      let codex_home = TempDir::new()?;
@@ -2633,10 +2633,10 @@ index 6022fa00a7bc69398b89bf14003125d57557f1da..5d990e37adb228159052168b933c21b4
      let filename_ts = "2025-01-05T12-00-00";
      let meta_rfc3339 = "2025-01-05T12:00:00Z";
 diff --git a/codex-rs/app-server/tests/suite/v2/turn_start.rs b/codex-rs/app-server/tests/suite/v2/turn_start.rs
-index 36f3d71e9412f7d90205c8695a281ef57aa8cec2..507c74011c65d5e760582b3349ef6b7e9ff92034 100644
+index 80ba896dbf30f6d39b0cdb722f49e62088c4a5f8..916bb37980c342fca15bf116a2f9ee0362bfbf07 100644
 --- a/codex-rs/app-server/tests/suite/v2/turn_start.rs
 +++ b/codex-rs/app-server/tests/suite/v2/turn_start.rs
-@@ -4679,6 +4679,8 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
+@@ -4681,6 +4681,8 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
              status: CollabAgentToolCallStatus::InProgress,
              sender_thread_id: thread.id.clone(),
              receiver_thread_ids: Vec::new(),
@@ -2645,7 +2645,7 @@ index 36f3d71e9412f7d90205c8695a281ef57aa8cec2..507c74011c65d5e760582b3349ef6b7e
              prompt: Some(CHILD_PROMPT.to_string()),
              model: Some(REQUESTED_MODEL.to_string()),
              reasoning_effort: Some(REQUESTED_REASONING_EFFORT),
-@@ -4708,6 +4710,7 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
+@@ -4710,6 +4712,7 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
          model,
          reasoning_effort,
          agents_states,
@@ -2653,7 +2653,7 @@ index 36f3d71e9412f7d90205c8695a281ef57aa8cec2..507c74011c65d5e760582b3349ef6b7e
      } = spawn_completed
      else {
          unreachable!("loop ensures we break on collab agent tool call items");
-@@ -5467,6 +5470,7 @@ config_file = "./custom-role.toml"
+@@ -5469,6 +5472,7 @@ config_file = "./custom-role.toml"
          model,
          reasoning_effort,
          agents_states,
@@ -2662,10 +2662,10 @@ index 36f3d71e9412f7d90205c8695a281ef57aa8cec2..507c74011c65d5e760582b3349ef6b7e
      else {
          unreachable!("loop ensures we break on collab agent tool call items");
 diff --git a/codex-rs/core/config.schema.json b/codex-rs/core/config.schema.json
-index 8f5a8999efc8538ec9d03fcd628039df711ebff8..1dfaf845f09b24b5eda72f2ec8bf80178e760ac7 100644
+index 27639a786f90ddbdb5f7121d8f7735c70ffe59a1..d921ee017e964047b3413fc69c00c53e2145f35e 100644
 --- a/codex-rs/core/config.schema.json
 +++ b/codex-rs/core/config.schema.json
-@@ -3723,6 +3723,10 @@
+@@ -3762,6 +3762,10 @@
            "description": "Hide native multi-agent tools while retaining the V2 runtime for host-provided tools.",
            "type": "boolean"
          },
@@ -2677,7 +2677,7 @@ index 8f5a8999efc8538ec9d03fcd628039df711ebff8..1dfaf845f09b24b5eda72f2ec8bf8017
            "type": "boolean"
          },
 diff --git a/codex-rs/core/src/agent/control.rs b/codex-rs/core/src/agent/control.rs
-index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf640e3d7b1 100644
+index cd238e08b9a8e204d1a624d34b0c847e6856b8ae..860799098aa583e6322f1378223db47a239f5ba0 100644
 --- a/codex-rs/core/src/agent/control.rs
 +++ b/codex-rs/core/src/agent/control.rs
 @@ -5,19 +5,14 @@ use crate::TurnStartOptions;
@@ -2752,8 +2752,8 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
 +mod ownership_tree;
  mod residency;
  pub use residency::ThreadEvictionOutcome;
- mod resume;
-@@ -101,6 +104,25 @@ mod user_authorization;
+ pub use residency::ThreadEvictionPolicy;
+@@ -102,6 +105,25 @@ mod user_authorization;
  mod watch;
 
  pub use guardian_root_evidence::GuardianRootEvidence;
@@ -2779,7 +2779,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
 
  /// Per-session controller handle for a local agent tree.
  /// Handles retain a session identity and share their tree's `LocalAgentRuntime`.
-@@ -152,8 +174,7 @@ impl LocalAgentControl {
+@@ -153,8 +175,7 @@ impl LocalAgentControl {
          input: Vec<ResolvedUserInput>,
          start_options: TurnStartOptions,
      ) -> CodexResult<String> {
@@ -2789,7 +2789,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
          self.send_input_to_thread(&thread, input, start_options)
              .await
      }
-@@ -190,6 +211,45 @@ impl LocalAgentControl {
+@@ -191,6 +212,45 @@ impl LocalAgentControl {
              .await
      }
 
@@ -2835,7 +2835,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
      pub(crate) async fn send_inter_agent_communication(
          &self,
          agent_id: ThreadId,
-@@ -300,10 +360,14 @@ impl LocalAgentControl {
+@@ -301,10 +361,14 @@ impl LocalAgentControl {
              ))
          };
          let log_content = crate::agent_communication::send_log_content(&communication);
@@ -2850,7 +2850,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
              let guard = thread
                  .filter(|_| terminal_result)
                  .and_then(|thread| Arc::clone(&thread.residency_gate).try_read_owned().ok());
-@@ -323,6 +387,13 @@ impl LocalAgentControl {
+@@ -324,6 +388,13 @@ impl LocalAgentControl {
                      Some(submission_id.clone()),
                      vec![crate::PendingAgentMessage::new(communication, publish())],
                  )?;
@@ -2864,7 +2864,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
                  drop(threads);
                  crate::agent_communication::emit_agent_communication_send(
                      &submission_id,
-@@ -354,8 +425,19 @@ impl LocalAgentControl {
+@@ -355,8 +426,19 @@ impl LocalAgentControl {
              },
          )
          .await;
@@ -2886,7 +2886,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
      }
 
      /// Interrupt the current task for an existing agent thread.
-@@ -400,6 +482,7 @@ impl LocalAgentControl {
+@@ -401,6 +483,7 @@ impl LocalAgentControl {
                      &thread.session.services.local_agent_runtime.registry,
                  )
              }) {
@@ -2894,7 +2894,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
                  self.runtime.registry.release_spawned_thread(agent_id);
              }
          }
-@@ -422,6 +505,19 @@ impl LocalAgentControl {
+@@ -423,6 +506,19 @@ impl LocalAgentControl {
          self.runtime.registry.agent_metadata_for_thread(agent_id)
      }
 
@@ -2914,7 +2914,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
      pub(crate) async fn list_agents(
          &self,
          current_session_source: &SessionSource,
-@@ -465,6 +561,7 @@ impl LocalAgentControl {
+@@ -466,6 +562,7 @@ impl LocalAgentControl {
                  metadata: AgentMetadata {
                      agent_id: Some(root_thread_id),
                      agent_path: Some(root_path),
@@ -2922,7 +2922,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
                      ..Default::default()
                  },
                  status: root_thread.agent_status().await,
-@@ -482,153 +579,33 @@ impl LocalAgentControl {
+@@ -483,153 +580,33 @@ impl LocalAgentControl {
                  continue;
              }
 
@@ -3093,7 +3093,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
      fn prepare_agent_metadata(
          &self,
          reservation: &mut crate::agent::registry::SpawnReservation,
-@@ -651,9 +628,10 @@ impl LocalAgentControl {
+@@ -652,9 +629,10 @@ impl LocalAgentControl {
              agent_path,
              agent_nickname,
              agent_role,
@@ -3105,7 +3105,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
      #[allow(clippy::too_many_arguments)]
      fn prepare_thread_spawn(
          &self,
-@@ -685,6 +663,14 @@ impl LocalAgentControl {
+@@ -686,6 +664,14 @@ impl LocalAgentControl {
          Ok((session_source, agent_metadata))
      }
 
@@ -3120,7 +3120,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
      async fn inherited_environments_for_source(
          &self,
          state: &Arc<ThreadManagerState>,
-@@ -753,6 +739,29 @@ pub(in crate::agent) async fn inherited_exec_policy_for_parent(
+@@ -754,6 +740,29 @@ pub(in crate::agent) async fn inherited_exec_policy_for_parent(
      Some(Arc::clone(&parent_thread.session.services.exec_policy))
  }
 
@@ -3150,7 +3150,7 @@ index a833e4a9b819014438f4ad80f7317dd210a4421d..5c97ee31d56183c983bdbbe3c9058cf6
  fn agent_matches_prefix(agent_path: Option<&AgentPath>, prefix: &AgentPath) -> bool {
      if prefix.is_root() {
          return true;
-@@ -790,6 +799,82 @@ pub(crate) fn render_input_preview(input: &[UserInput]) -> String {
+@@ -791,6 +800,82 @@ pub(crate) fn render_input_preview(input: &[UserInput]) -> String {
          .join("\n")
  }
 
@@ -6472,12 +6472,12 @@ index 0000000000000000000000000000000000000000..41a9d2892ff93ac500a3d99598f60767
 +    assert!(rebase_owned_agent_path(&original, &original_root, &AgentPath::root()).is_err());
 +}
 diff --git a/codex-rs/core/src/agent/control/residency.rs b/codex-rs/core/src/agent/control/residency.rs
-index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d12a91629b 100644
+index 352eb2af7a611de99bc74b04f5bcd3fdda31b630..d09b4096054f00f1acfc8bb5f974b95628aafae1 100644
 --- a/codex-rs/core/src/agent/control/residency.rs
 +++ b/codex-rs/core/src/agent/control/residency.rs
-@@ -41,10 +41,23 @@ impl ThreadManagerState {
-         thread: Arc<CodexThread>,
+@@ -51,10 +51,23 @@ impl ThreadManagerState {
          membership: &AgentTreeMembership,
+         policy: ThreadEvictionPolicy,
      ) -> CodexResult<ThreadEvictionOutcome> {
 +        let thread_id = thread.session.thread_id;
 +        let lifecycle = thread
@@ -6500,7 +6500,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
          if !self
              .get_thread(thread_id)
              .await
-@@ -61,6 +74,7 @@ impl ThreadManagerState {
+@@ -101,6 +114,7 @@ impl ThreadManagerState {
              .into_teardown_guard("resident_eviction", Some(thread_id));
          // Once shutdown is submitted, cancellation cannot release delivery or capacity early.
          tokio::spawn(async move {
@@ -6508,7 +6508,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
              let _residency_guard = residency_guard;
              thread.ensure_rollout_materialized().await;
              if let Err(err) = thread.shutdown_and_wait().await {
-@@ -111,7 +125,7 @@ impl ThreadManagerState {
+@@ -151,7 +165,7 @@ impl ThreadManagerState {
                  .registry
                  .save_evicted_environments(thread_id, environments);
              let removed = threads.remove(&thread_id).is_some();
@@ -6517,7 +6517,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
              teardown.complete();
              Ok(if removed {
                  ThreadEvictionOutcome::Evicted
-@@ -123,48 +137,38 @@ impl ThreadManagerState {
+@@ -163,48 +177,38 @@ impl ThreadManagerState {
      }
  }
 
@@ -6586,7 +6586,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
      fn drop(&mut self) {
          let mut state = self.residency.state();
          if let Some(index) = state.pending.iter().position(|id| *id == self.thread_id) {
-@@ -177,20 +181,35 @@ impl Drop for V2ResidencySlot {
+@@ -217,20 +221,35 @@ impl Drop for V2ResidencySlot {
  }
 
  impl LocalAgentControl {
@@ -6628,7 +6628,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
  }
 
  impl LocalAgentRuntime {
-@@ -236,7 +255,7 @@ impl LocalAgentRuntime {
+@@ -276,7 +295,7 @@ impl LocalAgentRuntime {
      /// Pins and touches the registered runtime without waiting for unrelated eviction.
      pub(super) fn touch_v2_recipient(&self, thread: &CodexThread) {
          if is_resident_candidate(thread) {
@@ -6637,7 +6637,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
          }
      }
 
-@@ -244,9 +263,7 @@ impl LocalAgentRuntime {
+@@ -284,9 +303,7 @@ impl LocalAgentRuntime {
          &self,
          thread: &CodexThread,
      ) -> CodexResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
@@ -6648,7 +6648,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
          let guard = Arc::clone(&thread.residency_gate).read_owned().await;
          let thread_id = thread.session.thread_id;
          let manager = self.upgrade()?;
-@@ -262,36 +279,37 @@ impl LocalAgentRuntime {
+@@ -302,36 +319,37 @@ impl LocalAgentRuntime {
      }
  }
 
@@ -6707,7 +6707,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
                      })
                      .with_agent_context(AgentErrorContext::ResidencyCapacity));
                  }
-@@ -306,13 +324,20 @@ impl V2Residency {
+@@ -346,13 +364,20 @@ impl V2Residency {
 
      async fn try_unload_one_resident(
          self: &Arc<Self>,
@@ -6731,7 +6731,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
          for candidate_thread_id in candidates {
              if candidate_thread_id == thread_id {
                  continue;
-@@ -324,7 +349,7 @@ impl V2Residency {
+@@ -364,7 +389,7 @@ impl V2Residency {
                      Some(_) | None => {
                          // A reload cannot publish between the lookup and stale-entry removal.
                          self.remove(candidate_thread_id);
@@ -6740,7 +6740,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
                      }
                  }
              };
-@@ -337,18 +362,33 @@ impl V2Residency {
+@@ -377,18 +402,33 @@ impl V2Residency {
              {
                  continue;
              }
@@ -6750,7 +6750,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
 +                .agent_lifecycle(candidate_thread_id)
 +                .unwrap_or_default();
              match manager
-                 .try_evict_v2_thread(candidate_thread, membership)
+                 .try_evict_v2_thread(candidate_thread, membership, ThreadEvictionPolicy::Standard)
                  .await
              {
                  Ok(ThreadEvictionOutcome::Evicted | ThreadEvictionOutcome::NotCurrent) => {
@@ -6777,7 +6777,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
      }
 
      fn touch(&self, thread_id: ThreadId) {
-@@ -373,23 +413,22 @@ fn touch_resident(residents: &mut VecDeque<ThreadId>, thread_id: ThreadId) {
+@@ -413,23 +453,22 @@ fn touch_resident(residents: &mut VecDeque<ThreadId>, thread_id: ThreadId) {
  }
 
  fn is_resident_candidate(thread: &CodexThread) -> bool {
@@ -6806,7 +6806,7 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
      ) && !thread.has_active_turn().await
          && !thread.session.has_outstanding_durable_sleep()
          && !thread
-@@ -399,6 +438,37 @@ async fn is_unloadable(thread: &CodexThread) -> bool {
+@@ -439,6 +478,37 @@ async fn is_unloadable(thread: &CodexThread) -> bool {
              .await
  }
 
@@ -6845,12 +6845,13 @@ index 5c930e95d052db2ba8efb1976d8f2197bdbfa74d..eb802e092d6a637a2676cd2efd2102d1
  #[path = "residency_tests.rs"]
  mod tests;
 diff --git a/codex-rs/core/src/agent/control/residency_tests.rs b/codex-rs/core/src/agent/control/residency_tests.rs
-index cb61134332fb931b10365d94ca582cb3f557e84d..94c52ba17e7dc182198a2cfb74a407178a9fa9ec 100644
+index d74c6b5f6a82e0c6d73c5f8b8495e43a138973ea..a72caa7d6c579f27f7b6bab7588d162987e77ee2 100644
 --- a/codex-rs/core/src/agent/control/residency_tests.rs
 +++ b/codex-rs/core/src/agent/control/residency_tests.rs
-@@ -1,20 +1,24 @@
--use super::ThreadEvictionOutcome;
--use super::V2ResidencySlot;
+@@ -1,21 +1,27 @@
+ use super::ThreadEvictionOutcome;
+ use super::ThreadEvictionPolicy;
+ use super::V2ResidencySlot;
 +use super::is_resident_session_source;
  use crate::StartThreadOptions;
  use crate::ThreadManager;
@@ -6876,7 +6877,7 @@ index cb61134332fb931b10365d94ca582cb3f557e84d..94c52ba17e7dc182198a2cfb74a40717
  use codex_protocol::protocol::Op;
  use codex_protocol::protocol::SessionSource;
  use codex_protocol::protocol::SubAgentSource;
-@@ -25,12 +29,139 @@ use codex_protocol::protocol::TurnAbortedEvent;
+@@ -26,12 +32,139 @@ use codex_protocol::protocol::TurnAbortedEvent;
  use codex_protocol::protocol::TurnCompleteEvent;
  use pretty_assertions::assert_eq;
  use std::sync::Arc;
@@ -7018,7 +7019,7 @@ index cb61134332fb931b10365d94ca582cb3f557e84d..94c52ba17e7dc182198a2cfb74a40717
      let temp_home = tempfile::tempdir().expect("create temp home");
      config.codex_home = temp_home.path().to_path_buf().try_into().unwrap();
      config.cwd = temp_home.path().to_path_buf().try_into().unwrap();
-@@ -52,11 +183,17 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
+@@ -53,11 +186,17 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
      let membership = control.runtime.admit_start().expect("admit residency work");
 
      let first_slot = control
@@ -7039,7 +7040,7 @@ index cb61134332fb931b10365d94ca582cb3f557e84d..94c52ba17e7dc182198a2cfb74a40717
      mark_thread_completed(first.thread.as_ref()).await;
 
      // Public message submission must honor the same eviction gate as MAv2 sends.
-@@ -117,9 +254,40 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
+@@ -122,6 +261,31 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
          .update_thread_settings(ThreadSettingsOverrides::default())
          .await
          .expect("dispatch queued notice before eviction");
@@ -7069,6 +7070,11 @@ index cb61134332fb931b10365d94ca582cb3f557e84d..94c52ba17e7dc182198a2cfb74a40717
 +    assert!(manager.get_thread(first.thread_id).await.is_ok());
 +    drop(delivery_guard);
 
+     // Passive progress observers must not cause the session to discard a running
+     // hook. Explicit capacity pressure below still uses the standard eviction policy.
+@@ -142,7 +306,13 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
+     );
+
      let second_slot = control
 -        .reserve_v2_residency_slot(&state, &config, &membership, ThreadId::new())
 +        .reserve_agent_residency_slot(
@@ -7081,7 +7087,7 @@ index cb61134332fb931b10365d94ca582cb3f557e84d..94c52ba17e7dc182198a2cfb74a40717
          .await
          .expect("second resident slot should evict the first idle agent");
      match manager.get_thread(first.thread_id).await {
-@@ -136,12 +304,9 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
+@@ -159,12 +329,9 @@ async fn residency_slot_reservation_unloads_oldest_idle_v2_agent() {
          .local_agent_runtime
          .mailboxes
          .take(first.thread_id, |_| true);
@@ -7097,7 +7103,7 @@ index cb61134332fb931b10365d94ca582cb3f557e84d..94c52ba17e7dc182198a2cfb74a40717
 
      assert!(manager.get_thread(root.thread_id).await.is_ok());
      assert!(manager.get_thread(second.thread_id).await.is_ok());
-@@ -173,15 +338,27 @@ async fn interrupted_v2_agent_is_lost_after_residency_eviction() {
+@@ -196,15 +363,27 @@ async fn interrupted_v2_agent_is_lost_after_residency_eviction() {
      let membership = control.runtime.admit_start().expect("admit residency work");
 
      let first_slot = control
@@ -7129,7 +7135,7 @@ index cb61134332fb931b10365d94ca582cb3f557e84d..94c52ba17e7dc182198a2cfb74a40717
          .await
          .expect("second resident slot should evict the first interrupted idle agent");
      match manager.get_thread(first.thread_id).await {
-@@ -191,14 +368,8 @@ async fn interrupted_v2_agent_is_lost_after_residency_eviction() {
+@@ -214,14 +393,8 @@ async fn interrupted_v2_agent_is_lost_after_residency_eviction() {
          },
          Ok(_) => panic!("expected evicted thread to be missing"),
      }
@@ -7146,7 +7152,7 @@ index cb61134332fb931b10365d94ca582cb3f557e84d..94c52ba17e7dc182198a2cfb74a40717
      mark_thread_completed(second.thread.as_ref()).await;
 
      let err = control
-@@ -221,7 +392,140 @@ async fn interrupted_v2_agent_is_lost_after_residency_eviction() {
+@@ -244,7 +417,140 @@ async fn interrupted_v2_agent_is_lost_after_residency_eviction() {
      }
  }
 
@@ -7288,7 +7294,7 @@ index cb61134332fb931b10365d94ca582cb3f557e84d..94c52ba17e7dc182198a2cfb74a40717
      control: &LocalAgentControl,
      state: &Arc<ThreadManagerState>,
      config: Config,
-@@ -240,16 +544,15 @@ async fn spawn_v2_subagent(
+@@ -263,16 +569,15 @@ async fn spawn_v2_subagent(
              },
              control.clone(),
              Some(parent_thread_id),
@@ -14366,10 +14372,10 @@ index 3c30f8ed44983c18d8bc2c27aaf6e7bfc03682ed..b9bf8d2c3491b84f85cedcad33e1ce4a
 
  /// Identity and status observed from a loaded agent, without a handle to its runtime.
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 410ce85833d516fd9521282ed24e2498402ad576..981b004aafda09acd88804dec1a218d8def79204 100644
+index 7eab4965071965f3d174ce10ce2e751161eea09c..61d373213393011715643266a060032dd3440b8a 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -59,6 +59,7 @@ use codex_protocol::protocol::Op;
+@@ -60,6 +60,7 @@ use codex_protocol::protocol::Op;
  use codex_protocol::protocol::SandboxPolicy;
  use codex_protocol::protocol::SessionSource;
  use codex_protocol::protocol::SubAgentSource;
@@ -14377,7 +14383,7 @@ index 410ce85833d516fd9521282ed24e2498402ad576..981b004aafda09acd88804dec1a218d8
  use codex_protocol::protocol::ThreadHistoryMode;
  use codex_protocol::protocol::ThreadMemoryMode;
  use codex_protocol::protocol::ThreadSettingsOverrides;
-@@ -1080,6 +1081,41 @@ impl CodexThread {
+@@ -1112,6 +1113,41 @@ impl CodexThread {
          task.turn_context.extension_data.get()
      }
 
@@ -14452,10 +14458,10 @@ index ddd3c6e78b5269154f0f6847a7db65cba04803c5..0c80f215cd2ca379c659be894e754d31
  fn multi_agent_v2_exposes_model_overrides_by_default() {
      let config_toml =
 diff --git a/codex-rs/core/src/config/mod.rs b/codex-rs/core/src/config/mod.rs
-index f2d81cefb4d28569428618ca83760a8a7b539c03..0952aa614b91817dc1bc13eb95db8968b3730dc3 100644
+index ac0066cbd4270d85fe0112a8b01d42b7853423e0..6d1926186755964631ab3e8ef2d2624b0124dcce 100644
 --- a/codex-rs/core/src/config/mod.rs
 +++ b/codex-rs/core/src/config/mod.rs
-@@ -1503,6 +1503,8 @@ pub struct MultiAgentV2Config {
+@@ -1515,6 +1515,8 @@ pub struct MultiAgentV2Config {
      pub disable_direct_message: bool,
      pub message_board_in_memory: bool,
      pub message_board_remote: Option<codex_features::RemoteMessageBoardConfigToml>,
@@ -14464,7 +14470,7 @@ index f2d81cefb4d28569428618ca83760a8a7b539c03..0952aa614b91817dc1bc13eb95db8968
      pub non_code_mode_only: bool,
  }
 
-@@ -1530,6 +1532,7 @@ impl MultiAgentV2Config {
+@@ -1542,6 +1544,7 @@ impl MultiAgentV2Config {
              disable_direct_message: false,
              message_board_in_memory: false,
              message_board_remote: None,
@@ -14472,7 +14478,7 @@ index f2d81cefb4d28569428618ca83760a8a7b539c03..0952aa614b91817dc1bc13eb95db8968
              non_code_mode_only: true,
          }
      }
-@@ -3064,6 +3067,9 @@ fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config
+@@ -3109,6 +3112,9 @@ fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config
      let message_board_in_memory = base
          .and_then(|config| config.message_board_in_memory)
          .unwrap_or(default.message_board_in_memory);
@@ -14482,7 +14488,7 @@ index f2d81cefb4d28569428618ca83760a8a7b539c03..0952aa614b91817dc1bc13eb95db8968
      let subagent_developer_instructions = base
          .and_then(|config| config.subagent_developer_instructions.as_ref())
          .map(|instructions| instructions.trim().to_string());
-@@ -3104,6 +3110,7 @@ fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config
+@@ -3149,6 +3155,7 @@ fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config
          disable_direct_message,
          message_board_in_memory,
          message_board_remote: base.and_then(|config| config.message_board_remote.clone()),
@@ -16044,7 +16050,7 @@ index 0000000000000000000000000000000000000000..192c0cb110b2ec4b86b9e8a0d1f6e45a
 +    }
 +}
 diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
-index cfd052e32481c4e00bae73c27df2aede755205cc..10fb2abd264a132c24fda57d86992257b797cec0 100644
+index ffc135fb431ff4ce91a21a2ae219f45298439559..7b4a0d19c71d795290f8d5312ccb2827c09d6de2 100644
 --- a/codex-rs/core/src/lib.rs
 +++ b/codex-rs/core/src/lib.rs
 @@ -117,6 +117,7 @@ pub mod exec_env;
@@ -16056,10 +16062,10 @@ index cfd052e32481c4e00bae73c27df2aede755205cc..10fb2abd264a132c24fda57d86992257
  pub mod guardian_review;
  mod hook_environment_executor;
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index c7cba9a269fffddb1acf7bc32acf3ce0ed08b510..478523bcb4b1685c67c03fd08baee12572566735 100644
+index 6ecacf1bc8f75fcac018c14e2a7ad8eb822d8d73..d16d9769646a7e0fd6faba552b9c329d9e2506a5 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
-@@ -968,12 +968,13 @@ pub(super) async fn submission_loop(
+@@ -972,12 +972,13 @@ pub(super) async fn submission_loop(
                      thread_settings,
                      reply,
                  } => {
@@ -16075,7 +16081,7 @@ index c7cba9a269fffddb1acf7bc32acf3ce0ed08b510..478523bcb4b1685c67c03fd08baee125
                          Ok(commit) => {
                              match (reply, commit.host_acceptance) {
                                  (Some(mut reply), Some(acceptance)) => {
-@@ -1000,6 +1001,7 @@ pub(super) async fn submission_loop(
+@@ -1004,6 +1005,7 @@ pub(super) async fn submission_loop(
                              }
                              thread_settings::emit_applied(&sess, sub.id.clone(), commit.snapshot)
                                  .await;
@@ -16083,7 +16089,7 @@ index c7cba9a269fffddb1acf7bc32acf3ce0ed08b510..478523bcb4b1685c67c03fd08baee125
                          }
                          Err(error) => {
                              let message = format!("invalid thread settings override: {error}");
-@@ -1016,7 +1018,13 @@ pub(super) async fn submission_loop(
+@@ -1020,7 +1022,13 @@ pub(super) async fn submission_loop(
                                  })
                                  .await;
                              }
@@ -16098,10 +16104,10 @@ index c7cba9a269fffddb1acf7bc32acf3ce0ed08b510..478523bcb4b1685c67c03fd08baee125
                      false
                  }
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a9d180426 100644
+index 097bd246b577707dfde0f0052fcc101f5fc76f97..05a78fa5ee42b60a9c8932da3aa426f2123edd9b 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -374,7 +374,6 @@ const ROOT_AGENT_SUPERVISOR_PROMPT_FALLBACK: &str =
+@@ -376,7 +376,6 @@ const ROOT_AGENT_SUPERVISOR_PROMPT_FALLBACK: &str =
      include_str!("../../root_agent_supervisor_prompt.md");
  const SUBAGENT_PROMPT_FALLBACK: &str = include_str!("../../subagent_prompt.md");
  const SUPERVISOR_AGENT_PROMPT_FALLBACK: &str = include_str!("../../supervisor_agent_prompt.md");
@@ -16109,7 +16115,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
 
  async fn load_agent_prompt_fallback(
      codex_home: &Path,
-@@ -444,7 +443,7 @@ pub(crate) async fn load_agent_role_prompt(
+@@ -446,7 +445,7 @@ pub(crate) async fn load_agent_role_prompt(
 
      let role_prompt = match session_source {
          SessionSource::SubAgent(SubAgentSource::ThreadSpawn { agent_role, .. })
@@ -16118,7 +16124,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
          {
              load_supervisor_agent_prompt(&config.codex_home).await
          }
-@@ -774,6 +773,11 @@ impl ForkStartupItems {
+@@ -776,6 +775,11 @@ impl ForkStartupItems {
          self
      }
 
@@ -16130,8 +16136,8 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
      pub(crate) fn with_forked_from_ordinal_exclusive(mut self, cutoff: Option<u64>) -> Self {
          self.forked_from_ordinal_exclusive = cutoff;
          self
-@@ -862,6 +866,19 @@ pub(crate) fn resolve_multi_agent_version(
-         })
+@@ -910,6 +914,19 @@ impl StepPreparationTiming {
+     }
  }
 
 +pub(crate) fn configured_or_persisted_multi_agent_version(
@@ -16150,7 +16156,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
  async fn initial_rollout_ordinal(
      history: &InitialHistory,
      history_mode: ThreadHistoryMode,
-@@ -1083,14 +1100,14 @@ impl Session {
+@@ -1131,14 +1148,14 @@ impl Session {
              network_proxy_hosting,
              code_mode_session_provider,
              extensions,
@@ -16167,7 +16173,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
              session_source,
              forked_from_thread_id,
              parent_thread_id,
-@@ -1302,10 +1319,28 @@ impl Session {
+@@ -1350,10 +1367,28 @@ impl Session {
          {
              None
          } else {
@@ -16199,7 +16205,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
          let history_mode = conversation_history.get_history_mode(
              requested_history_mode.unwrap_or_else(|| thread_store.default_history_mode()),
          );
-@@ -2247,7 +2282,7 @@ impl Session {
+@@ -2295,7 +2330,7 @@ impl Session {
          conversation_history: InitialHistory,
          mut fork_startup_items: ForkStartupItems,
      ) -> CodexResult<()> {
@@ -16208,7 +16214,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
              let state = self.state.lock().await;
              let session_configuration = &state.session_configuration;
              (
-@@ -2259,6 +2294,9 @@ impl Session {
+@@ -2307,6 +2342,9 @@ impl Session {
                      session_configuration.thread_source.as_ref(),
                      Some(ThreadSource::Subagent | ThreadSource::GuardianReview)
                  ),
@@ -16218,7 +16224,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
              )
          };
          let has_prior_user_turns = initial_history_has_prior_user_turns(&conversation_history);
-@@ -2372,11 +2410,6 @@ impl Session {
+@@ -2420,11 +2458,6 @@ impl Session {
                          self.assign_missing_response_item_id(&mut envelope.item);
                      }
                  }
@@ -16230,7 +16236,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
                  let mut logical_rollout_items =
                      match fork_startup_items.model_history_override.take() {
                          Some(model_history) => model_history,
-@@ -2388,10 +2421,9 @@ impl Session {
+@@ -2436,10 +2469,9 @@ impl Session {
                              .await?
                          }
                      };
@@ -16243,7 +16249,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
                  // Optimized forks carry sparse rollout metadata alongside complete shared
                  // responses. The loaded parent's recorder is authoritative when available.
                  match (&shared_model_state, &shared_model_response_items) {
-@@ -2408,6 +2440,18 @@ impl Session {
+@@ -2456,6 +2488,18 @@ impl Session {
                          .executed_tool_calls
                          .restore_mcp_attribution_from_rollout_items(&logical_rollout_items),
                  }
@@ -16262,7 +16268,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
                  if let Some(items) = &shared_model_response_items
                      && !logical_rollout_items.iter().any(|item| {
                          matches!(
-@@ -2470,7 +2514,7 @@ impl Session {
+@@ -2518,7 +2562,7 @@ impl Session {
                          turn_context.model_info().truncation_policy.into(),
                      );
                  }
@@ -16271,7 +16277,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
                      .into_iter()
                      .map(ResponseItemEnvelope::new)
                      .map(RolloutItem::ResponseItem)
-@@ -2491,6 +2535,11 @@ impl Session {
+@@ -2539,6 +2583,11 @@ impl Session {
 
                  let thread_settings_applied =
                      RolloutItem::EventMsg(thread_settings::applied_event(self).await);
@@ -16283,7 +16289,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
                  match &self.fork_persistence {
                      ForkPersistence::Referenced {
                          inherited_item_count,
-@@ -2524,7 +2573,9 @@ impl Session {
+@@ -2572,7 +2621,9 @@ impl Session {
                          persisted_rollout_items.push(thread_settings_applied);
                      }
                  }
@@ -16294,7 +16300,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
                  if self.preserve_parent_tool_declarations() {
                      let notice = DeveloperInstructions::new(
                          "<mcp_tools>\nMCP tools are unavailable for this request.\n</mcp_tools>",
-@@ -3277,6 +3328,11 @@ impl Session {
+@@ -3325,6 +3376,11 @@ impl Session {
          }
      }
 
@@ -16306,7 +16312,7 @@ index 1fee9bb88bf966ac1f76c9b59e9f6e9bc2e0051d..2909b39d64da36fd397608ba5e98b01a
      pub(crate) async fn session_source(&self) -> SessionSource {
          let state = self.state.lock().await;
          state.session_configuration.session_source.clone()
-@@ -6559,6 +6615,30 @@ impl Session {
+@@ -6730,6 +6786,30 @@ impl Session {
          true
      }
 
@@ -16398,10 +16404,10 @@ index a78e2799fa17634df0b756cf112dbb0ed1618477..af9b01697294e539c0d2572cf99915b7
      Arc::make_mut(&mut model_info).supports_reasoning_effort_updates = true;
      let mut selected = turn_context.initial_settings.selected().clone();
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 6aa3c7e01031c963e06b2b6c01f46053c17b3272..26c54a390c46499127a346e26fd7c07e80ff5258 100644
+index 8be1a4d8f2bda692fb793444cfdfaf8a0fd24ba4..c277259bb91116ccda69a18be53be237657398da 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -136,6 +136,10 @@ pub(crate) struct Session {
+@@ -137,6 +137,10 @@ pub(crate) struct Session {
      pub(crate) active_turn: Mutex<Option<ActiveTurn>>,
      pub(crate) async_hook_results: async_channel::Receiver<HookCompletedEvent>,
      pub(crate) input_queue: InputQueue,
@@ -16412,7 +16418,7 @@ index 6aa3c7e01031c963e06b2b6c01f46053c17b3272..26c54a390c46499127a346e26fd7c07e
      pub(crate) services: SessionServices,
      pub(super) git_enrichment_policy: GitEnrichmentPolicy,
      pub(super) fork_persistence: ForkPersistence,
-@@ -218,6 +222,16 @@ pub(crate) struct SessionConfiguration {
+@@ -219,6 +223,16 @@ pub(crate) struct SessionConfiguration {
      pub(super) user_shell_override: Option<shell::Shell>,
  }
 
@@ -16429,7 +16435,7 @@ index 6aa3c7e01031c963e06b2b6c01f46053c17b3272..26c54a390c46499127a346e26fd7c07e
  impl SessionConfiguration {
      pub(super) fn cwd(&self) -> &AbsolutePathBuf {
          &self.legacy_fallback_cwd
-@@ -2336,6 +2350,7 @@ impl Session {
+@@ -2342,6 +2356,7 @@ impl Session {
                      thread_id,
                      Arc::clone(&services.agent_control),
                  ),
@@ -16438,10 +16444,10 @@ index 6aa3c7e01031c963e06b2b6c01f46053c17b3272..26c54a390c46499127a346e26fd7c07e
                  git_enrichment_policy,
                  fork_persistence,
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index b28f2f7c84401bc5dda88dbd83dd2e2054931773..d530a60c767648d63c55996013cb9895c9ef3f08 100644
+index 52d60cb6c62c2a1ea92653f1ef956853e97a403f..aa78f3bc09d3ac1572755476ed6eb04e26639422 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -3644,6 +3644,29 @@ fn resolve_multi_agent_version_handles_unset_and_legacy_history() {
+@@ -3653,6 +3653,29 @@ fn resolve_multi_agent_version_handles_unset_and_legacy_history() {
      );
  }
 
@@ -16471,7 +16477,7 @@ index b28f2f7c84401bc5dda88dbd83dd2e2054931773..d530a60c767648d63c55996013cb9895
  #[tokio::test]
  async fn empty_reference_prefix_continues_after_physical_metadata_ordinal() {
      let codex_home = tempfile::tempdir().expect("create Codex home");
-@@ -8462,6 +8485,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
+@@ -8471,6 +8494,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
          active_turn: Mutex::new(None),
          async_hook_results,
          input_queue: super::input_queue::InputQueue::new(),
@@ -16479,7 +16485,7 @@ index b28f2f7c84401bc5dda88dbd83dd2e2054931773..d530a60c767648d63c55996013cb9895
          services,
          git_enrichment_policy: GitEnrichmentPolicy::Fresh,
          fork_persistence: ForkPersistence::Copied,
-@@ -10826,6 +10850,7 @@ where
+@@ -10835,6 +10859,7 @@ where
          active_turn: Mutex::new(None),
          async_hook_results,
          input_queue: super::input_queue::InputQueue::new(),
@@ -16487,7 +16493,7 @@ index b28f2f7c84401bc5dda88dbd83dd2e2054931773..d530a60c767648d63c55996013cb9895
          services,
          git_enrichment_policy: GitEnrichmentPolicy::Fresh,
          fork_persistence: ForkPersistence::Copied,
-@@ -12562,6 +12587,43 @@ async fn build_initial_context_adds_multi_agent_v2_subagent_usage_hint_as_develo
+@@ -12573,6 +12598,43 @@ async fn build_initial_context_adds_multi_agent_v2_subagent_usage_hint_as_develo
      );
  }
 
@@ -16532,7 +16538,7 @@ index b28f2f7c84401bc5dda88dbd83dd2e2054931773..d530a60c767648d63c55996013cb9895
  async fn build_initial_context_omits_multi_agent_v2_usage_hints_when_feature_disabled() {
      let (session, turn_context) =
 diff --git a/codex-rs/core/src/session/thread_settings.rs b/codex-rs/core/src/session/thread_settings.rs
-index 166b76fb55e77820d6a5a1a874f6b6b1a285d1a2..cedd7fcd52233c1fe3becfe0f46d9bded20b13f8 100644
+index 9afce4b76a117e38b506226dee317edbf11a1e81..62ae53da0a85b585cb7a13d42bbe85eeb0cca2dd 100644
 --- a/codex-rs/core/src/session/thread_settings.rs
 +++ b/codex-rs/core/src/session/thread_settings.rs
 @@ -11,6 +11,7 @@ use codex_history::RolloutItem;
@@ -16543,7 +16549,7 @@ index 166b76fb55e77820d6a5a1a874f6b6b1a285d1a2..cedd7fcd52233c1fe3becfe0f46d9bde
  use codex_protocol::protocol::Event;
  use codex_protocol::protocol::EventMsg;
  use codex_protocol::protocol::ThreadSettingsAppliedEvent;
-@@ -98,6 +99,17 @@ pub(super) async fn update(
+@@ -103,6 +104,17 @@ pub(super) async fn update(
      Ok(commit)
  }
 
@@ -16562,7 +16568,7 @@ index 166b76fb55e77820d6a5a1a874f6b6b1a285d1a2..cedd7fcd52233c1fe3becfe0f46d9bde
  pub(super) fn prepare_update(
      overrides: impl Into<WithTurnExtensionData<ThreadSettingsOverrides>>,
 diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
-index f26dd0c3c440dabbea7c038666dcd65ab52152f4..edd65a13377804b5a02f1c8347991c2e230558e9 100644
+index dbaaa0b502e5dd639f59e24531e5799a770ca1d6..56b3f94c5a4381bbd0f7fbc26be158d74ebcc519 100644
 --- a/codex-rs/core/src/session/turn_input.rs
 +++ b/codex-rs/core/src/session/turn_input.rs
 @@ -607,6 +607,7 @@ async fn start_or_steer(
@@ -16670,10 +16676,10 @@ index 20b82522026fe64f60b4edebecc90c73a8c96dc6..688fe89970a87f586ba82caefd9fba8d
          }
 
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index aceca1ff57af1cc7938ee8559a39ddc569102de0..1d8f0023bcb663575de5eed12618aa5b027bbfbc 100644
+index ac2574ab68308fd2b841f1bef48e38c15cfd0002..6fdf4e2e48f3829ee5bf320530b07ddaa969db8a 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
-@@ -580,6 +580,34 @@ impl Session {
+@@ -617,6 +617,34 @@ impl Session {
              .is_some()
      }
 
@@ -16708,7 +16714,7 @@ index aceca1ff57af1cc7938ee8559a39ddc569102de0..1d8f0023bcb663575de5eed12618aa5b
      /// Starts a regular turn when the session is idle and pending work is waiting.
      ///
      /// Mail can request a new task with `trigger_turn`, wake durable sleep, or wake a root with
-@@ -604,6 +632,10 @@ impl Session {
+@@ -641,6 +669,10 @@ impl Session {
          self: &Arc<Self>,
          sub_id: String,
      ) {
@@ -16720,10 +16726,10 @@ index aceca1ff57af1cc7938ee8559a39ddc569102de0..1d8f0023bcb663575de5eed12618aa5b
              return;
          };
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 1b122a2b5bed1a58ceaa8974a91836269ca56459..db6626c04f85bcfc3142d37dd587e44cd3759647 100644
+index efe033696f03a72555e1548fc67a2a2abe10f86a..0cbace9d3cd0de88439823374f05be58c9ebb050 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -1565,45 +1565,9 @@ impl ThreadManager {
+@@ -1602,45 +1602,9 @@ impl ThreadManager {
          patch: ThreadMetadataPatch,
          include_archived: bool,
      ) -> CodexResult<StoredThread> {
@@ -16771,7 +16777,7 @@ index 1b122a2b5bed1a58ceaa8974a91836269ca56459..db6626c04f85bcfc3142d37dd587e44c
      }
 
      /// Moves a thread to, within, or out of a server-ordered section.
-@@ -2702,10 +2666,75 @@ impl ThreadManagerState {
+@@ -2739,10 +2703,75 @@ impl ThreadManagerState {
              .for_root(root_thread_id, provider)
      }
 
@@ -16847,7 +16853,7 @@ index 1b122a2b5bed1a58ceaa8974a91836269ca56459..db6626c04f85bcfc3142d37dd587e44c
      pub(crate) async fn list_thread_ids(&self) -> Vec<ThreadId> {
          self.threads
              .read()
-@@ -3389,7 +3418,11 @@ impl ThreadManagerState {
+@@ -3426,7 +3455,11 @@ impl ThreadManagerState {
                  forked_from_thread_id,
              )
              .await;
@@ -16860,7 +16866,7 @@ index 1b122a2b5bed1a58ceaa8974a91836269ca56459..db6626c04f85bcfc3142d37dd587e44c
      }
 
      async fn initial_multi_agent_version_for_spawn(
-@@ -3527,6 +3560,7 @@ impl ThreadManagerState {
+@@ -3564,6 +3597,7 @@ impl ThreadManagerState {
          mut options: StartThreadOptions,
          agent_control: LocalAgentControl,
          parent_thread_id: Option<ThreadId>,
@@ -16868,7 +16874,7 @@ index 1b122a2b5bed1a58ceaa8974a91836269ca56459..db6626c04f85bcfc3142d37dd587e44c
          inherited_exec_policy: Option<Arc<crate::exec_policy::ExecPolicyManager>>,
          spawn_service_tier: Option<String>,
          inherited_thread_state: InheritedThreadState,
-@@ -3540,6 +3574,7 @@ impl ThreadManagerState {
+@@ -3577,6 +3611,7 @@ impl ThreadManagerState {
          let mut request = ThreadSpawnRequest::new(options, auth_manager, agent_control);
          request.inherited_runtime_auth = Some(runtime_auth);
          request.parent_thread_id = parent_thread_id;
@@ -16941,10 +16947,10 @@ index 5016eb369688f14a03e7d435e3195e70da1035c6..a0b95acc5bb9410ee4ead2ac22f0cde2
          },
          task_name,
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents.rs b/codex-rs/core/src/tools/handlers/multi_agents.rs
-index 540db27db95ed41503fd359927d75a79b1dda0eb..6b6dc40aa473948d14fdf6e0787a65486a41204a 100644
+index 204da86173c68816f091b8894193938d4a4000f6..1fed310ba772fd3589ed2159c294253b04ec3e1a 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents.rs
-@@ -75,12 +75,18 @@ pub(crate) use close_agent::Handler as CloseAgentHandler;
+@@ -71,12 +71,18 @@ pub(crate) use close_agent::Handler as CloseAgentHandler;
  pub(crate) use resume_agent::Handler as ResumeAgentHandler;
  pub(crate) use send_input::Handler as SendInputHandler;
  pub(crate) use spawn::Handler as SpawnAgentHandler;
@@ -16964,7 +16970,7 @@ index 540db27db95ed41503fd359927d75a79b1dda0eb..6b6dc40aa473948d14fdf6e0787a6548
 
  pub(crate) fn collab_tool_call_status(
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs b/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs
-index ae15909ec0eed32cdc13cec9916a5ecfb5ac6ed5..f7ec39bee9e08ae26f66d3346676697d1cb18f19 100644
+index eb89861803c77ed8ad89141fb88110dfbdb334ac..45692b3c9a0b233edd7fa8591a949768f873b059 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs
 @@ -1,5 +1,6 @@
@@ -17134,10 +17140,10 @@ index ae15909ec0eed32cdc13cec9916a5ecfb5ac6ed5..f7ec39bee9e08ae26f66d3346676697d
          session
              .emit_turn_item_completed(
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents/spawn.rs b/codex-rs/core/src/tools/handlers/multi_agents/spawn.rs
-index d30593a0ef04c6ae7696af81f04d54748be18573..5f955c3a18c37505c2a581dd8b4fc39f489f1a17 100644
+index e9b54853ab966c3663d4c37c87add80f33d3d8a1..dcde5e3fb84225121a7543ad195ebabcf51bf81e 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents/spawn.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents/spawn.rs
-@@ -144,6 +144,7 @@ async fn handle_spawn_agent(
+@@ -147,6 +147,7 @@ async fn handle_spawn_agent(
                  multi_agent_v2_usage_hints: None,
                  cyber_access_program: explicit_program_for_spawn(turn),
                  cyber_access_program_source: SpawnProgramSource::ParentTurn,
@@ -17944,7 +17950,7 @@ index dd1a9d0ec85279fcc013c46fa516315186b247cb..80b08785c1196997043097acfc1a9ef5
  fn wait_agent_tool_v2_uses_timeout_only_summary_output() {
      let ToolSpec::Function(ResponsesApiTool {
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657ddf5ff87b 100644
+index c14d625133244506a3fcfc03678026c49de63896..42f2c281de5bb9ae5fbd9e3b7dbaeada409dcb31 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
 @@ -24,9 +24,12 @@ use crate::session::tests::update_turn_settings_for_test;
@@ -17960,7 +17966,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
  use crate::tools::handlers::multi_agents_v2::SendMessageHandler as SendMessageHandlerV2;
  use crate::tools::handlers::multi_agents_v2::SpawnAgentHandler as SpawnAgentHandlerV2;
  use crate::tools::handlers::multi_agents_v2::WaitAgentHandler as WaitAgentHandlerV2;
-@@ -78,6 +81,12 @@ use codex_protocol::user_input::UserInput;
+@@ -79,6 +82,12 @@ use codex_protocol::user_input::UserInput;
  use codex_state::DirectionalThreadSpawnEdgeStatus;
  use codex_user_input::ResolvedUserInput;
  use core_test_support::TempDirExt;
@@ -17973,7 +17979,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
  use opentelemetry_sdk::metrics::InMemoryMetricExporter;
  use opentelemetry_sdk::metrics::data::AggregatedMetrics;
  use opentelemetry_sdk::metrics::data::MetricData;
-@@ -90,6 +99,7 @@ use std::path::PathBuf;
+@@ -91,6 +100,7 @@ use std::path::PathBuf;
  use std::sync::Arc;
  use std::time::Duration;
  use tokio::sync::Mutex;
@@ -17981,7 +17987,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
  use tokio::time::timeout;
  use tokio_util::sync::CancellationToken;
 
-@@ -160,10 +170,12 @@ async fn wait_for_recorded_user_input(thread: &crate::CodexThread, expected: &[U
+@@ -161,10 +171,12 @@ async fn wait_for_recorded_user_input(thread: &crate::CodexThread, expected: &[U
      .expect("timed out waiting for recorded user input");
  }
 
@@ -17996,7 +18002,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      )
  }
 
-@@ -329,7 +341,7 @@ async fn spawn_agent_limit_failure_emits_bounded_metric() {
+@@ -330,7 +342,7 @@ async fn spawn_agent_limit_failure_emits_bounded_metric() {
      config.agent_max_threads = Some(0);
      config.apps_mcp_product_sku = Some("codex".to_string());
      turn.config = Arc::new(config);
@@ -18005,7 +18011,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      set_agent_control(&mut session, manager.agent_control());
 
      let Err(err) = SpawnAgentHandler::default()
-@@ -390,7 +402,7 @@ async fn spawn_agent_uses_explorer_role_and_preserves_approval_policy() {
+@@ -391,7 +403,7 @@ async fn spawn_agent_uses_explorer_role_and_preserves_approval_policy() {
      }
 
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18014,7 +18020,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      set_agent_control(&mut session, manager.agent_control());
      let mut config = (*turn.config).clone();
      let provider_info =
-@@ -454,7 +466,7 @@ async fn spawn_agent_uses_explorer_role_and_preserves_approval_policy() {
+@@ -455,7 +467,7 @@ async fn spawn_agent_uses_explorer_role_and_preserves_approval_policy() {
  async fn spawn_agent_fork_context_rejects_agent_type_override() {
      let (mut session, mut turn) = make_session_and_context().await;
      let role_name = install_role_with_model_override(&mut turn).await;
@@ -18023,7 +18029,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -488,7 +500,7 @@ async fn spawn_agent_fork_context_rejects_agent_type_override() {
+@@ -489,7 +501,7 @@ async fn spawn_agent_fork_context_rejects_agent_type_override() {
  async fn multi_agent_v2_spawn_fork_turns_all_applies_agent_type_override() {
      let (mut session, mut turn) = make_session_and_context().await;
      let role_name = install_role_with_model_override(&mut turn).await;
@@ -18032,7 +18038,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -543,7 +555,7 @@ async fn spawn_agent_service_tier_uses_root_preference_when_root_model_cannot_su
+@@ -544,7 +556,7 @@ async fn spawn_agent_service_tier_uses_root_preference_when_root_model_cannot_su
      config.model = Some("test-model-without-fast".to_string());
      config.model_catalog = Some(service_tier_test_catalog());
      config.service_tier = Some(ServiceTier::Fast.request_value().to_string());
@@ -18041,7 +18047,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new(config.clone()))
          .await
-@@ -581,7 +593,7 @@ async fn spawn_agent_service_tier_inheritance_uses_root_preference_and_child_mod
+@@ -582,7 +594,7 @@ async fn spawn_agent_service_tier_inheritance_uses_root_preference_and_child_mod
          config.model_catalog = Some(service_tier_test_catalog());
          config.service_tier = Some(ServiceTier::Fast.request_value().to_string());
          turn.config = Arc::new(config);
@@ -18050,7 +18056,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
          let root = manager
              .start_thread(StartThreadOptions::new((*turn.config).clone()))
              .await
-@@ -638,7 +650,7 @@ async fn spawn_agent_service_tier_inheritance_uses_root_preference_and_child_mod
+@@ -639,7 +651,7 @@ async fn spawn_agent_service_tier_inheritance_uses_root_preference_and_child_mod
          config.model_catalog = Some(service_tier_test_catalog());
          config.service_tier = Some(ServiceTier::Fast.request_value().to_string());
          turn.config = Arc::new(config);
@@ -18059,7 +18065,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
          let root = manager
              .start_thread(StartThreadOptions::new((*turn.config).clone()))
              .await
-@@ -713,7 +725,7 @@ service_tier = "priority"
+@@ -714,7 +726,7 @@ service_tier = "priority"
              },
          );
          turn.config = Arc::new(config);
@@ -18068,7 +18074,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
          let root = manager
              .start_thread(StartThreadOptions::new((*turn.config).clone()))
              .await
-@@ -783,7 +795,7 @@ service_tier = "turbo"
+@@ -784,7 +796,7 @@ service_tier = "turbo"
          },
      );
      turn.config = Arc::new(config);
@@ -18077,7 +18083,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -840,7 +852,7 @@ async fn spawn_agent_full_history_fork_inherits_root_service_tier() {
+@@ -841,7 +853,7 @@ async fn spawn_agent_full_history_fork_inherits_root_service_tier() {
      let mut config = (*turn.config).clone();
      config.service_tier = Some(ServiceTier::Fast.request_value().to_string());
      turn.config = Arc::new(config);
@@ -18086,7 +18092,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -901,7 +913,7 @@ async fn multi_agent_v2_full_history_fork_inherits_root_service_tier() {
+@@ -902,7 +914,7 @@ async fn multi_agent_v2_full_history_fork_inherits_root_service_tier() {
          .enable(Feature::MultiAgentV2)
          .expect("test config should allow feature update");
      set_turn_config(&mut turn, config);
@@ -18095,7 +18101,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -930,6 +942,21 @@ async fn multi_agent_v2_full_history_fork_inherits_root_service_tier() {
+@@ -931,6 +943,21 @@ async fn multi_agent_v2_full_history_fork_inherits_root_service_tier() {
          ))
          .await
          .expect("multi-agent v2 full-history fork should inherit the root service tier");
@@ -18117,7 +18123,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let (content, _) = expect_text_output(output);
      let result: SpawnAgentResult =
          serde_json::from_str(&content).expect("spawn_agent result should be json");
-@@ -960,7 +987,7 @@ async fn multi_agent_v2_full_history_fork_inherits_root_service_tier() {
+@@ -961,7 +988,7 @@ async fn multi_agent_v2_full_history_fork_inherits_root_service_tier() {
  async fn multi_agent_v2_spawn_without_history_allows_agent_type_override() {
      let (mut session, mut turn) = make_session_and_context().await;
      let role_name = install_role_with_model_override(&mut turn).await;
@@ -18126,7 +18132,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1016,7 +1043,7 @@ async fn multi_agent_v2_spawn_without_history_allows_agent_type_override() {
+@@ -1017,7 +1044,7 @@ async fn multi_agent_v2_spawn_without_history_allows_agent_type_override() {
  #[tokio::test]
  async fn spawn_agent_returns_agent_id_without_task_name() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18135,7 +18141,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      set_agent_control(&mut session, manager.agent_control());
 
      let output = SpawnAgentHandler::default()
-@@ -1043,7 +1070,7 @@ async fn spawn_agent_returns_agent_id_without_task_name() {
+@@ -1044,7 +1071,7 @@ async fn spawn_agent_returns_agent_id_without_task_name() {
  #[tokio::test]
  async fn multi_agent_v2_spawn_requires_task_name() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18144,7 +18150,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1074,10 +1101,177 @@ async fn multi_agent_v2_spawn_requires_task_name() {
+@@ -1075,10 +1102,177 @@ async fn multi_agent_v2_spawn_requires_task_name() {
      assert!(message.contains("missing field `task_name`"));
  }
 
@@ -18323,7 +18329,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1137,7 +1331,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
+@@ -1138,7 +1332,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
      }
 
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18332,7 +18338,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1251,7 +1445,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
+@@ -1252,7 +1446,7 @@ async fn multi_agent_v2_spawn_returns_path_and_send_message_accepts_relative_pat
  #[tokio::test]
  async fn multi_agent_v2_spawn_rejects_legacy_fork_context() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18341,7 +18347,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1293,7 +1487,7 @@ async fn multi_agent_v2_spawn_rejects_legacy_fork_context() {
+@@ -1294,7 +1488,7 @@ async fn multi_agent_v2_spawn_rejects_legacy_fork_context() {
  #[tokio::test]
  async fn multi_agent_v2_spawn_rejects_invalid_fork_turns_string(fork_turns: &str) {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18350,7 +18356,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1328,10 +1522,48 @@ async fn multi_agent_v2_spawn_rejects_invalid_fork_turns_string(fork_turns: &str
+@@ -1329,10 +1523,48 @@ async fn multi_agent_v2_spawn_rejects_invalid_fork_turns_string(fork_turns: &str
      );
  }
 
@@ -18400,7 +18406,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let mut config = (*turn.config).clone();
      config
          .features
-@@ -1405,7 +1637,7 @@ async fn multi_agent_v2_send_message_accepts_root_target_from_child() {
+@@ -1406,7 +1638,7 @@ async fn multi_agent_v2_send_message_accepts_root_target_from_child() {
  #[tokio::test]
  async fn multi_agent_v2_followup_task_rejects_root_target_from_child() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18409,7 +18415,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let mut config = (*turn.config).clone();
      config
          .features
-@@ -1447,11 +1679,13 @@ async fn multi_agent_v2_followup_task_rejects_root_target_from_child() {
+@@ -1448,11 +1680,13 @@ async fn multi_agent_v2_followup_task_rejects_root_target_from_child() {
          agent_nickname: None,
          agent_role: None,
      });
@@ -18425,7 +18431,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
              "followup_task",
              function_payload(json!({
                  "target": "/root",
-@@ -1469,6 +1703,27 @@ async fn multi_agent_v2_followup_task_rejects_root_target_from_child() {
+@@ -1470,6 +1704,27 @@ async fn multi_agent_v2_followup_task_rejects_root_target_from_child() {
              "Follow-up tasks can't target the root agent".to_string()
          )
      );
@@ -18453,7 +18459,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root_ops = manager
          .captured_ops()
          .into_iter()
-@@ -1482,10 +1737,186 @@ async fn multi_agent_v2_followup_task_rejects_root_target_from_child() {
+@@ -1483,10 +1738,186 @@ async fn multi_agent_v2_followup_task_rejects_root_target_from_child() {
      );
  }
 
@@ -18641,7 +18647,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1572,7 +2003,7 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
+@@ -1580,7 +2011,7 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
  #[tokio::test]
  async fn multi_agent_v2_list_agents_filters_by_relative_path_prefix() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18650,7 +18656,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let mut config = (*turn.config).clone();
      let _ = config.features.enable(Feature::MultiAgentV2);
      set_turn_config(&mut turn, config.clone());
-@@ -1652,7 +2083,7 @@ async fn multi_agent_v2_list_agents_filters_by_relative_path_prefix() {
+@@ -1660,7 +2091,7 @@ async fn multi_agent_v2_list_agents_filters_by_relative_path_prefix() {
  #[tokio::test]
  async fn multi_agent_v2_list_agents_omits_closed_agents() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18659,7 +18665,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1713,7 +2144,7 @@ async fn multi_agent_v2_list_agents_omits_closed_agents() {
+@@ -1721,7 +2152,7 @@ async fn multi_agent_v2_list_agents_omits_closed_agents() {
  #[tokio::test]
  async fn multi_agent_v2_list_agents_keeps_interrupted_resident_agents() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18668,7 +18674,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1785,7 +2216,7 @@ async fn multi_agent_v2_list_agents_keeps_interrupted_resident_agents() {
+@@ -1793,7 +2224,7 @@ async fn multi_agent_v2_list_agents_keeps_interrupted_resident_agents() {
  #[tokio::test]
  async fn multi_agent_v2_send_message_rejects_legacy_items_field() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18677,7 +18683,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1841,7 +2272,7 @@ async fn multi_agent_v2_send_message_rejects_legacy_items_field() {
+@@ -1849,7 +2280,7 @@ async fn multi_agent_v2_send_message_rejects_legacy_items_field() {
  #[tokio::test]
  async fn multi_agent_v2_send_message_rejects_interrupt_parameter() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18686,7 +18692,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -1915,7 +2346,7 @@ async fn multi_agent_v2_send_message_rejects_interrupt_parameter() {
+@@ -1923,7 +2354,7 @@ async fn multi_agent_v2_send_message_rejects_interrupt_parameter() {
  #[tokio::test]
  async fn multi_agent_v2_followup_task_completion_notifies_parent_on_every_turn() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18695,7 +18701,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let mut config = turn.config.as_ref().clone();
      let _ = config.features.enable(Feature::MultiAgentV2);
      set_turn_config(&mut turn, config);
-@@ -2075,7 +2506,7 @@ async fn multi_agent_v2_followup_task_completion_notifies_parent_on_every_turn()
+@@ -2083,7 +2514,7 @@ async fn multi_agent_v2_followup_task_completion_notifies_parent_on_every_turn()
  #[tokio::test]
  async fn multi_agent_v2_followup_task_rejects_legacy_items_field() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18704,7 +18710,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -2128,7 +2559,7 @@ async fn multi_agent_v2_followup_task_rejects_legacy_items_field() {
+@@ -2136,7 +2567,7 @@ async fn multi_agent_v2_followup_task_rejects_legacy_items_field() {
  #[tokio::test]
  async fn multi_agent_v2_interrupted_turn_does_not_notify_parent() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18713,7 +18719,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -2208,7 +2639,7 @@ async fn multi_agent_v2_interrupted_turn_does_not_notify_parent() {
+@@ -2216,7 +2647,7 @@ async fn multi_agent_v2_interrupted_turn_does_not_notify_parent() {
  #[tokio::test]
  async fn multi_agent_v2_spawn_omits_agent_id_when_named() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18722,7 +18728,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -2247,7 +2678,7 @@ async fn multi_agent_v2_spawn_omits_agent_id_when_named() {
+@@ -2255,7 +2686,7 @@ async fn multi_agent_v2_spawn_omits_agent_id_when_named() {
  #[tokio::test]
  async fn multi_agent_v2_spawn_surfaces_task_name_validation_errors() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18731,7 +18737,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -2430,7 +2861,7 @@ async fn spawn_agent_reapplies_runtime_sandbox_after_role_config() {
+@@ -2438,7 +2869,7 @@ async fn spawn_agent_reapplies_runtime_sandbox_after_role_config() {
  #[tokio::test]
  async fn spawn_agent_rejects_when_depth_limit_exceeded() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18740,7 +18746,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      set_agent_control(&mut session, manager.agent_control());
 
      let max_depth = turn.config.agent_max_depth;
-@@ -2467,7 +2898,7 @@ async fn spawn_agent_allows_depth_up_to_configured_max_depth() {
+@@ -2475,7 +2906,7 @@ async fn spawn_agent_allows_depth_up_to_configured_max_depth() {
      }
 
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18749,7 +18755,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      set_agent_control(&mut session, manager.agent_control());
 
      let mut config = (*turn.config).clone();
-@@ -2513,7 +2944,7 @@ async fn multi_agent_v2_spawn_agent_ignores_configured_max_depth() {
+@@ -2521,7 +2952,7 @@ async fn multi_agent_v2_spawn_agent_ignores_configured_max_depth() {
      }
 
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18758,7 +18764,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let mut config = (*turn.config).clone();
      config.agent_max_depth = 1;
      config
-@@ -2621,7 +3052,7 @@ async fn send_input_rejects_invalid_id() {
+@@ -2629,7 +3060,7 @@ async fn send_input_rejects_invalid_id() {
  #[tokio::test]
  async fn send_input_reports_missing_agent() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18767,7 +18773,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      set_agent_control(&mut session, manager.agent_control());
      let agent_id = ThreadId::new();
      let invocation = invocation(
-@@ -2642,7 +3073,7 @@ async fn send_input_reports_missing_agent() {
+@@ -2650,7 +3081,7 @@ async fn send_input_reports_missing_agent() {
  #[tokio::test]
  async fn send_input_interrupts_before_prompt() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18776,7 +18782,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let config = turn.config.as_ref().clone();
      let thread = manager
          .start_thread(StartThreadOptions::new(config.clone()))
-@@ -2691,7 +3122,7 @@ async fn send_input_interrupts_before_prompt() {
+@@ -2699,7 +3130,7 @@ async fn send_input_interrupts_before_prompt() {
  #[tokio::test]
  async fn send_input_accepts_structured_items() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18785,7 +18791,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let config = turn.config.as_ref().clone();
      let thread = manager
          .start_thread(StartThreadOptions::new(config.clone()))
-@@ -2743,8 +3174,8 @@ async fn send_input_from_subagent_message_uses_inter_agent_communication() {
+@@ -2751,8 +3182,8 @@ async fn send_input_from_subagent_message_uses_inter_agent_communication() {
      let (mut session, mut turn) = make_session_and_context().await;
      turn.turn_metadata_state
          .set_turn_trigger("inter_agent_test".to_string());
@@ -18796,7 +18802,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let config = turn.config.as_ref().clone();
      let parent = manager
          .start_thread(StartThreadOptions::new(config))
-@@ -2753,7 +3184,8 @@ async fn send_input_from_subagent_message_uses_inter_agent_communication() {
+@@ -2761,7 +3192,8 @@ async fn send_input_from_subagent_message_uses_inter_agent_communication() {
      let parent_thread_id = parent.thread_id;
      session
          .services
@@ -18806,7 +18812,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
          .register_session_root(parent_thread_id, /*current_parent_thread_id*/ None);
      let sender_path = AgentPath::try_from("/root/worker").expect("valid sender path");
      turn.session_source = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
-@@ -2834,7 +3266,7 @@ async fn resume_agent_rejects_invalid_id() {
+@@ -2842,7 +3274,7 @@ async fn resume_agent_rejects_invalid_id() {
  #[tokio::test]
  async fn resume_agent_reports_missing_agent() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18815,7 +18821,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      set_agent_control(&mut session, manager.agent_control());
      let agent_id = ThreadId::new();
      let invocation = invocation(
-@@ -2855,7 +3287,7 @@ async fn resume_agent_reports_missing_agent() {
+@@ -2863,7 +3295,7 @@ async fn resume_agent_reports_missing_agent() {
  #[tokio::test]
  async fn resume_agent_noops_for_active_agent() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18824,7 +18830,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let config = turn.config.as_ref().clone();
      let thread = manager
          .start_thread(StartThreadOptions::new(config.clone()))
-@@ -2894,7 +3326,7 @@ async fn resume_agent_noops_for_active_agent() {
+@@ -2902,7 +3334,7 @@ async fn resume_agent_noops_for_active_agent() {
  #[tokio::test]
  async fn resume_agent_restores_closed_agent_and_accepts_send_input() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18833,7 +18839,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let config = turn.config.as_ref().clone();
      let thread = manager
          .resume_thread_with_history(
-@@ -2979,7 +3411,7 @@ async fn resume_agent_restores_closed_agent_and_accepts_send_input() {
+@@ -2987,7 +3419,7 @@ async fn resume_agent_restores_closed_agent_and_accepts_send_input() {
  #[tokio::test]
  async fn resume_agent_rejects_when_depth_limit_exceeded() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18842,7 +18848,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      set_agent_control(&mut session, manager.agent_control());
 
      let max_depth = turn.config.agent_max_depth;
-@@ -3068,7 +3500,7 @@ async fn wait_agent_rejects_empty_targets() {
+@@ -3076,7 +3508,7 @@ async fn wait_agent_rejects_empty_targets() {
  #[tokio::test]
  async fn multi_agent_v2_wait_agent_accepts_timeout_only_argument() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18851,7 +18857,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -3404,7 +3836,7 @@ async fn multi_agent_v2_wait_agent_accepts_explicit_timeout_at_configured_max()
+@@ -3412,7 +3844,7 @@ async fn multi_agent_v2_wait_agent_accepts_explicit_timeout_at_configured_max()
  async fn wait_agent_hides_foreign_targets_from_events() {
      let (session, turn, events) = make_session_and_context_with_rx().await;
      let mut session = Arc::into_inner(session).expect("test session");
@@ -18860,7 +18866,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let start = || manager.start_thread(StartThreadOptions::new(turn.config.as_ref().clone()));
      let owned = start().await.expect("start owned thread");
      let foreign = start().await.expect("start foreign thread");
-@@ -3456,7 +3888,7 @@ async fn wait_agent_hides_foreign_targets_from_events() {
+@@ -3464,7 +3896,7 @@ async fn wait_agent_hides_foreign_targets_from_events() {
  #[tokio::test]
  async fn wait_agent_times_out_when_status_is_not_final() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18869,7 +18875,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let config = turn.config.as_ref().clone();
      let thread = manager
          .start_thread(StartThreadOptions::new(config.clone()))
-@@ -3499,7 +3931,7 @@ async fn wait_agent_times_out_when_status_is_not_final() {
+@@ -3507,7 +3939,7 @@ async fn wait_agent_times_out_when_status_is_not_final() {
  #[tokio::test]
  async fn wait_agent_clamps_short_timeouts_to_minimum() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18878,7 +18884,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let config = turn.config.as_ref().clone();
      let thread = manager
          .start_thread(StartThreadOptions::new(config.clone()))
-@@ -3537,7 +3969,7 @@ async fn wait_agent_clamps_short_timeouts_to_minimum() {
+@@ -3545,7 +3977,7 @@ async fn wait_agent_clamps_short_timeouts_to_minimum() {
  #[tokio::test]
  async fn wait_agent_returns_final_status_without_timeout() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18887,7 +18893,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let config = turn.config.as_ref().clone();
      let thread = manager
          .start_thread(StartThreadOptions::new(config.clone()))
-@@ -3585,7 +4017,7 @@ async fn wait_agent_returns_final_status_without_timeout() {
+@@ -3593,7 +4025,7 @@ async fn wait_agent_returns_final_status_without_timeout() {
  #[tokio::test]
  async fn multi_agent_v2_wait_agent_returns_summary_for_mailbox_activity() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18896,7 +18902,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -3679,7 +4111,7 @@ async fn multi_agent_v2_wait_agent_returns_summary_for_mailbox_activity() {
+@@ -3687,7 +4119,7 @@ async fn multi_agent_v2_wait_agent_returns_summary_for_mailbox_activity() {
  #[tokio::test]
  async fn multi_agent_v2_wait_agent_returns_for_already_queued_mail() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18905,7 +18911,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -3764,7 +4196,7 @@ async fn multi_agent_v2_wait_agent_returns_for_already_queued_mail() {
+@@ -3772,7 +4204,7 @@ async fn multi_agent_v2_wait_agent_returns_for_already_queued_mail() {
  #[tokio::test]
  async fn multi_agent_v2_wait_agent_wakes_on_any_mailbox_notification() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18914,7 +18920,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -3859,7 +4291,7 @@ async fn multi_agent_v2_wait_agent_wakes_on_any_mailbox_notification() {
+@@ -3867,7 +4299,7 @@ async fn multi_agent_v2_wait_agent_wakes_on_any_mailbox_notification() {
  #[tokio::test]
  async fn multi_agent_v2_wait_agent_does_not_return_completed_content() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18923,7 +18929,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -3951,11 +4383,8 @@ async fn multi_agent_v2_wait_agent_does_not_return_completed_content() {
+@@ -3959,11 +4391,8 @@ async fn multi_agent_v2_wait_agent_does_not_return_completed_content() {
 
  #[tokio::test]
  async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
@@ -18937,7 +18943,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new(config))
          .await
-@@ -4261,7 +4690,7 @@ async fn multi_agent_v2_interrupt_agent_accepts_unloaded_task_name_target() {
+@@ -4269,7 +4698,7 @@ async fn multi_agent_v2_interrupt_agent_accepts_unloaded_task_name_target() {
  #[tokio::test]
  async fn multi_agent_v2_interrupt_agent_rejects_root_target_and_id() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18946,7 +18952,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let root = manager
          .start_thread(StartThreadOptions::new((*turn.config).clone()))
          .await
-@@ -4311,7 +4740,7 @@ async fn multi_agent_v2_interrupt_agent_rejects_root_target_and_id() {
+@@ -4319,7 +4748,7 @@ async fn multi_agent_v2_interrupt_agent_rejects_root_target_and_id() {
  #[tokio::test]
  async fn multi_agent_v2_interrupt_agent_rejects_self_target_by_id() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18955,7 +18961,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let mut config = (*turn.config).clone();
      config
          .features
-@@ -4376,7 +4805,7 @@ async fn multi_agent_v2_interrupt_agent_rejects_self_target_by_id() {
+@@ -4384,7 +4813,7 @@ async fn multi_agent_v2_interrupt_agent_rejects_self_target_by_id() {
  #[tokio::test]
  async fn multi_agent_v2_interrupt_agent_rejects_self_target_by_task_name() {
      let (mut session, mut turn) = make_session_and_context().await;
@@ -18964,7 +18970,7 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let mut config = (*turn.config).clone();
      config
          .features
-@@ -4441,7 +4870,7 @@ async fn multi_agent_v2_interrupt_agent_rejects_self_target_by_task_name() {
+@@ -4449,7 +4878,7 @@ async fn multi_agent_v2_interrupt_agent_rejects_self_target_by_task_name() {
  #[tokio::test]
  async fn close_agent_submits_shutdown_and_returns_previous_status() {
      let (mut session, turn) = make_session_and_context().await;
@@ -18974,10 +18980,10 @@ index 56c4a7c4b568b4e21f3daece8fe4bdd045078b79..51209fe11b705043fe4c94d8d632657d
      let thread = manager
          .start_thread(StartThreadOptions::new(config.clone()))
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2.rs
-index 5f1146ccbfaac457245a3c6afadf619b60f2012a..d546dac05fda2f302e31834afddb418b433c12a5 100644
+index 14ddd1ebd2e4b6915e3b9787f07ed3a4312d072a..df66b6f411123fbcb628a7217fcd0d52c8fb890a 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_v2.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2.rs
-@@ -25,19 +25,24 @@ use codex_tools::ToolName;
+@@ -23,19 +23,24 @@ use codex_tools::ToolName;
  use serde::Deserialize;
  use serde::Serialize;
 
@@ -19348,7 +19354,7 @@ index 0000000000000000000000000000000000000000..aa726e7efa8257da25f5ba494bb16d3a
 +    }
 +}
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
-index fa16bba4f34bd439a77982923c01dd0e712bf71f..7d0418eb15b955a47811cff7673d5c3db996a390 100644
+index b48f0e18628d57ac13b3b3b82ed7a8a4ab7fdb40..a507505723c986ba15791cdfb16cdd9c8af63287 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs
 @@ -1,14 +1,22 @@
@@ -19704,10 +19710,10 @@ index fa16bba4f34bd439a77982923c01dd0e712bf71f..7d0418eb15b955a47811cff7673d5c3d
          if self.fork_context.is_some() {
              return Err(FunctionCallError::RespondToModel(
 diff --git a/codex-rs/core/src/tools/registry.rs b/codex-rs/core/src/tools/registry.rs
-index ab9d982a5e0fabc133a5395d47f5090b08c21f82..89e9c98c9b6fe330e1eae820eb80f7728385d237 100644
+index 620c7ddf23363e96c50ba361c9b164af1014f114..cabc3e471a7070ef6c852198f492699e06c542e8 100644
 --- a/codex-rs/core/src/tools/registry.rs
 +++ b/codex-rs/core/src/tools/registry.rs
-@@ -370,6 +370,10 @@ impl ToolOutput for PostToolUseFeedbackOutput {
+@@ -377,6 +377,10 @@ impl ToolOutput for PostToolUseFeedbackOutput {
          self.original.fallback_token_limit_override()
      }
 
@@ -19749,7 +19755,7 @@ index 62fe9d843d41b8d749612324dc71a97068ef08a8..2ff203aa0a75bb12bbc167bcf755c893
  async fn dispatch_uses_canonical_tool_names_for_lifecycle_contributors() -> anyhow::Result<()> {
      let (mut session, turn) = crate::session::tests::make_session_and_context().await;
 diff --git a/codex-rs/core/src/tools/router.rs b/codex-rs/core/src/tools/router.rs
-index 5f3b6c601d0698d82ffd29c90dbd11c7748e7858..8f4488d59181a1779e1ec059ec2ba475c92d8c80 100644
+index b888eae2ce44018e015f1da59bee3edc788b06cb..e1154b25a5ec85f459e64c2b6975f8cb484d04cb 100644
 --- a/codex-rs/core/src/tools/router.rs
 +++ b/codex-rs/core/src/tools/router.rs
 @@ -73,16 +73,25 @@ impl std::fmt::Debug for ToolCall {
@@ -19786,7 +19792,7 @@ index 5f3b6c601d0698d82ffd29c90dbd11c7748e7858..8f4488d59181a1779e1ec059ec2ba475
              ToolCallSource::DirectPlaintextMessage
          } else {
              ToolCallSource::Direct
-@@ -308,29 +317,20 @@ impl ToolRouter {
+@@ -313,29 +322,20 @@ impl ToolRouter {
              } => {
                  let mut tool_name =
                      ToolName::new(namespace.clone(), name.clone()).with_default_namespace();
@@ -19903,7 +19909,7 @@ index 671a4e71881b6213052b6e6c849904ecdbec74ec..1837b68021aafc6d4a4b41a913672a67
      fn tools(
          &self,
 diff --git a/codex-rs/core/src/tools/spec_plan.rs b/codex-rs/core/src/tools/spec_plan.rs
-index 7eb3a627fbd1b803d5702c99d0fb85852c3c1509..66fc723a468fcf8aada558e0916d874dc2386581 100644
+index 6f4a94ad6b1d4800292a0ea356002d1fb15d1999..28545b72e8f1912b2d3b5fb1f77072095781a687 100644
 --- a/codex-rs/core/src/tools/spec_plan.rs
 +++ b/codex-rs/core/src/tools/spec_plan.rs
 @@ -43,6 +43,9 @@ use crate::tools::handlers::multi_agents::CloseAgentHandler;
@@ -19937,7 +19943,7 @@ index 7eb3a627fbd1b803d5702c99d0fb85852c3c1509..66fc723a468fcf8aada558e0916d874d
  const IMAGEGEN_TOOL_NAME: &str = "imagegen";
 
  #[derive(Clone, Copy)]
-@@ -936,7 +943,10 @@ fn collab_tools_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> b
+@@ -995,7 +1002,10 @@ fn collab_tools_enabled(turn_context: &TurnContext, model_info: &ModelInfo) -> b
              // Even workers without delegation support need to report results and stop themselves.
              !turn_context.config.multi_agent_v2.disable_native_tools
                  && (turn_context.session_source.get_agent_path().is_none()
@@ -19949,7 +19955,7 @@ index 7eb3a627fbd1b803d5702c99d0fb85852c3c1509..66fc723a468fcf8aada558e0916d874d
          }
      }
  }
-@@ -1914,6 +1924,35 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
+@@ -1980,6 +1990,35 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
                  ),
                  exposure,
              );
@@ -19985,7 +19991,7 @@ index 7eb3a627fbd1b803d5702c99d0fb85852c3c1509..66fc723a468fcf8aada558e0916d874d
          } else {
              let agent_type_description =
                  agent_type_description(turn_context, context.default_agent_type_description);
-@@ -1956,6 +1995,11 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
+@@ -2022,6 +2061,11 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
              registry.add_with_exposure(CloseAgentHandler, exposure);
          }
      }
@@ -19998,7 +20004,7 @@ index 7eb3a627fbd1b803d5702c99d0fb85852c3c1509..66fc723a468fcf8aada558e0916d874d
 
  #[instrument(level = "trace", skip_all, fields(dynamic_tool_count = dynamic_tools.len()))]
 diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
-index efee3968a12deb683cd27bcec6aca3e53d03265f..2ad0830121860c7f0307de39f73cf1f26bd5061b 100644
+index e1b86eb41563f170b1065927d6ac696f97cf6a80..72f43cc133f8c4f7934447715f27420f3a5b35a8 100644
 --- a/codex-rs/core/src/tools/spec_plan_tests.rs
 +++ b/codex-rs/core/src/tools/spec_plan_tests.rs
 @@ -66,6 +66,7 @@ use crate::tools::spec_plan::append_source_tools;
@@ -20071,7 +20077,7 @@ index efee3968a12deb683cd27bcec6aca3e53d03265f..2ad0830121860c7f0307de39f73cf1f2
  fn set_feature(turn: &mut TurnContext, feature: Feature, enabled: bool) {
      let mut config = (*turn.config).clone();
      if enabled {
-@@ -3226,6 +3282,71 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
+@@ -3288,6 +3344,71 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
      );
  }
 
@@ -20143,7 +20149,7 @@ index efee3968a12deb683cd27bcec6aca3e53d03265f..2ad0830121860c7f0307de39f73cf1f2
  #[tokio::test]
  async fn multi_agent_v2_message_schemas_are_encrypted() {
      let plan = probe(|turn| {
-@@ -3541,6 +3662,33 @@ async fn multi_agent_catalog_code_mode_follows_tool_mode_and_preserves_runtime_f
+@@ -3603,6 +3724,33 @@ async fn multi_agent_catalog_code_mode_follows_tool_mode_and_preserves_runtime_f
      }
  }
 
@@ -20177,7 +20183,7 @@ index efee3968a12deb683cd27bcec6aca3e53d03265f..2ad0830121860c7f0307de39f73cf1f2
  #[tokio::test]
  async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
      let plan = probe(|turn| {
-@@ -3566,6 +3714,7 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
+@@ -3628,6 +3776,7 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
              "wait",
              "list_agent_models",
              "agents",
@@ -20185,7 +20191,7 @@ index efee3968a12deb683cd27bcec6aca3e53d03265f..2ad0830121860c7f0307de39f73cf1f2
              // Hosted Responses tool.
              "web_search",
          ]
-@@ -4029,6 +4178,7 @@ async fn hosted_web_search_and_standalone_image_generation_follow_runtime_gates(
+@@ -4091,6 +4240,7 @@ async fn hosted_web_search_and_standalone_image_generation_follow_runtime_gates(
              // Multi-agent v2 tools.
              "list_agent_models",
              MULTI_AGENT_V2_NAMESPACE,
@@ -20421,10 +20427,10 @@ index ae7c6e282d75c8dab9360ef0951b85b56876df4d..b48b520d3b9a98a2a11e1f72c967aadb
          matches!(event, EventMsg::TurnComplete(_))
      })
 diff --git a/codex-rs/core/tests/suite/subagent_notifications.rs b/codex-rs/core/tests/suite/subagent_notifications.rs
-index b7d8d99a02074419454d1e9f147d3b58b8f73cae..ce5e36fdebd3d372c4c5557ed832b15fc14fc12b 100644
+index 60d74c64d65fcf00eb4d74a3d83fa6168af88f2f..aa3dff0a1db48fb014e0175af3abaaa66b8440e1 100644
 --- a/codex-rs/core/tests/suite/subagent_notifications.rs
 +++ b/codex-rs/core/tests/suite/subagent_notifications.rs
-@@ -1219,6 +1219,7 @@ async fn spawned_child_receives_forked_parent_context(
+@@ -1221,6 +1221,7 @@ async fn spawned_child_receives_forked_parent_context(
 
      let child_request = wait_for_child_request(&child_request_log).await?;
      assert!(child_request.body_contains_text(TURN_0_FORK_PROMPT));
@@ -20433,10 +20439,10 @@ index b7d8d99a02074419454d1e9f147d3b58b8f73cae..ce5e36fdebd3d372c4c5557ed832b15f
      let child_metadata: serde_json::Value = serde_json::from_str(
          child_body["client_metadata"]["x-codex-turn-metadata"]
 diff --git a/codex-rs/exec/tests/event_processor_with_json_output.rs b/codex-rs/exec/tests/event_processor_with_json_output.rs
-index a7ac73aeecf20f055f86dc6620c7d99dab978a31..315412ff9edc9655d85716ebd27e26be6d595331 100644
+index 4fcc88b1a8e47113200e931d1a8e03193028c033..4b8d41294dc860e61a384bd562cd6e4e163bc99e 100644
 --- a/codex-rs/exec/tests/event_processor_with_json_output.rs
 +++ b/codex-rs/exec/tests/event_processor_with_json_output.rs
-@@ -836,6 +836,8 @@ fn collab_spawn_begin_and_end_emit_item_events() {
+@@ -884,6 +884,8 @@ fn collab_spawn_begin_and_end_emit_item_events() {
                  status: ApiCollabAgentToolCallStatus::InProgress,
                  sender_thread_id: "thread-parent".to_string(),
                  receiver_thread_ids: Vec::new(),
@@ -20445,7 +20451,7 @@ index a7ac73aeecf20f055f86dc6620c7d99dab978a31..315412ff9edc9655d85716ebd27e26be
                  prompt: Some("draft a plan".to_string()),
                  model: Some("gpt-5".to_string()),
                  reasoning_effort: None,
-@@ -854,6 +856,8 @@ fn collab_spawn_begin_and_end_emit_item_events() {
+@@ -902,6 +904,8 @@ fn collab_spawn_begin_and_end_emit_item_events() {
                  status: ApiCollabAgentToolCallStatus::Completed,
                  sender_thread_id: "thread-parent".to_string(),
                  receiver_thread_ids: vec!["thread-child".to_string()],
@@ -21515,7 +21521,7 @@ index 0000000000000000000000000000000000000000..61fa856d686c8239195abe58828730ae
 +    Ok(())
 +}
 diff --git a/codex-rs/features/src/feature_configs.rs b/codex-rs/features/src/feature_configs.rs
-index e00079379139e8617dddba23f0eafbc25ce05174..de045bb3492612d1220bb38c67f973b3a8da4af9 100644
+index 02d1d56b38de1caa23f91a446844f225b5a3c8d3..3bff24bb2c6105d30da345898648d024dda410d1 100644
 --- a/codex-rs/features/src/feature_configs.rs
 +++ b/codex-rs/features/src/feature_configs.rs
 @@ -473,6 +473,9 @@ pub struct MultiAgentV2ConfigToml {
@@ -21629,10 +21635,10 @@ index d76395891150a1e2104d90a87c3d2b885530b6f3..df69d94edf82eae7fb87fd73927c8e2b
  All agents share the same directory. In detail:
  - All agents have access to the same container and filesystem as you.
 diff --git a/codex-rs/rollout/src/model_context.rs b/codex-rs/rollout/src/model_context.rs
-index 9116cceb81e26527fe40ca447f7d268d73dde974..13f4ecd25ced3dcc1d9eeffaa45e5a437d3b3ba1 100644
+index 4cfdbb216d16ca18c5c58d3998462b0277340935..3461654309ed4e4401179ba4985a34ae2cdbb72b 100644
 --- a/codex-rs/rollout/src/model_context.rs
 +++ b/codex-rs/rollout/src/model_context.rs
-@@ -133,6 +133,7 @@ impl ModelContextScan {
+@@ -143,6 +143,7 @@ impl ModelContextScan {
                      state.full && !self.active_segment.saw_compaction;
              }
              RolloutItem::EventMsg(_)
@@ -21804,10 +21810,10 @@ index 7b2a12e88f3b2ad571417f35a89d0c95f2cca9ae..50d48b3a97a5704adf95495bfa093d5d
                  continue;
              }
 diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
-index fc0d4f1409751b4a3927a374fa41a0e357407490..166c407018dd90e373cc48ea14b5c557f1929a74 100644
+index a0aee2498aeec5498365467b34380cbb3fed295e..1cbc9f34b2255dfcaeb779d4ebc50e7a9e940ccd 100644
 --- a/codex-rs/tui/src/app.rs
 +++ b/codex-rs/tui/src/app.rs
-@@ -404,6 +404,34 @@ fn sub_agent_activity_item(notification: &ServerNotification) -> Option<&ThreadI
+@@ -415,6 +415,34 @@ fn sub_agent_activity_item(notification: &ServerNotification) -> Option<&ThreadI
      }
  }
 
@@ -21843,10 +21849,10 @@ index fc0d4f1409751b4a3927a374fa41a0e357407490..166c407018dd90e373cc48ea14b5c557
      notification: &ServerNotification,
      receiver_thread_id: &str,
 diff --git a/codex-rs/tui/src/app/agent_navigation.rs b/codex-rs/tui/src/app/agent_navigation.rs
-index ab46065fc14c84c975cd8a13c4ca102edd435ca6..f2e274321b93b61149b09e238415c3c8bbe1d7e7 100644
+index 492a8ddfbb1c544b7cb946e005efd1e4e63122b1..23e9fa6bc699c2667e5c1df4929b11df338fb312 100644
 --- a/codex-rs/tui/src/app/agent_navigation.rs
 +++ b/codex-rs/tui/src/app/agent_navigation.rs
-@@ -164,9 +164,9 @@ impl AgentNavigationState {
+@@ -178,9 +178,9 @@ impl AgentNavigationState {
      /// This is the cheapest way for `App` to decide whether opening the picker should show "No
      /// agents available yet." rather than constructing picker rows from an empty state.
      pub(crate) fn is_empty(&self) -> bool {
@@ -21859,27 +21865,28 @@ index ab46065fc14c84c975cd8a13c4ca102edd435ca6..f2e274321b93b61149b09e238415c3c8
      }
 
      /// Inserts or updates a picker entry while preserving first-seen traversal order.
-@@ -311,9 +311,10 @@ impl AgentNavigationState {
+@@ -317,8 +317,10 @@ impl AgentNavigationState {
      /// feature flag is currently disabled, because already-existing sub-agent threads should remain
      /// inspectable.
-     pub(crate) fn has_non_primary_thread(&self, primary_thread_id: Option<ThreadId>) -> bool {
+     pub(crate) fn has_child_thread(&self, root_thread_id: Option<ThreadId>) -> bool {
 -        self.threads.keys().any(|thread_id| {
+-            Some(*thread_id) != root_thread_id && !self.picker_excluded_threads.contains(thread_id)
 +        self.threads.iter().any(|(thread_id, entry)| {
-             Some(*thread_id) != primary_thread_id
-                 && !self.picker_excluded_threads.contains(thread_id)
++            Some(*thread_id) != root_thread_id
++                && !self.picker_excluded_threads.contains(thread_id)
 +                && !entry.is_goal_supervisor()
          })
      }
 
-@@ -373,6 +374,7 @@ impl AgentNavigationState {
+@@ -378,6 +380,7 @@ impl AgentNavigationState {
              .into_iter()
              .filter(|(thread_id, entry)| {
-                 Some(*thread_id) != primary_thread_id
+                 Some(*thread_id) != root_thread_id
 +                    && !entry.is_goal_supervisor()
                      && entry
                          .agent_path
                          .as_deref()
-@@ -389,6 +391,13 @@ impl AgentNavigationState {
+@@ -394,6 +397,13 @@ impl AgentNavigationState {
              .collect()
      }
 
@@ -21893,7 +21900,7 @@ index ab46065fc14c84c975cd8a13c4ca102edd435ca6..f2e274321b93b61149b09e238415c3c8
      /// Returns the adjacent thread id for keyboard navigation in stable spawn order.
      ///
      /// The caller must pass the thread whose transcript is actually being shown to the user, not
-@@ -400,23 +409,33 @@ impl AgentNavigationState {
+@@ -405,23 +415,33 @@ impl AgentNavigationState {
          current_displayed_thread_id: Option<ThreadId>,
          direction: AgentNavigationDirection,
      ) -> Option<ThreadId> {
@@ -21941,9 +21948,9 @@ index ab46065fc14c84c975cd8a13c4ca102edd435ca6..f2e274321b93b61149b09e238415c3c8
      }
 
      /// Derives the contextual footer label for the currently displayed thread.
-@@ -430,11 +449,18 @@ impl AgentNavigationState {
+@@ -435,11 +455,18 @@ impl AgentNavigationState {
          current_displayed_thread_id: Option<ThreadId>,
-         primary_thread_id: Option<ThreadId>,
+         root_thread_id: Option<ThreadId>,
      ) -> Option<String> {
 -        if self.threads.len() <= 1 {
 +        let ordered_threads = self.ordered_user_visible_threads();
@@ -21958,10 +21965,10 @@ index ab46065fc14c84c975cd8a13c4ca102edd435ca6..f2e274321b93b61149b09e238415c3c8
 +        {
 +            return None;
 +        }
-         let is_primary = primary_thread_id == Some(thread_id);
+         let is_primary = root_thread_id == Some(thread_id);
          Some(
              self.threads
-@@ -610,6 +636,54 @@ mod tests {
+@@ -615,6 +642,54 @@ mod tests {
          );
      }
 
@@ -22016,7 +22023,7 @@ index ab46065fc14c84c975cd8a13c4ca102edd435ca6..f2e274321b93b61149b09e238415c3c8
      #[test]
      fn picker_subtitle_mentions_shortcuts() {
          let previous: Span<'static> = previous_agent_shortcut().into();
-@@ -633,4 +707,28 @@ mod tests {
+@@ -638,4 +713,28 @@ mod tests {
              Some("Main [default]".to_string())
          );
      }
@@ -22046,10 +22053,10 @@ index ab46065fc14c84c975cd8a13c4ca102edd435ca6..f2e274321b93b61149b09e238415c3c8
 +    }
  }
 diff --git a/codex-rs/tui/src/app/loaded_threads.rs b/codex-rs/tui/src/app/loaded_threads.rs
-index ae114f751abe3a406b77b498e8f8fc0fbfa9d61d..4a78cd3e9f8993041cee4d319de0c29e9055c868 100644
+index aa30c0deefac8b958be1b6fc65cd4a894d8b4348..fd816d171c6ae7b09aeb4eb7e8a2083370693d50 100644
 --- a/codex-rs/tui/src/app/loaded_threads.rs
 +++ b/codex-rs/tui/src/app/loaded_threads.rs
-@@ -86,17 +86,25 @@ pub(crate) fn find_loaded_subagent_threads_for_primary(
+@@ -86,17 +86,25 @@ pub(crate) fn find_loaded_subagent_threads(
      let mut loaded_threads: Vec<LoadedSubagentThread> = included
          .into_iter()
          .filter_map(|thread_id| {
@@ -22125,65 +22132,61 @@ index ae114f751abe3a406b77b498e8f8fc0fbfa9d61d..4a78cd3e9f8993041cee4d319de0c29e
 +    }
  }
 diff --git a/codex-rs/tui/src/app/session_lifecycle.rs b/codex-rs/tui/src/app/session_lifecycle.rs
-index 2afae1a58227f533c7b790933834da8f41b8ca22..6345e51a9ef9c673d922c3180a25ba4a312a97a8 100644
+index de5a29f55e383e31f9be2282f5edcb0ce5195f8b..b17d5ed61fda2fa891325418bb286dfc338d03f3 100644
 --- a/codex-rs/tui/src/app/session_lifecycle.rs
 +++ b/codex-rs/tui/src/app/session_lifecycle.rs
-@@ -177,11 +177,24 @@ impl App {
+@@ -178,8 +178,21 @@ impl App {
          }
 
          self.sync_active_agent_label();
--        let has_non_primary_agent_thread = self
-+        let collab_enabled = self.config.features.enabled(Feature::Collab);
-+        let selectable_threads = self
-             .threads
-             .agent_navigation
--            .has_non_primary_thread(self.primary_thread_id);
+-        let has_non_primary_agent_thread = self.agents().has_child_thread(self.root_thread_id());
 -        if !self.config.features.enabled(Feature::Collab) && !has_non_primary_agent_thread {
-+            .ordered_threads()
++        let collab_enabled = self.config.features.enabled(Feature::Collab);
++        let selectable_threads = self.agents().visible_threads()
 +            .into_iter()
 +            .filter(|(thread_id, entry)| {
-+                let is_primary = Some(*thread_id) == self.primary_thread_id;
++                let is_primary = Some(*thread_id) == self.root_thread_id();
 +                let is_supervisor = entry.is_goal_supervisor();
 +                let is_open_agent = !entry.is_closed && !is_supervisor;
-+                let is_existing_replay_thread = self.thread_event_channels.contains_key(thread_id);
++                let is_existing_replay_thread = self.threads.thread_event_channels.contains_key(thread_id);
 +                is_primary || is_open_agent || (is_existing_replay_thread && !is_supervisor)
 +            })
 +            .collect::<Vec<_>>();
 +        let has_non_primary_agent_thread = selectable_threads
 +            .iter()
-+            .any(|(thread_id, _)| Some(*thread_id) != self.primary_thread_id);
++            .any(|(thread_id, _)| Some(*thread_id) != self.root_thread_id());
 +        if !collab_enabled && !has_non_primary_agent_thread {
-             if let Some(primary_thread_id) = self.primary_thread_id {
-                 self.refresh_agent_picker_threads(app_server, primary_thread_id);
+             if let Some(root_thread_id) = self.root_thread_id() {
+                 self.refresh_agent_picker_threads(app_server, root_thread_id);
              }
-@@ -189,7 +202,7 @@ impl App {
+@@ -187,7 +200,7 @@ impl App {
              return;
          }
 
--        if self.threads.agent_navigation.is_empty() {
+-        if self.agents().is_empty() {
 +        if selectable_threads.is_empty() {
              self.chat_widget
                  .add_info_message("No agents available yet.".to_string(), /*hint*/ None);
              return;
-@@ -215,6 +228,13 @@ impl App {
+@@ -213,6 +226,13 @@ impl App {
          let mut initial_selected_idx = None;
          let items: Vec<SelectionItem> = threads
              .into_iter()
 +            .filter(|(thread_id, entry)| {
-+                let is_primary = Some(*thread_id) == self.primary_thread_id;
++                let is_primary = Some(*thread_id) == self.root_thread_id();
 +                let is_supervisor = entry.is_goal_supervisor();
 +                let is_open_agent = !entry.is_closed && !is_supervisor;
-+                let is_existing_replay_thread = self.thread_event_channels.contains_key(thread_id);
++                let is_existing_replay_thread = self.threads.thread_event_channels.contains_key(thread_id);
 +                is_primary || is_open_agent || (is_existing_replay_thread && !is_supervisor)
 +            })
              .enumerate()
              .map(|(idx, (thread_id, entry))| {
                  row_ids.push(thread_id);
 diff --git a/codex-rs/tui/src/app/tests.rs b/codex-rs/tui/src/app/tests.rs
-index 30df40e889dea0bab27aba463d92ad3addb6265d..7f8ddaa971b41a545fb1323cbd8576a17b087d12 100644
+index bd13ecad93f36407c29630103431166c810b0b53..dd6cc6c7a08af9623cb5ce86d917b97a408f1ad3 100644
 --- a/codex-rs/tui/src/app/tests.rs
 +++ b/codex-rs/tui/src/app/tests.rs
-@@ -2276,6 +2276,60 @@ async fn token_usage_update_refreshes_status_line_with_runtime_context_window()
+@@ -2293,6 +2293,60 @@ async fn token_usage_update_refreshes_status_line_with_runtime_context_window()
      }
  }
 
@@ -22244,7 +22247,7 @@ index 30df40e889dea0bab27aba463d92ad3addb6265d..7f8ddaa971b41a545fb1323cbd8576a1
  #[tokio::test]
  async fn collab_receiver_notification_does_not_cache_not_found_thread() {
      let mut app = make_test_app().await;
-@@ -2293,6 +2347,8 @@ async fn collab_receiver_notification_does_not_cache_not_found_thread() {
+@@ -2310,6 +2364,8 @@ async fn collab_receiver_notification_does_not_cache_not_found_thread() {
                      status: codex_app_server_protocol::CollabAgentToolCallStatus::Failed,
                      sender_thread_id: ThreadId::new().to_string(),
                      receiver_thread_ids: vec![receiver_thread_id.to_string()],
@@ -22253,7 +22256,7 @@ index 30df40e889dea0bab27aba463d92ad3addb6265d..7f8ddaa971b41a545fb1323cbd8576a1
                      prompt: Some("hello".to_string()),
                      model: None,
                      reasoning_effort: None,
-@@ -2504,6 +2560,9 @@ async fn open_agent_picker_preserves_cached_metadata_for_replay_threads() -> Res
+@@ -2517,6 +2573,9 @@ async fn open_agent_picker_preserves_cached_metadata_for_replay_threads() -> Res
              is_closed: true,
          })
      );
@@ -22263,7 +22266,7 @@ index 30df40e889dea0bab27aba463d92ad3addb6265d..7f8ddaa971b41a545fb1323cbd8576a1
      Ok(())
  }
 
-@@ -12383,6 +12442,8 @@ async fn replace_chat_widget_reseeds_collab_agent_metadata_for_replay() {
+@@ -12404,6 +12463,8 @@ async fn replace_chat_widget_reseeds_collab_agent_metadata_for_replay() {
                                  codex_app_server_protocol::CollabAgentToolCallStatus::InProgress,
                              sender_thread_id: ThreadId::new().to_string(),
                              receiver_thread_ids: vec![receiver_thread_id.to_string()],
@@ -22273,18 +22276,18 @@ index 30df40e889dea0bab27aba463d92ad3addb6265d..7f8ddaa971b41a545fb1323cbd8576a1
                              model: None,
                              reasoning_effort: None,
 diff --git a/codex-rs/tui/src/app/thread_routing.rs b/codex-rs/tui/src/app/thread_routing.rs
-index a605fc0719a873d1b8d2f61fa7916a2b84a8ac30..1306748638e64ac93dd9ff37b139751bd821ade4 100644
+index 2f3e6c3577570fdad89491810f0ea88e9329c098..8cd931196efafb02f18ed5380e30a5320f27d9c9 100644
 --- a/codex-rs/tui/src/app/thread_routing.rs
 +++ b/codex-rs/tui/src/app/thread_routing.rs
-@@ -1525,14 +1525,26 @@ impl App {
+@@ -1521,14 +1521,26 @@ impl App {
                  continue;
              };
 
--            if self.threads.agent_navigation.get(&thread_id).is_some() {
+-            if self.agents().get(&thread_id).is_some() {
 -                continue;
 +            let (agent_nickname, agent_role) =
 +                collab_receiver_agent_metadata(notification, receiver_thread_id);
-+            if let Some(existing) = self.threads.agent_navigation.get(&thread_id).cloned() {
++            if let Some(existing) = self.agents().get(&thread_id).cloned() {
 +                if agent_nickname.is_none() && agent_role.is_none() {
 +                    continue;
 +                }
@@ -22311,7 +22314,7 @@ index a605fc0719a873d1b8d2f61fa7916a2b84a8ac30..1306748638e64ac93dd9ff37b139751b
          }
      }
 diff --git a/codex-rs/tui/src/chatwidget.rs b/codex-rs/tui/src/chatwidget.rs
-index 3b35d5e68143d2b12c260f48bff28a65df576b81..20d6a660255369463fb328080b362b3c7e5c84b7 100644
+index 2f2dcab32ee6db4b9856c044d1844abcd2871c88..f0b370cafeb36fa24b26e3c273cead86571e3dc6 100644
 --- a/codex-rs/tui/src/chatwidget.rs
 +++ b/codex-rs/tui/src/chatwidget.rs
 @@ -117,6 +117,7 @@ use codex_app_server_protocol::TurnPlanStepStatus;
@@ -22336,7 +22339,7 @@ index 3b35d5e68143d2b12c260f48bff28a65df576b81..20d6a660255369463fb328080b362b3c
  #[derive(Debug, Deserialize)]
  struct SubagentNotificationPayload {
      status: AgentStatus,
-@@ -1061,9 +1055,8 @@ impl ChatWidget {
+@@ -1080,9 +1074,8 @@ impl ChatWidget {
      /// Stores or overwrites the cached nickname and role for a collab agent thread.
      ///
      /// Called by `App::upsert_agent_picker_thread` and `App::replace_chat_widget` to keep the
@@ -22349,7 +22352,7 @@ index 3b35d5e68143d2b12c260f48bff28a65df576b81..20d6a660255369463fb328080b362b3c
          &mut self,
          thread_id: ThreadId,
 diff --git a/codex-rs/tui/src/chatwidget/protocol.rs b/codex-rs/tui/src/chatwidget/protocol.rs
-index 614ff1388b9c1a45d2a9cc0344fe9c32efdd6db8..d80724abac216b36498823b47a0d07fd121afdd8 100644
+index d8e65d704e722450dd61e043077849a51fc7803e..50f8cc4e61bc151462b444ac1ae4e98419bac4ea 100644
 --- a/codex-rs/tui/src/chatwidget/protocol.rs
 +++ b/codex-rs/tui/src/chatwidget/protocol.rs
 @@ -28,15 +28,24 @@ impl ChatWidget {
@@ -22380,7 +22383,7 @@ index 614ff1388b9c1a45d2a9cc0344fe9c32efdd6db8..d80724abac216b36498823b47a0d07fd
          let hint = (!sender.is_empty()).then(|| format!("from {sender}"));
          self.add_to_history(history_cell::new_info_event(
              format!("Agent message: {message}"),
-@@ -787,6 +796,8 @@ impl ChatWidget {
+@@ -801,6 +810,8 @@ impl ChatWidget {
                  status,
                  sender_thread_id,
                  receiver_thread_ids,
@@ -22389,7 +22392,7 @@ index 614ff1388b9c1a45d2a9cc0344fe9c32efdd6db8..d80724abac216b36498823b47a0d07fd
                  prompt,
                  model,
                  reasoning_effort,
-@@ -797,6 +808,8 @@ impl ChatWidget {
+@@ -811,6 +822,8 @@ impl ChatWidget {
                  status,
                  sender_thread_id,
                  receiver_thread_ids,
@@ -22399,10 +22402,10 @@ index 614ff1388b9c1a45d2a9cc0344fe9c32efdd6db8..d80724abac216b36498823b47a0d07fd
                  model,
                  reasoning_effort,
 diff --git a/codex-rs/tui/src/chatwidget/replay.rs b/codex-rs/tui/src/chatwidget/replay.rs
-index 9acbfdb877dbd29c1ca85afdff649ae0ea304390..39902b808accdf0ae4b8f14822dff104c929ad90 100644
+index fd4af768b3f7e5bfc2b5046c630a4509972d4328..46f49178fcf9a96e84a05652d056ce05e728fcb0 100644
 --- a/codex-rs/tui/src/chatwidget/replay.rs
 +++ b/codex-rs/tui/src/chatwidget/replay.rs
-@@ -921,6 +921,8 @@ impl ChatWidget {
+@@ -929,6 +929,8 @@ impl ChatWidget {
                  status,
                  sender_thread_id,
                  receiver_thread_ids,
@@ -22411,7 +22414,7 @@ index 9acbfdb877dbd29c1ca85afdff649ae0ea304390..39902b808accdf0ae4b8f14822dff104
                  prompt,
                  model,
                  reasoning_effort,
-@@ -931,6 +933,8 @@ impl ChatWidget {
+@@ -939,6 +941,8 @@ impl ChatWidget {
                  status,
                  sender_thread_id,
                  receiver_thread_ids,
@@ -22421,10 +22424,10 @@ index 9acbfdb877dbd29c1ca85afdff649ae0ea304390..39902b808accdf0ae4b8f14822dff104
                  model,
                  reasoning_effort,
 diff --git a/codex-rs/tui/src/chatwidget/tests/app_server.rs b/codex-rs/tui/src/chatwidget/tests/app_server.rs
-index 6ca69073896292ff09d10a540a004f55428d614d..595e79bdb19ced710e1313d46d154be057abd499 100644
+index fc75a2cae0d90003a39c4660d4fbf3d244dbc3df..a3e20f6bd94f3888722af035ae764f13e388bc67 100644
 --- a/codex-rs/tui/src/chatwidget/tests/app_server.rs
 +++ b/codex-rs/tui/src/chatwidget/tests/app_server.rs
-@@ -1056,6 +1056,8 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
+@@ -1064,6 +1064,8 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
                  status: AppServerCollabAgentToolCallStatus::InProgress,
                  sender_thread_id: sender_thread_id.to_string(),
                  receiver_thread_ids: Vec::new(),
@@ -22433,7 +22436,7 @@ index 6ca69073896292ff09d10a540a004f55428d614d..595e79bdb19ced710e1313d46d154be0
                  prompt: Some("Explore the repo".to_string()),
                  model: Some("gpt-5".to_string()),
                  reasoning_effort: Some(ReasoningEffortConfig::High),
-@@ -1075,6 +1077,8 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
+@@ -1083,6 +1085,8 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
                  status: AppServerCollabAgentToolCallStatus::Completed,
                  sender_thread_id: sender_thread_id.to_string(),
                  receiver_thread_ids: vec![spawned_thread_id.to_string()],
@@ -22442,7 +22445,7 @@ index 6ca69073896292ff09d10a540a004f55428d614d..595e79bdb19ced710e1313d46d154be0
                  prompt: Some("Explore the repo".to_string()),
                  model: None,
                  reasoning_effort: None,
-@@ -1105,10 +1109,70 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
+@@ -1113,10 +1117,70 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
      );
  }
 
@@ -22513,7 +22516,7 @@ index 6ca69073896292ff09d10a540a004f55428d614d..595e79bdb19ced710e1313d46d154be0
          id: "activity-1".to_string(),
          kind: SubAgentActivityKind::Started,
          agent_thread_id: ThreadId::new().to_string(),
-@@ -1171,6 +1235,53 @@ async fn live_app_server_inter_agent_message_renders_agent_message_cell() {
+@@ -1179,6 +1243,53 @@ async fn live_app_server_inter_agent_message_renders_agent_message_cell() {
      assert_chatwidget_snapshot!("live_app_server_inter_agent_message", rendered);
  }
 
@@ -22567,7 +22570,7 @@ index 6ca69073896292ff09d10a540a004f55428d614d..595e79bdb19ced710e1313d46d154be0
  #[tokio::test]
  async fn replayed_inter_agent_message_renders_agent_message_cell() {
      let (mut chat, mut rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
-@@ -1948,6 +2059,8 @@ async fn live_app_server_collab_wait_items_render_history() {
+@@ -1956,6 +2067,8 @@ async fn live_app_server_collab_wait_items_render_history() {
                      receiver_thread_id.to_string(),
                      other_receiver_thread_id.to_string(),
                  ],
@@ -22576,7 +22579,7 @@ index 6ca69073896292ff09d10a540a004f55428d614d..595e79bdb19ced710e1313d46d154be0
                  prompt: None,
                  model: None,
                  reasoning_effort: None,
-@@ -1971,6 +2084,8 @@ async fn live_app_server_collab_wait_items_render_history() {
+@@ -1979,6 +2092,8 @@ async fn live_app_server_collab_wait_items_render_history() {
                      receiver_thread_id.to_string(),
                      other_receiver_thread_id.to_string(),
                  ],
@@ -22585,7 +22588,7 @@ index 6ca69073896292ff09d10a540a004f55428d614d..595e79bdb19ced710e1313d46d154be0
                  prompt: None,
                  model: None,
                  reasoning_effort: None,
-@@ -2023,6 +2138,8 @@ async fn live_app_server_collab_spawn_completed_renders_requested_model_and_effo
+@@ -2031,6 +2146,8 @@ async fn live_app_server_collab_spawn_completed_renders_requested_model_and_effo
                  status: AppServerCollabAgentToolCallStatus::InProgress,
                  sender_thread_id: sender_thread_id.to_string(),
                  receiver_thread_ids: Vec::new(),
@@ -22594,7 +22597,7 @@ index 6ca69073896292ff09d10a540a004f55428d614d..595e79bdb19ced710e1313d46d154be0
                  prompt: Some("Explore the repo".to_string()),
                  model: Some("gpt-5".to_string()),
                  reasoning_effort: Some(ReasoningEffortConfig::High),
-@@ -2043,6 +2160,8 @@ async fn live_app_server_collab_spawn_completed_renders_requested_model_and_effo
+@@ -2051,6 +2168,8 @@ async fn live_app_server_collab_spawn_completed_renders_requested_model_and_effo
                  status: AppServerCollabAgentToolCallStatus::Completed,
                  sender_thread_id: sender_thread_id.to_string(),
                  receiver_thread_ids: vec![spawned_thread_id.to_string()],

@@ -135,7 +135,7 @@ index 17ac5f6fe18d3316de9c2bc6079d561a8c461b63..84cba2bcea1ccc0a820773d6d7661736
 +    }
 +}
 diff --git a/codex-rs/core/src/session/input_queue.rs b/codex-rs/core/src/session/input_queue.rs
-index f23044801ddb9d5374cbd9d9d5bb7142f0898e87..8083bf005176e655c73dc9e4f0a4d2e72b107aa3 100644
+index abeb1c5603ef8cc58d51fe69b1d9a1a4b3c9fef0..469858168bfd03d9fd9131f41654f684f2ba799f 100644
 --- a/codex-rs/core/src/session/input_queue.rs
 +++ b/codex-rs/core/src/session/input_queue.rs
 @@ -1,9 +1,8 @@
@@ -149,7 +149,7 @@ index f23044801ddb9d5374cbd9d9d5bb7142f0898e87..8083bf005176e655c73dc9e4f0a4d2e7
  use codex_history::ResponseItemEnvelope;
  use codex_protocol::ThreadId;
  use codex_protocol::models::ResponseItem;
-@@ -174,16 +173,16 @@ pub(crate) struct PendingMailboxCommunication {
+@@ -178,16 +177,16 @@ pub(crate) struct PendingMailboxCommunication {
      pub(crate) communication: crate::PendingAgentMessage,
      start_options: TurnStartOptions,
      injected_after: Vec<ResponseItemEnvelope>,

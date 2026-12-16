@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index a9703dfecf06fd250de76f21bfecece2a1ef66e3..a011f53c5942e21af8a4989e11051fe3006438b6 100644
+index ea1c87fc21ca91d83205b8239fed79caddbd77ff..572cf34662293c20074446c1bb27b39c0f1562e1 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -7272,13 +7272,14 @@ impl ThreadRequestProcessor {
+@@ -7341,13 +7341,14 @@ impl ThreadRequestProcessor {
              let active_path = existing_thread_rollout_path
                  .as_ref()
                  .or(source_thread.rollout_path.as_ref());
@@ -22,7 +22,7 @@ index a9703dfecf06fd250de76f21bfecece2a1ef66e3..a011f53c5942e21af8a4989e11051fe3
                  )));
              }
              permit.check_id(existing_thread_id)?;
-@@ -7392,9 +7393,18 @@ impl ThreadRequestProcessor {
+@@ -7461,9 +7462,18 @@ impl ThreadRequestProcessor {
                      &config_snapshot,
                      equivalent_permissions,
                  ) {
@@ -45,10 +45,10 @@ index a9703dfecf06fd250de76f21bfecece2a1ef66e3..a011f53c5942e21af8a4989e11051fe3
 
                  // Preserve rejoin semantics when another client can still observe
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2fdee515d9 100644
+index 1690531c12a205c5ebcf3a4fc199191fe492202c..b34fd0699b7910059698f7c3a49d804a51ccb248 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -3986,12 +3986,12 @@ async fn resume_with_equivalent_workspace_permissions_preserves_running_goal_sup
+@@ -3995,12 +3995,12 @@ async fn resume_with_equivalent_workspace_permissions_preserves_running_goal_sup
  }
 
  #[tokio::test]
@@ -63,7 +63,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
          false,
          None,
      )
-@@ -3999,12 +3999,12 @@ async fn resume_rejects_stricter_permissions_while_supervisor_is_running() -> Re
+@@ -4008,12 +4008,12 @@ async fn resume_rejects_stricter_permissions_while_supervisor_is_running() -> Re
  }
 
  #[tokio::test]
@@ -78,7 +78,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
          true,
          None,
      )
-@@ -4012,9 +4012,16 @@ async fn resume_rejects_changed_workspace_definition_while_supervisor_is_running
+@@ -4021,9 +4021,16 @@ async fn resume_rejects_changed_workspace_definition_while_supervisor_is_running
  }
 
  #[tokio::test]
@@ -98,7 +98,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
  }
 
  #[tokio::test]
-@@ -4058,12 +4065,12 @@ async fn resume_with_nonsecurity_config_preserves_running_supervisor() -> Result
+@@ -4067,12 +4074,12 @@ async fn resume_with_nonsecurity_config_preserves_running_supervisor() -> Result
  }
 
  #[tokio::test]
@@ -113,7 +113,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
          false,
          Some("feature_change"),
      )
-@@ -4071,7 +4078,29 @@ async fn resume_rejects_changed_features_while_supervisor_is_running() -> Result
+@@ -4080,7 +4087,29 @@ async fn resume_rejects_changed_features_while_supervisor_is_running() -> Result
  }
 
  #[tokio::test]
@@ -144,7 +144,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
      let (release_supervisor, supervisor_gate) = oneshot::channel();
      let (server, _) = start_streaming_sse_server(vec![
          ungated_goal_response(responses::sse_completed("user-turn")),
-@@ -4088,6 +4117,7 @@ async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -
+@@ -4097,6 +4126,7 @@ async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -
                  responses::ev_completed("supervisor"),
              ]),
          }],
@@ -152,7 +152,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
      ])
      .await;
      let codex_home = TempDir::new()?;
-@@ -4191,17 +4221,33 @@ async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -
+@@ -4200,17 +4230,33 @@ async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -
              ..Default::default()
          })
          .await?;
@@ -192,7 +192,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
      assert_eq!(server.requests().await.len(), 2);
      let state_db = StateRuntime::init(
          codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
-@@ -4232,12 +4278,54 @@ async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -
+@@ -4241,12 +4287,54 @@ async fn resume_rejects_tighter_workspace_profile_for_unnamed_running_parent() -
      })
      .await??;
      assert_eq!(server.requests().await.len(), 2);
@@ -248,7 +248,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
      for security_override in [
          "config",
          "cwd",
-@@ -4249,7 +4337,7 @@ async fn resume_rejects_security_configuration_while_supervisor_is_running() ->
+@@ -4258,7 +4346,7 @@ async fn resume_rejects_security_configuration_while_supervisor_is_running() ->
              false,
              false,
              None,
@@ -257,7 +257,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
              false,
              Some(security_override),
          )
-@@ -4298,12 +4386,24 @@ async fn assert_resume_preserves_running_goal_supervisor(
+@@ -4307,12 +4395,24 @@ async fn assert_resume_preserves_running_goal_supervisor(
      let config = mock_responses_config(server.uri())
          .with_sandbox_mode("workspace-write")
          .enable_feature(Feature::Goals)
@@ -283,7 +283,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
      config.write(codex_home.path())?;
      let thread_id = create_fake_rollout(
          codex_home.path(),
-@@ -4347,7 +4447,16 @@ async fn assert_resume_preserves_running_goal_supervisor(
+@@ -4356,7 +4456,16 @@ async fn assert_resume_preserves_running_goal_supervisor(
      }
      let initial_resume = if matches!(
          security_override,
@@ -301,7 +301,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
      ) {
          let request = mcp
              .send_thread_resume_request(ThreadResumeParams {
-@@ -4358,16 +4467,23 @@ async fn assert_resume_preserves_running_goal_supervisor(
+@@ -4367,16 +4476,23 @@ async fn assert_resume_preserves_running_goal_supervisor(
              .await?;
          let response: ThreadResumeResponse =
              timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request)).await??;
@@ -335,7 +335,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
          Some(response)
      } else {
          None
-@@ -4385,8 +4501,13 @@ async fn assert_resume_preserves_running_goal_supervisor(
+@@ -4394,8 +4510,13 @@ async fn assert_resume_preserves_running_goal_supervisor(
              developer_instructions: mismatch.then(|| "different instructions".to_string()),
              permissions: permissions.map(str::to_string),
              sandbox: (security_override == Some("sandbox")).then_some(SandboxMode::WorkspaceWrite),
@@ -351,7 +351,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
              runtime_workspace_roots: if security_override == Some("roots") {
                  Some(Vec::new())
              } else {
-@@ -4418,6 +4539,44 @@ async fn assert_resume_preserves_running_goal_supervisor(
+@@ -4427,6 +4548,44 @@ async fn assert_resume_preserves_running_goal_supervisor(
                          .into_iter()
                          .collect(),
                  ),
@@ -396,7 +396,7 @@ index 9e5a329d13b1e7218a301fe92818068d0be33a83..a597011759d74ba2324f101e3b7dab2f
                  Some("default_permissions") => Some(
                      [("default_permissions".to_string(), json!(":read-only"))]
                          .into_iter()
-@@ -4454,6 +4613,20 @@ async fn assert_resume_preserves_running_goal_supervisor(
+@@ -4463,6 +4622,20 @@ async fn assert_resume_preserves_running_goal_supervisor(
      } else {
          let resumed: ThreadResumeResponse =
              timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;

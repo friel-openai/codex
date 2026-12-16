@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index eeaa7cf1f21e45d6a7d7303df06f4221c6e893d6..557b8239cab44cc2da7da8fe0eb9f374ceb25ca2 100644
+index 5a232b751bc5a4453bd2480f59503db15b1d8496..abde6f00e860239c08080ee9fab742f4db8ec030 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -3810,22 +3810,71 @@ impl TurnEnvironmentSnapshot {
+@@ -3826,22 +3826,71 @@ impl TurnEnvironmentSnapshot {
              let original = &inherited.original;
              let mut request = original.rejection.clone().into_request();
              request.config = EnvironmentConfigState::FromThread;
@@ -401,10 +401,10 @@ index 0b9ed0d47fbdbfc174a269141c14f3d267364c20..1c9efe90517c7a7b4d16f431398c0a2e
  #[test]
  fn rejected_start_returns_the_created_thread() -> anyhow::Result<()> {
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index d8a64bdd7cc740a586368d924c479462ae632459..9778f2996dc8d9cabd4d1952412f1c74f3fa40cb 100644
+index bb4c01959891b4dfabc1fc396448cbb779ab6829..60f550021336be42f6cdaac36bd52e087d20caf8 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -377,9 +377,14 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
+@@ -379,9 +379,14 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
  #[cfg(test)]
  mod rollout_reconstruction_tests;
 
@@ -421,7 +421,7 @@ index d8a64bdd7cc740a586368d924c479462ae632459..9778f2996dc8d9cabd4d1952412f1c74
 
  const ROOT_AGENT_PROMPT_FALLBACK: &str = include_str!("../../root_agent_prompt.md");
  const ROOT_AGENT_SUPERVISOR_PROMPT_FALLBACK: &str =
-@@ -1188,7 +1193,8 @@ impl Session {
+@@ -1236,7 +1241,8 @@ impl Session {
              .unwrap_or_default();
          // Compare with the fork boundary before removing the parent's recovery grants.
          let mut pending_fork_ids = Vec::new();
@@ -431,7 +431,7 @@ index d8a64bdd7cc740a586368d924c479462ae632459..9778f2996dc8d9cabd4d1952412f1c74
              && forked_from_thread_id.is_some()
              && parent_thread_id.is_none()
              && !session_source.is_non_root_agent()
-@@ -1201,13 +1207,23 @@ impl Session {
+@@ -1249,13 +1255,23 @@ impl Session {
                      && primary.config == EnvironmentConfigState::FromThread
              })
          {
@@ -461,7 +461,7 @@ index d8a64bdd7cc740a586368d924c479462ae632459..9778f2996dc8d9cabd4d1952412f1c74
                  }
              }
          }
-@@ -1237,6 +1253,12 @@ impl Session {
+@@ -1285,6 +1301,12 @@ impl Session {
              };
          let mut environment_selections =
              TurnEnvironmentSelection::select_all(environment_requests, &selected_capability_roots);
@@ -474,7 +474,7 @@ index d8a64bdd7cc740a586368d924c479462ae632459..9778f2996dc8d9cabd4d1952412f1c74
          // Enforce snapshot-only instructions for both managed and inline isolated sessions.
          let instructions = if isolation == codex_extension_api::SessionIsolation::Isolated {
              SessionInstructions {
-@@ -1559,7 +1581,8 @@ impl Session {
+@@ -1607,7 +1629,8 @@ impl Session {
              environments: environment_selections.clone(),
              implicit_environment_selection: startup_environment_discovery
                  .as_ref()
@@ -484,7 +484,7 @@ index d8a64bdd7cc740a586368d924c479462ae632459..9778f2996dc8d9cabd4d1952412f1c74
              resume_optional_environment_ids: startup_environment_discovery
                  .as_ref()
                  .map(|discovery| Arc::clone(&discovery.optional_on_resume))
-@@ -3597,18 +3620,20 @@ impl Session {
+@@ -3645,18 +3668,20 @@ impl Session {
          state.session_configuration.environments.clone()
      }
 
@@ -509,7 +509,7 @@ index d8a64bdd7cc740a586368d924c479462ae632459..9778f2996dc8d9cabd4d1952412f1c74
              for worker in &config.default_secondary_environments {
                  if let Some(request) = worker.pending_fork_request()
                      && config
-@@ -3624,7 +3649,7 @@ impl Session {
+@@ -3672,7 +3697,7 @@ impl Session {
                  }
              }
          }
@@ -519,7 +519,7 @@ index d8a64bdd7cc740a586368d924c479462ae632459..9778f2996dc8d9cabd4d1952412f1c74
 
      pub(crate) async fn thread_settings_snapshot(&self) -> ThreadSettingsSnapshot {
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index d956c09e8be7a5c0494a793f192cdb7eaa7cf3b0..247b6bb9012dee833704befbb50cfcb950ef176e 100644
+index 8b118c9344c7896d512ca13a6ceb1e43fca57007..9c111b3cb0cfced7f891391115af10ca9a8afd35 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -41,6 +41,7 @@ use crate::rollout::truncation;
@@ -530,7 +530,7 @@ index d956c09e8be7a5c0494a793f192cdb7eaa7cf3b0..247b6bb9012dee833704befbb50cfcb9
  use crate::session::ForkStartupItems;
  use crate::session::GitEnrichmentPolicy;
  use crate::session::INITIAL_SUBMIT_ID;
-@@ -3116,6 +3117,18 @@ impl ThreadManager {
+@@ -3153,6 +3154,18 @@ impl ThreadManager {
          options.initial_history = history;
          let inherited_selection = options.environments.is_none();
          options.environments = options.environments.or(environments);

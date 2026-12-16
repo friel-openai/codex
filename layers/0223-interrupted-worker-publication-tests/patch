@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index cacd095bd44d8004a8331fc93059c04555149d9e..d38246c81b08c0445b081cb57957b103486eb677 100644
+index 1604f6b9f336af7add7ea0c9e6ebe6ee131ef490..4de1bac2a40bf376287479ee7244413a87ed610f 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
-@@ -40,6 +40,10 @@ struct ExecutorMcpServers<'a> {
+@@ -41,6 +41,10 @@ struct ExecutorMcpServers<'a> {
      complete: bool,
  }
 

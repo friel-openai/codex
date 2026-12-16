@@ -789,10 +789,10 @@ index 8ddf76a2d9e8bcfc50565d82da07003e2369526f..045486ce0fa1b65de55a933ebdcf0d3b
  async fn full_scan_capacity_preserves_plain_and_compressed_records() -> anyhow::Result<()> {
      let home = TempDir::new()?;
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index 9226a6161f30a280670c5ee2a1364588670cd007..b44cfcff975b914150dbf78c48588f9ff2667606 100644
+index d7107d3f02eaf912969ccc7114ce8781f88b825c..d4f6097269ac7ccec5fd99fb760d451e29c8cb06 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -229,6 +229,7 @@ pub use reference::materialize_model_context_rollout_items_from;
+@@ -238,6 +238,7 @@ pub use reference::materialize_model_context_rollout_items_from;
  pub use reference::materialize_recent_rollout_items;
  pub use reference::materialize_recent_rollout_lines;
  pub use reference::materialize_recent_rollout_lines_from;
@@ -2336,10 +2336,10 @@ index 498316084f3f0a2234b68a2932ea5b5fc35ddf23..ff07073e6e2ed0f1745d629db02d9d30
      })
      .collect::<Vec<_>>();
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index a0b4fe334178700fa62d0ffb36d2eec1cd5cdc60..7f8a26543a8ba1ba0946328f8db9a9b6eddc4c25 100644
+index c1d81762a4575554d71f3aa14df583381cebee3f..f516e1ebf2b86e404285794a6bb75ae43480d79d 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -562,10 +562,11 @@ async fn existing_legacy_projection(
+@@ -582,10 +582,11 @@ async fn existing_legacy_projection(
          break;
      }
 
@@ -2356,10 +2356,10 @@ index a0b4fe334178700fa62d0ffb36d2eec1cd5cdc60..7f8a26543a8ba1ba0946328f8db9a9b6
      let db_path = store.config.sqlite.thread_history_db_path();
      let db_exists = tokio::fs::try_exists(db_path)
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index c2f11a67cadd39e4889a2a3c7817f37c28d40523..d11746b69b7f9a9396a4ef3da273cb31ea733c6f 100644
+index b6f0255323cac80f3e7612719c3f1ab291591070..a74dfdc7cb5a22bdb74568578c6479f0094eaa92 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -519,6 +519,11 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
+@@ -664,6 +664,11 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
          )
          .await;
      }
@@ -2371,7 +2371,7 @@ index c2f11a67cadd39e4889a2a3c7817f37c28d40523..d11746b69b7f9a9396a4ef3da273cb31
      sqlx::query(
          "INSERT INTO thread_history_projection_state (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, ?, ?)",
      )
-@@ -566,6 +571,12 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
+@@ -711,6 +716,12 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
      )
      .await;
      assert_eq!(turn_ids(&first_turn_page), vec!["turn-5", "turn-4"]);
@@ -2384,7 +2384,7 @@ index c2f11a67cadd39e4889a2a3c7817f37c28d40523..d11746b69b7f9a9396a4ef3da273cb31
      assert_eq!(
          first_turn_page.turns[0].items,
          vec![
-@@ -587,6 +598,12 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
+@@ -732,6 +743,12 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
      )
      .await;
      assert_eq!(turn_ids(&older_turn_page), vec!["turn-3", "turn-2"]);
@@ -2397,7 +2397,7 @@ index c2f11a67cadd39e4889a2a3c7817f37c28d40523..d11746b69b7f9a9396a4ef3da273cb31
      assert!(older_turn_page.turns[0].items.is_empty());
 
      let oldest_turn_page = indexed_projected_turn_page(
-@@ -4531,23 +4548,58 @@ async fn assert_native_lineage_pagination(
+@@ -4676,23 +4693,58 @@ async fn assert_native_lineage_pagination(
          matches!(store.list_items(anchored).await, Err(ThreadStoreError::InvalidRequest { message }) if message == "cursor.itemId does not identify an item in the requested history scope")
      );
 
@@ -2474,10 +2474,10 @@ index c2f11a67cadd39e4889a2a3c7817f37c28d40523..d11746b69b7f9a9396a4ef3da273cb31
      let mut creation_order_params =
          updated_item_params(child_id, /*after_updated_at_ordinal*/ 0);
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index 424d635bdc0dd5b5fb33f50c0f9de1cef3bdbee7..3a5508a1ebb204f775323869e461bf8778d62db7 100644
+index ee18a62f4eb74097abe7be097c1fc0f875645fd5..4e5b72d55c28ff2739ece3165e6c8534158c0d26 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -265,6 +265,7 @@ pub(super) async fn page_indexed_turn_rows(
+@@ -361,6 +361,7 @@ pub(super) async fn page_indexed_turn_rows(
          r#"
  SELECT
      turn_id,

@@ -507,7 +507,7 @@ index 7f3d2f229e6e131302f947fbf4626f2ad6bb5fcb..4cfac1164b71c92e9771e7aaf1aece91
              codex_rollout::materialize_rollout_items(home.path(), stable_path.as_path())
                  .await
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index dfd485c01929eca9fb357211e9eade6d7e765c44..3e57fa77af3f6d020a0b1dd9d25ebc7465b462a6 100644
+index 32b6effe032243f1ddf68f6b7f62737f899e3be6..4d4b86b97012d57bd82bb857fd0709618685af62 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
 @@ -29,6 +29,7 @@ pub(super) use projection_certificate::FileIdentity as ProjectionLeafIdentity;
@@ -518,7 +518,7 @@ index dfd485c01929eca9fb357211e9eade6d7e765c44..3e57fa77af3f6d020a0b1dd9d25ebc74
  pub(super) use read::has_complete_root_projection_for_resolved;
  pub(super) use read::has_complete_segmented_legacy_projection;
  pub(super) use read::indexed_same_thread_lineage;
-@@ -444,15 +445,60 @@ pub(super) async fn reset_projection_for_replacement(
+@@ -445,15 +446,60 @@ pub(super) async fn reset_projection_for_replacement(
      store: &LocalThreadStore,
      thread_id: ThreadId,
      next_rollout_ordinal: u64,
@@ -582,7 +582,7 @@ index dfd485c01929eca9fb357211e9eade6d7e765c44..3e57fa77af3f6d020a0b1dd9d25ebc74
      .await
      .map_err(thread_history_error)?;
      if existing_state
-@@ -461,10 +507,31 @@ pub(super) async fn reset_projection_for_replacement(
+@@ -462,10 +508,31 @@ pub(super) async fn reset_projection_for_replacement(
      {
          return Err(ThreadStoreError::Conflict {
              message: format!(
@@ -615,7 +615,7 @@ index dfd485c01929eca9fb357211e9eade6d7e765c44..3e57fa77af3f6d020a0b1dd9d25ebc74
      let lineage_complete = existing_state
          .map(|(encoded_offset, _)| decode_paginated_projection_offset(encoded_offset))
          .transpose()?
-@@ -481,15 +548,19 @@ ON CONFLICT(thread_id) DO UPDATE SET
+@@ -482,15 +549,19 @@ ON CONFLICT(thread_id) DO UPDATE SET
      next_rollout_ordinal = excluded.next_rollout_ordinal
          "#,
      )
@@ -637,7 +637,7 @@ index dfd485c01929eca9fb357211e9eade6d7e765c44..3e57fa77af3f6d020a0b1dd9d25ebc74
      Ok(())
  }
 
-@@ -734,6 +805,7 @@ WHERE thread_id = ?
+@@ -735,6 +806,7 @@ WHERE thread_id = ?
      .fetch_optional(&mut *transaction)
      .await
      .map_err(thread_history_error)?;
@@ -645,9 +645,9 @@ index dfd485c01929eca9fb357211e9eade6d7e765c44..3e57fa77af3f6d020a0b1dd9d25ebc74
      // Deletion removes the rollout before clearing this checkpoint. Once the checkpoint
      // is gone, a batch already read from the deleted file must not recreate history.
      if projection_state.is_none()
-@@ -775,9 +847,10 @@ WHERE thread_id = ?
-     }
+@@ -777,9 +849,10 @@ WHERE thread_id = ?
 
+     let mut items_changed = false;
      let mut next_ordinal = committed_ordinal;
 -    let refreshed_proof = if !replaying && lineage_complete && legacy_backfill_complete.is_none() {
 +    let mut refreshed_proof = if !replaying && lineage_complete && legacy_backfill_complete.is_none() {
@@ -657,7 +657,7 @@ index dfd485c01929eca9fb357211e9eade6d7e765c44..3e57fa77af3f6d020a0b1dd9d25ebc74
                  &mut transaction,
                  &thread_id,
                  path,
-@@ -794,6 +867,28 @@ WHERE thread_id = ?
+@@ -796,6 +869,28 @@ WHERE thread_id = ?
      } else {
          None
      };

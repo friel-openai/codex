@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 6441d3991738c84a3552fced52d847c9645773b4..d45584c6d26822c943a4978e988c062a3e102400 100644
+index 91736f86a355aecbb935ecdd9daa8aa97e17e38a..a575e16a5769204896a2c2dcc56b338320010f1e 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4963,6 +4963,10 @@ impl ThreadRequestProcessor {
+@@ -5069,6 +5069,10 @@ impl ThreadRequestProcessor {
          } else {
              None
          };
@@ -13,7 +13,7 @@ index 6441d3991738c84a3552fced52d847c9645773b4..d45584c6d26822c943a4978e988c062a
          let (mut response, item_timestamps) = build_thread_turns_page_response_for_history_mode(
              &history_window.items,
              self.thread_watch_manager
-@@ -4978,6 +4982,7 @@ impl ThreadRequestProcessor {
+@@ -5084,6 +5088,7 @@ impl ThreadRequestProcessor {
                  has_older_reference: history_window.has_older_reference,
              },
              physical_history_mode,
@@ -21,7 +21,7 @@ index 6441d3991738c84a3552fced52d847c9645773b4..d45584c6d26822c943a4978e988c062a
          )?;
          if physical_history_mode == ThreadHistoryMode::Legacy {
              self.legacy_displayed_turn_items
-@@ -9874,6 +9879,7 @@ fn build_thread_turns_page_response(
+@@ -9941,6 +9946,7 @@ fn build_thread_turns_page_response(
          active_turn,
          options,
          ThreadHistoryMode::Legacy,
@@ -29,7 +29,7 @@ index 6441d3991738c84a3552fced52d847c9645773b4..d45584c6d26822c943a4978e988c062a
      )
      .map(|(response, _)| response)
  }
-@@ -9885,6 +9891,7 @@ fn build_thread_turns_page_response_for_history_mode(
+@@ -9952,6 +9958,7 @@ fn build_thread_turns_page_response_for_history_mode(
      active_turn: Option<Turn>,
      options: ThreadTurnsPageOptions<'_>,
      history_mode: ThreadHistoryMode,
@@ -37,7 +37,7 @@ index 6441d3991738c84a3552fced52d847c9645773b4..d45584c6d26822c943a4978e988c062a
  ) -> Result<(ThreadTurnsListResponse, ThreadItemTimestampsById), JSONRPCErrorError> {
      let (mut turns, item_timestamps) = match history_mode {
          ThreadHistoryMode::Legacy => (
-@@ -9903,6 +9910,11 @@ fn build_thread_turns_page_response_for_history_mode(
+@@ -9970,6 +9977,11 @@ fn build_thread_turns_page_response_for_history_mode(
              active_turn,
          ),
      };
@@ -50,7 +50,7 @@ index 6441d3991738c84a3552fced52d847c9645773b4..d45584c6d26822c943a4978e988c062a
      let page = paginate_thread_turns(
          turns,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-index 96e2d1cea88c507ae7a306d23482b57d96e3912c..a4d196f19a32d1c32c1016456440e7c3b1f9d2af 100644
+index 825ebd0ef49feea554d973c8b33f841db0753908..db80ca71d1d154a59791e5722ea6c6959333acbe 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 @@ -37,6 +37,51 @@ fn a_running_thread_does_not_revive_previously_unfinished_turns() {

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 74a5ca72b9033db58c5ea4c148a2789193c6810e..4be6f7d6b689ec006822bf0c04c23a443bb2cd5f 100644
+index 5aa15aa155a609437e6e7e8b2ffde9c80b3635ab..ae4aea0ad003580c96fe2b3ca1246cbeb92a65d6 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -3051,6 +3051,7 @@ dependencies = [
+@@ -3080,6 +3080,7 @@ dependencies = [
   "assert_matches",
   "async-channel",
   "base64 0.22.1",
@@ -23,10 +23,10 @@ index d16e4e4dd94893cd70e56237b22fadc649527023..c3a9f6e17734f383856d98e51712a360
  chrono = { workspace = true, features = ["serde"] }
  codex-analytics = { workspace = true }
 diff --git a/codex-rs/core/src/agent/control.rs b/codex-rs/core/src/agent/control.rs
-index 46dddfa36dfd47d01215c56ebba1916ed89ad7dd..33ebfb18bbf09dd2fe0964ee8139df0931d5626a 100644
+index 4abfe33179d77dc88645e3e459757dc5557746af..344731dca82e4778d3fd9f8cd32647f565d990fb 100644
 --- a/codex-rs/core/src/agent/control.rs
 +++ b/codex-rs/core/src/agent/control.rs
-@@ -429,7 +429,7 @@ impl LocalAgentControl {
+@@ -430,7 +430,7 @@ impl LocalAgentControl {
          &self,
          agent_id: ThreadId,
          state: &Arc<ThreadManagerState>,
@@ -35,7 +35,7 @@ index 46dddfa36dfd47d01215c56ebba1916ed89ad7dd..33ebfb18bbf09dd2fe0964ee8139df09
          context: AgentCommunicationContext,
          start_options: TurnStartOptions,
      ) -> CodexResult<String> {
-@@ -464,12 +464,50 @@ impl LocalAgentControl {
+@@ -465,12 +465,50 @@ impl LocalAgentControl {
                  if thread.is_none() {
                      self.runtime.ensure_agent_known(agent_id)?;
                  }
@@ -89,7 +89,7 @@ index 46dddfa36dfd47d01215c56ebba1916ed89ad7dd..33ebfb18bbf09dd2fe0964ee8139df09
                  match last_task_message {
                      Some(message) => self
                          .runtime
-@@ -496,6 +534,19 @@ impl LocalAgentControl {
+@@ -497,6 +535,19 @@ impl LocalAgentControl {
              Some(guard) => Some(guard),
              None => self.runtime.pin_v2_residency(&thread).await?,
          };
@@ -109,7 +109,7 @@ index 46dddfa36dfd47d01215c56ebba1916ed89ad7dd..33ebfb18bbf09dd2fe0964ee8139df09
          let delivery = publish();
          let result = submit_loaded_agent_communication(
              agent_id,
-@@ -504,7 +555,14 @@ impl LocalAgentControl {
+@@ -505,7 +556,14 @@ impl LocalAgentControl {
              log_content.as_deref(),
              start_options,
              |op, parent_turn_id, root_turn_id| {
@@ -495,10 +495,10 @@ index 9ae0571257d9c857ad06ce5d879954d9e255d142..2db392dbddf8646dd868c7d5aea2d340
  async fn queue_only_send_keeps_source_tool_call_id_in_evicted_mailbox() {
      let (harness, control, parent_id, child) = evicted_v2_child().await;
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 60e0c1b224f5423bdd65db47201bfff85132d0c2..5e32a84fc4ac16f75cab6eb5158c345811a323a3 100644
+index 987903b50918c1906f8a22d58a74becef16c0a16..32bd65fab5704948f53dd044d3077126ae4af026 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -662,7 +662,7 @@ impl CodexThread {
+@@ -686,7 +686,7 @@ impl CodexThread {
 
      pub async fn submit_with_trace(
          &self,
@@ -506,8 +506,8 @@ index 60e0c1b224f5423bdd65db47201bfff85132d0c2..5e32a84fc4ac16f75cab6eb5158c3458
 +        mut op: Op,
          trace: Option<W3cTraceContext>,
      ) -> CodexResult<String> {
-         // Use the same admission guard as MAv2 sends, retaining it through dispatch.
-@@ -675,14 +675,29 @@ impl CodexThread {
+         if self.tool_policy().dynamic_tools_only && matches!(op, Op::Review { .. }) {
+@@ -704,14 +704,29 @@ impl CodexThread {
          } else {
              None
          };
@@ -539,7 +539,7 @@ index 60e0c1b224f5423bdd65db47201bfff85132d0c2..5e32a84fc4ac16f75cab6eb5158c3458
              )
              .await
      }
-@@ -1396,7 +1411,7 @@ impl CodexThread {
+@@ -1428,7 +1443,7 @@ impl CodexThread {
          // mixed history and multipart/encrypted items on the raw injection path.
          if !config.multi_agent_v2.disable_native_tools
              && !items.is_empty()
@@ -548,7 +548,7 @@ index 60e0c1b224f5423bdd65db47201bfff85132d0c2..5e32a84fc4ac16f75cab6eb5158c3458
              && match self.multi_agent_version() {
                  Some(version) => version,
                  None => self.session.resolve_multi_agent_version_for_model(
-@@ -1406,20 +1421,38 @@ impl CodexThread {
+@@ -1438,20 +1453,38 @@ impl CodexThread {
              }
              .uses_v2_runtime()
          {
@@ -596,7 +596,7 @@ index 60e0c1b224f5423bdd65db47201bfff85132d0c2..5e32a84fc4ac16f75cab6eb5158c3458
              }
              return Ok(());
          }
-@@ -1432,14 +1465,69 @@ impl CodexThread {
+@@ -1464,14 +1497,69 @@ impl CodexThread {
          &self,
          items: Vec<impl Into<InjectedResponseItem>>,
      ) -> CodexResult<()> {
@@ -924,10 +924,10 @@ index 44f2445f46db937668a84a979618a0a3e1f9cc75..d32588781dde9ad4a6db2ea3814e4fe3
  fn unloaded_foreign_and_subagent_destinations_are_rejected() -> anyhow::Result<()> {
      run_test_with_large_stack("independent message boundaries", || async {
 diff --git a/codex-rs/core/src/session/inject.rs b/codex-rs/core/src/session/inject.rs
-index 77bb389f3782e827777522722c8fb9f57f53f4aa..40309aea077b1a65254ca2f2ea9a9dd4a41ea682 100644
+index 9266fc0302e196e309df675ab7b6096c7e0e423b..34c9fb3ab693c83c76c2596c67c3cdbc43388d7f 100644
 --- a/codex-rs/core/src/session/inject.rs
 +++ b/codex-rs/core/src/session/inject.rs
-@@ -261,14 +261,15 @@ impl Session {
+@@ -300,14 +300,15 @@ impl Session {
          let (items, images) = self
              .prepare_input_items(turn_context, turn_context.model_info(), items)
              .await?;
@@ -952,10 +952,10 @@ index 77bb389f3782e827777522722c8fb9f57f53f4aa..40309aea077b1a65254ca2f2ea9a9dd4
 
      pub(crate) fn annotate_client_response_item(
 diff --git a/codex-rs/core/src/session/input_queue.rs b/codex-rs/core/src/session/input_queue.rs
-index 8083bf005176e655c73dc9e4f0a4d2e72b107aa3..a97d4c4535722d8a1296d02ac6ad0f318e376a62 100644
+index 469858168bfd03d9fd9131f41654f684f2ba799f..19490d80c198c0949e5d4ed2ca1813f963a85dcf 100644
 --- a/codex-rs/core/src/session/input_queue.rs
 +++ b/codex-rs/core/src/session/input_queue.rs
-@@ -252,6 +252,41 @@ impl InputQueue {
+@@ -256,6 +256,41 @@ impl InputQueue {
          (activity_rx, pending_activity)
      }
 
@@ -1012,10 +1012,10 @@ index 3db44468c6b53997ab7d143712b9929636f99b43..bca3b0501d7954acfbe1b2b439a23934
          strip_response_item_ids(&raw_history_items(&resumed_session.clone_history().await)),
          strip_response_item_ids(std::slice::from_ref(&expected_item))
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 4f058997c8961aebfaaff74257021c7c81727325..d8a64bdd7cc740a586368d924c479462ae632459 100644
+index 83f9a37e5bb0899c6700666c37483dd5d116ea5e..bb4c01959891b4dfabc1fc396448cbb779ab6829 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -311,6 +311,7 @@ mod model_catalog_settings;
+@@ -312,6 +312,7 @@ mod model_catalog_settings;
  mod model_id_mapping;
  mod model_routing;
  pub(crate) mod multi_agents;
@@ -1023,7 +1023,7 @@ index 4f058997c8961aebfaaff74257021c7c81727325..d8a64bdd7cc740a586368d924c479462
  mod persistence_repair;
  mod plugin_selection;
  pub(crate) mod prompts;
-@@ -1794,10 +1795,14 @@ impl SessionIo {
+@@ -1842,10 +1843,14 @@ impl SessionIo {
          trace: Option<W3cTraceContext>,
          parent_turn_id: Option<String>,
          root_turn_id: Option<String>,
@@ -1041,7 +1041,7 @@ index 4f058997c8961aebfaaff74257021c7c81727325..d8a64bdd7cc740a586368d924c479462
          let WithTurnExtensionData {
              request: op,
              turn_extension_init,
-@@ -1812,7 +1817,14 @@ impl SessionIo {
+@@ -1860,7 +1865,14 @@ impl SessionIo {
              residency_guard,
              message_delivery,
          };
@@ -1057,7 +1057,7 @@ index 4f058997c8961aebfaaff74257021c7c81727325..d8a64bdd7cc740a586368d924c479462
          Ok(id)
      }
 
-@@ -2507,6 +2519,8 @@ impl Session {
+@@ -2555,6 +2567,8 @@ impl Session {
                  let previous_turn_settings = self
                      .apply_rollout_reconstruction(&turn_context, &logical_rollout_items)
                      .await;
@@ -1066,7 +1066,7 @@ index 4f058997c8961aebfaaff74257021c7c81727325..d8a64bdd7cc740a586368d924c479462
 
                  // If resuming, warn when the last recorded model differs from the current one.
                  let curr: &str = turn_context.model_info().slug.as_str();
-@@ -5688,15 +5702,27 @@ impl Session {
+@@ -5747,15 +5761,27 @@ impl Session {
                  .map(RolloutItem::EventMsg)
                  .chain(items.into_iter().map(RolloutItem::ResponseItem))
                  .collect::<Vec<_>>();
@@ -1099,7 +1099,7 @@ index 4f058997c8961aebfaaff74257021c7c81727325..d8a64bdd7cc740a586368d924c479462
              }
          }
          drop(early_guard);
-@@ -6361,11 +6387,11 @@ impl Session {
+@@ -6531,11 +6557,11 @@ impl Session {
                  RolloutItem::ResponseItem(response_item),
              ])
              .await;
@@ -1746,7 +1746,7 @@ index 99146e022d57a6939f51d14f1eff99b24a2206b7..2e8a589f99dc18b22ce8b2ed6fd865fb
      pub message_delivery: Option<crate::agent_communication::MessageDelivery>,
  }
 diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
-index 315c77459a53ed6ead54a5bdfcf6c532d1503270..a860aac4ea512e6c8366105b3ad8002eb1597303 100644
+index a382a48cacc1cf1cfc56cfbd183aaa86ddbe563d..839defd8cc37e0228afc3a8069a207e6a7ec136b 100644
 --- a/codex-rs/core/src/session/turn_input.rs
 +++ b/codex-rs/core/src/session/turn_input.rs
 @@ -614,7 +614,6 @@ async fn start_or_steer(
@@ -1787,7 +1787,7 @@ index 315c77459a53ed6ead54a5bdfcf6c532d1503270..a860aac4ea512e6c8366105b3ad8002e
          }
          outcome => Ok(outcome),
      }
-@@ -1283,6 +1300,11 @@ impl Session {
+@@ -1292,6 +1309,11 @@ impl Session {
          };
          self.save_text_steer_receipt(&active_task.turn_context, &input)
              .await?;
@@ -1818,10 +1818,10 @@ index ad871395687a5a0d577ff978ceb5e8ce06b3c75b..a26a60b8cf238e51c24d513c4223b008
      // Bound the future layout depth of this additional native-delivery path.
      Box::pin(handlers::inter_agent_communication(
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 1c7ae6f3b6c238b74e646ad0b006b1b7b9f0858d..d956c09e8be7a5c0494a793f192cdb7eaa7cf3b0 100644
+index 7c16f1e556626d38246ef46b4d4aa4f1c56727e9..8b118c9344c7896d512ca13a6ceb1e43fca57007 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -4109,7 +4109,7 @@ impl ThreadManagerState {
+@@ -4146,7 +4146,7 @@ impl ThreadManagerState {
          parent_turn_id: Option<String>,
          root_turn_id: Option<String>,
          residency_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
@@ -1830,7 +1830,7 @@ index 1c7ae6f3b6c238b74e646ad0b006b1b7b9f0858d..d956c09e8be7a5c0494a793f192cdb7e
      ) -> CodexResult<String> {
          if let Some(ops_log) = &self.ops_log
              && let Ok(mut log) = ops_log.lock()
-@@ -4124,8 +4124,8 @@ impl ThreadManagerState {
+@@ -4161,8 +4161,8 @@ impl ThreadManagerState {
                  /*trace*/ None,
                  parent_turn_id,
                  root_turn_id,
@@ -1842,10 +1842,10 @@ index 1c7ae6f3b6c238b74e646ad0b006b1b7b9f0858d..d956c09e8be7a5c0494a793f192cdb7e
              .await
      }
 diff --git a/codex-rs/core/src/thread_manager/shutdown.rs b/codex-rs/core/src/thread_manager/shutdown.rs
-index 147583e650f7869d1cce06230dbbe0a4db6e96f5..6b506a65a64451413685e3456ffdc9ce983ad75a 100644
+index 463c8e4e8670e652bc0de275f8d4f372c87ef1ea..ff9485a68928283a5112bfc019543a6c9aa0d991 100644
 --- a/codex-rs/core/src/thread_manager/shutdown.rs
 +++ b/codex-rs/core/src/thread_manager/shutdown.rs
-@@ -300,7 +300,13 @@ impl ThreadManagerState {
+@@ -312,7 +312,13 @@ impl ThreadManagerState {
          let saved = writer.append_items(&items).await;
          // Shutdown flushes pending items and always releases the acquired writer.
          saved.and(writer.shutdown().await)?;
@@ -1860,7 +1860,7 @@ index 147583e650f7869d1cce06230dbbe0a4db6e96f5..6b506a65a64451413685e3456ffdc9ce
                  write.confirm();
              }
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_common.rs b/codex-rs/core/src/tools/handlers/multi_agents_common.rs
-index 9a6af0ee8a9cb0179d2bfeaa544c91b8517fba50..0e8ce03d12f45e2dcbeab04b9585832f48246f8d 100644
+index aa781fef07e2d446894928f24275b3f8656c00d5..8f2dc68406c882c450147a952e07e08d786c0c5b 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_common.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_common.rs
 @@ -27,14 +27,11 @@ pub(crate) const DEFAULT_WAIT_TIMEOUT_MS: i64 = 30_000;

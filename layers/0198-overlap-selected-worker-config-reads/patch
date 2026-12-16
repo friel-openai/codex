@@ -211,10 +211,10 @@ index e56d8fe1ff2840df44c714d126bbce929d4e5f85..4e7b192e3beb84327806815f950ba94d
 +    })
 +}
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index ccf8971b7e4157470b0d9802b6a57cbd62bb6eb2..a4ca698ea49957f8925ddd2bf1905e4f40978e7f 100644
+index 70d7a6ba8a173ba45511d7e1d45eebefb7437016..1e929c574302b80ebb0f39c96c12100a574477e5 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
-@@ -555,13 +555,15 @@ impl Session {
+@@ -560,13 +560,15 @@ impl Session {
          reload_admitted_workers: bool,
          timeout_start: impl Future<Output = ()> + Clone,
      ) -> Vec<ExecutorMcpServers<'a>> {
@@ -232,7 +232,7 @@ index ccf8971b7e4157470b0d9802b6a57cbd62bb6eb2..a4ca698ea49957f8925ddd2bf1905e4f
              if selected.initial_recovery.as_ref().is_some_and(|recovery| {
                  recovery.requires_empty_mcp()
                      || (!reload_admitted_workers && !recovery.reuse_unrelated_mcp_pending())
-@@ -576,12 +578,23 @@ impl Session {
+@@ -581,12 +583,23 @@ impl Session {
                      .ok()
                      .map(Arc::new)
              };

@@ -1,11 +1,11 @@
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index 76b01bc8a37d52822e7d9c9a7507eb1ae2c66f46..51a6d48a808c67b7e57b6b837d33cc0a1ab8267b 100644
+index f100c693b479cab4d536ce0c54c779ba73c41d49..e369625acb10243b9530c7a42824a0a255573309 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
-@@ -1486,7 +1486,18 @@ pub(crate) async fn run_turn(
+@@ -1531,7 +1531,18 @@ pub(crate) async fn run_turn(
                      .await;
                  sess.track_turn_codex_error(turn_context.as_ref(), &e);
-                 let mut error_event = e.to_error_event(/*message_prefix*/ None);
+                 let mut error_event = terminal_error_event(&e, /*message_prefix*/ None);
 -                if crate::compact_audio::combined_limit(e.details()) {
 +                let model = &step_context.settings.model_info;
 +                if turn_context.model_profile.is_none()
@@ -22,8 +22,8 @@ index 76b01bc8a37d52822e7d9c9a7507eb1ae2c66f46..51a6d48a808c67b7e57b6b837d33cc0a
                      error_event.message.push_str(
                          " Please shorten the recordings or send fewer recordings together.",
                      );
-@@ -1511,6 +1522,44 @@ pub(crate) async fn run_turn(
-     Ok(last_agent_message)
+@@ -1588,6 +1599,44 @@ async fn wait_for_retained_prompt(
+     Ok(resume)
  }
 
 +// ModelUnavailable can also mean the provider rejected a service tier or reasoning effort.
@@ -68,10 +68,10 @@ index 76b01bc8a37d52822e7d9c9a7507eb1ae2c66f46..51a6d48a808c67b7e57b6b837d33cc0a
  /// budget stops between them. The turn's returned final answer is chosen separately.
  #[derive(Default)]
 diff --git a/codex-rs/core/src/session/turn_tests.rs b/codex-rs/core/src/session/turn_tests.rs
-index ceb29b4d0c00a335104ad50948cdd560a3d9ecaa..fe74a088d297b21b0057c68ab4678e3823b4d137 100644
+index 87f527675a2b2d9c4c1639f4929f0fc1ba187c20..043be495b90411df1e399a325bdb24e56098a69b 100644
 --- a/codex-rs/core/src/session/turn_tests.rs
 +++ b/codex-rs/core/src/session/turn_tests.rs
-@@ -17,6 +17,61 @@ use pretty_assertions::assert_eq;
+@@ -20,6 +20,61 @@ use pretty_assertions::assert_eq;
  use std::sync::Arc;
  use tracing_subscriber::prelude::*;
 
@@ -130,6 +130,6 @@ index ceb29b4d0c00a335104ad50948cdd560a3d9ecaa..fe74a088d297b21b0057c68ab4678e38
 +    );
 +}
 +
- #[tokio::test]
- async fn failed_realtime_receipt_preserves_sibling_input_before_sampling() {
-     // The fixture has no live thread, so committing a reserved handoff fails.
+ fn reserve_realtime_handoff(session: &mut Session) -> PreparedRealtimeInput {
+     let mut history = RealtimeHistoryState::default();
+     history.frame_enrollment = Some(true);

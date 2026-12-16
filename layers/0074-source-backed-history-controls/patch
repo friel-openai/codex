@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 5c5e1643de0c4d961bfb4f4347dc7b0ca04b7f06..6d289cb8118bcb5cacf650fba00326c9ba7d1435 100644
+index e5e7e7e6de30363736ada616875ee1de5da83d10..7d90313f0c462863f6f0da40e223304a11acc5e3 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -220,6 +220,71 @@ async fn descending_turn_page_depends_on_ancestor_start_not_root_checkpoint() {
+@@ -365,6 +365,71 @@ async fn descending_turn_page_depends_on_ancestor_start_not_root_checkpoint() {
      assert_eq!(turn_ids(&second), ["shared"]);
  }
 
@@ -74,7 +74,7 @@ index 5c5e1643de0c4d961bfb4f4347dc7b0ca04b7f06..6d289cb8118bcb5cacf650fba00326c9
  async fn persistent_source_scan_fixture(
      count: usize,
  ) -> (
-@@ -8097,6 +8162,82 @@ async fn segmented_legacy_reads_reject_same_thread_history_bases() {
+@@ -8242,6 +8307,82 @@ async fn segmented_legacy_reads_reject_same_thread_history_bases() {
      );
  }
 

@@ -1,11 +1,11 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index d537499e15485d384ce974e5af8e5b2ec98a7b8a..b95c4d1f05cb5822b74e2d2c707dbbc5248bee3f 100644
+index f3f50e4ecf843abb279efc4622c0e33ca3692010..220b2889e6302879bce25cabd570fae0f194ce87 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4481,6 +4481,35 @@ impl ThreadRequestProcessor {
-                     err => internal_error(format!("failed to list thread history: {err}")),
-                 })?
+@@ -4584,6 +4584,35 @@ impl ThreadRequestProcessor {
+                 .map_err(paginated_history_list_error)?
          };
+         let mut cache = self.turn_cache.open_reader(&page.turns).await;
 +        let mut full_items = if matches!(items_view, TurnItemsView::Full)
 +            && page.turns.len() > 1
 +            && let Some(store) = self
@@ -38,7 +38,7 @@ index d537499e15485d384ce974e5af8e5b2ec98a7b8a..b95c4d1f05cb5822b74e2d2c707dbbc5
          let mut turns = Vec::with_capacity(page.turns.len());
          for turn in page.turns {
              let metadata = TurnCache::records(
-@@ -4493,9 +4522,17 @@ impl ThreadRequestProcessor {
+@@ -4596,9 +4625,17 @@ impl ThreadRequestProcessor {
              .await;
              let mut turn = stored_turn_to_api_turn(turn, items_view)?;
              if matches!(items_view, TurnItemsView::Full) {
@@ -60,10 +60,10 @@ index d537499e15485d384ce974e5af8e5b2ec98a7b8a..b95c4d1f05cb5822b74e2d2c707dbbc5
              turns.push(ThreadTurnsListTurn { turn, metadata });
          }
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 605996d15a1bc4e2690517f6695c50bf2bb2a09d..21ef597ddf22983fcdaeafd50b8d3786bca75663 100644
+index 0ca8471f62c961c657dd30fde258f0a42fc897d9..89d67fbf7833c3f5e80b98aac04e5e12cc0b27cf 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -642,6 +642,15 @@ impl LocalThreadStore {
+@@ -644,6 +644,15 @@ impl LocalThreadStore {
          thread_history::try_list_uncertified_turn_items(self, params).await
      }
 
@@ -80,11 +80,11 @@ index 605996d15a1bc4e2690517f6695c50bf2bb2a09d..21ef597ddf22983fcdaeafd50b8d3786
      pub async fn try_projected_source_resume_backwards_cursors(
          &self,
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 3e57fa77af3f6d020a0b1dd9d25ebc7465b462a6..ef3304011ddd5f698fff6af938108be4f913700d 100644
+index 4d4b86b97012d57bd82bb857fd0709618685af62..9cff03873d0b7dc04d33977aadcc20489ed143d3 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -40,6 +40,7 @@ pub(super) use read::list_segmented_legacy_turns;
- pub(super) use read::list_turns;
+@@ -41,6 +41,7 @@ pub(super) use read::list_turns;
+ pub(super) use read::read_history_head;
  pub(super) use read::resume_backwards_cursors;
  pub(super) use read::try_list_source_backed_turns;
 +pub(super) use read::try_source_backed_full_turn_items;
@@ -92,10 +92,10 @@ index 3e57fa77af3f6d020a0b1dd9d25ebc7465b462a6..ef3304011ddd5f698fff6af938108be4
  pub(super) use read::validate_thread_for_paginated_reads;
  pub(super) use realtime::list_timeline;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 877b58597e2df48d84e720100aca1cea8e4d4134..a14875dd60790a4ba50041e0b892f63c6238f199 100644
+index 855cba8df222662324caec7e46748fbfe1e67294..e73d502598b743339e22b1e55591acf0f3443a49 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -1016,6 +1016,70 @@ pub(in crate::local) async fn list_items(
+@@ -1036,6 +1036,70 @@ pub(in crate::local) async fn list_items(
  pub(super) async fn source_backed_items(
      store: &LocalThreadStore,
      params: &ListItemsParams,
@@ -166,7 +166,7 @@ index 877b58597e2df48d84e720100aca1cea8e4d4134..a14875dd60790a4ba50041e0b892f63c
  ) -> ThreadStoreResult<Option<ItemPage>> {
      if params.turn_id.as_deref() == Some("") {
          return Ok(None);
-@@ -1061,7 +1125,9 @@ pub(super) async fn source_backed_items(
+@@ -1081,7 +1145,9 @@ pub(super) async fn source_backed_items(
              "position outside or ambiguous in thread lineage",
          ));
      }
@@ -177,7 +177,7 @@ index 877b58597e2df48d84e720100aca1cea8e4d4134..a14875dd60790a4ba50041e0b892f63c
          [turn.to_string()].into_iter().collect()
      } else {
          let mut first: HashMap<(ThreadId, &str, &str), u64> = HashMap::new();
-@@ -1144,6 +1210,16 @@ pub(super) async fn source_backed_items(
+@@ -1164,6 +1230,16 @@ pub(super) async fn source_backed_items(
          .into_iter()
          .flat_map(|(_, items)| items.into_values())
          .collect::<Vec<_>>();
@@ -194,7 +194,7 @@ index 877b58597e2df48d84e720100aca1cea8e4d4134..a14875dd60790a4ba50041e0b892f63c
      if all.is_empty() && !scan.attached {
          // Only an active root-only turn with no SQLite items can be answered
          // from an empty source scan; other empty scans may hide legacy rows.
-@@ -1252,7 +1328,7 @@ pub(super) async fn source_backed_items(
+@@ -1272,7 +1348,7 @@ pub(super) async fn source_backed_items(
          .saturating_add(selected_turns.len())
          > 900
      {
@@ -203,7 +203,7 @@ index 877b58597e2df48d84e720100aca1cea8e4d4134..a14875dd60790a4ba50041e0b892f63c
              return Ok(None);
          }
          return Err(ThreadStoreError::Internal {
-@@ -1280,6 +1356,9 @@ pub(super) async fn source_backed_items(
+@@ -1300,6 +1376,9 @@ pub(super) async fn source_backed_items(
          .await
          .map_err(super::thread_history_error)?;
      if rows.len() > 40000 {

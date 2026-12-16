@@ -80,7 +80,7 @@ index f479fc031480318151a4cb37e629fef939281894..ea199115c46b9fe87e4ff6c97fdc3d02
      async fn reference_and_subagent_history_do_not_get_coverage_certificates() {
          let home = tempfile::tempdir().unwrap();
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index d58f809cfa4781b2bc8d5f7e5c00f2aa3762f5b3..296d4c65ec236c493356dc51f263e7ec0f4e176f 100644
+index 8ac7b4f11f9c524f6229a4118f2d5dc660238768..c071845afd5f43d9462402984b0b8601884bbc64 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
 @@ -21,7 +21,7 @@ use super::segment_paging::LazyPage;
@@ -92,7 +92,7 @@ index d58f809cfa4781b2bc8d5f7e5c00f2aa3762f5b3..296d4c65ec236c493356dc51f263e7ec
  use super::segment_paging::page_certified_single_owner_turn_rows;
  use super::segment_paging::page_indexed_item_rows;
  use super::segment_paging::page_indexed_turn_rows;
-@@ -874,7 +874,7 @@ pub(in crate::local) async fn list_items(
+@@ -894,7 +894,7 @@ pub(in crate::local) async fn list_items(
          params.sort_direction = crate::SortDirection::Asc;
      }
      validate_page_size(params.page_size)?;
@@ -102,10 +102,10 @@ index d58f809cfa4781b2bc8d5f7e5c00f2aa3762f5b3..296d4c65ec236c493356dc51f263e7ec
              LazyPage::Page(page, _) => Ok(ItemPage {
                  items: page.rows.into_iter().map(|row| row.item).collect(),
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 3c32aa68957658289e8c7bc5a3bb127e9eeb53da..f89e3038f54b476340d7351aa70b32662f8930f6 100644
+index 8eb385f1568a57005434e769b911cbd6449649b9..b4b8770fcdbc90554fa1a7571a87605a793bc8e6 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -4096,6 +4096,25 @@ async fn certified_split_fixture(
+@@ -4241,6 +4241,25 @@ async fn certified_split_fixture(
      ThreadId,
      ThreadId,
      std::path::PathBuf,
@@ -131,7 +131,7 @@ index 3c32aa68957658289e8c7bc5a3bb127e9eeb53da..f89e3038f54b476340d7351aa70b3266
  ) {
      let (home, store, child_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
      let grandparent = ThreadId::new();
-@@ -4123,6 +4142,9 @@ async fn certified_split_fixture(
+@@ -4268,6 +4287,9 @@ async fn certified_split_fixture(
      if include_parent_in_staging {
          insert_item(db, staging, "split", "parent-item", 5).await;
      }
@@ -141,7 +141,7 @@ index 3c32aa68957658289e8c7bc5a3bb127e9eeb53da..f89e3038f54b476340d7351aa70b3266
      insert_item(db, staging, "split", "child-item", 9).await;
      for (id, path) in [
          (grandparent, &grandparent_path),
-@@ -4157,6 +4179,19 @@ async fn certified_split_fixture(
+@@ -4302,6 +4324,19 @@ async fn certified_split_fixture(
      (home, store, child_id, parent, grandparent_path)
  }
 
@@ -162,10 +162,10 @@ index 3c32aa68957658289e8c7bc5a3bb127e9eeb53da..f89e3038f54b476340d7351aa70b3266
  async fn append_with_leaf_proof(
      store: &LocalThreadStore,
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index 9f7647c6621d269ceaeec27bda6f1ab22bab387f..316e9ea2bc21c9474ac465930bfaefb4e71b1adc 100644
+index 88e22cdd62f390c10817eaf0ef009cff7fa0ca66..4c89266a95c87422b81ff5d4667f2263e06aa071 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -173,7 +173,8 @@ pub(super) async fn page_certified_single_owner_turn_rows(
+@@ -175,7 +175,8 @@ pub(super) async fn page_certified_single_owner_turn_rows(
      Ok(Some(LazyPage::Page(page, lineage)))
  }
 
@@ -175,7 +175,7 @@ index 9f7647c6621d269ceaeec27bda6f1ab22bab387f..316e9ea2bc21c9474ac465930bfaefb4
      store: &super::super::LocalThreadStore,
      params: &ListItemsParams,
  ) -> ThreadStoreResult<Option<LazyPage<StoredThreadItemRow>>> {
-@@ -190,7 +191,19 @@ pub(super) async fn page_certified_single_owner_item_rows(
+@@ -192,7 +193,19 @@ pub(super) async fn page_certified_single_owner_item_rows(
      else {
          return Ok(None);
      };
@@ -196,7 +196,7 @@ index 9f7647c6621d269ceaeec27bda6f1ab22bab387f..316e9ea2bc21c9474ac465930bfaefb4
          return Ok(None);
      }
      let scope = match params.sort_key {
-@@ -212,6 +225,46 @@ pub(super) async fn page_certified_single_owner_item_rows(
+@@ -214,6 +227,46 @@ pub(super) async fn page_certified_single_owner_item_rows(
      }
      let lineage = certified_root_lineage(&walk, params.thread_id);
      let page = page_item_rows_with_connection(&mut transaction, &lineage, params).await?;

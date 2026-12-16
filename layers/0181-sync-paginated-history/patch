@@ -30,7 +30,7 @@ index 1c6e259cc0fd7d6adacbc34f804c270ee0ad0f70..3b2167255024ea0af77d4276f9d65853
          stage = "remove_source";
          match std::fs::remove_file(compressed_path.as_path()) {
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index bd9ae4796f194c5af42995427559cd0bcb63704a..83dfd7378b57515d75e39152b209ad5ce1b8532a 100644
+index c6fb7ec589beb8b8ff5e05f7f5a89f16d18dc6e1..a99119f703a309df6871a2c128ccdff1d9a361f3 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
 @@ -22,6 +22,8 @@ mod persistence_metrics;
@@ -929,10 +929,10 @@ index 68b1a1a1440205e43d77e69ebb9e81c3685c6dc2..3ee65bba3d61f91cfb1be956d03a03ba
              Some(recovery) => (recovery, Arc::clone(&entry.writer_lock)),
              None => {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 0bf0ac64edcc1bb1b76c6a995d3caccc3cc8c4ad..f62ed982a8b112350e467e291060dbf7331ed0bf 100644
+index 59b05a0665d2787208634c4d0e1fd6040f166bd4..41f876d13ff3f7003f80c0316f48d74c3c374706 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -248,6 +248,8 @@ struct LiveRecorderEntry {
+@@ -250,6 +250,8 @@ struct LiveRecorderEntry {
      /// Segment rotation installs this before shutting down the previous recorder so cancellation
      /// or a transient post-commit reopen failure cannot reuse a recorder whose task has exited.
      recovery: Option<LiveRecorderRecovery>,
@@ -941,7 +941,7 @@ index 0bf0ac64edcc1bb1b76c6a995d3caccc3cc8c4ad..f62ed982a8b112350e467e291060dbf7
      // Rollout projection rows are keyed by immutable rollout ID, not the stable thread ID used
      // to find this live writer.
      rollout_id: ThreadId,
-@@ -271,6 +273,21 @@ struct LiveRecorderEntry {
+@@ -273,6 +275,21 @@ struct LiveRecorderEntry {
      legacy_history_builder_needs_rebuild: bool,
  }
 
@@ -963,7 +963,7 @@ index 0bf0ac64edcc1bb1b76c6a995d3caccc3cc8c4ad..f62ed982a8b112350e467e291060dbf7
  #[derive(Default)]
  struct RealtimeSeals {
      pending: Option<String>,
-@@ -1533,6 +1550,7 @@ impl LocalThreadStore {
+@@ -1535,6 +1552,7 @@ impl LocalThreadStore {
                  entry.insert(LiveRecorderEntry {
                      recorder,
                      recovery: None,

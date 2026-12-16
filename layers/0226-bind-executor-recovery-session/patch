@@ -1,8 +1,8 @@
 diff --git a/codex-rs/exec-server/src/client.rs b/codex-rs/exec-server/src/client.rs
-index a485bcf7336141bf0a4ee7407d19050eb03b4715..062e6e285172852f2bdaecbac689a1570af0fbd4 100644
+index b6d73f3cf1f94ce09a75091e89a8b842407d3ba9..6f1b873356e8f0f40b3c8354dfb7166015c589b1 100644
 --- a/codex-rs/exec-server/src/client.rs
 +++ b/codex-rs/exec-server/src/client.rs
-@@ -1177,15 +1177,21 @@ impl ExecServerClient {
+@@ -1181,15 +1181,21 @@ impl ExecServerClient {
              } else {
                  rpc_client.call(INITIALIZE_METHOD, &params).await?
              };
@@ -33,7 +33,7 @@ index a485bcf7336141bf0a4ee7407d19050eb03b4715..062e6e285172852f2bdaecbac689a157
              }
              rpc_client
                  .notify(INITIALIZED_METHOD, &serde_json::json!({}))
-@@ -1818,7 +1824,7 @@ impl ExecServerClient {
+@@ -1832,7 +1838,7 @@ impl ExecServerClient {
          // An explicit resume can redirect notifications from running processes
          // before initialize returns. Drain them immediately so a burst cannot
          // fill the bounded event channel and block the initialize response.
@@ -42,7 +42,7 @@ index a485bcf7336141bf0a4ee7407d19050eb03b4715..062e6e285172852f2bdaecbac689a157
          let initialize_response = client
              .initialize_rpc(
                  &rpc_client,
-@@ -4604,6 +4610,179 @@ mod tests {
+@@ -4640,6 +4646,179 @@ mod tests {
          server.await.expect("server task should finish");
      }
 
@@ -222,7 +222,7 @@ index a485bcf7336141bf0a4ee7407d19050eb03b4715..062e6e285172852f2bdaecbac689a157
      #[tokio::test]
      async fn session_write_retries_same_write_id_after_recovery() {
          let listener = TcpListener::bind("127.0.0.1:0")
-@@ -4724,8 +4903,10 @@ mod tests {
+@@ -4760,8 +4939,10 @@ mod tests {
          server.await.expect("server task should finish");
      }
 
@@ -234,7 +234,7 @@ index a485bcf7336141bf0a4ee7407d19050eb03b4715..062e6e285172852f2bdaecbac689a157
          let listener = TcpListener::bind("127.0.0.1:0")
              .await
              .expect("listener should bind");
-@@ -4770,7 +4951,12 @@ mod tests {
+@@ -4806,7 +4987,12 @@ mod tests {
                  JSONRPCMessage::Response(JSONRPCResponse {
                      id: request.id,
                      result: serde_json::to_value(InitializeResponse {
@@ -248,7 +248,7 @@ index a485bcf7336141bf0a4ee7407d19050eb03b4715..062e6e285172852f2bdaecbac689a157
                          environment_info: None,
                      })
                      .expect("initialize response should serialize"),
-@@ -4778,6 +4964,10 @@ mod tests {
+@@ -4814,6 +5000,10 @@ mod tests {
              )
              .await;
 
@@ -259,7 +259,7 @@ index a485bcf7336141bf0a4ee7407d19050eb03b4715..062e6e285172852f2bdaecbac689a157
              let initialized = read_jsonrpc_websocket(&mut websocket).await;
              match initialized {
                  JSONRPCMessage::Notification(notification)
-@@ -4804,8 +4994,14 @@ mod tests {
+@@ -4840,8 +5030,14 @@ mod tests {
              }),
          )
          .await

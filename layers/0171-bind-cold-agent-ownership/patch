@@ -745,10 +745,10 @@ index c8385c51e8ffb5161a1a899dd960f6bb984e5eec..6dc760a3d14e6b89e21b95b3dc5c59ba
  fn transferred_lifecycle_preserves_completion_watcher_registration() {
      let original_registry = Arc::new(AgentRegistry::default());
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 6312c6c5413061bbde72d57365ea96855e866c38..e5b6ac0bd5e523c5e3f42971e376709a2a431d9e 100644
+index a5d8e3bb82936d3323a7677b75be3052217310db..d8f062b192af4b51528ecaa118b7be2b8422ea11 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -293,9 +293,28 @@ impl SessionConfiguration {
+@@ -294,9 +294,28 @@ impl SessionConfiguration {
              .materialize_project_roots_with_workspace_roots(&workspace_roots)
      }
 
@@ -777,7 +777,7 @@ index 6312c6c5413061bbde72d57365ea96855e866c38..e5b6ac0bd5e523c5e3f42971e376709a
      ) -> PermissionProfile {
          ThreadEnvironments::default_config_for(environments)
              .map(|config| {
-@@ -305,7 +324,10 @@ impl SessionConfiguration {
+@@ -306,7 +325,10 @@ impl SessionConfiguration {
                      .clone()
                      .materialize_project_roots_with_path_uris(&config.workspace_roots)
              })
@@ -789,7 +789,7 @@ index 6312c6c5413061bbde72d57365ea96855e866c38..e5b6ac0bd5e523c5e3f42971e376709a
      }
 
      pub(super) fn active_permission_profile(&self) -> Option<ActivePermissionProfile> {
-@@ -340,8 +362,7 @@ impl SessionConfiguration {
+@@ -341,8 +363,7 @@ impl SessionConfiguration {
          &self,
          environment_selections: Vec<TurnEnvironmentSelection>,
      ) -> ThreadConfigSnapshot {
@@ -799,7 +799,7 @@ index 6312c6c5413061bbde72d57365ea96855e866c38..e5b6ac0bd5e523c5e3f42971e376709a
          // TODO(anp): Render each selected environment's effective permissions in the thread summary.
          let permission_profile = ThreadEnvironments::default_config_for(&environment_selections)
              .map(|config| config.permission_profile.clone())
-@@ -353,7 +374,8 @@ impl SessionConfiguration {
+@@ -354,7 +375,8 @@ impl SessionConfiguration {
              service_tier: self.step_settings.service_tier.clone(),
              approval_policy: self.step_settings.approval_policy.value(),
              approvals_reviewer: self.step_settings.approvals_reviewer,
@@ -809,7 +809,7 @@ index 6312c6c5413061bbde72d57365ea96855e866c38..e5b6ac0bd5e523c5e3f42971e376709a
              full_access: codex_protocol::protocol::has_full_access(
                  self.step_settings.approval_policy.value(),
                  &self.permission_profile(),
-@@ -409,6 +431,7 @@ impl SessionConfiguration {
+@@ -410,6 +432,7 @@ impl SessionConfiguration {
              TurnEnvironmentSelections::new(self.legacy_fallback_cwd.clone(), environments),
          );
          environments.implicit_selection = self.implicit_environment_selection;
@@ -817,7 +817,7 @@ index 6312c6c5413061bbde72d57365ea96855e866c38..e5b6ac0bd5e523c5e3f42971e376709a
          ThreadSettingsSnapshot {
              spawn_environment_ids: self
                  .original_config_do_not_use
-@@ -423,7 +446,9 @@ impl SessionConfiguration {
+@@ -424,7 +447,9 @@ impl SessionConfiguration {
              requested_approvals_reviewer: self
                  .original_config_do_not_use
                  .requested_approvals_reviewer,
@@ -825,10 +825,10 @@ index 6312c6c5413061bbde72d57365ea96855e866c38..e5b6ac0bd5e523c5e3f42971e376709a
 +            permission_profile: self
 +                .permission_profile()
 +                .materialize_project_roots_with_workspace_roots(&workspace_roots),
-             active_permission_profile: self.active_permission_profile(),
-             cwd: self.legacy_fallback_cwd.clone(),
-             runtime_workspace_roots: Some(self.runtime_workspace_roots.clone()),
-@@ -434,9 +459,7 @@ impl SessionConfiguration {
+             // Resume must re-resolve a named fallback's read restrictions. Built-in
+             // fallbacks have no custom rules and can retain their saved policy.
+             active_permission_profile: self.active_permission_profile().or_else(|| {
+@@ -442,9 +467,7 @@ impl SessionConfiguration {
              disabled_plugin_ids: self.disabled_plugin_ids.clone(),
              guardian_retention: self.guardian_retention,
              environments: Some(environments),
@@ -840,10 +840,10 @@ index 6312c6c5413061bbde72d57365ea96855e866c38..e5b6ac0bd5e523c5e3f42971e376709a
                  self.permission_profile_state
                      .profile_workspace_roots()
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 040d13778ae49bf804bea346c620ec72d1548f6d..e36792373022e60ca8b0a6c2803fb130f1dc66ed 100644
+index 869067800a0666b8d07b0a5d9dc974af1649b329..5fe25c541d73d0d5ddf47699c5e18e582cc655fe 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -8451,6 +8451,39 @@ async fn session_configuration_apply_client_metadata_preserves_permissions() {
+@@ -8460,6 +8460,39 @@ async fn session_configuration_apply_client_metadata_preserves_permissions() {
      );
  }
 

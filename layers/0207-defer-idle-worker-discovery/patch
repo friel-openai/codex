@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
-index 6af586d42668aa396e56972a3be731b07057c5d5..99fc348e597983a7d0f9b6669daaaf18cf2e0012 100644
+index 19f13864a3db525928142a2748fd8e10ded9094e..a19b8e63eb58c9b9791f3a2650b1acfe4fc3a6ef 100644
 --- a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
-@@ -551,6 +551,82 @@ async fn abandoned_idle_resume_inner(timeout_request: bool) -> Result<()> {
+@@ -601,6 +601,82 @@ async fn abandoned_idle_resume_inner(timeout_request: bool) -> Result<()> {
      Ok(())
  }
 
@@ -86,10 +86,10 @@ index 6af586d42668aa396e56972a3be731b07057c5d5..99fc348e597983a7d0f9b6669daaaf18
  fn cold_daemon_resume_shares_list_permit_with_an_unrelated_resume() -> Result<()> {
      run_cold_daemon_test(cold_daemon_resume_shares_list_permit_with_an_unrelated_resume_inner)
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 5cb083ede2f67f9730cf9baca32424e641080e34..4844d2021f69ff538942a994c173d1c6ccf6a65b 100644
+index ca34b2194a2558a552863f6cf88aa1c61be5729e..17f68056e0d892460885dc2f1160dbd78e2cb8ee 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -6877,8 +6877,13 @@ impl ThreadRequestProcessor {
+@@ -6928,8 +6928,13 @@ impl ThreadRequestProcessor {
                  override_local_cwd,
                  override_local_roots,
                  optional_environment_ids,
@@ -106,10 +106,10 @@ index 5cb083ede2f67f9730cf9baca32424e641080e34..4844d2021f69ff538942a994c173d1c6
              )
              .map_err(|err| invalid_request(err.to_string()))?;
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 0284d6f8861b6941650b4fedc92f7513e3f3d61c..59a267d127f6773fc993224ebeec7414b686ddec 100644
+index bb7e8daff437d4e0b59bcb0fa3996a2ae783ffc4..8eec33e4eb6b3407ef7610bd4d4048b9bfa47ecb 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -835,15 +835,15 @@ impl StartThreadOptions {
+@@ -837,15 +837,15 @@ impl StartThreadOptions {
              });
      }
 
@@ -128,7 +128,7 @@ index 0284d6f8861b6941650b4fedc92f7513e3f3d61c..59a267d127f6773fc993224ebeec7414
      ) -> CodexResult<()> {
          let selection = saved.and_then(|settings| settings.environments.as_ref());
          let implicit_selection = selection.is_none_or(|saved| saved.implicit_selection);
-@@ -904,7 +904,7 @@ impl StartThreadOptions {
+@@ -906,7 +906,7 @@ impl StartThreadOptions {
              );
          }
          let defer_registry_secondaries =

@@ -26,10 +26,10 @@ index 3e0dce02fde3c8ca05e9eed91dd18dccae23e592..f479fc031480318151a4cb37e629fef9
  mod tests {
      use super::strict_source_records;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index d2eccb1d0eaac5186af9e41768bd1417aeefdabb..d58f809cfa4781b2bc8d5f7e5c00f2aa3762f5b3 100644
+index 4055e0966ff1feba1c6c6aa59b393c7ba390495d..8ac7b4f11f9c524f6229a4118f2d5dc660238768 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -1436,11 +1436,40 @@ pub(in crate::local) async fn has_complete_root_projection_for_resolved(
+@@ -1456,11 +1456,40 @@ pub(in crate::local) async fn has_complete_root_projection_for_resolved(
      thread_id: ThreadId,
      resolved: ResolvedThreadRollout,
  ) -> ThreadStoreResult<bool> {
@@ -75,10 +75,10 @@ index d2eccb1d0eaac5186af9e41768bd1417aeefdabb..d58f809cfa4781b2bc8d5f7e5c00f2aa
 
  /// Read an existing segmented legacy projection without exposing indexed cursors.
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index ec04b7c6a4bb938808b2a5dcab06e226c01fe240..3c32aa68957658289e8c7bc5a3bb127e9eeb53da 100644
+index 850a4ceaa52f380eebf9a1bece7ff807a23c1025..8eb385f1568a57005434e769b911cbd6449649b9 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -4729,6 +4729,16 @@ async fn certified_split_turn_pages_do_not_open_unneeded_ancestors() {
+@@ -4874,6 +4874,16 @@ async fn certified_split_turn_pages_do_not_open_unneeded_ancestors() {
              .await
              .unwrap()
      );
@@ -95,7 +95,7 @@ index ec04b7c6a4bb938808b2a5dcab06e226c01fe240..3c32aa68957658289e8c7bc5a3bb127e
      let mut watch = watch_history_file_opens(&grandparent_path);
      let first = store
          .list_items(item_params(
-@@ -4829,6 +4839,18 @@ async fn certified_same_thread_rotations_use_complete_root_projection() {
+@@ -4974,6 +4984,18 @@ async fn certified_same_thread_rotations_use_complete_root_projection() {
              .await
              .unwrap()
      );
@@ -114,7 +114,7 @@ index ec04b7c6a4bb938808b2a5dcab06e226c01fe240..3c32aa68957658289e8c7bc5a3bb127e
      let mut watch = watch_history_file_opens(&predecessor_path);
      let turns = store
          .list_turns(turn_params(
-@@ -4875,6 +4897,20 @@ async fn certified_same_thread_rotations_use_complete_root_projection() {
+@@ -5020,6 +5042,20 @@ async fn certified_same_thread_rotations_use_complete_root_projection() {
          watch.read(&mut events).unwrap_err().kind(),
          std::io::ErrorKind::WouldBlock
      );

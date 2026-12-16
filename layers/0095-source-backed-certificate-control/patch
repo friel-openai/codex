@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index f89e3038f54b476340d7351aa70b32662f8930f6..93dcc226a3fe5d8596589165e6411dbc0edcf51e 100644
+index b4b8770fcdbc90554fa1a7571a87605a793bc8e6..b766c2eaa35921e5a20a98855f97851abf2e3d11 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -4192,6 +4192,147 @@ async fn certified_multi_owner_item_page_rejects_unmatched_root_row() {
+@@ -4337,6 +4337,147 @@ async fn certified_multi_owner_item_page_rejects_unmatched_root_row() {
      );
  }
 

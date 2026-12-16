@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/src/request_processors.rs b/codex-rs/app-server/src/request_processors.rs
-index 0fcb86073b8f86eaec844ffa0a7dbe24b03ced29..cb5e17b00318527d4ee990bb124c2584f288c8e7 100644
+index 5d6cbde24476fa720d6bbe741acdd592d65d4c73..06c40bfb4385f55f19bb7f72fce263f3d101b145 100644
 --- a/codex-rs/app-server/src/request_processors.rs
 +++ b/codex-rs/app-server/src/request_processors.rs
 @@ -510,6 +510,7 @@ use std::sync::Arc;
@@ -11,7 +11,7 @@ index 0fcb86073b8f86eaec844ffa0a7dbe24b03ced29..cb5e17b00318527d4ee990bb124c2584
  use tokio::sync::broadcast;
  use tokio::sync::oneshot;
 diff --git a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
-index a8c96c4e6ebe6ccc972463ad25763551fe6e411e..faeaf32ba00218f70d9b03228dc6abf607a8f396 100644
+index e591f8d36e9b9f45da3efa97fba5b65210087c7a..e6ddef75507cbc9e8b396dfd9c782bd2a97b54cf 100644
 --- a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
 @@ -18,6 +18,7 @@ use anyhow::Result;
@@ -22,8 +22,8 @@ index a8c96c4e6ebe6ccc972463ad25763551fe6e411e..faeaf32ba00218f70d9b03228dc6abf6
  use codex_app_server_protocol::ThreadResumeParams;
  use codex_app_server_protocol::ThreadUnsubscribeParams;
  use codex_app_server_protocol::ThreadUnsubscribeResponse;
-@@ -92,6 +93,70 @@ pub(super) async fn test_processor(
-     Ok((processor, outgoing_rx))
+@@ -142,6 +143,70 @@ async fn subscription_grace_restarts_when_the_last_observer_leaves() -> Result<(
+     Ok(())
  }
 
 +#[tokio::test]
@@ -94,10 +94,10 @@ index a8c96c4e6ebe6ccc972463ad25763551fe6e411e..faeaf32ba00218f70d9b03228dc6abf6
  async fn cancelled_command_approval_reaches_the_current_subscriber() -> Result<()> {
      use codex_app_server_protocol::ServerRequest;
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index de32e65e7ce065b5d4cac98e7661f9778a4a87c5..e544ab4d29dabcadee94b99b8661bbd1350ee8c0 100644
+index e321afbde4f64ebcef85ce1c6f046574b94f2828..9109ae251fca55ddafa4de19e72b03237b2d47f9 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -6743,6 +6743,10 @@ impl ThreadRequestProcessor {
+@@ -6811,6 +6811,10 @@ impl ThreadRequestProcessor {
          clippy::await_holding_invalid_type,
          reason = "listener state creation must be serialized against terminal listener cleanup"
      )]
@@ -108,7 +108,7 @@ index de32e65e7ce065b5d4cac98e7661f9778a4a87c5..e544ab4d29dabcadee94b99b8661bbd1
      #[tracing::instrument(level = "trace", skip_all)]
      async fn resume_running_thread(
          &self,
-@@ -6775,6 +6779,7 @@ impl ThreadRequestProcessor {
+@@ -6843,6 +6847,7 @@ impl ThreadRequestProcessor {
              )
              .await?
          {
@@ -116,7 +116,7 @@ index de32e65e7ce065b5d4cac98e7661f9778a4a87c5..e544ab4d29dabcadee94b99b8661bbd1
              let source_thread = crate::thread_state::ThreadResumeTimings::measure(
                  &mut timings.lookup,
                  self.read_stored_thread_for_resume(
-@@ -6796,6 +6801,7 @@ impl ThreadRequestProcessor {
+@@ -6864,6 +6869,7 @@ impl ThreadRequestProcessor {
              )
              .await?;
              let existing_thread_id = source_thread.thread_id;
@@ -469,10 +469,10 @@ index 203b15992635a2b3e08f0518ffcd9ada8f61ca2d..7e0eddaecb899166660cabf54a1ff282
      async fn cold_resume_with_pending_shutdown_drain_releases_thread_queue() {
          let thread_id = ThreadId::new();
 diff --git a/codex-rs/app-server/src/thread_state.rs b/codex-rs/app-server/src/thread_state.rs
-index 1696413a51787e0ce3bab8cda0463073c1dbca94..3aba52dc4fa8203b7ea6b869461d4c6859f3c329 100644
+index 1b0510fef8413a116f17b72c7ca4a39cfe580f6b..9a516f22cd1f7f0b818da6aa644600e8dea1dbee 100644
 --- a/codex-rs/app-server/src/thread_state.rs
 +++ b/codex-rs/app-server/src/thread_state.rs
-@@ -852,6 +852,8 @@ struct ThreadStateManagerInner {
+@@ -911,6 +911,8 @@ struct ThreadStateManagerInner {
      live_connections: HashMap<ConnectionId, ConnectionCapabilities>,
      threads: HashMap<ThreadId, ThreadEntry>,
      thread_ids_by_connection: HashMap<ConnectionId, HashSet<ThreadId>>,
@@ -480,8 +480,8 @@ index 1696413a51787e0ce3bab8cda0463073c1dbca94..3aba52dc4fa8203b7ea6b869461d4c68
 +    resume_locks: HashMap<ThreadId, Weak<Mutex<()>>>,
  }
 
- #[derive(Clone, Copy, Default)]
-@@ -902,6 +904,26 @@ impl ThreadLifecycleContributor<Config> for ThreadStateManager {
+ impl ThreadStateManagerInner {
+@@ -991,6 +993,26 @@ impl ThreadLifecycleContributor<Config> for ThreadStateManager {
  }
 
  impl ThreadStateManager {
@@ -508,11 +508,11 @@ index 1696413a51787e0ce3bab8cda0463073c1dbca94..3aba52dc4fa8203b7ea6b869461d4c68
      /// Coordinates goal edits with cold/path-based resume for just this thread.
      pub(crate) async fn lock_goal_resume(
          &self,
-@@ -1190,6 +1212,7 @@ impl ThreadStateManager {
+@@ -1285,6 +1307,7 @@ impl ThreadStateManager {
              live_connections,
              threads,
              thread_ids_by_connection,
 +            ..
          } = &mut *state;
-         let slot = threads.entry(thread_id);
-         match (&slot, candidate) {
+         // A parent listener can attach after its children. Resolve all explicitly
+         // opened ancestors directly, under the same lock as subscription changes.

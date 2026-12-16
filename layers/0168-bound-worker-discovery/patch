@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index c06f508139c75d549f5bef92e8e14f7c454edc2f..040d13778ae49bf804bea346c620ec72d1548f6d 100644
+index 8e0fbf80b9400b27b380e88a05877b1d419339b9..869067800a0666b8d07b0a5d9dc974af1649b329 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -957,6 +957,136 @@ async fn interrupting_regular_turn_waiting_on_startup_prewarm_emits_turn_aborted
+@@ -965,6 +965,136 @@ async fn interrupting_regular_turn_waiting_on_startup_prewarm_emits_turn_aborted
      assert!(duration_ms.is_some());
  }
 
@@ -225,7 +225,7 @@ index 75cffe6d5781afefddde6b64ae9194a772a47cd8..85fd00675ace79fff988b35355de4c7f
                      && let Some(uuid) = metadata.realtime_handoff_id
                  {
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 455be21ed8dffd3241055be033c4b80135a3c4b2..04803fa86d5a5501f85f1ae63baf3becda3312da 100644
+index 6a45a922e9a3b8c7fcbbaf8b01f95fab7c563d28..117b82028fe7121204f16cd43f03b81fa385f4d4 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
 @@ -32,13 +32,11 @@ use crate::codex_thread::BackgroundTerminalInfo;
@@ -242,57 +242,29 @@ index 455be21ed8dffd3241055be033c4b80135a3c4b2..04803fa86d5a5501f85f1ae63baf3bec
  use crate::session::turn::run_hooks_and_record_input_entries;
  use crate::session::turn_context::NewTurnContextOptions;
  use crate::session::turn_context::TurnContext;
-@@ -1449,43 +1447,35 @@ impl Session {
+@@ -1525,8 +1523,35 @@ impl Session {
              .await;
 
          if reason == TurnAbortReason::Interrupted {
--            // Injection acknowledges queueing. Preserve accepted agent mail before
--            // teardown discards pending input and the host observes TurnAborted.
--            let model_info = task.turn_context.capture_current_model_info();
--            let mut remaining_input = Vec::new();
--            for input in self
+-            self.record_pending_agent_mail(&task.turn_context, active_turn)
 +            // A steer can be acknowledged while startup still holds the original prompt.
 +            // Record queued messages once, in order, before the interrupted-turn marker.
 +            let (messages, remaining_input): (Vec<_>, Vec<_>) = self
-                 .input_queue
-                 .take_pending_input_for_turn_state(turn_state)
-                 .await
--            {
--                match input {
--                    InputQueueEntry {
--                        input: TurnInput::ResponseItem(item),
--                        additional_context,
--                    } if matches!(item.item, ResponseItem::AgentMessage { .. }) => {
--                        if let Some(context) = additional_context {
--                            record_delivered_additional_context(
--                                self,
--                                &task.turn_context,
--                                &model_info,
--                                &context,
--                            )
--                            .await;
--                        }
--                        self.record_annotated_conversation_items(
--                            &task.turn_context,
--                            &model_info,
--                            vec![item],
--                        )
--                        .await;
++                .input_queue
++                .take_pending_input_for_turn_state(turn_state)
++                .await
 +                .into_iter()
 +                .partition(|entry| match &entry.input {
 +                    TurnInput::UserInput { .. } => true,
 +                    TurnInput::ResponseItem(item) => {
 +                        matches!(item.item, ResponseItem::AgentMessage { .. })
-                     }
--                    input => remaining_input.push(input),
--                }
--            }
++                    }
 +                    _ => false,
 +                });
-             // Existing cleanup requeues native terminal results from this input.
-             self.input_queue
-                 .extend_pending_input_for_turn_state(turn_state, remaining_input)
-                 .await;
++            // Existing cleanup requeues native terminal results from this input.
++            self.input_queue
++                .extend_pending_input_for_turn_state(turn_state, remaining_input)
++                .await;
 +            if !messages.is_empty()
 +                && let Err(error) = self
 +                    .record_interrupted_input(&task.turn_context, None, &messages)
@@ -302,7 +274,7 @@ index 455be21ed8dffd3241055be033c4b80135a3c4b2..04803fa86d5a5501f85f1ae63baf3bec
 +                    &task.turn_context,
 +                    EventMsg::Error(error.to_error_event(/*message_prefix*/ None)),
 +                )
-+                .await;
+                 .await;
 +            }
              if record_interrupted_turn_marker {
                  self.record_interrupted_turn_history(

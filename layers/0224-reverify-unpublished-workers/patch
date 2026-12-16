@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index f8b87ef6a6f19a81143d5ebdd4a5b940f4b258cd..eeaa7cf1f21e45d6a7d7303df06f4221c6e893d6 100644
+index 4f79134fc3748c968f997f1f2d5e32f28dfa8ff3..5a232b751bc5a4453bd2480f59503db15b1d8496 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -2425,13 +2425,14 @@ impl ThreadEnvironments {
+@@ -2441,13 +2441,14 @@ impl ThreadEnvironments {
              .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
      }
 
@@ -247,10 +247,10 @@ index 11343f5401f4334e4bfd0768474c2558121866e8..d92028ef25ade5d3073ee402b5b9191a
  }
 
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index d38246c81b08c0445b081cb57957b103486eb677..264218a1b9f6ec68929e154ebb3c5b46a0c7d00a 100644
+index 4de1bac2a40bf376287479ee7244413a87ed610f..a5db22a33fa320ec5590a1dbc71a16d888ab0b3c 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
-@@ -40,10 +40,6 @@ struct ExecutorMcpServers<'a> {
+@@ -41,10 +41,6 @@ struct ExecutorMcpServers<'a> {
      complete: bool,
  }
 
@@ -261,7 +261,7 @@ index d38246c81b08c0445b081cb57957b103486eb677..264218a1b9f6ec68929e154ebb3c5b46
  #[cfg(test)]
  mod publication_tests {
      use super::PendingExecutorMcpPublication;
-@@ -73,9 +69,10 @@ mod publication_tests {
+@@ -74,9 +70,10 @@ mod publication_tests {
          let task = tokio::spawn({
              let dispatch = Arc::clone(&dispatch);
              async move {
@@ -274,7 +274,7 @@ index d38246c81b08c0445b081cb57957b103486eb677..264218a1b9f6ec68929e154ebb3c5b46
                      dispatch,
                      recoveries: vec![recovery],
                      completed: false,
-@@ -101,7 +98,8 @@ pub(super) enum McpPublishOutcome {
+@@ -102,7 +99,8 @@ pub(super) enum McpPublishOutcome {
 
  /// Revokes a recovered executor if its MCP publication is abandoned before validation.
  struct PendingExecutorMcpPublication<'a> {
@@ -284,7 +284,7 @@ index d38246c81b08c0445b081cb57957b103486eb677..264218a1b9f6ec68929e154ebb3c5b46
      dispatch: Arc<codex_exec_server::DispatchAdmission>,
      recoveries: Vec<Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>>,
      completed: bool,
-@@ -111,19 +109,41 @@ impl Drop for PendingExecutorMcpPublication<'_> {
+@@ -112,19 +110,41 @@ impl Drop for PendingExecutorMcpPublication<'_> {
      fn drop(&mut self) {
          if !self.completed {
              self.dispatch.revoke();
@@ -334,7 +334,7 @@ index d38246c81b08c0445b081cb57957b103486eb677..264218a1b9f6ec68929e154ebb3c5b46
      pub(super) fn mcp_inputs_differ(
          &self,
          current: &SessionConfiguration,
-@@ -237,11 +257,7 @@ impl Session {
+@@ -242,11 +262,7 @@ impl Session {
      ) {
          // An account switch can close the socket holding this discovery. Do
          // not mistake that disconnect for a retryable worker failure.
@@ -347,7 +347,7 @@ index d38246c81b08c0445b081cb57957b103486eb677..264218a1b9f6ec68929e154ebb3c5b46
              self.services
                  .turn_environments
                  .revoke_failed_discovery(recovery);
-@@ -699,22 +715,11 @@ impl Session {
+@@ -704,22 +720,11 @@ impl Session {
              .as_ref()
              .and_then(|auth| self.services.auth_manager.auth_owner_for(auth));
          let revoke_unpublished = || {
@@ -375,7 +375,7 @@ index d38246c81b08c0445b081cb57957b103486eb677..264218a1b9f6ec68929e154ebb3c5b46
          };
          let reservation = if guarded_recoveries.is_empty() {
              None
-@@ -733,7 +738,8 @@ impl Session {
+@@ -738,7 +743,8 @@ impl Session {
              reservation
                  .as_ref()
                  .map(|reservation| PendingExecutorMcpPublication {
@@ -522,10 +522,10 @@ index 0ea6877f83509d9e9ada586965ba093f2172d246..3eeb1d10a6bb544952d6ed05c83a5ae1
          let _ = server.await;
      }
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index c8b5f879e4b61b39a04cbd21cba4213153eca427..1c7ae6f3b6c238b74e646ad0b006b1b7b9f0858d 100644
+index ddd272e89c3014c2ace911071c63af2a950a3094..7c16f1e556626d38246ef46b4d4aa4f1c56727e9 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -529,6 +529,8 @@ pub enum McpRefreshReason {
+@@ -531,6 +531,8 @@ pub enum McpRefreshReason {
      PluginUninstalled,
      PreviousRefreshUnpublished,
      RemotePluginUninstalled,
@@ -534,7 +534,7 @@ index c8b5f879e4b61b39a04cbd21cba4213153eca427..1c7ae6f3b6c238b74e646ad0b006b1b7
      RuntimeAuthChanged,
      SelectedCapabilityRootsChanged,
      ServerStartupFailed,
-@@ -575,6 +577,7 @@ impl McpRefreshReason {
+@@ -577,6 +579,7 @@ impl McpRefreshReason {
              Self::PluginUninstalled => "plugin_uninstalled",
              Self::PreviousRefreshUnpublished => "previous_refresh_unpublished",
              Self::RemotePluginUninstalled => "remote_plugin_uninstalled",

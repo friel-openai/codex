@@ -126,10 +126,10 @@ index 509a7540e058a4aefedb8290ae0c696ce78179b9..d24545eb12065d64b78c2032e3453499
      async fn resume_agent_from_rollout(
          &self,
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index f56ca390e015d155775c56dbc0ae3d892c827b46..066d22ffa53d9931afa2774b7b67c0339df7fbe9 100644
+index 4a382ff9a3f0802f7648aae8ba6b4e0ff3f15182..6eaddc5491a66289c969291012b190758bfe420f 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -983,6 +983,26 @@ impl CodexThread {
+@@ -1015,6 +1015,26 @@ impl CodexThread {
              )
              .await?;
          }
@@ -156,7 +156,7 @@ index f56ca390e015d155775c56dbc0ae3d892c827b46..066d22ffa53d9931afa2774b7b67c033
          self.io.submit_turn_input(request, mode).await
      }
 
-@@ -1486,6 +1506,17 @@ impl CodexThread {
+@@ -1518,6 +1538,17 @@ impl CodexThread {
              }
              // Resolve the recipient's history and policy before committing the batch.
              let turn = self.session.history_injection_context().await?;
@@ -175,10 +175,10 @@ index f56ca390e015d155775c56dbc0ae3d892c827b46..066d22ffa53d9931afa2774b7b67c033
                  let through = self
                      .session
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 942561a60ea13e87f462272fdc1d7c4b072b4549..21e574fd8d438b4a362fa991d40c6e290b8f877e 100644
+index 9518df396803ee195ce75536c063e317caa9d4c7..290498e97d5d8a8a41effbf063b52fce7809b0b5 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -1914,13 +1914,24 @@ impl SessionIo {
+@@ -1962,13 +1962,24 @@ impl SessionIo {
          &self,
          request: impl Into<WithTurnExtensionData<TurnInputRequest<ResolvedUserInput>>>,
          mode: TurnInputMode,
@@ -204,7 +204,7 @@ index 942561a60ea13e87f462272fdc1d7c4b072b4549..21e574fd8d438b4a362fa991d40c6e29
          let trace = request.trace.take();
          self.submit_with_id(Box::new(Submission {
              id,
-@@ -1933,7 +1944,7 @@ impl SessionIo {
+@@ -1981,7 +1992,7 @@ impl SessionIo {
              turn_extension_init,
              parent_turn_id: None,
              root_turn_id: None,

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/exec-server/src/client.rs b/codex-rs/exec-server/src/client.rs
-index bf4476c955aa0a46c8f5b299c2d859b2e036930c..a1b1b7e4570899f9458d4ff960f800d8a429b445 100644
+index 989d76d1f27137fd5a34390f2502576b20e6e955..e0e2da24f3f06c24cfd95b44f729f7b47bd6075b 100644
 --- a/codex-rs/exec-server/src/client.rs
 +++ b/codex-rs/exec-server/src/client.rs
-@@ -3037,7 +3037,10 @@ mod tests {
+@@ -3052,7 +3052,10 @@ mod tests {
          let replacement_rpc = replacement.client.rpc_client_without_recovery().unwrap();
          let bound = original.initial_recovery_view(CancellationToken::new());
          let process_id = ProcessId::from("start-without-receipt");
@@ -14,7 +14,7 @@ index bf4476c955aa0a46c8f5b299c2d859b2e036930c..a1b1b7e4570899f9458d4ff960f800d8
          tokio::pin!(starting);
          assert!(futures::poll!(starting.as_mut()).is_pending());
          assert!(matches!(
-@@ -3105,7 +3108,10 @@ mod tests {
+@@ -3120,7 +3123,10 @@ mod tests {
                  }))
                  .unwrap();
              let process_id = ProcessId::from("must-not-dispatch");
@@ -26,7 +26,7 @@ index bf4476c955aa0a46c8f5b299c2d859b2e036930c..a1b1b7e4570899f9458d4ff960f800d8
              tokio::pin!(starting);
              assert!(futures::poll!(starting.as_mut()).is_pending());
              timeout(Duration::from_secs(5), async {
-@@ -3175,7 +3181,10 @@ mod tests {
+@@ -3190,7 +3196,10 @@ mod tests {
                  params: None,
              }))
              .unwrap();
@@ -38,7 +38,7 @@ index bf4476c955aa0a46c8f5b299c2d859b2e036930c..a1b1b7e4570899f9458d4ff960f800d8
          tokio::pin!(queued);
          assert!(futures::poll!(queued.as_mut()).is_pending());
          let rpc = peer.client.rpc_client_without_recovery().unwrap();
-@@ -3207,7 +3216,10 @@ mod tests {
+@@ -3222,7 +3231,10 @@ mod tests {
              .initial_recovery_view(CancellationToken::new())
              .with_dispatch_admission(Arc::clone(&next_admission))
              .unwrap();
@@ -50,7 +50,7 @@ index bf4476c955aa0a46c8f5b299c2d859b2e036930c..a1b1b7e4570899f9458d4ff960f800d8
          tokio::pin!(started);
          assert!(futures::poll!(started.as_mut()).is_pending());
          let request = match timeout(Duration::from_secs(5), peer.requests.recv())
-@@ -3271,9 +3283,12 @@ mod tests {
+@@ -3286,9 +3298,12 @@ mod tests {
                  .is_ok()
          );
          assert!(

@@ -628,7 +628,7 @@ index 3f27af10aee55ef27bd3dc4bca7a56c215cd7926..d9fba8aeced0c8510fdbbb968e4fedc9
                  requests
                      .process_commands
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index f2cf0571421366e86ab2f88661cc0383cdea157d..a88e74efa5678b7adc849dda273efe0302d477b0 100644
+index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412cc5790159 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -27,8 +27,10 @@ use codex_protocol::capabilities::EnvironmentCapabilityRoots;
@@ -659,7 +659,7 @@ index f2cf0571421366e86ab2f88661cc0383cdea157d..a88e74efa5678b7adc849dda273efe03
              owns_registration_capture: true,
          }
      }
-@@ -2859,6 +2864,8 @@ pub(crate) struct InheritedDefaultSecondary {
+@@ -2875,6 +2880,8 @@ pub(crate) struct InheritedDefaultSecondary {
      selection: TurnEnvironmentSelection,
      authority: CancellationToken,
      eviction_transfer: Option<Arc<EvictionAuthorityTransfer>>,
@@ -668,7 +668,7 @@ index f2cf0571421366e86ab2f88661cc0383cdea157d..a88e74efa5678b7adc849dda273efe03
  }
 
  /// Keeps a policy authority alive only while an eviction snapshot owns it.
-@@ -2911,6 +2918,7 @@ impl InheritedDefaultSecondary {
+@@ -2927,6 +2934,7 @@ impl InheritedDefaultSecondary {
              .unwrap_or_else(PoisonError::into_inner)
              .clone();
          Self {
@@ -676,7 +676,7 @@ index f2cf0571421366e86ab2f88661cc0383cdea157d..a88e74efa5678b7adc849dda273efe03
              original,
              selection,
              authority,
-@@ -2939,6 +2947,7 @@ impl InheritedDefaultSecondary {
+@@ -2955,6 +2963,7 @@ impl InheritedDefaultSecondary {
              owner,
          });
          Some(Self {
@@ -684,7 +684,7 @@ index f2cf0571421366e86ab2f88661cc0383cdea157d..a88e74efa5678b7adc849dda273efe03
              original,
              selection,
              authority,
-@@ -2947,6 +2956,77 @@ impl InheritedDefaultSecondary {
+@@ -2963,6 +2972,77 @@ impl InheritedDefaultSecondary {
      }
  }
 
@@ -762,7 +762,7 @@ index f2cf0571421366e86ab2f88661cc0383cdea157d..a88e74efa5678b7adc849dda273efe03
  impl TurnEnvironmentSnapshot {
      pub(crate) fn registered_ids(&self) -> impl Iterator<Item = RegisteredEnvironmentId> + '_ {
          self.environments
-@@ -2995,10 +3075,11 @@ impl TurnEnvironmentSnapshot {
+@@ -3011,10 +3091,11 @@ impl TurnEnvironmentSnapshot {
          retained: &PermissionProfileSnapshot,
      ) {
          self.inherited_default_secondaries.retain_mut(|inherited| {
@@ -776,7 +776,7 @@ index f2cf0571421366e86ab2f88661cc0383cdea157d..a88e74efa5678b7adc849dda273efe03
                      .permission_profile()
                      .clone()
                      .materialize_project_roots_with_path_uris(&inherited.selection.workspace_roots)
-@@ -3007,8 +3088,24 @@ impl TurnEnvironmentSnapshot {
+@@ -3023,8 +3104,24 @@ impl TurnEnvironmentSnapshot {
                          .clone()
                          .materialize_project_roots_with_path_uris(
                              &inherited.selection.workspace_roots,
@@ -803,7 +803,7 @@ index f2cf0571421366e86ab2f88661cc0383cdea157d..a88e74efa5678b7adc849dda273efe03
                  config.permission_profile = retained.clone();
                  true
              } else {
-@@ -3094,6 +3191,7 @@ impl TurnEnvironmentSnapshot {
+@@ -3110,6 +3207,7 @@ impl TurnEnvironmentSnapshot {
                      }),
                      Some(config.clone()),
                  );

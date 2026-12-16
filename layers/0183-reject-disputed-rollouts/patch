@@ -361,10 +361,10 @@ index cc9b6bb53c499c00efd40b88b68717ef71ea6d7a..71f05d9a6ba7f0e97d0836eb8eaa82d8
 +    assert_eq!(std::fs::read(&path).unwrap(), b"prefix");
 +}
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index f57f81d0b70a24d3b921ca483ea2ca9cc2298ec1..3b9108a27cb1d4c5d25f7d5c5d22de027639cb82 100644
+index c5448f49e7789890d327e0c8f663df58dd060b15..e4f90e0353de8451510b0bbeac38c8e07af47e1f 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -2912,13 +2912,7 @@ async fn latest_fork_reads_frozen_ancestor_cutoff_owned_by_another_store() {
+@@ -2921,13 +2921,7 @@ async fn latest_fork_reads_frozen_ancestor_cutoff_owned_by_another_store() {
      };
      // Older forks recorded this boundary only in the leading RolloutReference.
      meta.meta.history_base = None;
@@ -379,7 +379,7 @@ index f57f81d0b70a24d3b921ca483ea2ca9cc2298ec1..3b9108a27cb1d4c5d25f7d5c5d22de02
      let middle = parent_store
          .freeze_thread_segment(middle_id, FreezeRolloutSegmentParams::snapshot())
          .await
-@@ -4692,12 +4686,19 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
+@@ -4701,12 +4695,19 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
              store.rebuild_history_projection(thread_id).await,
              Err(crate::ThreadStoreError::Conflict { .. })
          ));
@@ -404,7 +404,7 @@ index f57f81d0b70a24d3b921ca483ea2ca9cc2298ec1..3b9108a27cb1d4c5d25f7d5c5d22de02
      assert_eq!(
          store
              .rebuild_history_projection(thread_id)
-@@ -7687,6 +7688,20 @@ SELECT
+@@ -7795,6 +7796,20 @@ SELECT
      assert_eq!(counts, (0, 0, 0));
  }
 
@@ -425,7 +425,7 @@ index f57f81d0b70a24d3b921ca483ea2ca9cc2298ec1..3b9108a27cb1d4c5d25f7d5c5d22de02
  async fn projection_store(codex_home: &Path) -> LocalThreadStore {
      let config = test_config(codex_home);
      let state_db = codex_state::StateRuntime::init(
-@@ -8188,12 +8203,7 @@ async fn paginated_fork_reads_compressed_legacy_reference_without_materializing(
+@@ -8327,12 +8342,7 @@ async fn paginated_fork_reads_compressed_legacy_reference_without_materializing(
          panic!("source must start with metadata");
      };
      meta.meta.history_base = None;

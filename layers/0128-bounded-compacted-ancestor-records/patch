@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 349ff9cd002e21b77c0b3d2bb429bde9c6779684..5a0038ca19c1137f94cf51e679636649c7ce1f44 100644
+index 856cbd93042d8be50c276393dfae4f96c6473b12..e6f93457c4c135cf17b3f09faae02522d8f765de 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -955,6 +955,225 @@ async fn missing_predecessor_item_page_checks_both_history_base_coordinates() {
+@@ -1100,6 +1100,225 @@ async fn missing_predecessor_item_page_checks_both_history_base_coordinates() {
      }
  }
 

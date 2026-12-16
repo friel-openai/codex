@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index dc1c093bf397e44cac1014ead388ddbe85c79a05..2c88162b0d28ba9ff836838fad48b323ea936e28 100644
+index 374359a692c78bd95d66927a5263d6d997ec2241..699cbf7a7cfff59b9b626818cd410770d488b5c1 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -4105,11 +4105,11 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_turn()
+@@ -4114,11 +4114,11 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_turn()
          json!({"features.goals": true}),
          json!({"features": {"goals": true}}),
          json!({"apps": {"connector_openai_pages": {"tools": {
@@ -19,7 +19,7 @@ index dc1c093bf397e44cac1014ead388ddbe85c79a05..2c88162b0d28ba9ff836838fad48b323
          }}}}),
      ] {
          let (release_turn, turn_gate) = oneshot::channel();
-@@ -4133,11 +4133,11 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_turn()
+@@ -4142,11 +4142,11 @@ async fn subscribed_desktop_resume_with_partial_config_preserves_running_turn()
              .enable_feature(Feature::Goals)
              .enable_feature(Feature::TuiExtensionsStatusLine)
              .with_extra_config(
@@ -36,7 +36,7 @@ index dc1c093bf397e44cac1014ead388ddbe85c79a05..2c88162b0d28ba9ff836838fad48b323
              )
              .write(codex_home.path())?;
          let mut mcp = TestAppServer::builder()
-@@ -4512,11 +4512,11 @@ async fn assert_resume_preserves_running_goal_supervisor(
+@@ -4521,11 +4521,11 @@ async fn assert_resume_preserves_running_goal_supervisor(
      };
      let config = if security_override == Some("pages") {
          config.with_extra_config(
@@ -53,7 +53,7 @@ index dc1c093bf397e44cac1014ead388ddbe85c79a05..2c88162b0d28ba9ff836838fad48b323
          )
      } else {
          config
-@@ -4671,11 +4671,11 @@ async fn assert_resume_preserves_running_goal_supervisor(
+@@ -4680,11 +4680,11 @@ async fn assert_resume_preserves_running_goal_supervisor(
                          "apps".to_string(),
                          json!({
                              "connector_openai_pages": {"tools": {

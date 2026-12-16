@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 51cde06ad6becf78961ee1bce3fac93c48610a75..0bf0ac64edcc1bb1b76c6a995d3caccc3cc8c4ad 100644
+index 684994e0a3bb8d8482300676e6b51d7808b86e6d..59b05a0665d2787208634c4d0e1fd6040f166bd4 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -3009,6 +3009,7 @@ mod tests {
+@@ -3015,6 +3015,7 @@ mod tests {
          for (history_mode, has_parent, explicit_cutoff, initial_ordinal, expected_cutoff) in [
              (ThreadHistoryMode::Paginated, true, None, 41, Some(41)),
              (ThreadHistoryMode::Paginated, true, Some(7), 41, Some(7)),
@@ -10,7 +10,7 @@ index 51cde06ad6becf78961ee1bce3fac93c48610a75..0bf0ac64edcc1bb1b76c6a995d3caccc
              (ThreadHistoryMode::Paginated, true, Some(0), 41, Some(0)),
              (ThreadHistoryMode::Paginated, true, None, 0, None),
              (ThreadHistoryMode::Legacy, true, None, 7, None),
-@@ -3023,13 +3024,38 @@ mod tests {
+@@ -3029,13 +3030,38 @@ mod tests {
              let mut params = create_thread_params(thread_id);
              params.history_mode = history_mode;
              params.forked_from_id = has_parent.then_some(parent_id);
@@ -54,7 +54,7 @@ index 51cde06ad6becf78961ee1bce3fac93c48610a75..0bf0ac64edcc1bb1b76c6a995d3caccc
              params.initial_rollout_ordinal = initial_ordinal;
              first_store
                  .create_thread(params)
-@@ -3050,7 +3076,7 @@ mod tests {
+@@ -3056,7 +3082,7 @@ mod tests {
              drop(first_store);
 
              let resumed_store = LocalThreadStore::new(config, /*state_db*/ None);
@@ -63,7 +63,7 @@ index 51cde06ad6becf78961ee1bce3fac93c48610a75..0bf0ac64edcc1bb1b76c6a995d3caccc
                  .resume_thread(ResumeThreadParams {
                      history_revision: None,
                      thread_id,
-@@ -3059,8 +3085,17 @@ mod tests {
+@@ -3065,8 +3091,17 @@ mod tests {
                      include_archived: false,
                      metadata: thread_metadata(),
                  })
@@ -83,7 +83,7 @@ index 51cde06ad6becf78961ee1bce3fac93c48610a75..0bf0ac64edcc1bb1b76c6a995d3caccc
              let session_meta = codex_rollout::read_session_meta_line(&rollout_path)
                  .await
                  .expect("read durable fork provenance");
-@@ -3079,10 +3114,12 @@ mod tests {
+@@ -3085,10 +3120,12 @@ mod tests {
                      expected_cutoff
                  )
              );
@@ -152,10 +152,10 @@ index 59590ce985de685b03efc1e925eaea0a538ab6c1..5af952b1443be57e3fefab40aa886f28
              store
                  .has_history_projection(thread_id)
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index d14ae103f898c5c1903a9e96a51489b16d0bc57c..f57f81d0b70a24d3b921ca483ea2ca9cc2298ec1 100644
+index fd810af9c6bff1cbf52bc17d6f63fe0bb39909fe..c5448f49e7789890d327e0c8f663df58dd060b15 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -3569,19 +3569,6 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
+@@ -3578,19 +3578,6 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
              }
          }
 
@@ -175,7 +175,7 @@ index d14ae103f898c5c1903a9e96a51489b16d0bc57c..f57f81d0b70a24d3b921ca483ea2ca9c
          let source_context = Arc::new(source_context);
          index_paginated_source_metadata(&store, thread_id).await;
          let pool = store
-@@ -3598,6 +3585,26 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
+@@ -3607,6 +3594,26 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
              .await
              .expect("read projected source position")
              .expect("projected source position");
@@ -202,7 +202,7 @@ index d14ae103f898c5c1903a9e96a51489b16d0bc57c..f57f81d0b70a24d3b921ca483ea2ca9c
          let prepared = store
              .prepare_fork_with_model_context(
                  PrepareForkParams {
-@@ -3608,7 +3615,7 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
+@@ -3617,7 +3624,7 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
                  expected_position,
              )
              .await
@@ -211,7 +211,7 @@ index d14ae103f898c5c1903a9e96a51489b16d0bc57c..f57f81d0b70a24d3b921ca483ea2ca9c
 
          assert!(matches!(
              prepared.model_context.first(),
-@@ -3656,7 +3663,7 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
+@@ -3665,7 +3672,7 @@ async fn indexed_latest_fork_preserves_authoritative_context_and_projected_paren
                  expected_position,
              )
              .await
@@ -220,7 +220,7 @@ index d14ae103f898c5c1903a9e96a51489b16d0bc57c..f57f81d0b70a24d3b921ca483ea2ca9c
          assert!(side.projected_response_turns.is_none());
          assert!(Arc::ptr_eq(
              side.shared_model_response_items
-@@ -4678,6 +4685,19 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
+@@ -4687,6 +4694,19 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
          + "\n";
      fs::write(active_path.as_path(), encoded.as_bytes())
          .expect("replace source rollout with inherited user cutoff");
@@ -240,7 +240,7 @@ index d14ae103f898c5c1903a9e96a51489b16d0bc57c..f57f81d0b70a24d3b921ca483ea2ca9c
      assert_eq!(
          store
              .rebuild_history_projection(thread_id)
-@@ -6592,7 +6612,11 @@ async fn flush_projects_only_the_durable_suffix() {
+@@ -6700,7 +6720,11 @@ async fn flush_projects_only_the_durable_suffix() {
          .await
          .expect("catch up synchronized rollout");
 
@@ -253,7 +253,7 @@ index d14ae103f898c5c1903a9e96a51489b16d0bc57c..f57f81d0b70a24d3b921ca483ea2ca9c
      let status =
          sqlx::query_scalar::<_, String>("SELECT status FROM thread_turns WHERE thread_id = ?")
              .bind(thread_id.to_string())
-@@ -6621,7 +6645,7 @@ async fn flush_projects_only_the_durable_suffix() {
+@@ -6729,7 +6753,7 @@ async fn flush_projects_only_the_durable_suffix() {
          assert_eq!(
              projection_state(&pool, thread_id).await,
              (

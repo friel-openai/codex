@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 2edb994ce8cd2ef28403eb4e6f1446a4f10cf726..da51a9da7d25e2d8657f025ad8f9da83f4f821f2 100644
+index a46d29ed6abf186af20ba80bb2e4c1598cc35554..1f1bad27086049381ef9823fc632ba797f63c667 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -446,6 +446,47 @@ pub(crate) enum DefaultSecondaryEnvironment {
@@ -141,10 +141,10 @@ index 7dd8083b8397694a097a74679b634a70af1a4c11..7bb8fb26edf2848dc57f5e52e7df7cfe
          }
 
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 3e75f9bbed04618fe5b19a51c6afaf1e203001cd..ab0d366c67c45553e500d5216e155a7af5fba841 100644
+index 7987d5e9d7a2708abc90e25b495cec19f93efac5..1254177457a33f0b655c1e259df668026113736a 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -8624,6 +8624,101 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
+@@ -8633,6 +8633,101 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
      );
  }
 

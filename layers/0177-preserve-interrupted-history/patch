@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index a3a4267b6a78d7eaf4d7f0cd73859bc3626a2497..7266befcbc6251678732f1f12e11213bbdb48a98 100644
+index 399e270833c9c316801e1c7a10023bf64c4e8aa3..5eda4a40498db11b457b4b33f780ec2cf6aabda0 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5915,8 +5915,11 @@ impl ThreadRequestProcessor {
+@@ -5977,8 +5977,11 @@ impl ThreadRequestProcessor {
          // Resume already tolerates rejected ordinary records in the mutable root. History pages
          // must use the same records rather than failing while constructing resume cursors.
          // Reference expansion still validates ancestors; publication readers remain strict.
@@ -874,10 +874,10 @@ index 23fa17ec466abbdf9ec3083932fe872356d15309..a31e337e4ddca199b597451bba661826
              store,
              projection_lineage.root_rollout_id,
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 4f0fc1a15ffceaaa6d4f07bb49dcb96352e17ea4..562ef759bfcce825937b46106441710adc49b444 100644
+index 3064b2bb2f3f1c2e661a6318ec3b8161fd9ed6ca..da56bdf0239559258ee53357bde0acbfd511a6cd 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -61,6 +61,7 @@ pub(super) use uncertified_items::prepare_native_lineage_scan;
+@@ -62,6 +62,7 @@ pub(super) use uncertified_items::prepare_native_lineage_scan;
  pub(super) use uncertified_items::prepared_native_lineage_is_current;
  pub(super) use uncertified_items::publish_native_lineage_scan;
  pub(super) use uncertified_items::try_list_uncertified_turn_items;
@@ -886,10 +886,10 @@ index 4f0fc1a15ffceaaa6d4f07bb49dcb96352e17ea4..562ef759bfcce825937b46106441710a
 
  /// Request-scoped counters for source opens and migration decisions in history tests.
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 651c1f9aea868e4d56e0641a6ab51eec783a27d0..22c3fb96cc518ec9073fc7ea93bc030736e4ff17 100644
+index 8ffb8b2a685bdb64d45f4cc73b2890969bb4decf..12c05cfc5ebd0a2ca9185f2c44dd7a6b3f6249d8 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -773,6 +773,52 @@ async fn missing_predecessor_item_fixture() -> (
+@@ -918,6 +918,52 @@ async fn missing_predecessor_item_fixture() -> (
      (home, store, thread_id, predecessor, root, base)
  }
 
@@ -942,7 +942,7 @@ index 651c1f9aea868e4d56e0641a6ab51eec783a27d0..22c3fb96cc518ec9073fc7ea93bc0307
  #[tokio::test]
  async fn missing_predecessor_item_page_requires_canonical_creation_and_lookahead() {
      let (_home, store, thread_id, predecessor, root, _) = missing_predecessor_item_fixture().await;
-@@ -1118,6 +1164,161 @@ async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
+@@ -1263,6 +1309,161 @@ async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
      ));
  }
 
@@ -1895,10 +1895,10 @@ index f07d42b77fbd4f1337ade148e8b8f00fbebbdc5b..4662da9735ef7aff8104b547ee2b3087
      ThreadStoreError::Internal {
          message: format!("failed to project thread history: {err}"),
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 6e1cc84bca231188352edc22deacc912c3af1896..d14ae103f898c5c1903a9e96a51489b16d0bc57c 100644
+index 0abf6fc56e59162936f2f441c581c5c015a956bf..fd810af9c6bff1cbf52bc17d6f63fe0bb39909fe 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -7441,6 +7441,81 @@ async fn event_timestamps_allow_invalid_rollout_timestamps() {
+@@ -7549,6 +7549,81 @@ async fn event_timestamps_allow_invalid_rollout_timestamps() {
      assert_eq!(projection_state(&pool, thread_id).await, (rollout_len, 3));
  }
 

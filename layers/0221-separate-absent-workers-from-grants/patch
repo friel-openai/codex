@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 2db63e58c765e5990d0cc23b1b7cd1a3ba237670..bf984e0b513c935486f4f493d2285c5764b09323 100644
+index 43bbc7a87885c25a4479806fab0ab70ebdfc468c..b54213bd9b6e1ce1627eb2c9e7e98ea4ca42e8dd 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -508,6 +508,30 @@ impl DefaultSecondaryEnvironment {
@@ -46,10 +46,10 @@ index ab584175174e130ea644bb714015dae7a8d041af..901f5bbc4abde73215ba43237fa492d1
              history_mode: Some(turn.history_mode),
              session_source: Some(session.session_source().await),
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 67dc249a0e207bcb1599eb344d97a2abe5041750..4f058997c8961aebfaaff74257021c7c81727325 100644
+index 91055691046297f2daaa0813da23192b92f38b73..83f9a37e5bb0899c6700666c37483dd5d116ea5e 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -376,6 +376,10 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
+@@ -378,6 +378,10 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
  #[cfg(test)]
  mod rollout_reconstruction_tests;
 
@@ -60,7 +60,7 @@ index 67dc249a0e207bcb1599eb344d97a2abe5041750..4f058997c8961aebfaaff74257021c7c
  const ROOT_AGENT_PROMPT_FALLBACK: &str = include_str!("../../root_agent_prompt.md");
  const ROOT_AGENT_SUPERVISOR_PROMPT_FALLBACK: &str =
      include_str!("../../root_agent_supervisor_prompt.md");
-@@ -1181,6 +1185,31 @@ impl Session {
+@@ -1229,6 +1233,31 @@ impl Session {
              .get::<codex_extension_api::SessionIsolation>()
              .map(|policy| *policy)
              .unwrap_or_default();
@@ -92,7 +92,7 @@ index 67dc249a0e207bcb1599eb344d97a2abe5041750..4f058997c8961aebfaaff74257021c7c
          if let Some(environments) = &mut inherited_environments {
              environments.remove_initial_recovery_for_child(&mut environment_requests);
          }
-@@ -1570,6 +1599,8 @@ impl Session {
+@@ -1618,6 +1647,8 @@ impl Session {
          {
              session_configuration.default_secondary_environments =
                  environments.child_default_secondaries(&environment_manager);
@@ -101,7 +101,7 @@ index 67dc249a0e207bcb1599eb344d97a2abe5041750..4f058997c8961aebfaaff74257021c7c
          }
          session_configuration
              .validate(&environment_selections)
-@@ -3552,6 +3583,36 @@ impl Session {
+@@ -3600,6 +3631,36 @@ impl Session {
          state.session_configuration.environments.clone()
      }
 

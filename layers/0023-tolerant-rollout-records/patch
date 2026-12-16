@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 90341880b895447adc83deb82e076330da6babe9..643c4875b3778cd400df44995187c54558dcbb2a 100644
+index 15ed25c2492498f3a6285b98bc01a94e04b047bc..6502ddca014ee9056ecc3910600f03fb067c18aa 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5458,13 +5458,21 @@ impl ThreadRequestProcessor {
+@@ -5528,13 +5528,21 @@ impl ThreadRequestProcessor {
          limit: Option<u32>,
          sort_direction: SortDirection,
      ) -> std::io::Result<LegacyHistoryWindow> {
@@ -27,7 +27,7 @@ index 90341880b895447adc83deb82e076330da6babe9..643c4875b3778cd400df44995187c545
                  has_older_reference: false,
              });
          }
-@@ -5511,7 +5519,10 @@ impl ThreadRequestProcessor {
+@@ -5581,7 +5589,10 @@ impl ThreadRequestProcessor {
          let mut partial_before_error = None;
          let mut last_successful_reference_limit: Option<usize> = None;
          loop {
@@ -39,7 +39,7 @@ index 90341880b895447adc83deb82e076330da6babe9..643c4875b3778cd400df44995187c545
                  Ok(materialized) => materialized,
                  Err(error) => {
                      if cursor.is_some()
-@@ -5523,7 +5534,10 @@ impl ThreadRequestProcessor {
+@@ -5593,7 +5604,10 @@ impl ThreadRequestProcessor {
                          let mut recovered = None;
                          while lower <= upper {
                              let reference_limit = lower + (upper - lower) / 2;
@@ -1040,7 +1040,7 @@ index 0000000000000000000000000000000000000000..153d83230741db3961d236c14a3af7ed
 +    }
 +}
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index 767a1e99224f3fc1d2964d4c79d93d5aead1c8fb..9226a6161f30a280670c5ee2a1364588670cd007 100644
+index 87e148f4696e7e0dcb056ee1e7aa661686a494af..d7107d3f02eaf912969ccc7114ce8781f88b825c 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
 @@ -8,6 +8,7 @@ use serde_json::Value;
@@ -1059,7 +1059,7 @@ index 767a1e99224f3fc1d2964d4c79d93d5aead1c8fb..9226a6161f30a280670c5ee2a1364588
  pub(crate) mod recorder;
  mod reference;
  mod reverse_jsonl_scanner;
-@@ -152,6 +154,8 @@ pub async fn materialize_rollout_for_reference(
+@@ -159,6 +161,8 @@ pub async fn materialize_rollout_for_reference(
  pub use config::Config;
  pub use config::RolloutConfig;
  pub use config::RolloutConfigView;

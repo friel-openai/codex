@@ -288,10 +288,10 @@ index f7023886e519b3b587b29948b32ed25bf9e4bbf4..b87695540d43a405b52e9d5d23aaa06e
      assert_eq!(
          refreshed
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 8214b2bad600e0596047a8dca533b523e994e9a2..91aa413262e4c163d7f838318749cfce188b1ccb 100644
+index 0f7f28fe94be0a70da9aebdc5fb32de06e68efef..2d1e93e18a6debc6c366bb40b605634399503509 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
-@@ -554,6 +554,10 @@ impl Session {
+@@ -558,6 +558,10 @@ impl Session {
          use codex_protocol::mcp::McpServerConnectionStatus;
 
          const STALE: &str = "thread or policy changed during Desktop MCP attach; retry resume";
@@ -302,7 +302,7 @@ index 8214b2bad600e0596047a8dca533b523e994e9a2..91aa413262e4c163d7f838318749cfce
          const UNAVAILABLE: &str =
              "Desktop MCP server could not be attached; check the local endpoint and retry resume";
          update.validate_reload(resolved)?;
-@@ -576,48 +580,87 @@ impl Session {
+@@ -580,48 +584,87 @@ impl Session {
          }) {
              return Err("Desktop MCP name is owned by another registration");
          }
@@ -417,7 +417,7 @@ index 8214b2bad600e0596047a8dca533b523e994e9a2..91aa413262e4c163d7f838318749cfce
              update.validate_reload(&refreshed_owner)?;
              &refreshed_owner
          } else {
-@@ -625,16 +668,7 @@ impl Session {
+@@ -629,16 +672,7 @@ impl Session {
          };
          {
              let mut state = self.state.lock().await;
@@ -435,7 +435,7 @@ index 8214b2bad600e0596047a8dca533b523e994e9a2..91aa413262e4c163d7f838318749cfce
              let active_policy = owner.config_layer_stack.cloud_config_binding();
              // The two bindings can share a lock. Hold only the fresh policy through publication.
              if active_policy.is_some_and(|policy| {
-@@ -654,8 +688,13 @@ impl Session {
+@@ -658,8 +692,13 @@ impl Session {
              }
              if !unchanged {
                  // Do not restore an older, more permissive registration if startup fails.
@@ -451,7 +451,7 @@ index 8214b2bad600e0596047a8dca533b523e994e9a2..91aa413262e4c163d7f838318749cfce
                  runtime.invalidate_resource_caches();
              }
              // Reuse healthy connections. A failed ordinary HTTP startup is not reusable,
-@@ -688,9 +727,13 @@ impl Session {
+@@ -692,9 +731,13 @@ impl Session {
          } else if registration.is_some_and(|server| server.config().enabled) {
              return Err(UNAVAILABLE);
          }

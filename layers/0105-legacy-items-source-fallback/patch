@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index b95c4d1f05cb5822b74e2d2c707dbbc5248bee3f..33bb107bf42d9da81aac31c75b4ce6a5de47a8f9 100644
+index 220b2889e6302879bce25cabd570fae0f194ce87..b636bc530ffa3dc8dbd37474651227c1d55d6a1d 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5346,24 +5346,31 @@ impl ThreadRequestProcessor {
+@@ -5421,24 +5421,31 @@ impl ThreadRequestProcessor {
              .await
              .contains(&thread_id);
          let fast_page = if !has_anchor {
@@ -49,10 +49,10 @@ index b95c4d1f05cb5822b74e2d2c707dbbc5248bee3f..33bb107bf42d9da81aac31c75b4ce6a5
              }
          } else {
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index 8858d1736289f12995befa7eabd3c47fa6a3e644..38219f485a5aabe4805c097df000f23470189763 100644
+index 20c1baf229d8daef5b1b14f69b52a6c5cbbcd974..680a849c82f23e80223b6aab6a252d9e8488cf15 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-@@ -2408,6 +2408,23 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
+@@ -2415,6 +2415,23 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
      let _: ThreadResumeResponse =
          timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(initial_resume)).await??;
 

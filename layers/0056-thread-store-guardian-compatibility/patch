@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 730b551a896304d2939f93b8ef58dcdb436179bf..f7b15e75163d817ca288a4e24c153ab7c8054e04 100644
+index 0d7c97539a1844cfa657fc9f8614aec7f0786f27..228d08f0acd998e82a8aa8d2313c839e4760f1ac 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4947,6 +4947,7 @@ impl ThreadRequestProcessor {
+@@ -5052,6 +5052,7 @@ impl ThreadRequestProcessor {
                      sort_direction: StoreSortDirection::Asc,
                      sort_key: StoreItemSortKey::CreatedAtOrdinal,
                      after_updated_at_ordinal: None,
@@ -10,7 +10,7 @@ index 730b551a896304d2939f93b8ef58dcdb436179bf..f7b15e75163d817ca288a4e24c153ab7
                  })
                  .await
                  .map_err(paginated_history_list_error)?
-@@ -5002,6 +5003,7 @@ impl ThreadRequestProcessor {
+@@ -5107,6 +5108,7 @@ impl ThreadRequestProcessor {
                      sort_direction: StoreSortDirection::Asc,
                      sort_key: StoreItemSortKey::CreatedAtOrdinal,
                      after_updated_at_ordinal: None,
@@ -388,10 +388,10 @@ index 59c7827851332d3cc3b9ca224785379d9357e095..d8966021c1f0132ceb5c28315689dc25
      preserve_certified_immutable_reference: bool,
  ) -> ThreadStoreResult<FrozenRolloutSegment> {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index a80c7ae43bd9dcd45e6770099bca7e5cb8fb232c..f0acb566d9f26cc7ba7ffdae9c63f99a0dece016 100644
+index ac56c147907f63876c1359eb16a0f9f324fac904..4819927205858169ddafec04ffa400f705fbb61c 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -183,6 +183,7 @@ pub(in crate::local) async fn resume_backwards_cursors(
+@@ -202,6 +202,7 @@ pub(in crate::local) async fn resume_backwards_cursors(
              sort_direction: crate::SortDirection::Desc,
              sort_key: crate::ItemSortKey::CreatedAtOrdinal,
              after_updated_at_ordinal: None,
@@ -400,10 +400,10 @@ index a80c7ae43bd9dcd45e6770099bca7e5cb8fb232c..f0acb566d9f26cc7ba7ffdae9c63f99a
      )
      .await?;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 214e0ea02bdb4645311626ac7dd9ea6fbbf0cce5..9b41d3753cf74b0ecc2bf6c275651e5aff666f3c 100644
+index 2ddc5f7904fb172f39f4c868128161315db92f14..454c917b016271d04af8db774f31b305a7fd6f85 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -3489,6 +3489,28 @@ async fn segmented_legacy_projection_pages_full_turn_items() {
+@@ -3634,6 +3634,28 @@ async fn segmented_legacy_projection_pages_full_turn_items() {
      assert_eq!(item_ids(&second_page), vec!["item-3"]);
      assert_eq!(second_page.items[0].started_at_ms, Some(13_100));
      assert_eq!(second_page.items[0].completed_at_ms, Some(13_200));
@@ -433,10 +433,10 @@ index 214e0ea02bdb4645311626ac7dd9ea6fbbf0cce5..9b41d3753cf74b0ecc2bf6c275651e5a
 
  #[tokio::test]
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index 3a5508a1ebb204f775323869e461bf8778d62db7..fed24e3be62fd9fc9b2789043fa9bf24fd5b0e05 100644
+index 4e5b72d55c28ff2739ece3165e6c8534158c0d26..6d61c7b224f928a3a4d27c6724dd4c3089fddc60 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -293,11 +293,17 @@ WHERE thread_id =
+@@ -389,11 +389,17 @@ WHERE thread_id =
   )
          "#,
      );
@@ -455,7 +455,7 @@ index 3a5508a1ebb204f775323869e461bf8778d62db7..fed24e3be62fd9fc9b2789043fa9bf24
      );
      let rows = query
          .build()
-@@ -322,6 +328,15 @@ pub(super) async fn page_indexed_item_rows(
+@@ -418,6 +424,15 @@ pub(super) async fn page_indexed_item_rows(
      rollout_id: RolloutId,
      params: &ListItemsParams,
  ) -> ThreadStoreResult<SegmentPage<StoredThreadItemRow>> {
@@ -471,7 +471,7 @@ index 3a5508a1ebb204f775323869e461bf8778d62db7..fed24e3be62fd9fc9b2789043fa9bf24
      let scope = CursorScope::ItemsByCreatedAtOrdinal;
      let cursor = if let Some((turn_id, item_id)) = item_anchor(params)? {
          let ordinal = sqlx::query_scalar::<_, i64>(
-@@ -363,11 +378,17 @@ WHERE thread_id =
+@@ -459,11 +474,17 @@ WHERE thread_id =
      if let Some(turn_id) = params.turn_id.as_deref() {
          query.push(" AND turn_id = ").push_bind(turn_id);
      }
@@ -490,7 +490,7 @@ index 3a5508a1ebb204f775323869e461bf8778d62db7..fed24e3be62fd9fc9b2789043fa9bf24
      );
      let rows = query
          .build()
-@@ -896,7 +917,9 @@ fn item_anchor(params: &ListItemsParams) -> ThreadStoreResult<Option<(&str, &str
+@@ -992,7 +1013,9 @@ fn item_anchor(params: &ListItemsParams) -> ThreadStoreResult<Option<(&str, &str
      let Some(ListItemsPosition::ItemAnchor { item_id }) = params.position.as_ref() else {
          return Ok(None);
      };

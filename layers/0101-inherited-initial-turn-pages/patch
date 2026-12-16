@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 69296b6f5e7f6cc8cad4ae7116c332c222df17e8..f09781066b4b72be50597a2e76f232d7ea70eb20 100644
+index 465d09f360ed5c62813514fb1c34d97178c890c3..40f61ed82eb9df2391f543bf4548b9bee3cc6411 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -401,22 +401,24 @@ async fn source_backed_turns(
+@@ -420,22 +420,24 @@ async fn source_backed_turns(
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);

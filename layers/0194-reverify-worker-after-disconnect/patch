@@ -90,10 +90,10 @@ index e9b650501652a6356388fb3fbce6884bbae847bd..a184220309ca77be3efe145896f4b067
              return false;
          }
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 27c06ad0d3ef6de1fa2581f44c1c69c23f9df7c6..8e91972cef9eb349acf66b10aa728c6d7ca0110a 100644
+index a8bebda0f462fe5a5b6aeee6076404249c10c63b..25a75182629f51b59dd7c4cb7bb3cea55144f509 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -3055,6 +3055,22 @@ impl TurnEnvironmentState {
+@@ -3071,6 +3071,22 @@ impl TurnEnvironmentState {
              .map(|recovery| &recovery.rejection)
      }
 

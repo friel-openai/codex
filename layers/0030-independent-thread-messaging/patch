@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/src/extensions.rs b/codex-rs/app-server/src/extensions.rs
-index 518ea714982fcd33dc00ca61077f185a1b70a330..aa13692cf7fdca768c3e58fbe65ed59b4b94ed37 100644
+index cd975480ca56adb93cfca1f9bf921bc870a57295..a5e325ccad5dc0a522d2331d3d9ca345bd48f8bb 100644
 --- a/codex-rs/app-server/src/extensions.rs
 +++ b/codex-rs/app-server/src/extensions.rs
 @@ -92,6 +92,7 @@ pub(crate) fn thread_extensions(
@@ -11,7 +11,7 @@ index 518ea714982fcd33dc00ca61077f185a1b70a330..aa13692cf7fdca768c3e58fbe65ed59b
          codex_goal_extension::install_with_backend(
              &mut builder,
 diff --git a/codex-rs/core/src/compact.rs b/codex-rs/core/src/compact.rs
-index f7c5e98f57855854226abd503d04acbe269aa640..50b35a2964db4fa23e5dada15217f5e084e8697d 100644
+index 6745cfe53da4489132d8e58008a1293d95353a0b..8576c6d1f9b00695cc7f07e5804cc286dd6db576 100644
 --- a/codex-rs/core/src/compact.rs
 +++ b/codex-rs/core/src/compact.rs
 @@ -23,6 +23,8 @@ use crate::hook_runtime::PostCompactHookOutcome;
@@ -23,7 +23,7 @@ index f7c5e98f57855854226abd503d04acbe269aa640..50b35a2964db4fa23e5dada15217f5e0
  use crate::responses_metadata::CodexResponsesMetadata;
  use crate::responses_metadata::CompactionTurnMetadata;
  use crate::responses_retry::ResponsesStreamRequest;
-@@ -489,6 +491,7 @@ async fn run_compact_task_inner_impl(
+@@ -490,6 +492,7 @@ async fn run_compact_task_inner_impl(
      let summary_text = format!("{SUMMARY_PREFIX}\n{summary_suffix}");
 
      let mut new_history = build_compacted_history(&history_snapshot, &summary_text);
@@ -82,7 +82,7 @@ index c1dde7d9d67c56b070e28448485c4afe392f849b..21b1bf6aa17c2403f5488872cfe493b4
  fn rewritten_output_preserves_harness_metadata() {
      let envelope = ResponseItemEnvelope {
 diff --git a/codex-rs/core/src/compact_remote_v2.rs b/codex-rs/core/src/compact_remote_v2.rs
-index d5c985bf093d758af5a47d7afda4d1ab1cc2c52c..8e1efc4a1abf87dfa3031f2646121c8c9bc9e0a8 100644
+index 34542cbb5c76432cf14573fca3b49734197b4189..d85543eb6b36ba35adfa2fbd5f2f18f1f1460f60 100644
 --- a/codex-rs/core/src/compact_remote_v2.rs
 +++ b/codex-rs/core/src/compact_remote_v2.rs
 @@ -19,6 +19,7 @@ use crate::compact::CompactionAnalyticsAttempt;
@@ -94,7 +94,7 @@ index d5c985bf093d758af5a47d7afda4d1ab1cc2c52c..8e1efc4a1abf87dfa3031f2646121c8c
  use crate::compact_model_fallback::record_model_fallback;
  use crate::compact_model_fallback::should_retry_with_current_model;
 diff --git a/codex-rs/core/src/compact_remote_v2_installation.rs b/codex-rs/core/src/compact_remote_v2_installation.rs
-index f0f3dcb97c8be731f389fb9a4b7bf17c63c69c49..da9b2e0ff82fbcbcc99e98b6d448cc789ad889a8 100644
+index 82d842a5888af6ce31c188ce08ea2b89a7036c8e..865400d1ee53f23a9460227647b1e12f2d1585d8 100644
 --- a/codex-rs/core/src/compact_remote_v2_installation.rs
 +++ b/codex-rs/core/src/compact_remote_v2_installation.rs
 @@ -227,18 +227,19 @@ async fn build_and_install_compaction(
@@ -129,10 +129,10 @@ index f0f3dcb97c8be731f389fb9a4b7bf17c63c69c49..da9b2e0ff82fbcbcc99e98b6d448cc78
              previous_items,
              &mut compacted_history,
 diff --git a/codex-rs/core/src/context_manager/history.rs b/codex-rs/core/src/context_manager/history.rs
-index 33c8650b843b555eb8b4c85403910a3168d5a137..fddd8410d3259db89d7accca7d4811bd5927b75c 100644
+index ce6cf69a31426ae95c311cb5b8dd3824cc748734..ed4dca5a4844c93f923cb823b022a686c9b0d043 100644
 --- a/codex-rs/core/src/context_manager/history.rs
 +++ b/codex-rs/core/src/context_manager/history.rs
-@@ -844,6 +844,11 @@ impl ContextManager {
+@@ -841,6 +841,11 @@ impl ContextManager {
          metadata: Option<&CodexHarnessMetadata>,
          policy: TruncationPolicy,
      ) -> ResponseItem {
@@ -1190,7 +1190,7 @@ index 0000000000000000000000000000000000000000..ec21030fe941b331d166492ba9bc1c92
 +    assert!(!is_independent_thread_message(&message.item));
 +}
 diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
-index ca93179d5488ceda5b6cd64b809d4f90d877ef99..0fac1a1380dd44f9292ee9dd81137958a25fc9f9 100644
+index 718179eeaa77f4937d5819117c0955c5469dbf70..3935c61bd032fe8d513cc746d7ca5f6ad55a2cb7 100644
 --- a/codex-rs/core/src/lib.rs
 +++ b/codex-rs/core/src/lib.rs
 @@ -102,6 +102,8 @@ pub use rollout_budget::RolloutBudget;
@@ -1203,10 +1203,10 @@ index ca93179d5488ceda5b6cd64b809d4f90d877ef99..0fac1a1380dd44f9292ee9dd81137958
  mod code_mode_host;
  mod codex_delegate;
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index ad6e93a70d05400778ca9aa9231e671ee034cea0..67a011315c8e79646d344668c05786e55b169e10 100644
+index d46b2ba4b557e4bf4d2939b7cf8466a20c5deaed..0cdfff75ca9ad021054a20b9b033a1fae87141bd 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -5907,6 +5907,7 @@ impl Session {
+@@ -6067,6 +6067,7 @@ impl Session {
              executor_hook_sources,
              mcp,
              required_mcp_servers: required_servers.to_vec(),
@@ -1238,10 +1238,10 @@ index 8a91805a6d6750490bc7e612ef9e35a6396ac02b..71f651a088fe7e1bc667f0b18545d42a
      pub(crate) tool_router: Arc<ToolRouter>,
      /// The canonical AGENTS.md value observed with this environment snapshot.
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 726e90af92694c7f773a9c7a1389d888c3d06872..6b2cf49f6f1ecfcadc26e4bb5e610622e1a6a5c8 100644
+index fd3ff7d780bb5ce412f66749ade9b7b1ff4cec78..47966478835d1388eb08ca69c442352f18dbef65 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -342,6 +342,7 @@ impl StepContext {
+@@ -347,6 +347,7 @@ impl StepContext {
                  &turn.config,
              ))),
              required_mcp_servers: Vec::new(),
@@ -1250,11 +1250,11 @@ index 726e90af92694c7f773a9c7a1389d888c3d06872..6b2cf49f6f1ecfcadc26e4bb5e610622
                  ToolRegistry::empty_for_test(),
                  Vec::new(),
 diff --git a/codex-rs/core/src/tools/spec_plan.rs b/codex-rs/core/src/tools/spec_plan.rs
-index 3606fd234cbc890d254836a66314dc5e2e24126c..1ae4d30e8946ccf21407493d2261df91e2362be3 100644
+index 13fe093e6d96eeba789c7c840de8df90b4d7d547..c275a170dacfd8f136bfc564b872c2c373126ddf 100644
 --- a/codex-rs/core/src/tools/spec_plan.rs
 +++ b/codex-rs/core/src/tools/spec_plan.rs
-@@ -211,6 +211,8 @@ pub(crate) fn build_tool_router(
-     let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&tool_policy));
+@@ -230,6 +230,8 @@ pub(crate) fn build_tool_router(
+     };
      add_core_tool_sources(&context, &mut registry);
 
 +    crate::independent_thread::register(session, turn_context, &mut registry);

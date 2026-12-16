@@ -239,10 +239,10 @@ index e85f6037d6f540fb917dc3d45e1a30ad717cbf50..5c168db87a51267da4faf21fa1f9fb03
  async fn guardian_refresh_reports_a_suspended_live_update() -> anyhow::Result<()> {
      struct TestPolicyLoader {
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 29a5a614c0d1b268062301348a297470384ca0a2..6616fc9beb6865c797d0f57c685e51c185c5ff5c 100644
+index 78148c1dc726d87f880fb684cda24e1dbce1434f..6dc934daec54635e75083af8973a30e9d6d48654 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
-@@ -546,6 +546,7 @@ impl Session {
+@@ -550,6 +550,7 @@ impl Session {
          resolved: &Config,
      ) -> Result<(), &'static str> {
          use crate::config::DesktopMcpUpdate;
@@ -250,7 +250,7 @@ index 29a5a614c0d1b268062301348a297470384ca0a2..6616fc9beb6865c797d0f57c685e51c1
          use codex_protocol::mcp::McpServerConnectionStatus;
 
          const STALE: &str = "thread or policy changed during Desktop MCP attach; retry resume";
-@@ -582,33 +583,66 @@ impl Session {
+@@ -586,33 +587,66 @@ impl Session {
          } else {
              !enabled && unchanged && previous.is_none_or(|server| !server.config().enabled)
          };
@@ -327,7 +327,7 @@ index 29a5a614c0d1b268062301348a297470384ca0a2..6616fc9beb6865c797d0f57c685e51c1
                  return Err(STALE);
              }
              if ready && !self.mcp_refresh.is_pending() {
-@@ -650,11 +684,7 @@ impl Session {
+@@ -654,11 +688,7 @@ impl Session {
          } else if registration.is_some_and(|server| server.config().enabled) {
              return Err(UNAVAILABLE);
          }

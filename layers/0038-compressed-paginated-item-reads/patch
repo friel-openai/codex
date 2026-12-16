@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index cbd7e654308eecccb70e2a874fe93aec8d55977c..e0de6ac54235afeb9233ac24801c22c156d1b4c8 100644
+index f3f8b7c4eadd1e9e374ab6754cccef2e02e02dd6..fe4c00a27c7bf7b33c9584c0e4751ec13542f016 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -118,9 +118,19 @@ struct LegacyRolloutGeneration {
+@@ -124,9 +124,19 @@ struct LegacyRolloutGeneration {
 
  impl LegacyRolloutGeneration {
      async fn capture(path: &Path) -> std::io::Result<Self> {
@@ -24,7 +24,7 @@ index cbd7e654308eecccb70e2a874fe93aec8d55977c..e0de6ac54235afeb9233ac24801c22c1
              len: metadata.len(),
              modified_at: metadata.modified().ok(),
              #[cfg(unix)]
-@@ -5396,7 +5406,14 @@ impl ThreadRequestProcessor {
+@@ -5466,7 +5476,14 @@ impl ThreadRequestProcessor {
          let page_size = thread_turns_page_size(limit);
 
          tokio::task::spawn_blocking(move || {
@@ -41,10 +41,10 @@ index cbd7e654308eecccb70e2a874fe93aec8d55977c..e0de6ac54235afeb9233ac24801c22c1
              let mut started_turns = 0;
 
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index edbe4ef48ce45af2f92c0456ea911a0b001f0f89..fc459f83269b9dac017827c307abd0a05e8f9dd2 100644
+index 7fb8101fe736cdf2f2f64dfc37de93777cf45e50..f1b8f797af64109bb23da4f65ee17417057537e8 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-@@ -608,6 +608,75 @@ async fn paginated_stored_thread_reads_unprojected_turns_through_read_apis() ->
+@@ -612,6 +612,75 @@ async fn paginated_stored_thread_reads_unprojected_turns_through_read_apis() ->
      Ok(())
  }
 

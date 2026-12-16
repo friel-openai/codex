@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index c763bd74bfecbd5763c29a1c675be93d971b87ab..2db63e58c765e5990d0cc23b1b7cd1a3ba237670 100644
+index 5961883404b888e46bb6e7dc5e9782fc7fc44b43..43bbc7a87885c25a4479806fab0ab70ebdfc468c 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -496,13 +496,14 @@ impl DefaultSecondaryEnvironment {
@@ -68,7 +68,7 @@ index c763bd74bfecbd5763c29a1c675be93d971b87ab..2db63e58c765e5990d0cc23b1b7cd1a3
      /// Existing children must not keep a more permissive inherited configuration.
      pub(crate) fn revoke_inherited_authority(&self) {
          let mut authority = self
-@@ -3264,6 +3288,8 @@ pub(crate) struct InheritedDefaultSecondary {
+@@ -3280,6 +3304,8 @@ pub(crate) struct InheritedDefaultSecondary {
      selection: TurnEnvironmentSelection,
      authority: CancellationToken,
      eviction_transfer: Option<Arc<EvictionAuthorityTransfer>>,
@@ -77,7 +77,7 @@ index c763bd74bfecbd5763c29a1c675be93d971b87ab..2db63e58c765e5990d0cc23b1b7cd1a3
      // Retain the worker restriction across descendant and eviction snapshots.
      worker_permission_profile: Option<PermissionProfileSnapshot>,
  }
-@@ -3323,6 +3349,7 @@ impl InheritedDefaultSecondary {
+@@ -3339,6 +3365,7 @@ impl InheritedDefaultSecondary {
              selection,
              authority,
              eviction_transfer: None,
@@ -85,7 +85,7 @@ index c763bd74bfecbd5763c29a1c675be93d971b87ab..2db63e58c765e5990d0cc23b1b7cd1a3
          }
      }
 
-@@ -3348,6 +3375,7 @@ impl InheritedDefaultSecondary {
+@@ -3364,6 +3391,7 @@ impl InheritedDefaultSecondary {
          });
          Some(Self {
              worker_permission_profile: original.worker_permission_profile.clone(),
@@ -93,7 +93,7 @@ index c763bd74bfecbd5763c29a1c675be93d971b87ab..2db63e58c765e5990d0cc23b1b7cd1a3
              original,
              selection,
              authority,
-@@ -3646,6 +3674,37 @@ impl TurnEnvironmentSnapshot {
+@@ -3662,6 +3690,37 @@ impl TurnEnvironmentSnapshot {
          true
      }
 
@@ -131,7 +131,7 @@ index c763bd74bfecbd5763c29a1c675be93d971b87ab..2db63e58c765e5990d0cc23b1b7cd1a3
      /// Derives independent child verifiers bounded by the parent's captured configuration.
      pub(crate) fn child_default_secondaries(
          &self,
-@@ -3736,6 +3795,7 @@ impl TurnEnvironmentSnapshot {
+@@ -3752,6 +3811,7 @@ impl TurnEnvironmentSnapshot {
                      .map(|transfer| Arc::clone(&transfer.owner));
                  child.eviction_authority = Some(policy);
                  child.owns_registration_capture = false;
@@ -221,10 +221,10 @@ index 4a6002af38d1db77f2ca75ee756da6e1f35aff3b..a90babc9d5e5fe87b1e6d63167c21682
      EnvironmentConfig {
          environment_hooks: Default::default(),
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 275e9d582fa9c6f2bcbd38391f63840cf3a4f226..c8b5f879e4b61b39a04cbd21cba4213153eca427 100644
+index 71c1ac0cc19dbde0f18cadcf54f1ca1c07234028..ddd272e89c3014c2ace911071c63af2a950a3094 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -3113,6 +3113,17 @@ impl ThreadManager {
+@@ -3150,6 +3150,17 @@ impl ThreadManager {
          options.initial_history = history;
          let inherited_selection = options.environments.is_none();
          options.environments = options.environments.or(environments);

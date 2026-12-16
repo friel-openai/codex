@@ -231,7 +231,7 @@ index 9999704a0b0d4a2b5a3a2e9eff7d844f34b68137..2912f531c22fb496fa2daba69cd39f9a
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json
-index 59662b666f18902139a3ba9da50715b0890d68e4..6b55c5a3d197b7d9c4a789b8a7f4e6253fd79aa3 100644
+index 708989e39e9e5c0ebb6e4a07740c72fe38a3a703..201fb0f436dd21a2053ed0ec666ff73f4d974c6d 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ReviewStartResponse.json
 @@ -137,6 +137,9 @@
@@ -244,7 +244,7 @@ index 59662b666f18902139a3ba9da50715b0890d68e4..6b55c5a3d197b7d9c4a789b8a7f4e625
      "AnswerAnnotation": {
        "oneOf": [
          {
-@@ -926,6 +929,70 @@
+@@ -927,6 +930,70 @@
        ],
        "type": "object"
      },
@@ -315,7 +315,7 @@ index 59662b666f18902139a3ba9da50715b0890d68e4..6b55c5a3d197b7d9c4a789b8a7f4e625
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1455,6 +1522,30 @@
+@@ -1456,6 +1523,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -484,10 +484,10 @@ index 0dacc1c3a35a461e5f2b68d4f3dcf20ae2b05254..7509beaae81703701e2b00fa44ea16d0
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadSearchPartialNotification.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadSearchPartialNotification.json
-index c099ae74d7a9e3d5080112204c576ef155bf1ae3..0aa59e06c57f007c63a5ea4ae7deffdecc41b4be 100644
+index 6436c2fec056a854ca31cd7f77732d47bf249b11..98ef74e2965dd34bda649aa370616096df527aad 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadSearchPartialNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadSearchPartialNotification.json
-@@ -952,6 +952,70 @@
+@@ -953,6 +953,70 @@
        ],
        "type": "object"
      },
@@ -558,7 +558,7 @@ index c099ae74d7a9e3d5080112204c576ef155bf1ae3..0aa59e06c57f007c63a5ea4ae7deffde
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1527,7 +1591,7 @@
+@@ -1528,7 +1592,7 @@
            ]
          },
          "parentThreadId": {
@@ -567,7 +567,7 @@ index c099ae74d7a9e3d5080112204c576ef155bf1ae3..0aa59e06c57f007c63a5ea4ae7deffde
            "type": [
              "string",
              "null"
-@@ -1871,6 +1935,30 @@
+@@ -1872,6 +1936,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -598,144 +598,7 @@ index c099ae74d7a9e3d5080112204c576ef155bf1ae3..0aa59e06c57f007c63a5ea4ae7deffde
          {
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
-@@ -2267,6 +2355,20 @@
-               ],
-               "description": "Reasoning effort requested for the spawned agent, when applicable."
-             },
-+            "receiverAgentNickname": {
-+              "description": "Nickname for the single receiver agent when the source event reports one.",
-+              "type": [
-+                "string",
-+                "null"
-+              ]
-+            },
-+            "receiverAgentRole": {
-+              "description": "Role for the single receiver agent when the source event reports one.",
-+              "type": [
-+                "string",
-+                "null"
-+              ]
-+            },
-             "receiverThreadIds": {
-               "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
-               "items": {
-diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadTurnsListResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadTurnsListResponse.json
-index 931b1eb4c494cce8546654012c137d3cec1f3dcd..c43273cc16d6adbdcbee9be8be65d2faed53f373 100644
---- a/codex-rs/app-server-protocol/schema/json/v2/ThreadTurnsListResponse.json
-+++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadTurnsListResponse.json
-@@ -137,6 +137,9 @@
-       ],
-       "type": "object"
-     },
-+    "AgentPath": {
-+      "type": "string"
-+    },
-     "AnswerAnnotation": {
-       "oneOf": [
-         {
-@@ -926,6 +929,70 @@
-       ],
-       "type": "object"
-     },
-+    "InterAgentCommunication": {
-+      "properties": {
-+        "author": {
-+          "$ref": "#/definitions/AgentPath"
-+        },
-+        "content": {
-+          "type": "string"
-+        },
-+        "encrypted_content": {
-+          "type": [
-+            "string",
-+            "null"
-+          ]
-+        },
-+        "id": {
-+          "type": [
-+            "string",
-+            "null"
-+          ]
-+        },
-+        "internal_chat_message_metadata_passthrough": {
-+          "anyOf": [
-+            {
-+              "$ref": "#/definitions/InternalChatMessageMetadataPassthrough"
-+            },
-+            {
-+              "type": "null"
-+            }
-+          ]
-+        },
-+        "other_recipients": {
-+          "default": [],
-+          "items": {
-+            "$ref": "#/definitions/AgentPath"
-+          },
-+          "type": "array"
-+        },
-+        "recipient": {
-+          "$ref": "#/definitions/AgentPath"
-+        },
-+        "trigger_turn": {
-+          "type": "boolean"
-+        }
-+      },
-+      "required": [
-+        "author",
-+        "content",
-+        "recipient",
-+        "trigger_turn"
-+      ],
-+      "type": "object"
-+    },
-+    "InternalChatMessageMetadataPassthrough": {
-+      "description": "Internal Responses API passthrough metadata copied into underlying chat messages.\n\nResponses API strongly types this payload. Do not modify it without first getting API approval and making the corresponding Responses API change.",
-+      "properties": {
-+        "turn_id": {
-+          "type": [
-+            "string",
-+            "null"
-+          ]
-+        }
-+      },
-+      "type": "object"
-+    },
-     "LegacyAppPathString": {
-       "type": "string"
-     },
-@@ -1455,6 +1522,30 @@
-           "title": "FunctionCallOutputThreadItem",
-           "type": "object"
-         },
-+        {
-+          "properties": {
-+            "communication": {
-+              "$ref": "#/definitions/InterAgentCommunication"
-+            },
-+            "id": {
-+              "type": "string"
-+            },
-+            "type": {
-+              "enum": [
-+                "interAgentCommunication"
-+              ],
-+              "title": "InterAgentCommunicationThreadItemType",
-+              "type": "string"
-+            }
-+          },
-+          "required": [
-+            "communication",
-+            "id",
-+            "type"
-+          ],
-+          "title": "InterAgentCommunicationThreadItem",
-+          "type": "object"
-+        },
-         {
-           "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
-           "properties": {
-@@ -1851,6 +1942,20 @@
+@@ -2268,6 +2356,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -757,7 +620,7 @@ index 931b1eb4c494cce8546654012c137d3cec1f3dcd..c43273cc16d6adbdcbee9be8be65d2fa
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json
-index 7533a863b370f50400e5c40aa976a9129828eee2..4168a3d04fd6614cb690c00ab46292697a179950 100644
+index 4076822d4784f49368790621a76338a92d92a38b..5a99ec241af123b5dd2c15673a51998aee81978b 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/TurnCompletedNotification.json
 @@ -137,6 +137,9 @@
@@ -770,7 +633,7 @@ index 7533a863b370f50400e5c40aa976a9129828eee2..4168a3d04fd6614cb690c00ab4629269
      "AnswerAnnotation": {
        "oneOf": [
          {
-@@ -926,6 +929,70 @@
+@@ -927,6 +930,70 @@
        ],
        "type": "object"
      },
@@ -841,7 +704,7 @@ index 7533a863b370f50400e5c40aa976a9129828eee2..4168a3d04fd6614cb690c00ab4629269
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1455,6 +1522,30 @@
+@@ -1456,6 +1523,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -873,7 +736,7 @@ index 7533a863b370f50400e5c40aa976a9129828eee2..4168a3d04fd6614cb690c00ab4629269
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json b/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json
-index 67934da4e4726eabcca7395103403db001e793e7..4266fccb88cc7db67caba29a42c8b94c431b4393 100644
+index 63949e007da629da6fb93f6f49a69f02fad78ef9..3056df7280eb524dc5f9077b1762d8d7c9e71a88 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/TurnStartResponse.json
 @@ -137,6 +137,9 @@
@@ -886,7 +749,7 @@ index 67934da4e4726eabcca7395103403db001e793e7..4266fccb88cc7db67caba29a42c8b94c
      "AnswerAnnotation": {
        "oneOf": [
          {
-@@ -926,6 +929,70 @@
+@@ -927,6 +930,70 @@
        ],
        "type": "object"
      },
@@ -957,7 +820,7 @@ index 67934da4e4726eabcca7395103403db001e793e7..4266fccb88cc7db67caba29a42c8b94c
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1455,6 +1522,30 @@
+@@ -1456,6 +1523,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -989,7 +852,7 @@ index 67934da4e4726eabcca7395103403db001e793e7..4266fccb88cc7db67caba29a42c8b94c
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json
-index 760051aa90c88fb6606e913c506db4a2f40b884f..be8472dea8379f3791d50e22918cb2ef7e870664 100644
+index 77ed20a3af84f099390722e8afb7842a96b79087..136f3823af5321d2aed576865b99c7842ce84687 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/TurnStartedNotification.json
 @@ -137,6 +137,9 @@
@@ -1002,7 +865,7 @@ index 760051aa90c88fb6606e913c506db4a2f40b884f..be8472dea8379f3791d50e22918cb2ef
      "AnswerAnnotation": {
        "oneOf": [
          {
-@@ -926,6 +929,70 @@
+@@ -927,6 +930,70 @@
        ],
        "type": "object"
      },
@@ -1073,7 +936,7 @@ index 760051aa90c88fb6606e913c506db4a2f40b884f..be8472dea8379f3791d50e22918cb2ef
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1455,6 +1522,30 @@
+@@ -1456,6 +1523,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },

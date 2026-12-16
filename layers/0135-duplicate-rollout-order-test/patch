@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index ce9a0dd4f073a3185efa643fc11fcd98b2546d99..ed13445d50fd07ae82ce830bef0035189d3ac450 100644
+index 88a8f2fc36e81db1ac1bf2b63280b9d433823891..e9f6619210fe856b5b9cd18a8ebad27381c52b18 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -6283,6 +6283,8 @@ async fn source_index_survives_append_during_revalidation() {
+@@ -6428,6 +6428,8 @@ async fn source_index_survives_append_during_revalidation() {
  async fn source_index_rechecks_paths_after_unrelated_directory_changes() {
      let (home, store, thread_id, _root, _cursor) = source_item_race_fixture().await;
      let sessions = home.path().join("sessions");
@@ -11,7 +11,7 @@ index ce9a0dd4f073a3185efa643fc11fcd98b2546d99..ed13445d50fd07ae82ce830bef003518
      let (graph, scan) = uncertified_items::indexed_sources(&store, thread_id)
          .await
          .unwrap()
-@@ -6290,6 +6292,15 @@ async fn source_index_rechecks_paths_after_unrelated_directory_changes() {
+@@ -6435,6 +6437,15 @@ async fn source_index_rechecks_paths_after_unrelated_directory_changes() {
 
      for (new_entry, expect_current) in [
          (sessions.join("unrelated-file"), true),

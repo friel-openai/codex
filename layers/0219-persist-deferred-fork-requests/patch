@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 8cfa936870aab0d33be623d9de9a24ee6ef9c33a..c763bd74bfecbd5763c29a1c675be93d971b87ab 100644
+index b65499d1d76711da6a1f3fabc705340ffa020111..5961883404b888e46bb6e7dc5e9782fc7fc44b43 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -490,6 +490,23 @@ impl DefaultSecondaryEnvironment {
@@ -27,10 +27,10 @@ index 8cfa936870aab0d33be623d9de9a24ee6ef9c33a..c763bd74bfecbd5763c29a1c675be93d
          match self {
              Self::Ready(original) => {
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 3494197e776e985ceb6538efdb9d6f37a4466d74..66090ace3c822bc282946d239d490304b79706f8 100644
+index c38b11f6d9cc0a178bffbb1979ce2cb59024874c..6fd576d3ced1146e90ee7b3fa58e5f9d7106f0ca 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -407,6 +407,27 @@ impl SessionConfiguration {
+@@ -408,6 +408,27 @@ impl SessionConfiguration {
          }
      }
 
@@ -58,7 +58,7 @@ index 3494197e776e985ceb6538efdb9d6f37a4466d74..66090ace3c822bc282946d239d490304
      /// Captures thread-owned settings for persistence and resume.
      pub(super) fn thread_settings_snapshot(
          &self,
-@@ -419,9 +440,10 @@ impl SessionConfiguration {
+@@ -420,9 +441,10 @@ impl SessionConfiguration {
              .map(|mut environment| {
                  // Do not persist a temporary refusal as a new saved executor policy.
                  if environment.config == EnvironmentConfigState::StartupUnavailable
@@ -71,10 +71,10 @@ index 3494197e776e985ceb6538efdb9d6f37a4466d74..66090ace3c822bc282946d239d490304
                      environment.config = EnvironmentConfigState::FromThread;
                  }
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 67d977993e154513103669f81f440520f2c1b564..13deaae24c135433bf937c8bb45b2bbb58249001 100644
+index ed66e93797610c63d4fcbed75753995656050626..2ca4bd800ec9dad9f45cdf04e9dfd3681b5fdb34 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -8693,6 +8693,69 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
+@@ -8702,6 +8702,69 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
      );
  }
 

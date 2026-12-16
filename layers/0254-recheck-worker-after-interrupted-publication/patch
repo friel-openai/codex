@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index df6667423369fa570e9d8a33a8cea34913f701af..0462d406e46a76225a0e80e8385a321f62ae8924 100644
+index 4845b23200ced1624551618bd24eb4183d893881..fdd86f4cffd0f46e2950ffee89df3c3c311c5c09 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -2519,6 +2519,35 @@ impl ThreadEnvironments {
+@@ -2535,6 +2535,35 @@ impl ThreadEnvironments {
              .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
      }
 
@@ -38,7 +38,7 @@ index df6667423369fa570e9d8a33a8cea34913f701af..0462d406e46a76225a0e80e8385a321f
      /// An interrupted discovery or publication invalidates this view, not the
      /// original selection. A later explicit request must verify from scratch.
      pub(crate) fn revoke_failed_discovery(&self, recovery: &Arc<InitialTurnEnvironmentRecovery>) {
-@@ -2535,7 +2564,7 @@ impl ThreadEnvironments {
+@@ -2551,7 +2580,7 @@ impl ThreadEnvironments {
                              .as_ref()
                              .is_some_and(|current| Arc::ptr_eq(current, recovery))
                      }) && admission.matches_initial_rejection(&state)

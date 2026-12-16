@@ -1,5 +1,5 @@
 diff --git a/codex-rs/codex-mcp/src/connection_manager_tests.rs b/codex-rs/codex-mcp/src/connection_manager_tests.rs
-index 2075b8d252ccf6ee7db327067e54012a8c6486d1..1b198b1a62834b36c8625768edf9c0accdb098ed 100644
+index 80cccda97bea6b64f34839923ce6cadf80c07776..397c531a90bcbdfea832722896df81b4f04c01de 100644
 --- a/codex-rs/codex-mcp/src/connection_manager_tests.rs
 +++ b/codex-rs/codex-mcp/src/connection_manager_tests.rs
 @@ -8,6 +8,7 @@ mod startup_wait_tests;
@@ -10,7 +10,7 @@ index 2075b8d252ccf6ee7db327067e54012a8c6486d1..1b198b1a62834b36c8625768edf9c0ac
  use crate::elicitation::ElicitationLifecycle;
  use crate::elicitation::ElicitationRequestManager;
  use crate::elicitation::ElicitationRequestRouter;
-@@ -3748,6 +3749,77 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
+@@ -3780,6 +3781,77 @@ async fn capture_binding_skips_pending_optional_servers_after_configured_shared_
      );
  }
 
@@ -88,7 +88,7 @@ index 2075b8d252ccf6ee7db327067e54012a8c6486d1..1b198b1a62834b36c8625768edf9c0ac
  #[tokio::test(start_paused = true)]
  async fn capture_binding_waits_for_optional_startup_when_shared_grace_is_disabled() {
      let approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
-@@ -7013,6 +7085,305 @@ fn start_early_ema_request(
+@@ -7045,6 +7117,305 @@ fn start_early_ema_request(
      })
  }
 
@@ -395,7 +395,7 @@ index 2075b8d252ccf6ee7db327067e54012a8c6486d1..1b198b1a62834b36c8625768edf9c0ac
  async fn early_ema_request_uses_initializer_route_across_refresh() -> anyhow::Result<()> {
      let owner = Arc::new(OnceLock::new());
 diff --git a/codex-rs/codex-mcp/src/connection_pool.rs b/codex-rs/codex-mcp/src/connection_pool.rs
-index 7396317b0738568a8fc316b8779c2bec8b9e9da0..02484a55fa2da4e01fa7bb62091c33b5fc684762 100644
+index e62a90bd7f038d27f7b2f377e601d8d40a2600ca..68eb8d5ad40e12691e8d5ad383e0fcc44699d500 100644
 --- a/codex-rs/codex-mcp/src/connection_pool.rs
 +++ b/codex-rs/codex-mcp/src/connection_pool.rs
 @@ -306,9 +306,21 @@ struct SharedConnection {
@@ -514,7 +514,7 @@ index 7396317b0738568a8fc316b8779c2bec8b9e9da0..02484a55fa2da4e01fa7bb62091c33b5
                              Err(anyhow!("MCP session route closed"))
                          }
                          value = operation(task_client.clone()) => Ok(value),
-@@ -3411,6 +3467,39 @@ impl McpConnectionLease {
+@@ -3405,6 +3461,39 @@ impl McpConnectionLease {
          self.inner.slot.current().client.cancel_token.clone()
      }
 
