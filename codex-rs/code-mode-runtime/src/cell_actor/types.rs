@@ -3,10 +3,15 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::task::Context;
+use std::task::Poll;
 use tokio::time::Instant;
 
 use codex_code_mode_protocol::CodeModeToolResult;
 use serde_json::Value as JsonValue;
+use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::Semaphore;
+use tokio::sync::TryAcquireError;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -60,21 +65,52 @@ pub(crate) trait CellHost: Send + Sync + 'static {
         cell_state: Arc<CellState>,
     ) -> impl Future<Output = CompletionCommit> + Send;
 
+    fn deliver_completion(
+        &self,
+        cell_state: &Arc<CellState>,
+        response_tx: Option<oneshot::Sender<Result<CellEvent, CellError>>>,
+    ) -> CompletionDelivery {
+        cell_state.deliver_completion(response_tx, |_| true)
+    }
+
+    fn cell_stopped(&self) {}
+
+    #[cfg(test)]
+    fn completion_drain_started(&self) {}
+
+    #[cfg(test)]
+    fn completed_buffers_released(
+        &self,
+        _pending_capacity: usize,
+        _notifications: usize,
+        _tools: usize,
+    ) {
+    }
+
     fn closed(&self) -> impl Future<Output = ()> + Send;
 }
 
 #[derive(Clone)]
 pub(crate) struct CellHandle {
-    command_tx: mpsc::UnboundedSender<CellCommand>,
+    command_tx: mpsc::UnboundedSender<()>,
+    pending_command: Arc<Mutex<CommandSlot>>,
+    command_permit: Arc<Semaphore>,
     state: Arc<CellState>,
 }
 
 impl CellHandle {
     pub(super) fn new(
-        command_tx: mpsc::UnboundedSender<CellCommand>,
+        command_tx: mpsc::UnboundedSender<()>,
+        pending_command: Arc<Mutex<CommandSlot>>,
+        command_permit: Arc<Semaphore>,
         state: Arc<CellState>,
     ) -> Self {
-        Self { command_tx, state }
+        Self {
+            command_tx,
+            pending_command,
+            command_permit,
+            state,
+        }
     }
 
     pub(crate) fn observe(&self, observation: impl Into<Observation>) -> CellEventFuture {
@@ -82,17 +118,68 @@ impl CellHandle {
             return closed_event();
         }
         let (response_tx, response_rx) = oneshot::channel();
-        if self
-            .command_tx
-            .send(CellCommand::Observe {
-                observation: observation.into(),
-                response_tx,
-            })
-            .is_err()
-        {
-            return closed_event();
+        let id = Arc::new(());
+        let response = ObservationReceiver {
+            response: Some(response_rx),
+            pending_command: Arc::clone(&self.pending_command),
+            id: Arc::clone(&id),
+        };
+        let observation = observation.into();
+        match Arc::clone(&self.command_permit).try_acquire_owned() {
+            Ok(permit) => {
+                self.enqueue_observation(id, observation, response_tx, permit);
+                Box::pin(response)
+            }
+            Err(TryAcquireError::Closed) => closed_event(),
+            Err(TryAcquireError::NoPermits) => {
+                // Waiting submitters remain owned by their request futures, not the actor.
+                let handle = self.clone();
+                Box::pin(async move {
+                    let permit = Arc::clone(&handle.command_permit)
+                        .acquire_owned()
+                        .await
+                        .map_err(|_| CellError::Closed)?;
+                    if !handle.state.accepting_observations() {
+                        return Err(CellError::Closed);
+                    }
+                    handle.enqueue_observation(id, observation, response_tx, permit);
+                    response.await
+                })
+            }
         }
-        response_event(response_rx)
+    }
+
+    fn enqueue_observation(
+        &self,
+        id: Arc<()>,
+        observation: Observation,
+        response_tx: oneshot::Sender<Result<CellEvent, CellError>>,
+        permit: OwnedSemaphorePermit,
+    ) {
+        let mut slot = self
+            .pending_command
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.command_tx.is_closed() {
+            return;
+        }
+        debug_assert!(slot.command.is_none());
+        slot.command = Some(PendingCommand {
+            id,
+            command: CellCommand::Observe {
+                observation,
+                response_tx,
+                permit,
+            },
+        });
+        // A cancelled command leaves its wakeup queued; its replacement reuses it.
+        if !slot.wakeup_pending {
+            slot.wakeup_pending = true;
+            if self.command_tx.send(()).is_err() {
+                slot.wakeup_pending = false;
+                slot.command.take();
+            }
+        }
     }
 
     pub(crate) fn terminate(&self) -> CellEventFuture {
@@ -130,6 +217,7 @@ enum CellPhase {
 pub(crate) enum CompletionDelivery {
     Delivered,
     Buffered,
+    Expired,
     Rejected(Option<oneshot::Sender<Result<CellEvent, CellError>>>),
 }
 
@@ -224,6 +312,7 @@ impl CellState {
     pub(crate) fn deliver_completion(
         &self,
         response_tx: Option<oneshot::Sender<Result<CellEvent, CellError>>>,
+        reserve: impl FnOnce(&mut CellEvent) -> bool,
     ) -> CompletionDelivery {
         let mut phase = self
             .phase
@@ -239,26 +328,41 @@ impl CellState {
                 return CompletionDelivery::Rejected(response_tx);
             }
         };
-        let Some(response_tx) = response_tx else {
+        let mut event = match response_tx {
+            None => event,
+            Some(response_tx) => match send_cell_event(response_tx, event) {
+                Ok(()) => {
+                    self.cancellation_token.cancel();
+                    return CompletionDelivery::Delivered;
+                }
+                Err(event) => event,
+            },
+        };
+        if reserve(&mut event) {
             *phase = CellPhase::Completed {
                 event,
                 completed_at,
             };
-            return CompletionDelivery::Buffered;
-        };
-        match send_cell_event(response_tx, event) {
-            Ok(()) => {
-                self.cancellation_token.cancel();
-                CompletionDelivery::Delivered
-            }
-            Err(event) => {
-                *phase = CellPhase::Completed {
-                    event,
-                    completed_at,
-                };
-                CompletionDelivery::Buffered
-            }
+            CompletionDelivery::Buffered
+        } else {
+            self.cancellation_token.cancel();
+            CompletionDelivery::Expired
         }
+    }
+
+    /// Expire only an unclaimed completion; an observer may already own it.
+    pub(crate) fn expire_completion(&self, record_expiry: impl FnOnce()) -> bool {
+        let mut phase = self
+            .phase
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !matches!(*phase, CellPhase::Completed { .. }) {
+            return false;
+        }
+        record_expiry();
+        *phase = CellPhase::Tombstone;
+        self.cancellation_token.cancel();
+        true
     }
 
     pub(crate) fn route_observation(
@@ -361,7 +465,104 @@ pub(super) enum CellCommand {
     Observe {
         observation: Observation,
         response_tx: oneshot::Sender<Result<CellEvent, CellError>>,
+        permit: OwnedSemaphorePermit,
     },
+}
+
+/// The actor owns at most one pending observation and one corresponding wakeup.
+#[derive(Default)]
+pub(super) struct CommandSlot {
+    command: Option<PendingCommand>,
+    wakeup_pending: bool,
+}
+
+struct PendingCommand {
+    id: Arc<()>,
+    command: CellCommand,
+}
+
+/// Dropping an observation removes its queued command before waking the next submitter.
+struct ObservationReceiver {
+    response: Option<oneshot::Receiver<Result<CellEvent, CellError>>>,
+    pending_command: Arc<Mutex<CommandSlot>>,
+    id: Arc<()>,
+}
+
+impl Future for ObservationReceiver {
+    type Output = Result<CellEvent, CellError>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Pin::new(self.response.as_mut().expect("observation receiver exists"))
+            .poll(cx)
+            .map(|response| response.unwrap_or(Err(CellError::Closed)))
+    }
+}
+
+impl Drop for ObservationReceiver {
+    fn drop(&mut self) {
+        self.response.take();
+        let mut slot = self
+            .pending_command
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot
+            .command
+            .as_ref()
+            .is_some_and(|command| Arc::ptr_eq(&command.id, &self.id))
+        {
+            slot.command.take();
+        }
+    }
+}
+
+/// Owns the observation wakeup and clears its slot even if the actor panics.
+pub(super) struct CellCommandReceiver {
+    receiver: mpsc::UnboundedReceiver<()>,
+    pending: Arc<Mutex<CommandSlot>>,
+    permit: Arc<Semaphore>,
+}
+
+impl CellCommandReceiver {
+    pub(super) fn new(
+        receiver: mpsc::UnboundedReceiver<()>,
+        pending: Arc<Mutex<CommandSlot>>,
+        permit: Arc<Semaphore>,
+    ) -> Self {
+        Self {
+            receiver,
+            pending,
+            permit,
+        }
+    }
+
+    pub(super) async fn recv(&mut self) -> Option<CellCommand> {
+        loop {
+            self.receiver.recv().await?;
+            let command = {
+                let mut slot = self
+                    .pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                slot.wakeup_pending = false;
+                slot.command.take().map(|pending| pending.command)
+            };
+            if let Some(command) = command {
+                return Some(command);
+            }
+        }
+    }
+}
+
+impl Drop for CellCommandReceiver {
+    fn drop(&mut self) {
+        self.receiver.close();
+        self.permit.close();
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .command
+            .take();
+    }
 }
 
 fn response_event(response_rx: oneshot::Receiver<Result<CellEvent, CellError>>) -> CellEventFuture {
