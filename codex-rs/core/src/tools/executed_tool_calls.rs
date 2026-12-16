@@ -20,8 +20,8 @@ use codex_code_mode::CellId;
 use codex_features::Feature;
 use codex_features::Features;
 use codex_history::InitialHistory;
-use codex_history::ResponseItemEnvelope;
-use codex_history::RolloutItem;
+use codex_login::AuthOwner;
+use codex_model_provider::provider_uses_first_party_auth_path;
 use codex_protocol::ResponseItemId;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::mcp::CallToolResult;
@@ -464,29 +464,70 @@ impl ExecutedToolCalls {
         self.captures_result_bodies
     }
 
-    /// Restores the selected live parent's attribution before startup history is recorded.
-    /// Other execution trackers and all clones of this recorder retain their identity.
-    pub(crate) fn restore_mcp_attribution_from_snapshot(&self, snapshot: &McpAttribution) {
-        self.mcp_attribution.restore_from_snapshot(snapshot);
-    }
-
-    /// Replaces provisional startup attribution after rollout references have been resolved.
-    /// This must run before tool execution or checkpoint publication, not during rollback.
-    pub(crate) fn restore_mcp_attribution_from_rollout_items(&self, items: &[RolloutItem]) {
-        self.mcp_attribution.restore_from_rollout_items(items);
-    }
-
-    /// Restores startup attribution from the complete selected shared response history.
-    /// A prepared fork's metadata-only rollout override can omit newer MCP checkpoints.
-    pub(crate) fn restore_mcp_attribution_from_response_items(
-        &self,
-        items: &[ResponseItemEnvelope],
-    ) {
-        self.mcp_attribution.restore_from_response_items(items);
-    }
-
-    pub(crate) fn mcp_attribution_checkpoint(&self, force: bool) -> Option<(McpAttribution, u64)> {
-        self.mcp_attribution.checkpoint(force)
+    pub(crate) fn begin_turn(&self, turn: &TurnContext) -> Option<Arc<ResultBodyTurn>> {
+        if !self.captures_result_bodies
+            || !turn
+                .config
+                .features
+                .enabled(Feature::ConnectorToolResultPassthrough)
+        {
+            return None;
+        }
+        let manager = turn.auth_manager.as_ref()?;
+        let info = turn.provider.info();
+        // The built-in provider declares optional organization/project selectors. The
+        // transport checks the resolved headers again and declines either active selector.
+        if !info.include_internal_metadata
+            || info.is_amazon_bedrock()
+            || info.is_gcp()
+            || !provider_uses_first_party_auth_path(info)
+            || info.gateway_oauth.is_some()
+            || !turn
+                .provider
+                .auth_manager()
+                .is_some_and(|provider| Arc::ptr_eq(manager, &provider))
+            || info
+                .query_params
+                .as_ref()
+                .is_some_and(|params| !params.is_empty())
+            || info
+                .http_headers
+                .iter()
+                .flatten()
+                .map(|(name, value)| (name, Some(value.as_str())))
+                .chain(
+                    info.env_http_headers
+                        .iter()
+                        .flatten()
+                        .map(|(name, _)| (name, None)),
+                )
+                .any(|(name, _static_value)| {
+                    !Self::is_result_body_provider_header(name)
+                        && !name.eq_ignore_ascii_case(codex_client::OPENAI_ORGANIZATION_HEADER)
+                        && !name.eq_ignore_ascii_case(codex_client::OPENAI_PROJECT_HEADER)
+                })
+        {
+            return None;
+        }
+        let owner = manager.auth_owner();
+        let auth_mode = manager.auth_mode().filter(|_| owner.is_current())?;
+        match auth_mode {
+            AuthMode::Chatgpt | AuthMode::ChatgptAuthTokens
+                if info
+                    .base_url
+                    .as_deref()
+                    .is_none_or(crate::client::is_local_connector_result_gateway) => {}
+            _ => return None,
+        }
+        let capture = Arc::new(ResultBodyTurn {
+            owner,
+            auth_mode,
+            turn_id: turn.sub_id.clone(),
+            origin: Arc::downgrade(&turn.turn_metadata_state),
+            retained: Mutex::default(),
+        });
+        self.lock_state().as_mut()?.body_turn = Arc::downgrade(&capture);
+        Some(capture)
     }
 
     pub(crate) fn result_body_turn(&self, turn_id: &str) -> Option<Arc<ResultBodyTurn>> {

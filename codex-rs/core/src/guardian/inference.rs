@@ -73,6 +73,9 @@ impl GuardianInferenceContext {
         config.guardian_conversation_history_prompt = None;
         config.guardian_model_provider = None;
         config.model_catalog = None;
+        // Actor aliases and tier preferences must not redirect a host-selected reviewer.
+        config.custom_models.clear();
+        config.auto_review_use_ultrafast = false;
         config.model_context_window = None;
         config.async_compaction_threshold_percent =
             crate::config::DEFAULT_ASYNC_COMPACTION_THRESHOLD_PERCENT;
