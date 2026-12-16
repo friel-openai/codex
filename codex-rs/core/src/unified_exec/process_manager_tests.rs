@@ -514,6 +514,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:
     ));
     let environments = TurnEnvironmentSnapshot {
         environments: vec![TurnEnvironmentState::Ready(remote)],
+        ..Default::default()
     };
     let remote = environments
         .resolve_env(/*target*/ None)
