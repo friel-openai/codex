@@ -177,7 +177,7 @@ async fn scan_segment(
                     )));
                 }
             }
-            RolloutItem::EventMsg { event: event, .. } => {
+            RolloutItem::EventMsg { event, .. } => {
                 collect_event_thread_ids(&event, retained_thread_ids)
             }
             RolloutItem::RolloutReference(_)

@@ -2400,6 +2400,7 @@ async fn run_ratatui_app(
         prompt,
         shared,
         daemon_cli_executable,
+        terminal_resume,
         fork_handoff_socket,
         ..
     } = cli;

@@ -25,7 +25,9 @@ use codex_protocol::protocol::ThreadRolledBackEvent;
 use codex_protocol::protocol::ThreadSettingsAppliedEvent;
 use codex_protocol::protocol::ThreadSettingsSnapshot;
 use codex_protocol::protocol::TokenCountEvent;
+use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::protocol::TurnEnvironmentSelections;
+use codex_protocol::protocol::UserMessageEvent;
 use codex_protocol::protocol::WorldStateItem;
 use codex_protocol::security_risk::SecurityRiskScore;
 use codex_protocol::turn_input::CyberAccessProgram;
@@ -582,6 +584,7 @@ fn compaction_with_empty_history() -> RolloutItem {
         message: String::new(),
         replacement_history: Some(Vec::new()),
         retained_context: None,
+        retained_context_replay: None,
         guardian_history: None,
         mcp_resource_origins: None,
         window_number: None,
@@ -591,6 +594,7 @@ fn compaction_with_empty_history() -> RolloutItem {
         compaction_response_id: None,
         latest_token_usage_record: None,
         resume_metadata: None,
+        segment_state_checkpoint: None,
     }))
 }
 
@@ -613,6 +617,8 @@ fn rollout_context(turn_context: &TurnContext, model: &str) -> TurnContextItem {
         realtime_active: Some(turn_context.realtime_active),
         cyber_access_program: None,
         effort: turn_context.reasoning_effort().cloned(),
+        service_tier: None,
+        model_profile: None,
         summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
     }
 }
@@ -668,6 +674,7 @@ fn complete_thread_settings() -> ThreadSettingsAppliedEvent {
     ThreadSettingsAppliedEvent {
         thread_id: None,
         thread_settings: ThreadSettingsSnapshot {
+            spawn_environment_ids: None,
             spawn_service_tier_override: None,
             model: "test-model".to_string(),
             model_provider_id: "test-provider".to_string(),
@@ -724,6 +731,7 @@ async fn reconstruct_history_uses_established_segment_state_checkpoint(modern: b
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         dynamic_tools: None,
         multi_agent_version: None,
         last_started_turn_id: Some("checkpoint-turn".to_string()),
@@ -792,6 +800,7 @@ async fn completed_suffix_keeps_certified_world_state_before_applying_patch() {
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         dynamic_tools: None,
         multi_agent_version: None,
         last_started_turn_id: Some("checkpoint-turn".to_string()),
@@ -1102,6 +1111,7 @@ async fn modern_certified_checkpoint_rollback_preserves_authoritative_metadata(
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         dynamic_tools: None,
         multi_agent_version: Some(codex_protocol::protocol::MultiAgentVersion::V2),
         last_started_turn_id: Some("checkpoint-turn".to_string()),
@@ -1484,14 +1494,9 @@ async fn record_initial_history_reconstructs_typed_inter_agent_message() {
     );
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(vec![RolloutItem::InterAgentCommunication(
-                communication.clone(),
-            )]),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(vec![RolloutItem::InterAgentCommunication(
+            communication.clone(),
+        )]))
         .await
         .expect("record initial history");
 
@@ -1513,15 +1518,10 @@ async fn record_initial_history_ignores_security_risk_scores() {
     };
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(vec![
-                RolloutItem::ResponseItem(ResponseItemEnvelope::new(user_item.clone())),
-                RolloutItem::SecurityRiskScore(security_risk),
-            ]),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(vec![
+            RolloutItem::ResponseItem(ResponseItemEnvelope::new(user_item.clone())),
+            RolloutItem::SecurityRiskScore(security_risk),
+        ]))
         .await
         .expect("record initial history");
 
@@ -1576,12 +1576,7 @@ async fn record_initial_history_restores_world_state_baseline(input: BaselineTur
         serde_json::from_value(serde_json::to_value(rollout_items).unwrap()).unwrap();
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
     assert_eq!(
@@ -1616,28 +1611,7 @@ async fn record_initial_history_resumed_bare_turn_context_does_not_hydrate_previ
 {
     let (session, turn_context) = make_session_and_context().await;
     let previous_model = "previous-rollout-model";
-    let previous_context_item = TurnContextItem {
-        turn_id: Some(turn_context.sub_id.clone()),
-        root_turn_id: None,
-        direct_only_tool_namespaces: None,
-        disabled_plugin_ids: None,
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
-        approval_policy: turn_context.approval_policy(),
-        approvals_reviewer: None,
-        permission_profile: turn_context.permission_profile(),
-        active_permission_profile: None,
-        model: previous_model.to_string(),
-        comp_hash: None,
-        collaboration_mode: Some(turn_context.collaboration_mode()),
-        multi_agent_version: None,
-        realtime_active: Some(turn_context.realtime_active),
-        cyber_access_program: None,
-        effort: turn_context.reasoning_effort().cloned(),
-        service_tier: None,
-        model_profile: None,
-        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
-    };
+    let previous_context_item = rollout_context(&turn_context, previous_model);
     let rollout_items = vec![RolloutItem::TurnContext(previous_context_item)];
 
     let reconstructed = session
@@ -1646,12 +1620,7 @@ async fn record_initial_history_resumed_bare_turn_context_does_not_hydrate_previ
     assert_eq!(reconstructed.world_state_baseline, None);
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -1666,14 +1635,7 @@ async fn record_initial_history_resumed_hydrates_previous_turn_settings_from_lif
     let previous_model = "previous-rollout-model";
     let mut previous_context_item = TurnContextItem {
         comp_hash: Some("comp-hash-a".to_string()),
-        collaboration_mode: Some(turn_context.collaboration_mode()),
-        multi_agent_version: None,
-        realtime_active: Some(turn_context.realtime_active),
-        cyber_access_program: None,
-        effort: turn_context.reasoning_effort().cloned(),
-        service_tier: None,
-        model_profile: None,
-        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
+        ..rollout_context(&turn_context, previous_model)
     };
     let turn_id = previous_context_item
         .turn_id
@@ -1689,12 +1651,7 @@ async fn record_initial_history_resumed_hydrates_previous_turn_settings_from_lif
     ];
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -1826,10 +1783,8 @@ async fn reconstruct_history_rollback_keeps_history_and_metadata_in_sync_for_com
         Some("balanced")
     );
     assert_eq!(
-        serde_json::to_value(&reconstructed.reference_context_item)
-            .expect("serialize reconstructed reference context item"),
-        serde_json::to_value(Some(first_context_item))
-            .expect("serialize expected reference context item")
+        reconstructed.reference_context_item,
+        Some(first_context_item)
     );
     assert_eq!(
         serde_json::to_value(reconstructed.world_state_baseline)
@@ -2059,12 +2014,7 @@ async fn record_initial_history_resumed_rollback_skips_only_user_turns() {
     ]);
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -2077,90 +2027,18 @@ async fn record_initial_history_resumed_rollback_drops_incomplete_user_turn_comp
     let (session, turn_context) = make_session_and_context().await;
     let previous_context_item = turn_context.to_turn_context_item();
 
-    let rollout_items = vec![
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            codex_protocol::protocol::TurnStartedEvent {
-                turn_attribution: None,
-                turn_id: previous_turn_id.clone(),
-                root_turn_id: None,
-                trace_id: None,
-                started_at: None,
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
-        RolloutItem::EventMsg(EventMsg::UserMessage(
-            codex_protocol::protocol::UserMessageEvent {
-                client_id: None,
-                message: "seed".to_string(),
-                images: None,
-                local_images: Vec::new(),
-                text_elements: Vec::new(),
-                ..Default::default()
-            },
-        )),
-        RolloutItem::TurnContext(previous_context_item.clone()),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(
-            codex_protocol::protocol::TurnCompleteEvent {
-                root_turn_id: None,
-                turn_id: previous_turn_id,
-                started_at: None,
-                last_agent_message: None,
-                error: None,
-                completed_at: None,
-                duration_ms: None,
-                time_to_first_token_ms: None,
-            },
-        )),
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            codex_protocol::protocol::TurnStartedEvent {
-                turn_attribution: None,
-                turn_id: incomplete_turn_id,
-                root_turn_id: None,
-                trace_id: None,
-                started_at: None,
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
-        RolloutItem::EventMsg(EventMsg::UserMessage(
-            codex_protocol::protocol::UserMessageEvent {
-                client_id: None,
-                message: "rolled back".to_string(),
-                images: None,
-                local_images: Vec::new(),
-                text_elements: Vec::new(),
-                ..Default::default()
-            },
-        )),
-        RolloutItem::Compacted(Box::new(CompactedItem {
-            message: String::new(),
-            replacement_history: Some(Vec::new()),
-            retained_context: None,
-            retained_context_replay: None,
-            guardian_history: None,
-            mcp_resource_origins: None,
-            window_number: None,
-            first_window_id: None,
-            previous_window_id: None,
-            window_id: None,
-            compaction_response_id: None,
-            latest_token_usage_record: None,
-            resume_metadata: None,
-            segment_state_checkpoint: None,
-        })),
+    let mut rollout_items = completed_user_turn_rollout(previous_context_item.clone(), Vec::new());
+    rollout_items.extend([
+        turn_started("incomplete-compacted-user-turn"),
+        user_message_event("rolled back"),
+        compaction_with_empty_history(),
         RolloutItem::EventMsg(EventMsg::ThreadRolledBack(
             codex_protocol::protocol::ThreadRolledBackEvent { num_turns: 1 },
         )),
     ]);
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -2201,22 +2079,7 @@ async fn record_initial_history_requires_surviving_full_snapshot_without_user_tu
         }
         MissingContextBaseline::CompactedSnapshot => vec![
             RolloutItem::WorldState(WorldStateItem::full(object!({}))),
-            RolloutItem::Compacted(Box::new(CompactedItem {
-                message: String::new(),
-                replacement_history: Some(Vec::new()),
-                retained_context: None,
-                retained_context_replay: None,
-                guardian_history: None,
-                mcp_resource_origins: None,
-                window_number: None,
-                first_window_id: None,
-                previous_window_id: None,
-                window_id: None,
-                compaction_response_id: None,
-                latest_token_usage_record: None,
-                resume_metadata: None,
-                segment_state_checkpoint: None,
-            })),
+            compaction_with_empty_history(),
         ],
     };
     rollout_items.push(RolloutItem::TurnContext(
@@ -2224,12 +2087,7 @@ async fn record_initial_history_requires_surviving_full_snapshot_without_user_tu
     ));
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -2242,31 +2100,11 @@ async fn record_initial_history_resumed_does_not_seed_reference_context_item_aft
     let previous_context_item = turn_context.to_turn_context_item();
     let rollout_items = vec![
         RolloutItem::TurnContext(previous_context_item),
-        RolloutItem::Compacted(Box::new(CompactedItem {
-            message: String::new(),
-            replacement_history: Some(Vec::new()),
-            retained_context: None,
-            retained_context_replay: None,
-            guardian_history: None,
-            mcp_resource_origins: None,
-            window_number: None,
-            first_window_id: None,
-            previous_window_id: None,
-            window_id: None,
-            compaction_response_id: None,
-            latest_token_usage_record: None,
-            resume_metadata: None,
-            segment_state_checkpoint: None,
-        })),
+        compaction_with_empty_history(),
     ];
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -3023,6 +2861,7 @@ async fn completed_certified_companion_restores_its_settings(late_completion: bo
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: Some(attribution.turn_id.clone()),
@@ -3244,24 +3083,7 @@ async fn record_initial_history_resumed_turn_context_after_compaction_reestablis
     let previous_model = "previous-rollout-model";
     let previous_context_item = TurnContextItem {
         root_turn_id: Some("root-turn".to_string()),
-        direct_only_tool_namespaces: None,
-        disabled_plugin_ids: None,
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
-        approval_policy: turn_context.approval_policy(),
-        approvals_reviewer: None,
-        permission_profile: turn_context.permission_profile(),
-        active_permission_profile: None,
-        model: previous_model.to_string(),
-        comp_hash: None,
-        collaboration_mode: Some(turn_context.collaboration_mode()),
-        multi_agent_version: None,
-        realtime_active: Some(turn_context.realtime_active),
-        cyber_access_program: None,
-        effort: turn_context.reasoning_effort().cloned(),
-        service_tier: None,
-        model_profile: None,
-        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
+        ..rollout_context(&turn_context, previous_model)
     };
     let previous_turn_id = previous_context_item
         .turn_id
@@ -3271,44 +3093,13 @@ async fn record_initial_history_resumed_turn_context_after_compaction_reestablis
         turn_started(&previous_turn_id),
         user_message_event("seed"),
         // Compaction clears baseline until a later TurnContextItem re-establishes it.
-        RolloutItem::Compacted(Box::new(CompactedItem {
-            message: String::new(),
-            replacement_history: Some(Vec::new()),
-            retained_context: None,
-            retained_context_replay: None,
-            guardian_history: None,
-            mcp_resource_origins: None,
-            window_number: None,
-            first_window_id: None,
-            previous_window_id: None,
-            window_id: None,
-            compaction_response_id: None,
-            latest_token_usage_record: None,
-            resume_metadata: None,
-            segment_state_checkpoint: None,
-        })),
-        RolloutItem::TurnContext(previous_context_item),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(
-            codex_protocol::protocol::TurnCompleteEvent {
-                root_turn_id: None,
-                turn_id: previous_turn_id,
-                started_at: None,
-                last_agent_message: None,
-                error: None,
-                completed_at: None,
-                duration_ms: None,
-                time_to_first_token_ms: None,
-            },
-        )),
+        compaction_with_empty_history(),
+        RolloutItem::TurnContext(previous_context_item.clone()),
+        turn_completed(&previous_turn_id),
     ];
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -3322,31 +3113,8 @@ async fn record_initial_history_resumed_turn_context_after_compaction_reestablis
         })
     );
     assert_eq!(
-        serde_json::to_value(session.reference_context_item().await)
-            .expect("serialize seeded reference context item"),
-        serde_json::to_value(Some(TurnContextItem {
-            turn_id: Some(turn_context.sub_id.clone()),
-            root_turn_id: Some("root-turn".to_string()),
-            direct_only_tool_namespaces: None,
-            disabled_plugin_ids: None,
-            #[allow(deprecated)]
-            cwd: turn_context.cwd.clone(),
-            approval_policy: turn_context.approval_policy(),
-            approvals_reviewer: None,
-            permission_profile: turn_context.permission_profile(),
-            active_permission_profile: None,
-            model: previous_model.to_string(),
-            comp_hash: None,
-            collaboration_mode: Some(turn_context.collaboration_mode()),
-            multi_agent_version: None,
-            realtime_active: Some(turn_context.realtime_active),
-            cyber_access_program: None,
-            effort: turn_context.reasoning_effort().cloned(),
-            service_tier: None,
-            model_profile: None,
-            summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
-        }))
-        .expect("serialize expected reference context item")
+        session.reference_context_item().await,
+        Some(previous_context_item)
     );
 }
 
@@ -3355,33 +3123,7 @@ async fn record_initial_history_resumed_aborted_turn_without_id_clears_active_tu
  {
     let (session, turn_context) = make_session_and_context().await;
     let previous_model = "previous-rollout-model";
-    let previous_context_item = TurnContextItem {
-        turn_id: Some(turn_context.sub_id.clone()),
-        root_turn_id: None,
-        direct_only_tool_namespaces: None,
-        disabled_plugin_ids: None,
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
-        approval_policy: turn_context.approval_policy(),
-        approvals_reviewer: None,
-        permission_profile: turn_context.permission_profile(),
-        active_permission_profile: None,
-        model: previous_model.to_string(),
-        comp_hash: None,
-        collaboration_mode: Some(turn_context.collaboration_mode()),
-        multi_agent_version: None,
-        realtime_active: Some(turn_context.realtime_active),
-        cyber_access_program: None,
-        effort: turn_context.reasoning_effort().cloned(),
-        service_tier: None,
-        model_profile: None,
-        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
-    };
-    let previous_turn_id = previous_context_item
-        .turn_id
-        .clone()
-        .expect("turn context should have turn_id");
-    let aborted_turn_id = "aborted-turn-without-id".to_string();
+    let previous_context_item = rollout_context(&turn_context, previous_model);
 
     let mut rollout_items = completed_user_turn_rollout(previous_context_item, Vec::new());
     rollout_items.extend([
@@ -3399,31 +3141,11 @@ async fn record_initial_history_resumed_aborted_turn_without_id_clears_active_tu
                 duration_ms: None,
             },
         )),
-        RolloutItem::Compacted(Box::new(CompactedItem {
-            message: String::new(),
-            replacement_history: Some(Vec::new()),
-            retained_context: None,
-            retained_context_replay: None,
-            guardian_history: None,
-            mcp_resource_origins: None,
-            window_number: None,
-            first_window_id: None,
-            previous_window_id: None,
-            window_id: None,
-            compaction_response_id: None,
-            latest_token_usage_record: None,
-            resume_metadata: None,
-            segment_state_checkpoint: None,
-        })),
-    ];
+        compaction_with_empty_history(),
+    ]);
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -3449,25 +3171,7 @@ async fn record_initial_history_resumed_unmatched_abort_preserves_active_turn_fo
     let unmatched_abort_turn_id = "other-turn".to_string();
     let current_context_item = TurnContextItem {
         turn_id: Some(current_turn_id.clone()),
-        root_turn_id: None,
-        direct_only_tool_namespaces: None,
-        disabled_plugin_ids: None,
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
-        approval_policy: turn_context.approval_policy(),
-        approvals_reviewer: None,
-        permission_profile: turn_context.permission_profile(),
-        active_permission_profile: None,
-        model: current_model.to_string(),
-        comp_hash: None,
-        collaboration_mode: Some(turn_context.collaboration_mode()),
-        multi_agent_version: None,
-        realtime_active: Some(turn_context.realtime_active),
-        cyber_access_program: None,
-        effort: turn_context.reasoning_effort().cloned(),
-        service_tier: None,
-        model_profile: None,
-        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
+        ..rollout_context(&turn_context, current_model)
     };
 
     let mut rollout_items = completed_user_turn_rollout(previous_context_item, Vec::new());
@@ -3491,12 +3195,7 @@ async fn record_initial_history_resumed_unmatched_abort_preserves_active_turn_fo
     ]);
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -3520,115 +3219,17 @@ async fn record_initial_history_resumed_trailing_incomplete_turn_compaction_clea
  {
     let (session, turn_context) = make_session_and_context().await;
     let previous_model = "previous-rollout-model";
-    let previous_context_item = TurnContextItem {
-        turn_id: Some(turn_context.sub_id.clone()),
-        root_turn_id: None,
-        direct_only_tool_namespaces: None,
-        disabled_plugin_ids: None,
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
-        approval_policy: turn_context.approval_policy(),
-        approvals_reviewer: None,
-        permission_profile: turn_context.permission_profile(),
-        active_permission_profile: None,
-        model: previous_model.to_string(),
-        comp_hash: None,
-        collaboration_mode: Some(turn_context.collaboration_mode()),
-        multi_agent_version: None,
-        realtime_active: Some(turn_context.realtime_active),
-        cyber_access_program: None,
-        effort: turn_context.reasoning_effort().cloned(),
-        service_tier: None,
-        model_profile: None,
-        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
-    };
-    let previous_turn_id = previous_context_item
-        .turn_id
-        .clone()
-        .expect("turn context should have turn_id");
-    let incomplete_turn_id = "trailing-incomplete-turn".to_string();
+    let previous_context_item = rollout_context(&turn_context, previous_model);
 
-    let rollout_items = vec![
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            codex_protocol::protocol::TurnStartedEvent {
-                turn_attribution: None,
-                turn_id: previous_turn_id.clone(),
-                root_turn_id: None,
-                trace_id: None,
-                started_at: None,
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
-        RolloutItem::EventMsg(EventMsg::UserMessage(
-            codex_protocol::protocol::UserMessageEvent {
-                client_id: None,
-                message: "seed".to_string(),
-                images: None,
-                local_images: Vec::new(),
-                text_elements: Vec::new(),
-                ..Default::default()
-            },
-        )),
-        RolloutItem::TurnContext(previous_context_item),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(
-            codex_protocol::protocol::TurnCompleteEvent {
-                root_turn_id: None,
-                turn_id: previous_turn_id,
-                started_at: None,
-                last_agent_message: None,
-                error: None,
-                completed_at: None,
-                duration_ms: None,
-                time_to_first_token_ms: None,
-            },
-        )),
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            codex_protocol::protocol::TurnStartedEvent {
-                turn_attribution: None,
-                turn_id: incomplete_turn_id,
-                root_turn_id: None,
-                trace_id: None,
-                started_at: None,
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
-        RolloutItem::EventMsg(EventMsg::UserMessage(
-            codex_protocol::protocol::UserMessageEvent {
-                client_id: None,
-                message: "incomplete".to_string(),
-                images: None,
-                local_images: Vec::new(),
-                text_elements: Vec::new(),
-                ..Default::default()
-            },
-        )),
-        RolloutItem::Compacted(Box::new(CompactedItem {
-            message: String::new(),
-            replacement_history: Some(Vec::new()),
-            retained_context: None,
-            retained_context_replay: None,
-            guardian_history: None,
-            mcp_resource_origins: None,
-            window_number: None,
-            first_window_id: None,
-            previous_window_id: None,
-            window_id: None,
-            compaction_response_id: None,
-            latest_token_usage_record: None,
-            resume_metadata: None,
-            segment_state_checkpoint: None,
-        })),
-    ];
+    let mut rollout_items = completed_user_turn_rollout(previous_context_item, Vec::new());
+    rollout_items.extend([
+        turn_started("trailing-incomplete-turn"),
+        user_message_event("incomplete"),
+        compaction_with_empty_history(),
+    ]);
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -3660,12 +3261,7 @@ async fn record_initial_history_resumed_trailing_incomplete_turn_preserves_turn_
     ];
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -3689,119 +3285,20 @@ async fn record_initial_history_resumed_replaced_incomplete_compacted_turn_clear
  {
     let (session, turn_context) = make_session_and_context().await;
     let previous_model = "previous-rollout-model";
-    let previous_context_item = TurnContextItem {
-        turn_id: Some(turn_context.sub_id.clone()),
-        root_turn_id: None,
-        direct_only_tool_namespaces: None,
-        disabled_plugin_ids: None,
-        #[allow(deprecated)]
-        cwd: turn_context.cwd.clone(),
-        approval_policy: turn_context.approval_policy(),
-        approvals_reviewer: None,
-        permission_profile: turn_context.permission_profile(),
-        active_permission_profile: None,
-        model: previous_model.to_string(),
-        comp_hash: None,
-        collaboration_mode: Some(turn_context.collaboration_mode()),
-        multi_agent_version: None,
-        realtime_active: Some(turn_context.realtime_active),
-        cyber_access_program: None,
-        effort: turn_context.reasoning_effort().cloned(),
-        service_tier: None,
-        model_profile: None,
-        summary: Some(codex_protocol::config_types::ReasoningSummary::Auto),
-    };
-    let previous_turn_id = previous_context_item
-        .turn_id
-        .clone()
-        .expect("turn context should have turn_id");
-    let compacted_incomplete_turn_id = "compacted-incomplete-turn".to_string();
-    let replacing_turn_id = "replacing-turn".to_string();
+    let previous_context_item = rollout_context(&turn_context, previous_model);
 
-    let rollout_items = vec![
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            codex_protocol::protocol::TurnStartedEvent {
-                turn_attribution: None,
-                turn_id: previous_turn_id.clone(),
-                root_turn_id: None,
-                trace_id: None,
-                started_at: None,
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
-        RolloutItem::EventMsg(EventMsg::UserMessage(
-            codex_protocol::protocol::UserMessageEvent {
-                client_id: None,
-                message: "seed".to_string(),
-                images: None,
-                local_images: Vec::new(),
-                text_elements: Vec::new(),
-                ..Default::default()
-            },
-        )),
-        RolloutItem::TurnContext(previous_context_item),
-        RolloutItem::EventMsg(EventMsg::TurnComplete(
-            codex_protocol::protocol::TurnCompleteEvent {
-                root_turn_id: None,
-                turn_id: previous_turn_id,
-                started_at: None,
-                last_agent_message: None,
-                error: None,
-                completed_at: None,
-                duration_ms: None,
-                time_to_first_token_ms: None,
-            },
-        )),
-        RolloutItem::EventMsg(EventMsg::TurnStarted(
-            codex_protocol::protocol::TurnStartedEvent {
-                turn_attribution: None,
-                turn_id: compacted_incomplete_turn_id,
-                root_turn_id: None,
-                trace_id: None,
-                started_at: None,
-                model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
-            },
-        )),
-        RolloutItem::EventMsg(EventMsg::UserMessage(
-            codex_protocol::protocol::UserMessageEvent {
-                client_id: None,
-                message: "compacted".to_string(),
-                images: None,
-                local_images: Vec::new(),
-                text_elements: Vec::new(),
-                ..Default::default()
-            },
-        )),
-        RolloutItem::Compacted(Box::new(CompactedItem {
-            message: String::new(),
-            replacement_history: Some(Vec::new()),
-            retained_context: None,
-            retained_context_replay: None,
-            guardian_history: None,
-            mcp_resource_origins: None,
-            window_number: None,
-            first_window_id: None,
-            previous_window_id: None,
-            window_id: None,
-            compaction_response_id: None,
-            latest_token_usage_record: None,
-            resume_metadata: None,
-            segment_state_checkpoint: None,
-        })),
+    let mut rollout_items = completed_user_turn_rollout(previous_context_item, Vec::new());
+    rollout_items.extend([
+        turn_started("compacted-incomplete-turn"),
+        user_message_event("compacted"),
+        compaction_with_empty_history(),
         // A newer TurnStarted replaces the incomplete compacted turn without a matching
         // completion/abort for the old one.
         turn_started("replacing-turn"),
     ]);
 
     session
-        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
-            history_revision: None,
-            conversation_id: ThreadId::default(),
-            history: Arc::new(rollout_items),
-            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
-        }))
+        .record_initial_history(resumed_history(rollout_items))
         .await
         .expect("record initial history");
 
@@ -3967,6 +3464,7 @@ async fn explicit_empty_resume_metadata_blocks_older_turn_state() {
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         dynamic_tools: None,
         multi_agent_version: None,
         last_started_turn_id: None,
@@ -3999,6 +3497,7 @@ async fn incomplete_turn_after_modern_checkpoint_updates_only_last_started_turn_
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         dynamic_tools: None,
         multi_agent_version: None,
         last_started_turn_id: Some("checkpoint-turn".to_string()),
@@ -4014,6 +3513,7 @@ async fn incomplete_turn_after_modern_checkpoint_updates_only_last_started_turn_
         RolloutItem::EventMsg(EventMsg::TurnStarted(
             codex_protocol::protocol::TurnStartedEvent {
                 turn_id: "newer-incomplete-turn".to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 turn_attribution: None,
                 trace_id: None,
@@ -4055,6 +3555,7 @@ fn migration_user_turn_rollout(
         RolloutItem::EventMsg(EventMsg::TurnStarted(
             codex_protocol::protocol::TurnStartedEvent {
                 turn_id: turn_id.clone(),
+                client_turn_id: None,
                 root_turn_id: None,
                 turn_attribution: None,
                 trace_id: None,
@@ -4080,6 +3581,7 @@ fn migration_user_turn_rollout(
     items.push(RolloutItem::EventMsg(EventMsg::TurnComplete(
         codex_protocol::protocol::TurnCompleteEvent {
             turn_id,
+            client_turn_id: None,
             root_turn_id: None,
             last_agent_message: None,
             error: None,
@@ -4312,6 +3814,7 @@ async fn migration_preserves_assistant_delivery_and_source_revisions_after_rollb
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: Some("B".to_owned()),
@@ -4608,6 +4111,7 @@ async fn assert_migration_checkpoint_reconstruction_after_rollback(
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: expected_runtime,
         dynamic_tools: None,
         last_started_turn_id: (!empty_resume_metadata).then(|| "B".to_string()),
@@ -4998,6 +4502,7 @@ async fn assert_migration_preserves_retained_eviction_before_rollback(
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: Some("kept-7".to_string()),
@@ -5138,6 +4643,7 @@ async fn migration_preserves_post_completion_checkpoint_reconstruction() {
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: None,
@@ -5149,6 +4655,7 @@ async fn migration_preserves_post_completion_checkpoint_reconstruction() {
         RolloutItem::EventMsg(EventMsg::TurnStarted(
             codex_protocol::protocol::TurnStartedEvent {
                 turn_id: turn_id.to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 turn_attribution: None,
                 trace_id: None,
@@ -5162,6 +4669,7 @@ async fn migration_preserves_post_completion_checkpoint_reconstruction() {
         RolloutItem::EventMsg(EventMsg::TurnComplete(
             codex_protocol::protocol::TurnCompleteEvent {
                 turn_id: turn_id.to_string(),
+                client_turn_id: None,
                 root_turn_id: None,
                 last_agent_message: None,
                 error: None,
@@ -5300,6 +4808,7 @@ async fn migration_preserves_worker_checkpoint_after_root_fork(
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: Some("worker-task".to_string()),
@@ -5453,6 +4962,7 @@ async fn migration_preserves_opaque_checkpoint_reviewer_fallback(producer_hash: 
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: None,
@@ -5599,6 +5109,7 @@ async fn reconstruction_preserves_legacy_only_review_input_applicability() {
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: None,
@@ -5862,6 +5373,7 @@ async fn migration_preserves_review_eviction_under_current_model_policy(
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: None,
@@ -5952,6 +5464,7 @@ async fn review_input_resolution_follows_reconstruction_checkpoint() {
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: None,
@@ -6050,6 +5563,7 @@ fn modern_state_only_checkpoint_is_invisible_without_hiding_real_compaction() {
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: None,
@@ -6087,6 +5601,7 @@ fn nonempty_summary_compaction_remains_visible(modern: bool) {
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: None,
@@ -6115,6 +5630,7 @@ fn incomplete_modern_checkpoint_without_window_remains_visible() {
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
+        spawn_environment_grant: None,
         multi_agent_version: None,
         dynamic_tools: None,
         last_started_turn_id: None,

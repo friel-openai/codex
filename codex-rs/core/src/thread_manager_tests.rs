@@ -826,6 +826,7 @@ fn checkpoint_settings_item(
         ThreadSettingsAppliedEvent {
             thread_id: Some(thread_id),
             thread_settings: ThreadSettingsSnapshot {
+                spawn_environment_ids: None,
                 spawn_service_tier_override: None,
                 model: "test-model".to_string(),
                 model_provider_id: config.model_provider_id.clone(),
