@@ -931,6 +931,7 @@ mod tests {
             "tools": [{
                 "type": "function", "name": "old-tool", "description": "Old catalog tool",
                 "inputSchema": {"type": "object", "properties": {}},
+                "outputSchema": {"type": "string"},
             }],
         });
         let mut base = checkpoint();
