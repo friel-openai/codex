@@ -1102,11 +1102,11 @@ impl ModelsManager for OpenAiModelsManager {
             // changed after a failure. A current catalog can establish that the
             // slug is still unknown without using a stale known-model fallback.
             let selected = self.models_for_entry(&state.entry);
-            let SelectedCatalog::CurrentSnapshot(models) = selected else {
+            if selected.selection != CatalogSelection::CurrentSnapshot {
                 return true;
-            };
+            }
             let slug = model.request_model.as_deref().unwrap_or(&model.slug);
-            find_model_from_candidates(slug, &models)
+            find_model_from_candidates(slug, &selected.models)
                 .is_some_and(|candidate| state.provider_model_ids.contains(&candidate.slug))
         })
     }
@@ -1311,11 +1311,11 @@ impl OpenAiModelsManager {
         identity: Option<String>,
         mode: CatalogLoadMode,
         http_client_factory: &HttpClientFactory,
-    ) -> CoreResult<()> {
+    ) -> CoreResult<Resolution> {
         let Ok(_retry) = self.first_party_recovery.try_lock() else {
             // The caller resolves model metadata again after the in-flight attempt finishes.
             drop(self.first_party_recovery.lock().await);
-            return Ok(());
+            return Ok(Resolution::Snapshot);
         };
         if self.endpoint_client.identity() != identity
             || self.api_key_discovery_disabled()
@@ -1326,7 +1326,7 @@ impl OpenAiModelsManager {
                 .failed_first_party_identities
                 .contains(&identity)
         {
-            return Ok(());
+            return Ok(Resolution::Snapshot);
         }
         self.fetch_and_update_models(http_client_factory, mode)
             .await

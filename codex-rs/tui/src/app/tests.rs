@@ -2330,7 +2330,7 @@ async fn goal_supervisor_spawn_notification_is_hidden_without_thread_started() {
     )));
 
     assert_eq!(
-        app.agent_navigation.get(&supervisor_thread_id),
+        app.threads.agent_navigation.get(&supervisor_thread_id),
         Some(&AgentPickerThreadEntry {
             agent_nickname: Some("Goal supervisor".to_string()),
             agent_role: Some("goal_supervisor".to_string()),
@@ -2340,7 +2340,8 @@ async fn goal_supervisor_spawn_notification_is_hidden_without_thread_started() {
         })
     );
     assert!(
-        app.agent_navigation
+        app.threads
+            .agent_navigation
             .get(&supervisor_thread_id)
             .is_some_and(AgentPickerThreadEntry::is_goal_supervisor),
         "goal supervisor helpers must not appear in the /agent picker"
@@ -2591,6 +2592,7 @@ async fn relation_refresh_preserves_cold_ephemeral_agent_identity() -> Result<()
     let child_thread_id = ThreadId::new();
     app.primary_thread_id = Some(root_thread_id);
     let request_id = app
+        .threads
         .agent_navigation
         .begin_picker_refresh(root_thread_id)
         .expect("relation refresh should start");
@@ -2648,7 +2650,7 @@ async fn relation_refresh_preserves_cold_ephemeral_agent_identity() -> Result<()
     );
 
     assert_eq!(
-        app.agent_navigation.get(&child_thread_id),
+        app.threads.agent_navigation.get(&child_thread_id),
         Some(&AgentPickerThreadEntry {
             agent_nickname: Some("Robie".to_string()),
             agent_role: Some("explorer".to_string()),
@@ -6303,7 +6305,8 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() -> 
     .await?;
     assert!(!app.threads.pending_server_profiles.contains_key(&thread_id));
     assert!(
-        !app.threads.overview
+        !app.threads
+            .overview
             .requested_permission_profiles
             .contains_key(&thread_id)
     );
@@ -6391,7 +6394,7 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() -> 
     );
     app.handle_event(&mut tui, &mut server, AppEvent::SettingsSelectionSettled)
         .await?;
-    assert!(app.pending_server_profiles.contains_key(&thread_id));
+    assert!(app.threads.pending_server_profiles.contains_key(&thread_id));
     assert!(app.chat_widget.has_queued_follow_up_messages());
     let settings = next_thread_settings_updated(&mut server, thread_id).await;
     app.enqueue_thread_notification(
@@ -6399,9 +6402,10 @@ async fn server_only_profile_selection_keeps_turns_on_the_selected_profile() -> 
         ServerNotification::ThreadSettingsUpdated(settings),
     )
     .await?;
-    assert!(!app.pending_server_profiles.contains_key(&thread_id));
+    assert!(!app.threads.pending_server_profiles.contains_key(&thread_id));
     assert!(
-        !app.agents_overview
+        !app.threads
+            .overview
             .requested_permission_profiles
             .contains_key(&thread_id)
     );

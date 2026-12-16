@@ -83,6 +83,29 @@ impl LocalAgentControl {
         self.shutdown_live_thread(&state, &thread).await
     }
 
+    /// Eviction and supervisor restart must not stop a replacement in another tree.
+    pub(crate) async fn shutdown_registered_agent(&self, agent_id: ThreadId) -> CodexResult<()> {
+        let state = self.runtime.upgrade()?;
+        let thread = {
+            let threads = state.threads.read().await;
+            self.runtime.ensure_agent_known(agent_id)?;
+            let Some(thread) = threads.get(&agent_id) else {
+                self.release_agent_registration(agent_id);
+                return Ok(());
+            };
+            if thread.session.session_id() != self.session_id()
+                || !Arc::ptr_eq(
+                    &self.runtime.registry,
+                    &thread.session.services.local_agent_runtime.registry,
+                )
+            {
+                return Err(CodexErr::ThreadNotFound(agent_id));
+            }
+            Arc::clone(thread)
+        };
+        self.shutdown_live_thread(&state, &thread).await.map(drop)
+    }
+
     async fn shutdown_live_thread(
         &self,
         state: &ThreadManagerState,
@@ -451,17 +474,18 @@ impl LocalAgentControl {
             return Ok(SupervisorParentCompactionResult::NotSupervisorHelper);
         };
         let state = self.upgrade()?;
-        let parent_thread = state.get_thread(parent_thread_id).await?;
+        let parent_thread = self.owned_live_thread(parent_thread_id).await?;
         if parent_thread.session.active_turn.lock().await.is_some() {
             return Ok(SupervisorParentCompactionResult::ParentBusy { parent_thread_id });
         }
 
         let submission_id = state
-            .send_op(
-                parent_thread_id,
+            .send_pinned_op(
+                &parent_thread,
                 Op::Compact,
                 /*parent_turn_id*/ None,
                 /*root_turn_id*/ None,
+                /*residency_guard*/ None,
                 /*message_delivery*/ None,
             )
             .await?;

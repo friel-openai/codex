@@ -803,7 +803,8 @@ async fn routing_replacement_rejects_preparation_before_an_environment_update() 
 
     let mut environments = session.services.turn_environments.selections();
     let error = "executor disconnected during route selection".to_string();
-    environments[0].config = EnvironmentConfigState::Failed(error.clone());
+    environments[0].config =
+        codex_protocol::protocol::EnvironmentConfigState::Failed(error.clone());
     // An environment-only change leaves the settings allocation unchanged. Routing must retry
     // against the manager's current selections without restoring the earlier ready environment.
     session

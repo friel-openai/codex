@@ -712,6 +712,7 @@ mod tests {
         let live_thread = codex_thread_store::LiveThread::create(
             Arc::clone(&thread_store),
             CreateThreadParams {
+                last_inherited_turn_id: None,
                 creator_user_id: None,
                 creator_account_id: None,
                 session_id: session.session_id(),
