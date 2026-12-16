@@ -222,12 +222,8 @@ impl TracingHarness {
         .await?;
         // Saved-thread repair reads the SQLite history projection, as production does.
         // Existing tracing-only fixtures intentionally leave this database unavailable.
-        let state_db = crate::init_sqlite_state_db_with_fresh_start_on_corruption(&config)
-            .await?
-            .state_db
-            .expect("initialized isolated SQLite state");
         let (processor, outgoing_rx) =
-            build_test_processor_with_state_db(config, auth_manager, Some(state_db)).await;
+            build_test_processor_with_sqlite(config, auth_manager).await?;
         Self::from_processor(server, codex_home, processor, outgoing_rx).await
     }
 
@@ -353,6 +349,20 @@ pub(super) async fn build_test_processor(
     mpsc::Receiver<crate::outgoing_message::OutgoingEnvelope>,
 ) {
     build_test_processor_with_state_db(config, auth_manager, /*state_db*/ None).await
+}
+
+pub(super) async fn build_test_processor_with_sqlite(
+    config: Arc<Config>,
+    auth_manager: Arc<AuthManager>,
+) -> Result<(
+    Arc<MessageProcessor>,
+    mpsc::Receiver<crate::outgoing_message::OutgoingEnvelope>,
+)> {
+    let state_db = crate::init_sqlite_state_db_with_fresh_start_on_corruption(&config)
+        .await?
+        .state_db
+        .expect("initialized isolated SQLite state");
+    Ok(build_test_processor_with_state_db(config, auth_manager, Some(state_db)).await)
 }
 
 async fn build_test_processor_with_state_db(
