@@ -122,8 +122,9 @@ impl AgentsMdManager {
             previous_selections.push(environment.selection.clone());
             previous_verified.push(environment.verified_project_instructions.clone());
         }
-        let (next_selections, next_verified): (Vec<_>, Vec<_>) = next
-            .turn_environments()
+        let captured = next.turn_environments().collect::<Vec<_>>();
+        let (next_selections, next_verified): (Vec<_>, Vec<_>) = captured
+            .iter()
             .map(|environment| {
                 (
                     environment.selection.clone(),
@@ -133,14 +134,11 @@ impl AgentsMdManager {
             .unzip();
         // A retained worker can publish new instructions without changing
         // its selection. Never relabel the previous text as the new snapshot.
-        let retained = next_selections
-            .iter()
-            .zip(&next_verified)
-            .filter(|(selection, _)| selection.environment_id != environment_id);
-        let previous_retained = previous_selections
+        let mut previous_retained = previous_selections
             .iter()
             .zip(&previous_verified)
-            .filter(|(selection, _)| selection.environment_id != environment_id);
+            .filter(|(selection, _)| selection.environment_id != environment_id)
+            .peekable();
         let mut targets = next_selections
             .iter()
             .zip(&next_verified)
@@ -149,10 +147,7 @@ impl AgentsMdManager {
             replacing.is_none_or(|old| old == selection)
                 && instructions.as_deref() == Some(verified)
         }) && targets.next().is_none();
-        if state.instructions.project_snapshot.is_some()
-            || !target_matches
-            || !retained.eq(previous_retained)
-        {
+        if state.instructions.project_snapshot.is_some() || !target_matches {
             return false;
         }
         let mut prior = previous_loaded
@@ -161,13 +156,51 @@ impl AgentsMdManager {
         if replacing.is_some() {
             prior.remove_project_entries(environment_id);
         }
-        if !prior.can_include_project_entries(verified, config.project_doc_max_bytes) {
-            return false;
-        }
         let ids = next_selections
             .iter()
             .map(|selection| selection.environment_id.as_str())
             .collect::<Vec<_>>();
+        // One Code Mode step may request A and then B before the model sees A's
+        // instructions. Only add A from its exact pending recovery. Rebuild from
+        // the disclosed snapshot, not another request's speculative cache.
+        for environment in captured {
+            let id = environment.selection.environment_id.as_str();
+            if id == environment_id {
+                continue;
+            }
+            if previous_retained
+                .next_if(|(selection, instructions)| {
+                    **selection == environment.selection
+                        && **instructions == environment.verified_project_instructions
+                })
+                .is_some()
+            {
+                continue;
+            }
+            let (Some(recovery), Some(addition)) = (
+                &environment.initial_recovery,
+                &environment.verified_project_instructions,
+            ) else {
+                return false;
+            };
+            if !previous.environments.iter().any(|slot| {
+                matches!(slot, crate::environment_selection::TurnEnvironmentState::Failed {
+                    selection, ..
+                } if selection.environment_id == id && recovery.pending_for(selection))
+            }) || !prior.can_include_project_entries(addition, config.project_doc_max_bytes)
+            {
+                return false;
+            }
+            let Some(extended) = prior.with_verified_project_entries(addition, &ids, id) else {
+                return false;
+            };
+            prior = extended;
+        }
+        if previous_retained.next().is_some()
+            || !prior.can_include_project_entries(verified, config.project_doc_max_bytes)
+        {
+            return false;
+        }
         let Some(combined) = prior.with_verified_project_entries(verified, &ids, environment_id)
         else {
             return false;
@@ -460,17 +493,7 @@ mod tests {
     use codex_utils_path_uri::PathUri;
     use std::time::Duration;
 
-    #[tokio::test]
-    async fn concurrent_secondary_priming_waits_and_reuses_the_same_cached_context() {
-        let home = tempfile::tempdir().expect("codex home");
-        std::fs::write(home.path().join("AGENTS.md"), "old local instructions")
-            .expect("local instructions");
-        let mut config = ConfigBuilder::default()
-            .codex_home(home.path().to_path_buf())
-            .build()
-            .await
-            .expect("config");
-        config.cwd = AbsolutePathBuf::try_from(home.path()).expect("absolute cwd");
+    fn local_environment(config: &Config) -> TurnEnvironment {
         let selection = TurnEnvironmentSelection {
             environment_id: "local".to_string(),
             cwd: PathUri::from_abs_path(&config.cwd),
@@ -494,12 +517,112 @@ mod tests {
             }),
             selected_capability_roots: Default::default(),
         };
-        let primary = TurnEnvironment::new(
+        TurnEnvironment::new(
             selection,
             EnvironmentConfigOrigin::Thread,
             Arc::new(Environment::default_for_tests()),
             None,
+        )
+    }
+
+    #[tokio::test]
+    async fn one_step_can_verify_two_different_secondaries_before_disclosure() {
+        use crate::environment_selection::InitialTurnEnvironmentRecovery;
+        use tokio_util::sync::CancellationToken;
+
+        let home = tempfile::tempdir().unwrap();
+        let mut config = ConfigBuilder::default()
+            .codex_home(home.path().to_path_buf())
+            .build()
+            .await
+            .unwrap();
+        config.cwd = AbsolutePathBuf::try_from(home.path()).unwrap();
+        let primary = local_environment(&config);
+        let mut previous = TurnEnvironmentSnapshot {
+            environments: vec![TurnEnvironmentState::Ready(primary.clone())],
+            ..Default::default()
+        };
+        let mut first = primary.clone();
+        first.selection.environment_id = "first".into();
+        let mut rejection = first.selection.clone();
+        rejection.config = EnvironmentConfigState::StartupUnavailable;
+        previous.environments.push(TurnEnvironmentState::Failed {
+            selection: rejection.clone(),
+            error: "pending verification".into(),
+            required_skills: Vec::new(),
+        });
+        let manager = AgentsMdManager::new(SessionInstructions::default());
+        let (loaded, _) = manager.refresh(&config, &previous).await;
+        let loaded = loaded.unwrap();
+        let token = CancellationToken::new();
+        first.initial_recovery = Some(InitialTurnEnvironmentRecovery::pending_for_test(
+            rejection,
+            token.clone(),
+        ));
+        let first_text = Arc::new(LoadedAgentsMd::from_text_for_testing("instructions A"));
+        first.verified_project_instructions = Some(Arc::clone(&first_text));
+        let mut next = previous.clone();
+        next.environments[1] = TurnEnvironmentState::Ready(first);
+        assert!(
+            manager
+                .prime_verified_secondary(
+                    &config,
+                    &previous,
+                    loaded.as_ref(),
+                    &next,
+                    "first",
+                    &first_text,
+                )
+                .await
         );
+        let mut second = primary;
+        second.selection.environment_id = "second".into();
+        let second_text = Arc::new(LoadedAgentsMd::from_text_for_testing("instructions B"));
+        second.verified_project_instructions = Some(Arc::clone(&second_text));
+        next.environments.push(TurnEnvironmentState::Ready(second));
+        assert!(
+            manager
+                .prime_verified_secondary(
+                    &config,
+                    &previous,
+                    loaded.as_ref(),
+                    &next,
+                    "second",
+                    &second_text,
+                )
+                .await
+        );
+        let (combined, _) = manager.refresh(&config, &next).await;
+        let combined = combined.unwrap().expect("both workers disclosed");
+        assert!(combined.includes_project_entries(&first_text));
+        assert!(combined.includes_project_entries(&second_text));
+        token.cancel();
+        assert!(
+            !manager
+                .prime_verified_secondary(
+                    &config,
+                    &previous,
+                    loaded.as_ref(),
+                    &next,
+                    "second",
+                    &second_text,
+                )
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_secondary_priming_waits_and_reuses_the_same_cached_context() {
+        let home = tempfile::tempdir().expect("codex home");
+        std::fs::write(home.path().join("AGENTS.md"), "old local instructions")
+            .expect("local instructions");
+        let mut config = ConfigBuilder::default()
+            .codex_home(home.path().to_path_buf())
+            .build()
+            .await
+            .expect("config");
+        config.cwd = AbsolutePathBuf::try_from(home.path()).expect("absolute cwd");
+        let primary = local_environment(&config);
         let previous = TurnEnvironmentSnapshot {
             environments: vec![TurnEnvironmentState::Ready(primary.clone())],
             ..Default::default()
