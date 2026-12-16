@@ -108,6 +108,30 @@ impl ThreadMetadataSync {
         }
     }
 
+    pub(crate) fn initial_created_at(&self) -> Option<DateTime<Utc>> {
+        self.pending_update.as_ref()?.created_at
+    }
+
+    pub(crate) fn set_initial_created_at(&mut self, created_at: DateTime<Utc>) {
+        if let Some(update) = self.pending_update.as_mut() {
+            update.created_at = Some(created_at);
+            update.updated_at = Some(created_at);
+        }
+    }
+
+    pub(crate) fn clear_initial_created_at(&mut self) {
+        if let Some(update) = self.pending_update.as_mut() {
+            update.created_at = None;
+        }
+    }
+
+    pub(crate) fn clear_initial_timestamps(&mut self) {
+        if let Some(update) = self.pending_update.as_mut() {
+            update.created_at = None;
+            update.updated_at = None;
+        }
+    }
+
     pub(crate) fn for_resume(
         params: &ResumeThreadParams,
         metadata: Option<&ThreadMetadata>,
@@ -423,7 +447,7 @@ fn parse_memory_mode(value: &str) -> Option<ThreadMemoryMode> {
     }
 }
 
-fn parse_session_timestamp(value: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_session_timestamp(value: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value)
         .map(|timestamp| timestamp.with_timezone(&Utc))
         .or_else(|_| {
