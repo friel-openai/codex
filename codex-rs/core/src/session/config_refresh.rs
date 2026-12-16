@@ -405,11 +405,21 @@ impl Session {
                     .models_manager
                     .replace_custom_models(config.custom_models.clone());
             }
+            // Login can reapply MCP config during worker discovery. Mark a
+            // no-op only while the same policy is still current. Never treat
+            // a refused merge or a replacement publisher as a no-op.
+            let reapplied = matches!(scope, RuntimeConfigRefresh::Mcp)
+                && outcome == ConfigRefreshOutcome::Published
+                && same_worker_inputs(
+                    &state.session_configuration.original_config_do_not_use,
+                    &config,
+                );
             state.session_configuration.original_config_do_not_use = Arc::clone(&config);
             state.guardian_config_snapshots.clear();
             drop(policy_guard);
             self.mark_mcp_runtime_dirty(match scope {
                 RuntimeConfigRefresh::User => McpRefreshReason::UserConfigReloaded,
+                RuntimeConfigRefresh::Mcp if reapplied => McpRefreshReason::McpConfigReapplied,
                 RuntimeConfigRefresh::Mcp => McpRefreshReason::McpConfigReloaded,
                 RuntimeConfigRefresh::UserFiles => McpRefreshReason::UserConfigFilesReloaded,
             });
@@ -433,4 +443,25 @@ impl Session {
             Err(outcome)
         }
     }
+}
+
+/// Equality permits a new verification request, never use of the old grant.
+/// The executor must still re-read its instructions and own MCP catalog.
+fn same_worker_inputs(current: &Config, next: &Config) -> bool {
+    let before = &current.config_layer_stack;
+    let after = &next.config_layer_stack;
+    let same_policy = match (before.cloud_config_binding(), after.cloud_config_binding()) {
+        (Some(old), Some(new)) => old.same_revision(new),
+        (None, None) => true,
+        _ => false,
+    };
+    same_policy
+        && current.mcp_servers.get() == next.mcp_servers.get()
+        && current.mcp_enterprise_managed_auth == next.mcp_enterprise_managed_auth
+        && current.mcp_oauth_credentials_store_mode == next.mcp_oauth_credentials_store_mode
+        && current.features == next.features
+        && current.runtime_feature_defaults == next.runtime_feature_defaults
+        && before.requirements() == after.requirements()
+        && before.requirements_toml() == after.requirements_toml()
+        && before.effective_config() == after.effective_config()
 }
