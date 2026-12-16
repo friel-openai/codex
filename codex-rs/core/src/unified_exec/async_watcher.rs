@@ -22,6 +22,7 @@ use crate::tools::events::ToolEventCtx;
 use crate::tools::events::ToolEventFailure;
 use crate::tools::events::ToolEventStage;
 use codex_core_plugins::PluginCommandAttribution;
+use codex_network_proxy::EnvironmentProxyLease;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::exec_output::StreamOutput;
 use codex_protocol::protocol::EventMsg;
@@ -141,6 +142,7 @@ pub(crate) fn exit_watcher(
     network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
     publication: Option<TaskTrackerToken>,
     plugin_metrics_sidecar: Option<SharedPluginMetricsSidecar>,
+    environment_proxy_lease: Option<EnvironmentProxyLease>,
 ) -> impl Future<Output = ()> + Send + 'static + use<> {
     let session_ref = Arc::clone(&context.session);
     let turn_ref = Arc::clone(&context.step_context.turn);
@@ -153,6 +155,8 @@ pub(crate) fn exit_watcher(
 
     async move {
         let _publication = publication;
+        // Retain the listener ownership token until the command reaches its terminal state.
+        let _environment_proxy_lease = environment_proxy_lease;
         exit_token.cancelled().await;
         output_drained.notified().await;
         process.wait_for_graceful_termination().await;
