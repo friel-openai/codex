@@ -886,8 +886,8 @@ impl LocalThreadStore {
                 )
             })?;
             if segment.jsonl_end_byte_offset.is_some() && end != 0 && !prefix.ends_with(b"\n") {
-                // Snapshot stabilization can move record boundaries. Leave that narrow
-                // ordinal recovery to the compatibility validator, not this fast path.
+                // Never advance a recorded byte cutoff to the next newline using the
+                // ordinal alone. Let the compatibility validator report the invalid prefix.
                 return Ok(None);
             }
             let parsed =
