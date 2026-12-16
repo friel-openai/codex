@@ -106,6 +106,8 @@ struct Outcome {
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum Execution {
+    /// The inbox committed the assignment but no live turn was confirmed.
+    Accepted { message_id: String },
     /// The host accepted the initial assignment.
     Started {
         /// Turn created for the assignment.
@@ -265,12 +267,13 @@ impl Handler {
                     .await
                     .map_err(|error| error.to_string())?;
             }
+            let message_id = super::message::message_id(&invocation, fork.thread_id);
             let submitted = fork
                 .thread
                 .start_or_steer_turn(
                     TurnInputRequest::new(TurnInput::ResponseItem(
                         ResponseItem::FunctionCallOutput {
-                            id: None,
+                            id: Some(message_id.clone()),
                             call_id: None,
                             name: Some("fork_thread".to_string()),
                             namespace: Some("frodex".to_string()),
@@ -288,9 +291,9 @@ impl Handler {
             match submitted {
                 TurnInputSubmission::Started { turn_id, .. } => Ok(Execution::Started { turn_id }),
                 TurnInputSubmission::Steered { turn_id, .. } => Ok(Execution::Steered { turn_id }),
-                TurnInputSubmission::Accepted => {
-                    unreachable!("response item input returns a turn outcome")
-                }
+                TurnInputSubmission::Accepted => Ok(Execution::Accepted {
+                    message_id: message_id.to_string(),
+                }),
                 TurnInputSubmission::NotSubmitted { reason } => {
                     Err(format!("initial assignment was not submitted: {reason:?}"))
                 }
