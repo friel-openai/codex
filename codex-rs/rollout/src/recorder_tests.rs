@@ -1655,6 +1655,7 @@ async fn ordinary_shutdown_reports_file_sync_failure() -> std::io::Result<()> {
     let (socket, _peer) = UnixStream::pair()?;
     let file = File::from(OwnedFd::from(socket));
     let mut state = RolloutWriterState {
+        writer_task: Arc::default(),
         writer: Some(JsonlWriter {
             file: tokio::fs::File::from_std(file),
         }),
@@ -1686,6 +1687,7 @@ async fn creation_meta_is_ready_only_after_the_first_line_is_flushed() -> std::i
             cwd: home.path().to_path_buf(),
             ..Default::default()
         },
+        RolloutOrdinalState::Legacy,
         /*writer_lock*/ None,
     );
     let task = Arc::clone(&state.writer_task);
@@ -3404,6 +3406,7 @@ async fn paginated_writer_does_not_acknowledge_an_unsyncable_batch() -> std::io:
     let home = TempDir::new()?;
     let (socket, _peer) = UnixStream::pair()?;
     let mut state = RolloutWriterState {
+        writer_task: Arc::default(),
         writer: Some(JsonlWriter {
             file: tokio::fs::File::from_std(File::from(OwnedFd::from(socket))),
         }),
@@ -3453,6 +3456,7 @@ async fn paginated_writer_stops_after_a_full_disk_without_reopening() -> std::io
     write_paginated_rollout(&rollout_path, ThreadId::new(), &[1])?;
     let original = fs::read(&rollout_path)?;
     let mut state = RolloutWriterState {
+        writer_task: Arc::default(),
         writer: Some(JsonlWriter {
             file: tokio::fs::File::from_std(File::options().write(true).open("/dev/full")?),
         }),

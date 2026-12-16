@@ -717,6 +717,69 @@ impl AgentControlHarness {
     }
 }
 
+/// A fresh child inherits both the retained audio reference and its review evidence.
+#[tokio::test]
+async fn fresh_child_retains_the_transcript_with_an_inherited_tool_recording() {
+    let harness = AgentControlHarness::new().await;
+    let (parent_thread_id, parent) = harness.start_thread().await;
+    let turn = parent.session.new_default_turn().await;
+    let file_id = "file_parent_recording";
+    let item = serde_json::from_value(serde_json::json!({
+        "type": "function_call_output",
+        "name": "recording",
+        "output": [{ "type": "input_audio", "file_id": file_id }],
+    }))
+    .expect("tool output");
+    let mut envelope = codex_history::ResponseItemEnvelope::new(item);
+    let metadata = envelope.metadata.get_or_insert_default();
+    metadata.retain_in_children = Some(true);
+    metadata.history_truncation_token_limit = Some(50);
+    metadata.tool_audio_budget_applied = true;
+    metadata.file_audio_transcripts.insert(
+        file_id.to_owned(),
+        Arc::from("Speech from the retained recording."),
+    );
+    parent
+        .session
+        .record_annotated_conversation_items(turn.as_ref(), turn.model_info(), vec![envelope])
+        .await;
+
+    let child = harness
+        .manager
+        .start_thread(StartThreadOptions {
+            session_source: Some(SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+                parent_thread_id,
+                depth: 1,
+                agent_path: None,
+                agent_nickname: None,
+                agent_role: None,
+            })),
+            ..StartThreadOptions::new(harness.config.clone())
+        })
+        .await
+        .expect("start fresh child");
+
+    let history = child.thread.session.clone_history().await;
+    let inherited = history
+        .annotated_items()
+        .iter()
+        .find(|item| item.child_retention() == Some(true))
+        .expect("recorded inherited tool result");
+    assert_eq!(
+        inherited.item.file_audio_ids().next().map(String::as_str),
+        Some(file_id)
+    );
+    let metadata = inherited.metadata.as_ref().expect("inherited metadata");
+    assert!(metadata.tool_audio_budget_applied);
+    assert_eq!(
+        metadata
+            .file_audio_transcripts
+            .get(file_id)
+            .map(AsRef::as_ref),
+        Some("Speech from the retained recording."),
+    );
+}
+
 struct EnvVarGuard {
     key: &'static str,
     original: Option<OsString>,
@@ -1667,6 +1730,7 @@ async fn on_event_updates_status_from_task_complete() {
 #[tokio::test]
 async fn on_event_updates_status_from_failed_task_complete() {
     let status = agent_status_from_event(&EventMsg::TurnComplete(TurnCompleteEvent {
+        client_turn_id: None,
         root_turn_id: None,
         turn_id: "turn-1".to_string(),
         started_at: None,
@@ -1747,6 +1811,7 @@ async fn live_subagent_limit_controls_execution_and_residency_capacity() {
             &harness.config,
             MultiAgentVersion::V2,
             &membership,
+            ThreadId::new(),
             /*protected_thread_id*/ None,
         )
         .await
@@ -1758,6 +1823,7 @@ async fn live_subagent_limit_controls_execution_and_residency_capacity() {
             &harness.config,
             MultiAgentVersion::V2,
             &membership,
+            ThreadId::new(),
             /*protected_thread_id*/ None,
         )
         .await
@@ -1790,7 +1856,14 @@ async fn live_subagent_limit_controls_execution_and_residency_capacity() {
     runtime.set_subagent_limit(/*limit*/ 2).unwrap();
     let pending = harness
         .control
-        .reserve_v2_residency_slot(&state, &harness.config, &membership, ThreadId::new())
+        .reserve_agent_residency_slot(
+            &state,
+            &harness.config,
+            MultiAgentVersion::V2,
+            &membership,
+            ThreadId::new(),
+            /*protected_thread_id*/ None,
+        )
         .await
         .expect("a second resident slot is available");
     assert!(runtime.set_subagent_limit(/*limit*/ 1).is_err());
@@ -1978,7 +2051,14 @@ async fn cancelled_spawn_after_input_admission_discards_child() {
         let membership = harness.control.runtime.admit_start().unwrap();
         harness
             .control
-            .reserve_v2_residency_slot(&state, &harness.config, &membership, ThreadId::new())
+            .reserve_agent_residency_slot(
+                &state,
+                &harness.config,
+                MultiAgentVersion::V2,
+                &membership,
+                ThreadId::new(),
+                /*protected_thread_id*/ None,
+            )
             .await
             .expect("the first delivery and the spawn reservation count the same worker");
     }
@@ -2429,7 +2509,14 @@ async fn cancelled_v2_send_finishes_reload_registration() {
     assert_eq!(reloaded.agent_status().await, AgentStatus::PendingInit);
     let membership = control.runtime.admit_start().unwrap();
     let slot = control
-        .reserve_v2_residency_slot(&state, &harness.config, &membership, ThreadId::new())
+        .reserve_agent_residency_slot(
+            &state,
+            &harness.config,
+            MultiAgentVersion::V2,
+            &membership,
+            ThreadId::new(),
+            /*protected_thread_id*/ None,
+        )
         .await
         .expect("an idle reloaded worker can give up its slot");
     drop(slot);
@@ -13803,6 +13890,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
             &eviction_config,
             MultiAgentVersion::V2,
             &membership,
+            ThreadId::new(),
             /*protected_thread_id*/ None,
         )
         .await
