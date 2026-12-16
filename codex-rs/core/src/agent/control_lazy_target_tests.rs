@@ -171,12 +171,16 @@ async fn queue_only_delivery_restores_cold_indexed_recipient_without_starting_tu
     .await
     .expect("queue-only message should remain pending");
     assert!(resumed.session.active_turn.lock().await.is_none());
-    let communication = AgentMessage::Plaintext("queued after restart".to_string())
+    let mut communication = AgentMessage::Plaintext("queued after restart".to_string())
         .into_communication(
             AgentPath::root(),
             child.metadata.agent_path.expect("recipient path"),
             MessageDeliveryMode::QueueOnly,
         );
+    communication.id = Some(ResponseItemId::with_suffix(
+        "amsg_mail",
+        &blake3::hash(receipt.submission_id.as_bytes()).to_hex()[..40],
+    ));
     assert!(harness.manager.captured_ops().into_iter().any(|(id, op)| {
         matches!(op, Op::InterAgentCommunication { communication: actual, start_options }
             if id == child.thread_id && actual == communication && start_options.parent_turn_id.is_none())
