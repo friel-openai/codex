@@ -531,6 +531,8 @@ pub enum McpRefreshReason {
     PluginUninstalled,
     PreviousRefreshUnpublished,
     RemotePluginUninstalled,
+    /// An explicit request verified a previously selected worker, without changing settings.
+    RequestedWorkerVerified,
     RuntimeAuthChanged,
     SelectedCapabilityRootsChanged,
     ServerStartupFailed,
@@ -577,6 +579,7 @@ impl McpRefreshReason {
             Self::PluginUninstalled => "plugin_uninstalled",
             Self::PreviousRefreshUnpublished => "previous_refresh_unpublished",
             Self::RemotePluginUninstalled => "remote_plugin_uninstalled",
+            Self::RequestedWorkerVerified => "requested_worker_verified",
             Self::RuntimeAuthChanged => "runtime_auth_changed",
             Self::SelectedCapabilityRootsChanged => "selected_capability_roots_changed",
             Self::ServerStartupFailed => "server_startup_failed",

@@ -12,14 +12,14 @@ fn login_with_reapplied_config_still_reloads_workers() {
     let refresh = McpRefresh::new();
     refresh.invalidate(McpRefreshReason::McpConfigReapplied);
     refresh.invalidate(McpRefreshReason::AccountPluginCacheChanged);
-    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
+    assert!(!refresh.permits_worker_retry(/*interrupted*/ false));
     refresh.invalidate(McpRefreshReason::AccountLoginCompleted);
-    assert!(refresh.permits_worker_retry(/*discovery_failed*/ false));
+    assert!(refresh.permits_worker_retry(/*interrupted*/ false));
     let mut claimed = refresh.claim(ThreadId::new()).expect("pending login");
     assert!(claimed.reloads_admitted_workers());
     claimed.mark_published();
     drop(claimed);
-    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
+    assert!(!refresh.permits_worker_retry(/*interrupted*/ false));
 }
 
 #[test]
@@ -38,10 +38,26 @@ fn directory_updates_cannot_erase_concurrent_mcp_refusals() {
 }
 
 #[test]
-fn retry_after_publication_requires_only_credential_invalidations() {
+fn worker_verification_never_masks_a_pending_policy_change() {
     let refresh = McpRefresh::new();
-    assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));
-    assert!(refresh.permits_worker_retry(/*discovery_failed*/ true));
+    refresh.invalidate(McpRefreshReason::RequestedWorkerVerified);
+    assert!(refresh.permits_worker_retry(/*interrupted*/ false));
+    assert!(refresh.permits_worker_retry(/*interrupted*/ true));
+    assert!(!refresh.blocks_workspace_recheck());
+    refresh.invalidate(McpRefreshReason::McpConfigReapplied);
+    assert!(!refresh.permits_worker_retry(/*interrupted*/ false));
+    refresh.invalidate(McpRefreshReason::AccountAuthReloaded);
+    assert!(refresh.permits_worker_retry(/*interrupted*/ false));
+    refresh.invalidate(McpRefreshReason::CurrentEnvironmentsChanged);
+    assert!(!refresh.permits_worker_retry(/*interrupted*/ false));
+    assert!(!refresh.permits_worker_retry(/*interrupted*/ true));
+}
+
+#[test]
+fn credential_refresh_never_masks_a_pending_policy_change() {
+    let refresh = McpRefresh::new();
+    assert!(!refresh.permits_worker_retry(/*interrupted*/ false));
+    assert!(refresh.permits_worker_retry(/*interrupted*/ true));
     for cause in [
         McpRefreshReason::AccountAuthReloaded,
         McpRefreshReason::AccountLoginCompleted,
@@ -49,8 +65,8 @@ fn retry_after_publication_requires_only_credential_invalidations() {
         McpRefreshReason::RuntimeAuthChanged,
     ] {
         refresh.invalidate(cause);
-        assert!(refresh.permits_worker_retry(/*discovery_failed*/ false));
-        assert!(refresh.permits_worker_retry(/*discovery_failed*/ true));
+        assert!(refresh.permits_worker_retry(/*interrupted*/ false));
+        assert!(refresh.permits_worker_retry(/*interrupted*/ true));
     }
     for cause in [
         McpRefreshReason::AccountLoggedOut,
@@ -64,8 +80,8 @@ fn retry_after_publication_requires_only_credential_invalidations() {
         let mixed = McpRefresh::new();
         mixed.invalidate(McpRefreshReason::RuntimeAuthChanged);
         mixed.invalidate(cause);
-        assert!(!mixed.permits_worker_retry(/*discovery_failed*/ false));
-        assert!(!mixed.permits_worker_retry(/*discovery_failed*/ true));
+        assert!(!mixed.permits_worker_retry(/*interrupted*/ false));
+        assert!(!mixed.permits_worker_retry(/*interrupted*/ true));
     }
 }
 
