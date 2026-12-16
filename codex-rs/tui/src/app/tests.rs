@@ -2330,7 +2330,7 @@ async fn goal_supervisor_spawn_notification_is_hidden_without_thread_started() {
     )));
 
     assert_eq!(
-        app.threads.agent_navigation.get(&supervisor_thread_id),
+        app.agents().get(&supervisor_thread_id),
         Some(&AgentPickerThreadEntry {
             agent_nickname: Some("Goal supervisor".to_string()),
             agent_role: Some("goal_supervisor".to_string()),
@@ -2339,11 +2339,9 @@ async fn goal_supervisor_spawn_notification_is_hidden_without_thread_started() {
             is_closed: false,
         })
     );
+    let picker = app.agent_picker_selection_view_params(/*selected*/ None);
     assert!(
-        app.threads
-            .agent_navigation
-            .get(&supervisor_thread_id)
-            .is_some_and(AgentPickerThreadEntry::is_goal_supervisor),
+        picker.items.is_empty(),
         "goal supervisor helpers must not appear in the /agent picker"
     );
 }
@@ -2590,10 +2588,9 @@ async fn relation_refresh_preserves_cold_ephemeral_agent_identity() -> Result<()
     .expect("embedded app server");
     let root_thread_id = ThreadId::new();
     let child_thread_id = ThreadId::new();
-    app.primary_thread_id = Some(root_thread_id);
+    app.bind_task_root(root_thread_id);
     let request_id = app
-        .threads
-        .agent_navigation
+        .agents_mut()
         .begin_picker_refresh(root_thread_id)
         .expect("relation refresh should start");
     let source = codex_app_server_protocol::SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
@@ -2603,7 +2600,7 @@ async fn relation_refresh_preserves_cold_ephemeral_agent_identity() -> Result<()
         agent_nickname: Some("Robie".to_string()),
         agent_role: Some("explorer".to_string()),
     });
-    app.apply_agent_picker_thread_refresh(
+    let pending_link = app.apply_agent_picker_thread_refresh(
         &app_server,
         root_thread_id,
         request_id,
@@ -2648,9 +2645,10 @@ async fn relation_refresh_preserves_cold_ephemeral_agent_identity() -> Result<()
             archived_threads: std::collections::HashMap::new(),
         }),
     );
+    assert!(pending_link.is_none());
 
     assert_eq!(
-        app.threads.agent_navigation.get(&child_thread_id),
+        app.agents().get(&child_thread_id),
         Some(&AgentPickerThreadEntry {
             agent_nickname: Some("Robie".to_string()),
             agent_role: Some("explorer".to_string()),

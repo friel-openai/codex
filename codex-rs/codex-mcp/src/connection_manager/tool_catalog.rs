@@ -125,7 +125,10 @@ impl McpServerView {
     /// Only a step that actually advertises Search can require another listing.
     /// Never publish the switched definitions into the shared Apps inventory.
     async fn select_search_tools(&self, model: &str, tools: &mut Vec<ToolInfo>) -> Result<()> {
-        let apps = &self.connection.client;
+        let apps = self
+            .connection
+            .async_client()
+            .context("Apps client is not ready")?;
         let initial = apps
             .codex_apps_tools_cache_context
             .as_ref()

@@ -486,6 +486,7 @@ pub(crate) async fn run_turn(
             sess.flush_rollout().await?;
             if !sess
                 .wait_for_model_routing_retry(
+                    &turn_context.sub_id,
                     turn_context.model_routing_retry_at,
                     &cancellation_token,
                 )
@@ -544,7 +545,11 @@ pub(crate) async fn run_turn(
     if deferred_provider_startup {
         sess.flush_rollout().await?;
         if !sess
-            .wait_for_model_routing_retry(turn_context.model_routing_retry_at, &cancellation_token)
+            .wait_for_model_routing_retry(
+                &turn_context.sub_id,
+                turn_context.model_routing_retry_at,
+                &cancellation_token,
+            )
             .await
         {
             return Err(CodexErr::TurnAborted);
@@ -594,7 +599,7 @@ pub(crate) async fn run_turn(
             )
             .await?;
         world_state = sess
-            .record_context_updates_and_set_reference_context_item(first_step_context.as_ref())
+            .record_step_context(first_step_context.as_ref(), /*with_input*/ false)
             .await?;
     }
 
@@ -908,7 +913,7 @@ pub(crate) async fn run_turn(
                             .refresh_active_turn_context(&turn_context, &prepared.settings)
                             .await;
                         let step = sess
-                            .capture_step_context_inner(
+                            .capture_speculative_step_with_requirements(
                                 Arc::clone(&refreshed),
                                 &cancellation_token,
                                 &step_context.required_mcp_servers,
@@ -934,8 +939,9 @@ pub(crate) async fn run_turn(
                         .await
                         .set_environment_display_roots(display_roots);
                     world_state = sess
-                        .record_context_updates_and_set_reference_context_item(
+                        .record_step_context(
                             refreshed_step_context.as_ref(),
+                            /*with_input*/ false,
                         )
                         .await?;
                     turn_context = refreshed_turn_context;
@@ -1353,7 +1359,11 @@ pub(crate) async fn run_turn(
                             break;
                         };
                         if !sess
-                            .wait_for_model_routing_retry(selection.retry_at, &cancellation_token)
+                            .wait_for_model_routing_retry(
+                                &turn_context.sub_id,
+                                selection.retry_at,
+                                &cancellation_token,
+                            )
                             .await
                         {
                             return Err(CodexErr::TurnAborted);
@@ -1363,7 +1373,7 @@ pub(crate) async fn run_turn(
                         routed.model_routing_selection_reason = None;
                         let routed = Arc::new(routed);
                         let routed_step_context = sess
-                            .capture_step_context_inner(
+                            .capture_speculative_step_with_requirements(
                                 Arc::clone(&routed),
                                 &cancellation_token,
                                 &step_context.required_mcp_servers,
@@ -1470,8 +1480,9 @@ pub(crate) async fn run_turn(
                         } else {
                             routed_step_context
                         };
-                        sess.record_context_updates_and_set_reference_context_item(
+                        sess.record_step_context(
                             routed_step_context.as_ref(),
+                            /*with_input*/ false,
                         )
                         .await?;
                         if !compacted {

@@ -2054,6 +2054,14 @@ async fn multi_agent_v2_goal_supervisor_uses_separate_followup_contract_inner(
         .await
         .expect("plaintext supervisor followup should succeed");
     assert!(output.terminal_no_response());
+    assert_eq!(
+        output.code_mode_result(&function_payload(json!({}))),
+        CodeModeToolResult::Json(json!({ "delivered": true }))
+    );
+    assert_eq!(
+        expect_text_output(output),
+        (r#"{"delivered":true}"#.to_string(), Some(true))
+    );
     assert!(manager.captured_ops().iter().any(|(thread_id, op)| {
         *thread_id == root.thread_id
             && matches!(
@@ -2186,6 +2194,7 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
         ))
         .await
         .expect("list_agents should succeed");
+    assert!(!output.terminal_no_response());
     let code_mode_result = output.code_mode_result(&function_payload(json!({})));
     let (content, success) = expect_text_output(output);
     assert_eq!(
