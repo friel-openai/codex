@@ -560,7 +560,11 @@ impl Session {
         let key = codex_mcp::McpServerKey::unscoped(name);
         let desired = update.next.mcp_servers.get().get(name);
         let enabled = desired.is_some_and(|server| server.enabled);
-        let _refresh = self.mcp_refresh.acquire().await.map_err(|_| STALE)?;
+        let _refresh = self
+            .mcp_refresh
+            .acquire("desktop_reattach")
+            .await
+            .map_err(|_| STALE)?;
         let runtime = &self.services.mcp_runtime;
         let published = runtime.current_config();
         let previous = published
