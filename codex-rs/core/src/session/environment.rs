@@ -29,6 +29,7 @@ use crate::config::ConstraintResult;
 use crate::config::ManagedFeatures;
 use crate::config::NetworkProxySpec;
 use crate::environment_selection::DefaultSecondaryEnvironment;
+use crate::environment_selection::OnDemandFailure;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::environment_selection::merge_deferred_default_secondaries;
 use crate::session::session::Session;
@@ -329,20 +330,34 @@ impl Session {
         if !current().await {
             return Ok(false);
         }
-        let guard = self
-            .services
-            .turn_environments
-            .verify_requested_default_secondary(&turn.config, rejection, &turn.sub_id, cancelled)
-            .await;
+        let guard = if rejection.config == EnvironmentConfigState::StartupUnavailable {
+            self.services
+                .turn_environments
+                .verify_requested_default_secondary(&turn.config, rejection, &turn.sub_id, cancelled)
+                .await
+        } else {
+            Err(OnDemandFailure::Ineligible)
+        };
         let guard = match guard {
             Ok(guard) => guard,
             Err(error) if current().await && !cancelled.is_cancelled() => {
-                return Err(secondary_instruction_failure_message(error).to_string());
+                let reason = match error {
+                    OnDemandFailure::Ineligible => {
+                        "No usable execution environment: the current selection is not eligible for on-demand verification. No verification was attempted."
+                    }
+                    OnDemandFailure::RegistrationChanged => {
+                        "No usable execution environment: the captured worker registration is no longer current. Fresh verification is required."
+                    }
+                    OnDemandFailure::InstructionIo(kind) => {
+                        secondary_instruction_failure_message(kind)
+                    }
+                    OnDemandFailure::Incomplete => {
+                        "No usable execution environment: worker verification did not complete. Retry this worker when it is ready."
+                    }
+                };
+                return Err(reason.to_string());
             }
             Err(_) => return Ok(false),
-        };
-        let Some(guard) = guard else {
-            return Ok(false);
         };
         let prior_instructions = step.loaded_agents_md.as_ref();
         let snapshot = self
