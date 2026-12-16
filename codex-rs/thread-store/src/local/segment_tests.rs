@@ -4770,8 +4770,10 @@ async fn paginated_snapshot_preserves_clean_ordinal_gaps() {
             vec![Some(0), Some(1), Some(7)]
         );
         let (_, next_ordinal, _, repeated, repaired) = super::validate_source_rollout(
+            &store,
             &frozen.reference.rollout_path,
             thread_id,
+            frozen.reference.rollout_id.unwrap(),
             super::SourceRolloutValidation::Snapshot,
         )
         .await
@@ -4789,6 +4791,14 @@ async fn paginated_snapshot_preserves_clean_ordinal_gaps() {
             source
         );
     }
+    // Rotation must not close a gap by reusing an ordinal.
+    assert!(
+        store
+            .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::rotate(Vec::new()))
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&source_path).unwrap(), source);
 }
 
 #[tokio::test]
@@ -5506,6 +5516,9 @@ async fn remove_segment_id(path: &std::path::Path) {
         .remove("segment_id")
         .expect("segment id");
     let mut rewritten = serde_json::to_string(&first_value).expect("serialize session metadata");
+    // The paginated fixture has committed offsets for the original header.
+    // Remove the segment ID without simulating a truncated file.
+    rewritten.extend(std::iter::repeat_n(' ', first_line.len() - rewritten.len()));
     rewritten.push('\n');
     for line in lines {
         rewritten.push_str(line);
@@ -5990,4 +6003,64 @@ async fn paginated_writer_fences_direct_projection_and_writes_after_failed_publi
         .is_err()
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn unloaded_paginated_writer_cannot_freeze_a_shorter_ordinal_prefix() {
+    let home = TempDir::new().unwrap();
+    let store = state_backed_store(home.path()).await;
+    let thread_id = ThreadId::new();
+    store
+        .create_thread(create_params(thread_id, ThreadHistoryMode::Paginated))
+        .await
+        .unwrap();
+    store
+        .persist_thread(thread_id, PersistContext::Standard)
+        .await
+        .unwrap();
+    let path = store.live_rollout_path(thread_id).await.unwrap();
+    let mut survivor = std::fs::read(&path).unwrap();
+    append_canonical_message(&store, thread_id, "committed").await;
+    store.shutdown_thread(thread_id).await.unwrap();
+    let before = super::super::thread_history::projection_state(&store, thread_id)
+        .await
+        .unwrap()
+        .unwrap();
+    // Even with the right byte length, a replacement can be missing a committed record.
+    survivor.resize(usize::try_from(before.next_byte_offset).unwrap(), b' ');
+    std::fs::write(&path, &survivor).unwrap();
+    for params in [
+        FreezeRolloutSegmentParams::snapshot(),
+        FreezeRolloutSegmentParams::rotate(Vec::new()),
+    ] {
+        let error = store
+            .freeze_thread_segment(thread_id, params)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("history checkpoint"), "{error}");
+        let after = super::super::thread_history::projection_state(&store, thread_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (before.next_byte_offset, before.next_ordinal),
+            (after.next_byte_offset, after.next_ordinal)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), survivor);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn staged_rollout_sync_rejects_a_failed_final_write() {
+    use tokio::io::AsyncWriteExt;
+
+    let home = TempDir::new().unwrap();
+    let path = home.path().join("staged");
+    std::fs::write(&path, b"prefix").unwrap();
+    let mut file = tokio::fs::File::open(&path).await.unwrap();
+    // Tokio accepts the bytes before the read-only descriptor rejects them.
+    file.write_all(b"suffix").await.unwrap();
+    assert!(super::sync_staged_rollout(&mut file).await.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"prefix");
 }
