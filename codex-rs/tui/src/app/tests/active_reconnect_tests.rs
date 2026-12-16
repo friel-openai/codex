@@ -30,6 +30,74 @@ async fn disconnect_releases_pending_editor_input() {
 }
 
 #[tokio::test]
+async fn reconnect_restores_launch_reviewer_without_a_profile_override() -> Result<()> {
+    let (mut app, _events, _ops) = make_test_app_with_channels().await;
+    let mut cached = test_thread_session(ThreadId::new(), app.config.cwd.to_path_buf());
+    cached.approvals_reviewer = ApprovalsReviewer::AutoReview;
+    app.bind_task_root(cached.thread_id);
+    app.config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+    app.harness_overrides.approvals_reviewer = Some(ApprovalsReviewer::AutoReview);
+    app.remember_launch_permissions();
+    let mut resumed = cached.clone();
+    resumed.approvals_reviewer = ApprovalsReviewer::User;
+    app.restore_runtime_permissions(&mut resumed, &cached);
+    assert_eq!(resumed, cached);
+    Ok(())
+}
+
+#[tokio::test]
+async fn automatic_daemon_reconnect_rejects_changed_release_without_resuming() -> Result<()> {
+    let mut app = make_test_app().await;
+    let mut session = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let server = crate::daemon_identity_tests::InitializeServer::start(
+        vec![Some(format!("codex/{}+other", env!("CARGO_PKG_VERSION")))],
+        Vec::new(),
+    )
+    .await;
+    let thread_id = ThreadId::new();
+    app.app_server_target = AppServerTarget::LocalDaemon {
+        endpoint: server.endpoint.clone(),
+        allow_embedded_fallback: false,
+    };
+    app.bind_thread_view(Some(thread_id));
+    app.bind_task_root(thread_id);
+    app.chat_widget
+        .restore_user_message_to_composer("keep this offline draft".into());
+    assert!(app.begin_reconnect());
+
+    let result = reconnect(
+        session.backend_id(),
+        app.app_server_target.clone(),
+        app.config.clone(),
+        app.local_settings.clone(),
+        /*statusline_enabled_at_startup*/ false,
+        Some(thread_id),
+        /*remote_cwd*/ None,
+        crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
+        ReconnectPresentation::Conversation,
+    )
+    .await;
+
+    let error = result
+        .err()
+        .expect("different daemon release must not resume");
+    assert!(
+        error
+            .downcast_ref::<crate::app_server_connection::LocalDaemonVersionMismatch>()
+            .is_some()
+    );
+    assert!(app.is_offline());
+    assert_eq!(app.active_thread_id(), Some(thread_id));
+    assert_eq!(
+        app.chat_widget.composer_text_with_pending(),
+        "keep this offline draft"
+    );
+    assert_eq!(server.finish().await, vec![vec!["initialize".to_string()]]);
+    session.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Result<()> {
     for (recovered_queue, edit_offline, resume_error_code, deferred_notice, notice_enabled) in [
         (true, false, -32603, false, false),
@@ -243,6 +311,10 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
                     approvals_reviewer: None,
                     display_label: "server-only".into(),
                 },
+            );
+            app.pending_server_profiles.insert(
+                id,
+                app.agents_overview.requested_permission_profiles[&id].clone(),
             );
         }
         if edit_offline {
@@ -629,6 +701,9 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
             display_label: "server-only".into(),
         },
     );
+    app.agents_overview
+        .requested_permission_profiles
+        .insert(primary, app.pending_server_profiles[&primary].clone());
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     app.app_server_target = AppServerTarget::Remote {
@@ -694,6 +769,11 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
     )
     .await?;
     assert!(app.threads.pending_server_profiles.contains_key(&primary));
+    assert!(
+        app.threads.overview
+            .requested_permission_profiles
+            .contains_key(&primary)
+    );
     // Replay replaces the widget. Tab must still complete /config even though
     // /compact now sorts first.
     let menu = render_bottom_popup(&app.chat_widget, /*width*/ 80);
@@ -714,6 +794,11 @@ async fn reconnect_reconciles_offscreen_pending_profile_before_restoring_permiss
         .await?;
     assert!(!app.thread_unavailable(primary));
     assert!(!app.threads.pending_server_profiles.contains_key(&primary));
+    assert!(
+        !app.threads.overview
+            .requested_permission_profiles
+            .contains_key(&primary)
+    );
     assert_eq!(
         app.chat_widget
             .config_ref()
