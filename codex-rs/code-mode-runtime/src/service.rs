@@ -79,17 +79,21 @@ impl InProcessCodeModeSession {
         options: CodeModeSessionOptions,
         task_failure_handler: Option<TaskFailureHandler>,
     ) -> Self {
-        Self::with_options_and_tool_preloads(options, task_failure_handler, &[])
+        Self::with_options_and_retention(
+            options,
+            task_failure_handler,
+            Arc::new(runtime::CompletedCellRetention::default()),
+        )
     }
 
-    /// Creates a session with trusted host helpers selected against each cell's tool catalog.
-    pub fn with_options_and_tool_preloads(
+    /// Share completed-result limits among sessions belonging to one host.
+    pub fn with_options_and_retention(
         options: CodeModeSessionOptions,
         task_failure_handler: Option<TaskFailureHandler>,
-        tool_preloads: &'static [ToolPreload],
+        retention: Arc<runtime::CompletedCellRetention>,
     ) -> Self {
         Self {
-            runtime: SessionRuntime::new_with_task_failure_handler(task_failure_handler),
+            runtime: SessionRuntime::new_with_retention(task_failure_handler, retention),
             catalog: Default::default(),
             tool_preloads,
             options: CodeModeSessionOptions {
@@ -274,12 +278,28 @@ impl InProcessCodeModeSession {
                             max_output_tokens,
                         )?))
                     }
+                    Err(error @ runtime::Error::ExpiredCell(_)) => {
+                        Ok(WaitOutcome::MissingCell(failed_cell_response(
+                            cell_id,
+                            error.to_string(),
+                            output_truncation,
+                            max_output_tokens,
+                        )?))
+                    }
                     Err(error) => Err(error.to_string()),
                 }
             }),
             Err(runtime::Error::MissingCell(_) | runtime::Error::ClosedCell(_)) => {
                 missing_wait(cell_id, output_truncation, max_output_tokens)
             }
+            Err(error @ runtime::Error::ExpiredCell(_)) => Box::pin(async move {
+                Ok(WaitOutcome::MissingCell(failed_cell_response(
+                    cell_id,
+                    error.to_string(),
+                    output_truncation,
+                    max_output_tokens,
+                )?))
+            }),
             Err(error) => Box::pin(async move { Err(error.to_string()) }),
         }
     }
@@ -299,6 +319,14 @@ impl InProcessCodeModeSession {
             Err(runtime::Error::MissingCell(_) | runtime::Error::ClosedCell(_)) => {
                 Ok(WaitOutcome::MissingCell(missing_cell_response(
                     cell_id,
+                    self.options.output_truncation,
+                    max_output_tokens,
+                )?))
+            }
+            Err(error @ runtime::Error::ExpiredCell(_)) => {
+                Ok(WaitOutcome::MissingCell(failed_cell_response(
+                    cell_id,
+                    error.to_string(),
                     self.options.output_truncation,
                     max_output_tokens,
                 )?))
@@ -331,6 +359,14 @@ impl InProcessCodeModeSession {
                     cell_id,
                     self.options.output_truncation,
                     /*max_output_tokens*/ None,
+                )?))
+            }
+            Err(error @ runtime::Error::ExpiredCell(_)) => {
+                Ok(WaitToPendingOutcome::MissingCell(failed_cell_response(
+                    cell_id,
+                    error.to_string(),
+                    self.options.output_truncation,
+                    None,
                 )?))
             }
             Err(error) => Err(error.to_string()),
@@ -463,6 +499,15 @@ impl runtime::SessionRuntimeDelegate for ProtocolDelegate {
     fn cell_closed(&self, cell_id: &runtime::CellId) {
         self.delegate.cell_closed(&protocol_cell_id(cell_id));
     }
+
+    fn cell_stopped(&self, cell_id: &runtime::CellId) {
+        self.delegate.cell_stopped(&protocol_cell_id(cell_id));
+    }
+
+    fn retained_result_metadata_bytes(&self, cell_id: &runtime::CellId) -> usize {
+        self.delegate
+            .retained_result_metadata_bytes(&protocol_cell_id(cell_id))
+    }
 }
 
 fn runtime_cell_id(cell_id: &CellId) -> runtime::CellId {
@@ -497,7 +542,7 @@ fn pending_outcome(
     }
 }
 
-fn runtime_response(
+pub(crate) fn runtime_response(
     cell_id: &CellId,
     event: runtime::CellEvent,
     output_truncation: CodeModeOutputTruncation,
@@ -513,13 +558,18 @@ fn runtime_response(
             content_items,
             error_text,
             result_buffered_for,
-        } => Ok(RuntimeResponse::Result {
-            cell_id: cell_id.clone(),
-            content_items: rendered_items(content_items, output_truncation, max_output_tokens),
-            error_text,
-            result_buffered_for,
-            code_mode_host_duration: None,
-        }),
+            retention,
+        } => {
+            let response = RuntimeResponse::Result {
+                cell_id: cell_id.clone(),
+                content_items: rendered_items(content_items, output_truncation, max_output_tokens),
+                error_text,
+                result_buffered_for,
+                code_mode_host_duration: None,
+            };
+            drop(retention);
+            Ok(response)
+        }
         runtime::CellEvent::Terminated { content_items } => Ok(RuntimeResponse::Terminated {
             cell_id: cell_id.clone(),
             content_items: rendered_items(content_items, output_truncation, max_output_tokens),
@@ -549,6 +599,15 @@ fn missing_cell_response(
     max_output_tokens: Option<usize>,
 ) -> Result<RuntimeResponse, String> {
     let error_text = format!("exec cell {cell_id} not found");
+    failed_cell_response(cell_id, error_text, mode, max_output_tokens)
+}
+
+fn failed_cell_response(
+    cell_id: CellId,
+    error_text: String,
+    mode: CodeModeOutputTruncation,
+    max_output_tokens: Option<usize>,
+) -> Result<RuntimeResponse, String> {
     let mut output = OutputCollector::new(mode);
     let event = take_completed_event(&mut output, Some(error_text));
     runtime_response(&cell_id, event, mode, max_output_tokens)
