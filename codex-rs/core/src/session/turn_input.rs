@@ -196,6 +196,7 @@ impl PreparedTurnInputSettings {
             cyber_access_program,
             helper_admission,
             goal_daybreak: self.goal_daybreak.map(|admission| admission.0.clone()),
+            allow_initial_default_recovery: matches!(kind, TurnStartKind::User),
         };
         let turn_context = match kind {
             TurnStartKind::User | TurnStartKind::Recovery => Some(
@@ -1004,10 +1005,17 @@ impl Session {
         } else {
             Some(self.services.extensions.admit_turn_start()?)
         };
+        let state = self.state.lock().await;
+        // Shutdown aborts with Interrupted, which normally checks for queued work.
+        // Preserve the queue without starting another turn on the closing session.
+        if state.shutting_down {
+            return None;
+        }
         let active_turn = active_turn.insert(ActiveTurn {
             from_recorded_mail,
             ..Default::default()
         });
+        drop(state);
         let previous_options = if has_trigger_turn {
             Default::default()
         } else {
