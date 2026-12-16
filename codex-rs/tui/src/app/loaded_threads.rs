@@ -288,7 +288,7 @@ mod tests {
             ),
         );
 
-        let loaded = find_loaded_subagent_threads_for_primary(
+        let loaded = find_loaded_subagent_threads(
             vec![
                 test_thread(primary_thread_id, SessionSource::Cli),
                 supervisor,

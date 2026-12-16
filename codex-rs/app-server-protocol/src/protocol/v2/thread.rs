@@ -597,6 +597,7 @@ impl From<TurnsPage> for ThreadTurnsListResponse {
     fn from(page: TurnsPage) -> Self {
         Self {
             data: page.data.into_iter().map(Into::into).collect(),
+            items_revision: None,
             next_cursor: page.next_cursor,
             backwards_cursor: page.backwards_cursor,
         }

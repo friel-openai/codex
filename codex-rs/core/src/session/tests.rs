@@ -971,6 +971,7 @@ async fn interrupting_stalled_startup_records_acknowledged_steers_in_order() {
     sess.set_session_startup_prewarm(
         crate::session::startup_prewarm::SessionStartupPrewarmHandle::new(
             tokio::spawn(std::future::pending()),
+            /*warmup_claimed*/ Arc::default(),
             std::time::Instant::now(),
             crate::client::WEBSOCKET_CONNECT_TIMEOUT,
             /*producer_span_link*/ None,
@@ -7796,6 +7797,7 @@ async fn failed_compaction_restores_state_and_allows_persisted_continuation(pref
         CompactedHistoryInstallation::Prefix(PrefixCompactionInstallation {
             prefix: captured_prefix,
             prefix_context: Vec::new(),
+            window_prefix_ids: Vec::new(),
             initial_context: Vec::new(),
             reset_world_state_sections: Vec::new(),
             model_info: turn_context.model_info(),
@@ -8001,6 +8003,7 @@ async fn committed_compaction_cancels_legacy_reviews_and_releases_reasoning_effo
         CompactedHistoryInstallation::Prefix(PrefixCompactionInstallation {
             prefix: captured_prefix,
             prefix_context: Vec::new(),
+            window_prefix_ids: Vec::new(),
             initial_context: Vec::new(),
             reset_world_state_sections: Vec::new(),
             model_info: &model_info,

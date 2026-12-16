@@ -377,6 +377,8 @@ impl EventProcessorWithJsonOutput {
                 })
             }
             ThreadItemPayload::UserMessage { .. }
+            | ThreadItemPayload::InterAgentCommunication { .. }
+            | ThreadItemPayload::RawResponseItem { .. }
             | ThreadItemPayload::Plan { .. }
             | ThreadItemPayload::EnteredReviewMode { .. }
             | ThreadItemPayload::ExitedReviewMode { .. }

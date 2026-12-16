@@ -5832,7 +5832,8 @@ impl Session {
             // lock before publishing the handoff, retaining the upstream handoff guard.
             drop(persistence);
             if let Some((prepared, guard)) = pending_handoff {
-                self.finish_realtime_handoff(prepared, &items[0], guard).await;
+                self.finish_realtime_handoff(prepared, &items[0], guard)
+                    .await;
             }
         } else {
             let rollout_items = early_settings
@@ -6033,13 +6034,31 @@ impl Session {
         turn_context: Arc<TurnContext>,
         cancellation_token: &CancellationToken,
     ) -> CodexResult<Arc<StepContext>> {
+        self.capture_speculative_step_with_requirements(
+            turn_context,
+            cancellation_token,
+            /*required_servers*/ &[],
+            /*required_plugins*/ &HashSet::new(),
+        )
+        .await
+    }
+
+    /// A model switch must honor the active step's MCP requirements without
+    /// publishing its replacement until the turn still matches.
+    async fn capture_speculative_step_with_requirements(
+        self: &Arc<Self>,
+        turn_context: Arc<TurnContext>,
+        cancellation_token: &CancellationToken,
+        required_servers: &[String],
+        required_plugins: &HashSet<String>,
+    ) -> CodexResult<Arc<StepContext>> {
         let preparation_id = PreparationId::reserve(&turn_context);
         let (step, timing) = self
             .capture_step_context_inner(
                 turn_context,
                 cancellation_token,
-                /*required_servers*/ &[],
-                /*required_plugins*/ &HashSet::new(),
+                required_servers,
+                required_plugins,
                 preparation_id,
             )
             .await?;
@@ -6207,7 +6226,7 @@ impl Session {
         let started = Instant::now();
         let load_agents_md = Box::pin(async {
             if let Some(loaded) = preloaded_agents_md {
-                return Ok::<_, CodexErr>(loaded);
+                return Ok::<_, CodexErr>((loaded, started));
             }
             let (loaded_agents_md, warnings) = self
                 .services
