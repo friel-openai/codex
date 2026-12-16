@@ -72,7 +72,7 @@ pub(crate) enum StateMigrationStep {
 
 fn ensure_transactional_migrations(migrator: &Migrator) -> anyhow::Result<()> {
     if migrator.no_tx || migrator.migrations.iter().any(|migration| migration.no_tx) {
-        anyhow::bail!("state migrations must all support the startup transaction");
+        anyhow::bail!("database schema migrations must all support the startup transaction");
     }
     Ok(())
 }
@@ -87,7 +87,7 @@ fn is_sqlite_writer_contention(error: &sqlx::Error) -> bool {
         .is_some_and(|code| matches!(code & 0xff, 5 | 6))
 }
 
-async fn begin_state_migration_transaction<F>(
+async fn begin_runtime_migration_transaction<F>(
     pool: &SqlitePool,
     mut on_contention: F,
 ) -> anyhow::Result<Transaction<'static, Sqlite>>
@@ -118,7 +118,7 @@ where
 {
     ensure_transactional_migrations(migrator)?;
 
-    let mut transaction = begin_state_migration_transaction(pool, on_contention).await?;
+    let mut transaction = begin_runtime_migration_transaction(pool, on_contention).await?;
     let migration_result = async {
         repair_frodex_goal_supervisor_state_migration(&mut transaction).await?;
         after_step(StateMigrationStep::GoalSupervisorCompatibility)?;
@@ -558,7 +558,7 @@ impl SqliteConfig {
                 .await
             {
                 Err(error)
-                    if matches!(spec.kind, DbKind::State)
+                    if matches!(spec.kind, DbKind::State | DbKind::ThreadHistory)
                         && error
                             .downcast_ref::<sqlx::Error>()
                             .is_some_and(is_sqlite_writer_contention) =>
@@ -797,3 +797,7 @@ async fn probe_nfs(home: &Path, probe: &OnceCell<bool>) -> anyhow::Result<bool> 
 #[cfg(test)]
 #[path = "sqlite_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "thread_history_migration_tests.rs"]
+mod thread_history_migration_tests;
