@@ -2535,6 +2535,35 @@ impl ThreadEnvironments {
             .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
     }
 
+    /// A repeated registration can interrupt the catalog read after disclosure.
+    /// Only the committed selection can retry; this does not bind the new worker.
+    fn can_retry_worker_discovery(
+        &self,
+        state: &ThreadEnvironmentsState,
+        owner: &AuthOwner,
+        admission: &DefaultSecondaryAdmission,
+    ) -> bool {
+        let Some(current) = self
+            .environment_manager
+            .get_environment(&admission.selection.environment_id)
+        else {
+            return false;
+        };
+        Arc::ptr_eq(&current, &admission.registration)
+            || (admission
+                .on_demand_grant
+                .as_ref()
+                .is_some_and(|grant| grant.committed())
+                && admission.initial_recovery.as_ref().is_some_and(|attempt| {
+                    attempt.original.can_reverify_worker(
+                        state,
+                        owner,
+                        &admission.selection,
+                        &current,
+                    )
+                }))
+    }
+
     /// An interrupted discovery or publication invalidates this view, not the
     /// original selection. A later explicit request must verify from scratch.
     pub(crate) fn revoke_failed_discovery(&self, recovery: &Arc<InitialTurnEnvironmentRecovery>) {
@@ -2551,7 +2580,7 @@ impl ThreadEnvironments {
                             .as_ref()
                             .is_some_and(|current| Arc::ptr_eq(current, recovery))
                     }) && admission.matches_initial_rejection(&state)
-                        && self.is_current_registration(admission)
+                        && self.can_retry_worker_discovery(&state, &admissions.turn, admission)
                 })
             });
         recovery.revoke();
