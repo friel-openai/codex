@@ -753,7 +753,12 @@ where
         if raw.trim().is_empty() {
             continue;
         }
-        if source.canonical_paginated_suffix && !plan.replay_native_rollbacks {
+        // Bounded sources must apply the ordinal cutoff and native filters before rewriting.
+        if source.canonical_paginated_suffix
+            && !plan.replay_native_rollbacks
+            && source.replay_end.is_none()
+            && source.native_replay.is_none()
+        {
             let envelope =
                 match super::ordinal_rewrite::OrdinalRecord::from_canonical(raw.as_bytes()) {
                     Some(envelope) => envelope,
