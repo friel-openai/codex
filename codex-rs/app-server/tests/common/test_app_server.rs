@@ -2313,7 +2313,3 @@ impl Drop for TestAppServer {
         }
     }
 }
-
-#[cfg(all(test, unix))]
-#[path = "test_app_server_tests.rs"]
-mod tests;

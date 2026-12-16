@@ -225,6 +225,7 @@ async fn benchmark_supplied_lineage_bulk_projection() {
                 .expect("canonical record");
             let next_offset = offset + bytes.len() as u64;
             lines.push(ProjectedRolloutLine {
+                verifiable: false,
                 ordinal: record.ordinal,
                 start_byte_offset: offset,
                 end_byte_offset: next_offset,

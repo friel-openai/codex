@@ -15,8 +15,9 @@ use crate::local::thread_history::RolloutProjectionStep;
 fn turn(id: &str, status: TurnStatus) -> ThreadHistoryChangeSet {
     ThreadHistoryChangeSet {
         changed_turns: vec![ThreadHistoryTurnMetadata {
+            client_turn_id: (status == TurnStatus::InProgress).then(|| format!("client-{id}")),
             turn_id: id.to_string(),
-            root_turn_id: None,
+            root_turn_id: (status == TurnStatus::InProgress).then(|| format!("root-{id}")),
             status,
             error: None,
             started_at: Some(1),
@@ -49,7 +50,7 @@ async fn rows(store: &LocalThreadStore, id: ThreadId) -> Vec<Vec<String>> {
         .expect("projection database");
     let mut result = Vec::new();
     for query in [
-        "SELECT json_array(turn_id, rollout_ordinal, status, error_json, started_at, completed_at, duration_ms, first_user_item_id, final_agent_item_id, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset) FROM thread_turns WHERE thread_id = ? ORDER BY rollout_ordinal",
+        "SELECT json_array(turn_id, client_turn_id, root_turn_id, rollout_ordinal, status, error_json, started_at, completed_at, duration_ms, first_user_item_id, final_agent_item_id, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset) FROM thread_turns WHERE thread_id = ? ORDER BY rollout_ordinal",
         "SELECT json_array(turn_id, item_id, rollout_ordinal, created_at_ms, started_at_ms, completed_at_ms, item_json, item_type, updated_at_ordinal) FROM thread_items WHERE thread_id = ? ORDER BY rollout_ordinal",
         "SELECT json_array(item_id, rollout_ordinal, created_at_ms, item_type, item_json) FROM thread_realtime_items WHERE thread_id = ? ORDER BY rollout_ordinal",
         "SELECT json_array(next_rollout_byte_offset, next_rollout_ordinal) FROM thread_history_projection_state WHERE thread_id = ?",
@@ -121,6 +122,7 @@ async fn bulk_projection_matches_ordered_sql_for_late_and_duplicate_events() {
         .into_iter()
         .enumerate()
         .map(|(index, changes)| ProjectedRolloutLine {
+            verifiable: false,
             ordinal: index as u64,
             start_byte_offset: index as u64 * 100,
             end_byte_offset: (index as u64 + 1) * 100,
@@ -132,6 +134,7 @@ async fn bulk_projection_matches_ordered_sql_for_late_and_duplicate_events() {
     for text in ["first transcript", "duplicate transcript"] {
         let ordinal = lines.len() as u64;
         lines.push(ProjectedRolloutLine {
+            verifiable: false,
             ordinal,
             start_byte_offset: ordinal * 100,
             end_byte_offset: (ordinal + 1) * 100,

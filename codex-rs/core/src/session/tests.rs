@@ -5567,6 +5567,7 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
                     RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
                         turn_attribution: None,
                         turn_id: stale_turn_id,
+                        client_turn_id: None,
                         root_turn_id: None,
                         trace_id: None,
                         started_at: None,
@@ -6071,6 +6072,7 @@ async fn assert_prepared_paginated_fork_preserves_parent_model_messages(
                 items: vec![
                     RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
                         turn_id: turn_id.clone(),
+                        client_turn_id: None,
                         turn_attribution: None,
                         root_turn_id: None,
                         trace_id: None,
@@ -6096,6 +6098,7 @@ async fn assert_prepared_paginated_fork_preserves_parent_model_messages(
                     RolloutItem::ResponseItem(item),
                     RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
                         turn_id,
+                        client_turn_id: None,
                         root_turn_id: None,
                         last_agent_message: None,
                         error: None,
@@ -7151,12 +7154,13 @@ async fn open_thread_persistence_with_mode(
     session: &mut Session,
     persistence_mode: ThreadPersistenceMode,
 ) -> PathBuf {
-    open_thread_persistence_with_history_mode(
-        session,
-        persistence_mode,
-        ThreadHistoryMode::default(),
-    )
-    .await
+    let history_mode = session
+        .state
+        .lock()
+        .await
+        .session_configuration
+        .history_mode;
+    open_thread_persistence_with_history_mode(session, persistence_mode, history_mode).await
 }
 
 async fn open_thread_persistence_with_history_mode(
@@ -7165,12 +7169,6 @@ async fn open_thread_persistence_with_history_mode(
     history_mode: ThreadHistoryMode,
 ) -> PathBuf {
     let config = session.get_config().await;
-    let history_mode = session
-        .state
-        .lock()
-        .await
-        .session_configuration
-        .history_mode;
     let live_thread = LiveThread::create(
         Arc::clone(&session.services.thread_store),
         CreateThreadParams {
@@ -7322,6 +7320,7 @@ async fn paginated_writer_failure_cannot_publish_a_successful_turn() {
                     EventMsg::TurnComplete(TurnCompleteEvent {
                         root_turn_id: None,
                         turn_id: turn.sub_id.clone(),
+                        client_turn_id: None,
                         last_agent_message: Some("success".to_owned()),
                         error: None,
                         started_at: None,
