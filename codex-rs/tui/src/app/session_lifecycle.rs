@@ -185,7 +185,8 @@ impl App {
                 let is_primary = Some(*thread_id) == self.root_thread_id();
                 let is_supervisor = entry.is_goal_supervisor();
                 let is_open_agent = !entry.is_closed && !is_supervisor;
-                let is_existing_replay_thread = self.threads.thread_event_channels.contains_key(thread_id);
+                let is_existing_replay_thread =
+                    self.threads.thread_event_channels.contains_key(thread_id);
                 is_primary || is_open_agent || (is_existing_replay_thread && !is_supervisor)
             })
             .collect::<Vec<_>>();
@@ -230,7 +231,8 @@ impl App {
                 let is_primary = Some(*thread_id) == self.root_thread_id();
                 let is_supervisor = entry.is_goal_supervisor();
                 let is_open_agent = !entry.is_closed && !is_supervisor;
-                let is_existing_replay_thread = self.threads.thread_event_channels.contains_key(thread_id);
+                let is_existing_replay_thread =
+                    self.threads.thread_event_channels.contains_key(thread_id);
                 is_primary || is_open_agent || (is_existing_replay_thread && !is_supervisor)
             })
             .enumerate()
@@ -930,7 +932,8 @@ impl App {
         let is_replay_only = mode != SelectionMode::Live;
         if reattaching && !is_replay_only && session_verified {
             self.threads.pending_server_profiles.remove(&thread_id);
-            self.threads.overview
+            self.threads
+                .overview
                 .requested_permission_profiles
                 .remove(&thread_id);
         }
