@@ -94,6 +94,8 @@ pub struct RolloutRecorder {
     tx: Sender<RolloutCmd>,
     writer_task: Arc<RolloutWriterTask>,
     pub(crate) rollout_path: PathBuf,
+    // Retain the creation timestamp after the writer consumes its deferred metadata.
+    creation_timestamp: Option<String>,
 }
 
 /// A live thread has already checked Git, even if the workspace had no repository.
@@ -1099,7 +1101,7 @@ impl RolloutRecorder {
             }
         };
         let rollout_path = state.rollout_path.clone();
-        let writer_task = Arc::clone(&state.writer_task);
+        let creation_timestamp = state.meta.as_ref().map(|meta| meta.timestamp.clone());
 
         // A reasonably-sized bounded channel. If the buffer fills up the send
         // future will yield, which is fine – we only need to ensure we do not
@@ -1128,6 +1130,7 @@ impl RolloutRecorder {
             tx,
             writer_task,
             rollout_path,
+            creation_timestamp,
         })
     }
 
@@ -1135,12 +1138,9 @@ impl RolloutRecorder {
         self.rollout_path.as_path()
     }
 
-    /// Whether this recorder created the rollout and flushed its first metadata line.
-    pub fn has_flushed_creation_meta(&self) -> bool {
-        self.writer_task
-            .creation_meta_flushed
-            .as_ref()
-            .is_some_and(|flushed| flushed.load(Ordering::Acquire))
+    /// Returns the timestamp captured for a newly created rollout without reading its file.
+    pub fn creation_timestamp(&self) -> Option<&str> {
+        self.creation_timestamp.as_deref()
     }
 
     /// Reads the creation metadata while this writer still defers its rollout file.
