@@ -12,6 +12,95 @@ use codex_exec_server::LOCAL_FS;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn user_reload_only_retries_discovery_under_unchanged_current_policy() {
+    let (session, _) = make_session_and_context().await;
+    let policy = CloudConfigBundlePolicy::default();
+    let mut snapshot = CloudConfigBundleSnapshot {
+        bundle: Ok(None),
+        binding: None,
+        config_server: None,
+    };
+    policy.publish_snapshot(&mut snapshot);
+    let mut config = session.get_config().await.as_ref().clone();
+    config.config_layer_stack = config
+        .config_layer_stack
+        .with_cloud_config_binding(snapshot.binding.take());
+    session
+        .state
+        .lock()
+        .await
+        .session_configuration
+        .original_config_do_not_use = Arc::new(config);
+
+    // Stop prewarm from consuming the reason before discovery can observe it.
+    let _permit = session.mcp_refresh.acquire("test").await.unwrap();
+    let _ = session.mcp_refresh.take_pending();
+    let original = session.get_config().await;
+    assert_eq!(
+        session
+            .refresh_runtime_config(Arc::clone(&original), original.as_ref().clone())
+            .await,
+        crate::ConfigRefreshOutcome::Published
+    );
+    assert!(session.mcp_refresh.permits_worker_retry(false));
+
+    let _ = session.mcp_refresh.take_pending();
+    let mut changed = original.as_ref().clone();
+    changed
+        .features
+        .set_enabled(
+            Feature::CriticalPathTiming,
+            !original.features.enabled(Feature::CriticalPathTiming),
+        )
+        .unwrap();
+    assert_eq!(
+        session
+            .refresh_runtime_config(session.get_config().await, changed)
+            .await,
+        crate::ConfigRefreshOutcome::Published
+    );
+    assert!(!session.mcp_refresh.permits_worker_retry(false));
+
+    let _ = session.mcp_refresh.take_pending();
+    let next = CloudConfigBundleFixture::enterprise_requirement("guardian_policy_config = 'next'")
+        .into_bundle();
+    policy.observe_remote_bundle(&next).unwrap();
+    let current = session.get_config().await;
+    // A user refresh keeps the stale session binding even if the host has none.
+    let mut host = current.as_ref().clone();
+    host.config_layer_stack = host.config_layer_stack.with_cloud_config_binding(None);
+    assert_eq!(
+        session.refresh_runtime_config(current, host).await,
+        crate::ConfigRefreshOutcome::Published
+    );
+    assert!(!session.mcp_refresh.permits_worker_retry(false));
+    assert!(session.mcp_refresh.blocks_workspace_recheck());
+}
+
+#[tokio::test]
+async fn rejected_user_reload_does_not_count_as_unchanged_worker_inputs() {
+    let (session, _) = make_session_and_context().await;
+    let _permit = session.mcp_refresh.acquire("test").await.unwrap();
+    let _ = session.mcp_refresh.take_pending();
+    let current = session.get_config().await;
+    let mut invalid = current.as_ref().clone();
+    invalid.config_layer_stack = invalid
+        .config_layer_stack
+        .with_user_config(
+            &invalid.codex_home.join(CONFIG_TOML_FILE),
+            toml::toml! { features = "invalid" }.into(),
+        )
+        .unwrap();
+
+    assert_eq!(
+        session.refresh_runtime_config(current, invalid).await,
+        crate::ConfigRefreshOutcome::Rejected
+    );
+    assert!(!session.mcp_refresh.permits_worker_retry(true));
+    assert!(session.mcp_refresh.blocks_workspace_recheck());
+}
+
+#[tokio::test]
 async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication() {
     use crate::config::DesktopMcpUpdate;
     use codex_config::CloudConfigBundleBindingStatus;
