@@ -94,6 +94,7 @@ async fn paginated_metadata_write_failure_stays_pending_until_retry() {
         .await
         .expect_err("failed index writes must remain pending");
     assert!(error.to_string().contains("metadata write rejected"));
+    assert!(!live_thread.persistence_restart_required());
     assert_eq!(
         runtime.get_thread(thread_id).await.expect("read index"),
         None
