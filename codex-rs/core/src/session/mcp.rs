@@ -212,7 +212,12 @@ impl Session {
             self.services.turn_environments.environment_manager(),
             local_process_cwd,
         )
-        .with_connection_pool(self.services.mcp_manager.connection_pool())
+        .with_connection_pool(
+            self.services
+                .local_agent_runtime
+                .mcp_connection_pool()
+                .clone(),
+        )
         .with_selected_environments(
             environments.all_selections().into(),
             environments.ready_environment_handles(),
@@ -297,9 +302,9 @@ impl Session {
                 self.host_mcp_projection(&desired, captured_executor_discovery_v2)
                     .boxed(),
                 Some(self.mcp_elicitation_reviewer()),
+                codex_mcp::McpConnectionPoolMode::Reuse,
             )
             .await;
-            *self.services.mcp_tool_snapshot.lock().await = None;
             self.finish_mcp_refresh(refresh_invalidation);
         }
     }
@@ -455,6 +460,7 @@ impl Session {
             &desired,
             mcp_projection,
             Some(self.mcp_elicitation_reviewer()),
+            codex_mcp::McpConnectionPoolMode::Replace,
         );
         anyhow::ensure!(
             input
@@ -468,10 +474,10 @@ impl Session {
             .scope(self.services.mcp_runtime.replace_fresh(input))
             .await;
         self.services.thread_extension_data.insert(selected_plugins);
-        if refreshed.is_ok() {
-            self.finish_mcp_refresh(refresh_invalidation);
-        }
-        refreshed
+        let tools = refreshed?;
+        self.clear_inherited_mcp_tool_snapshot().await;
+        self.finish_mcp_refresh(refresh_invalidation);
+        Ok(tools)
     }
 
     pub(super) fn mark_mcp_runtime_dirty(&self, reason: McpRefreshReason) {
@@ -490,6 +496,10 @@ impl Session {
                 .analytics_events_client
                 .track_mcp_runtime_refresh(refresh.analytics_event(self.thread_id));
         }
+    }
+
+    pub(super) async fn clear_inherited_mcp_tool_snapshot(&self) {
+        *self.services.mcp_tool_snapshot.lock().await = None;
     }
 
     #[tracing::instrument(
@@ -609,6 +619,9 @@ impl Session {
             )
             .await
             .ok_or(CodexErr::TurnAborted)?;
+        // A fork inherits the exact parent catalog so the shared prompt prefix remains stable.
+        // Automatic Reuse publications may finish while the child is starting; only an explicit
+        // replacement may discard the inherited catalog.
         let inherited_tools = self
             .services
             .mcp_tool_snapshot
@@ -1020,9 +1033,10 @@ impl Session {
             )
             .boxed(),
             elicitation_reviewer,
+            codex_mcp::McpConnectionPoolMode::Replace,
         )
         .await;
-        *self.services.mcp_tool_snapshot.lock().await = None;
+        self.clear_inherited_mcp_tool_snapshot().await;
         self.finish_mcp_refresh(refresh_invalidation);
     }
 
