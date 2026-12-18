@@ -465,13 +465,68 @@ impl McpRuntime {
         binding: &McpBinding,
         complete: impl FnOnce() -> bool,
     ) -> bool {
+        self.with_current_reservation(reservation, || {
+            self.is_current_binding(binding) && complete()
+        })
+    }
+
+    /// Validate the exact publication without capturing a model tool catalog.
+    /// Optional startup belongs to the model's grace period, not worker admission.
+    /// The callback runs under the publication lock and must not re-enter this runtime.
+    pub async fn complete_worker_publication(
+        &self,
+        reservation: &McpPublicationReservation,
+        optional_only_targets: &[&str],
+        complete: impl FnOnce() -> bool,
+    ) -> bool {
+        let current = self.current.load_full();
+        let Some(config) = current.config.as_ref() else {
+            return false;
+        };
+        let is_current = || {
+            !current.shutting_down.load(Ordering::Acquire)
+                && Arc::ptr_eq(&current, &self.current.load_full())
+        };
+        if !self.with_current_reservation(reservation, is_current) {
+            return false;
+        }
+        for target in optional_only_targets {
+            if McpBinding::validate_target_requirements(
+                config,
+                &current.connections,
+                target,
+                &[],
+                /*required_plugins_present*/ false,
+                /*allow_optional_target*/ true,
+            )
+            .is_err()
+            {
+                return false;
+            }
+        }
+        if current
+            .connections
+            .validate_required_servers()
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        self.with_current_reservation(reservation, || is_current() && complete())
+    }
+
+    fn with_current_reservation(
+        &self,
+        reservation: &McpPublicationReservation,
+        complete: impl FnOnce() -> bool,
+    ) -> bool {
         let generation = self
             .catalog_publication
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::ptr_eq(&self.publication_identity, &reservation.runtime_identity)
             && *generation == reservation.generation
-            && self.is_current_binding(binding)
+            && !reservation.dispatch.is_revoked()
             && complete()
     }
 
