@@ -532,6 +532,42 @@ fn ignores_user_message_item_lifecycle_events() {
 }
 
 #[test]
+fn paginated_message_times_do_not_transfer_to_a_synthetic_legacy_id() {
+    let turn_id = "turn-1";
+    let events = [
+        turn_started(turn_id),
+        user_message("legacy"),
+        EventMsg::ItemCompleted(ItemCompletedEvent {
+            content_token_count: None,
+            thread_id: ThreadId::new(),
+            turn_id: turn_id.to_string(),
+            item: CoreTurnItem::UserMessage(CoreUserMessageItem {
+                id: "item-1".to_string(),
+                client_id: None,
+                content: Vec::new(),
+            }),
+            started_at_ms: Some(100),
+            completed_at_ms: 200,
+        }),
+        turn_completed(turn_id),
+    ];
+    let items = events.map(RolloutItem::EventMsg);
+    let mut native = ThreadHistoryBuilder::new();
+    for item in &items {
+        native.handle_paginated_rollout_item(item);
+    }
+    let native = native.finish();
+    let legacy = build_turns_from_rollout_items(&items);
+    for (turns, expected) in [(&native, (Some(100), Some(200))), (&legacy, (None, None))] {
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].items.len(), 1);
+        let item = &turns[0].items[0];
+        assert_eq!(item.id(), "item-1");
+        assert_eq!((item.started_at_ms, item.completed_at_ms), expected);
+    }
+}
+
+#[test]
 fn rebuilds_sleep_item_from_persisted_completion() {
     let turn_id = "turn-1";
     let thread_id = ThreadId::new();
