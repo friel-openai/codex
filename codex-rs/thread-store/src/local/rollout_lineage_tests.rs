@@ -601,6 +601,197 @@ async fn compressed_position_checks_byte_and_ordinal_boundaries() {
     assert!(super::validate_compressed_history_position(&zst, good, || true).is_err());
 }
 
+#[test]
+fn compressed_position_fast_scan_matches_canonical_for_damaged_records() {
+    use std::io::BufRead;
+
+    fn canonical(reader: impl std::io::Read, end: HistoryPosition) -> std::io::Result<bool> {
+        let mut reader = std::io::BufReader::new(reader);
+        let mut offset = 0u64;
+        let mut suffix_is_unordinaled = true;
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let count = reader.read_until(b'\n', &mut line)?;
+            if count == 0 {
+                return Ok(end.end_byte_offset <= offset
+                    && (end.end_byte_offset == offset || suffix_is_unordinaled));
+            }
+            let next = offset.checked_add(count as u64).expect("test offset");
+            if offset < end.end_byte_offset && end.end_byte_offset < next {
+                return Ok(false);
+            }
+            if next == end.end_byte_offset && line.last() != Some(&b'\n') {
+                return Ok(false);
+            }
+            let parsed = codex_rollout::parse_rollout_line_bytes(&line);
+            if parsed
+                .as_ref()
+                .ok()
+                .and_then(|line| line.ordinal)
+                .is_some_and(|ordinal| ordinal >= end.end_ordinal_exclusive)
+            {
+                return Ok(end.end_byte_offset <= offset
+                    && (end.end_byte_offset == offset || suffix_is_unordinaled));
+            }
+            if offset >= end.end_byte_offset && !parsed.is_ok_and(|line| line.ordinal.is_none()) {
+                suffix_is_unordinaled = false;
+            }
+            offset = next;
+        }
+    }
+
+    let home = TempDir::new().expect("temp dir");
+    let thread_id = ThreadId::new();
+    let path = write_rollout(home.path(), thread_id, None, 4);
+    let valid = fs::read(path).expect("read rollout");
+    let cases: &[&[u8]] = &[
+        b"{\"ordinal\":1,\"ordinal\":9,\"type\":\"unknown\"}\n",
+        b"{\"timestamp\":\"x\",\"ordinal\":9,\"ordinal\":1,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
+        b"{\"timestamp\":\"x\",\"ordinal\":1,\"ordinal\":9,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
+        b"{\"ordinal\":2,\"type\":\"unknown\"}\n",
+        b"{\"ordinal\":null,\"type\":\"unknown\"}\n",
+        b"{\"timestamp\":\"x\",\"ordinal\":null,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
+        b"{\"timestamp\":\"x\",\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
+        b"{\"timestamp\":\"x\",\"ordinal\":-1,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
+        b"{\"timestamp\":\"x\",\"ordinal\":1.0,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
+        b"{\"timestamp\":\"x\",\"ordinal\":1e0,\"type\":\"event_msg\",\"payload\":{\"type\":\"shutdown_complete\"}}\n",
+        b"{\"ordinal\":2,\"payload\":\n",
+        b"{}\n",
+        b"\n",
+        b"{\"ordinal\":18446744073709551616}\n",
+        b"{\"ordinal\":2}",
+    ];
+    for (line, expected) in [(cases[1], 1), (cases[2], 9)] {
+        assert_eq!(
+            codex_rollout::parse_rollout_line_bytes(line)
+                .expect("valid duplicate-key record")
+                .ordinal,
+            Some(expected)
+        );
+    }
+    for damaged in cases {
+        for before in [true, false] {
+            let bytes = if before {
+                [*damaged, valid.as_slice()].concat()
+            } else {
+                [valid.as_slice(), *damaged].concat()
+            };
+            for offset in 0..=bytes.len() + 1 {
+                for ordinal in 0..=6 {
+                    let end = HistoryPosition {
+                        thread_id,
+                        end_ordinal_exclusive: ordinal,
+                        end_byte_offset: offset as u64,
+                    };
+                    assert_eq!(
+                        compressed_history_position_matches(bytes.as_slice(), end).unwrap(),
+                        canonical(bytes.as_slice(), end).unwrap(),
+                        "before={before}, offset={offset}, ordinal={ordinal}, damaged={damaged:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn compressed_position_still_drains_corrupt_tail_and_observes_cancellation() {
+    let home = TempDir::new().expect("temp dir");
+    let thread_id = ThreadId::new();
+    let path = write_rollout(home.path(), thread_id, None, 4);
+    let end = history_position(&path, thread_id, 1);
+    let bytes = fs::read(&path).expect("read rollout");
+    let mut encoded = zstd::encode_all(bytes.as_slice(), 0).expect("compress rollout");
+    let compressed = path.with_extension("jsonl.zst");
+    fs::write(&compressed, &encoded).expect("write compressed rollout");
+    let cancelled = super::validate_compressed_history_position(&compressed, end, || true)
+        .expect_err("cancel before first read");
+    assert!(cancelled.to_string().contains("rollout read cancelled"));
+    encoded.pop().expect("truncate compressed frame");
+    fs::write(&compressed, encoded).expect("write truncated rollout");
+    assert!(
+        super::validate_compressed_history_position(&compressed, end, || false).is_err(),
+        "the decoder must validate the compressed tail after the cutoff"
+    );
+}
+
+#[test]
+fn compressed_position_cancellation_stops_before_next_decoder_read() {
+    use std::io;
+    use std::io::Read;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct FirstReadBarrier<R> {
+        decoder: R,
+        reads: Arc<AtomicUsize>,
+        completed: mpsc::Sender<usize>,
+        release: mpsc::Receiver<()>,
+    }
+
+    impl<R: Read> Read for FirstReadBarrier<R> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let count = self.reads.fetch_add(1, Ordering::SeqCst);
+            let limit = buffer.len().min(1);
+            let read = self.decoder.read(&mut buffer[..limit])?;
+            if count == 0 {
+                self.completed
+                    .send(read)
+                    .expect("report first decoder read");
+                self.release
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("release first decoder read");
+            }
+            Ok(read)
+        }
+    }
+
+    let bytes = b"{\"ordinal\":1,\"type\":\"unknown\"}\n";
+    let compressed = zstd::encode_all(bytes.as_slice(), 0).expect("compress rollout");
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let (completed_tx, completed_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let worker_cancelled = Arc::clone(&cancelled);
+    let worker_reads = Arc::clone(&reads);
+    let worker = std::thread::spawn(move || {
+        let decoder = zstd::stream::read::Decoder::new(compressed.as_slice())
+            .expect("open compressed rollout");
+        let reader = super::CancellableRolloutReader {
+            inner: FirstReadBarrier {
+                decoder,
+                reads: worker_reads,
+                completed: completed_tx,
+                release: release_rx,
+            },
+            is_cancelled: || worker_cancelled.load(Ordering::SeqCst),
+        };
+        compressed_history_position_matches(
+            io::BufReader::new(reader),
+            HistoryPosition {
+                thread_id: ThreadId::new(),
+                end_ordinal_exclusive: 2,
+                end_byte_offset: bytes.len() as u64,
+            },
+        )
+    });
+    assert_eq!(
+        completed_rx.recv_timeout(Duration::from_secs(10)).unwrap(),
+        1,
+        "the first decoder read must return real data"
+    );
+    cancelled.store(true, Ordering::SeqCst);
+    release_tx.send(()).expect("release first decoder read");
+    let error = worker.join().expect("join scanner").expect_err("cancelled");
+    assert_eq!(error.to_string(), "rollout read cancelled");
+    assert_eq!(reads.load(Ordering::SeqCst), 1, "no later decoder read");
+}
+
 #[tokio::test]
 async fn resolves_archived_ancestors() {
     let home = TempDir::new().expect("temp dir");
