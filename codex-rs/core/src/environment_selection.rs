@@ -490,6 +490,23 @@ impl DefaultSecondaryEnvironment {
         Some(Self::InitiallyUnavailable(Arc::new(replacement)))
     }
 
+    /// A fork may retain its own deferred registry selection, never a grant inherited
+    /// from an agent owner. The executor must still pass discovery on the next use.
+    pub(crate) fn owns_deferred_selection(&self, selection: &TurnEnvironmentSelection) -> bool {
+        let Self::InitiallyUnavailable(original) = self else {
+            return false;
+        };
+        original.owns_registration_capture
+            && !original.revoked.is_cancelled()
+            && original.inherited_config.is_none()
+            && original.worker_permission_profile.is_none()
+            && original.eviction_authority.is_none()
+            && original.background.is_some()
+            && original.permits_execution()
+            && selection.selected_capability_roots == Default::default()
+            && self.matches_saved_selection(selection)
+    }
+
     pub(crate) fn matches_saved_selection(&self, current: &TurnEnvironmentSelection) -> bool {
         match self {
             Self::Ready(original) => {
