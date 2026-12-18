@@ -21,6 +21,18 @@ pub fn environment_manager_without_environments() -> EnvironmentManager {
 
 /// A local executor fixture that records process starts after the initialize handshake.
 pub async fn counting_executor() -> anyhow::Result<(String, Arc<AtomicUsize>, JoinHandle<()>)> {
+    counting_executor_inner(false).await
+}
+
+/// Returns a synthetic executor whose metadata RPC reports an I/O failure.
+pub async fn counting_executor_with_metadata_error()
+-> anyhow::Result<(String, Arc<AtomicUsize>, JoinHandle<()>)> {
+    counting_executor_inner(true).await
+}
+
+async fn counting_executor_inner(
+    metadata_error: bool,
+) -> anyhow::Result<(String, Arc<AtomicUsize>, JoinHandle<()>)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("ws://{}", listener.local_addr()?);
     let starts = Arc::new(AtomicUsize::new(0));
@@ -39,6 +51,20 @@ pub async fn counting_executor() -> anyhow::Result<(String, Arc<AtomicUsize>, Jo
             let Some(id) = request.get("id") else {
                 continue;
             };
+            if metadata_error && request["method"] == "fs/getMetadata" {
+                let response = serde_json::json!({
+                    "id": id,
+                    "error": {"code": -32000, "message": "synthetic I/O failure: /private/file"},
+                });
+                if websocket
+                    .send(Message::Text(response.to_string().into()))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                continue;
+            }
             let result = match request["method"].as_str() {
                 Some("initialize") => serde_json::json!({"sessionId": "counting-executor"}),
                 Some("environment/info") => {
