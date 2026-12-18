@@ -49,6 +49,13 @@ pub(super) async fn submit(
     }
     // Calling start-or-steer requests work.
     communication.trigger_turn = true;
+    if let Some(receipt) = session
+        .accept_native_mail(&mut communication, None, &submission_id)
+        .await?
+        && !receipt.inserted
+    {
+        return Ok(TurnInputSubmission::Accepted);
+    }
     let pending = PendingAgentMessage::from(communication);
     // Bound the future layout depth of this additional native-delivery path.
     Box::pin(handlers::inter_agent_communication(
