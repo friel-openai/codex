@@ -1,0 +1,404 @@
+diff --git a/codex-rs/linux-sandbox/src/bwrap.rs b/codex-rs/linux-sandbox/src/bwrap.rs
+index 7b0f8f00c397714363346073f1e37ca3f9435cae..76ff9f8ab251d0d9c8d72ab90f9f99900d889a85 100644
+--- a/codex-rs/linux-sandbox/src/bwrap.rs
++++ b/codex-rs/linux-sandbox/src/bwrap.rs
+@@ -765,7 +765,7 @@ pub(crate) fn create_filesystem_plan(
+             deferred_by_path.sort_by_key(|path, _| path_depth(path));
+             for (subpath, deferred) in deferred_by_path {
+                 if let Some(symlink) =
+-                    first_writable_symlink_component_in_path(&subpath, &allowed_write_paths)
++                    first_writable_symlink_component_in_path(&subpath, &allowed_write_paths)?
+                 {
+                     /*
+                      * A read-only carveout under a writable symlink cannot be made reliable
+@@ -1308,7 +1308,7 @@ fn plan_read_only_mount(
+     let mask = if target.try_exists()? {
+         target
+     } else {
+-        find_first_non_existent_component(&target).unwrap_or(target)
++        find_first_non_existent_component(&target)?.unwrap_or(target)
+     };
+     for dir in mask.ancestors().skip(1) {
+         let Ok(suffix) = dir.strip_prefix(mount_root) else {
+@@ -1332,7 +1332,7 @@ fn append_read_only_subpath_args(
+     daemon_directories: &BTreeSet<PathBuf>,
+     masked_missing_files: &mut HashSet<PathBuf>,
+ ) -> Result<()> {
+-    if let Some(metadata) = transient_empty_metadata_path(subpath)
++    if let Some(metadata) = transient_empty_metadata_path(subpath)?
+         && is_within_allowed_write_paths(subpath, allowed_write_paths)
+     {
+         // Another concurrent bwrap setup can leave an empty mount target at
+@@ -1349,9 +1349,9 @@ fn append_read_only_subpath_args(
+         return Ok(());
+     }
+
+-    let metadata = if let Ok(metadata) = fs::metadata(subpath) {
++    let metadata = if let Some(metadata) = mount_metadata_if_present(fs::metadata(subpath))? {
+         metadata
+-    } else if let Some(missing) = find_first_non_existent_component(subpath) {
++    } else if let Some(missing) = find_first_non_existent_component(subpath)? {
+         if is_within_allowed_write_paths(&missing, allowed_write_paths) {
+             append_missing_read_only_subpath_args(bwrap_args, &missing, masked_missing_files);
+         }
+@@ -1467,8 +1467,8 @@ fn append_unreadable_root_args(
+     masked_missing_files: &mut HashSet<PathBuf>,
+ ) -> Result<()> {
+     validate_unreadable_root(unreadable_root, allowed_write_paths)?;
+-    if !unreadable_root.exists() {
+-        if let Some(first_missing_component) = find_first_non_existent_component(unreadable_root)
++    if mount_metadata_if_present(fs::metadata(unreadable_root))?.is_none() {
++        if let Some(first_missing_component) = find_first_non_existent_component(unreadable_root)?
+             && is_within_allowed_write_paths(&first_missing_component, allowed_write_paths)
+         {
+             append_missing_empty_file_bind_data_args(
+@@ -1485,7 +1485,7 @@ fn append_unreadable_root_args(
+
+ fn validate_unreadable_root(unreadable_root: &Path, allowed_write_paths: &[PathBuf]) -> Result<()> {
+     if let Some(symlink) =
+-        first_writable_symlink_component_in_path(unreadable_root, allowed_write_paths)
++        first_writable_symlink_component_in_path(unreadable_root, allowed_write_paths)?
+     {
+         /*
+          * Deny-read masks must fail closed when the protected path crosses a
+@@ -1562,21 +1562,35 @@ enum EmptyProtectedMetadataPath {
+     Directory(Metadata),
+ }
+
+-fn transient_empty_metadata_path(path: &Path) -> Option<EmptyProtectedMetadataPath> {
++/// Only confirmed absence permits registering a removable placeholder. A writable
++/// file has no metadata children, but an I/O error says nothing about their existence.
++fn mount_metadata_if_present(result: io::Result<Metadata>) -> io::Result<Option<Metadata>> {
++    match result {
++        Ok(metadata) => Ok(Some(metadata)),
++        Err(err) => match err.kind() {
++            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Ok(None),
++            _ => Err(err),
++        },
++    }
++}
++
++fn transient_empty_metadata_path(path: &Path) -> io::Result<Option<EmptyProtectedMetadataPath>> {
+     if !path.file_name().is_some_and(is_protected_metadata_name) {
+-        return None;
++        return Ok(None);
+     }
+
+-    let metadata = fs::symlink_metadata(path).ok()?;
++    let Some(metadata) = mount_metadata_if_present(fs::symlink_metadata(path))? else {
++        return Ok(None);
++    };
+     if metadata.file_type().is_file() && metadata.len() == 0 {
+-        return Some(EmptyProtectedMetadataPath::File(metadata));
++        return Ok(Some(EmptyProtectedMetadataPath::File(metadata)));
+     }
+
+     if metadata.file_type().is_dir() && directory_is_empty(path) {
+-        return Some(EmptyProtectedMetadataPath::Directory(metadata));
++        return Ok(Some(EmptyProtectedMetadataPath::Directory(metadata)));
+     }
+
+-    None
++    Ok(None)
+ }
+
+ fn directory_is_empty(path: &Path) -> bool {
+@@ -1589,7 +1603,7 @@ fn directory_is_empty(path: &Path) -> bool {
+ fn first_writable_symlink_component_in_path(
+     target_path: &Path,
+     allowed_write_paths: &[PathBuf],
+-) -> Option<PathBuf> {
++) -> io::Result<Option<PathBuf>> {
+     /*
+      * Walk the logical path and report the first symlink component that lives
+      * under a writable root. These symlinks are mutable from inside the sandbox,
+@@ -1614,26 +1628,25 @@ fn first_writable_symlink_component_in_path(
+             Component::Prefix(_) => continue,
+         }
+
+-        let metadata = match std::fs::symlink_metadata(&current) {
+-            Ok(metadata) => metadata,
+-            Err(_) => break,
++        let Some(metadata) = mount_metadata_if_present(fs::symlink_metadata(&current))? else {
++            break;
+         };
+
+         if metadata.file_type().is_symlink()
+             && is_within_allowed_write_paths(&current, allowed_write_paths)
+         {
+-            return Some(current);
++            return Ok(Some(current));
+         }
+     }
+
+-    None
++    Ok(None)
+ }
+
+ /// Find the first missing path component while walking `target_path`.
+ ///
+ /// Mounting `/dev/null` on the first missing component prevents the sandboxed
+ /// process from creating the protected path hierarchy.
+-fn find_first_non_existent_component(target_path: &Path) -> Option<PathBuf> {
++fn find_first_non_existent_component(target_path: &Path) -> io::Result<Option<PathBuf>> {
+     let mut current = PathBuf::new();
+
+     for component in target_path.components() {
+@@ -1652,12 +1665,12 @@ fn find_first_non_existent_component(target_path: &Path) -> Option<PathBuf> {
+             Component::Prefix(_) => continue,
+         }
+
+-        if !current.exists() {
+-            return Some(current);
++        if mount_metadata_if_present(fs::metadata(&current))?.is_none() {
++            return Ok(Some(current));
+         }
+     }
+
+-    None
++    Ok(None)
+ }
+
+ #[cfg(test)]
+diff --git a/codex-rs/linux-sandbox/src/bwrap_tests.rs b/codex-rs/linux-sandbox/src/bwrap_tests.rs
+index e52c67ec05526a0e9e535e6d18a08a25b47f3318..53bc3ccaf05e2d011466f48ec32f8025f3ea7e09 100644
+--- a/codex-rs/linux-sandbox/src/bwrap_tests.rs
++++ b/codex-rs/linux-sandbox/src/bwrap_tests.rs
+@@ -541,6 +541,48 @@ fn registry_protection_precedes_denied_parent_mask() {
+     );
+ }
+
++#[test]
++fn inspection_errors_do_not_register_removable_mount_targets() {
++    let dir = TempDir::new().unwrap();
++    let root = dir.path().join("loop");
++    std::os::unix::fs::symlink("loop", &root).unwrap();
++    let target = root.join(".git");
++    let writable = [root.clone()];
++    let mut args = BwrapArgs {
++        args: Vec::new(),
++        proc_self_fd_access: ProcAccess::Inherited,
++        preserved_files: Vec::new(),
++        synthetic_mount_targets: Vec::new(),
++    };
++    let mut masked = HashSet::new();
++    assert!(
++        append_read_only_subpath_args(
++            &mut args,
++            &target,
++            &writable,
++            &BTreeSet::new(),
++            &mut masked,
++        )
++        .is_err()
++    );
++    assert!(append_unreadable_root_args(&mut args, &target, &writable, &mut masked).is_err());
++    assert_eq!(
++        find_first_non_existent_component(&target)
++            .unwrap_err()
++            .raw_os_error(),
++        Some(libc::ELOOP)
++    );
++    assert_eq!(
++        mount_metadata_if_present(Err(io::Error::from_raw_os_error(libc::EIO)))
++            .unwrap_err()
++            .raw_os_error(),
++        Some(libc::EIO)
++    );
++    assert!(args.synthetic_mount_targets.is_empty());
++    assert!(args.args.is_empty());
++    assert!(root.is_symlink());
++}
++
+ #[test]
+ fn missing_read_only_subpath_uses_empty_file_bind_data() {
+     let temp_dir = TempDir::new().expect("temp dir");
+diff --git a/codex-rs/linux-sandbox/src/linux_run_main.rs b/codex-rs/linux-sandbox/src/linux_run_main.rs
+index 1320b37101a866c25184ab6f28c16fae86a1ed76..7ce388df36aef4a209dbe9f34ae20c68479560ec 100644
+--- a/codex-rs/linux-sandbox/src/linux_run_main.rs
++++ b/codex-rs/linux-sandbox/src/linux_run_main.rs
+@@ -4,7 +4,9 @@ use std::fmt;
+ use std::fs;
+ use std::fs::File;
+ use std::fs::OpenOptions;
++use std::io;
+ use std::io::Read;
++use std::io::Write;
+ use std::os::fd::AsRawFd;
+ use std::os::fd::FromRawFd;
+ use std::os::unix::ffi::OsStrExt;
+@@ -1316,7 +1318,19 @@ fn cleanup_synthetic_mount_targets(targets: &[SyntheticMountTargetRegistration])
+             if synthetic_mount_marker_dir_has_active_process(&target.marker_dir) {
+                 continue;
+             }
+-            remove_synthetic_mount_target(&target.target);
++            // The child was already reaped. Preserve its status even if stderr
++            // is closed. Paths and OS error messages can contain keywords that
++            // is_likely_sandbox_denied would mistake for a command denial.
++            if let Err(err) = remove_synthetic_mount_target(&target.target) {
++                let reason = match err.raw_os_error() {
++                    Some(errno) => format!("errno {errno}"),
++                    None => format!("{:?}", err.kind()),
++                };
++                let _ = writeln!(
++                    io::stderr(),
++                    "warning: bubblewrap cleanup after child exit failed for a synthetic mount target ({reason})"
++                );
++            }
+             match fs::remove_dir(&target.marker_dir) {
+                 Ok(()) => {}
+                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+@@ -1330,37 +1344,24 @@ fn cleanup_synthetic_mount_targets(targets: &[SyntheticMountTargetRegistration])
+     });
+ }
+
+-fn remove_synthetic_mount_target(target: &crate::bwrap::SyntheticMountTarget) {
++fn remove_synthetic_mount_target(target: &crate::bwrap::SyntheticMountTarget) -> io::Result<()> {
+     let path = target.path();
+     let metadata = match fs::symlink_metadata(path) {
+         Ok(metadata) => metadata,
+-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+-        Err(err) => panic!(
+-            "failed to inspect synthetic bubblewrap mount target {}: {err}",
+-            path.display()
+-        ),
++        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
++        Err(err) => return Err(err),
+     };
+     if !target.should_remove_after_bwrap(&metadata) {
+-        return;
++        return Ok(());
+     }
+-    match target.kind() {
+-        crate::bwrap::SyntheticMountTargetKind::EmptyFile => match fs::remove_file(path) {
+-            Ok(()) => {}
+-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+-            Err(err) => panic!(
+-                "failed to remove synthetic bubblewrap mount target {}: {err}",
+-                path.display()
+-            ),
+-        },
+-        crate::bwrap::SyntheticMountTargetKind::EmptyDirectory => match fs::remove_dir(path) {
+-            Ok(()) => {}
+-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+-            Err(err) if err.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
+-            Err(err) => panic!(
+-                "failed to remove synthetic bubblewrap mount target {}: {err}",
+-                path.display()
+-            ),
+-        },
++    let result = match target.kind() {
++        crate::bwrap::SyntheticMountTargetKind::EmptyFile => fs::remove_file(path),
++        crate::bwrap::SyntheticMountTargetKind::EmptyDirectory => fs::remove_dir(path),
++    };
++    match result {
++        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
++        Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
++        other => other,
+     }
+ }
+
+diff --git a/codex-rs/linux-sandbox/src/linux_run_main_tests.rs b/codex-rs/linux-sandbox/src/linux_run_main_tests.rs
+index 82eb7621fca18b6457bdf7cfefab832c6bf73e71..b136cb014eccd9245b641fe8bbd231e2ff656b44 100644
+--- a/codex-rs/linux-sandbox/src/linux_run_main_tests.rs
++++ b/codex-rs/linux-sandbox/src/linux_run_main_tests.rs
+@@ -375,6 +375,99 @@ fn cleanup_synthetic_mount_targets_removes_only_empty_mount_targets() {
+     assert!(!missing_file.exists());
+ }
+
++#[test]
++fn synthetic_mount_target_io_errors_leave_the_file_in_place() {
++    use seccompiler::BpfProgram;
++    use seccompiler::SeccompAction;
++    use seccompiler::SeccompFilter;
++
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join(".git");
++    fs::write(&path, "").unwrap();
++    // Fault only the disposable thread, separately at inspection and removal.
++    for syscalls in [
++        vec![
++            libc::SYS_statx,
++            libc::SYS_newfstatat,
++            #[cfg(target_arch = "x86_64")]
++            libc::SYS_lstat,
++        ],
++        vec![
++            libc::SYS_unlinkat,
++            #[cfg(target_arch = "x86_64")]
++            libc::SYS_unlink,
++        ],
++    ] {
++        let target = crate::bwrap::SyntheticMountTarget::missing(&path);
++        let err = std::thread::spawn(move || {
++            let program: BpfProgram = SeccompFilter::new(
++                syscalls.into_iter().map(|nr| (nr, vec![])).collect(),
++                SeccompAction::Allow,
++                SeccompAction::Errno(libc::EIO as u32),
++                std::env::consts::ARCH.try_into().unwrap(),
++            )
++            .unwrap()
++            .try_into()
++            .unwrap();
++            seccompiler::apply_filter(&program).unwrap();
++            remove_synthetic_mount_target(&target).unwrap_err()
++        })
++        .join()
++        .unwrap();
++        assert_eq!(err.raw_os_error(), Some(libc::EIO));
++        assert!(path.is_file());
++    }
++}
++
++#[test]
++fn cleanup_synthetic_mount_targets_preserves_child_exit_status() {
++    // supervise_child exits the process. Run it in a fresh test harness so
++    // its exit status and cleanup warning can both be observed.
++    const SUPERVISOR: &str = "TEST_SYNTHETIC_MOUNT_SUPERVISOR";
++    if std::env::var_os(SUPERVISOR).is_none() {
++        let output = std::process::Command::new(std::env::current_exe().unwrap())
++            .arg("--exact")
++            .arg("linux_run_main::tests::cleanup_synthetic_mount_targets_preserves_child_exit_status")
++            .env(SUPERVISOR, "1")
++            .output()
++            .unwrap();
++        assert_eq!(output.status.code(), Some(43));
++        let stderr = String::from_utf8(output.stderr).unwrap();
++        assert!(stderr.contains("cleanup after child exit"));
++        assert!(stderr.contains(&format!("errno {}", libc::ENOTDIR)));
++        let result = codex_protocol::exec_output::ExecToolCallOutput {
++            exit_code: 43,
++            stderr: codex_protocol::exec_output::StreamOutput::new(stderr),
++            ..Default::default()
++        };
++        assert!(!codex_sandboxing::is_likely_executor_managed_sandbox_denied(&result));
++        return;
++    }
++
++    let dir = tempfile::tempdir().unwrap();
++    let healthy = dir.path().join("healthy");
++    let changed = dir.path().join("sandbox");
++    let registrations = register_synthetic_mount_targets(&[
++        crate::bwrap::SyntheticMountTarget::missing(&healthy),
++        crate::bwrap::SyntheticMountTarget::missing(&changed.join(".git")),
++    ])
++    .unwrap();
++    fs::write(&healthy, "").unwrap();
++    // A non-directory ancestor makes inspection fail even for privileged tests.
++    fs::write(&changed, "keep").unwrap();
++    let mask = ForwardedSignalMask::block();
++    let pid = fork_supervised_child();
++    if pid == 0 {
++        unsafe { libc::_exit(43) }
++    }
++    supervise_child(pid, &mask, || {
++        cleanup_synthetic_mount_targets(&registrations);
++        assert_eq!(fs::read_to_string(changed).unwrap(), "keep");
++        assert!(!healthy.exists());
++        dir.close().unwrap();
++    });
++}
++
+ #[test]
+ fn synthetic_mount_registry_root_is_unique_to_effective_user() {
+     let effective_uid = unsafe { libc::geteuid() };

@@ -1,0 +1,5 @@
+Preserve the child exit status when bubblewrap target cleanup fails
+
+Reject failed metadata lookups before registering missing mount targets. After the child exits, leave an uncertain target alone and continue cleaning up other targets. Report the error without paths or OS messages that the executor could mistake for a command denial.
+
+Inject EIO during inspection and removal, check an actual supervised exit code, and cover failed mount planning.

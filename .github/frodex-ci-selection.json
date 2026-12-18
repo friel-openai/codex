@@ -1001,6 +1001,17 @@
     },
     {
       "package": "codex-linux-sandbox",
+      "binary": "codex-linux-sandbox",
+      "kind": "lib",
+      "target": null,
+      "tests": [
+        "bwrap::tests::inspection_errors_do_not_register_removable_mount_targets",
+        "linux_run_main::tests::cleanup_synthetic_mount_targets_preserves_child_exit_status",
+        "linux_run_main::tests::synthetic_mount_target_io_errors_leave_the_file_in_place"
+      ]
+    },
+    {
+      "package": "codex-linux-sandbox",
       "binary": "codex-linux-sandbox::all",
       "kind": "test",
       "target": "all",
