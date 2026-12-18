@@ -102,6 +102,7 @@ pub use runtime::GoalStore;
 pub use runtime::GoalUpdate;
 pub use runtime::ListActiveGoalSupervisorSchedulesParams;
 pub use runtime::MemoryStore;
+pub use runtime::NativeMail;
 pub use runtime::ReadStateOperation;
 pub use runtime::ReadStateUpdate;
 pub use runtime::RemoteControlEnrollmentRecord;

@@ -134,7 +134,15 @@ impl LocalAgentControl {
             message,
             /*trigger_turn*/ false,
         );
-        communication.id = Some(ResponseItemId::with_suffix("amsg", uuid::Uuid::now_v7()));
+        // A retry of this child's terminal notification is the same result.
+        let key = format!(
+            "{parent_thread_id}:{}:{}",
+            outcome.thread_id, outcome.turn_id
+        );
+        communication.id = Some(ResponseItemId::with_suffix(
+            "amsg_result",
+            &blake3::hash(key.as_bytes()).to_hex()[..40],
+        ));
         let delivery = self
             .send_inter_agent_communication(
                 parent_thread_id,
