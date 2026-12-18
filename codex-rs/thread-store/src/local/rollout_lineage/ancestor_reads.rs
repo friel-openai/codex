@@ -213,7 +213,7 @@ impl AncestorReads {
         &self,
         path: &Path,
         is_cancelled: F,
-    ) -> io::Result<impl Read + Seek> {
+    ) -> io::Result<impl Read + Seek + AsRef<std::fs::File>> {
         codex_rollout::open_rollout_seekable_reader_with_exact_path(
             path,
             is_cancelled,
