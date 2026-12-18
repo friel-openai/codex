@@ -2748,6 +2748,7 @@ async fn referenced_paginated_rollout_projects_inherited_ordinal_range() {
         })
         .await
         .expect("append child history");
+    assert_eq!(items_revision(&store, child_id).await, None);
     store
         .append_items(AppendThreadItemsParams {
             thread_id: source_id,
@@ -5915,6 +5916,32 @@ WHERE thread_id = ? AND turn_id = ? AND item_id = ?
 }
 
 #[tokio::test]
+async fn completing_a_turn_preserves_the_standalone_item_revision() {
+    let home = TempDir::new().expect("temp dir");
+    let store = projection_store(home.path()).await;
+    let thread_id = ThreadId::default();
+    create_paginated_thread(&store, thread_id).await;
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id,
+            items: vec![turn_started("turn-1")],
+        })
+        .await
+        .expect("start turn");
+    let revision = items_revision(&store, thread_id)
+        .await
+        .expect("standalone revision");
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id,
+            items: vec![turn_completed("turn-1")],
+        })
+        .await
+        .expect("complete turn without changing items");
+    assert_eq!(items_revision(&store, thread_id).await, Some(revision));
+}
+
+#[tokio::test]
 async fn realtime_only_append_invalidates_the_completed_turn_revision() {
     let home = TempDir::new().expect("temp dir");
     let store = projection_store(home.path()).await;
@@ -8138,20 +8165,7 @@ fn compress_rollout(path: &Path) {
 
 async fn items_revision(store: &LocalThreadStore, thread_id: ThreadId) -> Option<String> {
     // These projection fixtures write the rollout directly. Register it for paginated reads.
-    let path = store
-        .live_rollout_path(thread_id)
-        .await
-        .expect("rollout path");
-    codex_rollout::state_db::reconcile_rollout(
-        store.state_db().await.as_deref(),
-        path.as_path(),
-        "test-provider",
-        /*builder*/ None,
-        &[],
-        /*archived_only*/ Some(false),
-        /*new_thread_memory_mode*/ None,
-    )
-    .await;
+    index_paginated_source_metadata(store, thread_id).await;
     let page = store
         .list_turns(ListTurnsParams {
             thread_id,
