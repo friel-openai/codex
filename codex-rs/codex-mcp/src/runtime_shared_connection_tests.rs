@@ -132,6 +132,7 @@ fn runtime_input(
         "command": executable,
         "env": {
             "MCP_TEST_INITIALIZE_BARRIER_FILE": home.join("allow-initialize"),
+            "MCP_TEST_PROCESS_START_LOG": home.join("stdio-starts"),
             "MCP_TEST_DYNAMIC_SERVER_METADATA": "1"
         },
         "startup_timeout_sec": 30,
@@ -426,6 +427,269 @@ async fn invalidation_after_publication_gate_prevents_remote_mcp_start() {
     shutdown_bounded(&runtime).await;
     server.abort();
     let _ = server.await;
+}
+
+async fn publish_failed_http_server(
+    runtime: &McpRuntime,
+    home: &std::path::Path,
+    server: &wiremock::MockServer,
+) -> Arc<codex_exec_server::DispatchAdmission> {
+    let input = runtime_input_for_config(
+        home,
+        McpConnectionPool::default(),
+        "retry-http",
+        &fixture::context(),
+        serde_json::from_value(serde_json::json!({"url": server.uri()})).unwrap(),
+    );
+    publish_with_http_failure(runtime, server, input).await
+}
+
+async fn publish_stdio_and_failed_http_server(
+    runtime: &McpRuntime,
+    home: &std::path::Path,
+    server: &wiremock::MockServer,
+) -> Arc<codex_exec_server::DispatchAdmission> {
+    let mut input = runtime_input(
+        home,
+        McpConnectionPool::default(),
+        "retry-http",
+        &fixture::context(),
+    );
+    let http: codex_config::McpServerConfig =
+        serde_json::from_value(serde_json::json!({"url": server.uri()})).unwrap();
+    let key = McpServerKey::unscoped("failed_http");
+    let config = Arc::make_mut(&mut input.config);
+    let mut catalog = config.mcp_server_catalog.to_builder();
+    catalog.register(crate::McpServerRegistration::from_config(
+        "failed_http".into(),
+        http.clone(),
+    ));
+    config.mcp_server_catalog = catalog.build();
+    config
+        .server_permissions
+        .insert(key.clone(), crate::McpServerPermissions::Thread);
+    input.mcp_servers.insert(
+        key,
+        crate::server::EffectiveMcpServer::from_host_config(http),
+    );
+    publish_with_http_failure(runtime, server, input).await
+}
+
+async fn publish_with_http_failure(
+    runtime: &McpRuntime,
+    server: &wiremock::MockServer,
+    input: McpRuntimeInput,
+) -> Arc<codex_exec_server::DispatchAdmission> {
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(wiremock::ResponseTemplate::new(503))
+        .mount(server)
+        .await;
+    let reservation = runtime.reserve_publication_if(|| true).unwrap();
+    let dispatch = reservation.dispatch_admission();
+    assert!(runtime.replace_reserved(input, reservation).await);
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !runtime.current.load().connections.has_due_http_retry() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("HTTP startup failed with a retryable status");
+    dispatch
+}
+
+async fn call_stdio_echo(runtime: &McpRuntime) -> u32 {
+    let key = McpServerKey::unscoped("test_server");
+    let binding = tokio::time::timeout(
+        Duration::from_secs(20),
+        runtime.current_binding_for_call(&key),
+    )
+    .await
+    .unwrap()
+    .expect("current binding");
+    let pid = process_id(&binding);
+    let result = binding
+        .prepare_call(&key, "echo")
+        .unwrap()
+        .call(
+            Some(serde_json::json!({"message": "retained server"})),
+            None,
+            Some(Duration::from_secs(10)),
+        )
+        .await
+        .expect("the retained stdio server remains callable");
+    assert_ne!(result.is_error, Some(true));
+    assert_eq!(
+        result.structured_content.unwrap()["echo"],
+        format!("rmcp-test-process-{pid}")
+    );
+    pid
+}
+
+#[tokio::test]
+async fn superseded_http_retry_preserves_ready_stdio_lease() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("allow-initialize"), b"ready").unwrap();
+    let server = wiremock::MockServer::start().await;
+    let runtime = Arc::new(McpRuntime::empty(true));
+    let dispatch = publish_stdio_and_failed_http_server(&runtime, home.path(), &server).await;
+    let pid = call_stdio_echo(&runtime).await;
+    let current = runtime.current.load_full();
+    let before = server.received_requests().await.unwrap().len();
+    let pause = publication_pause(&runtime, "retry-http");
+    let retry = {
+        let runtime = Arc::clone(&runtime);
+        tokio::spawn(async move { runtime.retry_failed_http_startups().await })
+    };
+    wait_arrived(&pause).await;
+    runtime.invalidate_apps_tool_refresh();
+    pause.release.notify_one();
+    retry.await.unwrap();
+    assert!(dispatch.is_revoked());
+    assert!(Arc::ptr_eq(&current, &runtime.current.load()));
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+    // The local stdio server has no worker grant and must survive candidate cleanup.
+    assert_eq!(call_stdio_echo(&runtime).await, pid);
+    shutdown_bounded(&runtime).await;
+}
+
+#[tokio::test]
+async fn published_http_retry_preserves_pending_stdio_startup() {
+    let home = tempfile::tempdir().unwrap();
+    let server = wiremock::MockServer::start().await;
+    let runtime = McpRuntime::empty(true);
+    let dispatch = publish_stdio_and_failed_http_server(&runtime, home.path(), &server).await;
+    let starts = home.path().join("stdio-starts");
+    let pid = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(log) = std::fs::read_to_string(&starts)
+                && log.ends_with('\n')
+            {
+                break log.trim().parse::<u32>().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("stdio process reached its initialization barrier");
+    let current = runtime.current.load_full();
+    let before = server.received_requests().await.unwrap().len();
+    runtime.retry_failed_http_startups().await;
+    assert!(!Arc::ptr_eq(&current, &runtime.current.load()));
+    // Do not keep the original startup task alive through a test-owned binding.
+    drop(current);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while server.received_requests().await.unwrap().len() == before {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("only the failed HTTP server was retried");
+    assert!(!dispatch.is_revoked());
+    std::fs::write(home.path().join("allow-initialize"), b"ready").unwrap();
+    assert_eq!(call_stdio_echo(&runtime).await, pid);
+    assert_eq!(std::fs::read_to_string(starts).unwrap().lines().count(), 1);
+    runtime.invalidate_apps_tool_refresh();
+    assert!(dispatch.is_revoked());
+    shutdown_bounded(&runtime).await;
+}
+
+#[tokio::test]
+async fn http_startup_retry_keeps_current_worker_admission() {
+    let home = tempfile::tempdir().unwrap();
+    let server = wiremock::MockServer::start().await;
+    let runtime = McpRuntime::empty(true);
+    let dispatch = publish_failed_http_server(&runtime, home.path(), &server).await;
+    let current = runtime.current.load_full();
+    let before = server.received_requests().await.unwrap().len();
+    runtime.retry_failed_http_startups().await;
+    assert!(!Arc::ptr_eq(&current, &runtime.current.load()));
+    drop(current);
+    let retry = runtime.current.load_full();
+    let (_, startup) = retry.startup_input.as_ref().unwrap();
+    assert!(!startup.startup_cancellation_token.is_cancelled());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while server.received_requests().await.unwrap().len() == before {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a new HTTP request reached the server");
+    assert!(!dispatch.is_revoked());
+    runtime.invalidate_apps_tool_refresh();
+    assert!(dispatch.is_revoked());
+    shutdown_bounded(&runtime).await;
+}
+
+#[tokio::test]
+async fn http_startup_retry_does_not_supersede_new_policy() {
+    let home = tempfile::tempdir().unwrap();
+    let server = wiremock::MockServer::start().await;
+    let runtime = McpRuntime::empty(true);
+    let old = publish_failed_http_server(&runtime, home.path(), &server).await;
+    let current = runtime.current.load_full();
+    let pending = runtime.reserve_publication_if(|| true).unwrap();
+    assert!(old.is_revoked());
+    runtime.retry_failed_http_startups().await;
+    assert!(Arc::ptr_eq(&current, &runtime.current.load()));
+    assert!(!pending.dispatch_admission().is_revoked());
+    shutdown_bounded(&runtime).await;
+}
+
+#[tokio::test]
+async fn http_startup_retry_rejects_logout_before_publication() -> anyhow::Result<()> {
+    let home = tempfile::tempdir()?;
+    let server = wiremock::MockServer::start().await;
+    let runtime = Arc::new(McpRuntime::empty(true));
+    let mut input = runtime_input_for_config(
+        home.path(),
+        McpConnectionPool::default(),
+        "retry-http",
+        &fixture::context(),
+        serde_json::from_value(serde_json::json!({"url": server.uri()}))?,
+    );
+    let auth = CodexAuth::from_external_chatgpt_tokens("header.e30.token", "account", None)?;
+    let manager =
+        AuthManager::from_auth_for_testing_with_home(auth.clone(), home.path().to_path_buf());
+    input.auth = Some(auth);
+    input.auth_manager = Some(manager.clone());
+    publish_with_http_failure(&runtime, &server, input).await;
+    let current = runtime.current.load_full();
+    let before = server.received_requests().await.unwrap().len();
+    let pause = publication_pause(&runtime, "retry-http");
+    let retry = {
+        let runtime = Arc::clone(&runtime);
+        tokio::spawn(async move { runtime.retry_failed_http_startups().await })
+    };
+    wait_arrived(&pause).await;
+    manager.logout().await?;
+    assert!(manager.auth_cached().is_none());
+    pause.release.notify_one();
+    retry.await?;
+    assert!(Arc::ptr_eq(&current, &runtime.current.load()));
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+    shutdown_bounded(&runtime).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn http_startup_retry_rejects_invalidation_before_publication() {
+    let home = tempfile::tempdir().unwrap();
+    let server = wiremock::MockServer::start().await;
+    let runtime = Arc::new(McpRuntime::empty(true));
+    let dispatch = publish_failed_http_server(&runtime, home.path(), &server).await;
+    let current = runtime.current.load_full();
+    let pause = publication_pause(&runtime, "retry-http");
+    let retry = {
+        let runtime = Arc::clone(&runtime);
+        tokio::spawn(async move { runtime.retry_failed_http_startups().await })
+    };
+    wait_arrived(&pause).await;
+    runtime.invalidate_apps_tool_refresh();
+    pause.release.notify_one();
+    retry.await.unwrap();
+    assert!(dispatch.is_revoked());
+    assert!(Arc::ptr_eq(&current, &runtime.current.load()));
+    shutdown_bounded(&runtime).await;
 }
 
 #[tokio::test]

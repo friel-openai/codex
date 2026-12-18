@@ -2204,9 +2204,10 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
         .insert("x-test-route", "primary".parse().unwrap());
     session
         .turn_state
+        .token
         .set("test-route-state".to_string())
         .expect("turn state should be unset");
-    let previous_turn_state = session.turn_state();
+    let previous_turn_state = Arc::clone(&session.turn_state.token);
 
     session.reset_for_model_reroute();
 
@@ -2221,8 +2222,11 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
         session.websocket_session.continuation_reset_reason,
         Some("other")
     );
-    assert!(session.turn_state.get().is_none());
-    assert!(!Arc::ptr_eq(&previous_turn_state, &session.turn_state));
+    assert!(session.turn_state.token.get().is_none());
+    assert!(!Arc::ptr_eq(
+        &previous_turn_state,
+        &session.turn_state.token
+    ));
     assert!(
         client
             .state
@@ -2237,7 +2241,7 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
     let next_session = client.new_session();
     assert!(next_session.websocket_session.last_request.is_none());
     assert!(next_session.websocket_session.last_response_rx.is_none());
-    assert!(next_session.turn_state.get().is_none());
+    assert!(next_session.turn_state.token.get().is_none());
 }
 
 async fn replay_until_cancelled(temp: &TempDir) -> anyhow::Result<RolloutTrace> {
