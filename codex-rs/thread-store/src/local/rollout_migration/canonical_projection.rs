@@ -24,12 +24,12 @@ use crate::local::LocalThreadStore;
 use crate::local::thread_history;
 use crate::local::thread_history::RolloutProjectionStep;
 
-/// Only these canonical events can change the desktop projection. Escaped JSON names take the
-/// existing parser; matches in ordinary payload text are harmless extra candidates.
+/// Realtime inputs can be stored as response metadata rather than standalone events.
+/// Escaped JSON names need the parser; matches in ordinary text are harmless extra candidates.
 static PROJECTION_CANDIDATES: LazyLock<Result<JsonlSpanScanner, regex::Error>> = LazyLock::new(
     || {
         JsonlSpanScanner::new(
-            r#""type"[ \t\r]*:[ \t\r]*"(?:task_started|turn_started|task_complete|turn_complete|turn_aborted|item_completed|realtime_item)"|\\u"#,
+            r#""type"[ \t\r]*:[ \t\r]*"(?:task_started|turn_started|task_complete|turn_complete|turn_aborted|item_completed|realtime_item)"|"realtime_(?:handoff|session_input)"|\\u"#,
         )
     },
 );
@@ -122,6 +122,17 @@ struct Envelope<'a> {
     kind: Cow<'a, str>,
     #[serde(borrow)]
     payload: &'a RawValue,
+    #[serde(borrow)]
+    metadata: Option<RealtimeMetadata<'a>>,
+}
+
+/// Response envelopes can carry realtime frames even without a standalone realtime record.
+#[derive(Deserialize)]
+struct RealtimeMetadata<'a> {
+    #[serde(borrow)]
+    realtime_handoff: Option<&'a RawValue>,
+    #[serde(borrow)]
+    realtime_session_input: Option<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
@@ -149,10 +160,12 @@ pub(super) fn project_canonical_record(
                     | "item_completed"
             )
         }
+        "response_item" => envelope.metadata.is_some_and(|metadata| {
+            metadata.realtime_handoff.is_some() || metadata.realtime_session_input.is_some()
+        }),
         "session_meta"
         | "rollout_reference"
         | "fork_reference"
-        | "response_item"
         | "inter_agent_communication"
         | "inter_agent_communication_metadata"
         | "compacted"
@@ -164,10 +177,7 @@ pub(super) fn project_canonical_record(
     let (changes, realtime_item) = if needs_projection {
         let line = parse_paginated_rollout_line(bytes)?;
         let changes = project_rollout_line(&line);
-        let realtime_item = match line.item {
-            codex_rollout::RolloutItem::RealtimeItem(item) => Some(item),
-            _ => None,
-        };
+        let realtime_item = line.item.realtime_item().map(Cow::into_owned);
         (changes, realtime_item)
     } else {
         (ThreadHistoryChangeSet::default(), None)

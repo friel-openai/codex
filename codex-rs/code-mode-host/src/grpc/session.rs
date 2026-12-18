@@ -18,7 +18,6 @@ use codex_code_mode_protocol::TerminateRequest;
 use codex_code_mode_protocol::WaitOutcome;
 use codex_code_mode_protocol::grpc as proto;
 use codex_code_mode_protocol::host::MAX_PENDING_DELEGATE_CALLS;
-use codex_code_mode_runtime::CompletedCellRetention;
 use codex_code_mode_runtime::InProcessCodeModeSession;
 use codex_code_mode_runtime::ToolPreload;
 use tokio::sync::Notify;
@@ -126,10 +125,10 @@ impl GrpcHostState {
             id,
             event_sender,
             closed,
-            Arc::clone(&self.delegate_permits),
+            self,
             options,
             max_pending_delegate_calls,
-            Arc::clone(&self.limits.retained_results),
+            tool_preloads,
         );
         events
             .try_send(Ok(proto::SessionEvent {
@@ -230,10 +229,10 @@ impl GrpcSession {
         id: Uuid,
         events: EventSender,
         closed: CancellationToken,
-        delegate_permits: Arc<Semaphore>,
+        host: &GrpcHostState,
         options: CodeModeSessionOptions,
         max_pending_delegate_calls: usize,
-        retained_results: Arc<CompletedCellRetention>,
+        tool_preloads: &'static [ToolPreload],
     ) -> Arc<Self> {
         Arc::new_cyclic(|weak: &Weak<Self>| {
             let failure_session = weak.clone();
@@ -245,16 +244,17 @@ impl GrpcSession {
             });
             Self {
                 id,
-                runtime: Arc::new(InProcessCodeModeSession::with_options_and_retention(
+                runtime: Arc::new(InProcessCodeModeSession::with_tool_preloads_and_retention(
                     options,
                     Some(failure_handler),
-                    retained_results,
+                    tool_preloads,
+                    Arc::clone(&host.limits.retained_results),
                 )),
                 closed,
                 state: Mutex::new(SessionState::default()),
                 events,
                 cells_changed: Notify::new(),
-                delegate_permits,
+                delegate_permits: Arc::clone(&host.delegate_permits),
                 client_delegate_permits: Arc::new(Semaphore::new(max_pending_delegate_calls)),
             }
         })
