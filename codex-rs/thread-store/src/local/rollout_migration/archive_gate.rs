@@ -143,12 +143,50 @@ pub(in crate::local) async fn check_archive(
     thread_id: ThreadId,
     moves: &[(PathBuf, PathBuf)],
 ) -> ThreadStoreResult<()> {
-    let home = &store.config.codex_home;
     let paths = moves
         .iter()
         .flat_map(|(source, destination)| [source, destination])
         .map(|path| physical_path(path))
         .collect::<ThreadStoreResult<HashSet<_>>>()?;
+    if let Some(owner) = pending_for_paths(store, thread_id, &paths, true)
+        .await?
+        .into_iter()
+        .next()
+    {
+        return Err(ThreadStoreError::Conflict {
+            message: format!("thread {thread_id} is needed by pending rollout migration {owner}"),
+        });
+    }
+    Ok(())
+}
+
+/// Identifies pending migrations whose durable dependencies include a history source.
+pub(super) async fn pending_for_history(
+    store: &super::LocalThreadStore,
+    thread_id: ThreadId,
+    source_paths: &[PathBuf],
+) -> ThreadStoreResult<Vec<ThreadId>> {
+    if pending_migration_thread_ids(&store.config.codex_home)
+        .await?
+        .is_empty()
+    {
+        return Ok(Vec::new());
+    }
+    let paths = source_paths
+        .iter()
+        .map(|path| physical_path(path))
+        .collect::<ThreadStoreResult<HashSet<_>>>()?;
+    pending_for_paths(store, thread_id, &paths, false).await
+}
+
+async fn pending_for_paths(
+    store: &super::LocalThreadStore,
+    thread_id: ThreadId,
+    paths: &HashSet<PathBuf>,
+    first_only: bool,
+) -> ThreadStoreResult<Vec<ThreadId>> {
+    let home = &store.config.codex_home;
+    let mut affected_owners = Vec::new();
     for owner in pending_migration_thread_ids(home).await? {
         let bytes = match tokio::fs::read(migration_journal_path(home, owner)).await {
             Ok(bytes) => bytes,
@@ -193,14 +231,14 @@ pub(in crate::local) async fn check_archive(
             affected
         };
         if affected {
-            return Err(ThreadStoreError::Conflict {
-                message: format!(
-                    "thread {thread_id} is needed by pending rollout migration {owner}"
-                ),
-            });
+            affected_owners.push(owner);
+            if first_only {
+                break;
+            }
         }
     }
-    Ok(())
+    affected_owners.sort_unstable_by_key(ThreadId::to_string);
+    Ok(affected_owners)
 }
 
 pub(super) async fn validate_new_source_paths(
