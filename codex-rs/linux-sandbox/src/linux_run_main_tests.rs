@@ -406,6 +406,99 @@ fn cleanup_synthetic_mount_targets_removes_only_empty_mount_targets() {
 }
 
 #[test]
+fn synthetic_mount_target_io_errors_leave_the_file_in_place() {
+    use seccompiler::BpfProgram;
+    use seccompiler::SeccompAction;
+    use seccompiler::SeccompFilter;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(".git");
+    fs::write(&path, "").unwrap();
+    // Fault only the disposable thread, separately at inspection and removal.
+    for syscalls in [
+        vec![
+            libc::SYS_statx,
+            libc::SYS_newfstatat,
+            #[cfg(target_arch = "x86_64")]
+            libc::SYS_lstat,
+        ],
+        vec![
+            libc::SYS_unlinkat,
+            #[cfg(target_arch = "x86_64")]
+            libc::SYS_unlink,
+        ],
+    ] {
+        let target = crate::bwrap::SyntheticMountTarget::missing(&path);
+        let err = std::thread::spawn(move || {
+            let program: BpfProgram = SeccompFilter::new(
+                syscalls.into_iter().map(|nr| (nr, vec![])).collect(),
+                SeccompAction::Allow,
+                SeccompAction::Errno(libc::EIO as u32),
+                std::env::consts::ARCH.try_into().unwrap(),
+            )
+            .unwrap()
+            .try_into()
+            .unwrap();
+            seccompiler::apply_filter(&program).unwrap();
+            remove_synthetic_mount_target(&target).unwrap_err()
+        })
+        .join()
+        .unwrap();
+        assert_eq!(err.raw_os_error(), Some(libc::EIO));
+        assert!(path.is_file());
+    }
+}
+
+#[test]
+fn cleanup_synthetic_mount_targets_preserves_child_exit_status() {
+    // supervise_child exits the process. Run it in a fresh test harness so
+    // its exit status and cleanup warning can both be observed.
+    const SUPERVISOR: &str = "TEST_SYNTHETIC_MOUNT_SUPERVISOR";
+    if std::env::var_os(SUPERVISOR).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("linux_run_main::tests::cleanup_synthetic_mount_targets_preserves_child_exit_status")
+            .env(SUPERVISOR, "1")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(43));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("cleanup after child exit"));
+        assert!(stderr.contains(&format!("errno {}", libc::ENOTDIR)));
+        let result = codex_protocol::exec_output::ExecToolCallOutput {
+            exit_code: 43,
+            stderr: codex_protocol::exec_output::StreamOutput::new(stderr),
+            ..Default::default()
+        };
+        assert!(!codex_sandboxing::is_likely_executor_managed_sandbox_denied(&result));
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let healthy = dir.path().join("healthy");
+    let changed = dir.path().join("sandbox");
+    let registrations = register_synthetic_mount_targets(&[
+        crate::bwrap::SyntheticMountTarget::missing(&healthy),
+        crate::bwrap::SyntheticMountTarget::missing(&changed.join(".git")),
+    ])
+    .unwrap();
+    fs::write(&healthy, "").unwrap();
+    // A non-directory ancestor makes inspection fail even for privileged tests.
+    fs::write(&changed, "keep").unwrap();
+    let mask = ForwardedSignalMask::block();
+    let pid = fork_supervised_child();
+    if pid == 0 {
+        unsafe { libc::_exit(43) }
+    }
+    supervise_child(pid, &mask, || {
+        cleanup_synthetic_mount_targets(&registrations);
+        assert_eq!(fs::read_to_string(changed).unwrap(), "keep");
+        assert!(!healthy.exists());
+        dir.close().unwrap();
+    });
+}
+
+#[test]
 fn synthetic_mount_registry_root_is_unique_to_effective_user() {
     let effective_uid = unsafe { libc::geteuid() };
     assert_eq!(

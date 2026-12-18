@@ -753,7 +753,7 @@ pub(crate) fn create_filesystem_plan(
             deferred_by_path.sort_by_key(|path, _| path_depth(path));
             for (subpath, deferred) in deferred_by_path {
                 if let Some(symlink) =
-                    first_writable_symlink_component_in_path(&subpath, &allowed_write_paths)
+                    first_writable_symlink_component_in_path(&subpath, &allowed_write_paths)?
                 {
                     /*
                      * A read-only carveout under a writable symlink cannot be made reliable
@@ -1274,7 +1274,7 @@ fn plan_read_only_mount(
     let mask = if target.try_exists()? {
         target
     } else {
-        find_first_non_existent_component(&target).unwrap_or(target)
+        find_first_non_existent_component(&target)?.unwrap_or(target)
     };
     for dir in mask.ancestors().skip(1) {
         let Ok(suffix) = dir.strip_prefix(mount_root) else {
@@ -1298,7 +1298,7 @@ fn append_read_only_subpath_args(
     daemon_directories: &BTreeSet<PathBuf>,
     masked_missing_files: &mut HashSet<PathBuf>,
 ) -> Result<()> {
-    if let Some(metadata) = transient_empty_metadata_path(subpath)
+    if let Some(metadata) = transient_empty_metadata_path(subpath)?
         && is_within_allowed_write_paths(subpath, allowed_write_paths)
     {
         // Another concurrent bwrap setup can leave an empty mount target at
@@ -1315,9 +1315,9 @@ fn append_read_only_subpath_args(
         return Ok(());
     }
 
-    let metadata = if let Ok(metadata) = fs::metadata(subpath) {
+    let metadata = if let Some(metadata) = mount_metadata_if_present(fs::metadata(subpath))? {
         metadata
-    } else if let Some(missing) = find_first_non_existent_component(subpath) {
+    } else if let Some(missing) = find_first_non_existent_component(subpath)? {
         if is_within_allowed_write_paths(&missing, allowed_write_paths) {
             append_missing_read_only_subpath_args(bwrap_args, &missing, masked_missing_files);
         }
@@ -1426,8 +1426,8 @@ fn append_unreadable_root_args(
     masked_missing_files: &mut HashSet<PathBuf>,
 ) -> Result<()> {
     validate_unreadable_root(unreadable_root, allowed_write_paths)?;
-    if !unreadable_root.exists() {
-        if let Some(first_missing_component) = find_first_non_existent_component(unreadable_root)
+    if mount_metadata_if_present(fs::metadata(unreadable_root))?.is_none() {
+        if let Some(first_missing_component) = find_first_non_existent_component(unreadable_root)?
             && is_within_allowed_write_paths(&first_missing_component, allowed_write_paths)
         {
             append_missing_empty_file_bind_data_args(
@@ -1444,7 +1444,7 @@ fn append_unreadable_root_args(
 
 fn validate_unreadable_root(unreadable_root: &Path, allowed_write_paths: &[PathBuf]) -> Result<()> {
     if let Some(symlink) =
-        first_writable_symlink_component_in_path(unreadable_root, allowed_write_paths)
+        first_writable_symlink_component_in_path(unreadable_root, allowed_write_paths)?
     {
         /*
          * Deny-read masks must fail closed when the protected path crosses a
@@ -1519,21 +1519,35 @@ enum EmptyProtectedMetadataPath {
     Directory(Metadata),
 }
 
-fn transient_empty_metadata_path(path: &Path) -> Option<EmptyProtectedMetadataPath> {
+/// Only confirmed absence permits registering a removable placeholder. A writable
+/// file has no metadata children, but an I/O error says nothing about their existence.
+fn mount_metadata_if_present(result: io::Result<Metadata>) -> io::Result<Option<Metadata>> {
+    match result {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(err) => match err.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Ok(None),
+            _ => Err(err),
+        },
+    }
+}
+
+fn transient_empty_metadata_path(path: &Path) -> io::Result<Option<EmptyProtectedMetadataPath>> {
     if !path.file_name().is_some_and(is_protected_metadata_name) {
-        return None;
+        return Ok(None);
     }
 
-    let metadata = fs::symlink_metadata(path).ok()?;
+    let Some(metadata) = mount_metadata_if_present(fs::symlink_metadata(path))? else {
+        return Ok(None);
+    };
     if metadata.file_type().is_file() && metadata.len() == 0 {
-        return Some(EmptyProtectedMetadataPath::File(metadata));
+        return Ok(Some(EmptyProtectedMetadataPath::File(metadata)));
     }
 
     if metadata.file_type().is_dir() && directory_is_empty(path) {
-        return Some(EmptyProtectedMetadataPath::Directory(metadata));
+        return Ok(Some(EmptyProtectedMetadataPath::Directory(metadata)));
     }
 
-    None
+    Ok(None)
 }
 
 fn directory_is_empty(path: &Path) -> bool {
@@ -1546,7 +1560,7 @@ fn directory_is_empty(path: &Path) -> bool {
 fn first_writable_symlink_component_in_path(
     target_path: &Path,
     allowed_write_paths: &[PathBuf],
-) -> Option<PathBuf> {
+) -> io::Result<Option<PathBuf>> {
     /*
      * Walk the logical path and report the first symlink component that lives
      * under a writable root. These symlinks are mutable from inside the sandbox,
@@ -1571,26 +1585,25 @@ fn first_writable_symlink_component_in_path(
             Component::Prefix(_) => continue,
         }
 
-        let metadata = match std::fs::symlink_metadata(&current) {
-            Ok(metadata) => metadata,
-            Err(_) => break,
+        let Some(metadata) = mount_metadata_if_present(fs::symlink_metadata(&current))? else {
+            break;
         };
 
         if metadata.file_type().is_symlink()
             && is_within_allowed_write_paths(&current, allowed_write_paths)
         {
-            return Some(current);
+            return Ok(Some(current));
         }
     }
 
-    None
+    Ok(None)
 }
 
 /// Find the first missing path component while walking `target_path`.
 ///
 /// Mounting `/dev/null` on the first missing component prevents the sandboxed
 /// process from creating the protected path hierarchy.
-fn find_first_non_existent_component(target_path: &Path) -> Option<PathBuf> {
+fn find_first_non_existent_component(target_path: &Path) -> io::Result<Option<PathBuf>> {
     let mut current = PathBuf::new();
 
     for component in target_path.components() {
@@ -1609,12 +1622,12 @@ fn find_first_non_existent_component(target_path: &Path) -> Option<PathBuf> {
             Component::Prefix(_) => continue,
         }
 
-        if !current.exists() {
-            return Some(current);
+        if mount_metadata_if_present(fs::metadata(&current))?.is_none() {
+            return Ok(Some(current));
         }
     }
 
-    None
+    Ok(None)
 }
 
 #[cfg(test)]
