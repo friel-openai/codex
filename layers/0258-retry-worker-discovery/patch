@@ -1,0 +1,1107 @@
+diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
+index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cbdfe87843 100644
+--- a/codex-rs/core/src/environment_selection.rs
++++ b/codex-rs/core/src/environment_selection.rs
+@@ -443,6 +443,46 @@ pub(crate) struct DefaultSecondaryAdmissions {
+     pending: Vec<InheritedDefaultSecondary>,
+ }
+
++impl DefaultSecondaryAdmissions {
++    fn requested_secondary(
++        &self,
++        state: &ThreadEnvironmentsState,
++        rejection: &TurnEnvironmentSelection,
++    ) -> Result<&Arc<InitialDefaultSecondary>, OnDemandFailure> {
++        let mut reason = "No saved worker request matches this selection.";
++        for admission in &self.secondaries {
++            let Some(attempt) = &admission.initial_recovery else {
++                continue;
++            };
++            if attempt.original.rejection != *rejection {
++                continue;
++            }
++            if admission.matches_initial_rejection(state) {
++                return Ok(&attempt.original);
++            }
++            reason = if attempt.authority.is_cancelled() {
++                "The worker's verification authority was revoked."
++            } else if attempt.revoked.is_cancelled() {
++                "The earlier worker verification is no longer valid."
++            } else {
++                "The worker selection or its configuration changed."
++            };
++        }
++        for pending in &self.pending {
++            if pending.original.rejection != *rejection {
++                continue;
++            }
++            if !pending.authority.is_cancelled()
++                && matches_initial_rejection(state, &pending.selection, &pending.original)
++            {
++                return Ok(&pending.original);
++            }
++            reason = "The pending worker selection is no longer current.";
++        }
++        Err(OnDemandFailure::Ineligible(reason))
++    }
++}
++
+ /// Server-owned eligibility for a secondary selected by ordinary local conversation.
+ #[derive(Clone)]
+ pub(crate) enum DefaultSecondaryEnvironment {
+@@ -804,7 +844,7 @@ enum SecondaryVerificationFailure {
+ /// Reason the requested worker was not verified. Never retain backend error text.
+ #[derive(Debug)]
+ pub(crate) enum OnDemandFailure {
+-    Ineligible,
++    Ineligible(&'static str),
+     RegistrationChanged,
+     InstructionIo(std::io::ErrorKind),
+     Incomplete,
+@@ -869,6 +909,8 @@ pub(crate) struct InitialTurnEnvironmentRecovery {
+     rejection: TurnEnvironmentSelection,
+     revoked: CancellationToken,
+     requires_empty_mcp: bool,
++    // A failed discovery can retire this view while prewarm still owns its publication.
++    retired_for_retry: AtomicBool,
+     // Only the first successful publication may reuse unrelated workers' empty-config evidence.
+     reuse_unrelated_mcp_pending: AtomicBool,
+ }
+@@ -885,6 +927,7 @@ impl InitialTurnEnvironmentRecovery {
+             rejection,
+             revoked,
+             requires_empty_mcp: true,
++            retired_for_retry: AtomicBool::new(false),
+             reuse_unrelated_mcp_pending: AtomicBool::new(true),
+         })
+     }
+@@ -898,6 +941,10 @@ impl InitialTurnEnvironmentRecovery {
+         self.revoke();
+     }
+
++    pub(crate) fn retired_for_retry(&self) -> bool {
++        self.retired_for_retry.load(Ordering::Acquire) && self.turn.is_current()
++    }
++
+     pub(crate) fn revoke(&self) {
+         self.revoked.cancel();
+     }
+@@ -2583,6 +2630,9 @@ impl ThreadEnvironments {
+                         && self.can_retry_worker_discovery(&state, &admissions.turn, admission)
+                 })
+             });
++        if eligible.is_some() {
++            recovery.retired_for_retry.store(true, Ordering::Release);
++        }
+         recovery.revoke();
+         if let Some(index) = eligible {
+             let admission = &mut state
+@@ -2639,40 +2689,19 @@ impl ThreadEnvironments {
+         cancelled: &CancellationToken,
+     ) -> Result<OnDemandGrantGuard, OnDemandFailure> {
+         let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
+-        let candidate = {
+-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+-            self.retry_rolled_back_grant(&mut state, rejection, turn_id);
+-            state
+-                .default_secondary_admissions
+-                .as_ref()
+-                .filter(|admissions| admissions.turn.is_current())
+-                .and_then(|admissions| {
+-                    admissions
+-                        .secondaries
+-                        .iter()
+-                        .find_map(|admission| {
+-                            let attempt = admission.initial_recovery.as_ref()?;
+-                            (attempt.original.rejection == *rejection
+-                                && admission.matches_initial_rejection(&state))
+-                            .then(|| (Arc::clone(&admissions.turn), Arc::clone(&attempt.original)))
+-                        })
+-                        .or_else(|| {
+-                            admissions.pending.iter().find_map(|pending| {
+-                                (pending.original.rejection == *rejection
+-                                    && !pending.authority.is_cancelled()
+-                                    && matches_initial_rejection(
+-                                        &state,
+-                                        &pending.selection,
+-                                        &pending.original,
+-                                    ))
+-                                .then(|| {
+-                                    (Arc::clone(&admissions.turn), Arc::clone(&pending.original))
+-                                })
+-                            })
+-                        })
+-                })
+-        };
+-        let (turn, original) = candidate.ok_or(OnDemandFailure::Ineligible)?;
++        let (turn, original) =
++            {
++                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
++                self.retry_rolled_back_grant(&mut state, rejection, turn_id);
++                let admissions = state.default_secondary_admissions.as_ref().ok_or(
++                    OnDemandFailure::Ineligible("This turn has no deferred workers."),
++                )?;
++                if !admissions.turn.is_current() {
++                    return Err(OnDemandFailure::Ineligible("The account changed."));
++                }
++                let original = admissions.requested_secondary(&state, rejection)?;
++                (Arc::clone(&admissions.turn), Arc::clone(original))
++            };
+         // Never follow a second upsert while queued behind another verification.
+         let requested_registration = original.verified_worker.get().and_then(|_| {
+             self.environment_manager
+@@ -2930,6 +2959,7 @@ impl ThreadEnvironments {
+             rejection: original.rejection.clone(),
+             revoked: revoked.clone(),
+             requires_empty_mcp: !original.permits_execution(),
++            retired_for_retry: AtomicBool::new(false),
+             reuse_unrelated_mcp_pending: AtomicBool::new(true),
+         }));
+         if original.permits_execution() {
+@@ -3055,6 +3085,7 @@ impl ThreadEnvironments {
+                                 rejection: attempt.original.rejection.clone(),
+                                 revoked: attempt.revoked.clone(),
+                                 requires_empty_mcp: false,
++                                retired_for_retry: AtomicBool::new(false),
+                                 reuse_unrelated_mcp_pending: AtomicBool::new(false),
+                             }));
+                         environment
+diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
+index d3105b9744d739ce27044dfdc42c77e9db207257..3ee485c310a0543f59eea48e0b687789691e271a 100644
+--- a/codex-rs/core/src/environment_selection_tests.rs
++++ b/codex-rs/core/src/environment_selection_tests.rs
+@@ -2201,7 +2201,7 @@ async fn check_appended_root(sign_out: bool) {
+                     &CancellationToken::new(),
+                 )
+                 .await,
+-            Err(OnDemandFailure::Ineligible)
++            Err(OnDemandFailure::Ineligible("The account changed."))
+         ));
+         return;
+     }
+@@ -2583,6 +2583,7 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+         rejection: rejection.clone(),
+         revoked: attempt.revoked.clone(),
+         requires_empty_mcp: false,
++        retired_for_retry: AtomicBool::new(false),
+         reuse_unrelated_mcp_pending: AtomicBool::new(false),
+     }));
+     let inherited = TurnEnvironmentSnapshot {
+diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
+index 0f719341e2e778236c2681f4bf3799d378593357..79f38a4d892d9d59ea43016f15e3d0447bf1a046 100644
+--- a/codex-rs/core/src/session/config_refresh.rs
++++ b/codex-rs/core/src/session/config_refresh.rs
+@@ -423,6 +423,7 @@ impl Session {
+                 && same_worker_inputs(
+                     &state.session_configuration.original_config_do_not_use,
+                     &config,
++                    scope,
+                 );
+             state.session_configuration.original_config_do_not_use = Arc::clone(&config);
+             state.guardian_config_snapshots.clear();
+@@ -459,7 +460,7 @@ impl Session {
+
+ /// Equality permits a new verification request, never use of the old grant.
+ /// The executor must still re-read its instructions and own MCP catalog.
+-fn same_worker_inputs(current: &Config, next: &Config) -> bool {
++fn same_worker_inputs(current: &Config, next: &Config, scope: RuntimeConfigRefresh) -> bool {
+     let before = &current.config_layer_stack;
+     let after = &next.config_layer_stack;
+     let same_policy = match (before.cloud_config_binding(), after.cloud_config_binding()) {
+@@ -478,5 +479,30 @@ fn same_worker_inputs(current: &Config, next: &Config) -> bool {
+         && current.runtime_feature_defaults == next.runtime_feature_defaults
+         && before.requirements() == after.requirements()
+         && before.requirements_toml() == after.requirements_toml()
+-        && before.effective_config() == after.effective_config()
++        && worker_config(before.effective_config(), scope)
++            == worker_config(after.effective_config(), scope)
++}
++
++fn worker_config(mut config: toml::Value, scope: RuntimeConfigRefresh) -> toml::Value {
++    // A user reload can change the display while a worker is reading its
++    // configuration. Keep the rest of [tui], including host selection.
++    if matches!(scope, RuntimeConfigRefresh::User)
++        && let Some(root) = config.as_table_mut()
++        && let Some(tui) = root.get_mut("tui").and_then(toml::Value::as_table_mut)
++    {
++        for key in [
++            "animations",
++            "show_tooltips",
++            "show_server_version_notice",
++            "status_line_use_colors",
++        ] {
++            if tui.get(key).is_some_and(toml::Value::is_bool) {
++                tui.remove(key);
++            }
++        }
++        if tui.is_empty() {
++            root.remove("tui");
++        }
++    }
++    config
+ }
+diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
+index 938b3907003855ea4163e241027d3861b4d80392..e4c2d85c0e4516e14cc9ec46bf11e3a4e7aecac7 100644
+--- a/codex-rs/core/src/session/environment.rs
++++ b/codex-rs/core/src/session/environment.rs
+@@ -463,14 +463,18 @@ impl Session {
+                 .verify_requested_default_secondary(&turn.config, rejection, &turn.sub_id, cancelled)
+                 .await
+         } else {
+-            Err(OnDemandFailure::Ineligible)
++            Err(OnDemandFailure::Ineligible(
++                "The worker was not deferred at startup.",
++            ))
+         };
+         let guard = match guard {
+             Ok(guard) => guard,
+             Err(error) if current().await && !cancelled.is_cancelled() => {
+                 let reason = match error {
+-                    OnDemandFailure::Ineligible => {
+-                        ineligible_selection_message(turn.session_source.is_non_root_agent())
++                    OnDemandFailure::Ineligible(detail) => {
++                        let message =
++                            ineligible_selection_message(turn.session_source.is_non_root_agent());
++                        return Err(format!("{message} {detail}"));
+                     }
+                     OnDemandFailure::RegistrationChanged => {
+                         "No usable execution environment: the captured worker registration is no longer current. Fresh verification is required."
+diff --git a/codex-rs/core/src/session/executor_discovery.rs b/codex-rs/core/src/session/executor_discovery.rs
+index c9b7ac15341f19c56396cf9c41bd25295687aab5..b6468b4e0dff88fb38321ff7870335a26ac181d5 100644
+--- a/codex-rs/core/src/session/executor_discovery.rs
++++ b/codex-rs/core/src/session/executor_discovery.rs
+@@ -122,6 +122,7 @@ impl Session {
+         );
+         let mut snapshots = Vec::new();
+         let mut skipped_incompatible_executor = false;
++        let owner = self.services.auth_manager.auth_owner();
+         for selected in environments.turn_environments() {
+             if !selected.environment().is_remote() {
+                 continue;
+@@ -167,7 +168,7 @@ impl Session {
+                 && skill_turn.is_none()
+                 && let Some(recovery) = recovery
+             {
+-                recovery.revoke();
++                self.revoke_executor_discovery(recovery, &owner);
+             }
+             snapshots.push(ExecutorCapabilityDiscoveryV2Snapshot {
+                 environment_id: environment_id.clone(),
+diff --git a/codex-rs/core/src/session/mcp_refresh.rs b/codex-rs/core/src/session/mcp_refresh.rs
+index e8d0691dc0b63508fec8f238b7a4ee097dc71099..fb5122a718e3264d084d792fed39b370d39b39ce 100644
+--- a/codex-rs/core/src/session/mcp_refresh.rs
++++ b/codex-rs/core/src/session/mcp_refresh.rs
+@@ -4,6 +4,7 @@ use codex_protocol::ThreadId;
+ use indexmap::IndexSet;
+ use std::collections::BTreeSet;
+ use std::sync::Mutex;
++use std::sync::MutexGuard;
+ use std::sync::atomic::AtomicBool;
+ use std::sync::atomic::Ordering;
+ use tokio::sync::AcquireError;
+@@ -13,9 +14,17 @@ use tokio_util::task::TaskTracker;
+ use tracing::Instrument;
+ use uuid::Uuid;
+
++/// A refresh owns its reasons until publication or cancellation. Taking the
++/// pending set must not make a concurrent discovery mistake a reload for a retry.
++#[derive(Default)]
++struct RefreshReasons {
++    pending: BTreeSet<McpRefreshReason>,
++    blocking_worker_claims: usize,
++}
++
+ /// Owns MCP invalidation and the single gate used to publish runtime updates.
+ pub(super) struct McpRefresh {
+-    pending: Mutex<BTreeSet<McpRefreshReason>>,
++    reasons: Mutex<RefreshReasons>,
+     // Kept separate from pending so prewarm cannot claim work reserved for a real turn.
+     on_next_turn: AtomicBool,
+     gate: Semaphore,
+@@ -29,7 +38,7 @@ impl McpRefresh {
+         // Closed trackers still accept tokens and wake waiters when empty.
+         apps_refreshes.close();
+         Self {
+-            pending: Mutex::default(),
++            reasons: Mutex::default(),
+             on_next_turn: AtomicBool::new(false),
+             gate_id: Uuid::new_v4(),
+             gate: Semaphore::new(/*permits*/ 1),
+@@ -45,35 +54,44 @@ impl McpRefresh {
+         self.on_next_turn.swap(false, Ordering::AcqRel)
+     }
+
+-    pub(super) fn invalidate(&self, reason: McpRefreshReason) {
+-        self.pending
++    fn reasons(&self) -> MutexGuard<'_, RefreshReasons> {
++        self.reasons
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .insert(reason);
++    }
++
++    pub(super) fn invalidate(&self, reason: McpRefreshReason) {
++        self.reasons().pending.insert(reason);
+     }
+
+     pub(super) fn is_pending(&self) -> bool {
+-        !self
+-            .pending
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .is_empty()
++        !self.reasons().pending.is_empty()
+     }
+
+     /// A cancelled refresh or interrupted read needs a new verification. A rejected
+     /// publication also needs a credential refresh, another verified worker or
+     /// unchanged worker inputs on user reload. The caller checks the account generation.
+     pub(super) fn permits_worker_retry(&self, interrupted: bool) -> bool {
+-        let pending = self
+-            .pending
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+-        if pending.is_empty() {
+-            return interrupted;
+-        }
++        let state = self.reasons();
++        state.blocking_worker_claims == 0
++            && (interrupted || !state.pending.is_empty())
++            && Self::retryable_reasons(state.pending.iter().copied())
++    }
++
++    /// The foreground step has already discarded a failed worker and recorded
++    /// its changed inventory. Discard the rest of that publication together.
++    pub(super) fn permits_inventory_retry(&self) -> bool {
++        let state = self.reasons();
++        let inventory = McpRefreshReason::ExecutorCapabilityInventoryChanged;
++        state.blocking_worker_claims == 0
++            && state.pending.contains(&inventory)
++            && Self::retryable_reasons(state.pending.iter().copied().filter(|r| *r != inventory))
++    }
++
++    fn retryable_reasons(reasons: impl Iterator<Item = McpRefreshReason>) -> bool {
+         let mut credentials = false;
+         let mut requires_credentials = false;
+-        for reason in pending.iter() {
++        for reason in reasons {
+             match reason {
+                 McpRefreshReason::RequestedWorkerVerified
+                 | McpRefreshReason::UserConfigReapplied => {}
+@@ -95,13 +113,10 @@ impl McpRefresh {
+     /// already revoked the view. Cleanup must not revoke the authority to
+     /// request fresh verification unless a conflicting change is pending.
+     pub(super) fn blocks_workspace_recheck(&self) -> bool {
+-        let pending = self
+-            .pending
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        let state = self.reasons();
+         let mut credentials = false;
+         let mut requires_credentials = false;
+-        for reason in pending.iter() {
++        for reason in &state.pending {
+             match reason {
+                 McpRefreshReason::RequestedWorkerVerified
+                 | McpRefreshReason::UserConfigReapplied
+@@ -121,26 +136,19 @@ impl McpRefresh {
+
+     /// Completes an admission only if no newer MCP invalidation has been recorded.
+     pub(super) fn with_no_pending(&self, complete: impl FnOnce() -> bool) -> bool {
+-        let pending = self
+-            .pending
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+-        pending.is_empty() && complete()
++        let state = self.reasons();
++        state.pending.is_empty() && complete()
+     }
+
+     #[cfg(test)]
+     pub(super) fn has_pending_reason(&self, reason: McpRefreshReason) -> bool {
+-        self.pending
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .contains(&reason)
++        self.reasons().pending.contains(&reason)
+     }
+
+     /// Take only the causes known at the start of this refresh. Later invalidations
+     /// belong to the next publication, even if they have the same cause.
+     pub(super) fn claim(&self, thread_id: ThreadId) -> Option<McpRefreshInvalidationGuard<'_>> {
+-        let reasons = self.take_pending();
+-        (!reasons.is_empty()).then(|| self.start(thread_id, reasons))
++        self.start(thread_id, None)
+     }
+
+     pub(super) fn claim_forced(
+@@ -148,31 +156,49 @@ impl McpRefresh {
+         thread_id: ThreadId,
+         reason: McpRefreshReason,
+     ) -> McpRefreshInvalidationGuard<'_> {
+-        let mut reasons = self.take_pending();
+-        reasons.insert(reason);
+-        self.start(thread_id, reasons)
++        self.start(thread_id, Some(reason)).expect("forced reason")
+     }
+
++    #[cfg(test)]
+     pub(super) fn take_pending(&self) -> BTreeSet<McpRefreshReason> {
+-        std::mem::take(
+-            &mut *self
+-                .pending
+-                .lock()
+-                .unwrap_or_else(std::sync::PoisonError::into_inner),
+-        )
++        std::mem::take(&mut self.reasons().pending)
+     }
+
+     fn start(
+         &self,
+         thread_id: ThreadId,
+-        reasons: BTreeSet<McpRefreshReason>,
+-    ) -> McpRefreshInvalidationGuard<'_> {
++        forced: Option<McpRefreshReason>,
++    ) -> Option<McpRefreshInvalidationGuard<'_>> {
++        let mut state = self.reasons();
++        let mut reasons = std::mem::take(&mut state.pending);
++        reasons.extend(forced);
++        if reasons.is_empty() {
++            return None;
++        }
++        // Publishing a newly verified worker changes both its binding and
++        // the step's capability inventory. A later invalidation of either
++        // is still pending and must block retry.
++        let verifying = reasons.contains(&McpRefreshReason::RequestedWorkerVerified);
++        let blocks_worker_retry =
++            !Self::retryable_reasons(reasons.iter().copied().filter(|reason| {
++                !verifying
++                    || !matches!(
++                        reason,
++                        McpRefreshReason::EnvironmentBindingsChanged
++                            | McpRefreshReason::ExecutorCapabilityInventoryChanged
++                    )
++            }));
++        if blocks_worker_retry {
++            state.blocking_worker_claims += 1;
++        }
++        drop(state);
+         tracing::info!(%thread_id, ?reasons, "refreshing MCP runtime");
+-        McpRefreshInvalidationGuard {
++        Some(McpRefreshInvalidationGuard {
+             refresh: self,
+             reasons,
++            blocks_worker_retry,
+             published: false,
+-        }
++        })
+     }
+
+     pub(super) async fn acquire(
+@@ -208,6 +234,7 @@ pub(super) struct McpRefreshPermit<'a> {
+ pub(super) struct McpRefreshInvalidationGuard<'a> {
+     refresh: &'a McpRefresh,
+     reasons: BTreeSet<McpRefreshReason>,
++    blocks_worker_retry: bool,
+     published: bool,
+ }
+
+@@ -241,14 +268,15 @@ impl McpRefreshInvalidationGuard<'_> {
+
+ impl Drop for McpRefreshInvalidationGuard<'_> {
+     fn drop(&mut self) {
++        let mut state = self.refresh.reasons();
++        if self.blocks_worker_retry {
++            state.blocking_worker_claims -= 1;
++        }
+         if !self.published {
+-            let mut pending = self
+-                .refresh
++            state.pending.append(&mut self.reasons);
++            state
+                 .pending
+-                .lock()
+-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+-            pending.append(&mut self.reasons);
+-            pending.insert(McpRefreshReason::PreviousRefreshUnpublished);
++                .insert(McpRefreshReason::PreviousRefreshUnpublished);
+         }
+     }
+ }
+diff --git a/codex-rs/core/src/session/mcp_refresh_tests.rs b/codex-rs/core/src/session/mcp_refresh_tests.rs
+index 40dcd8b3dd944cb50dc9bce6a5ce3c6b3ed5d9bf..98e1ecc45116262088be82b0ebb3b2fde647ccdf 100644
+--- a/codex-rs/core/src/session/mcp_refresh_tests.rs
++++ b/codex-rs/core/src/session/mcp_refresh_tests.rs
+@@ -24,6 +24,24 @@ fn login_with_reapplied_config_still_reloads_workers() {
+
+ #[test]
+ fn directory_updates_cannot_erase_concurrent_mcp_refusals() {
++    let inventory = McpRefresh::new();
++    inventory.invalidate(McpRefreshReason::ExecutorCapabilityInventoryChanged);
++    assert!(inventory.blocks_workspace_recheck());
++    assert!(inventory.permits_inventory_retry());
++    assert!(!inventory.permits_worker_retry(true));
++    inventory.invalidate(McpRefreshReason::UserConfigReapplied);
++    assert!(inventory.permits_inventory_retry());
++    inventory.invalidate(McpRefreshReason::McpConfigReloaded);
++    assert!(!inventory.permits_inventory_retry());
++    let mut claim = inventory.claim(ThreadId::new()).unwrap();
++    assert!(!inventory.is_pending());
++    assert!(!inventory.permits_worker_retry(true));
++    inventory.invalidate(McpRefreshReason::ExecutorCapabilityInventoryChanged);
++    assert!(!inventory.permits_inventory_retry());
++    claim.mark_published();
++    drop(claim);
++    assert!(inventory.permits_inventory_retry());
++
+     let refresh = McpRefresh::new();
+     refresh.invalidate(McpRefreshReason::CurrentEnvironmentsChanged);
+     refresh.invalidate(McpRefreshReason::EnvironmentBindingsChanged);
+@@ -74,6 +92,31 @@ fn unchanged_user_reload_preserves_only_fresh_worker_verification() {
+
+ #[test]
+ fn worker_verification_never_masks_a_pending_policy_change() {
++    for (extra, retry) in [
++        (None, true),
++        (Some(McpRefreshReason::McpConfigReloaded), false),
++        (Some(McpRefreshReason::CurrentEnvironmentsChanged), false),
++        (Some(McpRefreshReason::PreviousRefreshUnpublished), false),
++        (Some(McpRefreshReason::AccountLoggedOut), false),
++    ] {
++        let refresh = McpRefresh::new();
++        refresh.invalidate(McpRefreshReason::RequestedWorkerVerified);
++        refresh.invalidate(McpRefreshReason::EnvironmentBindingsChanged);
++        refresh.invalidate(McpRefreshReason::ExecutorCapabilityInventoryChanged);
++        if let Some(reason) = extra {
++            refresh.invalidate(reason);
++        }
++        assert!(!refresh.permits_worker_retry(true));
++        let claim = refresh.claim(ThreadId::new()).unwrap();
++        assert_eq!(refresh.permits_worker_retry(true), retry);
++        refresh.invalidate(McpRefreshReason::ExecutorCapabilityInventoryChanged);
++        assert!(!refresh.permits_worker_retry(true));
++        refresh.invalidate(McpRefreshReason::EnvironmentBindingsChanged);
++        assert!(!refresh.permits_worker_retry(true));
++        drop(claim);
++        assert!(!refresh.permits_worker_retry(true));
++    }
++
+     let refresh = McpRefresh::new();
+     refresh.invalidate(McpRefreshReason::RequestedWorkerVerified);
+     assert!(refresh.permits_worker_retry(/*interrupted*/ false));
+diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
+index a5db22a33fa320ec5590a1dbc71a16d888ab0b3c..3b9b5c5ecd9e1cb895f5f35d396a079d5fd9fe3f 100644
+--- a/codex-rs/core/src/session/mcp_runtime.rs
++++ b/codex-rs/core/src/session/mcp_runtime.rs
+@@ -129,9 +129,18 @@ impl Session {
+         owner: Option<&AuthOwner>,
+         interrupted: bool,
+     ) {
+-        let retry = self.mcp_refresh.permits_worker_retry(interrupted)
+-            && owner.is_some_and(AuthOwner::is_current);
+-        let block_recheck = self.mcp_refresh.blocks_workspace_recheck();
++        // Prewarm can be publishing the same inventory the foreground step
++        // just rejected. Retire the whole publication, not the right to
++        // reverify its workers. Each admission is checked independently.
++        let current_owner = owner.is_some_and(AuthOwner::is_current);
++        let inventory_retry = current_owner
++            && recoveries
++                .iter()
++                .any(|recovery| recovery.retired_for_retry())
++            && self.mcp_refresh.permits_inventory_retry();
++        let retry = inventory_retry
++            || (current_owner && self.mcp_refresh.permits_worker_retry(interrupted));
++        let block_recheck = !inventory_retry && self.mcp_refresh.blocks_workspace_recheck();
+         for recovery in recoveries {
+             if block_recheck {
+                 recovery.revoke_authority();
+@@ -255,7 +264,7 @@ impl Session {
+         self.services.mcp_runtime.validate_required_servers().await
+     }
+
+-    fn revoke_executor_discovery(
++    pub(super) fn revoke_executor_discovery(
+         &self,
+         recovery: &Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>,
+         owner: &AuthOwner,
+diff --git a/codex-rs/core/src/session/worker_publication_tests.rs b/codex-rs/core/src/session/worker_publication_tests.rs
+index 44271a51601a5edaf6bf0800f52186afebeb497c..7b980f3cd547bdbaee8ed8959b478d6c873e1666 100644
+--- a/codex-rs/core/src/session/worker_publication_tests.rs
++++ b/codex-rs/core/src/session/worker_publication_tests.rs
+@@ -12,6 +12,7 @@ use crate::session::tests::make_session_and_context_with_config;
+ use crate::session::turn_context::TurnContext;
+ use crate::state::TaskKind;
+ use crate::thread_manager::StartupEnvironmentDiscovery;
++use codex_config::CONFIG_TOML_FILE;
+ use codex_features::Feature;
+ use codex_protocol::config_types::TrustLevel;
+ use codex_protocol::protocol::EnvironmentConfigState;
+@@ -35,6 +36,8 @@ enum Interruption {
+     ChangedPolicy,
+     ChangedTrust,
+     ChangedStartupGrace,
++    DisplayOnly,
++    DisplayAndHosts,
+     SignedOut,
+     ReplacedRegistration,
+     NoOtherChange,
+@@ -46,6 +49,8 @@ enum Interruption {
+ #[test_case::test_case(Interruption::SignedOut, false; "signed_out_during_publication")]
+ #[test_case::test_case(Interruption::ReplacedRegistration, false; "registration_replaced")]
+ #[test_case::test_case(Interruption::NoOtherChange, true; "user_reload")]
++#[test_case::test_case(Interruption::DisplayOnly, true; "user_reload_display_only")]
++#[test_case::test_case(Interruption::DisplayAndHosts, true; "user_reload_display_and_hosts")]
+ #[test_case::test_case(Interruption::SecondWorker, true; "user_reload_and_second_worker")]
+ #[test_case::test_case(Interruption::ChangedPolicy, true; "user_reload_changed_worker_inputs")]
+ #[test_case::test_case(Interruption::ChangedTrust, true; "user_reload_changed_project_trust")]
+@@ -132,6 +137,25 @@ async fn interrupted_publication_requires_fresh_worker_verification(
+             Interruption::ChangedStartupGrace => {
+                 next.mcp_optional_startup_grace += std::time::Duration::from_millis(1);
+             }
++            Interruption::DisplayOnly | Interruption::DisplayAndHosts => {
++                let mut user = toml::toml! {
++                    [tui]
++                    animations = false
++                    show_tooltips = false
++                    show_server_version_notice = false
++                    status_line_use_colors = false
++                };
++                if matches!(interruption, Interruption::DisplayAndHosts) {
++                    user["tui"].as_table_mut().unwrap().insert(
++                        "default_hosts".into(),
++                        toml::toml! { project = { user = "second" } }.into(),
++                    );
++                }
++                next.config_layer_stack = next
++                    .config_layer_stack
++                    .with_user_config(&next.codex_home.join(CONFIG_TOML_FILE), user.into())
++                    .unwrap();
++            }
+             _ => {}
+         }
+         assert_eq!(
+@@ -205,7 +229,10 @@ async fn interrupted_publication_requires_fresh_worker_verification(
+     );
+     let retry = verify(1).await;
+     match interruption {
+-        Interruption::Cancelled | Interruption::SecondWorker | Interruption::NoOtherChange => {
++        Interruption::Cancelled
++        | Interruption::SecondWorker
++        | Interruption::DisplayOnly
++        | Interruption::NoOtherChange => {
+             // The new view must read its own catalog before the next step can use it.
+             release.notify_one();
+             assert_eq!(retry, Ok(true));
+@@ -248,6 +275,7 @@ async fn interrupted_publication_requires_fresh_worker_verification(
+             }
+         }
+         Interruption::ChangedPolicy
++        | Interruption::DisplayAndHosts
+         | Interruption::ChangedTrust
+         | Interruption::ChangedStartupGrace
+         | Interruption::SignedOut
+diff --git a/codex-rs/core/src/session/worker_reissue_tests.rs b/codex-rs/core/src/session/worker_reissue_tests.rs
+index 70bb7ad9cfc10b3f108c73ec29e661e8aa31c9b9..c8235db35cbab03296b07d0a72f7cb45e870376d 100644
+--- a/codex-rs/core/src/session/worker_reissue_tests.rs
++++ b/codex-rs/core/src/session/worker_reissue_tests.rs
+@@ -43,6 +43,8 @@ struct Worker {
+     connections: AtomicUsize,
+     hold_next_read: AtomicBool,
+     hold_config_read: AtomicBool,
++    discovery_v2: AtomicBool,
++    inventory_reads: AtomicUsize,
+     reading: Notify,
+     resume_read: Notify,
+     disconnect: AtomicBool,
+@@ -66,7 +68,7 @@ impl Worker {
+             let worker = Arc::clone(&worker);
+             async move {
+                 let connection = worker.connections.fetch_add(1, Ordering::SeqCst);
+-                let instructions = format!("instructions for {id} on connection {connection}");
++                let mut instructions = format!("instructions for {id} on connection {connection}");
+                 let mut socket = accept_async(stream).await.unwrap();
+                 while let Some(Ok(Message::Text(text))) = socket.next().await {
+                     let request: Value = serde_json::from_str(&text).unwrap();
+@@ -80,8 +82,22 @@ impl Worker {
+                         "initialize" => json!({"result": {"sessionId": id}}),
+                         "environment/info" => json!({"result": {
+                             "shell": {"name": "bash", "path": "/bin/bash"},
+-                            "capabilities": {"environmentConfigRead": true}
++                            "executorVersion": "0.164.0",
++                            "capabilities": {
++                                "environmentConfigRead": true,
++                                "capabilityDiscoveryV2": worker.discovery_v2.load(Ordering::SeqCst)
++                            }
+                         }}),
++                        "capabilities/discoverV2" => {
++                            if worker.inventory_reads.fetch_add(1, Ordering::SeqCst) == 0 {
++                                worker.reading.notify_one();
++                                worker.resume_read.notified().await;
++                                instructions.push_str(" revised");
++                                json!({"error": {"code": -32603, "message": "inventory unavailable"}})
++                            } else {
++                                json!({"result": {"plugins": [], "skills": []}})
++                            }
++                        }
+                         "environmentConfig/read" => {
+                             if worker.hold_config_read.swap(false, Ordering::SeqCst) {
+                                 worker.reading.notify_one();
+@@ -350,6 +366,12 @@ enum DuringPublication {
+     DifferentBearer,
+     SignedOut,
+     PolicyChanged,
++    ConcurrentRefresh,
++    ConcurrentPolicyChange,
++    ClaimedPolicyChange,
++    ConcurrentReapply,
++    PublishedSibling,
++    PrewarmFirst,
+ }
+
+ #[test_case::test_case(DuringPublication::Identical; "identical")]
+@@ -358,7 +380,32 @@ enum DuringPublication {
+ #[test_case::test_case(DuringPublication::PolicyChanged; "policy_changed")]
+ #[tokio::test]
+ async fn upsert_during_worker_publication(change: DuringPublication) {
++    check_worker_publication(change, /*fork_inventory*/ false).await;
++}
++
++#[test_case::test_case(DuringPublication::Identical; "same_worker")]
++#[test_case::test_case(DuringPublication::ConcurrentRefresh; "concurrent_refresh")]
++#[test_case::test_case(DuringPublication::ConcurrentPolicyChange; "concurrent_policy_change")]
++#[test_case::test_case(DuringPublication::ClaimedPolicyChange; "claimed_policy_change")]
++#[test_case::test_case(DuringPublication::ConcurrentReapply; "concurrent_reapply")]
++#[test_case::test_case(DuringPublication::PublishedSibling; "published_sibling")]
++#[test_case::test_case(DuringPublication::PrewarmFirst; "prewarm_first")]
++#[test_case::test_case(DuringPublication::DifferentBearer; "different_bearer")]
++#[test_case::test_case(DuringPublication::SignedOut; "signed_out")]
++#[test_case::test_case(DuringPublication::PolicyChanged; "policy_changed")]
++#[tokio::test]
++async fn fork_rechecks_worker_after_inventory_failure(change: DuringPublication) {
++    check_worker_publication(change, /*fork_inventory*/ true).await;
++}
++
++async fn check_worker_publication(change: DuringPublication, fork_inventory: bool) {
+     let (session, turn) = make_session_and_context_with_config(|config| {
++        if fork_inventory {
++            config
++                .features
++                .set_enabled(codex_features::Feature::ExecutorCapabilityDiscoveryV2, true)
++                .unwrap();
++        }
+         config.ephemeral = true;
+         config.active_project.trust_level = Some(TrustLevel::Trusted);
+         config
+@@ -371,6 +418,7 @@ async fn upsert_during_worker_publication(change: DuringPublication) {
+     let session = Arc::new(session);
+     let turn = Arc::new(turn);
+     let worker = Arc::new(Worker::default());
++    worker.discovery_v2.store(fork_inventory, Ordering::SeqCst);
+     let id = "selected";
+     let _server = worker.register(&session, id).await;
+     let mut selections = session.configured_environment_selections().await;
+@@ -378,10 +426,51 @@ async fn upsert_during_worker_publication(change: DuringPublication) {
+         environment_id: id.into(),
+         ..selections[0].clone()
+     });
++    let sibling = Arc::new(Worker::default());
++    let _sibling_server = if change == DuringPublication::PublishedSibling {
++        sibling.discovery_v2.store(true, Ordering::SeqCst);
++        // Only the selected worker should fail the first inventory request.
++        sibling.inventory_reads.store(1, Ordering::SeqCst);
++        selections.push(TurnEnvironmentSelection {
++            environment_id: "sibling".into(),
++            ..selections[0].clone()
++        });
++        Some(sibling.register(&session, "sibling").await)
++    } else {
++        None
++    };
++    let requests = selections
++        .iter()
++        .cloned()
++        .map(TurnEnvironmentSelection::into_request)
++        .collect::<Vec<_>>();
+     let finish = begin_selected_turn(&session, &turn, &mut selections, /*cold_resume*/ false).await;
++    if fork_inventory {
++        let environments = &session.services.turn_environments;
++        let mut snapshot = environments.inherited_snapshot_now();
++        snapshot.retain_fork_selections(&requests);
++        let inherited = snapshot.child_default_secondaries(&environments.environment_manager());
++        assert_eq!(inherited.len(), selections.len() - 1);
++        assert!(inherited[0].owns_deferred_selection(&selections[1]));
++        environments
++            .begin_default_secondary_admissions_for_owner(
++                session.services.auth_manager.auth_owner(),
++                &selections,
++                &inherited,
++            )
++            .expect("fork eligibility");
++    }
+     let cancelled = CancellationToken::new();
+     let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
+-    let step = capture().await.unwrap();
++    let mut step = capture().await.unwrap();
++    if change == DuringPublication::PublishedSibling {
++        let verified = request(&session, &turn, &step, "sibling")
++            .await
++            .unwrap_err();
++        assert!(verified.contains("is verified. The command was not run"));
++        step = capture().await.unwrap();
++        assert!(step.environments.resolve_env(Some("sibling")).is_ok());
++    }
+     let message = request(&session, &turn, &step, id).await.unwrap_err();
+     assert!(
+         message.contains("is verified. The command was not run"),
+@@ -390,43 +479,96 @@ async fn upsert_during_worker_publication(change: DuringPublication) {
+     let environments = &session.services.turn_environments;
+     let initial = environments.snapshot_now();
+     let old = initial.resolve_env(Some(id)).unwrap();
+-    worker.hold_config_read.store(true, Ordering::SeqCst);
++    worker
++        .hold_config_read
++        .store(!fork_inventory, Ordering::SeqCst);
+     let publication = capture();
+     tokio::pin!(publication);
+-    tokio::select! {
+-        _ = worker.reading.notified() => {}
+-        _ = &mut publication => panic!("worker publication skipped the config read"),
++    let refresh = session.refresh_mcp_if_dirty();
++    tokio::pin!(refresh);
++    if change == DuringPublication::PrewarmFirst {
++        tokio::select! {
++            _ = worker.reading.notified() => {}
++            _ = &mut refresh => panic!("prewarm skipped discovery"),
++        }
++        assert!(futures::poll!(publication.as_mut()).is_pending());
++    } else {
++        tokio::select! {
++            _ = worker.reading.notified() => {}
++            _ = &mut publication => panic!("worker publication skipped discovery"),
++        }
+     }
+     let bearer = if change == DuringPublication::DifferentBearer {
+         "Bearer changed"
+     } else {
+         "Bearer test"
+     };
+-    worker.upsert(&session, id, bearer);
+-    assert!(old.environment().check_connected_view().is_err());
+-    environments
+-        .environment_manager()
+-        .get_environment(id)
+-        .unwrap()
+-        .force_info()
+-        .await
+-        .unwrap();
++    if fork_inventory {
++        assert_eq!(worker.inventory_reads.load(Ordering::SeqCst), 1);
++    }
++    if !fork_inventory || change == DuringPublication::DifferentBearer {
++        worker.upsert(&session, id, bearer);
++        assert!(old.environment().check_connected_view().is_err());
++        environments
++            .environment_manager()
++            .get_environment(id)
++            .unwrap()
++            .force_info()
++            .await
++            .unwrap();
++    }
+     if change == DuringPublication::SignedOut {
+         let auth = &session.services.auth_manager;
+         let owner = auth.auth_owner();
+         auth.restrict_auth_modes(Vec::new()).unwrap();
+         auth.reload().await;
+         assert!(!owner.is_current());
+-    } else if change == DuringPublication::PolicyChanged {
++    } else if matches!(
++        change,
++        DuringPublication::PolicyChanged | DuringPublication::ClaimedPolicyChange
++    ) {
+         session.mark_mcp_runtime_dirty(crate::McpRefreshReason::McpConfigReloaded);
+     }
+-    worker.resume_read.notify_one();
+-    let step = publication.await.unwrap();
++    let step = if change == DuringPublication::PrewarmFirst {
++        worker.resume_read.notify_one();
++        let ((), step) = tokio::join!(biased; refresh, publication);
++        step.unwrap()
++    } else if matches!(
++        change,
++        DuringPublication::ConcurrentRefresh
++            | DuringPublication::ConcurrentPolicyChange
++            | DuringPublication::ClaimedPolicyChange
++            | DuringPublication::ConcurrentReapply
++            | DuringPublication::PublishedSibling
++    ) {
++        // Prewarm can claim the pending refresh and wait on the same inventory
++        // as the next model step. Make the step observe the failure first.
++        assert!(futures::poll!(refresh.as_mut()).is_pending());
++        assert!(!session.mcp_refresh.is_pending());
++        if change == DuringPublication::ConcurrentPolicyChange {
++            session.mark_mcp_runtime_dirty(crate::McpRefreshReason::McpConfigReloaded);
++        } else if change == DuringPublication::ConcurrentReapply {
++            session.mark_mcp_runtime_dirty(crate::McpRefreshReason::UserConfigReapplied);
++        }
++        worker.resume_read.notify_one();
++        let (step, ()) = tokio::join!(biased; publication, refresh);
++        step.unwrap()
++    } else {
++        worker.resume_read.notify_one();
++        publication.await.unwrap()
++    };
+     assert!(old.environment().check_connected_view().is_err());
+     assert!(environments.snapshot_now().resolve_env(Some(id)).is_err());
+     let retry = request(&session, &turn, &step, id).await.unwrap_err();
+     assert_eq!(worker.starts.load(Ordering::SeqCst), 0);
+-    if change == DuringPublication::Identical {
++    if matches!(
++        change,
++        DuringPublication::Identical
++            | DuringPublication::ConcurrentRefresh
++            | DuringPublication::ConcurrentReapply
++            | DuringPublication::PublishedSibling
++            | DuringPublication::PrewarmFirst
++    ) {
+         assert!(
+             retry.contains("is verified. The command was not run"),
+             "{retry}"
+@@ -434,9 +576,35 @@ async fn upsert_during_worker_publication(change: DuringPublication) {
+         let step = capture().await.unwrap();
+         let instructions = step.loaded_agents_md.as_ref().unwrap().text();
+         assert_eq!(instructions.matches("instructions for selected").count(), 1);
+-        assert!(instructions.contains("instructions for selected on connection 1"));
++        if fork_inventory {
++            assert!(instructions.contains("connection 0 revised"));
++            assert_eq!(worker.inventory_reads.load(Ordering::SeqCst), 2);
++        } else {
++            assert!(instructions.contains("instructions for selected on connection 1"));
++        }
+         request(&session, &turn, &step, id).await.unwrap();
+         assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
++        if change == DuringPublication::PublishedSibling {
++            let step = if step.environments.resolve_env(Some("sibling")).is_err() {
++                let retry = request(&session, &turn, &step, "sibling")
++                    .await
++                    .unwrap_err();
++                assert!(
++                    retry.contains("is verified. The command was not run"),
++                    "{retry}"
++                );
++                capture().await.unwrap()
++            } else {
++                step
++            };
++            assert_eq!(sibling.starts.load(Ordering::SeqCst), 0);
++            let instructions = step.loaded_agents_md.as_ref().unwrap().text();
++            assert_eq!(instructions.matches("instructions for sibling").count(), 1);
++            assert_eq!(instructions.matches("instructions for selected").count(), 1);
++            request(&session, &turn, &step, "sibling").await.unwrap();
++            assert_eq!(sibling.starts.load(Ordering::SeqCst), 1);
++            assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
++        }
+     } else {
+         assert!(retry.contains("was not admitted"), "{retry}");
+         assert!(environments.snapshot_now().resolve_env(Some(id)).is_err());
+@@ -444,6 +612,100 @@ async fn upsert_during_worker_publication(change: DuringPublication) {
+     finish.notify_one();
+ }
+
++#[test_case::test_case(false; "unchanged")]
++#[test_case::test_case(true; "policy_changed")]
++#[tokio::test]
++async fn two_workers_after_cancelled_prewarm(change_policy: bool) {
++    let (session, turn) = make_session_and_context_with_config(|config| {
++        config.ephemeral = true;
++        config.active_project.trust_level = Some(TrustLevel::Trusted);
++        config
++            .permissions
++            .approval_policy
++            .set(AskForApproval::Never)
++            .unwrap();
++    })
++    .await;
++    let session = Arc::new(session);
++    let turn = Arc::new(turn);
++    let ids = ["first", "second"];
++    let workers = ids.map(|_| Arc::new(Worker::default()));
++    let mut servers = Vec::new();
++    let mut selections = session.configured_environment_selections().await;
++    for (id, worker) in ids.into_iter().zip(&workers) {
++        servers.push(worker.register(&session, id).await);
++        selections.push(TurnEnvironmentSelection {
++            environment_id: id.into(),
++            ..selections[0].clone()
++        });
++    }
++    let finish = begin_selected_turn(&session, &turn, &mut selections, /*cold_resume*/ false).await;
++    let cancelled = CancellationToken::new();
++    let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
++    let step = capture().await.unwrap();
++    for (id, worker) in ids.into_iter().zip(&workers) {
++        let notice = request(&session, &turn, &step, id).await.unwrap_err();
++        assert!(
++            notice.contains("is verified. The command was not run"),
++            "{notice}"
++        );
++        worker.hold_config_read.store(true, Ordering::SeqCst);
++    }
++    let old = session.services.turn_environments.snapshot_now();
++    let handles = ids.map(|id| old.resolve_env(Some(id)).unwrap());
++    {
++        // Drop the actual refresh while it owns both workers. A synthetic
++        // invalidation alone would not exercise the publication guard.
++        let refresh = session.refresh_mcp_if_dirty();
++        tokio::pin!(refresh);
++        tokio::select! {
++            _ = async { tokio::join!(workers[0].reading.notified(), workers[1].reading.notified()); } => {}
++            _ = &mut refresh => panic!("refresh did not wait for both workers"),
++        }
++        if change_policy {
++            session.mark_mcp_runtime_dirty(crate::McpRefreshReason::McpConfigReloaded);
++        }
++    }
++    for reason in [
++        crate::McpRefreshReason::RequestedWorkerVerified,
++        crate::McpRefreshReason::EnvironmentBindingsChanged,
++        crate::McpRefreshReason::PreviousRefreshUnpublished,
++    ] {
++        assert!(session.mcp_refresh.has_pending_reason(reason), "{reason:?}");
++    }
++    for (handle, worker) in handles.into_iter().zip(&workers) {
++        assert!(handle.environment().check_connected_view().is_err());
++        worker.resume_read.notify_one();
++    }
++    let step = capture().await.unwrap();
++    for (id, worker) in ids.into_iter().zip(&workers) {
++        assert!(step.environments.resolve_env(Some(id)).is_err());
++        let notice = request(&session, &turn, &step, id).await.unwrap_err();
++        let expected = if change_policy {
++            "was not admitted"
++        } else {
++            "is verified. The command was not run"
++        };
++        assert!(notice.contains(expected), "{notice}");
++        assert_eq!(worker.starts.load(Ordering::SeqCst), 0);
++    }
++    if !change_policy {
++        let step = capture().await.unwrap();
++        let instructions = step.loaded_agents_md.as_ref().unwrap().text();
++        for (id, worker) in ids.into_iter().zip(&workers) {
++            assert_eq!(
++                instructions
++                    .matches(&format!("instructions for {id}"))
++                    .count(),
++                1
++            );
++            request(&session, &turn, &step, id).await.unwrap();
++            assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
++        }
++    }
++    finish.notify_one();
++}
++
+ /// Each case ends with a change that must break the right to reverify.
+ #[derive(Clone, Copy, PartialEq)]
+ enum Change {

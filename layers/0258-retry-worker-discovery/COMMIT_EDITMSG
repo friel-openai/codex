@@ -1,0 +1,10 @@
+Allow fresh worker verification after a failed capability read
+
+Discard the failed execution view and recheck the current account,
+selection and registration before reading instructions again. Keep
+conflicting refreshes visible until publication finishes so that a
+concurrent policy change cannot look like an interrupted read.
+
+Distinguish verification from an environment change. Ignore only four
+display booleans when comparing worker inputs on a user reload, and
+report which eligibility check refused an explicit request.
