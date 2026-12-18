@@ -121,7 +121,7 @@ impl SidePaneFixture {
     async fn assert_side_and_return(&mut self, tui: &mut tui::Tui) -> Result<()> {
         let child = self.app.active_thread_id.expect("side should be active");
         assert_ne!(child, self.parent);
-        assert_eq!(self.app.side_threads.len(), 1);
+        assert_eq!(self.app.threads.side_threads.len(), 1);
         assert_eq!(self.app.active_side_parent_thread_id(), Some(self.parent));
         let side = self
             .app_server
@@ -139,7 +139,7 @@ impl SidePaneFixture {
             .await
         );
         assert_eq!(self.app.active_thread_id, Some(self.parent));
-        assert!(self.app.side_threads.is_empty());
+        assert!(self.app.threads.side_threads.is_empty());
         Ok(())
     }
 }
@@ -308,7 +308,7 @@ async fn failed_side_spawn_falls_back_but_success_does_not_fork_inline() -> Resu
     ))
     .await?;
     assert_eq!(fixture.app.active_thread_id, Some(fixture.parent));
-    assert!(fixture.app.side_threads.is_empty());
+    assert!(fixture.app.threads.side_threads.is_empty());
 
     for error in [
         "osascript exited with status 1",
