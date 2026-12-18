@@ -6,6 +6,7 @@ use crate::ThreadManager;
 use crate::init_state_db;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
+use crate::session::turn_context::NewTurnContextOptions;
 use crate::thread_manager::NewThread;
 use crate::thread_manager::thread_store_from_config;
 use crate::tools::context::ToolCallSource;
@@ -25,6 +26,7 @@ use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::ThreadHistoryMode;
@@ -104,12 +106,15 @@ async fn invalid_fork_arguments_are_rejected_before_creation(
 }
 
 /// Both persistence formats must exclude the unfinished turn and keep root identity.
-#[test_case::test_case(ThreadHistoryMode::Legacy, false; "legacy")]
-#[test_case::test_case(ThreadHistoryMode::Paginated, false; "paginated")]
-#[test_case::test_case(ThreadHistoryMode::Legacy, true; "failed_placement")]
+#[test_case::test_case(ThreadHistoryMode::Legacy, false, None; "legacy")]
+#[test_case::test_case(ThreadHistoryMode::Paginated, false, None; "paginated")]
+#[test_case::test_case(ThreadHistoryMode::Legacy, true, None; "failed_placement")]
+#[test_case::test_case(ThreadHistoryMode::Paginated, false, Some(true); "implicit_worker")]
+#[test_case::test_case(ThreadHistoryMode::Paginated, false, Some(false); "pending_worker")]
 fn fork_runs_from_completed_history_without_a_goal(
     history_mode: ThreadHistoryMode,
     placement_fails: bool,
+    implicit_worker: Option<bool>,
 ) -> anyhow::Result<()> {
     run_test_with_large_stack("independent fork", move || async move {
         let server = MockServer::start().await;
@@ -171,25 +176,37 @@ fn fork_runs_from_completed_history_without_a_goal(
             None,
             None,
         ));
-        let source = manager
-            .start_thread(StartThreadOptions {
-                history_mode: Some(history_mode),
-                dynamic_tools,
-                thread_extension_init: {
-                    let mut init = ExtensionDataInit::new();
-                    init.insert(codex_extension_api::ToolPolicy {
-                        allowed_tools: Some(vec![
-                            ToolName::namespaced("frodex", "fork_thread"),
-                            ToolName::plain("codex_app__list_threads"),
-                            ToolName::plain("codex_app__move_thread_to_sidebar_section"),
-                        ]),
-                        ..Default::default()
-                    });
-                    init
-                },
-                ..StartThreadOptions::new(config)
-            })
-            .await?;
+        let mut options = StartThreadOptions {
+            history_mode: Some(history_mode),
+            dynamic_tools,
+            thread_extension_init: {
+                let mut init = ExtensionDataInit::new();
+                init.insert(codex_extension_api::ToolPolicy {
+                    allowed_tools: Some(vec![
+                        ToolName::namespaced("frodex", "fork_thread"),
+                        ToolName::plain("codex_app__list_threads"),
+                        ToolName::plain("codex_app__move_thread_to_sidebar_section"),
+                    ]),
+                    ..Default::default()
+                });
+                init
+            },
+            ..StartThreadOptions::new(config.clone())
+        };
+        if let Some(implicit) = implicit_worker {
+            let registry = manager.environment_manager();
+            registry.upsert_environment("worker".into(), "ws://127.0.0.1:1".into(), None)?;
+            let requests = (!implicit).then(|| {
+                manager.default_environment_requests(&config.cwd, &config.workspace_roots)
+            });
+            if !implicit {
+                registry
+                    .remove_environment("worker")
+                    .expect("registered worker");
+            }
+            options.bound_startup_environment_discovery(&manager, requests);
+        }
+        let source = manager.start_thread(options).await?;
         let mut collaboration_mode = turn.collaboration_mode();
         collaboration_mode.mode = ModeKind::Plan;
         source
@@ -203,7 +220,13 @@ fn fork_runs_from_completed_history_without_a_goal(
         let turn = source
             .thread
             .session
-            .new_turn_with_default_settings("unfinished".to_string(), Default::default())
+            .new_turn_with_default_settings(
+                "unfinished".to_string(),
+                NewTurnContextOptions {
+                    allow_initial_default_recovery: true,
+                    ..Default::default()
+                },
+            )
             .await;
         source
             .thread
@@ -297,6 +320,15 @@ fn fork_runs_from_completed_history_without_a_goal(
         );
         assert_eq!(settings.cwd(), &expected_cwd);
         assert!(!settings.ephemeral);
+        if let Some(implicit) = implicit_worker {
+            let parent = source.thread.session.thread_settings_snapshot().await;
+            let saved = fork.session.thread_settings_snapshot().await;
+            assert_eq!(saved.environments, parent.environments);
+            let selection = saved.environments.as_ref().unwrap();
+            assert_eq!(selection.implicit_selection, implicit);
+            assert_eq!(selection.environments.len(), 2);
+            assert_eq!(selection.environments[1].environment_id, "worker");
+        }
         source.thread.shutdown_and_wait().await?;
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -348,9 +380,134 @@ fn fork_runs_from_completed_history_without_a_goal(
                 .await?,
             Some(goal)
         );
-        fork.shutdown_and_wait().await?;
+        if let Some(implicit) = implicit_worker {
+            check_compacted_worker_fork(&manager, &fork, config, implicit).await?;
+        } else {
+            fork.shutdown_and_wait().await?;
+        }
         Ok(())
     })
+}
+
+/// Compact before a new user turn can rewrite the fork's settings. Check both
+/// the app-server fork and a cold rejoin against the same persisted checkpoint.
+async fn check_compacted_worker_fork(
+    manager: &ThreadManager,
+    fork: &Arc<crate::CodexThread>,
+    config: crate::config::Config,
+    implicit: bool,
+) -> anyhow::Result<()> {
+    let fork_id = fork.session.thread_id();
+    let turn = fork.session.new_default_turn().await;
+    let step = fork
+        .session
+        .capture_step_context(Arc::clone(&turn), &CancellationToken::new())
+        .await?;
+    let world = fork.session.build_world_state_for_step(&step, true).await?;
+    let items = fork
+        .session
+        .clone_history()
+        .await
+        .annotated_items()
+        .to_vec();
+    let prepared_window_advance = fork.session.prepare_auto_compact_window_advance().await;
+    assert!(
+        fork.session
+            .replace_compacted_history(
+                &turn,
+                items,
+                step.to_turn_context_item(),
+                world.render_full().0,
+                Default::default(),
+                crate::compact::CompactedHistoryMetadata {
+                    input_goal_ids: Default::default(),
+                    message: String::new(),
+                    compaction_response_id: None,
+                    compaction_model_hash: None,
+                    reviewer_compaction_hash: None,
+                    prepared_window_advance,
+                },
+            )
+            .await?
+    );
+    fork.flush_rollout().await?;
+    let stored = fork.read_thread(true, true).await?;
+    let history = stored.history.expect("fork history");
+    let saved = history
+        .items
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadSettingsApplied(event),
+                ..
+            } if event.thread_id == Some(fork_id) => Some(&event.thread_settings),
+            _ => None,
+        })
+        .expect("fork's own settings");
+    assert_eq!(
+        saved.environments,
+        fork.session.thread_settings_snapshot().await.environments
+    );
+    // thread/fork uses the same checkpoint without a live, model-supplied snapshot.
+    let prepared = fork
+        .session
+        .services
+        .thread_store
+        .prepare_fork(PrepareForkParams {
+            thread_id: fork_id,
+            boundary: ForkBoundary::Latest,
+        })
+        .await?;
+    let (copy, _) = manager
+        .fork_prepared_thread(
+            StartThreadOptions::new(config.clone()),
+            prepared,
+            codex_thread_store::InheritedHistoryVisibility::Full,
+        )
+        .await?;
+    let copy_settings = copy.thread.session.thread_settings_snapshot().await;
+    let copied = copy_settings.environments.unwrap();
+    assert_eq!(copied.implicit_selection, implicit);
+    assert_eq!(copied.environments.len(), 2);
+    assert_eq!(copied.environments[1].environment_id, "worker");
+    assert!(!copied.environments[1].startup_unavailable);
+    copy.thread.shutdown_and_wait().await?;
+    let mut cold = StartThreadOptions::new(config);
+    cold.restore_startup_environment_discovery(Some(saved), false, false, None, true)?;
+    let requests = cold.environments.as_ref().expect("saved worker requests");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].config, EnvironmentConfigState::FromThread);
+    cold.initial_history = InitialHistory::Resumed(ResumedHistory {
+        conversation_id: fork_id,
+        history_revision: history.revision,
+        history: Arc::new(history.items),
+        rollout_path: stored.rollout_path,
+    });
+    fork.shutdown_and_wait().await?;
+    let _ = manager.remove_thread(&fork_id).await;
+    let resumed = manager.start_thread(cold).await?;
+    assert_eq!(resumed.thread_id, fork_id);
+    let next = resumed
+        .thread
+        .session
+        .new_turn_with_default_settings(
+            "after-reopen".into(),
+            NewTurnContextOptions {
+                allow_initial_default_recovery: true,
+                ..Default::default()
+            },
+        )
+        .await;
+    let selections = next.initial_environments.all_selections();
+    assert_eq!(selections.len(), 2);
+    assert_eq!(selections[1].environment_id, "worker");
+    assert_eq!(
+        selections[1].config,
+        EnvironmentConfigState::StartupUnavailable
+    );
+    resumed.thread.shutdown_and_wait().await?;
+    Ok(())
 }
 
 /// A host drain rejects assignment submission without hiding the saved fork ID.
