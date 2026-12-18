@@ -271,6 +271,7 @@ mod pending_interactive_replay;
 mod pending_thread_approvals;
 mod permission_shortcuts;
 mod pets;
+mod placed_side;
 mod platform_actions;
 mod plugin_mentions;
 pub(crate) mod provider;
@@ -311,6 +312,7 @@ mod sidebar_model_documents;
 mod sidebar_open_in_codex_tests;
 mod sidebar_subagents;
 mod sidebar_visibility;
+mod standalone_side;
 mod startup;
 pub(crate) mod startup_bootstrap;
 mod startup_prompts;
@@ -693,6 +695,7 @@ pub(crate) struct App {
     pane_resize: Option<side_pane::PaneResize>,
     passive_link_drag: Option<(ThreadId, Rect)>,
     sidebar_press: Option<side_focus::SidebarPress>,
+    standalone_side_active: bool,
     dynamic_tool_status_updates:
         tokio::sync::broadcast::Sender<codex_app_server_protocol::ThreadStatusChangedNotification>,
     pending_startup_thread_start: bool,
