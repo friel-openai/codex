@@ -1896,7 +1896,8 @@ pub(super) async fn scan_selected_items(
     graph: &DiscoveredLineage,
     scan: &UncertifiedItemScan,
     turns: HashSet<String>,
-    payloads: ItemPayloads,
+    payloads: Arc<ItemPayloads>,
+    ordinals: std::ops::RangeInclusive<u64>,
     root_snapshot: Option<&RootSnapshot>,
 ) -> ThreadStoreResult<Option<Vec<SourceTurnEvent>>> {
     let mut indexes = HashSet::new();
@@ -1908,7 +1909,11 @@ pub(super) async fn scan_selected_items(
     indexes.insert(graph.lineage.segments().len() - 1);
     let cancelled = ScanCancellation::default();
     let stop = cancelled.0.clone();
-    let selected = Arc::new((turns, payloads));
+    let selected = Arc::new(ItemWindow {
+        turns,
+        payloads,
+        ordinals,
+    });
     let root_index = graph.lineage.segments().len() - 1;
     let require_canonical = graph.subagent;
     let root_guard = root_snapshot.map(|snapshot| RootReadGuard {
@@ -2898,7 +2903,26 @@ pub(super) enum ItemPayloads {
     Summary(HashSet<String>),
 }
 
+/// A scan validates its full source prefix, but keeps only the requested
+/// events in this ordinal interval for the caller's history reduction.
+struct ItemWindow {
+    turns: HashSet<String>,
+    payloads: Arc<ItemPayloads>,
+    ordinals: std::ops::RangeInclusive<u64>,
+}
+
 impl ItemPayloads {
+    /// Summary eligibility depends on the decoded item, so charge all
+    /// versions until the scan can distinguish a display message.
+    pub(super) fn includes_anchor(&self, anchor: &SourceItemAnchor) -> bool {
+        match self {
+            Self::Page(ids) => ids
+                .get(&anchor.turn_id)
+                .is_some_and(|items| items.contains(&anchor.item_id)),
+            Self::Summary(_) | Self::All => true,
+        }
+    }
+
     fn retain(&self, turn: &str, item: &ThreadItem) -> bool {
         match self {
             Self::All => true,
@@ -3282,7 +3306,7 @@ fn scan_source(
     segment: &RolloutLineageSegment,
     requested_turn: Option<&str>,
     collect_turns: bool,
-    summary_turns: Option<&(HashSet<String>, ItemPayloads)>,
+    summary_turns: Option<&ItemWindow>,
     collect_anchors: bool,
     stop: &Arc<AtomicBool>,
     root_guard: Option<&RootReadGuard>,
@@ -3783,8 +3807,8 @@ fn scan_source(
             }
             if header.kind == "item_completed"
                 && let Some(turn) = header.turn_id.as_deref()
-                && let Some((selected, payloads)) = summary_turns
-                && selected.contains(turn)
+                && let Some(window) = summary_turns
+                && window.turns.contains(turn)
             {
                 let Ok(EventMsg::ItemCompleted(event)) =
                     serde_json::from_str::<EventMsg>(record.payload.get())
@@ -3795,7 +3819,8 @@ fn scan_source(
                     return Ok(None);
                 };
                 let item = ThreadItem::from(&event);
-                if payloads.retain(turn, &item) {
+                if window.ordinals.contains(&record.ordinal) && window.payloads.retain(turn, &item)
+                {
                     result.summary_bytes = result
                         .summary_bytes
                         .saturating_add(record.payload.get().len());
