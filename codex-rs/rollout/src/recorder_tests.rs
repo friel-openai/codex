@@ -1547,6 +1547,70 @@ async fn first_realtime_seal_requires_directory_sync_after_ordinary_writes() -> 
     recorder.shutdown().await
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn ordinary_shutdown_retries_directory_sync_without_rewriting_items() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let parent = home.path().join("sessions");
+    fs::create_dir(&parent)?;
+    let path = parent.join("rollout.jsonl");
+    write_paginated_rollout(&path, ThreadId::new(), &[4])?;
+    let recorder = RolloutRecorder::new(
+        &test_config(home.path()),
+        RolloutRecorderParams::resume(path.clone()),
+    )
+    .await?;
+    recorder
+        .record_canonical_items(&[agent_message_item("ordinary")])
+        .await?;
+    recorder.flush().await?;
+    let before = fs::read(&path)?;
+
+    // The open file is still writable and syncable; only the directory lookup fails.
+    let moved = home.path().join("moved");
+    fs::rename(&parent, &moved)?;
+    let err = recorder
+        .shutdown()
+        .await
+        .expect_err("directory sync must precede shutdown acknowledgement");
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    fs::rename(&moved, &parent)?;
+    recorder.shutdown().await?;
+    assert_eq!(fs::read(path)?, before);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ordinary_shutdown_reports_file_sync_failure() -> std::io::Result<()> {
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    // Flushing an idle socket succeeds, but it cannot be synced to disk.
+    let (socket, _peer) = UnixStream::pair()?;
+    let file = File::from(OwnedFd::from(socket));
+    let mut state = RolloutWriterState {
+        writer: Some(JsonlWriter {
+            file: tokio::fs::File::from_std(file),
+        }),
+        deferred_creation: false,
+        realtime_sync_pending: false,
+        directories_to_sync: Vec::new(),
+        pending_items: Vec::new(),
+        meta: None,
+        cwd: PathBuf::new(),
+        rollout_path: PathBuf::new(),
+        ordinal_state: RolloutOrdinalState::Legacy,
+        last_logged_error: None,
+    };
+    state.flush().await?;
+    state
+        .shutdown()
+        .await
+        .expect_err("file sync must precede shutdown acknowledgement");
+    Ok(())
+}
+
 #[tokio::test]
 async fn creation_meta_is_ready_only_after_the_first_line_is_flushed() -> std::io::Result<()> {
     let home = TempDir::new()?;
@@ -1693,6 +1757,76 @@ async fn resumed_paginated_rollout_continues_after_decimal_token_count() -> std:
         .map(|line| line.ordinal)
         .collect::<Vec<_>>();
     assert_eq!(ordinals, vec![Some(0), Some(1), Some(2)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn writer_preserves_unresolved_zero_tails_on_resume_and_reopen() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let config = test_config(home.path());
+    let path = home.path().join("rollout.jsonl");
+    for (zeros, end, suffix) in [
+        (1158, 4096, b"".as_slice()),
+        (1578, 4161, b"".as_slice()),
+        (1158, 4096, b"\n"),
+        (1578, 4161, b"\r\n \t"),
+    ] {
+        write_paginated_rollout(&path, ThreadId::new(), &[4])?;
+        let mut bytes = fs::read(&path)?;
+        assert_eq!(bytes.pop(), Some(b'\n'));
+        assert!(bytes.len() < end - zeros);
+        bytes.resize(end - zeros - 1, b' ');
+        bytes.push(b'\n');
+        bytes.resize(end, 0);
+        bytes.extend_from_slice(suffix);
+        fs::write(&path, &bytes)?;
+
+        let Err(err) =
+            RolloutRecorder::new(&config, RolloutRecorderParams::resume(path.clone())).await
+        else {
+            panic!("resume must not turn missing bytes into an interior record");
+        };
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            err.to_string()
+                .contains(&format!("NUL at byte {}", end - 1))
+        );
+        assert_eq!(fs::read(&path)?, bytes);
+        let err = open_log_file(&path).expect_err("retry must also preserve the tail");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(fs::read(&path)?, bytes);
+    }
+    Ok(())
+}
+
+#[test]
+fn rejected_compressed_tail_preserves_the_original_archive() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let path = home.path().join("rollout.jsonl");
+    let archive = compression::compressed_rollout_path(&path);
+    let mut raw = b"{}\n\0\0".to_vec();
+    raw.resize(8200, b'\n');
+    let compressed = zstd::stream::encode_all(raw.as_slice(), 1)?;
+    fs::write(&archive, &compressed)?;
+    let err = open_log_file(&path).expect_err("must not publish a damaged rollout");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert!(err.to_string().contains("NUL at byte 4"));
+    assert_eq!(fs::read(archive)?, compressed);
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
+fn reopened_writer_appends_at_physical_eof_after_escaped_zero() -> std::io::Result<()> {
+    let home = TempDir::new()?;
+    let path = home.path().join("rollout.jsonl");
+    let record = br#"{"text":"\u0000"}"#;
+    fs::write(&path, record)?;
+    let mut writer = open_log_file(&path)?;
+    // Truncation leaves the file cursor past EOF. Append must not create a hole.
+    writer.set_len(record.len() as u64)?;
+    writer.write_all(b"\n{}\n")?;
+    assert_eq!(fs::read(path)?, [record.as_slice(), b"\n{}\n"].concat());
     Ok(())
 }
 
