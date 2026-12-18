@@ -36,6 +36,14 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
+/// Only required servers are released. Optional startup never answers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DelayedServer {
+    Optional,
+    Required,
+    Rejected,
+}
+
 /// A loopback worker that can lose its connection during an instruction read.
 #[derive(Default)]
 struct Worker {
@@ -43,6 +51,8 @@ struct Worker {
     connections: AtomicUsize,
     hold_next_read: AtomicBool,
     hold_config_read: AtomicBool,
+    delayed_server: OnceLock<DelayedServer>,
+    http_requests: AtomicUsize,
     discovery_v2: AtomicBool,
     inventory_reads: AtomicUsize,
     reading: Notify,
@@ -103,11 +113,63 @@ impl Worker {
                                 worker.reading.notify_one();
                                 worker.resume_read.notified().await;
                             }
+                            let mut layers = Vec::new();
+                            if let Some(server) = worker.delayed_server.get() {
+                                let required = *server != DelayedServer::Optional;
+                                layers.push(json!({
+                                    "source": "test",
+                                    "baseDir": "file:///codex-home",
+                                    "toml": format!("[mcp_servers.deferred]\nurl='http://127.0.0.1:9'\nrequired={required}\nstartup_timeout_sec=60")
+                                }));
+                            }
                             json!({"result": {
                                 "codexHomeDir": "file:///codex-home",
-                                "config": {"layers": [], "cloudInsertionIndex": 0},
+                                "config": {"layers": layers, "cloudInsertionIndex": layers.len()},
                                 "requirements": {"layers": [], "cloudInsertionIndex": 0}
                             }})
+                        }
+                        "http/request" => {
+                            let server = *worker.delayed_server.get().unwrap();
+                            let first = worker.http_requests.fetch_add(1, Ordering::SeqCst) == 0;
+                            if server == DelayedServer::Optional {
+                                // Withhold only the MCP response. The same worker must
+                                // still be able to read instructions and run commands.
+                                worker.reading.notify_one();
+                                continue;
+                            }
+                            if first {
+                                worker.reading.notify_one();
+                                worker.resume_read.notified().await;
+                                instructions.push_str(" revised");
+                            }
+                            let params = &request["params"];
+                            let (status, body) = mcp_response(params, server);
+                            let stream = params["streamResponse"].as_bool().unwrap_or(false);
+                            let encoded = BASE64_STANDARD.encode(body);
+                            let reply = json!({"id": request_id, "result": {
+                                "status": status, "headers": [{"name":"content-type","value":"application/json"}],
+                                "bodyBase64": if stream { "" } else { &encoded }
+                            }});
+                            if socket
+                                .send(Message::Text(reply.to_string().into()))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                            if stream {
+                                let done = json!({"method": "http/request/bodyDelta", "params": {
+                                    "requestId": params["requestId"], "seq": 1, "done": true, "deltaBase64": encoded
+                                }});
+                                if socket
+                                    .send(Message::Text(done.to_string().into()))
+                                    .await
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            continue;
                         }
                         "fs/getMetadata" if agents_md => json!({"result": {
                             "isDirectory": false, "isFile": true, "isSymlink": false,
@@ -187,6 +249,32 @@ impl Worker {
             )
             .unwrap();
     }
+}
+
+fn mcp_response(params: &Value, server: DelayedServer) -> (u16, Vec<u8>) {
+    if params["method"] != "POST" {
+        return (405, Vec::new());
+    }
+    let bytes = BASE64_STANDARD
+        .decode(params["bodyBase64"].as_str().unwrap())
+        .unwrap();
+    let call: Value = serde_json::from_slice(&bytes).unwrap();
+    let reply = match call["method"].as_str().unwrap() {
+        "initialize" if server == DelayedServer::Rejected => {
+            json!({"error": {"code": -32603, "message": "startup rejected"}})
+        }
+        "initialize" => json!({"result": {
+            "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+            "serverInfo": {"name": "test", "version": "1"}
+        }}),
+        "tools/list" => json!({"result": {"tools": []}}),
+        "notifications/initialized" => return (202, Vec::new()),
+        method => panic!("unexpected MCP request {method}"),
+    };
+    let mut response = reply;
+    response["jsonrpc"] = json!("2.0");
+    response["id"] = call["id"].clone();
+    (200, serde_json::to_vec(&response).unwrap())
 }
 
 async fn request(
@@ -702,6 +790,224 @@ async fn two_workers_after_cancelled_prewarm(change_policy: bool) {
             request(&session, &turn, &step, id).await.unwrap();
             assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
         }
+    }
+    finish.notify_one();
+}
+
+/// Events while the MCP server on the second worker is still starting.
+#[derive(Clone, Copy, PartialEq)]
+enum BindingChange {
+    AlwaysSlowOptional,
+    RequiredRejected,
+    Unchanged,
+    Policy,
+    Registration,
+    Superseded,
+    ReservationLost,
+}
+
+#[test_case::test_case(BindingChange::AlwaysSlowOptional; "slow_optional_does_not_block_either_worker")]
+#[test_case::test_case(BindingChange::RequiredRejected; "required_worker_server_rejected")]
+#[test_case::test_case(BindingChange::Unchanged; "retry_both_after_timeout")]
+#[test_case::test_case(BindingChange::Policy; "policy_pending_at_timeout")]
+#[test_case::test_case(BindingChange::Registration; "registration_replaced_before_retry")]
+#[test_case::test_case(BindingChange::Superseded; "binding_replaced_before_timeout")]
+#[test_case::test_case(BindingChange::ReservationLost; "reservation_lost_at_timeout")]
+#[tokio::test]
+async fn worker_publication_deadline(change: BindingChange) {
+    let budget = crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
+    let grace = budget * 2;
+    let (session, turn) = make_session_and_context_with_config(|config| {
+        config.ephemeral = true;
+        config.active_project.trust_level = Some(TrustLevel::Trusted);
+        config.mcp_optional_startup_grace = grace;
+        config
+            .permissions
+            .approval_policy
+            .set(AskForApproval::Never)
+            .unwrap();
+    })
+    .await;
+    let session = Arc::new(session);
+    let turn = Arc::new(turn);
+    let ids = ["first", "second"];
+    let workers = ids.map(|_| Arc::new(Worker::default()));
+    let mut servers = Vec::new();
+    let mut selections = session.configured_environment_selections().await;
+    for (id, worker) in ids.into_iter().zip(&workers) {
+        servers.push(worker.register(&session, id).await);
+        selections.push(TurnEnvironmentSelection {
+            environment_id: id.into(),
+            ..selections[0].clone()
+        });
+    }
+    let finish = begin_selected_turn(&session, &turn, &mut selections, /*cold_resume*/ false).await;
+    let cancelled = CancellationToken::new();
+    let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
+    let starts = || {
+        workers
+            .each_ref()
+            .map(|worker| worker.starts.load(Ordering::SeqCst))
+    };
+    let initial = capture().await.unwrap();
+    let notice = request(&session, &turn, &initial, "first")
+        .await
+        .unwrap_err();
+    assert!(
+        notice.contains("is verified. The command was not run"),
+        "{notice}"
+    );
+    let step = capture().await.unwrap();
+    request(&session, &turn, &step, "first").await.unwrap();
+    let server = match change {
+        BindingChange::AlwaysSlowOptional => DelayedServer::Optional,
+        BindingChange::RequiredRejected => DelayedServer::Rejected,
+        _ => DelayedServer::Required,
+    };
+    workers[1].delayed_server.set(server).unwrap();
+    let notice = request(&session, &turn, &step, "second").await.unwrap_err();
+    assert!(
+        notice.contains("is verified. The command was not run"),
+        "{notice}"
+    );
+    let old = session.services.turn_environments.snapshot_now();
+    let handles = ids.map(|id| old.resolve_env(Some(id)).unwrap());
+    let runtime = &session.services.mcp_runtime;
+    if change == BindingChange::AlwaysSlowOptional {
+        session.refresh_mcp_if_dirty().await;
+        assert!(!session.mcp_refresh.is_pending());
+        for handle in handles {
+            assert!(handle.environment().check_connected_view().is_ok());
+        }
+        // Worker admission must not populate the model binding cache or
+        // consume the optional startup grace on behalf of a model request.
+        let binding = runtime.current_binding();
+        tokio::pin!(binding);
+        tokio::select! {
+            _ = workers[1].reading.notified() => {}
+            _ = &mut binding => panic!("model did not wait for optional startup"),
+        }
+        assert!(futures::poll!(binding.as_mut()).is_pending());
+        tokio::time::pause();
+        tokio::time::advance(budget + std::time::Duration::from_millis(1)).await;
+        assert!(futures::poll!(binding.as_mut()).is_pending());
+        tokio::time::advance(budget).await;
+        tokio::time::timeout(std::time::Duration::from_millis(50), binding)
+            .await
+            .expect("model must honor its own grace")
+            .expect("current model binding");
+        tokio::time::resume();
+        let fresh = capture().await.unwrap();
+        assert_eq!(starts(), [1, 0]);
+        let instructions = fresh.loaded_agents_md.as_ref().unwrap().text();
+        for id in ["second", "first"] {
+            assert_eq!(
+                instructions
+                    .matches(&format!("instructions for {id}"))
+                    .count(),
+                1
+            );
+            request(&session, &turn, &fresh, id).await.unwrap();
+        }
+        assert_eq!(starts(), [2, 1]);
+        finish.notify_one();
+        return;
+    }
+    let started = tokio::time::Instant::now();
+    let refresh = session.refresh_mcp_if_dirty();
+    tokio::pin!(refresh);
+    tokio::select! {
+        _ = workers[1].reading.notified() => {}
+        _ = &mut refresh => panic!("refresh did not wait for required server startup"),
+    }
+    assert!(futures::poll!(refresh.as_mut()).is_pending());
+    let pending = runtime.current_config().unwrap();
+    assert!(
+        pending
+            .mcp_server_catalog
+            .has_required_registration_for_environment("second")
+    );
+    if change == BindingChange::Superseded {
+        // Replace the binding without a pending policy change. A stale binding
+        // must fail validation even if both registrations are still current.
+        let replacement = super::super::publish(&session, &initial.environments);
+        assert!(matches!(
+            replacement.await.unwrap(),
+            crate::session::mcp_runtime::McpPublishOutcome::Published
+        ));
+        assert!(!Arc::ptr_eq(&pending, &runtime.current_config().unwrap()));
+    }
+    if matches!(
+        change,
+        BindingChange::Superseded | BindingChange::RequiredRejected
+    ) {
+        workers[1].resume_read.notify_one();
+        tokio::time::timeout(budget, refresh)
+            .await
+            .expect("rejection must precede the deadline");
+        assert!(started.elapsed() < budget);
+    } else {
+        if change == BindingChange::Policy {
+            session.mark_mcp_runtime_dirty(crate::McpRefreshReason::McpConfigReloaded);
+        } else if change == BindingChange::ReservationLost {
+            // A successor can reserve publication without publishing its own
+            // binding yet. The old HTTP request remains pending in this case.
+            runtime.reserve_publication_if(|| true).unwrap();
+            assert!(Arc::ptr_eq(&pending, &runtime.current_config().unwrap()));
+        }
+        assert!(futures::poll!(refresh.as_mut()).is_pending());
+        // The required server has not returned an acceptance or rejection.
+        tokio::time::pause();
+        tokio::time::advance(budget + std::time::Duration::from_millis(1)).await;
+        tokio::time::timeout(std::time::Duration::from_millis(50), refresh)
+            .await
+            .expect("the worker deadline must precede the server startup timeout");
+        tokio::time::resume();
+        workers[1].resume_read.notify_one();
+    }
+    assert!(
+        session
+            .mcp_refresh
+            .has_pending_reason(crate::McpRefreshReason::PreviousRefreshUnpublished)
+    );
+    for handle in handles {
+        assert!(handle.environment().check_connected_view().is_err());
+    }
+    if change == BindingChange::Registration {
+        workers[1].upsert(&session, "second", "Bearer changed");
+    }
+    let step = capture().await.unwrap();
+    assert_eq!(starts(), [1, 0]);
+    for id in ["second", "first"] {
+        assert!(step.environments.resolve_env(Some(id)).is_err());
+        let notice = request(&session, &turn, &step, id).await.unwrap_err();
+        assert_eq!(starts(), [1, 0]);
+        if change != BindingChange::Unchanged {
+            assert!(notice.contains("was not admitted"), "{notice}");
+            if change == BindingChange::Registration {
+                break;
+            }
+            continue;
+        }
+        assert!(
+            notice.contains("is verified. The command was not run"),
+            "{notice}"
+        );
+    }
+    if change == BindingChange::Unchanged {
+        let fresh = capture().await.unwrap();
+        let instructions = fresh.loaded_agents_md.as_ref().unwrap().text();
+        assert!(instructions.contains("instructions for second on connection 0 revised"));
+        for id in ["second", "first"] {
+            assert_eq!(
+                instructions
+                    .matches(&format!("instructions for {id}"))
+                    .count(),
+                1
+            );
+            request(&session, &turn, &fresh, id).await.unwrap();
+        }
+        assert_eq!(starts(), [2, 1]);
     }
     finish.notify_one();
 }
