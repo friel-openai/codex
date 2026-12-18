@@ -158,13 +158,13 @@ impl LocalAgentControl {
         )))
     }
 
-    /// Reload under the provided parent or recover it for a cold, environment-restricted child.
+    /// A provided parent enables owner-validated reloads; `None` preserves sender-driven reloads.
     /// Keep the returned residency pin until the caller has submitted its input.
     pub(crate) async fn ensure_v2_agent_loaded(
         &self,
         mut config: Config,
         thread_id: ThreadId,
-        mut parent: Option<Arc<CodexThread>>,
+        parent: Option<Arc<CodexThread>>,
     ) -> CodexResult<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
         let membership = self.runtime.admit_start()?;
         if parent.is_none() {
@@ -210,16 +210,13 @@ impl LocalAgentControl {
             .agent_metadata_for_thread(thread_id)
             .ok_or(CodexErr::ThreadNotFound(thread_id))?;
         let evicted_environments = self.runtime.registry.evicted_environments(thread_id);
-        if parent.is_none() {
-            // The caller may be a sibling with a different environment grant.
-            config.spawn_environment_ids = None;
-            if let Some(evicted) = &evicted_environments {
-                // Preserve the worker's permissions while keeping the current wake configuration.
-                config.spawn_environment_ids = evicted.config.spawn_environment_ids.clone();
-                config.permissions = evicted.config.permissions.clone();
-                config.approvals_reviewer = evicted.config.approvals_reviewer;
-                config.requested_approvals_reviewer = evicted.config.requested_approvals_reviewer;
-            }
+        if owner_thread_id.is_none()
+            && let Some(evicted) = &evicted_environments
+        {
+            // Preserve the worker's permissions while keeping the current wake configuration.
+            config.permissions = evicted.config.permissions.clone();
+            config.approvals_reviewer = evicted.config.approvals_reviewer;
+            config.requested_approvals_reviewer = evicted.config.requested_approvals_reviewer;
         }
         let mut environment_selections = evicted_environments
             .as_ref()
@@ -255,49 +252,7 @@ impl LocalAgentControl {
         let (session_source, _) = initial_history
             .get_resumed_session_sources()
             .unwrap_or((stored_source, None));
-        // A follow-up can come from a sibling or skip an unloaded parent.
-        // Restore the actual owner before applying the child's saved environment limit.
-        if parent.is_none()
-            && evicted_environments.is_none()
-            && initial_history.resumed_spawn_environment_ids().is_some()
-        {
-            let parent_id = session_source.parent_thread_id().ok_or_else(|| {
-                CodexErr::InvalidRequest(format!("missing parent for restricted child {thread_id}"))
-            })?;
-            parent = Some(if let Ok(owner) = state.get_thread(parent_id).await {
-                owner
-            } else {
-                let root_id = self
-                    .runtime
-                    .registry
-                    .agent_id_for_path(&AgentPath::root())
-                    .ok_or(CodexErr::ThreadNotFound(parent_id))?;
-                let root = state.get_thread(root_id).await?;
-                Box::pin(self.load_suspended_child(&root, parent_id))
-                    .await?
-                    .thread
-            });
-        }
-        let owner_thread_id = parent.as_ref().map(|parent| parent.session.thread_id);
-        if let Some(parent) = &parent {
-            let parent_thread_id = parent.session.thread_id;
-            let registered_parent = state.get_thread(parent_thread_id).await.ok();
-            if !registered_parent
-                .as_ref()
-                .is_some_and(|registered| Arc::ptr_eq(registered, parent))
-                || !parent.is_running()
-                || !parent
-                    .multi_agent_version()
-                    .is_some_and(MultiAgentVersion::uses_v2_runtime)
-                || !Arc::ptr_eq(
-                    &self.runtime.registry,
-                    &parent.session.services.local_agent_runtime.registry,
-                )
-            {
-                return Err(CodexErr::InvalidRequest(format!(
-                    "cannot resume multi-agent v2 child {thread_id}: parent ownership is unavailable; resume the parent first"
-                )));
-            }
+        if let Some(parent_thread_id) = owner_thread_id {
             if session_source.parent_thread_id() != Some(parent_thread_id)
                 || initial_history
                     .get_resumed_parent_thread_id()
@@ -573,6 +528,7 @@ impl LocalAgentControl {
                 &config,
                 version,
                 &membership,
+                thread_id,
                 Some(thread_id),
             )
         };
@@ -630,7 +586,7 @@ impl LocalAgentControl {
                     runtime.registry.clear_evicted_runtime_settings(thread_id);
                     runtime.registry.clear_evicted_instructions(thread_id);
                     lifecycle.clear_cold_terminal_status();
-                    residency_slot.commit(reloaded_thread.thread_id);
+                    residency_slot.commit();
                     // Register before listeners can forward events from the resumed thread.
                     if let Some(client_metadata) = subagent_analytics {
                         reloaded_thread
@@ -708,7 +664,13 @@ impl LocalAgentControl {
         {
             self.ensure_execution_capacity(multi_agent_version, session_source)?;
         }
-        let agent_max_threads = config.effective_agent_max_threads(multi_agent_version);
+        let child_thread_id = if let (Some(parent), Some(generate)) =
+            (parent_thread_id, &state.child_thread_id_generator)
+        {
+            generate(parent)
+        } else {
+            self.runtime.generate_thread_id()
+        };
         let spawn_uses_residency = session_source
             .as_ref()
             .is_some_and(is_resident_session_source);
@@ -761,6 +723,7 @@ impl LocalAgentControl {
                     &config,
                     multi_agent_version,
                     &membership,
+                    child_thread_id,
                     // Fork preparation still reads the parent's live history and MCP snapshot.
                     options.fork_mode.as_ref().and(parent_thread_id),
                 )
