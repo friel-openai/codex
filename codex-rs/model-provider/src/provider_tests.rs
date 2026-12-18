@@ -163,7 +163,7 @@ async fn host_can_opt_in_a_codex_endpoint_without_enabling_api_keys() {
     info.name = "Company Codex".into();
     let supports = async |info, auth, catalog| {
         create_model_provider(info, Some(AuthManager::from_auth_for_testing(auth)))
-            .models_manager_without_cache(catalog)
+            .models_manager_without_cache(catalog, HashMap::new())
             .get_model_info("future-model", &ModelsManagerConfig::default())
             .await
             .supports_search_tool
