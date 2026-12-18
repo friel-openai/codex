@@ -42,6 +42,7 @@ async fn handle_followup_parent(
         session,
         turn,
         payload,
+        call_id,
         source,
         ..
     } = invocation;
@@ -76,6 +77,7 @@ async fn handle_followup_parent(
             input: AgentInput::Message {
                 message,
                 mode: MessageDeliveryMode::TriggerTurn,
+                source_tool_call_id: message_source_tool_call_id(&session, &call_id),
             },
             start_options: TurnStartOptions {
                 parent_turn_id: Some(turn.sub_id.clone()),

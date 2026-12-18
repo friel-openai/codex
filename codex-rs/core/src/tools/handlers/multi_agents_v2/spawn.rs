@@ -223,8 +223,11 @@ async fn handle_agent_start(
             new_agent_path.clone(),
             MessageDeliveryMode::TriggerTurn,
         );
-        let context =
-            AgentCommunicationContext::new(AgentCommunicationKind::Spawn, session.thread_id);
+        let context = AgentCommunicationContext {
+            kind: AgentCommunicationKind::Spawn,
+            sender_thread_id: session.thread_id,
+            source_tool_call_id: message_source_tool_call_id(&session, &call_id),
+        };
         let spawned_agent = Box::pin(
             session
                 .services

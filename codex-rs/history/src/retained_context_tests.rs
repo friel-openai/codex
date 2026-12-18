@@ -478,11 +478,11 @@ fn restored_input_order_accounts_for_surviving_local_sources() {
 #[test]
 fn input_order_observation_preserves_retained_evidence() {
     let mut captured = RetainedContext::default();
-    let item_id_generator = uuid_v7_item_id_generator_for_test();
-    assert!(captured.record(&publish_answer(), &item_id_generator));
+    let context_ids = thread_context_ids();
+    assert!(captured.record(&publish_answer(), &context_ids));
     assert!(captured.record(
         &delivered_message("confirmed", "Already sent.", 1),
-        &item_id_generator,
+        &context_ids,
     ));
     captured.mark_user_messages_incomplete();
     let inherited = CodexHarnessMetadata {
@@ -519,7 +519,7 @@ fn input_order_observation_saturates_at_maximum() {
     let mut captured = RetainedContext::default();
     assert!(captured.record(
         &delivered_message("confirmed", "Already sent.", 0),
-        &uuid_v7_item_id_generator_for_test(),
+        &thread_context_ids(),
     ));
     let mut observed = captured.clone();
     observed.observe_input_order(RetainedInputSource::Local(Some(u64::MAX)));
