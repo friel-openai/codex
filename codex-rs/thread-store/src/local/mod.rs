@@ -916,6 +916,17 @@ impl LocalThreadStore {
         live_writer::rollout_path(self, thread_id).await
     }
 
+    /// Returns a new live writer's creation timestamp without materializing its rollout.
+    pub(crate) async fn live_creation_timestamp(&self, thread_id: ThreadId) -> Option<String> {
+        self.live_recorders
+            .lock()
+            .await
+            .get(&thread_id)?
+            .recorder
+            .creation_timestamp()
+            .map(str::to_owned)
+    }
+
     /// Select only materialized rollout inputs without creating a file for untouched threads.
     pub(crate) async fn feedback_rollout_path(
         &self,
@@ -1734,6 +1745,22 @@ impl ThreadStore for LocalThreadStore {
             params,
             RolloutGitInfo::Captured(git_info),
         ))
+    }
+
+    fn create_thread_with_created_at(
+        &self,
+        params: CreateThreadParams,
+        git_info: Option<GitInfo>,
+    ) -> ThreadStoreFuture<'_, Option<chrono::DateTime<chrono::Utc>>> {
+        Box::pin(async move {
+            let thread_id = params.thread_id;
+            self.create_thread_with_git_info(params, git_info).await?;
+            Ok(self
+                .live_creation_timestamp(thread_id)
+                .await
+                .as_deref()
+                .and_then(crate::thread_metadata_sync::parse_session_timestamp))
+        })
     }
 
     fn stage_pending_thread_metadata(
