@@ -1401,7 +1401,13 @@ fn schedule_supervisor_wakeup(
             if let Err(err) = session
                 .services
                 .time_provider
-                .sleep(session.thread_id, delay)
+                .sleep(crate::SleepRequest {
+                    thread_id: session.thread_id,
+                    // This timer belongs to the goal between turns, not to a tool call.
+                    turn_id: String::new(),
+                    call_id: format!("goal-supervisor-{generation}"),
+                    duration: delay,
+                })
                 .await
             {
                 warn!(
