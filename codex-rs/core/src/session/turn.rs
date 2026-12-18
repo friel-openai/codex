@@ -125,6 +125,7 @@ use codex_protocol::items::TurnItem;
 use codex_protocol::items::build_hook_prompt_message;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::ContentItem;
+use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ReasoningItemContent;
@@ -810,7 +811,7 @@ pub(crate) async fn run_turn(
             .retained_prompts
             .get()
             .is_some_and(|hold| *hold.subscribe().borrow());
-        let sampling_request_result: CodexResult<_> = async {
+        let sampling_request_result: Result<_, SamplingRequestFailure> = async {
             super::time_reminder::maybe_record_current_time_reminder(
                 sess.as_ref(),
                 turn_context.as_ref(),
@@ -1686,7 +1687,10 @@ async fn turn_diff_display_roots(step_context: &StepContext) -> Vec<(String, Pat
         // A display label must not block another worker's turn on filesystem RPCs
         // to a secondary that stopped responding after verification.
         if turn_environment.initial_recovery.is_some() {
-            display_roots.push((turn_environment.selection.environment_id.clone(), cwd.clone()));
+            display_roots.push((
+                turn_environment.selection.environment_id.clone(),
+                cwd.clone(),
+            ));
             continue;
         }
         // A turn cwd is expected to be a directory. If it is a file, the failed `<cwd>/.git` probe
@@ -2925,7 +2929,7 @@ async fn run_sampling_request(
     unfinished_plan_id: &mut Option<String>,
     cancellation_token: CancellationToken,
     interrupted_response_recorded: &mut bool,
-) -> Result<(SamplingRequestResult, Vec<String>), SamplingRequestFailure> {
+) -> Result<Option<(SamplingRequestResult, Vec<String>)>, SamplingRequestFailure> {
     let turn_context = Arc::clone(&step_context.turn);
     let preempt = step_context.preempt.clone().unwrap_or_default();
     let _input_watch = if let Some(preempt) = &step_context.preempt {
@@ -2969,10 +2973,7 @@ async fn run_sampling_request(
         // Ordinary same-model retries rebuild the request from committed local history.
         let reroute_safe = Arc::new(AtomicBool::new(true));
         let interrupted_response = Arc::new(AtomicBool::new(false));
-        let SamplingInput {
-            history,
-            native_realtime_origin,
-        } = if let Some(input) = initial_input.take() {
+        let mut input = if let Some(input) = initial_input.take() {
             input
         } else {
             SamplingInput::capture(&sess, &turn_context).await
@@ -3173,7 +3174,11 @@ async fn run_sampling_request(
         if audio_recovery.output_started()
             && matches!(err.details(), CodexErrorDetails::InvalidAudioInput { .. })
         {
-            return Err(err);
+            return Err(SamplingRequestFailure {
+                error: err,
+                reroute_safe: false,
+                interrupted_response: interrupted_response.load(Ordering::Relaxed),
+            });
         }
         let can_retry = !preempt.is_cancelled() && !draining_for_mailbox;
         if audio_recovery
@@ -3196,8 +3201,8 @@ async fn run_sampling_request(
 
         // A steer can preempt retry handling. Finish this terminal failure with the
         // identity from the submitted request before draining any new recordings.
-        let ids = if let Some(audio) = submitted_audio {
-            audio
+        if let Some(audio) = submitted_audio {
+            let ids = audio
                 .rejected_file_ids(err.details(), sess.services.image_store.as_ref())
                 .await;
             if !ids.is_empty() {
@@ -3236,7 +3241,7 @@ async fn run_sampling_request(
                 record_interrupted_response(sess.as_ref(), step_context.as_ref()).await;
                 *interrupted_response_recorded = true;
             }
-            return Ok((
+            return Ok(Some((
                 SamplingRequestResult {
                     needs_follow_up: true,
                     worker_self_stop: false,
@@ -4200,6 +4205,7 @@ async fn drain_in_flight(
     in_flight: &mut (impl Stream<Item = CodexResult<ToolCallResponse>> + Unpin),
     sess: Arc<Session>,
     step_context: &StepContext,
+    tool_cancellation: &CancellationToken,
 ) -> CodexResult<bool> {
     let turn_context = &step_context.turn;
     let mut failure = None;
@@ -5412,7 +5418,14 @@ async fn try_run_sampling_request(
             turn.id = %turn_context.sub_id,
         );
         let mut outputs = futures::stream::iter(completed_tools).chain(in_flight);
-        match drain_in_flight(&mut outputs, Arc::clone(&sess), &step_context).await {
+        match drain_in_flight(
+            &mut outputs,
+            Arc::clone(&sess),
+            &step_context,
+            tool_cancellation,
+        )
+        .await
+        {
             Ok(terminal_no_response) => terminal_no_response,
             Err(err) => {
                 reroute_safe.store(false, Ordering::Relaxed);
