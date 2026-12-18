@@ -107,7 +107,8 @@ async fn recorded_questions_share_queued_input_order_across_resume() {
             history: Arc::new(saved),
             rollout_path: None,
         }))
-        .await;
+        .await
+        .expect("record initial history");
     let history = session.clone_history().await;
     assert_eq!(sources(history.annotated_items()), original_sources);
     assert_eq!(
@@ -450,10 +451,16 @@ async fn record_initial_history_reconstructs_typed_inter_agent_message() {
     );
 
     session
-        .record_initial_history(resumed_history(vec![RolloutItem::InterAgentCommunication(
-            communication.clone(),
-        )]))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(vec![RolloutItem::InterAgentCommunication(
+                communication.clone(),
+            )]),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(
         raw_history_items(&session.state.lock().await.clone_history()),
@@ -473,11 +480,17 @@ async fn record_initial_history_ignores_security_risk_scores() {
     };
 
     session
-        .record_initial_history(resumed_history(vec![
-            RolloutItem::ResponseItem(ResponseItemEnvelope::new(user_item.clone())),
-            RolloutItem::SecurityRiskScore(security_risk),
-        ]))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(vec![
+                RolloutItem::ResponseItem(ResponseItemEnvelope::new(user_item.clone())),
+                RolloutItem::SecurityRiskScore(security_risk),
+            ]),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(
         strip_metadata_from_items(&raw_history_items(
@@ -530,8 +543,14 @@ async fn record_initial_history_restores_world_state_baseline(input: BaselineTur
         serde_json::from_value(serde_json::to_value(rollout_items).unwrap()).unwrap();
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
     assert_eq!(
         (
             session.previous_turn_settings().await,
@@ -594,8 +613,14 @@ async fn record_initial_history_resumed_bare_turn_context_does_not_hydrate_previ
     assert_eq!(reconstructed.world_state_baseline, None);
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(session.previous_turn_settings().await, None);
     assert!(session.reference_context_item().await.is_none());
@@ -631,8 +656,14 @@ async fn record_initial_history_resumed_hydrates_previous_turn_settings_from_lif
     ];
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(
         session.previous_turn_settings().await,
@@ -995,8 +1026,14 @@ async fn record_initial_history_resumed_rollback_skips_only_user_turns() {
     ]);
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(session.previous_turn_settings().await, None);
     assert!(session.reference_context_item().await.is_none());
@@ -1018,8 +1055,14 @@ async fn record_initial_history_resumed_rollback_drops_incomplete_user_turn_comp
     ]);
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(
         session.previous_turn_settings().await,
@@ -1066,8 +1109,14 @@ async fn record_initial_history_requires_surviving_full_snapshot_without_user_tu
     ));
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert!(session.reference_context_item().await.is_none());
 }
@@ -1082,8 +1131,14 @@ async fn record_initial_history_resumed_does_not_seed_reference_context_item_aft
     ];
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(session.previous_turn_settings().await, None);
     assert!(session.reference_context_item().await.is_none());
@@ -1812,8 +1867,14 @@ async fn record_initial_history_resumed_turn_context_after_compaction_reestablis
     ];
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(
         session.previous_turn_settings().await,
@@ -1906,8 +1967,14 @@ async fn record_initial_history_resumed_aborted_turn_without_id_clears_active_tu
     ]);
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(
         session.previous_turn_settings().await,
@@ -1973,8 +2040,14 @@ async fn record_initial_history_resumed_unmatched_abort_preserves_active_turn_fo
     ]);
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(
         session.previous_turn_settings().await,
@@ -2032,8 +2105,14 @@ async fn record_initial_history_resumed_trailing_incomplete_turn_compaction_clea
     ]);
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(
         session.previous_turn_settings().await,
@@ -2063,8 +2142,14 @@ async fn record_initial_history_resumed_trailing_incomplete_turn_preserves_turn_
     ];
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(
         session.previous_turn_settings().await,
@@ -2126,8 +2211,14 @@ async fn record_initial_history_resumed_replaced_incomplete_compacted_turn_clear
     ]);
 
     session
-        .record_initial_history(resumed_history(rollout_items))
-        .await;
+        .record_initial_history(InitialHistory::Resumed(ResumedHistory {
+            history_revision: None,
+            conversation_id: ThreadId::default(),
+            history: Arc::new(rollout_items),
+            rollout_path: Some(PathBuf::from("/tmp/resume.jsonl")),
+        }))
+        .await
+        .expect("record initial history");
 
     assert_eq!(
         session.previous_turn_settings().await,
