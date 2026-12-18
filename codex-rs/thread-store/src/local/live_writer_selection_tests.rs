@@ -95,6 +95,81 @@ fn write_rollout(path: &Path, thread_id: ThreadId, text: &str) -> Vec<RolloutIte
 }
 
 #[tokio::test]
+async fn resume_preserves_ahead_checkpoint_on_the_selected_physical_rollout() {
+    let home = tempfile::tempdir().expect("home");
+    let directory = home.path().join("sessions/2025/01/03");
+    std::fs::create_dir_all(&directory).expect("sessions");
+    let thread_id = ThreadId::new();
+    let physical_id = ThreadId::new();
+    let path = directory.join(format!("rollout-2025-01-03T12-00-00-{physical_id}.jsonl"));
+    write_rollout(&path, thread_id, "surviving history");
+    let original = std::fs::read(&path).expect("rollout");
+    let config = test_config(home.path());
+    let db = codex_state::StateRuntime::init(
+        config.sqlite.clone(),
+        config.default_model_provider_id.clone(),
+    )
+    .await
+    .expect("state database");
+    let metadata = codex_state::ThreadMetadataBuilder::new(
+        thread_id,
+        path.clone(),
+        chrono::Utc::now(),
+        SessionSource::Cli,
+    )
+    .with_history_mode(ThreadHistoryMode::Paginated);
+    db.upsert_thread(&metadata.build("test-provider"))
+        .await
+        .expect("select physical rollout");
+    let store = LocalThreadStore::new(config, Some(db));
+    let pool = store.thread_history_db().await.expect("projection");
+    // Even a projection marked incomplete contains evidence of later records.
+    let offset = -(original.len() as i64) - 2;
+    sqlx::query(
+        "INSERT INTO thread_history_projection_state (
+            thread_id, next_rollout_byte_offset, next_rollout_ordinal
+        ) VALUES (?, ?, 3)",
+    )
+    .bind(physical_id.to_string())
+    .bind(offset)
+    .execute(pool)
+    .await
+    .expect("ahead checkpoint");
+    for _ in 0..2 {
+        let error = store
+            .resume_thread(ResumeThreadParams {
+                thread_id,
+                history_revision: None,
+                rollout_path: Some(path.clone()),
+                history: None,
+                include_archived: false,
+                metadata: ThreadPersistenceMetadata {
+                    cwd: Some(home.path().to_path_buf()),
+                    model_provider: "test-provider".to_string(),
+                    memory_mode: ThreadMemoryMode::Enabled,
+                },
+            })
+            .await
+            .expect_err("must not reuse a projected ordinal");
+        assert!(error.to_string().contains("ahead"), "{error}");
+        assert!(store.live_rollout_path(thread_id).await.is_err());
+        assert_eq!(std::fs::read(&path).expect("preserved rollout"), original);
+        let state = super::super::thread_history::projection_state(&store, physical_id)
+            .await
+            .expect("projection")
+            .expect("preserved checkpoint");
+        assert_eq!(
+            (
+                state.next_byte_offset,
+                state.next_ordinal,
+                state.lineage_complete
+            ),
+            (original.len() as u64 + 1, 3, false)
+        );
+    }
+}
+
+#[tokio::test]
 async fn resume_rejects_legacy_snapshot_for_native_rollout_without_writing() {
     let home = tempfile::tempdir().expect("home");
     let directory = home.path().join("sessions/2025/01/03");

@@ -932,6 +932,11 @@ async fn scan_root(
         }
     }
     let needs_repair = count.total() != 0 || reference_scan.needs_repair;
+    if needs_repair && consumed.contains(&0) {
+        return Err(ThreadStoreError::Conflict {
+            message: "cannot rewrite a rollout containing literal NUL bytes; preserve the rollout and history database including its WAL before recovery".to_string(),
+        });
+    }
     if needs_repair && root_segment_id(&lines)?.is_none() {
         return Err(ThreadStoreError::Conflict {
             message: format!(
