@@ -30,6 +30,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
@@ -40,6 +41,9 @@ use tokio_util::task::AbortOnDropHandle;
 struct Worker {
     url: OnceLock<String>,
     connections: AtomicUsize,
+    hold_next_read: AtomicBool,
+    reading: Notify,
+    resume_read: Notify,
     disconnect: AtomicBool,
     dropped_reads: AtomicUsize,
     starts: AtomicUsize,
@@ -57,13 +61,9 @@ impl Worker {
             .unwrap();
         self.upsert(session, id, "Bearer test");
         let worker = Arc::clone(self);
-        AbortOnDropHandle::new(tokio::spawn(async move {
-            // An upsert must invalidate grants even while the old socket is healthy.
-            let mut connections = tokio::task::JoinSet::new();
-            loop {
-                let (stream, _) = listener.accept().await.unwrap();
-                let worker = Arc::clone(&worker);
-                connections.spawn(async move {
+        let serve = move |stream: tokio::net::TcpStream| {
+            let worker = Arc::clone(&worker);
+            async move {
                 let connection = worker.connections.fetch_add(1, Ordering::SeqCst);
                 let instructions = format!("instructions for {id} on connection {connection}");
                 let mut socket = accept_async(stream).await.unwrap();
@@ -94,6 +94,10 @@ impl Worker {
                             json!({"error": {"code": -32004, "message": "not found"}})
                         }
                         "fs/readFile" if agents_md => {
+                            if worker.hold_next_read.swap(false, Ordering::SeqCst) {
+                                worker.reading.notify_one();
+                                worker.resume_read.notified().await;
+                            }
                             if worker.disconnect.load(Ordering::SeqCst) {
                                 worker.dropped_reads.fetch_add(1, Ordering::SeqCst);
                                 break;
@@ -132,7 +136,14 @@ impl Worker {
                         break;
                     }
                 }
-                });
+            }
+        };
+        AbortOnDropHandle::new(tokio::spawn(async move {
+            // An upsert must invalidate grants even while the old socket is healthy.
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                connections.spawn(serve(stream));
             }
         }))
     }
@@ -270,10 +281,22 @@ async fn failed_verification_preserves_other_selected_workers(replace: bool) {
     finish.notify_one();
 }
 
-#[test_case::test_case(false; "same_turn")]
-#[test_case::test_case(true; "next_admission")]
+/// Each case ends with a change that must break the right to reverify.
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    RestoreBearer,
+    Remove,
+    Owner,
+    PrimaryRoots,
+}
+
+#[test_case::test_case(false, Change::RestoreBearer; "same_turn")]
+#[test_case::test_case(true, Change::RestoreBearer; "next_admission")]
+#[test_case::test_case(false, Change::Remove; "upsert_during_read_then_removal")]
+#[test_case::test_case(true, Change::Owner; "different_owner")]
+#[test_case::test_case(true, Change::PrimaryRoots; "different_primary_roots")]
 #[tokio::test]
-async fn identical_upsert_requires_fresh_worker_verification(next_admission: bool) {
+async fn identical_upsert_requires_fresh_worker_verification(next_admission: bool, change: Change) {
     let (session, turn) = make_session_and_context_with_config(|config| {
         config.ephemeral = true;
         config.active_project.trust_level = Some(TrustLevel::Trusted);
@@ -298,14 +321,33 @@ async fn identical_upsert_requires_fresh_worker_verification(next_admission: boo
     let cancelled = CancellationToken::new();
     let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
     let environments = &session.services.turn_environments;
-    for connection in 0..=1 {
+    for pass in 0..=1 {
         let step = capture().await.unwrap();
+        let mut connection = pass;
+        if pass == 1 && change == Change::Remove {
+            worker.hold_next_read.store(true, Ordering::SeqCst);
+            let verify = request(&session, &turn, &step, id);
+            tokio::pin!(verify);
+            tokio::select! {
+                _ = worker.reading.notified() => {}
+                result = &mut verify => panic!("verification skipped instruction read: {result:?}"),
+            }
+            worker.upsert(&session, id, "Bearer test");
+            worker.resume_read.notify_one();
+            let stale = verify.await.unwrap_err();
+            assert!(
+                stale.contains("registration is no longer current"),
+                "{stale}"
+            );
+            assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
+            connection += 1;
+        }
         let message = request(&session, &turn, &step, id).await.unwrap_err();
         assert!(
             message.contains("is verified. The command was not run"),
             "{message}"
         );
-        assert_eq!(worker.starts.load(Ordering::SeqCst), connection);
+        assert_eq!(worker.starts.load(Ordering::SeqCst), pass);
         let step = capture().await.unwrap();
         let instructions = step.loaded_agents_md.as_ref().unwrap().text();
         assert_eq!(instructions.matches("instructions for selected").count(), 1);
@@ -313,10 +355,30 @@ async fn identical_upsert_requires_fresh_worker_verification(next_admission: boo
             instructions.contains(&format!("instructions for {id} on connection {connection}"))
         );
         request(&session, &turn, &step, id).await.unwrap();
-        assert_eq!(worker.starts.load(Ordering::SeqCst), connection + 1);
+        assert_eq!(worker.starts.load(Ordering::SeqCst), pass + 1);
         let old = step.environments.resolve_env(Some(id)).unwrap();
-        if connection == 1 {
-            worker.upsert(&session, id, "Bearer changed");
+        let mut owner = session.services.auth_manager.auth_owner();
+        if pass == 1 {
+            match change {
+                Change::RestoreBearer => worker.upsert(&session, id, "Bearer changed"),
+                Change::Remove => {
+                    environments
+                        .environment_manager()
+                        .remove_environment(id)
+                        .unwrap();
+                    assert!(old.environment().check_connected_view().is_err());
+                }
+                Change::Owner => {
+                    owner = codex_login::AuthManager::from_auth_for_testing(
+                        codex_login::CodexAuth::from_api_key("synthetic"),
+                    )
+                    .auth_owner();
+                }
+                Change::PrimaryRoots => {
+                    let other = selections[0].cwd.join("other").unwrap();
+                    selections[0].workspace_roots.push(other);
+                }
+            }
         }
         worker.upsert(&session, id, "Bearer test");
         assert!(old.environment().check_connected_view().is_err());
@@ -330,11 +392,7 @@ async fn identical_upsert_requires_fresh_worker_verification(next_admission: boo
                 .clone();
             environments.activate_selections(&selections);
             let admissions = environments
-                .begin_default_secondary_admissions_for_owner(
-                    session.services.auth_manager.auth_owner(),
-                    &selections,
-                    &defaults,
-                )
+                .begin_default_secondary_admissions_for_owner(owner, &selections, &defaults)
                 .unwrap();
             environments
                 .verify_default_secondaries(&turn.config, admissions, environments.snapshot_now())
@@ -343,7 +401,11 @@ async fn identical_upsert_requires_fresh_worker_verification(next_admission: boo
     }
     let step = capture().await.unwrap();
     let message = request(&session, &turn, &step, id).await.unwrap_err();
-    assert!(!message.contains("is verified"), "{message}");
+    assert!(
+        message.contains("registration is no longer current")
+            || message.contains("not eligible for on-demand verification"),
+        "{message}"
+    );
     assert_eq!(worker.starts.load(Ordering::SeqCst), 2);
     finish.notify_one();
 }

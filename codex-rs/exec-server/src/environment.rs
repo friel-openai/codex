@@ -509,14 +509,20 @@ impl EnvironmentManager {
             .inserted(environment_id, environment);
     }
 
-    /// Removes a registration without invalidating existing handles or changing the default ID.
-    /// The caller must coordinate removal with use and registration. The returned environment
-    /// remains alive until its last handle is dropped, outside the registry lock.
+    /// Removes a registration without changing the default ID or closing the connection.
+    /// Registry-bound worker grants must stop even when a caller retains the old handle.
     pub fn remove_environment(&self, environment_id: &str) -> Option<Arc<Environment>> {
-        self.environments
+        let mut environments = self
+            .environments
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(environment_id)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let removed = environments.remove(environment_id)?;
+        if removed.worker_continuity.is_some()
+            && let Some(client) = &removed.remote_client
+        {
+            client.retire_registry_views();
+        }
+        Some(removed)
     }
 
     /// Records a Ready or Failed provisioning result for an environment.
@@ -679,13 +685,35 @@ impl EnvironmentManager {
     fn insert_environment(
         &self,
         environment_id: String,
-        environment: Arc<Environment>,
+        mut environment: Arc<Environment>,
     ) -> Result<(), ExecServerError> {
         let replaced = {
             let mut environments = self
                 .environments
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Compare adjacent registrations under the same lock as replacement.
+            // Removing or changing a worker and adding it back starts a new sequence.
+            if let Some(new) = Arc::get_mut(&mut environment)
+                && let Some(options) = new
+                    .remote_client
+                    .as_ref()
+                    .and_then(LazyRemoteExecServerClient::worker_upsert_options)
+            {
+                let previous = environments.get(&environment_id).filter(|old| {
+                    old.skills == new.skills
+                        && old
+                            .remote_client
+                            .as_ref()
+                            .and_then(LazyRemoteExecServerClient::worker_upsert_options)
+                            == Some(options)
+                });
+                new.worker_continuity = Some(
+                    previous
+                        .and_then(|old| old.worker_continuity.clone())
+                        .unwrap_or_else(|| Arc::new(WorkerRegistrationContinuity)),
+                );
+            }
             let replaced = environments.insert(environment_id.clone(), Arc::clone(&environment));
             self.capture_registered_environment(&environment_id, &environment);
             if let Some(client) = replaced.as_ref().and_then(|old| old.remote_client.as_ref()) {
@@ -797,6 +825,10 @@ fn optional_environment_value(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// Pointer identity shared only by consecutive identical authenticated loopback
+/// registrations. It identifies an opportunity to reverify, not a session or a grant.
+pub struct WorkerRegistrationContinuity;
+
 /// Concrete execution/filesystem environment selected for a session.
 ///
 /// This bundles the selected backend metadata together with the local runtime
@@ -804,6 +836,7 @@ fn optional_environment_value(name: &str) -> Option<String> {
 #[derive(Clone)]
 pub struct Environment {
     skills: ScopedSkillsConfig,
+    worker_continuity: Option<Arc<WorkerRegistrationContinuity>>,
     remote_client: Option<LazyRemoteExecServerClient>,
     ready_info: Arc<ArcSwapOption<EnvironmentReadyInfo>>,
     executor_config: Arc<executor_config::ExecutorConfigCache>,
@@ -825,6 +858,7 @@ impl Environment {
     pub fn default_for_tests() -> Self {
         Self {
             remote_client: None,
+            worker_continuity: None,
             skills: ScopedSkillsConfig::default(),
             ready_info: Arc::new(ArcSwapOption::empty()),
             executor_config: Default::default(),
@@ -908,6 +942,7 @@ impl Environment {
     ) -> Self {
         Self {
             remote_client: None,
+            worker_continuity: None,
             skills: ScopedSkillsConfig::default(),
             ready_info: Arc::new(ArcSwapOption::empty()),
             executor_config: Default::default(),
@@ -946,6 +981,7 @@ impl Environment {
 
         Self {
             remote_client: Some(client.clone()),
+            worker_continuity: None,
             skills,
             ready_info: Arc::new(ArcSwapOption::empty()),
             executor_config: Default::default(),
@@ -957,6 +993,10 @@ impl Environment {
             http_client: Arc::new(client),
             local_runtime_paths,
         }
+    }
+
+    pub fn worker_registration_continuity(&self) -> Option<&Arc<WorkerRegistrationContinuity>> {
+        self.worker_continuity.as_ref()
     }
 
     /// Skill names required whenever this registration is selected by a turn.

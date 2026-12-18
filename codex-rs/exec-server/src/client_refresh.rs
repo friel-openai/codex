@@ -107,6 +107,46 @@ impl NoiseRendezvousConnectProvider for PrefetchedConnectProvider {
 }
 
 impl LazyRemoteExecServerClient {
+    /// Compare every transport input without copying credentials into a turn.
+    /// A comma-joined value is not one bearer, even if it has no whitespace.
+    pub(crate) fn worker_upsert_options(
+        &self,
+    ) -> Option<(&str, Duration, Duration, &http::HeaderMap)> {
+        if !self.can_check_worker_connection() {
+            return None;
+        }
+        let ExecServerTransportParams::WebSocketUrl {
+            websocket_url,
+            connect_timeout,
+            initialize_timeout,
+            http_headers,
+        } = self.transport_params.as_ref()?
+        else {
+            return None;
+        };
+        let mut values = http_headers.get_all("authorization").iter();
+        let token = values
+            .next()?
+            .to_str()
+            .ok()?
+            .strip_prefix("Bearer ")?
+            .trim_end_matches('=');
+        if values.next().is_some()
+            || token.is_empty()
+            || !token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
+        {
+            return None;
+        }
+        Some((
+            websocket_url,
+            *connect_timeout,
+            *initialize_timeout,
+            http_headers,
+        ))
+    }
+
     pub(crate) fn can_check_worker_connection(&self) -> bool {
         !self.is_attachment_bound()
             && matches!(self.recovery_policy, RecoveryPolicy::Wait)
