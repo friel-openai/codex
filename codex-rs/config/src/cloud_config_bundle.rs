@@ -361,6 +361,13 @@ pub enum CloudConfigBundleBindingStatus {
 }
 
 impl CloudConfigBundleBinding {
+    /// A newer revision of the same authority, not a replacement policy source.
+    /// The caller must still hold a current read guard through publication.
+    pub fn supersedes(&self, previous: &Self) -> bool {
+        matches!((self.revision, previous.revision), (Some(next), Some(old)) if next > old)
+            && self.policy.0.same_channel(&previous.policy.0)
+    }
+
     /// Wait until this delivered policy no longer authorizes its EMA owner.
     pub async fn invalidated(&self) {
         let mut changes = self.policy.0.subscribe();
