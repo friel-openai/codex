@@ -1112,10 +1112,9 @@ impl RolloutRecorder {
         // Spawn a Tokio task that owns the file handle and performs async
         // writes. Using `tokio::fs::File` keeps everything on the async I/O
         // driver instead of blocking the runtime.
-        let writer_task = Arc::new(RolloutWriterTask::new(writer_lock));
-        let writer_task_for_spawn = Arc::clone(&writer_task);
+        let writer_task = Arc::clone(&state.writer_task);
         let handle = tokio::task::spawn(async move {
-            rollout_writer(state, rx, &writer_task_for_spawn).await;
+            rollout_writer(&mut state, rx).await;
         });
         writer_task.set_handle(handle);
 
@@ -1134,6 +1133,14 @@ impl RolloutRecorder {
 
     pub fn rollout_path(&self) -> &Path {
         self.rollout_path.as_path()
+    }
+
+    /// Whether this recorder created the rollout and flushed its first metadata line.
+    pub fn has_flushed_creation_meta(&self) -> bool {
+        self.writer_task
+            .creation_meta_flushed
+            .as_ref()
+            .is_some_and(|flushed| flushed.load(Ordering::Acquire))
     }
 
     /// Returns the timestamp captured for a newly created rollout without reading its file.
@@ -2269,11 +2276,7 @@ impl RolloutWriterState {
     }
 }
 
-async fn rollout_writer(
-    state: &mut RolloutWriterState,
-    mut rx: mpsc::Receiver<RolloutCmd>,
-    task: &RolloutWriterTask,
-) {
+async fn rollout_writer(state: &mut RolloutWriterState, mut rx: mpsc::Receiver<RolloutCmd>) {
     while let Some(cmd) = rx.recv().await {
         let shutdown = matches!(&cmd, RolloutCmd::Shutdown { .. });
         let barrier = match cmd {
@@ -2305,7 +2308,7 @@ async fn rollout_writer(
         };
         if let Some(error) = state.terminal_failure.take() {
             // Publish the failure before dropping this or any queued acknowledgments.
-            task.mark_failed(&error);
+            state.writer_task.mark_failed(&error);
             error!(path = %state.rollout_path.display(), %error, "rollout write failed");
             break;
         }
