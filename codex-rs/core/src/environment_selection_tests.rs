@@ -400,10 +400,18 @@ async fn resolve_turn_environments(
     environment_manager: Arc<EnvironmentManager>,
     selections: &[TurnEnvironmentSelection],
 ) -> Arc<ThreadEnvironments> {
+    resolve_with_config(environment_manager, selections, test_environment_config()).await
+}
+
+async fn resolve_with_config(
+    environment_manager: Arc<EnvironmentManager>,
+    selections: &[TurnEnvironmentSelection],
+    config: EnvironmentConfig,
+) -> Arc<ThreadEnvironments> {
     let turn_environments = Arc::new(ThreadEnvironments::new(
         environment_manager,
         crate::shell::default_user_shell(),
-        ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
+        ThreadEnvironmentDefaults::new(config, SandboxType::None),
         ShellSnapshot::disabled(),
         TurnEnvironmentSnapshot::default(),
         /*non_blocking_snapshots*/ false,
@@ -2168,6 +2176,15 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
     for register_during_startup in [true, false] {
         let manager = Arc::new(EnvironmentManager::default_for_tests());
         let config = crate::config::test_config().await;
+        // Inheritance requires a restricted worker policy at startup and on the parent turn.
+        let mut worker_config = test_environment_config();
+        worker_config.permission_profile =
+            PermissionProfileSnapshot::legacy(PermissionProfile::workspace_write_with(
+                &[],
+                codex_protocol::permissions::NetworkSandboxPolicy::Restricted,
+                false,
+                false,
+            ));
         let root = PathUri::from_abs_path(&config.cwd);
         let selection = |id: &str| TurnEnvironmentSelection {
             environment_id: id.to_string(),
@@ -2195,7 +2212,7 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
             let admission = ThreadEnvironments::admit_startup_remotes(
                 Arc::clone(&manager),
                 crate::shell::default_user_shell(),
-                ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
+                ThreadEnvironmentDefaults::new(worker_config.clone(), SandboxType::None),
                 &config,
                 &mut selections,
                 &startup,
@@ -2236,7 +2253,8 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
         };
         assert!(Arc::ptr_eq(&original.registration.get().unwrap(), &first));
         assert!(!original.permits_execution());
-        let environments = resolve_turn_environments(Arc::clone(&manager), &selections).await;
+        let environments =
+            resolve_with_config(Arc::clone(&manager), &selections, worker_config).await;
         environments.update_configured_selections(&selections);
         let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
             Arc::clone(original),
@@ -2252,7 +2270,7 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
                 .turn_environments()
                 .all(|environment| !environment.environment().is_remote())
         );
-        assert!(
+        assert!(matches!(
             environments
                 .verify_requested_default_secondary(
                     &Arc::new(config.clone()),
@@ -2260,12 +2278,28 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
                     "test-turn",
                     &CancellationToken::new(),
                 )
-                .await
-                .expect("no discovery error")
-                .is_none()
-        );
+                .await,
+            Err(super::OnDemandFailure::Incomplete)
+        ));
+        environments
+            .configured_snapshot_now()
+            .starting()
+            .find(|starting| starting.selection.environment_id == LOCAL_ENVIRONMENT_ID)
+            .expect("configured primary")
+            .wait_until_ready()
+            .await
+            .expect("configured primary ready");
         let inherited = environments.inherited_snapshot_now();
         assert_eq!(inherited.inherited_default_secondary_count(), 1);
+        let mut pending = inherited.clone();
+        let TurnEnvironmentState::Starting(primary) = &mut pending.environments[0] else {
+            panic!("expected the captured primary startup handle");
+        };
+        use futures::FutureExt;
+        primary.resolution = futures::future::pending().boxed().shared();
+        assert!(pending.child_default_secondaries(&manager).is_empty());
+        let replacement = Arc::new(EnvironmentManager::default_for_tests());
+        assert!(inherited.child_default_secondaries(&replacement).is_empty());
         let children = inherited.child_default_secondaries(&manager);
         let [DefaultSecondaryEnvironment::InitiallyUnavailable(child)] = children.as_slice()
         else {
@@ -2495,12 +2529,17 @@ async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant(metadat
     )
     .await
     .expect("verification deadline");
-    assert!(
-        result.is_err(),
-        "unreadable AGENTS.md must report an I/O failure"
-    );
+    assert!(matches!(
+        result,
+        Err(super::OnDemandFailure::InstructionIo(_))
+    ));
     if metadata_error {
-        assert!(matches!(result, Err(std::io::ErrorKind::Other)));
+        assert!(matches!(
+            result,
+            Err(super::OnDemandFailure::InstructionIo(
+                std::io::ErrorKind::Other
+            ))
+        ));
     }
     assert_eq!(process_starts.load(Ordering::SeqCst), 0);
     server.abort();
@@ -2693,16 +2732,17 @@ async fn restricted_worker_profile_cannot_use_replaced_registration() {
             .expect("config"),
     );
     assert!(
-        environments
-            .verify_requested_default_secondary(
-                &config,
-                &rejection,
-                "test-turn",
-                &CancellationToken::new(),
-            )
-            .await
-            .expect("no discovery error")
-            .is_none(),
+        matches!(
+            environments
+                .verify_requested_default_secondary(
+                    &config,
+                    &rejection,
+                    "test-turn",
+                    &CancellationToken::new(),
+                )
+                .await,
+            Err(super::OnDemandFailure::RegistrationChanged)
+        ),
         "a replacement registration must not receive the derived profile"
     );
     assert!(
