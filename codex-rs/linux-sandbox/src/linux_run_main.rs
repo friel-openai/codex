@@ -4,7 +4,9 @@ use std::fmt;
 use std::fs;
 use std::fs::File;
 use std::fs::OpenOptions;
+use std::io;
 use std::io::Read;
+use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::fd::FromRawFd;
 use std::os::unix::ffi::OsStrExt;
@@ -1358,7 +1360,19 @@ fn cleanup_synthetic_mount_targets(targets: &[SyntheticMountTargetRegistration])
             if synthetic_mount_marker_dir_has_active_process(&target.marker_dir) {
                 continue;
             }
-            remove_synthetic_mount_target(&target.target);
+            // The child was already reaped. Preserve its status even if stderr
+            // is closed. Paths and OS error messages can contain keywords that
+            // is_likely_sandbox_denied would mistake for a command denial.
+            if let Err(err) = remove_synthetic_mount_target(&target.target) {
+                let reason = match err.raw_os_error() {
+                    Some(errno) => format!("errno {errno}"),
+                    None => format!("{:?}", err.kind()),
+                };
+                let _ = writeln!(
+                    io::stderr(),
+                    "warning: bubblewrap cleanup after child exit failed for a synthetic mount target ({reason})"
+                );
+            }
             match fs::remove_dir(&target.marker_dir) {
                 Ok(()) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -1372,37 +1386,24 @@ fn cleanup_synthetic_mount_targets(targets: &[SyntheticMountTargetRegistration])
     });
 }
 
-fn remove_synthetic_mount_target(target: &crate::bwrap::SyntheticMountTarget) {
+fn remove_synthetic_mount_target(target: &crate::bwrap::SyntheticMountTarget) -> io::Result<()> {
     let path = target.path();
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-        Err(err) => panic!(
-            "failed to inspect synthetic bubblewrap mount target {}: {err}",
-            path.display()
-        ),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
     };
     if !target.should_remove_after_bwrap(&metadata) {
-        return;
+        return Ok(());
     }
-    match target.kind() {
-        crate::bwrap::SyntheticMountTargetKind::EmptyFile => match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => panic!(
-                "failed to remove synthetic bubblewrap mount target {}: {err}",
-                path.display()
-            ),
-        },
-        crate::bwrap::SyntheticMountTargetKind::EmptyDirectory => match fs::remove_dir(path) {
-            Ok(()) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) if err.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
-            Err(err) => panic!(
-                "failed to remove synthetic bubblewrap mount target {}: {err}",
-                path.display()
-            ),
-        },
+    let result = match target.kind() {
+        crate::bwrap::SyntheticMountTargetKind::EmptyFile => fs::remove_file(path),
+        crate::bwrap::SyntheticMountTargetKind::EmptyDirectory => fs::remove_dir(path),
+    };
+    match result {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+        other => other,
     }
 }
 
