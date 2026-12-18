@@ -1,0 +1,5 @@
+Preserve worker admission and unrelated MCP connections on Codex 0.179.0
+
+Retry HTTP startup under the original publication reservation. Recheck the account at commit and retain ready and pending connections on separate leases. Cover cancellation, sign-out and superseding policy.
+
+Use the captured step turn, current response state and current catalog APIs. Update the workspace lockfile and regenerate the protocol exports.

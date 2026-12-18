@@ -764,7 +764,14 @@
         "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::upsert_during_worker_publication::different_bearer",
         "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::upsert_during_worker_publication::identical",
         "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::upsert_during_worker_publication::policy_changed",
-        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::upsert_during_worker_publication::signed_out"
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::upsert_during_worker_publication::signed_out",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::worker_publication_deadline::binding_replaced_before_timeout",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::worker_publication_deadline::policy_pending_at_timeout",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::worker_publication_deadline::registration_replaced_before_retry",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::worker_publication_deadline::required_worker_server_rejected",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::worker_publication_deadline::reservation_lost_at_timeout",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::worker_publication_deadline::retry_both_after_timeout",
+        "session::tests::mcp_publication_recovery_tests::worker_publication_tests::worker_reissue_tests::worker_publication_deadline::slow_optional_does_not_block_either_worker"
       ]
     },
     {
@@ -1112,16 +1119,24 @@
         "runtime::shared_connection_tests::concurrent_first_publications_converge_within_root_and_isolate_other_roots",
         "runtime::shared_connection_tests::superseded_and_cancelled_publications_never_replace_the_current_runtime",
         "runtime::shared_connection_tests::replacement_keeps_an_existing_binding_usable_until_its_call_finishes",
+        "runtime::shared_connection_tests::http_startup_retry_keeps_current_worker_admission",
+        "runtime::shared_connection_tests::http_startup_retry_does_not_supersede_new_policy",
+        "runtime::shared_connection_tests::http_startup_retry_rejects_invalidation_before_publication",
+        "runtime::shared_connection_tests::http_startup_retry_rejects_logout_before_publication",
+        "runtime::shared_connection_tests::superseded_http_retry_preserves_ready_stdio_lease",
+        "runtime::shared_connection_tests::published_http_retry_preserves_pending_stdio_startup",
         "server::tests::connection_identity_does_not_reuse_connections_across_credential_policies",
         "server::tests::executor_connection_identity_does_not_capture_host_environment_values",
         "server::tests::remote_http_connections_track_host_headers_but_not_executor_bearer_tokens",
-        "server::tests::tool_catalog_cache_does_not_reuse_catalogs_across_credential_policies",
+        "server::tests::http_tool_catalog_cache_isolates_credential_policies_and_upstreams",
         "connection_pool::tests::concurrent_attributable_requests_open_once_and_override_both_metadata_keys",
         "connection_pool::tests::idle_wire_release_does_not_evict_a_busy_sibling",
         "connection_pool::tests::raw_transport_is_not_reused_by_a_different_request_router",
         "connection_pool::tests::rejected_release_evicts_only_its_physical_generation",
         "connection_pool::tests::releasing_lease_cancels_pending_call_before_release",
-        "connection_pool::tests::timed_out_open_is_released_after_the_server_acknowledges_it"
+        "connection_pool::tests::timed_out_open_is_released_after_the_server_acknowledges_it",
+        "connection_manager::tests::refreshed_catalog_follows_reused_client_without_mutating_old_bindings",
+        "connection_manager::tests::reconciliation_reuses_connection_without_relisting_regular_tools"
       ]
     },
     {
@@ -1140,7 +1155,7 @@
       "kind": "lib",
       "target": null,
       "tests": [
-        "gcp::tests::configured_vertex_models_preserve_tool_mode_response_format_and_custom_tiers",
+        "gcp::tests::custom_vertex_slugs_preserve_tool_mode_response_format_and_custom_tiers",
         "models_endpoint::tests::catalog_safety_failed_guard_is_limited_to_the_first_party_provider",
         "models_endpoint::originator_tests::originator_catalogs_are_isolated_and_reused_from_disk",
         "provider::tests::amazon_bedrock_provider_creates_static_models_manager",
