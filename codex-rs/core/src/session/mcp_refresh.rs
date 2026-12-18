@@ -88,6 +88,31 @@ impl McpRefresh {
         credentials
     }
 
+    /// Only the directory update itself and a same-owner credential refresh
+    /// can overlap a fresh check of an otherwise unchanged registration.
+    pub(super) fn blocks_workspace_recheck(&self) -> bool {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut credentials = false;
+        let mut reapplied = false;
+        for reason in pending.iter() {
+            match reason {
+                McpRefreshReason::CurrentEnvironmentsChanged
+                | McpRefreshReason::EnvironmentBindingsChanged => {}
+                McpRefreshReason::AccountAuthReloaded
+                | McpRefreshReason::AccountLoginCompleted
+                | McpRefreshReason::AuthChangeNotification
+                | McpRefreshReason::RuntimeAuthChanged => credentials = true,
+                McpRefreshReason::AccountPluginCacheChanged
+                | McpRefreshReason::McpConfigReapplied => reapplied = true,
+                _ => return true,
+            }
+        }
+        reapplied && !credentials
+    }
+
     /// Completes an admission only if no newer MCP invalidation has been recorded.
     pub(super) fn with_no_pending(&self, complete: impl FnOnce() -> bool) -> bool {
         let pending = self

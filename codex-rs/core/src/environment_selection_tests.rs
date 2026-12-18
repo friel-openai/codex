@@ -41,6 +41,23 @@ use tracing_test::internal::MockWriter;
 
 use super::*;
 
+pub(super) fn worker_auth_owner() -> AuthOwner {
+    codex_login::AuthManager::from_auth_for_testing(codex_login::CodexAuth::from_api_key(
+        "synthetic",
+    ))
+    .auth_owner()
+}
+
+impl ThreadEnvironments {
+    fn begin_default_secondary_admissions(
+        &self,
+        requested: &[TurnEnvironmentSelection],
+        defaults: &[DefaultSecondaryEnvironment],
+    ) -> Option<DefaultSecondaryAdmissions> {
+        self.begin_default_secondary_admissions_for_owner(worker_auth_owner(), requested, defaults)
+    }
+}
+
 #[test]
 fn late_grant_requires_empty_mcp_and_rejects_cancelled_validation() {
     let grant = Arc::new(OnDemandGrant {
@@ -1810,6 +1827,149 @@ async fn verified_default_secondary_cannot_be_reused_after_owner_configuration()
 }
 
 #[tokio::test]
+async fn appending_a_local_root_rechecks_workers_but_never_revives_a_revoked_attempt() {
+    check_appended_root(false).await;
+}
+
+#[tokio::test]
+async fn signing_out_during_a_local_root_change_refuses_worker_retry() {
+    check_appended_root(true).await;
+}
+
+async fn check_appended_root(sign_out: bool) {
+    use crate::session::SessionSettingsUpdate;
+    use crate::session::tests::install_initial_secondary_for_test;
+    use crate::session::tests::make_session_and_context;
+    use codex_protocol::protocol::TurnEnvironmentSelections;
+
+    let (session, turn) = make_session_and_context().await;
+    let environments = &session.services.turn_environments;
+    let mut local = session.configured_environment_selections().await.remove(0);
+    let root = local.cwd.clone();
+    local.workspace_roots = vec![root.clone()];
+    let rejection = TurnEnvironmentSelection {
+        environment_id: "root-test-worker".to_string(),
+        config: EnvironmentConfigState::StartupUnavailable,
+        ..local.clone()
+    };
+    let manager = &environments.environment_manager;
+    manager
+        .upsert_environment(
+            rejection.environment_id.clone(),
+            "ws://127.0.0.1:1".into(),
+            None,
+        )
+        .expect("register worker");
+    let remote = manager
+        .get_environment(&rejection.environment_id)
+        .expect("registered");
+    let original = Arc::new(InitialDefaultSecondary::new(
+        rejection.clone(),
+        InitialSecondaryRegistration::Existing(Arc::downgrade(&remote)),
+        CancellationToken::new(),
+        None,
+        None,
+    ));
+    let defaults = vec![DefaultSecondaryEnvironment::InitiallyUnavailable(
+        Arc::clone(&original),
+    )];
+    let initial = vec![local.clone(), rejection.clone()];
+    let cwd = root.to_abs_path().expect("native cwd");
+    install_initial_secondary_for_test(
+        &session,
+        initial.clone(),
+        defaults.clone(),
+        vec![cwd.clone()],
+    )
+    .await;
+    environments.snapshot().await;
+    let home = tempfile::tempdir().expect("temporary credentials directory");
+    let auth = codex_login::AuthManager::from_auth_for_testing_with_home(
+        codex_login::CodexAuth::from_api_key("synthetic"),
+        home.path().to_path_buf(),
+    );
+    let captured = environments
+        .begin_default_secondary_admissions_for_owner(auth.auth_owner(), &initial, &defaults)
+        .expect("initial admission");
+    let first = captured.secondaries[0]
+        .initial_recovery
+        .as_ref()
+        .expect("initial verification");
+    let update = |append: bool| {
+        let mut primary = local.clone();
+        if append {
+            primary
+                .workspace_roots
+                .push(root.join("additional").expect("nested root"));
+        }
+        SessionSettingsUpdate {
+            environments: Some(TurnEnvironmentSelections::new(
+                cwd.clone(),
+                vec![primary, rejection.clone()],
+            )),
+            preserve_secondary_workspaces: true,
+            ..Default::default()
+        }
+    };
+    session
+        .update_settings(update(true))
+        .await
+        .expect("append root");
+    assert!(!first.authority.is_cancelled());
+    assert!(first.revoked.is_cancelled());
+    {
+        let state = environments
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let after = state
+            .default_secondary_admissions
+            .as_ref()
+            .expect("retained roster");
+        assert!(!Arc::ptr_eq(&after.turn, &captured.turn));
+        assert_eq!(after.turn, captured.turn);
+        let worker = &after.secondaries[0];
+        assert!(worker.matches_initial_rejection(&state));
+        assert!(worker.verified.is_none());
+        assert!(worker.on_demand_grant.is_none());
+    }
+    if sign_out {
+        // No credentials exist in this isolated home, so reload clears the test login.
+        auth.reload().await;
+        assert!(!captured.turn.is_current());
+        assert!(matches!(
+            environments
+                .verify_requested_default_secondary(
+                    &turn.config,
+                    &rejection,
+                    "original-turn",
+                    &CancellationToken::new(),
+                )
+                .await,
+            Err(OnDemandFailure::Ineligible)
+        ));
+        return;
+    }
+    session
+        .update_settings(update(false))
+        .await
+        .expect("remove root");
+    session
+        .update_settings(update(true))
+        .await
+        .expect("append again");
+    let state = environments
+        .state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let after = state
+        .default_secondary_admissions
+        .as_ref()
+        .expect("retained roster");
+    assert!(!after.secondaries[0].matches_initial_rejection(&state));
+}
+
+#[tokio::test]
 async fn workspace_root_settings_revoke_captured_worker_profiles() {
     use crate::session::SessionSettingsUpdate;
     use crate::session::tests::install_initial_secondary_for_test;
@@ -2163,6 +2323,8 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
         /*shell*/ None,
     );
     verified.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
+        turn: Arc::new(worker_auth_owner()),
+        authority: attempt.authority.clone(),
         rejection: rejection.clone(),
         revoked: attempt.revoked.clone(),
         requires_empty_mcp: false,
