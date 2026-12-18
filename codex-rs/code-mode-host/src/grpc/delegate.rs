@@ -15,11 +15,15 @@ use super::session::GrpcSession;
 
 pub(super) struct GrpcDelegate {
     session: Weak<GrpcSession>,
+    retained_metadata_bytes: usize,
 }
 
 impl GrpcDelegate {
-    pub(super) fn new(session: Weak<GrpcSession>) -> Self {
-        Self { session }
+    pub(super) fn new(session: Weak<GrpcSession>, retained_metadata_bytes: usize) -> Self {
+        Self {
+            session,
+            retained_metadata_bytes,
+        }
     }
 }
 
@@ -114,6 +118,16 @@ impl CodeModeSessionDelegate for GrpcDelegate {
         if let Some(session) = self.session.upgrade() {
             session.close_cell(cell_id.as_str());
         }
+    }
+
+    fn cell_stopped(&self, cell_id: &CellId) {
+        if let Some(session) = self.session.upgrade() {
+            session.stop_cell(cell_id.as_str());
+        }
+    }
+
+    fn retained_result_metadata_bytes(&self, _cell_id: &CellId) -> usize {
+        self.retained_metadata_bytes
     }
 }
 
