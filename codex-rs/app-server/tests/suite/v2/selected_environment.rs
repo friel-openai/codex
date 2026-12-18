@@ -4039,6 +4039,310 @@ async fn check_requested_secondary_before_first_command(fork: bool) -> Result<()
     Ok(())
 }
 
+#[test_case::test_case(false, true, true, false, false; "registered_before_wake")]
+#[test_case::test_case(true, true, true, false, false; "registered_during_wake")]
+#[test_case::test_case(false, false, true, false, false; "explicit_selected_worker")]
+#[test_case::test_case(false, false, false, false, false; "explicit_unselected_worker")]
+#[test_case::test_case(false, false, true, true, false; "owner_rejection")]
+#[test_case::test_case(false, true, true, false, true; "replaced_registration")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn goal_supervisor_wake_reverifies_saved_root_worker(
+    register_during_wake: bool,
+    implicit_selection: bool,
+    select_worker: bool,
+    owner_rejection: bool,
+    replace_registration: bool,
+) -> Result<()> {
+    use codex_app_server_protocol::EnvironmentAddResponse;
+    use codex_app_server_protocol::TurnCompletedNotification;
+    use core_test_support::streaming_sse::StreamingSseChunk;
+    use core_test_support::streaming_sse::start_streaming_sse_server;
+    use tokio_util::task::AbortOnDropHandle;
+
+    const REMOTE_ID: &str = "goal-worker";
+    const FIRST_CALL: &str = "goal-worker-verification";
+    const RETRY_CALL: &str = "goal-worker-command";
+    const FOLLOWUP: &str = "continue the goal on the saved worker";
+    let denied = !select_worker || owner_rejection || replace_registration;
+    let (release_first, first_gate) = oneshot::channel();
+    let (release_next, next_gate) = oneshot::channel();
+    let command = |id: &str| {
+        responses::sse(vec![
+            responses::ev_response_created(id),
+            responses::ev_exec_command_call_with_args(
+                id,
+                &json!({"cmd": "printf parent_ok", "environment_id": REMOTE_ID, "login": false}),
+            ),
+            responses::ev_completed(id),
+        ])
+    };
+    let mut response_streams = vec![
+        vec![StreamingSseChunk {
+            gate: None,
+            body: responses::sse(vec![
+                responses::ev_response_created("goal-supervisor"),
+                responses::ev_function_call_with_namespace(
+                    "goal-supervisor-followup",
+                    "supervisor",
+                    "followup_parent",
+                    &json!({"message": FOLLOWUP}).to_string(),
+                ),
+                responses::ev_completed("goal-supervisor"),
+            ]),
+        }],
+        vec![StreamingSseChunk {
+            gate: Some(first_gate),
+            body: command(FIRST_CALL),
+        }],
+        vec![StreamingSseChunk {
+            gate: Some(next_gate),
+            body: if denied {
+                create_final_assistant_message_sse_response("worker denied")?
+            } else {
+                command(RETRY_CALL)
+            },
+        }],
+    ];
+    if !denied {
+        response_streams.push(vec![StreamingSseChunk {
+            gate: None,
+            body: create_final_assistant_message_sse_response("worker complete")?,
+        }]);
+    }
+    let (server, _completions) = start_streaming_sse_server(response_streams).await;
+    let codex_home = TempDir::new()?;
+    let workspace_dir = TempDir::new()?;
+    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
+    std::fs::write(workspace.join("AGENTS.md"), "local workspace instructions")?;
+    MockResponsesConfig::new(server.uri())
+        .with_model("gpt-5.4")
+        .with_sandbox_mode("workspace-write")
+        .with_provider_config("supports_websockets = false")
+        .enable_feature(Feature::Goals)
+        .enable_feature(Feature::GoalSupervisor)
+        .enable_feature(Feature::MultiAgentV2)
+        .enable_feature(Feature::UnifiedExec)
+        .write(codex_home.path())?;
+    let environment_ids = if select_worker {
+        vec![LOCAL_ENVIRONMENT_ID, REMOTE_ID]
+    } else {
+        vec![LOCAL_ENVIRONMENT_ID]
+    };
+    let thread_id = seed_resume_with_saved_environments(
+        codex_home.path(),
+        &workspace,
+        &environment_ids,
+        implicit_selection,
+        owner_rejection.then_some(REMOTE_ID),
+    )?;
+    let path = rollout_path(codex_home.path(), "2025-01-05T12-00-00", &thread_id);
+    let mut settings = saved_restart_settings(&path).await?;
+    settings.permission_profile = PermissionProfile::workspace_write();
+    settings.active_permission_profile = Some(
+        codex_protocol::models::ActivePermissionProfile::new(":workspace"),
+    );
+    let settings_event = json!({
+        "timestamp": "2025-01-05T12:00:00Z",
+        "type": "event_msg",
+        "payload": {
+            "type": "thread_settings_applied",
+            "thread_id": thread_id,
+            "thread_settings": settings,
+        },
+    });
+    writeln!(
+        OpenOptions::new().append(true).open(path)?,
+        "{settings_event}"
+    )?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let worker_address = listener.local_addr()?;
+    let worker_requests = Arc::new(InstructionDiscoveryRequests::default());
+    let (_stop_worker, worker_stop) = oneshot::channel();
+    let _worker = AbortOnDropHandle::new(tokio::spawn(serve_instruction_discovery_executor(
+        listener,
+        InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+            source: PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?,
+            instructions: Arc::new(std::sync::Mutex::new(AGENTS_INSTRUCTIONS.to_string())),
+            gate: None,
+        },
+        Arc::clone(&worker_requests),
+        worker_stop,
+    )));
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    let request = app
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: thread_id.clone(),
+            exclude_turns: true,
+            ..Default::default()
+        })
+        .await?;
+    let resumed: ThreadResumeResponse =
+        timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(request)).await??;
+    assert_eq!(resumed.thread.id, thread_id);
+    assert_eq!(
+        resumed
+            .active_permission_profile
+            .as_ref()
+            .map(|profile| profile.id.as_str()),
+        Some(":workspace")
+    );
+
+    if !register_during_wake {
+        let request = app
+            .send_raw_request(
+                "environment/add",
+                Some(json!({"environmentId": REMOTE_ID, "execServerUrl": format!("ws://{worker_address}")})),
+            )
+            .await?;
+        let _: EnvironmentAddResponse =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+        let request = app
+            .send_raw_request(
+                "environment/info",
+                Some(json!({"environmentId": REMOTE_ID})),
+            )
+            .await?;
+        let _: serde_json::Value =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+        assert_eq!(worker_requests.connections.load(Ordering::Relaxed), 1);
+    }
+    let mut replacement_requests = None;
+    let mut _stop_replacement = None;
+    let mut _replacement = None;
+    if replace_registration {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let requests = Arc::new(InstructionDiscoveryRequests::default());
+        let (stop, stopped) = oneshot::channel();
+        _stop_replacement = Some(stop);
+        _replacement = Some(AbortOnDropHandle::new(tokio::spawn(
+            serve_instruction_discovery_executor(
+                listener,
+                InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+                    source: PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?,
+                    instructions: Arc::new(std::sync::Mutex::new(AGENTS_INSTRUCTIONS.to_string())),
+                    gate: None,
+                },
+                Arc::clone(&requests),
+                stopped,
+            ),
+        )));
+        let request = app
+            .send_raw_request(
+                "environment/add",
+                Some(
+                    json!({"environmentId": REMOTE_ID, "execServerUrl": format!("ws://{address}")}),
+                ),
+            )
+            .await?;
+        let _: EnvironmentAddResponse =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+        let request = app
+            .send_raw_request(
+                "environment/info",
+                Some(json!({"environmentId": REMOTE_ID})),
+            )
+            .await?;
+        let _: serde_json::Value =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+        assert_eq!(requests.connections.load(Ordering::Relaxed), 1);
+        replacement_requests = Some(requests);
+    }
+
+    let request = app
+        .send_raw_request(
+            "thread/goal/set",
+            Some(json!({"threadId": thread_id, "objective": "use the saved worker"})),
+        )
+        .await?;
+    let _: serde_json::Value = timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(2)).await?;
+    let first_requests = server.requests().await;
+    let first_root: serde_json::Value = serde_json::from_slice(&first_requests[1])?;
+    assert!(first_root["input"].to_string().contains(FOLLOWUP));
+    if select_worker {
+        assert!(
+            first_root["input"]
+                .to_string()
+                .contains("Executor did not complete startup discovery")
+        );
+    }
+    if register_during_wake {
+        let request = app
+            .send_raw_request(
+                "environment/add",
+                Some(json!({"environmentId": REMOTE_ID, "execServerUrl": format!("ws://{worker_address}")})),
+            )
+            .await?;
+        let _: EnvironmentAddResponse =
+            timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    }
+    assert_eq!(worker_requests.process_starts.load(Ordering::Relaxed), 0);
+    release_first.send(()).expect("first root response is held");
+    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(3)).await?;
+    let requests = server.requests().await;
+    let next_root: serde_json::Value = serde_json::from_slice(&requests[2])?;
+    let first_output = next_root["input"]
+        .as_array()
+        .and_then(|input| {
+            input.iter().find(|item| {
+                item["type"] == "function_call_output" && item["call_id"] == FIRST_CALL
+            })
+        })
+        .context("first worker command output")?["output"]
+        .to_string();
+    assert_eq!(worker_requests.process_starts.load(Ordering::Relaxed), 0);
+    if denied {
+        if select_worker {
+            assert!(first_output.contains("No usable execution environment"));
+        } else {
+            assert!(first_output.contains("unknown turn environment id"));
+        }
+    } else {
+        assert!(first_output.contains("command was not run"));
+        assert!(next_root["input"].to_string().contains(AGENTS_INSTRUCTIONS));
+        assert!(worker_requests.instruction_reads.load(Ordering::Relaxed) > 0);
+    }
+    release_next.send(()).expect("next root response is held");
+    if !denied {
+        timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(4)).await?;
+        let requests = server.requests().await;
+        let final_root: serde_json::Value = serde_json::from_slice(&requests[3])?;
+        let output = final_root["input"]
+            .as_array()
+            .and_then(|input| {
+                input.iter().find(|item| {
+                    item["type"] == "function_call_output" && item["call_id"] == RETRY_CALL
+                })
+            })
+            .context("retried worker command output")?["output"]
+            .to_string();
+        assert!(output.contains("parent_ok"));
+        assert_eq!(worker_requests.process_starts.load(Ordering::Relaxed), 1);
+    }
+    if let Some(requests) = replacement_requests {
+        assert_eq!(requests.process_starts.load(Ordering::Relaxed), 0);
+        assert_eq!(requests.instruction_reads.load(Ordering::Relaxed), 0);
+    }
+    let completed = timeout(BOUNDED_RESUME_TIMEOUT, async {
+        loop {
+            let completed: TurnCompletedNotification =
+                app.read_notification("turn/completed").await?;
+            if completed.thread_id == thread_id {
+                return Ok::<_, anyhow::Error>(completed);
+            }
+        }
+    })
+    .await??;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    server.shutdown().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn requested_secondary_bypasses_saturated_optional_verifiers() -> Result<()> {
     use codex_app_server_protocol::EnvironmentAddResponse;
