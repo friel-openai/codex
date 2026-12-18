@@ -1030,19 +1030,35 @@ pub(in crate::local) async fn prepare_native_lineage_scan(
     id: ThreadId,
     root_rollout_id: ThreadId,
     root_path: &Path,
+    single_owner_miss: bool,
 ) -> Option<PreparedNativeLineageScan> {
     let (graph, scan) = if let Some(existing) =
         current_cached_native_lineage(store, id, root_rollout_id, root_path).await
     {
+        // Another page may have published a valid scan since the initial check.
+        if single_owner_miss {
+            return None;
+        }
         existing
     } else {
         let graph = discover(store, id).await.ok()??;
         // A page may read a RolloutReference directly, but that does not make the
         // referenced history native or exempt it from automatic migration.
-        if graph.reference_backed {
+        if graph.reference_backed
+            || (single_owner_miss
+                && graph
+                    .lineage
+                    .segments()
+                    .iter()
+                    .any(|segment| segment.thread_id() != id))
+        {
             return None;
         }
-        let scan = Arc::new(scan_ancestors(&graph).await.ok()??);
+        let scan = Arc::new(
+            scan_ancestors_with_prefix(&graph, None, single_owner_miss)
+                .await
+                .ok()??,
+        );
         let current = discover_cached_after_scan(store, id, &scan, &graph)
             .await
             .ok()??;
@@ -1411,7 +1427,10 @@ async fn extend_rotated_scan(
         if !supported_owner_order(&graph) {
             return Ok(None);
         }
-        let Some(scan) = scan_ancestors_with_prefix(&graph, Some(cached)).await? else {
+        let Some(scan) =
+            scan_ancestors_with_prefix(&graph, Some(cached), /*require_sealed_cutoffs*/ false)
+                .await?
+        else {
             return Ok(None);
         };
         let scan = Arc::new(scan);
@@ -2568,12 +2587,13 @@ async fn ancestor_identities_unchanged(graph: &DiscoveredLineage) -> bool {
 pub(super) async fn scan_ancestors(
     graph: &DiscoveredLineage,
 ) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
-    scan_ancestors_with_prefix(graph, None).await
+    scan_ancestors_with_prefix(graph, None, /*require_sealed_cutoffs*/ false).await
 }
 
 async fn scan_ancestors_with_prefix(
     graph: &DiscoveredLineage,
     prefix: Option<&UncertifiedItemScan>,
+    require_sealed_cutoffs: bool,
 ) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
     let segments = graph.lineage.segments();
     let root = segments.last().expect("discover requires a root").clone();
@@ -2653,6 +2673,9 @@ async fn scan_ancestors_with_prefix(
                 return Ok(None);
             }
         };
+        if require_sealed_cutoffs && !scan.ends_at_recorded_cutoff {
+            return Ok(None);
+        }
         for turn in &scan.turn_ids {
             if turn_ids.insert(turn.clone()) {
                 turn_bytes = turn_bytes.saturating_add(turn.len());
@@ -2780,6 +2803,10 @@ impl SourceTurnEvent {
 
 #[derive(Default)]
 pub(super) struct SourceScan {
+    // A selected prefix can be readable without proving that the recorded byte
+    // and ordinal cutoffs end exactly at decoded EOF. Leave those migrations to
+    // the full resolver, which also checks the excluded suffix.
+    ends_at_recorded_cutoff: bool,
     turn_ids: HashSet<String>,
     turn_bytes: usize,
     items: Vec<(i64, StoredThreadItem)>,
@@ -3233,6 +3260,9 @@ fn scan_source(
             {
                 return Ok(None);
             }
+            result.ends_at_recorded_cutoff = segment.byte_boundary_recorded
+                && boundary
+                    .is_some_and(|(end, _)| previous.and_then(|n| n.checked_add(1)) == Some(end));
             break;
         }
         let large_compacted = bytes.len() > MAX_SCAN_RECORD_BYTES
