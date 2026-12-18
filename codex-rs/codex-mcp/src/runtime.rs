@@ -2300,6 +2300,7 @@ mod tests {
     #[tokio::test]
     async fn cached_binding_is_rebuilt_when_physical_identity_changes() {
         let published = Arc::new(PublishedMcpRuntime {
+            startup_input: None,
             connections: Arc::new(McpConnectionSet::empty(/*prefix_mcp_tool_names*/ true)),
             config: Some(Arc::new(crate::mcp::tests::test_mcp_config(
                 std::env::temp_dir(),
@@ -2321,6 +2322,7 @@ mod tests {
         });
         let first = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -2336,6 +2338,7 @@ mod tests {
 
         let replacement = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -2344,6 +2347,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &replacement));
         let repeated = McpRuntime::binding_from_published_runtime(
             published,
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -2355,6 +2359,7 @@ mod tests {
     #[tokio::test]
     async fn shutting_down_runtime_does_not_return_or_cache_bindings() {
         let published = Arc::new(PublishedMcpRuntime {
+            startup_input: None,
             connections: Arc::new(McpConnectionSet::empty(/*prefix_mcp_tool_names*/ true)),
             config: Some(Arc::new(crate::mcp::tests::test_mcp_config(
                 std::env::temp_dir(),
@@ -2376,6 +2381,7 @@ mod tests {
         });
         let _binding = McpRuntime::binding_from_published_runtime(
             Arc::clone(&published),
+            /*model*/ None,
             /*required_servers*/ &[],
             /*required_plugins*/ &HashSet::new(),
         )
@@ -2392,6 +2398,7 @@ mod tests {
         assert!(
             McpRuntime::binding_from_published_runtime(
                 Arc::clone(&published),
+                /*model*/ None,
                 /*required_servers*/ &[],
                 /*required_plugins*/ &HashSet::new(),
             )

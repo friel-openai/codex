@@ -17,6 +17,7 @@ use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::user_input::UserInput;
+use codex_tool_call_id::ToolCallId;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 
@@ -25,12 +26,15 @@ pub(crate) const MIN_WAIT_TIMEOUT_MS: i64 = DEFAULT_MULTI_AGENT_V2_MIN_WAIT_TIME
 pub(crate) const DEFAULT_WAIT_TIMEOUT_MS: i64 = 30_000;
 pub(crate) const MAX_WAIT_TIMEOUT_MS: i64 = HARD_MAX_MULTI_AGENT_V2_TIMEOUT_MS;
 
-pub(crate) fn message_source_tool_call_id(session: &Session, call_id: &str) -> Option<String> {
+pub(crate) fn message_source_tool_call_id(
+    session: &Session,
+    call_id: &ToolCallId,
+) -> Option<ToolCallId> {
     session
         .services
         .rollout_thread_trace
         .is_enabled()
-        .then(|| call_id.to_owned())
+        .then(|| call_id.clone())
 }
 
 pub(crate) fn function_arguments(payload: ToolPayload) -> Result<String, FunctionCallError> {

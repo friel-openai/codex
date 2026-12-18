@@ -303,7 +303,7 @@ async fn deferred_live_thread_stays_pathless_until_freeze_materializes_its_canon
         [
             RolloutItem::SessionMeta(_),
             RolloutItem::RolloutReference(_),
-            RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent { message, .. }))
+            RolloutItem::EventMsg { event: EventMsg::UserMessage(UserMessageEvent { message, .. }), .. }
         ] if message == "replacement suffix"
     ));
 
@@ -3578,7 +3578,7 @@ SELECT
         .await
         .expect("failed resume must release ownership for a valid retry");
     assert!(history.iter().any(|item| {
-        matches!(item, RolloutItem::EventMsg(EventMsg::UserMessage(message))
+        matches!(item, RolloutItem::EventMsg { event: EventMsg::UserMessage(message), .. }
             if message.message == "immutable predecessor message")
     }));
     append_message(&resumed, thread_id, "complete resumed message").await;
@@ -4853,11 +4853,13 @@ async fn paginated_freeze_repairs_repeated_checkpoint_boundary_ordinals() {
             .collect::<Vec<_>>(),
         vec![Some(0), Some(1), Some(2)]
     );
-    assert!(
-        snapshot_lines
-            .iter()
-            .any(|line| matches!(line.item, RolloutItem::EventMsg(EventMsg::TokenCount(_))))
-    );
+    assert!(snapshot_lines.iter().any(|line| matches!(
+        line.item,
+        RolloutItem::EventMsg {
+            event: EventMsg::TokenCount(_),
+            ..
+        }
+    )));
     drop(prepared);
 
     let rotated = store
@@ -5264,7 +5266,7 @@ async fn imports_official_alpha20_append_to_native_history_base_fixture() {
                 .filter(|item| {
                     matches!(
                         item,
-                        RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
+                        RolloutItem::EventMsg { event: EventMsg::ItemCompleted(event), .. }
                             if event.turn_id == *turn_id
                     )
                 })
@@ -5334,7 +5336,7 @@ async fn imports_official_alpha20_append_to_native_history_base_fixture() {
                 .filter(|item| {
                     matches!(
                         item,
-                        RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
+                        RolloutItem::EventMsg { event: EventMsg::ItemCompleted(event), .. }
                             if event.turn_id == *turn_id
                     )
                 })
@@ -5350,7 +5352,7 @@ async fn imports_official_alpha20_append_to_native_history_base_fixture() {
             .filter(|item| {
                 matches!(
                     item,
-                    RolloutItem::EventMsg(EventMsg::ItemCompleted(event))
+                    RolloutItem::EventMsg { event: EventMsg::ItemCompleted(event), .. }
                     if event.turn_id == official_child_turn_id
                 )
             })
@@ -5613,7 +5615,7 @@ fn has_message(items: &[RolloutItem], message: &str) -> bool {
     items.iter().any(|item| {
         matches!(
             item,
-            RolloutItem::EventMsg(EventMsg::UserMessage(event)) if event.message == message
+            RolloutItem::EventMsg { event: EventMsg::UserMessage(event), .. } if event.message == message
         )
     })
 }
@@ -5667,7 +5669,11 @@ fn turn_message_count(items: &[RolloutItem], message: &str) -> usize {
     items
         .iter()
         .filter(|item| {
-            let RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) = item else {
+            let RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } = item
+            else {
                 return false;
             };
             let TurnItem::UserMessage(user_message) = &event.item else {
@@ -5733,6 +5739,7 @@ fn certified_checkpoint_with_replacement(
         ThreadSettingsAppliedEvent {
             thread_id: None,
             thread_settings: ThreadSettingsSnapshot {
+                spawn_service_tier_override: None,
                 model: "test-model".to_string(),
                 model_provider_id: "test-provider".to_string(),
                 service_tier: None,

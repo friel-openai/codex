@@ -2584,13 +2584,17 @@ impl Session {
 
                 let thread_id = self.thread_id();
                 let current_settings = self.thread_settings_snapshot().await;
-                let persisted_settings = logical_rollout_items.iter().rev().find_map(|item| match item {
-                    RolloutItem::EventMsg {
-                        event: EventMsg::ThreadSettingsApplied(event),
-                        ..
-                    } if event.thread_id == Some(thread_id) => Some(&event.thread_settings),
-                    _ => None,
-                });
+                let persisted_settings =
+                    logical_rollout_items
+                        .iter()
+                        .rev()
+                        .find_map(|item| match item {
+                            RolloutItem::EventMsg {
+                                event: EventMsg::ThreadSettingsApplied(event),
+                                ..
+                            } if event.thread_id == Some(thread_id) => Some(&event.thread_settings),
+                            _ => None,
+                        });
                 // Persist changed effective settings even when no turn follows the resume.
                 if persisted_settings != Some(&current_settings) {
                     self.persist_rollout_items(&[RolloutItem::EventMsg(
@@ -3161,7 +3165,11 @@ impl Session {
                 // A certified token snapshot is complete even when either field is empty.
                 break;
             }
-            let RolloutItem::EventMsg(EventMsg::TokenCount(event)) = item else {
+            let RolloutItem::EventMsg {
+                event: EventMsg::TokenCount(event),
+                ..
+            } = item
+            else {
                 continue;
             };
             found_token_count = true;
@@ -3217,10 +3225,7 @@ impl Session {
                     comp_hash: settings.comp_hash,
                     realtime_active: settings.realtime_active,
                 }),
-            state
-                .history
-                .world_state_baseline()
-                .map(|snapshot| WorldStateItem::full(snapshot.into_object())),
+            state.history.world_state_checkpoint(),
             state.reference_context_item(),
             ThreadSettingsAppliedEvent {
                 thread_id: Some(self.thread_id()),
@@ -3594,7 +3599,7 @@ impl Session {
             .turn_environments
             .snapshot_for_eviction(&configuration.default_secondary_environments);
         let captured = (
-            self.build_effective_session_config(configuration),
+            Self::build_effective_session_config(configuration),
             configuration.history_mode,
             configuration.environments.clone(),
             bindings,
@@ -3790,7 +3795,7 @@ impl Session {
 
     pub(crate) async fn effective_session_config(&self) -> Config {
         let state = self.state.lock().await;
-        self.build_effective_session_config(&state.session_configuration)
+        Self::build_effective_session_config(&state.session_configuration)
     }
 
     pub(crate) async fn session_source(&self) -> SessionSource {
@@ -5574,13 +5579,12 @@ impl Session {
             .any(|envelope| crate::context_manager::is_user_turn_boundary(&envelope.item));
         // Prepare settings before publishing review evidence so there is no await
         // between recording the revision and handing the append to the session.
-        let mut early_guard = if has_user_turn_boundary
-            && self.reference_context_item().await.is_none()
-        {
-            Some(thread_settings::acquire_owned_persistence_lock(self).await)
-        } else {
-            None
-        };
+        let mut early_guard =
+            if has_user_turn_boundary && self.reference_context_item().await.is_none() {
+                Some(thread_settings::acquire_owned_persistence_lock(self).await)
+            } else {
+                None
+            };
         let initial_settings_pending = early_guard.is_some()
             && self.reference_context_item().await.is_none()
             && self.state.lock().await.initial_settings_pending();
@@ -5597,7 +5601,7 @@ impl Session {
         let mut pending_handoff = None;
         let persistence = {
             let mut state = self.state.lock().await;
-            let persistence = self.persistence_repair_lock.lock().await;
+            let persistence = Arc::clone(&self.persistence_repair_lock).lock_owned().await;
             let pending_orders = turn_context
                 .extension_data
                 .get::<retained_context::PendingAssistantMessageOrders>();
@@ -5689,9 +5693,7 @@ impl Session {
             state
                 .current_time_reminder
                 .note_recorded_items(&response_items);
-            // Realtime input was persisted under the state lock. Ordinary input still
-            // needs its append before repair can attach a writer and snapshot history.
-            realtime.is_none().then_some(persistence)
+            persistence
         };
         let recorded_through = items
             .iter()
@@ -5706,10 +5708,14 @@ impl Session {
                     metadata: image,
                 });
         }
-        if let Some((prepared, guard)) = pending_handoff {
-            self.finish_realtime_handoff(prepared, &items[0], guard)
-                .await;
-        } else if !matches!(&realtime, Some(RealtimeRecord::Chunk)) {
+        if realtime.is_some() {
+            // Realtime records were persisted under the state lock. Release the repair
+            // lock before publishing the handoff, retaining the upstream handoff guard.
+            drop(persistence);
+            if let Some((prepared, guard)) = pending_handoff {
+                self.finish_realtime_handoff(prepared, &items[0], guard).await;
+            }
+        } else {
             let rollout_items = early_settings
                 .into_iter()
                 .map(RolloutItem::EventMsg)
@@ -5717,15 +5723,15 @@ impl Session {
                 .collect::<Vec<_>>();
             if let Some(write) = review_write {
                 if let Some(recording) =
-                    self.start_review_write(rollout_items, write, early_guard.take())
+                    self.start_review_write(rollout_items, write, early_guard.take(), persistence)
                 {
                     let _ = recording.await;
                 }
             } else {
                 self.persist_rollout_items_locked(&rollout_items).await;
+                drop(persistence);
             }
         }
-        drop(persistence);
         drop(early_guard);
         if turn_context.config.memories.disable_on_external_context
             && let Some(item) = response_items
@@ -6878,6 +6884,7 @@ impl Session {
                     msg: EventMsg::TokenCount(token_count),
                 },
                 /*persist*/ false,
+                /*metadata*/ None,
             )
             .await;
         }

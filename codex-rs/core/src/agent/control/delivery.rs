@@ -194,9 +194,11 @@ impl LocalAgentControl {
                 })?;
                 let communication = message.into_communication(author, receiver_path, mode);
                 let delivered_parent_message = supervisor_parent.then(|| communication.clone());
+                if !communication.trigger_turn {
+                    start_options.parent_turn_id = None;
+                }
                 let kind = match mode {
-                    MessageDeliveryMode::QueueOnly => {
-                        start_options.parent_turn_id = None;
+                    MessageDeliveryMode::QueueOnly | MessageDeliveryMode::WakeWorker => {
                         AgentCommunicationKind::Message
                     }
                     MessageDeliveryMode::TriggerTurn => AgentCommunicationKind::Followup,
