@@ -304,14 +304,12 @@ async fn stale_step_exposes_the_original_rejection_only_for_its_named_worker() {
         .await
         .expect("connection timeout")
         .expect("connection");
-    let dispatch = Arc::new(codex_exec_server::DispatchAdmission::new());
+    let revoked = CancellationToken::new();
     let view = worker
-        .connected_requested_worker_view(CancellationToken::new())
-        .expect("connected view")
-        .with_dispatch_admission(Arc::clone(&dispatch))
-        .expect("bound admission");
+        .connected_requested_worker_view(revoked.clone())
+        .expect("connected view");
     let mut selected = rejection.clone();
-    selected.config = EnvironmentConfigState::FromThread;
+    selected.config = EnvironmentConfigState::Ready(test_environment_config());
     let mut verified = TurnEnvironment::new(
         selected,
         EnvironmentConfigOrigin::Thread,
@@ -324,7 +322,7 @@ async fn stale_step_exposes_the_original_rejection_only_for_its_named_worker() {
     ));
     let step = TurnEnvironmentState::Ready(verified);
     assert_eq!(step.rejection_for_verification(id), None);
-    dispatch.revoke();
+    revoked.cancel();
     assert_eq!(step.rejection_for_verification("another-worker"), None);
     assert_eq!(step.rejection_for_verification(id), Some(&rejection));
     assert!(step.ready().is_none());
