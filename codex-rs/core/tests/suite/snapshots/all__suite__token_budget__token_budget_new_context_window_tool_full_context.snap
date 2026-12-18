@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/token_budget.rs
+assertion_line: 1769
 expression: snapshot
 ---
 Scenario: New context window tool installs fresh full context before the next follow-up request.
@@ -8,7 +9,7 @@ Scenario: New context window tool installs fresh full context before the next fo
 -- request 1 (turn; Final Follow-Up Request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer[3]:
+01:message/developer[4]:
     [01] # You are the Root Agent
 
         You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
@@ -28,6 +29,10 @@ Scenario: New context window tool installs fresh full context before the next fo
 
     [02] <SKILLS_INSTRUCTIONS>
     [03] <PERMISSIONS_INSTRUCTIONS>
+    [04] <tools>
+        Deferred tool namespaces:
+        - message_user: Ask the user questions.
+        </tools>
 02:message/developer[3]:
     [01] <context_window>
     [02]
