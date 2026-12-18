@@ -1165,8 +1165,29 @@ impl Environment {
     )]
     pub async fn force_info(&self) -> Result<EnvironmentInfo, ExecServerError> {
         match &self.remote_client {
+            Some(client) if client.can_check_worker_connection() => {
+                client
+                    .check_worker_connection(Duration::from_secs(5), Duration::from_secs(15))
+                    .await
+            }
             Some(client) => client.get().await?.force_environment_info().await,
             None => Ok(EnvironmentInfo::local()),
+        }
+    }
+
+    /// Check a specifically requested worker before binding the turn's view.
+    /// Cached startup metadata cannot establish liveness. This is not a grant:
+    /// the bound view must still fetch its own metadata and instructions.
+    pub async fn prepare_requested_worker(&self) -> Result<(), ExecServerError> {
+        match &self.remote_client {
+            Some(client) if client.can_check_worker_connection() => {
+                // Leave time for instruction discovery within the request budget.
+                client
+                    .check_worker_connection(Duration::from_secs(1), Duration::from_secs(2))
+                    .await
+                    .map(drop)
+            }
+            _ => self.info().await.map(drop),
         }
     }
 
