@@ -1,0 +1,58 @@
+diff --git a/codex-rs/tui/src/app/tests/active_reconnect_tests.rs b/codex-rs/tui/src/app/tests/active_reconnect_tests.rs
+index ef2a61bf201dca4633c0171abae64a4c98c3490b..532d02dadd60e2f4d5e3cc2dfda661631ae8555c 100644
+--- a/codex-rs/tui/src/app/tests/active_reconnect_tests.rs
++++ b/codex-rs/tui/src/app/tests/active_reconnect_tests.rs
+@@ -75,6 +75,7 @@ async fn automatic_daemon_reconnect_rejects_changed_release_without_resuming() -
+         app.local_settings.clone(),
+         /*statusline_enabled_at_startup*/ false,
+         Some(thread_id),
++        /*interrupted_daybreak_switch*/ None,
+         /*remote_cwd*/ None,
+         crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
+         ReconnectPresentation::Conversation,
+diff --git a/codex-rs/tui/src/app_server_session.rs b/codex-rs/tui/src/app_server_session.rs
+index bd2aa10d00c6f24157100e736cef8236cedc0671..8fd2d36b61c06ca79af64145f7c06af4e0a82e77 100644
+--- a/codex-rs/tui/src/app_server_session.rs
++++ b/codex-rs/tui/src/app_server_session.rs
+@@ -4283,12 +4283,12 @@ model = "gpt-5.1-codex"
+             .collect()
+     }
+
+-    async fn fetch_custom_aliases(app_server: &AppServerSession) -> Result<Vec<String>> {
++    async fn fetch_custom_aliases(app_server: &mut AppServerSession) -> Result<Vec<String>> {
+         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+         let request_id = Uuid::new_v4();
+         app_server.fetch_models(
+             request_id,
+-            /*provider*/ None,
++            &crate::model_catalog::ModelCatalog::new(Vec::new(), /*provider*/ None),
+             /*timeout*/ None,
+             AppEventSender::new(tx),
+         );
+@@ -4318,19 +4318,22 @@ model = "gpt-5.1-codex"
+         let codex_home = tempfile::tempdir().expect("tempdir");
+         write_custom_alias_config(codex_home.path(), FIRST_ALIAS);
+         let config = build_config(&codex_home).await;
+-        let app_server = crate::start_embedded_app_server_for_picker(&config).await?;
++        let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
+
+-        assert_eq!(fetch_custom_aliases(&app_server).await?, vec![FIRST_ALIAS]);
++        assert_eq!(
++            fetch_custom_aliases(&mut app_server).await?,
++            vec![FIRST_ALIAS]
++        );
+
+         write_custom_alias_config(codex_home.path(), RENAMED_ALIAS);
+         assert_eq!(
+-            fetch_custom_aliases(&app_server).await?,
++            fetch_custom_aliases(&mut app_server).await?,
+             vec![RENAMED_ALIAS]
+         );
+
+         std::fs::write(codex_home.path().join("config.toml"), "")?;
+         assert_eq!(
+-            fetch_custom_aliases(&app_server).await?,
++            fetch_custom_aliases(&mut app_server).await?,
+             Vec::<String>::new()
+         );
+         app_server.shutdown().await?;
