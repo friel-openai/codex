@@ -49,6 +49,8 @@ use crate::exec_policy::default_policy_path;
 use crate::image_preparation::ImagePreparationMode;
 use crate::image_preparation::ImageResizeNoticeMode;
 use crate::image_preparation::prepare_response_items as prepare_image_response_items;
+use crate::image_preparation::unified_image_budget_enabled;
+use crate::inherited_thread_state::InheritedThreadState;
 use crate::parse_turn_item;
 use crate::realtime_conversation::RealtimeConversationManager;
 use crate::realtime_history::RealtimeEventOrder;
@@ -607,6 +609,7 @@ pub(crate) struct SessionSpawnArgs {
     /// Root sessions and non-thread-spawn subagents pass a disabled context;
     /// `Session::new` creates the root trace itself when rollout tracing is enabled.
     pub(crate) parent_rollout_thread_trace: ThreadTraceContext,
+    pub(crate) inherited_thread_state: InheritedThreadState,
     pub(crate) user_shell_override: Option<shell::Shell>,
     pub(crate) parent_trace: Option<W3cTraceContext>,
     pub(crate) environment_requests: Vec<TurnEnvironmentRequest>,
@@ -863,6 +866,7 @@ impl Session {
             inherited_environments,
             inherited_model_id_mapping,
             parent_rollout_thread_trace,
+            inherited_thread_state,
             parent_trace: _,
             environment_requests,
             mut thread_extension_init,
@@ -1298,6 +1302,7 @@ impl Session {
             environment_manager,
             inherited_environments,
             inherited_model_id_mapping,
+            inherited_thread_state,
             analytics_events_client,
             image_store,
             thread_store,
@@ -1854,6 +1859,16 @@ impl Session {
         mode: ThreadMemoryMode,
     ) -> anyhow::Result<()> {
         handlers::persist_thread_memory_mode_update(self, mode).await
+    }
+
+    pub(crate) fn prompt_cache_key(&self) -> ThreadId {
+        self.services.model_client.fork_prompt_cache_key()
+    }
+
+    pub(crate) fn response_continuation_for_fork(
+        &self,
+    ) -> Option<crate::client::ResponseContinuation> {
+        self.services.model_client.response_continuation_for_fork()
     }
 
     /// Flush rollout writes and return the final durability-barrier result.
@@ -6989,6 +7004,7 @@ pub(crate) fn emit_subagent_session_started(
     let AppServerClientMetadata {
         client_name,
         client_version,
+        ..
     } = client_metadata;
     if (client_name.is_none() || client_version.is_none())
         && subagent_source.kind() != crate::guardian::GUARDIAN_REVIEWER_NAME
