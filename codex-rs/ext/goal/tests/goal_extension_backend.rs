@@ -324,7 +324,9 @@ async fn ephemeral_goal_tools_preserve_specs_but_reject_execution() -> anyhow::R
         tools.iter().map(|tool| tool.spec()).collect::<Vec<_>>(),
         parent_tools
             .iter()
-            .filter(|tool| tool.tool_name().is_default_namespace())
+            .filter(
+                |tool| tool.tool_name().namespace.as_deref() == Some(codex_tools::GOALS_NAMESPACE)
+            )
             .map(|tool| tool.spec())
             .collect::<Vec<_>>(),
     );
