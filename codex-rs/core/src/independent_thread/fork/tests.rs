@@ -81,8 +81,7 @@ async fn invalid_fork_arguments_are_rejected_before_creation(
     let turn = Arc::new(turn);
     let invocation = ToolInvocation {
         session: Arc::new(session),
-        step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
+        step_context: StepContext::for_test(turn),
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
         call_id: "blank-section".into(),
@@ -258,7 +257,7 @@ fn fork_runs_from_completed_history_without_a_goal(
         let invocation = tool_invocation(&source, turn, arguments).await;
         let expected_model = invocation.step_context.settings.model_info.slug.clone();
         let expected_policy = invocation.step_context.settings.approval_policy();
-        let expected_cwd = invocation.turn.config.cwd.clone();
+        let expected_cwd = invocation.step_context.turn.config.cwd.clone();
         if placement_fails {
             *source.thread.session.active_turn.lock().await =
                 Some(crate::state::ActiveTurn::default());
@@ -659,7 +658,6 @@ async fn tool_invocation(
     ToolInvocation {
         session: Arc::clone(&source.thread.session),
         step_context,
-        turn,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
         call_id: "fork-call".into(),

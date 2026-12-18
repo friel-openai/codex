@@ -32,11 +32,12 @@ async fn handle_close_self(
 ) -> Result<SupervisorSelfCloseResult, FunctionCallError> {
     let ToolInvocation {
         session,
-        turn,
+        step_context,
         payload,
         call_id,
         ..
     } = invocation;
+    let turn = step_context.turn.clone();
     let arguments = function_arguments(payload)?;
     let args: SupervisorSelfCloseArgs = parse_arguments(&arguments)?;
     let local_agent_control = session
