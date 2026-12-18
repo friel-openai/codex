@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use crate::LoadedAgentsMd;
 use crate::config::PermissionProfileSnapshot;
 use codex_exec_server::Environment;
 use codex_exec_server::ExecServerRuntimeOptions;
@@ -12,6 +13,7 @@ use codex_exec_server_test_support::environment_manager_without_environments;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 use codex_protocol::config_types::WindowsSandboxLevel;
+use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::FileSystemSandboxPolicyContext;
@@ -155,7 +157,7 @@ pub(super) async fn read_websocket_json(websocket: &mut WebSocketStream<TcpStrea
     }
 }
 
-async fn serve_environment_info(listener: TcpListener) {
+async fn serve_environment_info(listener: TcpListener) -> WebSocketStream<TcpStream> {
     let (stream, _) = listener.accept().await.expect("connection");
     let mut websocket = accept_async(stream).await.expect("websocket handshake");
 
@@ -194,6 +196,190 @@ async fn serve_environment_info(listener: TcpListener) {
         ))
         .await
         .expect("environment info response");
+    websocket
+}
+
+#[tokio::test]
+async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let manager = Arc::new(
+        EnvironmentManager::create_for_tests_with_local(
+            Some(format!("ws://{}", listener.local_addr().expect("address"))),
+            test_runtime_paths(),
+        )
+        .await,
+    );
+    let server = tokio::spawn(serve_environment_info(listener));
+    let local = TurnEnvironmentSelection {
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+        workspace_roots: Vec::new(),
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let default_secondary = TurnEnvironmentSelection {
+        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+        ..local.clone()
+    };
+    let mut selections = [local.clone(), default_secondary.clone()];
+    let environments = ThreadEnvironments::new(
+        manager,
+        crate::shell::default_user_shell(),
+        ThreadEnvironmentDefaults::new(test_environment_config(), SandboxType::None),
+        ShellSnapshot::disabled(),
+        TurnEnvironmentSnapshot::default(),
+        /*non_blocking_snapshots*/ false,
+    );
+    environments.update_configured_selections(&selections);
+    environments.update_selections(&selections);
+    let started = timeout(Duration::from_secs(5), environments.snapshot())
+        .await
+        .expect("executor starts");
+    let _socket = server.await.expect("keep the verified transport connected");
+    let mut verified = started
+        .turn_environments()
+        .find(|environment| environment.environment().is_remote())
+        .expect("ready remote")
+        .clone();
+    let registration = Arc::clone(verified.environment());
+    verified.attachment = verified.attachment.bind_environment(Arc::new(
+        registration.connected_view().expect("bound transport"),
+    ));
+    verified.verified_project_instructions = Some(Arc::new(LoadedAgentsMd::default()));
+    let owner_selection = verified.selection.clone();
+    let mut admissions = environments
+        .begin_default_secondary_admissions(
+            &selections,
+            &[DefaultSecondaryEnvironment::Ready(default_secondary)],
+        )
+        .expect("default secondary admission");
+    admissions.secondaries[0].verified = Some(verified);
+    environments
+        .state
+        .lock()
+        .expect("environment state")
+        .default_secondary_admissions = Some(admissions);
+    assert_eq!(environments.snapshot_now().to_selections(), selections);
+    assert!(
+        environments
+            .inherited_snapshot_now()
+            .turn_environments()
+            .any(|environment| environment.environment().is_remote())
+    );
+
+    // Keep the normalized Ready config and registration identical while changing its owner.
+    selections[1] = owner_selection.clone();
+    environments.update_configured_selections(&selections);
+    environments.update_selections(&selections);
+    {
+        let state = environments.state.lock().expect("environment state");
+        let secondary = &state.environments[1];
+        assert_eq!(secondary.selection, owner_selection);
+        assert_eq!(secondary.config_origin, EnvironmentConfigOrigin::Owner);
+        assert!(Arc::ptr_eq(
+            &secondary.attachment.environment,
+            &registration
+        ));
+    }
+    assert_eq!(
+        environments.snapshot_now().to_selections(),
+        vec![local.clone()]
+    );
+    let denied = TurnEnvironmentSelection {
+        config: EnvironmentConfigState::StartupUnavailable,
+        ..owner_selection
+    };
+    for snapshot in [
+        environments.snapshot_now(),
+        environments.inherited_snapshot_now(),
+    ] {
+        assert_eq!(snapshot.all_selections(), [local.clone(), denied.clone()]);
+    }
+
+    environments.activate_selections(&selections);
+    assert!(
+        environments
+            .begin_default_secondary_admissions(&selections, &[])
+            .is_none()
+    );
+    assert_eq!(environments.snapshot().await.to_selections(), selections);
+}
+
+#[tokio::test]
+async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active_reselection() {
+    let manager = Arc::new(EnvironmentManager::default_for_tests());
+    let remote = Arc::new(
+        Environment::create_for_tests(Some("ws://127.0.0.1:1".to_string()))
+            .expect("unattached test registration"),
+    );
+    let local = TurnEnvironmentSelection {
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+        workspace_roots: Vec::new(),
+        config: EnvironmentConfigState::FromThread,
+        selected_capability_roots: Default::default(),
+    };
+    let rejection = TurnEnvironmentSelection {
+        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+        config: EnvironmentConfigState::StartupUnavailable,
+        ..local.clone()
+    };
+    let environments =
+        resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
+    let original = Arc::new(InitialDefaultSecondary {
+        rejection: rejection.clone(),
+        registration: Arc::downgrade(&remote),
+        revoked: CancellationToken::new(),
+        background: None,
+    });
+    let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(original)];
+    let admissions = environments
+        .begin_default_secondary_admissions(&[local.clone(), rejection.clone()], &defaults)
+        .expect("exact startup rejection");
+    let admission = &admissions.secondaries[0];
+    let attempt = admission
+        .initial_recovery
+        .as_ref()
+        .expect("initial attempt");
+    let mut verified = TurnEnvironment::new(
+        admission.selection.clone(),
+        EnvironmentConfigOrigin::Thread,
+        remote,
+        /*shell*/ None,
+    );
+    verified.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
+        rejection: rejection.clone(),
+        revoked: attempt.revoked.clone(),
+    }));
+    let inherited = TurnEnvironmentSnapshot {
+        environments: vec![TurnEnvironmentState::Ready(verified)],
+    };
+    assert_eq!(
+        inherited.inheritable_requests(),
+        [rejection.clone().into_request()]
+    );
+    let mut request = rejection.clone().into_request();
+    request.config = EnvironmentConfigState::FromThread;
+    let mut requests = vec![request];
+    let mut direct = inherited.clone();
+    direct.remove_initial_recovery_for_child(&mut requests);
+    assert_eq!(direct.all_selections(), [rejection.clone()]);
+    assert_eq!(requests, [rejection.clone().into_request()]);
+    requests[0].config = admission.selection.config.clone();
+    let mut direct = inherited;
+    direct.remove_initial_recovery_for_child(&mut requests);
+    assert_eq!(requests[0].config, admission.selection.config);
+
+    environments.update_selections(std::slice::from_ref(&local));
+    assert!(attempt.revoked.is_cancelled());
+    environments.update_selections(&[local.clone(), rejection.clone()]);
+    let state = environments.state.lock().expect("state");
+    assert!(!admission.matches_initial_rejection(&state));
+    drop(state);
+    assert_eq!(
+        environments.snapshot_now().all_selections(),
+        [local, rejection]
+    );
 }
 
 #[tokio::test]
@@ -417,6 +603,70 @@ async fn resolved_environment_selections_use_sole_selection_as_default() {
 }
 
 #[tokio::test]
+async fn registry_primary_failure_is_distinct_from_pending_owner_configuration() {
+    let local = TurnEnvironmentSelection {
+        selected_capability_roots: Default::default(),
+        environment_id: LOCAL_ENVIRONMENT_ID.to_string(),
+        cwd: PathUri::from_abs_path(&AbsolutePathBuf::current_dir().expect("cwd")),
+        workspace_roots: Vec::new(),
+        config: EnvironmentConfigState::Ready(test_environment_config()),
+    };
+    let remote = TurnEnvironmentSelection {
+        environment_id: REMOTE_ENVIRONMENT_ID.to_string(),
+        config: EnvironmentConfigState::FromThread,
+        ..local.clone()
+    };
+    let mut snapshot = TurnEnvironmentSnapshot {
+        environments: vec![
+            TurnEnvironmentState::Failed {
+                selection: remote.clone(),
+                required_skills: Vec::new(),
+                error: "connection failed".to_string(),
+            },
+            TurnEnvironmentState::Ready(TurnEnvironment::new(
+                local,
+                EnvironmentConfigOrigin::Thread,
+                Arc::new(Environment::default_for_tests()),
+                /*shell*/ None,
+            )),
+        ],
+    };
+
+    assert!(snapshot.primary().is_none());
+    assert!(snapshot.local().is_some());
+    let error = snapshot
+        .ensure_registry_primary_ready()
+        .expect_err("a failed registry primary must not fall back to the local secondary");
+    assert!(matches!(
+        error.details(),
+        CodexErrorDetails::InvalidRequest(message) if message.contains(REMOTE_ENVIRONMENT_ID)
+    ));
+
+    let (completion, _) = watch::channel(None);
+    let (attachment, _guard, _) = EnvironmentAttachment::new(
+        REMOTE_ENVIRONMENT_ID,
+        Arc::new(
+            Environment::create_for_tests(Some("ws://127.0.0.1:1".to_string()))
+                .expect("unattached test registration"),
+        ),
+    );
+    snapshot.environments[0] = TurnEnvironmentState::Starting(StartingTurnEnvironment {
+        selection: TurnEnvironmentSelection {
+            config: EnvironmentConfigState::Pending,
+            ..remote
+        },
+        config_origin: EnvironmentConfigOrigin::Owner,
+        resolution: futures::future::pending().boxed().shared(),
+        attachment,
+        owner_config_result: Some(pending_configuration(&completion)),
+    });
+    assert!(snapshot.primary().is_none());
+    snapshot
+        .ensure_registry_primary_ready()
+        .expect("owner attachment can still supply configuration");
+}
+
+#[tokio::test]
 async fn unresolved_environment_selections_are_skipped() {
     let cwd = AbsolutePathBuf::current_dir().expect("cwd");
     let cwd_uri = PathUri::from_abs_path(&cwd);
@@ -620,6 +870,14 @@ async fn snapshot_refreshes_readiness_in_selection_order(
     resolution.await.expect("local environment should resolve");
     turn_environments.update_selections(&[remote.clone(), local.clone()]);
     let initial = turn_environments.snapshot().await;
+    assert!(initial.primary().is_none());
+    let error = initial
+        .ensure_registry_primary_ready()
+        .expect_err("an unready registry primary must not fall back to the local secondary");
+    assert!(matches!(
+        error.details(),
+        CodexErrorDetails::InvalidRequest(message) if message.contains(REMOTE_ENVIRONMENT_ID)
+    ));
     let ids = initial.environment_ids(&mapping).await.unwrap();
     assert_eq!(
         store.snapshot(session).await.unwrap()[0].keys,
@@ -720,6 +978,9 @@ async fn snapshot_refreshes_readiness_in_selection_order(
     assert!(next_starting.has_full_access(AskForApproval::Never, &PermissionProfile::Disabled));
     assert!(!starting.has_full_access(AskForApproval::Never, &PermissionProfile::Disabled));
     let attached = starting.refresh_readiness();
+    attached
+        .ensure_registry_primary_ready()
+        .expect("selected remote is now ready");
 
     assert!(attached.starting().next().is_none());
     let child = ThreadEnvironments::new(
