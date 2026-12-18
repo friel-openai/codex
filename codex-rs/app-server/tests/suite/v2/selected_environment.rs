@@ -7748,7 +7748,11 @@ async fn serve_instruction_discovery_executor(
         "shell": {"name": "bash", "path": "/bin/bash"},
         "capabilities": {"environmentConfigRead": !requests.unsupported_config_read.load(Ordering::Relaxed)},
     });
-    let mut websocket = accept_exec_server_environment(listener, environment_info.clone()).await?;
+    // A denied worker may remain unconnected for the entire test.
+    let mut websocket = tokio::select! {
+        connection = accept_exec_server_environment(listener, environment_info.clone()) => connection?,
+        _ = &mut stop => return Ok(()),
+    };
     requests.connections.fetch_add(1, Ordering::Relaxed);
     let instruction_path = match &executor {
         InstructionDiscoveryExecutor::Ready { source, .. }
