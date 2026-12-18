@@ -221,6 +221,7 @@ fn saved_thread_read_repairs_live_runtime_and_rejects_stale_fallback() -> Result
                         request_id: RequestId::Integer(request_id + 3),
                         params: ThreadTurnsListParams {
                             thread_id: thread_id.to_string(),
+                            defer_images: false,
                             cursor: None,
                             limit: Some(10),
                             sort_direction: None,
@@ -238,6 +239,7 @@ fn saved_thread_read_repairs_live_runtime_and_rejects_stale_fallback() -> Result
                         request_id: RequestId::Integer(request_id + 4),
                         params: ThreadItemsListParams {
                             thread_id: thread_id.to_string(),
+                            defer_images: false,
                             turn_id: None,
                             cursor: None,
                             limit: Some(100),

@@ -19,7 +19,11 @@ impl ToolExecutor<ToolInvocation> for Handler {
     }
 
     fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
-        Box::pin(async move { handle_close_self(invocation).await.map(boxed_tool_output) })
+        Box::pin(async move {
+            handle_close_self(invocation)
+                .await
+                .map(SupervisorSelfCloseResult::into_output)
+        })
     }
 }
 
@@ -129,25 +133,9 @@ pub(crate) struct SupervisorSelfCloseResult {
     completed: bool,
 }
 
-impl ToolOutput for SupervisorSelfCloseResult {
-    fn log_output(&self) -> String {
-        tool_output_json_text(self, "close_self")
-    }
-
-    fn success_for_logging(&self) -> bool {
-        true
-    }
-
-    fn terminal_no_response(&self) -> bool {
-        true
-    }
-
-    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
-        tool_output_response_item(call_id, payload, self, Some(true), "close_self")
-    }
-
-    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
-        tool_output_code_mode_result(self, "close_self")
+impl SupervisorSelfCloseResult {
+    fn into_output(self) -> Box<dyn ToolOutput> {
+        agent_tool_output_with_terminal("close_self", self, /*terminal_no_response*/ true)
     }
 }
 
@@ -159,6 +147,6 @@ mod tests {
     fn close_self_result_ends_the_supervisor_turn() {
         let result = SupervisorSelfCloseResult { completed: true };
 
-        assert!(result.terminal_no_response());
+        assert!(result.into_output().terminal_no_response());
     }
 }

@@ -187,7 +187,7 @@ async fn independent_history_resume_filters_rolled_back_sources(compaction: &str
             boundary: ForkBoundary::Latest,
         })
         .await?;
-    let fork = test
+    let (fork, _) = test
         .thread_manager
         .fork_prepared_thread(
             StartThreadOptions::new(test.config.clone()),
