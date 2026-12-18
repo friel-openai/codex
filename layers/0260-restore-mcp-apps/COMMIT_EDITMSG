@@ -1,0 +1,9 @@
+Negotiate MCP Apps when a background resume precedes the client
+
+Goal activation and daemon recovery open MCP connections before a client
+can declare its supported extensions. A later resume reuses those
+connections, so tools can run without returning their UI resource.
+
+Advertise the HTML profile during cold background resume when MCP Apps
+is enabled and the caller supplied no extensions. Keep the extension
+list from a client unchanged, including an empty list.

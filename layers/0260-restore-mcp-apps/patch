@@ -1,0 +1,138 @@
+diff --git a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
+index a19b8e63eb58c9b9791f3a2650b1acfe4fc3a6ef..64a696e57071218a0c077fe47e7ea01786639e56 100644
+--- a/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
++++ b/codex-rs/app-server/src/request_processors/thread_listener_shutdown_tests.rs
+@@ -677,6 +677,101 @@ fn cold_daemon_resume_with_missing_executor(local_primary: bool) -> Result<()> {
+     })
+ }
+
++/// Identifies who creates the MCP connections before a later client attaches.
++enum ResumeInitiator {
++    Goal,
++    Daemon,
++    DaemonWithExtensions,
++    Client,
++}
++
++#[test_case(ResumeInitiator::Goal, true; "goal_enabled")]
++#[test_case(ResumeInitiator::Goal, false; "goal_disabled")]
++#[test_case(ResumeInitiator::Daemon, true; "daemon_enabled")]
++#[test_case(ResumeInitiator::Daemon, false; "daemon_disabled")]
++#[test_case(ResumeInitiator::DaemonWithExtensions, true; "preserve_extensions")]
++#[test_case(ResumeInitiator::Client, true; "client_without_ui")]
++fn cold_resume_mcp_app_capability(initiator: ResumeInitiator, enabled: bool) -> Result<()> {
++    run_cold_daemon_test(move || async move {
++        use codex_protocol::mcp::ClientMcpExtensions;
++        use codex_protocol::mcp::MCP_APP_UI_EXTENSION_ID;
++
++        let server = wiremock::MockServer::start().await;
++        let test = test_codex().build_with_auto_env(&server).await?;
++        let thread_id = test.session_configured.thread_id;
++        test.thread_store
++            .persist_thread(thread_id, PersistContext::Standard)
++            .await?;
++        test.codex.shutdown_and_wait().await?;
++        test.thread_manager.remove_thread(&thread_id).await;
++        let (processor, _messages) = test_processor(&test).await?;
++        // Use the configuration resolved at resume, not the one the processor started with.
++        std::fs::write(
++            test.config.codex_home.join("config.toml"),
++            format!("[features]\nenable_mcp_apps = {enabled}\n"),
++        )?;
++        let supplied = if matches!(initiator, ResumeInitiator::DaemonWithExtensions) {
++            ClientMcpExtensions::new([(
++                codex_protocol::mcp::OPENAI_FORM_EXTENSION_ID.to_string(),
++                serde_json::json!({}),
++            )])
++        } else {
++            ClientMcpExtensions::default()
++        };
++        if matches!(initiator, ResumeInitiator::Goal) {
++            processor
++                .activate_goal_supervisor_schedule(codex_state::ActiveGoalSupervisorSchedule {
++                    thread_id,
++                    goal_id: "test-goal".to_string(),
++                    goal_updated_at_ms: 1,
++                    snoozed_until_ms: None,
++                })
++                .await
++                .map_err(anyhow::Error::msg)?;
++        } else {
++            let target = if matches!(initiator, ResumeInitiator::Client) {
++                let connection_id = ConnectionId(1);
++                processor
++                    .connection_initialized(connection_id, ConnectionCapabilities::default())
++                    .await;
++                ThreadResumeTarget::Client(ConnectionRequestId {
++                    connection_id,
++                    request_id: RequestId::Integer(1),
++                })
++            } else {
++                ThreadResumeTarget::DaemonRecovery(None)
++            };
++            processor
++                .thread_resume(
++                    target,
++                    ThreadResumeParams {
++                        thread_id: thread_id.to_string(),
++                        exclude_turns: true,
++                        ..Default::default()
++                    },
++                    None,
++                    None,
++                    supplied.clone(),
++                )
++                .await
++                .map_err(|error| anyhow::anyhow!("resume failed: {}", error.message))?;
++        }
++        let thread = test.thread_manager.get_thread(thread_id).await?;
++        let expected =
++            if enabled && matches!(initiator, ResumeInitiator::Goal | ResumeInitiator::Daemon) {
++                ClientMcpExtensions::new([(
++                    MCP_APP_UI_EXTENSION_ID.to_string(),
++                    serde_json::json!({"mimeTypes": ["text/html;profile=mcp-app"]}),
++                )])
++            } else {
++                supplied
++            };
++        assert_eq!(thread.client_mcp_extensions(), expected);
++        thread.shutdown_and_wait().await?;
++        Ok(())
++    })
++}
++
+ #[test]
+ fn cold_daemon_resume_shares_list_permit_with_an_unrelated_resume() -> Result<()> {
+     run_cold_daemon_test(cold_daemon_resume_shares_list_permit_with_an_unrelated_resume_inner)
+diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
+index 0d8b3754fd9471ecd9b69b0ddee32e94fdb82797..1f6955d2f6a851aa30db4d27e887f7957696885f 100644
+--- a/codex-rs/app-server/src/request_processors/thread_processor.rs
++++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
+@@ -64,6 +64,7 @@ use codex_protocol::SanitizedGitUrl;
+ use codex_protocol::config_types::MultiAgentMode;
+ use codex_protocol::error::CodexErrorDetails;
+ use codex_protocol::mcp::ClientMcpExtensions;
++use codex_protocol::mcp::MCP_APP_UI_EXTENSION_ID;
+ use codex_protocol::mcp::plain_output_text;
+ use codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH;
+ use codex_protocol::protocol::SubAgentSource;
+@@ -6937,6 +6938,19 @@ impl ThreadRequestProcessor {
+             }
+         }
+         let response_history = thread_history.clone();
++        // Goal activation and daemon recovery initialize MCP before a client attaches.
++        // A later resume reuses those connections and cannot renegotiate the HTML profile.
++        let client_mcp_extensions = if matches!(target, ThreadResumeTarget::DaemonRecovery(_))
++            && config.features.enabled(Feature::EnableMcpApps)
++            && client_mcp_extensions.iter().next().is_none()
++        {
++            ClientMcpExtensions::new([(
++                MCP_APP_UI_EXTENSION_ID.to_string(),
++                serde_json::json!({"mimeTypes": ["text/html;profile=mcp-app"]}),
++            )])
++        } else {
++            client_mcp_extensions
++        };
+         let mut start_options = StartThreadOptions {
+             parent_trace: match target {
+                 ThreadResumeTarget::Client(request_id) => {
