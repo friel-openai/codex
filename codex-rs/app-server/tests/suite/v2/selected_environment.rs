@@ -15,6 +15,7 @@ use app_test_support::create_fake_rollout;
 use app_test_support::create_final_assistant_message_sse_response;
 use app_test_support::create_mock_responses_server_sequence;
 use app_test_support::rollout_path;
+use app_test_support::write_models_cache;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_app_server_protocol::RequestId;
@@ -938,6 +939,565 @@ async fn requested_secondary_is_verified_before_its_first_command() -> Result<()
             .await
             .with_context(|| format!("forked thread: {fork}"))?;
     }
+    Ok(())
+}
+
+/// A native child's triggering mailbox turns must reverify the parent's default worker.
+#[test_case::test_case(false, false; "fresh_unsubscribe")]
+#[test_case::test_case(true, false; "fork_unsubscribe")]
+#[test_case::test_case(false, true; "fresh_residency")]
+#[test_case::test_case(true, true; "fork_residency")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
+    fork: bool,
+    residency: bool,
+) -> Result<()> {
+    use codex_app_server_protocol::ClientRequest;
+    use tokio_tungstenite::accept_hdr_async;
+    use tokio_tungstenite::tungstenite::handshake::server::ErrorResponse;
+    use tokio_tungstenite::tungstenite::handshake::server::Request;
+    use tokio_tungstenite::tungstenite::handshake::server::Response;
+    use tokio_tungstenite::tungstenite::http::StatusCode;
+    use tokio_util::task::AbortOnDropHandle;
+
+    const REMOTE_ID: &str = "child-worker";
+    let server = responses::start_mock_server().await;
+    let codex_home = TempDir::new()?;
+    let workspace_dir = TempDir::new()?;
+    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
+    std::fs::write(workspace.join("AGENTS.md"), "local child test instructions")?;
+    let remote_source = PathUri::from_abs_path(&workspace).join("AGENTS.override.md")?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    std::fs::write(
+        codex_home.path().join("environments.toml"),
+        format!(
+            "[[environments]]\nid = {REMOTE_ID:?}\nurl = \"ws://{}\"\n",
+            listener.local_addr()?
+        ),
+    )?;
+    MockResponsesConfig::new(&server.uri())
+        .with_model("gpt-5.5")
+        .with_sandbox_mode("danger-full-access")
+        .with_approval_policy("never")
+        .with_provider_config("supports_websockets = false")
+        .with_root_config("thread_unload_delay_secs = 0")
+        .with_extra_config(
+            "[features.multi_agent_v2]\nenabled = true\nmax_concurrent_threads_per_session = 2",
+        )
+        .enable_feature(Feature::CodeMode)
+        .enable_feature(Feature::CodeModeHost)
+        .disable_feature(Feature::ShellSnapshot)
+        .write(codex_home.path())?;
+    write_models_cache(codex_home.path()).await?;
+
+    let (allow_attach, mut attach_allowed) = oneshot::channel();
+    let initial = AbortOnDropHandle::new(tokio::spawn(async move {
+        loop {
+            let (stream, _) = tokio::select! {
+                biased;
+                allowed = &mut attach_allowed => {
+                    allowed?;
+                    return Ok::<_, anyhow::Error>(listener);
+                }
+                connection = listener.accept() => connection?,
+            };
+            let rejected = accept_hdr_async(stream, |_: &Request, _: Response| {
+                let mut response = ErrorResponse::new(None);
+                *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+                Err(response)
+            })
+            .await;
+            assert!(rejected.is_err());
+        }
+    }));
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .with_json_logging(
+            "warn,codex_core::environment_selection=debug,codex_core::agent::control::residency=debug",
+        )
+        .build_initialized()
+        .await?;
+    let start_id = app
+        .send_thread_start_request(ThreadStartParams {
+            cwd: Some(workspace.to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+        .await?;
+    let started: ThreadStartResponse =
+        timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(start_id)).await??;
+    let root = started.thread;
+    anyhow::ensure!(
+        root.environments
+            .as_ref()
+            .is_some_and(|environments| environments
+                .first()
+                .is_some_and(|environment| environment.environment_id == LOCAL_ENVIRONMENT_ID)
+                && environments
+                    .iter()
+                    .any(|environment| environment.environment_id == REMOTE_ID)),
+        "expected local primary and default worker"
+    );
+    wait_for_optional_secondary_verification(&app, REMOTE_ID, &[], /*verified*/ false).await?;
+    let local = &root.environments.as_ref().context("default environments")?[0];
+    let local_only = vec![TurnEnvironmentParams {
+        environment_id: local.environment_id.clone(),
+        cwd: local.cwd.clone(),
+        runtime_workspace_roots: Some(local.runtime_workspace_roots.clone()),
+    }];
+    allow_attach.send(()).expect("initial listener is active");
+    let listener = timeout(DEFAULT_READ_TIMEOUT, initial).await???;
+    let requests = Arc::new(InstructionDiscoveryRequests::default());
+    let instructions = Arc::new(std::sync::Mutex::new(
+        "parent worker instructions".to_string(),
+    ));
+    let (stop, stopped) = oneshot::channel();
+    let executor = AbortOnDropHandle::new(tokio::spawn(serve_instruction_discovery_executor(
+        listener,
+        InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+            source: remote_source,
+            instructions: Arc::clone(&instructions),
+        },
+        Arc::clone(&requests),
+        stopped,
+    )));
+
+    // The first request may install the on-demand grant; the retry must run.
+    let root_id = root.id.clone();
+    responses::mount_sse_once_match(
+        &server,
+        wiremock::matchers::header("thread-id", root_id.clone()),
+        responses::sse(vec![
+            responses::ev_exec_command_call_with_args(
+                "parent-first",
+                &json!({"cmd": "true", "environment_id": REMOTE_ID}),
+            ),
+            responses::ev_completed("parent-first"),
+        ]),
+    )
+    .await;
+    responses::mount_sse_once_match(
+        &server,
+        |request: &wiremock::Request| {
+            String::from_utf8_lossy(&request.body).contains("parent-first")
+        },
+        responses::sse(vec![
+            responses::ev_exec_command_call_with_args(
+                "parent-retry",
+                &json!({"cmd": "true", "environment_id": REMOTE_ID}),
+            ),
+            responses::ev_completed("parent-retry"),
+        ]),
+    )
+    .await;
+    responses::mount_sse_once_match(
+        &server,
+        |request: &wiremock::Request| {
+            String::from_utf8_lossy(&request.body).contains("parent-retry")
+        },
+        responses::sse(vec![
+            responses::ev_assistant_message("parent-ready", "ready"),
+            responses::ev_completed("parent-ready"),
+        ]),
+    )
+    .await;
+    timeout(
+        BOUNDED_RESUME_TIMEOUT,
+        app.start_turn_and_wait_for_completion(text_turn_params(
+            root.id.clone(),
+            "Verify the parent worker.",
+        )),
+    )
+    .await??;
+    anyhow::ensure!(
+        requests.process_starts.load(Ordering::Relaxed) > 0,
+        "parent did not run on the worker"
+    );
+
+    let mut child_id: Option<String> = None;
+    for (phase, tool, args) in [
+        (
+            "fresh",
+            "spawn_agent",
+            json!({"task_name": "worker", "fork_turns": if fork { "all" } else { "none" }, "message": "Run the fresh child task"}),
+        ),
+        (
+            "queued",
+            "send_message",
+            json!({"target": "worker", "message": "Queued note"}),
+        ),
+        (
+            "resumed",
+            "followup_task",
+            json!({"target": "worker", "message": "Run the resumed child task"}),
+        ),
+        (
+            "revoked",
+            "followup_task",
+            json!({"target": "worker", "message": "Try the worker after its owner removed it"}),
+        ),
+    ] {
+        let marker = match phase {
+            "fresh" => Some(("fresh child worker instructions", "fresh_child_ok")),
+            "resumed" => Some(("resumed child worker instructions", "resumed_child_ok")),
+            "revoked" => Some(("revoked worker instructions", "revoked_child_forbidden")),
+            _ => None,
+        };
+        let reads_before = requests.instruction_reads.load(Ordering::Relaxed);
+        let starts_before = requests.process_starts.load(Ordering::Relaxed);
+        let child_requests_before = if tool == "send_message" {
+            let id = child_id.as_ref().context("spawned child")?;
+            Some(
+                responses::received_responses_requests(&server)
+                    .await
+                    .iter()
+                    .filter(|request| request.header("thread-id").as_deref() == Some(id.as_str()))
+                    .count(),
+            )
+        } else {
+            None
+        };
+        let parent_call = format!("parent-{phase}");
+        let parent_id = root.id.clone();
+        let instruction_state = Arc::clone(&instructions);
+        responses::mount_sse_once_match(
+            &server,
+            move |request: &wiremock::Request| {
+                let is_parent = request
+                    .headers
+                    .get("thread-id")
+                    .is_some_and(|id| id == parent_id.as_str());
+                if is_parent && let Some((instruction, _)) = marker {
+                    *instruction_state.lock().unwrap() = instruction.to_string();
+                }
+                is_parent
+            },
+            responses::sse(vec![
+                responses::ev_function_call_with_namespace(
+                    &parent_call,
+                    "collaboration",
+                    tool,
+                    &args.to_string(),
+                ),
+                responses::ev_completed(&parent_call),
+            ]),
+        )
+        .await;
+        let done_call = parent_call.clone();
+        let parent_id = root.id.clone();
+        responses::mount_sse_once_match(
+            &server,
+            move |request: &wiremock::Request| {
+                request
+                    .headers
+                    .get("thread-id")
+                    .is_some_and(|id| id == parent_id.as_str())
+                    && String::from_utf8_lossy(&request.body).contains(&done_call)
+            },
+            responses::sse(vec![
+                responses::ev_assistant_message("parent-done", "done"),
+                responses::ev_completed("parent-done"),
+            ]),
+        )
+        .await;
+        let mut child_done = None;
+        let mut child_first = None;
+        if tool != "send_message" {
+            let first = format!("child-{phase}-first");
+            let retry = format!("child-{phase}-retry");
+            let parent = root.id.clone();
+            let absent = first.clone();
+            let (_, output_marker) = marker.expect("child marker");
+            let script = format!(
+                "text(JSON.stringify(await tools.exec_command({{cmd: 'printf {output_marker}', environment_id: '{REMOTE_ID}'}})));"
+            );
+            child_first = Some(
+                responses::mount_sse_once_match(
+                    &server,
+                    move |request: &wiremock::Request| {
+                        request
+                            .headers
+                            .get("thread-id")
+                            .is_some_and(|id| id != parent.as_str())
+                            && !String::from_utf8_lossy(&request.body).contains(&absent)
+                    },
+                    responses::sse(vec![
+                        responses::ev_custom_tool_call(&first, "exec", &script),
+                        responses::ev_completed(&first),
+                    ]),
+                )
+                .await,
+            );
+            let first_match = first.clone();
+            responses::mount_sse_once_match(
+                &server,
+                move |request: &wiremock::Request| {
+                    String::from_utf8_lossy(&request.body).contains(&first_match)
+                },
+                responses::sse(vec![
+                    responses::ev_custom_tool_call(&retry, "exec", &script),
+                    responses::ev_completed(&retry),
+                ]),
+            )
+            .await;
+            let retry_match = retry.clone();
+            child_done = Some(
+                responses::mount_sse_once_match(
+                    &server,
+                    move |request: &wiremock::Request| {
+                        String::from_utf8_lossy(&request.body).contains(&retry_match)
+                    },
+                    responses::sse(vec![
+                        responses::ev_assistant_message("child-done", "done"),
+                        responses::ev_completed("child-done"),
+                    ]),
+                )
+                .await,
+            );
+        }
+        timeout(
+            BOUNDED_RESUME_TIMEOUT,
+            app.start_turn_and_wait_for_completion(TurnStartParams {
+                environments: (phase == "revoked").then(|| local_only.clone()),
+                ..text_turn_params(root.id.clone(), &format!("Run {phase}."))
+            }),
+        )
+        .await??;
+        if let Some(child_done) = child_done {
+            let completed = timeout(
+                BOUNDED_RESUME_TIMEOUT,
+                app.read_stream_until_matching_notification("child completed", |notification| {
+                    notification.method == "turn/completed"
+                        && notification
+                            .params
+                            .as_ref()
+                            .is_some_and(|params| params["threadId"] != root.id)
+                }),
+            )
+            .await??;
+            let id = completed.params.context("child completion")?["threadId"]
+                .as_str()
+                .context("child ID")?
+                .to_string();
+            if let Some(previous) = &child_id {
+                assert_eq!(previous, &id);
+            } else {
+                child_id = Some(id);
+            }
+            let output = child_done
+                .single_request()
+                .custom_tool_call_output(&format!("child-{phase}-retry"));
+            let (instruction_marker, output_marker) = marker.expect("child marker");
+            if phase == "revoked" {
+                anyhow::ensure!(
+                    output
+                        .to_string()
+                        .contains("No usable execution environment"),
+                    "owner-removed executor was not denied: {output}"
+                );
+                assert_eq!(
+                    requests.process_starts.load(Ordering::Relaxed),
+                    starts_before,
+                    "owner-removed executor must not start another process"
+                );
+                continue;
+            }
+            anyhow::ensure!(
+                output.to_string().contains(output_marker),
+                "child Code Mode result did not contain the executor output: {output}"
+            );
+            let parsed = output["output"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item["text"].as_str())
+                .find_map(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                .context("child Code Mode did not return a structured exec_command result")?;
+            assert_eq!(
+                parsed["exit_code"], 0,
+                "child command did not exit successfully"
+            );
+            assert_eq!(parsed["output"], output_marker);
+            anyhow::ensure!(
+                child_done
+                    .single_request()
+                    .input()
+                    .iter()
+                    .any(|item| item.to_string().contains(instruction_marker)),
+                "child did not receive its worker instructions"
+            );
+            anyhow::ensure!(
+                requests.instruction_reads.load(Ordering::Relaxed) > reads_before,
+                "the worker instructions were not re-read for the child turn"
+            );
+            anyhow::ensure!(
+                requests
+                    .instruction_contents
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|contents| contents == instruction_marker),
+                "the executor did not return this child turn's instruction marker"
+            );
+            anyhow::ensure!(
+                requests
+                    .process_commands
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|command| command.contains(output_marker)),
+                "the child command did not reach process/start"
+            );
+            anyhow::ensure!(
+                child_first
+                    .expect("child request")
+                    .single_request()
+                    .body_json()["tools"]
+                    .to_string()
+                    .contains("\"name\":\"exec\""),
+                "Code Mode was not advertised to the child"
+            );
+        } else {
+            let id = child_id.clone().context("spawned child")?;
+            let after = responses::received_responses_requests(&server)
+                .await
+                .iter()
+                .filter(|request| request.header("thread-id").as_deref() == Some(id.as_str()))
+                .count();
+            assert_eq!(
+                Some(after),
+                child_requests_before,
+                "queue-only mail must not wake the child"
+            );
+            if residency {
+                let loaded: ThreadLoadedListResponse = app
+                    .request(|request_id| ClientRequest::ThreadLoadedList {
+                        request_id,
+                        params: ThreadLoadedListParams::default(),
+                    })
+                    .await?;
+                assert!(
+                    loaded.data.contains(&id),
+                    "child must initially be resident"
+                );
+                let parent_id = root.id.clone();
+                responses::mount_sse_once_match(
+                    &server,
+                    move |request: &wiremock::Request| {
+                        request
+                            .headers
+                            .get("thread-id")
+                            .is_some_and(|id| id == parent_id.as_str())
+                            && String::from_utf8_lossy(&request.body)
+                                .contains("Create residency pressure")
+                    },
+                    responses::sse(vec![
+                        responses::ev_function_call_with_namespace(
+                            "pressure-spawn",
+                            "collaboration",
+                            "spawn_agent",
+                            &json!({"task_name": "pressure", "fork_turns": "none", "message": "Finish pressure task"}).to_string(),
+                        ),
+                        responses::ev_completed("pressure-spawn"),
+                    ]),
+                )
+                .await;
+                let parent_id = root.id.clone();
+                responses::mount_sse_once_match(
+                    &server,
+                    move |request: &wiremock::Request| {
+                        request
+                            .headers
+                            .get("thread-id")
+                            .is_some_and(|id| id != parent_id.as_str())
+                            && String::from_utf8_lossy(&request.body)
+                                .contains("Finish pressure task")
+                    },
+                    responses::sse(vec![
+                        responses::ev_assistant_message("pressure-child-done", "done"),
+                        responses::ev_completed("pressure-child-done"),
+                    ]),
+                )
+                .await;
+                let parent_id = root.id.clone();
+                responses::mount_sse_once_match(
+                    &server,
+                    move |request: &wiremock::Request| {
+                        request
+                            .headers
+                            .get("thread-id")
+                            .is_some_and(|id| id == parent_id.as_str())
+                            && String::from_utf8_lossy(&request.body).contains("pressure-spawn")
+                    },
+                    responses::sse(vec![
+                        responses::ev_assistant_message("pressure-parent-done", "done"),
+                        responses::ev_completed("pressure-parent-done"),
+                    ]),
+                )
+                .await;
+                timeout(
+                    BOUNDED_RESUME_TIMEOUT,
+                    app.start_turn_and_wait_for_completion(text_turn_params(
+                        root.id.clone(),
+                        "Create residency pressure",
+                    )),
+                )
+                .await??;
+                timeout(
+                    BOUNDED_RESUME_TIMEOUT,
+                    app.read_stream_until_matching_notification(
+                        "pressure child completed",
+                        |notification| {
+                            notification.method == "turn/completed"
+                                && notification.params.as_ref().is_some_and(|params| {
+                                    params["threadId"] != root.id && params["threadId"] != id
+                                })
+                        },
+                    ),
+                )
+                .await??;
+                app.wait_for_matching_json_log_event(
+                    "the child was evicted by agent residency",
+                    |event| {
+                        event["fields"]["message"] == "resident agent evicted"
+                            && event["fields"]["thread_id"] == id
+                            && event["fields"]["inherited_default_secondaries"] == 1
+                    },
+                    DEFAULT_READ_TIMEOUT,
+                )
+                .await?;
+                let loaded: ThreadLoadedListResponse = app
+                    .request(|request_id| ClientRequest::ThreadLoadedList {
+                        request_id,
+                        params: ThreadLoadedListParams::default(),
+                    })
+                    .await?;
+                assert!(
+                    !loaded.data.contains(&id),
+                    "evicted child must not be loaded"
+                );
+            } else {
+                let unsubscribed: ThreadUnsubscribeResponse = app
+                    .request(|request_id| ClientRequest::ThreadUnsubscribe {
+                        request_id,
+                        params: ThreadUnsubscribeParams {
+                            thread_id: id.clone(),
+                        },
+                    })
+                    .await?;
+                assert_eq!(unsubscribed.status, ThreadUnsubscribeStatus::Unsubscribed);
+                let closed: ThreadClosedNotification =
+                    timeout(DEFAULT_READ_TIMEOUT, app.read_notification("thread/closed")).await??;
+                assert_eq!(closed.thread_id, id);
+            }
+        }
+    }
+    anyhow::ensure!(
+        requests.process_starts.load(Ordering::Relaxed) >= 3,
+        "fresh and resumed child commands did not run"
+    );
+    stop.send(()).expect("executor active");
+    timeout(DEFAULT_READ_TIMEOUT, executor).await???;
     Ok(())
 }
 
@@ -3745,6 +4305,10 @@ enum InstructionDiscoveryExecutor {
         source: PathUri,
         process_call_id: &'static str,
     },
+    ReadyWithAnyProcess {
+        source: PathUri,
+        instructions: Arc<std::sync::Mutex<String>>,
+    },
     HeldMetadata {
         source: PathUri,
         gate: Arc<Semaphore>,
@@ -3764,7 +4328,9 @@ struct InstructionDiscoveryRequests {
     stalled_metadata_seen: Notify,
     metadata_released: Notify,
     instruction_reads: AtomicUsize,
+    instruction_contents: std::sync::Mutex<Vec<String>>,
     process_starts: AtomicUsize,
+    process_commands: std::sync::Mutex<Vec<String>>,
     allow_repeated_instruction_reads: AtomicBool,
 }
 
@@ -3782,11 +4348,13 @@ async fn serve_instruction_discovery_executor(
     let instruction_path = match &executor {
         InstructionDiscoveryExecutor::Ready { source, .. }
         | InstructionDiscoveryExecutor::ReadyWithProcess { source, .. }
+        | InstructionDiscoveryExecutor::ReadyWithAnyProcess { source, .. }
         | InstructionDiscoveryExecutor::HeldMetadata { source, .. }
         | InstructionDiscoveryExecutor::Recoverable { source, .. } => serde_json::to_value(source)?,
         InstructionDiscoveryExecutor::Stalled => serde_json::Value::Null,
     };
     let mut metadata_was_held = false;
+    let mut process_outputs = std::collections::HashMap::<String, String>::new();
     loop {
         let request = tokio::select! {
             biased;
@@ -3799,6 +4367,7 @@ async fn serve_instruction_discovery_executor(
         let stalled = match &executor {
             InstructionDiscoveryExecutor::Ready { .. } => false,
             InstructionDiscoveryExecutor::ReadyWithProcess { .. } => false,
+            InstructionDiscoveryExecutor::ReadyWithAnyProcess { .. } => false,
             InstructionDiscoveryExecutor::HeldMetadata { .. } => false,
             InstructionDiscoveryExecutor::Stalled => true,
             InstructionDiscoveryExecutor::Recoverable { recovered, .. } => {
@@ -3821,11 +4390,17 @@ async fn serve_instruction_discovery_executor(
                     gate.acquire().await?.forget();
                     requests.metadata_released.notify_one();
                 }
+                let length = match &executor {
+                    InstructionDiscoveryExecutor::ReadyWithAnyProcess { instructions, .. } => {
+                        instructions.lock().unwrap().len()
+                    }
+                    _ => AGENTS_INSTRUCTIONS.len(),
+                };
                 json!({
                 "isDirectory": false,
                 "isFile": is_instruction_path,
                 "isSymlink": false,
-                "size": if is_instruction_path { AGENTS_INSTRUCTIONS.len() } else { 0 },
+                "size": if is_instruction_path { length } else { 0 },
                 "createdAtMs": 0,
                 "modifiedAtMs": 0,
                 })
@@ -3846,7 +4421,18 @@ async fn serve_instruction_discovery_executor(
                         ),
                     "unexpected second read of the same AGENTS.md"
                 );
-                json!({"dataBase64": BASE64_STANDARD.encode(AGENTS_INSTRUCTIONS)})
+                let contents = match &executor {
+                    InstructionDiscoveryExecutor::ReadyWithAnyProcess { instructions, .. } => {
+                        instructions.lock().unwrap().clone()
+                    }
+                    _ => AGENTS_INSTRUCTIONS.to_string(),
+                };
+                requests
+                    .instruction_contents
+                    .lock()
+                    .unwrap()
+                    .push(contents.clone());
+                json!({"dataBase64": BASE64_STANDARD.encode(contents)})
             }
             Some("environmentConfig/read") if stalled => {
                 anyhow::bail!("unexpected MCP discovery on the stalled executor: {request}")
@@ -3863,20 +4449,51 @@ async fn serve_instruction_discovery_executor(
                     }
                     | InstructionDiscoveryExecutor::HeldMetadata {
                         process_call_id, ..
-                    } => process_call_id,
+                    } => Some(process_call_id),
+                    InstructionDiscoveryExecutor::ReadyWithAnyProcess { .. } => None,
                     _ => anyhow::bail!("unexpected process/start: {request}"),
                 };
-                anyhow::ensure!(request["params"]["metadata"]["toolCallId"] == *process_call_id);
+                if let Some(process_call_id) = process_call_id {
+                    anyhow::ensure!(
+                        request["params"]["metadata"]["toolCallId"] == *process_call_id
+                    );
+                }
                 requests.process_starts.fetch_add(1, Ordering::Relaxed);
+                let command = request["params"]["argv"].to_string();
+                requests
+                    .process_commands
+                    .lock()
+                    .unwrap()
+                    .push(command.clone());
                 let process_id = &request["params"]["processId"];
-                for message in [
+                let mut messages = Vec::new();
+                let output = if matches!(
+                    &executor,
+                    InstructionDiscoveryExecutor::ReadyWithAnyProcess { .. }
+                ) {
+                    let marker = ["fresh_child_ok", "resumed_child_ok"]
+                        .into_iter()
+                        .find(|marker| command.contains(marker))
+                        .unwrap_or("parent_ok");
+                    process_outputs
+                        .insert(process_id.as_str().unwrap().to_string(), marker.to_string());
+                    messages.push(json!({"method": "process/output", "params": {
+                        "processId": process_id, "seq": 1, "stream": "stdout", "chunk": BASE64_STANDARD.encode(marker),
+                    }}));
+                    true
+                } else {
+                    false
+                };
+                let exit_seq = if output { 2 } else { 1 };
+                messages.extend([
                     json!({"method": "process/exited", "params": {
-                        "processId": process_id, "seq": 1, "exitCode": 0,
+                        "processId": process_id, "seq": exit_seq, "exitCode": 0,
                     }}),
                     json!({"method": "process/closed", "params": {
-                        "processId": process_id, "seq": 2,
+                        "processId": process_id, "seq": exit_seq + 1,
                     }}),
-                ] {
+                ]);
+                for message in messages {
                     websocket
                         .send(Message::Text(message.to_string().into()))
                         .await?;
@@ -3887,11 +4504,23 @@ async fn serve_instruction_discovery_executor(
                 if matches!(
                     &executor,
                     InstructionDiscoveryExecutor::ReadyWithProcess { .. }
+                        | InstructionDiscoveryExecutor::ReadyWithAnyProcess { .. }
                         | InstructionDiscoveryExecutor::HeldMetadata { .. }
                 ) =>
             {
+                let process_id = request["params"]["processId"].as_str().unwrap_or_default();
+                let output = process_outputs.get(process_id);
+                let after_seq = request["params"]["afterSeq"].as_u64().unwrap_or(0);
+                let chunks = output
+                    .filter(|_| after_seq < 1)
+                    .map(|output| {
+                        vec![json!({
+                            "seq": 1, "stream": "stdout", "chunk": BASE64_STANDARD.encode(output),
+                        })]
+                    })
+                    .unwrap_or_default();
                 json!({
-                    "chunks": [], "nextSeq": 3, "exited": true, "exitCode": 0, "closed": true, "failure": null,
+                    "chunks": chunks, "nextSeq": if output.is_some() { 4 } else { 3 }, "exited": true, "exitCode": 0, "closed": true, "failure": null,
                 })
             }
             _ => {
