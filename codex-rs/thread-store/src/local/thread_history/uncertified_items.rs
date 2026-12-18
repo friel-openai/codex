@@ -2883,6 +2883,8 @@ pub(super) struct SourceItemAnchor {
     pub(super) owner: ThreadId,
     pub(super) turn_id: String,
     pub(super) item_id: String,
+    /// Encoded event payload bytes, used only to plan batches. The scan checks actual bytes.
+    pub(super) payload_bytes: usize,
 }
 
 /// Which item payloads a verified source page needs in memory. The scan still
@@ -2957,13 +2959,17 @@ tokio::task_local! {
     pub(super) static TEST_SUMMARY_SOURCE_LIMIT: usize;
 }
 
-fn check_summary_source_size(bytes: usize) -> io::Result<()> {
+pub(super) fn summary_source_limit() -> usize {
     let limit = MAX_SUMMARY_SOURCE_BYTES;
     #[cfg(test)]
     let limit = TEST_SUMMARY_SOURCE_LIMIT
         .try_with(|bound| limit.min(*bound))
         .unwrap_or(limit);
-    if bytes > limit {
+    limit
+}
+
+fn check_summary_source_size(bytes: usize) -> io::Result<()> {
+    if bytes > summary_source_limit() {
         return Err(io::Error::new(
             io::ErrorKind::OutOfMemory,
             SUMMARY_SOURCE_SIZE_LIMIT_ERROR,
@@ -3826,6 +3832,7 @@ fn scan_source(
                     owner: segment.thread_id(),
                     turn_id: turn.to_string(),
                     item_id: item.id.into_owned(),
+                    payload_bytes: record.payload.get().len(),
                 });
             }
             if header.kind == "item_completed" {
