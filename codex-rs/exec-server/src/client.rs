@@ -181,6 +181,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(10);
 const ENVIRONMENT_INFO_TIMEOUT: Duration = Duration::from_secs(30);
 const ENVIRONMENT_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+const WORKER_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 // The executor may be handling other stops on the same connection.
 const STOP_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 const PROCESS_EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -584,7 +585,20 @@ impl LazyRemoteExecServerClient {
             }
         };
         // Every callable client is probed so callers never receive a cached health result.
-        match client.environment_status().await {
+        let worker = self.can_check_worker_connection();
+        let status = if worker {
+            client
+                .environment_status_with_timeout(WORKER_STATUS_TIMEOUT)
+                .await
+        } else {
+            client.environment_status().await
+        };
+        if worker && self.worker_registration(&client).is_err() {
+            return crate::EnvironmentObservedStatus::Disconnected {
+                error: bound_transport_unavailable().to_string(),
+            };
+        }
+        match status {
             Ok(_) => crate::EnvironmentObservedStatus::Ready,
             Err(error) => crate::EnvironmentObservedStatus::Disconnected {
                 error: error.to_string(),
@@ -1281,18 +1295,37 @@ impl ExecServerClient {
     }
 
     pub async fn environment_status(&self) -> Result<EnvironmentStatus, ExecServerError> {
-        // Health checks only reuse an existing RPC connection and never initiate recovery.
+        self.environment_status_with_timeout(ENVIRONMENT_STATUS_TIMEOUT)
+            .await
+    }
+
+    async fn environment_status_with_timeout(
+        &self,
+        deadline: Duration,
+    ) -> Result<EnvironmentStatus, ExecServerError> {
+        // Health checks never start recovery. Include queue admission in the
+        // deadline: a stalled writer might never accept the status request.
         let rpc_client = self.rpc_client_without_recovery()?;
-        self.map_operation_result(
-            self.call_on_transport(
-                &rpc_client,
-                ENVIRONMENT_STATUS_METHOD,
-                &(),
-                Some(ENVIRONMENT_STATUS_TIMEOUT),
-                /*dispatched*/ None,
-            )
-            .await,
-        )
+        self.read_current_metadata(&rpc_client, ENVIRONMENT_STATUS_METHOD, deadline)
+            .await
+    }
+
+    async fn read_current_metadata<T: serde::de::DeserializeOwned>(
+        &self,
+        rpc: &Arc<RpcClient>,
+        method: &str,
+        deadline: Duration,
+    ) -> Result<T, ExecServerError> {
+        let result = timeout(deadline, self.call_rpc(rpc, method, &()))
+            .await
+            .map_err(|_| ExecServerError::RpcTimedOut {
+                method: method.to_owned(),
+                timeout: deadline,
+            })??;
+        if !Arc::ptr_eq(rpc, &self.rpc_client_without_recovery()?) {
+            return Err(bound_transport_unavailable());
+        }
+        Ok(result)
     }
 
     pub async fn discover_capability_roots(
@@ -2318,13 +2351,23 @@ impl Session {
 
     pub(crate) async fn write(&self, chunk: Vec<u8>) -> Result<WriteResponse, ExecServerError> {
         self.client.check_bound_transport()?;
-        let write_id = self.state.next_write_id();
+        let params = WriteParams {
+            process_id: self.process_id.clone(),
+            chunk: chunk.into(),
+            write_id: self.state.next_write_id(),
+        };
         loop {
-            match self
-                .client
-                .write(&self.process_id, chunk.clone(), write_id.clone())
-                .await
-            {
+            let result = match self.client.rpc_client().await {
+                Ok(rpc) => {
+                    let result = self.client.call_rpc(&rpc, EXEC_WRITE_METHOD, &params).await;
+                    if rpc.stdin_retry_revoked() {
+                        return result;
+                    }
+                    result
+                }
+                Err(error) => Err(error),
+            };
+            match result {
                 Ok(response) => return Ok(response),
                 Err(error) if self.client.bound_transport.is_some() => return Err(error),
                 Err(error)
@@ -5536,6 +5579,7 @@ mod tests {
         server.await.expect("server task should finish");
     }
 
+    mod cache_recovery_tests;
     mod config_timeout_tests;
     mod file_open_tests;
     mod network_policy_tests;
