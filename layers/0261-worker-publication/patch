@@ -1,0 +1,605 @@
+diff --git a/codex-rs/codex-mcp/src/binding.rs b/codex-rs/codex-mcp/src/binding.rs
+index 4fed5d1d0a14e80885785f7b1691f88f561af1dc..e354abff13cdf7497ba08dd2d1b2f5f943a3e001 100644
+--- a/codex-rs/codex-mcp/src/binding.rs
++++ b/codex-rs/codex-mcp/src/binding.rs
+@@ -141,30 +141,45 @@ impl McpBinding {
+         required_plugins_present: bool,
+         allow_optional_target: bool,
+     ) -> Result<()> {
++        Self::validate_target_requirements(
++            &self.config,
++            &self.connections,
++            target_environment_id,
++            required_names,
++            required_plugins_present,
++            allow_optional_target,
++        )?;
++        self.connections.validate_required_servers().await
++    }
++
++    /// Worker publication and step bindings must enforce the same catalog rules.
++    pub(crate) fn validate_target_requirements(
++        config: &McpConfig,
++        connections: &McpConnectionSet,
++        target_environment_id: &str,
++        required_names: &[String],
++        required_plugins_present: bool,
++        allow_optional_target: bool,
++    ) -> Result<()> {
++        let catalog = &config.mcp_server_catalog;
+         anyhow::ensure!(
+             !required_plugins_present,
+             "plugin requirements need a complete target projection"
+         );
+         anyhow::ensure!(
+-            self.config.mcp_server_catalog.conflicts().is_empty(),
++            catalog.conflicts().is_empty(),
+             "conflicting MCP registrations prevent selected-worker admission"
+         );
+         anyhow::ensure!(
+             allow_optional_target
+-                || !self
+-                    .config
+-                    .mcp_server_catalog
+-                    .has_registration_for_environment(target_environment_id),
++                || !catalog.has_registration_for_environment(target_environment_id),
+             "configured MCP server targets the selected executor"
+         );
+         anyhow::ensure!(
+-            !self
+-                .config
+-                .mcp_server_catalog
+-                .has_required_registration_for_environment(target_environment_id),
++            !catalog.has_required_registration_for_environment(target_environment_id),
+             "required target MCP server needs separate admission"
+         );
+-        for (key, server) in self.config.mcp_server_catalog.servers() {
++        for (key, server) in catalog.servers() {
+             let config = server.config();
+             anyhow::ensure!(
+                 config.environment_id != target_environment_id || !config.required,
+@@ -175,30 +190,26 @@ impl McpBinding {
+                 "required MCP server is disabled or targets an executor"
+             );
+             anyhow::ensure!(
+-                !config.required || self.connections.has_required_registration(key),
++                !config.required || connections.has_required_registration(key),
+                 "required MCP server is absent from the current connection set"
+             );
+         }
+         for name in required_names {
+-            let key = self
+-                .config
+-                .mcp_server_catalog
++            let key = catalog
+                 .resolve_server_name(name)
+                 .ok_or_else(|| anyhow::anyhow!("required MCP server `{name}` is absent"))?;
+-            let config = self
+-                .config
+-                .mcp_server_catalog
++            let config = catalog
+                 .server(key)
+                 .expect("resolved server has a registration")
+                 .config();
+             anyhow::ensure!(
+                 config.enabled
+                     && config.is_local_environment()
+-                    && self.connections.has_required_registration(key),
++                    && connections.has_required_registration(key),
+                 "required MCP server `{name}` is not an initialized local registration"
+             );
+         }
+-        self.connections.validate_required_servers().await
++        Ok(())
+     }
+
+     pub fn plugins_available(&self) -> bool {
+diff --git a/codex-rs/codex-mcp/src/runtime.rs b/codex-rs/codex-mcp/src/runtime.rs
+index f9ad7df77675aabb1ffd7e58b6f13db4dd8e8dff..1cd732750ff0be5f20aabd3e451a15b84b7ab5b5 100644
+--- a/codex-rs/codex-mcp/src/runtime.rs
++++ b/codex-rs/codex-mcp/src/runtime.rs
+@@ -464,6 +464,61 @@ impl McpRuntime {
+         reservation: &McpPublicationReservation,
+         binding: &McpBinding,
+         complete: impl FnOnce() -> bool,
++    ) -> bool {
++        self.with_current_reservation(reservation, || {
++            self.is_current_binding(binding) && complete()
++        })
++    }
++
++    /// Validate the exact publication without capturing a model tool catalog.
++    /// Optional startup belongs to the model's grace period, not worker admission.
++    /// The callback runs under the publication lock and must not re-enter this runtime.
++    pub async fn complete_worker_publication(
++        &self,
++        reservation: &McpPublicationReservation,
++        optional_only_targets: &[&str],
++        complete: impl FnOnce() -> bool,
++    ) -> bool {
++        let current = self.current.load_full();
++        let Some(config) = current.config.as_ref() else {
++            return false;
++        };
++        let is_current = || {
++            !current.shutting_down.load(Ordering::Acquire)
++                && Arc::ptr_eq(&current, &self.current.load_full())
++        };
++        if !self.with_current_reservation(reservation, is_current) {
++            return false;
++        }
++        for target in optional_only_targets {
++            if McpBinding::validate_target_requirements(
++                config,
++                &current.connections,
++                target,
++                &[],
++                /*required_plugins_present*/ false,
++                /*allow_optional_target*/ true,
++            )
++            .is_err()
++            {
++                return false;
++            }
++        }
++        if current
++            .connections
++            .validate_required_servers()
++            .await
++            .is_err()
++        {
++            return false;
++        }
++        self.with_current_reservation(reservation, || is_current() && complete())
++    }
++
++    fn with_current_reservation(
++        &self,
++        reservation: &McpPublicationReservation,
++        complete: impl FnOnce() -> bool,
+     ) -> bool {
+         let generation = self
+             .catalog_publication
+@@ -471,7 +526,7 @@ impl McpRuntime {
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         Arc::ptr_eq(&self.publication_identity, &reservation.runtime_identity)
+             && *generation == reservation.generation
+-            && self.is_current_binding(binding)
++            && !reservation.dispatch.is_revoked()
+             && complete()
+     }
+
+diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
+index 37fd20f4ee933ebfba4292fefd3484ca505dcaac..ad7bd45516b897bda0e9596bf2d707e64bef5927 100644
+--- a/codex-rs/core/src/session/mcp_runtime.rs
++++ b/codex-rs/core/src/session/mcp_runtime.rs
+@@ -818,46 +818,40 @@ impl Session {
+             return McpPublishOutcome::NotPublished;
+         }
+         if !pending_recoveries.is_empty() {
+-            let binding = tokio::time::timeout(
++            let Some(reservation) = completion_reservation.as_ref() else {
++                revoke_unpublished();
++                return McpPublishOutcome::NotPublished;
++            };
++            let optional_only_targets = pending_recoveries
++                .iter()
++                .filter(|(_, recovery)| recovery.requires_empty_mcp())
++                .map(|(id, _)| id.as_str())
++                .collect::<Vec<_>>();
++            let Ok(valid) = tokio::time::timeout(
+                 crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET,
+-                async {
+-                    let binding = self
+-                        .services
+-                        .mcp_runtime
+-                        .current_binding()
+-                        .await
+-                        .ok_or_else(|| anyhow::anyhow!("MCP binding is unavailable"))?;
+-                    for (environment_id, recovery) in &pending_recoveries {
+-                        if recovery.requires_empty_mcp() {
+-                            binding
+-                                .validate_optional_target_recovery(environment_id, &[], false)
+-                                .await?;
+-                        }
+-                    }
+-                    anyhow::ensure!(
+-                        self.services.mcp_runtime.is_current_binding(&binding),
+-                        "MCP binding changed during selected-worker validation"
+-                    );
+-                    Ok::<_, anyhow::Error>(binding)
+-                },
++                self.services.mcp_runtime.complete_worker_publication(
++                    reservation,
++                    &optional_only_targets,
++                    || {
++                        self.mcp_refresh.with_no_pending(|| {
++                            for (_, recovery) in &pending_recoveries {
++                                recovery.complete_initial_mcp_publication();
++                            }
++                            true
++                        })
++                    },
++                ),
+             )
+             .await
+-            .ok()
+-            .and_then(Result::ok);
+-            let valid = binding.is_some_and(|binding| {
+-                completion_reservation.as_ref().is_some_and(|reservation| {
+-                    self.services
+-                        .mcp_runtime
+-                        .with_reserved_binding(reservation, &binding, || {
+-                            self.mcp_refresh.with_no_pending(|| {
+-                                for (_, recovery) in &pending_recoveries {
+-                                    recovery.complete_initial_mcp_publication();
+-                                }
+-                                true
+-                            })
+-                        })
+-                })
+-            });
++            else {
++                // Required startup can outlast discovery. Let the guard retire
++                // the view for fresh verification only if this publication was
++                // not already superseded while waiting for validation.
++                if reservation.dispatch_admission().is_revoked() {
++                    revoke_unpublished();
++                }
++                return McpPublishOutcome::NotPublished;
++            };
+             if !valid {
+                 revoke_unpublished();
+                 return McpPublishOutcome::NotPublished;
+diff --git a/codex-rs/core/src/session/worker_reissue_tests.rs b/codex-rs/core/src/session/worker_reissue_tests.rs
+index c8235db35cbab03296b07d0a72f7cb45e870376d..0b802f9e5fd63e78c6477598a8db60ce40b378ed 100644
+--- a/codex-rs/core/src/session/worker_reissue_tests.rs
++++ b/codex-rs/core/src/session/worker_reissue_tests.rs
+@@ -36,6 +36,14 @@ use tokio_tungstenite::tungstenite::Message;
+ use tokio_util::sync::CancellationToken;
+ use tokio_util::task::AbortOnDropHandle;
+
++/// Only required servers are released. Optional startup never answers.
++#[derive(Debug, Clone, Copy, PartialEq)]
++enum DelayedServer {
++    Optional,
++    Required,
++    Rejected,
++}
++
+ /// A loopback worker that can lose its connection during an instruction read.
+ #[derive(Default)]
+ struct Worker {
+@@ -43,6 +51,8 @@ struct Worker {
+     connections: AtomicUsize,
+     hold_next_read: AtomicBool,
+     hold_config_read: AtomicBool,
++    delayed_server: OnceLock<DelayedServer>,
++    http_requests: AtomicUsize,
+     discovery_v2: AtomicBool,
+     inventory_reads: AtomicUsize,
+     reading: Notify,
+@@ -103,12 +113,64 @@ impl Worker {
+                                 worker.reading.notify_one();
+                                 worker.resume_read.notified().await;
+                             }
++                            let mut layers = Vec::new();
++                            if let Some(server) = worker.delayed_server.get() {
++                                let required = *server != DelayedServer::Optional;
++                                layers.push(json!({
++                                    "source": "test",
++                                    "baseDir": "file:///codex-home",
++                                    "toml": format!("[mcp_servers.deferred]\nurl='http://127.0.0.1:9'\nrequired={required}\nstartup_timeout_sec=60")
++                                }));
++                            }
+                             json!({"result": {
+                                 "codexHomeDir": "file:///codex-home",
+-                                "config": {"layers": [], "cloudInsertionIndex": 0},
++                                "config": {"layers": layers, "cloudInsertionIndex": layers.len()},
+                                 "requirements": {"layers": [], "cloudInsertionIndex": 0}
+                             }})
+                         }
++                        "http/request" => {
++                            let server = *worker.delayed_server.get().unwrap();
++                            let first = worker.http_requests.fetch_add(1, Ordering::SeqCst) == 0;
++                            if server == DelayedServer::Optional {
++                                // Withhold only the MCP response. The same worker must
++                                // still be able to read instructions and run commands.
++                                worker.reading.notify_one();
++                                continue;
++                            }
++                            if first {
++                                worker.reading.notify_one();
++                                worker.resume_read.notified().await;
++                                instructions.push_str(" revised");
++                            }
++                            let params = &request["params"];
++                            let (status, body) = mcp_response(params, server);
++                            let stream = params["streamResponse"].as_bool().unwrap_or(false);
++                            let encoded = BASE64_STANDARD.encode(body);
++                            let reply = json!({"id": request_id, "result": {
++                                "status": status, "headers": [{"name":"content-type","value":"application/json"}],
++                                "bodyBase64": if stream { "" } else { &encoded }
++                            }});
++                            if socket
++                                .send(Message::Text(reply.to_string().into()))
++                                .await
++                                .is_err()
++                            {
++                                break;
++                            }
++                            if stream {
++                                let done = json!({"method": "http/request/bodyDelta", "params": {
++                                    "requestId": params["requestId"], "seq": 1, "done": true, "deltaBase64": encoded
++                                }});
++                                if socket
++                                    .send(Message::Text(done.to_string().into()))
++                                    .await
++                                    .is_err()
++                                {
++                                    break;
++                                }
++                            }
++                            continue;
++                        }
+                         "fs/getMetadata" if agents_md => json!({"result": {
+                             "isDirectory": false, "isFile": true, "isSymlink": false,
+                             "size": instructions.len(), "createdAtMs": 0, "modifiedAtMs": 0
+@@ -189,6 +251,32 @@ impl Worker {
+     }
+ }
+
++fn mcp_response(params: &Value, server: DelayedServer) -> (u16, Vec<u8>) {
++    if params["method"] != "POST" {
++        return (405, Vec::new());
++    }
++    let bytes = BASE64_STANDARD
++        .decode(params["bodyBase64"].as_str().unwrap())
++        .unwrap();
++    let call: Value = serde_json::from_slice(&bytes).unwrap();
++    let reply = match call["method"].as_str().unwrap() {
++        "initialize" if server == DelayedServer::Rejected => {
++            json!({"error": {"code": -32603, "message": "startup rejected"}})
++        }
++        "initialize" => json!({"result": {
++            "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
++            "serverInfo": {"name": "test", "version": "1"}
++        }}),
++        "tools/list" => json!({"result": {"tools": []}}),
++        "notifications/initialized" => return (202, Vec::new()),
++        method => panic!("unexpected MCP request {method}"),
++    };
++    let mut response = reply;
++    response["jsonrpc"] = json!("2.0");
++    response["id"] = call["id"].clone();
++    (200, serde_json::to_vec(&response).unwrap())
++}
++
+ async fn request(
+     session: &Arc<Session>,
+     turn: &Arc<TurnContext>,
+@@ -706,6 +794,224 @@ async fn two_workers_after_cancelled_prewarm(change_policy: bool) {
+     finish.notify_one();
+ }
+
++/// Events while the MCP server on the second worker is still starting.
++#[derive(Clone, Copy, PartialEq)]
++enum BindingChange {
++    AlwaysSlowOptional,
++    RequiredRejected,
++    Unchanged,
++    Policy,
++    Registration,
++    Superseded,
++    ReservationLost,
++}
++
++#[test_case::test_case(BindingChange::AlwaysSlowOptional; "slow_optional_does_not_block_either_worker")]
++#[test_case::test_case(BindingChange::RequiredRejected; "required_worker_server_rejected")]
++#[test_case::test_case(BindingChange::Unchanged; "retry_both_after_timeout")]
++#[test_case::test_case(BindingChange::Policy; "policy_pending_at_timeout")]
++#[test_case::test_case(BindingChange::Registration; "registration_replaced_before_retry")]
++#[test_case::test_case(BindingChange::Superseded; "binding_replaced_before_timeout")]
++#[test_case::test_case(BindingChange::ReservationLost; "reservation_lost_at_timeout")]
++#[tokio::test]
++async fn worker_publication_deadline(change: BindingChange) {
++    let budget = crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
++    let grace = budget * 2;
++    let (session, turn) = make_session_and_context_with_config(|config| {
++        config.ephemeral = true;
++        config.active_project.trust_level = Some(TrustLevel::Trusted);
++        config.mcp_optional_startup_grace = grace;
++        config
++            .permissions
++            .approval_policy
++            .set(AskForApproval::Never)
++            .unwrap();
++    })
++    .await;
++    let session = Arc::new(session);
++    let turn = Arc::new(turn);
++    let ids = ["first", "second"];
++    let workers = ids.map(|_| Arc::new(Worker::default()));
++    let mut servers = Vec::new();
++    let mut selections = session.configured_environment_selections().await;
++    for (id, worker) in ids.into_iter().zip(&workers) {
++        servers.push(worker.register(&session, id).await);
++        selections.push(TurnEnvironmentSelection {
++            environment_id: id.into(),
++            ..selections[0].clone()
++        });
++    }
++    let finish = begin_selected_turn(&session, &turn, &mut selections, /*cold_resume*/ false).await;
++    let cancelled = CancellationToken::new();
++    let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
++    let starts = || {
++        workers
++            .each_ref()
++            .map(|worker| worker.starts.load(Ordering::SeqCst))
++    };
++    let initial = capture().await.unwrap();
++    let notice = request(&session, &turn, &initial, "first")
++        .await
++        .unwrap_err();
++    assert!(
++        notice.contains("is verified. The command was not run"),
++        "{notice}"
++    );
++    let step = capture().await.unwrap();
++    request(&session, &turn, &step, "first").await.unwrap();
++    let server = match change {
++        BindingChange::AlwaysSlowOptional => DelayedServer::Optional,
++        BindingChange::RequiredRejected => DelayedServer::Rejected,
++        _ => DelayedServer::Required,
++    };
++    workers[1].delayed_server.set(server).unwrap();
++    let notice = request(&session, &turn, &step, "second").await.unwrap_err();
++    assert!(
++        notice.contains("is verified. The command was not run"),
++        "{notice}"
++    );
++    let old = session.services.turn_environments.snapshot_now();
++    let handles = ids.map(|id| old.resolve_env(Some(id)).unwrap());
++    let runtime = &session.services.mcp_runtime;
++    if change == BindingChange::AlwaysSlowOptional {
++        session.refresh_mcp_if_dirty().await;
++        assert!(!session.mcp_refresh.is_pending());
++        for handle in handles {
++            assert!(handle.environment().check_connected_view().is_ok());
++        }
++        // Worker admission must not populate the model binding cache or
++        // consume the optional startup grace on behalf of a model request.
++        let binding = runtime.current_binding();
++        tokio::pin!(binding);
++        tokio::select! {
++            _ = workers[1].reading.notified() => {}
++            _ = &mut binding => panic!("model did not wait for optional startup"),
++        }
++        assert!(futures::poll!(binding.as_mut()).is_pending());
++        tokio::time::pause();
++        tokio::time::advance(budget + std::time::Duration::from_millis(1)).await;
++        assert!(futures::poll!(binding.as_mut()).is_pending());
++        tokio::time::advance(budget).await;
++        tokio::time::timeout(std::time::Duration::from_millis(50), binding)
++            .await
++            .expect("model must honor its own grace")
++            .expect("current model binding");
++        tokio::time::resume();
++        let fresh = capture().await.unwrap();
++        assert_eq!(starts(), [1, 0]);
++        let instructions = fresh.loaded_agents_md.as_ref().unwrap().text();
++        for id in ["second", "first"] {
++            assert_eq!(
++                instructions
++                    .matches(&format!("instructions for {id}"))
++                    .count(),
++                1
++            );
++            request(&session, &turn, &fresh, id).await.unwrap();
++        }
++        assert_eq!(starts(), [2, 1]);
++        finish.notify_one();
++        return;
++    }
++    let started = tokio::time::Instant::now();
++    let refresh = session.refresh_mcp_if_dirty();
++    tokio::pin!(refresh);
++    tokio::select! {
++        _ = workers[1].reading.notified() => {}
++        _ = &mut refresh => panic!("refresh did not wait for required server startup"),
++    }
++    assert!(futures::poll!(refresh.as_mut()).is_pending());
++    let pending = runtime.current_config().unwrap();
++    assert!(
++        pending
++            .mcp_server_catalog
++            .has_required_registration_for_environment("second")
++    );
++    if change == BindingChange::Superseded {
++        // Replace the binding without a pending policy change. A stale binding
++        // must fail validation even if both registrations are still current.
++        let replacement = super::super::publish(&session, &initial.environments);
++        assert!(matches!(
++            replacement.await.unwrap(),
++            crate::session::mcp_runtime::McpPublishOutcome::Published
++        ));
++        assert!(!Arc::ptr_eq(&pending, &runtime.current_config().unwrap()));
++    }
++    if matches!(
++        change,
++        BindingChange::Superseded | BindingChange::RequiredRejected
++    ) {
++        workers[1].resume_read.notify_one();
++        tokio::time::timeout(budget, refresh)
++            .await
++            .expect("rejection must precede the deadline");
++        assert!(started.elapsed() < budget);
++    } else {
++        if change == BindingChange::Policy {
++            session.mark_mcp_runtime_dirty(crate::McpRefreshReason::McpConfigReloaded);
++        } else if change == BindingChange::ReservationLost {
++            // A successor can reserve publication without publishing its own
++            // binding yet. The old HTTP request remains pending in this case.
++            runtime.reserve_publication_if(|| true).unwrap();
++            assert!(Arc::ptr_eq(&pending, &runtime.current_config().unwrap()));
++        }
++        assert!(futures::poll!(refresh.as_mut()).is_pending());
++        // The required server has not returned an acceptance or rejection.
++        tokio::time::pause();
++        tokio::time::advance(budget + std::time::Duration::from_millis(1)).await;
++        tokio::time::timeout(std::time::Duration::from_millis(50), refresh)
++            .await
++            .expect("the worker deadline must precede the server startup timeout");
++        tokio::time::resume();
++        workers[1].resume_read.notify_one();
++    }
++    assert!(
++        session
++            .mcp_refresh
++            .has_pending_reason(crate::McpRefreshReason::PreviousRefreshUnpublished)
++    );
++    for handle in handles {
++        assert!(handle.environment().check_connected_view().is_err());
++    }
++    if change == BindingChange::Registration {
++        workers[1].upsert(&session, "second", "Bearer changed");
++    }
++    let step = capture().await.unwrap();
++    assert_eq!(starts(), [1, 0]);
++    for id in ["second", "first"] {
++        assert!(step.environments.resolve_env(Some(id)).is_err());
++        let notice = request(&session, &turn, &step, id).await.unwrap_err();
++        assert_eq!(starts(), [1, 0]);
++        if change != BindingChange::Unchanged {
++            assert!(notice.contains("was not admitted"), "{notice}");
++            if change == BindingChange::Registration {
++                break;
++            }
++            continue;
++        }
++        assert!(
++            notice.contains("is verified. The command was not run"),
++            "{notice}"
++        );
++    }
++    if change == BindingChange::Unchanged {
++        let fresh = capture().await.unwrap();
++        let instructions = fresh.loaded_agents_md.as_ref().unwrap().text();
++        assert!(instructions.contains("instructions for second on connection 0 revised"));
++        for id in ["second", "first"] {
++            assert_eq!(
++                instructions
++                    .matches(&format!("instructions for {id}"))
++                    .count(),
++                1
++            );
++            request(&session, &turn, &fresh, id).await.unwrap();
++        }
++        assert_eq!(starts(), [2, 1]);
++    }
++    finish.notify_one();
++}
++
+ /// Each case ends with a change that must break the right to reverify.
+ #[derive(Clone, Copy, PartialEq)]
+ enum Change {

@@ -1,0 +1,3 @@
+Keep optional MCP startup from blocking verified workers
+
+Validate required servers against the reserved runtime before admitting a worker. Leave optional startup and its grace period to the model request. After a deadline, discard the captured worker and require fresh verification. Refuse superseded publications and changes to registration or policy.
