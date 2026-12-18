@@ -100,6 +100,42 @@ async fn queued_callers_share_failure_and_the_next_successful_attempt() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn stalled_inventory_load_releases_waiting_turns_and_rejects_late_success() {
+    let entry = empty_cache_entry();
+    let (late, response) = oneshot::channel();
+    let loader = entry
+        .get_or_try_init(|| async { Ok(response.await.expect("sender retained until timeout")) });
+    tokio::pin!(loader);
+    assert!(futures::poll!(loader.as_mut()).is_pending());
+    let succeed = || async { Ok(DiscoverV2CapabilitiesResponse::default()) };
+    let mut interrupted = Box::pin(entry.get_or_try_init(succeed));
+    assert!(futures::poll!(&mut interrupted).is_pending());
+    drop(interrupted);
+    let queued = entry.get_or_try_init(succeed);
+    tokio::pin!(queued);
+    assert!(futures::poll!(queued.as_mut()).is_pending());
+
+    let (loader, queued) = tokio::time::timeout(Duration::from_secs(11), async {
+        tokio::join!(loader, queued)
+    })
+    .await
+    .expect("the loader must not hold a turn indefinitely");
+    let error = loader.expect_err("a missing inventory is not an empty inventory");
+    assert!(matches!(
+        error.as_ref(),
+        ExecServerError::RpcTimedOut { method, .. }
+            if method == crate::CAPABILITIES_DISCOVER_V2_METHOD
+    ));
+    assert!(Arc::ptr_eq(&error, &queued.expect_err("shared failure")));
+    assert!(
+        late.send(DiscoverV2CapabilitiesResponse::default())
+            .is_err()
+    );
+    advance(Duration::from_secs(1)).await;
+    entry.get_or_try_init(succeed).await.expect("fresh read");
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancellation_does_not_add_a_failure_or_cooldown() {
     let entry = empty_cache_entry();
     // Exercise cancellation both before any failure and after an expired failure.
