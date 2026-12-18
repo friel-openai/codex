@@ -397,9 +397,12 @@ async fn custom_vertex_slugs_preserve_tool_mode_response_format_and_custom_tiers
             let alias = manager
                 .get_model_info("vertex-local", &ModelsManagerConfig::default())
                 .await;
-            assert_eq!(alias.request_model.as_deref(), Some(expected_model.slug.as_str()));
-            assert_eq!(alias.tool_mode, Some(tool_mode));
-            assert_eq!(alias.use_responses_lite, use_responses_lite);
+            assert_eq!(
+                alias.request_model.as_deref(),
+                Some(expected_model.slug.as_str())
+            );
+            assert_eq!(alias.tool_mode, expected_model.tool_mode);
+            assert_eq!(alias.use_responses_lite, expected_model.use_responses_lite);
             assert_eq!(alias.apply_patch_tool_type, None);
             assert_eq!(
                 alias.origin,
