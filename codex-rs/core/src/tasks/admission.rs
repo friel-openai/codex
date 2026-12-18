@@ -7,12 +7,15 @@ use codex_async_utils::OrCancelExt;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::WarningEvent;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::host::AgentTurnAdmission;
 use crate::agent::host::AgentTurnAdmissionRequest;
 use crate::hook_environment_executor::with_environment_hooks;
 use crate::hook_runtime::record_pending_input;
+use crate::session::InputQueueEntry;
 use crate::session::SubmittedAdditionalContext;
 use crate::session::TurnInput;
 use crate::session::session::Session;
@@ -98,12 +101,11 @@ impl Session {
             .input_queue
             .take_pending_input_for_turn_state(turn_state)
             .await;
-        let model_info = context.capture_current_model_info();
         if abort_reason != Some(&TurnAbortReason::Interrupted) {
             run_hooks_and_record_input_entries(
                 self,
                 context,
-                &model_info,
+                &context.capture_current_model_info(),
                 Some(&input),
                 &pending_input,
                 PersistContext::Standard,
@@ -112,8 +114,21 @@ impl Session {
             return Ok(());
         }
 
+        self.record_interrupted_input(context, Some(&input), &pending_input)
+            .await
+    }
+
+    /// Preserve accepted messages without starting hooks or bypassing a submit hook.
+    pub(super) async fn record_interrupted_input(
+        self: &Arc<Self>,
+        context: &Arc<TurnContext>,
+        input: Option<&[TurnInput]>,
+        pending_input: &[InputQueueEntry],
+    ) -> Result<()> {
+        let model_info = context.capture_current_model_info();
         let mut input_error = None;
-        if input.is_empty() {
+        let mut warned_about_hook = false;
+        if matches!(input, Some([])) {
             run_hooks_and_record_input_entries(
                 self,
                 context,
@@ -130,8 +145,8 @@ impl Session {
         for item in recordable_inputs(
             self,
             &model_info,
-            &input,
-            &pending_input,
+            input.unwrap_or_default(),
+            pending_input,
             initial_context.as_deref(),
         ) {
             let (item, additional_context) = item?;
@@ -145,6 +160,16 @@ impl Session {
                 .execution_mode_for_event(HookEventName::UserPromptSubmit)
                 .is_some()
             {
+                if !warned_about_hook {
+                    self.send_event(
+                        context,
+                        EventMsg::Warning(WarningEvent {
+                            message: "Interrupted before UserPromptSubmit could inspect queued input. Resubmit any missing messages.".to_string(),
+                        }),
+                    )
+                    .await;
+                    warned_about_hook = true;
+                }
                 if let TurnInput::UserInput { metadata, .. } = item.as_ref()
                     && let Some(uuid) = metadata.realtime_handoff_id
                 {
