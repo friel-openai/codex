@@ -14,7 +14,10 @@ async fn continuity(
     source_items: &[RolloutItem],
 ) -> Value {
     let last_parent_message_at = source_items.iter().rev().find_map(|item| match item {
-        RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => event.completed_at,
+        RolloutItem::EventMsg {
+            event: EventMsg::TurnComplete(event),
+            ..
+        } => event.completed_at,
         _ => None,
     });
     continuity_at(session, goal_id, goal, last_parent_message_at).await
@@ -238,7 +241,7 @@ async fn supervisor_actions_preserve_snooze_history_and_goal_lifetime_counters_i
         "snooze persistence must not drop or duplicate messages"
     );
     assert!(!stored.items.iter().any(|item| matches!(item,
-        RolloutItem::EventMsg(EventMsg::Warning(warning))
+        RolloutItem::EventMsg { event: EventMsg::Warning(warning), .. }
             if warning.message.starts_with("Supervisor snoozed for ")
     )));
     let before_poll = continuity(&parent.session, &goal_id, &goal, &[]).await;

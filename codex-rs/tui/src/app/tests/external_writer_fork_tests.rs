@@ -52,13 +52,22 @@ async fn native_external_fork_fixture(
         }
         match &mut line.item {
             codex_rollout::RolloutItem::SessionMeta(meta) => meta.meta.history_base = history_base,
-            codex_rollout::RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+            codex_rollout::RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => {
                 event.turn_id = turn_id.to_string();
             }
-            codex_rollout::RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => {
+            codex_rollout::RolloutItem::EventMsg {
+                event: EventMsg::ItemCompleted(event),
+                ..
+            } => {
                 event.turn_id = turn_id.to_string();
             }
-            codex_rollout::RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => {
+            codex_rollout::RolloutItem::EventMsg {
+                event: EventMsg::TurnComplete(event),
+                ..
+            } => {
                 event.turn_id = turn_id.to_string();
             }
             _ => {}
@@ -148,7 +157,7 @@ async fn external_writer_paginated_fork_rpc_preserves_history_cutoff_and_source_
                 &app.local_settings,
                 app.config.clone(),
                 source_id,
-                app.resume_model_settings(),
+                app.resume_model_settings(&app.config),
             )
             .await?;
         let source_before = owner.thread_read(source_id, false).await?;
@@ -269,7 +278,7 @@ async fn external_writer_paginated_fork_rpc_preserves_history_cutoff_and_source_
                 &app.local_settings,
                 app.config.clone(),
                 source_id,
-                app.resume_model_settings(),
+                app.resume_model_settings(&app.config),
             )
             .await
             .expect_err("source remains owned by its original server");
@@ -296,7 +305,7 @@ async fn external_writer_paginated_fork_rpc_preserves_history_cutoff_and_source_
                 &app.local_settings,
                 app.config.clone(),
                 child_id,
-                app.resume_model_settings(),
+                app.resume_model_settings(&app.config),
             )
             .await?;
         let cold = reader.thread_read(child_id, true).await?;
@@ -343,15 +352,19 @@ async fn external_writer_paginated_fork_rpc_preserves_history_cutoff_and_source_
                 matches!(
                     item,
                     codex_rollout::RolloutItem::ResponseItem(_)
-                        | codex_rollout::RolloutItem::EventMsg(
-                            EventMsg::ItemCompleted(_) | EventMsg::TurnAborted(_)
-                        )
+                        | codex_rollout::RolloutItem::EventMsg {
+                            event: EventMsg::ItemCompleted(_) | EventMsg::TurnAborted(_),
+                            ..
+                        }
                 )
             })
             .collect::<Vec<_>>();
         let [
             codex_rollout::RolloutItem::ResponseItem(marker),
-            codex_rollout::RolloutItem::EventMsg(EventMsg::TurnAborted(aborted)),
+            codex_rollout::RolloutItem::EventMsg {
+                event: EventMsg::TurnAborted(aborted),
+                ..
+            },
         ] = activity.as_slice()
         else {
             panic!("expected only the child interruption boundary, got {activity:#?}");
@@ -369,7 +382,8 @@ async fn external_writer_paginated_fork_rpc_preserves_history_cutoff_and_source_
             .multi_agent_version
             .expect("persisted child runtime version")
         {
-            codex_protocol::protocol::MultiAgentVersion::V2 => (
+            codex_protocol::protocol::MultiAgentVersion::V2
+            | codex_protocol::protocol::MultiAgentVersion::V3 => (
                 "developer",
                 "The previous turn was interrupted on purpose. Any running unified exec processes may still be running in the background. If any tools/commands were aborted, they may have partially executed.",
             ),
