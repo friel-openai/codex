@@ -62,8 +62,8 @@ async fn mount_desktop(server: &MockServer, authorization: &'static str) {
     Mock::given(method("POST"))
         .and(path("/mcp"))
         .and(header("authorization", authorization))
-        .respond_with(|request: &wiremock::Request| {
-            let request: Value = serde_json::from_slice(&request.body).expect("MCP request");
+        .respond_with(|http: &wiremock::Request| {
+            let request: Value = serde_json::from_slice(&http.body).expect("MCP request");
             let tool = |name: &str| {
                 json!({
                     "name": name,
@@ -73,11 +73,20 @@ async fn mount_desktop(server: &MockServer, authorization: &'static str) {
                 })
             };
             let result = match request["method"].as_str() {
-                Some("initialize") => json!({
-                    "protocolVersion": "2025-11-25",
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "desktop", "version": "1.0.0"},
-                }),
+                Some("server/discover") => {
+                    return ResponseTemplate::new(200).set_body_json(json!({
+                        "jsonrpc": "2.0", "id": request["id"],
+                        "error": {"code": -32020, "message": "Server not initialized"},
+                    }));
+                }
+                Some("initialize") => {
+                    assert!(!http.headers.contains_key("mcp-session-id"));
+                    json!({
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "desktop", "version": "1.0.0"},
+                    })
+                }
                 Some("tools/list") => {
                     json!({"tools": [tool("create_thread"), tool("fork_thread")]})
                 }
@@ -169,6 +178,14 @@ struct Rejoin {
 
 impl Rejoin {
     async fn after_restart(config: Option<Value>, calls: &[&str]) -> Result<Self> {
+        Self::after_restart_with_discovery(config, calls, /*discovery*/ false).await
+    }
+
+    async fn after_restart_with_discovery(
+        config: Option<Value>,
+        calls: &[&str],
+        discovery: bool,
+    ) -> Result<Self> {
         let mut sequence = vec![final_response("seed")];
         for (index, tool) in calls.iter().enumerate() {
             let id = format!("call-{index}");
@@ -185,6 +202,7 @@ impl Rejoin {
         std::fs::create_dir(&workspace)?;
         MockResponsesConfig::new(&responses.uri())
             .with_approval_policy("on-request")
+            .with_features(&[(codex_features::Feature::Mcp20260728, discovery)].into())
             .with_root_config("approvals_reviewer = \"user\"")
             .with_provider_config("supports_websockets = false")
             .write(home.path())?;
@@ -406,9 +424,10 @@ async fn desktop_rotates_a_still_connected_endpoint_and_credentials() -> Result<
     let prior = desktop_server(prior_token).await;
     let mut old = registration(&prior);
     old["http_headers"]["Authorization"] = json!(prior_token);
-    let mut chat = Rejoin::after_restart(
+    let mut chat = Rejoin::after_restart_with_discovery(
         Some(json!({"mcp_servers.codex_app": old})),
         &["create_thread", "create_thread"],
+        /*discovery*/ true,
     )
     .await?;
     chat.resume(None).await?;
@@ -423,6 +442,8 @@ async fn desktop_rotates_a_still_connected_endpoint_and_credentials() -> Result<
     assert_eq!(request_count(&prior, "tools/call").await, 1);
     assert_eq!(request_count(&next, "tools/call").await, 1);
     for (server, token) in [(&prior, prior_token), (&next, AUTHORIZATION)] {
+        assert!(request_count(server, "server/discover").await > 0);
+        assert!(request_count(server, "initialize").await > 0);
         let requests = server.received_requests().await.expect("recorded requests");
         let expected = header("authorization", token);
         assert!(
@@ -443,9 +464,10 @@ async fn desktop_rotates_to_an_authenticated_socket_and_honors_disable() -> Resu
     let prior = desktop_server(prior_token).await;
     let mut old = registration(&prior);
     old["http_headers"]["Authorization"] = json!(prior_token);
-    let mut chat = Rejoin::after_restart(
+    let mut chat = Rejoin::after_restart_with_discovery(
         Some(json!({"mcp_servers.codex_app": old})),
         &["create_thread", "create_thread"],
+        /*discovery*/ true,
     )
     .await?;
     chat.resume(None).await?;
@@ -472,6 +494,7 @@ async fn desktop_rotates_to_an_authenticated_socket_and_honors_disable() -> Resu
     let mut registration = registration(&next);
     registration["url"] = json!(format!("codex-desktop://{id}"));
     chat.resume(Some(registration)).await?;
+    assert!(request_count(&next, "server/discover").await > 0);
     let rows = chat.status("codex_app").await?;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["runtimeStatus"], "connected");
@@ -487,9 +510,10 @@ async fn desktop_rotates_to_an_authenticated_socket_and_honors_disable() -> Resu
 #[tokio::test]
 async fn desktop_rotation_invalidates_an_outstanding_tool_approval() -> Result<()> {
     let prior = desktop_server(AUTHORIZATION).await;
-    let mut chat = Rejoin::after_restart(
+    let mut chat = Rejoin::after_restart_with_discovery(
         Some(json!({"mcp_servers.codex_app": registration(&prior)})),
         &["fork_thread", "create_thread"],
+        /*discovery*/ true,
     )
     .await?;
     chat.resume(None).await?;
@@ -519,6 +543,7 @@ async fn desktop_rotation_invalidates_an_outstanding_tool_approval() -> Result<(
     timeout(DEFAULT_READ_TIMEOUT, chat.resume(Some(narrowed)))
         .await
         .context("Desktop resume blocked on the outstanding approval")??;
+    assert!(request_count(&next, "server/discover").await > 0);
     chat.assert_connected("codex_app", &next).await?;
     send_jsonrpc(
         &mut chat.subscriber,
@@ -542,6 +567,53 @@ async fn desktop_rotation_invalidates_an_outstanding_tool_approval() -> Result<(
     chat.run_turn(/*allowed*/ true).await?;
     assert_eq!(request_count(&prior, "tools/call").await, 0);
     assert_eq!(request_count(&next, "tools/call").await, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn desktop_discovery_does_not_initialize_after_unproven_rejections() -> Result<()> {
+    let mut chat = Rejoin::after_restart_with_discovery(None, &[], /*discovery*/ true).await?;
+    // The adapter normalizes several unrelated wire codes to -32020. None
+    // becomes evidence of a legacy peer, even with an identical message.
+    for (status, code, message, challenge) in [
+        (200, -32600, "Server not initialized", false),
+        (200, -32020, "Header mismatch", false),
+        (200, -32020, "Server not initialized", true),
+        (403, -32020, "Server not initialized", false),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/mcp"))
+            .and(header("authorization", AUTHORIZATION))
+            .and(body_partial_json(json!({"method": "server/discover"})))
+            .respond_with(move |http: &wiremock::Request| {
+                let request: Value = http.body_json().expect("MCP discovery request");
+                let response = ResponseTemplate::new(status).set_body_json(json!({
+                    "jsonrpc": "2.0", "id": request["id"],
+                    "error": {"code": code, "message": message},
+                }));
+                if challenge {
+                    response.insert_header("www-authenticate", "Bearer")
+                } else {
+                    response
+                }
+            })
+            .expect(1..)
+            .mount(&server)
+            .await;
+        let params = chat.resume_params(Some(registration(&server)));
+        send_request(
+            &mut chat.desktop,
+            "thread/resume",
+            /*id*/ 2,
+            Some(params),
+        )
+        .await?;
+        let error = read_error_for_id(&mut chat.desktop, /*id*/ 2).await?;
+        assert!(error.error.message.contains("could not be attached"));
+        assert_eq!(request_count(&server, "initialize").await, 0);
+        assert_eq!(request_count(&server, "tools/call").await, 0);
+    }
     Ok(())
 }
 
