@@ -263,7 +263,7 @@ async fn exact_reader_preserves_physical_sibling_and_read_metrics() -> anyhow::R
 }
 
 #[tokio::test]
-async fn read_session_meta_line_stops_before_invalid_utf8_tail() -> anyhow::Result<()> {
+async fn metadata_and_preview_reads_stop_before_invalid_utf8_tail() -> anyhow::Result<()> {
     let home = TempDir::new()?;
     let uuid = Uuid::from_u128(16);
     let thread_id = ThreadId::from_string(&uuid.to_string())?;

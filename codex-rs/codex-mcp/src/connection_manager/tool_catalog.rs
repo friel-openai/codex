@@ -245,6 +245,7 @@ impl McpConnectionSet {
             .map(|identity| identity.catalog_revisions)
     }
 
+    #[instrument(name = "mcp.binding.catalog_revision_wait", skip_all)]
     pub(crate) async fn stable_binding_identity(
         &self,
         required_servers: &[McpServerKey],
@@ -741,6 +742,7 @@ impl McpConnectionSet {
                 ))
             },
         ))
+        .instrument(tracing::info_span!("mcp.binding.catalog_capture"))
         .await;
         let mut cacheable = true;
         for (server_name, client, server_tools, server_cacheable) in
@@ -1130,6 +1132,7 @@ impl McpConnectionSet {
                 Arc::clone(&self.tool_plugin_context),
                 tool_timeout,
             )
+            .instrument(tracing::info_span!("mcp.apps.client_ready_wait"))
             .await
             .context("failed to get client")?;
         let request_client = managed_client.clone();
