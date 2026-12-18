@@ -3405,6 +3405,7 @@ async fn paginated_writer_does_not_acknowledge_an_unsyncable_batch() -> std::io:
     let home = TempDir::new()?;
     let (socket, _peer) = UnixStream::pair()?;
     let mut state = RolloutWriterState {
+        writer_task: Arc::default(),
         writer: Some(JsonlWriter {
             file: tokio::fs::File::from_std(File::from(OwnedFd::from(socket))),
         }),
@@ -3454,6 +3455,7 @@ async fn paginated_writer_stops_after_a_full_disk_without_reopening() -> std::io
     write_paginated_rollout(&rollout_path, ThreadId::new(), &[1])?;
     let original = fs::read(&rollout_path)?;
     let mut state = RolloutWriterState {
+        writer_task: Arc::default(),
         writer: Some(JsonlWriter {
             file: tokio::fs::File::from_std(File::options().write(true).open("/dev/full")?),
         }),

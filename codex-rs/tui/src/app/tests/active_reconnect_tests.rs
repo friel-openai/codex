@@ -48,7 +48,7 @@ async fn reconnect_restores_launch_reviewer_without_a_profile_override() -> Resu
 #[tokio::test]
 async fn automatic_daemon_reconnect_rejects_changed_release_without_resuming() -> Result<()> {
     let mut app = make_test_app().await;
-    let mut session = crate::start_embedded_app_server_for_picker(&app.config).await?;
+    let session = crate::start_embedded_app_server_for_picker(&app.config).await?;
     let server = crate::daemon_identity_tests::InitializeServer::start(
         vec![Some(format!("codex/{}+other", env!("CARGO_PKG_VERSION")))],
         Vec::new(),
