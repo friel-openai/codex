@@ -1,0 +1,3 @@
+Discover skills when switching workspace during a turn
+
+Build the new skill catalog before the next model request without publishing model settings early. Keep the existing isolation and permission checks. Accept the explicit revocation diagnostic in the two registration tests while still checking that neither worker receives a command.

@@ -1,0 +1,55 @@
+diff --git a/codex-rs/app-server/tests/suite/v2/selected_environment.rs b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+index 1619be414ae11571ed4a5f0b2fccbbb3171e4186..680b39dc2e1154ce7234c9d02b16dd8f58b704d9 100644
+--- a/codex-rs/app-server/tests/suite/v2/selected_environment.rs
++++ b/codex-rs/app-server/tests/suite/v2/selected_environment.rs
+@@ -5117,6 +5117,12 @@ async fn unloading_thread_stops_optional_secondary_retries() -> Result<()> {
+ const VERIFICATION_INELIGIBLE: &str = "the current selection is not eligible for on-demand verification. No verification was attempted.";
+ const REGISTRATION_CHANGED: &str =
+     "the captured worker registration is no longer current. Fresh verification is required.";
++// A replacement can revoke verification before the next request checks the registration.
++const REPLACEMENT_REFUSALS: &[&str] = &[
++    REGISTRATION_CHANGED,
++    VERIFICATION_INELIGIBLE,
++    "the current selection is not eligible for on-demand verification. No verification was attempted. The worker's verification authority was revoked.",
++];
+ const VERIFICATION_INCOMPLETE: &[&str] = &[
+     "worker verification did not complete. Retry this worker when it is ready.",
+     "verification timed out. Retry this worker when it is ready.",
+@@ -5511,12 +5517,7 @@ async fn check_initial_default_secondary_admission(
+             .function_call_output_content_and_success(LATER_CALL)
+             .context("denial of exec on the replacement registration")?;
+         assert_ne!(success, Some(true));
+-        // A later turn may already have discarded the old registration's eligibility.
+-        assert_worker_refusal(
+-            output.as_deref(),
+-            REMOTE_ID,
+-            &[VERIFICATION_INELIGIBLE, REGISTRATION_CHANGED],
+-        );
++        assert_worker_refusal(output.as_deref(), REMOTE_ID, REPLACEMENT_REFUSALS);
+         stop.send(()).expect("replacement is still connected");
+         timeout(DEFAULT_READ_TIMEOUT, remote).await???;
+         assert!(
+@@ -6930,7 +6931,7 @@ async fn exercise_first_registration_race(scenario: FirstRegistrationRace) -> Re
+         {
+             VERIFICATION_INCOMPLETE
+         } else {
+-            &[VERIFICATION_INELIGIBLE, REGISTRATION_CHANGED]
++            REPLACEMENT_REFUSALS
+         };
+         assert_worker_refusal(output.as_deref(), "late", reasons);
+     }
+diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
+index f7d3a89c73ab20cd808a412dab6520297e55f134..eb6863f3e99f259513b04e37ae7933dd29466538 100644
+--- a/codex-rs/core/src/session/turn_context.rs
++++ b/codex-rs/core/src/session/turn_context.rs
+@@ -1719,7 +1719,9 @@ impl Session {
+             &plugin_outcome,
+             per_turn_config.codex_home.as_path(),
+         );
+-        let skill_discovery = if !full_context
++        let needs_host_skills =
++            full_context || matches!(build_mode, TurnContextBuildMode::WorkspaceRefresh);
++        let skill_discovery = if !needs_host_skills
+             || self.isolation == SessionIsolation::Explicit
+             || crate::guardian::is_basic_session_source(&session_configuration.session_source)
+             || (per_turn_config
