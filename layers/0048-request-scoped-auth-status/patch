@@ -14,7 +14,7 @@ index f185a4371815992bbdf1b154a0c4509e63346c5f..b09f67f87fda05754fe26477ee9c514e
 + */
 +allowRetryableError?: boolean, };
 diff --git a/codex-rs/app-server-protocol/src/protocol/common.rs b/codex-rs/app-server-protocol/src/protocol/common.rs
-index f40d76c9215b802b05b438fe0f5b650cf45e290f..06480c8548593d89b6614bfe92ff3d29f70521b4 100644
+index 91667a0514376d1f12fdfc50b1907e3b49c4b6da..6211387eb16be590984091c833d89f47fe5750a7 100644
 --- a/codex-rs/app-server-protocol/src/protocol/common.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/common.rs
 @@ -3158,6 +3158,33 @@ mod tests {
@@ -67,10 +67,10 @@ index cdf6ca20a48c9c23447cf17311f0762c846d9281..a361090a4f71d65360ffbd882e0835bf
 
  #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index ee915db5d72816fa5f6171264b5db19dbcf52c36..20290ffdaab0a76c96c7977d64535c030cb9a934 100644
+index f09f6bbfd79d239af2b37a0119ea51c6200c9fc7..124f0c45137a55f77fee4c136e12134966ee3696 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
-@@ -949,6 +949,16 @@ API-key and explicitly external-auth providers bypass discovery. Custom ChatGPT-
+@@ -989,6 +989,16 @@ API-key and explicitly external-auth providers bypass discovery. Custom ChatGPT-
  require discovery before being treated as independent. Changing a workspace-bound thread's
  bootstrap origin requires a new thread.
 

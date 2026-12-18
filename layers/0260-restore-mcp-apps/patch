@@ -105,10 +105,10 @@ index a19b8e63eb58c9b9791f3a2650b1acfe4fc3a6ef..64a696e57071218a0c077fe47e7ea017
  fn cold_daemon_resume_shares_list_permit_with_an_unrelated_resume() -> Result<()> {
      run_cold_daemon_test(cold_daemon_resume_shares_list_permit_with_an_unrelated_resume_inner)
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 0d8b3754fd9471ecd9b69b0ddee32e94fdb82797..1f6955d2f6a851aa30db4d27e887f7957696885f 100644
+index 2fb87af240e7369b07516107a101f9cbe05b1e8b..9e8f87c9e805237cd1c96f2a37efaf0eed180d8b 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -64,6 +64,7 @@ use codex_protocol::SanitizedGitUrl;
+@@ -67,6 +67,7 @@ use codex_protocol::SanitizedGitUrl;
  use codex_protocol::config_types::MultiAgentMode;
  use codex_protocol::error::CodexErrorDetails;
  use codex_protocol::mcp::ClientMcpExtensions;
@@ -116,7 +116,7 @@ index 0d8b3754fd9471ecd9b69b0ddee32e94fdb82797..1f6955d2f6a851aa30db4d27e887f795
  use codex_protocol::mcp::plain_output_text;
  use codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH;
  use codex_protocol::protocol::SubAgentSource;
-@@ -6937,6 +6938,19 @@ impl ThreadRequestProcessor {
+@@ -6968,6 +6969,19 @@ impl ThreadRequestProcessor {
              }
          }
          let response_history = thread_history.clone();

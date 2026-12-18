@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 8abe4c51c7813919585b937e9917aab1ef121074..1c8f4dbbe0923a2e0769df51fe8e1f3aef3607a5 100644
+index c59a094588e3117d030537a35e8323a237540844..e0a614504f5d4146b01ed052f9ef94bc6a8e7a00 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -2537,6 +2537,7 @@ dependencies = [
@@ -79,10 +79,10 @@ index 1935a5a450c720682e62a3356edef5ae30626040..386d0dafd343a70d72f94cd9a291cf7f
      install_context: &InstallContext,
      existing_path: Option<OsString>,
 diff --git a/codex-rs/core/src/exec.rs b/codex-rs/core/src/exec.rs
-index b40320a95e76c9c8075b52807d2a3c9d9c736e8d..d1d5e34fdefd5f5b271f0cf662756287356a1471 100644
+index af9aa85691aab4c1b9a831e97cc629ef2307290e..103dd85b315f4e7a227dc93eea7111dab7beb07f 100644
 --- a/codex-rs/core/src/exec.rs
 +++ b/codex-rs/core/src/exec.rs
-@@ -349,6 +349,20 @@ pub async fn build_exec_request(
+@@ -348,6 +348,20 @@ pub async fn build_exec_request(
 
      let manager = SandboxManager::new();
      let enforce_managed_network = network.is_some();
@@ -103,7 +103,7 @@ index b40320a95e76c9c8075b52807d2a3c9d9c736e8d..d1d5e34fdefd5f5b271f0cf662756287
      let sandbox_policy_cwd_uri = PathUri::from_abs_path(sandbox_cwd);
      let workspace_roots = if windows_sandbox_workspace_roots.is_empty() {
          std::slice::from_ref(&sandbox_policy_cwd_uri)
-@@ -377,45 +391,35 @@ pub async fn build_exec_request(
+@@ -376,45 +390,35 @@ pub async fn build_exec_request(
      } else {
          &[]
      };
@@ -178,7 +178,7 @@ index b40320a95e76c9c8075b52807d2a3c9d9c736e8d..d1d5e34fdefd5f5b271f0cf662756287
      Ok(request)
  }
 
-@@ -439,6 +443,7 @@ pub(crate) async fn capture_sandbox_request(
+@@ -438,6 +442,7 @@ pub(crate) async fn capture_sandbox_request(
          windows_sandbox_level,
          permission_profile,
          network_environment_id,
@@ -186,7 +186,7 @@ index b40320a95e76c9c8075b52807d2a3c9d9c736e8d..d1d5e34fdefd5f5b271f0cf662756287
          arg0,
          ..
      } = request;
-@@ -619,6 +624,15 @@ async fn exec_windows_sandbox(
+@@ -618,6 +623,15 @@ async fn exec_windows_sandbox(
          windows_sandbox_level,
          ..
      } = params;
@@ -202,7 +202,7 @@ index b40320a95e76c9c8075b52807d2a3c9d9c736e8d..d1d5e34fdefd5f5b271f0cf662756287
      let network_proxy_restricting_sid = network
          .as_ref()
          .map(|network| {
-@@ -926,6 +940,15 @@ async fn exec(
+@@ -925,6 +939,15 @@ async fn exec(
          sandbox_permissions: _,
          justification: _,
      } = params;
@@ -306,10 +306,10 @@ index a04a1ea4af7f47310399fb36e1c955a84f86c202..cb8c781b8033e33c491662859e886bf0
          let output = tokio::spawn(execute_env(request, /*stdout_stream*/ None))
              .await
 diff --git a/codex-rs/core/src/tasks/user_shell.rs b/codex-rs/core/src/tasks/user_shell.rs
-index a0c2f827fac1b5b59d50169811a4448bfd6351c9..6e5b0d6da46a68eef449c73f6719cfa58135729a 100644
+index 8daf76bd44fbf974dc60f92f78936e3c592f1aab..71d0f459ce44516988ddbaabd528437ff539c010 100644
 --- a/codex-rs/core/src/tasks/user_shell.rs
 +++ b/codex-rs/core/src/tasks/user_shell.rs
-@@ -209,16 +209,24 @@ pub(crate) async fn execute_user_shell_command(
+@@ -210,16 +210,24 @@ pub(crate) async fn execute_user_shell_command(
          .await;
 
      let permission_profile = PermissionProfile::Disabled;
@@ -345,7 +345,7 @@ index a0c2f827fac1b5b59d50169811a4448bfd6351c9..6e5b0d6da46a68eef449c73f6719cfa5
          /*arg0*/ None,
      );
 diff --git a/codex-rs/core/src/tools/runtimes/unified_exec.rs b/codex-rs/core/src/tools/runtimes/unified_exec.rs
-index 9ffd19ac47654da717ea6d75c0587177ee80ad47..04c8affaa9331a006321cee3e690aeb87857b60e 100644
+index 929bacba7a0ee9f510b4cccfa8a1752fa6169c86..454ed7cf4c8f6c57052aa419d962111c37942fd2 100644
 --- a/codex-rs/core/src/tools/runtimes/unified_exec.rs
 +++ b/codex-rs/core/src/tools/runtimes/unified_exec.rs
 @@ -46,6 +46,7 @@ use codex_core_plugins::PluginMetricsSidecar;
@@ -356,7 +356,7 @@ index 9ffd19ac47654da717ea6d75c0587177ee80ad47..04c8affaa9331a006321cee3e690aeb8
  use codex_network_proxy::NetworkProxy;
  use codex_network_proxy::RemoteCredentialMasking;
  use codex_network_proxy::RemoteNetworkProxyConfig;
-@@ -110,6 +111,8 @@ pub(crate) struct UnifiedExecAttempt {
+@@ -111,6 +112,8 @@ pub(crate) struct UnifiedExecAttempt {
      pub(crate) process: UnifiedExecProcess,
      pub(crate) metrics_sidecar: Option<PluginMetricsSidecar>,
      pub(crate) permissions: TerminalPermissions,
@@ -365,7 +365,7 @@ index 9ffd19ac47654da717ea6d75c0587177ee80ad47..04c8affaa9331a006321cee3e690aeb8
  }
 
  fn unified_exec_options(
-@@ -312,66 +315,68 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
+@@ -314,66 +317,68 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
          } else {
              None
          };
@@ -501,7 +501,7 @@ index 9ffd19ac47654da717ea6d75c0587177ee80ad47..04c8affaa9331a006321cee3e690aeb8
      }
  }
 diff --git a/codex-rs/core/src/unified_exec/async_watcher.rs b/codex-rs/core/src/unified_exec/async_watcher.rs
-index da81468504b7cc426aeeeeba086e3ecbcbe74b1d..fa7f01a63b752d5209c23c06244c39acb719abb1 100644
+index cdb320811652ced55570e101356bb4627f4d9b6b..1188423b544c2b2516ebfa497eabc6435ca74481 100644
 --- a/codex-rs/core/src/unified_exec/async_watcher.rs
 +++ b/codex-rs/core/src/unified_exec/async_watcher.rs
 @@ -22,6 +22,7 @@ use crate::tools::events::ToolEventCtx;
@@ -530,7 +530,7 @@ index da81468504b7cc426aeeeeba086e3ecbcbe74b1d..fa7f01a63b752d5209c23c06244c39ac
          output_drained.notified().await;
          process.wait_for_graceful_termination().await;
 diff --git a/codex-rs/core/src/unified_exec/async_watcher_tests.rs b/codex-rs/core/src/unified_exec/async_watcher_tests.rs
-index 89cd4deae742f7f8aff687a87a0e1b1be28b03c8..a9a42a9bff327bc59045ffb4c464fa019fbaa025 100644
+index 5b589b4df323b1e9f274b205dcd359d2f753136a..513bc63ced07e63cd091d5d78a0748a4947d64f6 100644
 --- a/codex-rs/core/src/unified_exec/async_watcher_tests.rs
 +++ b/codex-rs/core/src/unified_exec/async_watcher_tests.rs
 @@ -164,6 +164,7 @@ async fn completed_output_preserves_bytes_before_subscription(
@@ -541,7 +541,7 @@ index 89cd4deae742f7f8aff687a87a0e1b1be28b03c8..a9a42a9bff327bc59045ffb4c464fa01
      ));
      stdout_tx.send(late_output.to_vec())?;
      drop(stdout_tx);
-@@ -420,6 +421,7 @@ async fn exit_watcher_waits_for_late_network_denial_before_classifying_end() ->
+@@ -424,6 +425,7 @@ async fn exit_watcher_waits_for_late_network_denial_before_classifying_end() ->
          Some(network_denial_monitor),
          /*publication*/ None,
          /*plugin_metrics_sidecar*/ None,
@@ -550,7 +550,7 @@ index 89cd4deae742f7f8aff687a87a0e1b1be28b03c8..a9a42a9bff327bc59045ffb4c464fa01
 
      let exited_at = Instant::now();
 diff --git a/codex-rs/core/src/unified_exec/process_manager.rs b/codex-rs/core/src/unified_exec/process_manager.rs
-index 8efc01b4f685eefa8df4b34d4d866c40cbcb2941..bb6866fc4f8ca7ab12b64e47f1a7c7235ba86266 100644
+index 0fe73c2265b2a629cd018906af12ad92cfd242d4..9f055c52caf088d511b8663a6a4ab8985bf6e639 100644
 --- a/codex-rs/core/src/unified_exec/process_manager.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager.rs
 @@ -76,6 +76,8 @@ use codex_core_plugins::PluginCommandAttribution;
@@ -561,16 +561,16 @@ index 8efc01b4f685eefa8df4b34d4d866c40cbcb2941..bb6866fc4f8ca7ab12b64e47f1a7c723
 +use codex_network_proxy::NetworkPolicyDecider;
  use codex_network_proxy::NetworkProxy;
  use codex_protocol::config_types::ShellEnvironmentPolicy;
- use codex_protocol::error::CodexErr;
-@@ -587,6 +589,7 @@ impl UnifiedExecProcessManager {
+ use codex_protocol::error::CodexErrorDetails;
+@@ -588,6 +590,7 @@ impl UnifiedExecProcessManager {
              process,
              mut metrics_sidecar,
              permissions,
 +            environment_proxy_lease,
          } = attempt;
          let process = Arc::new(process);
-         if let Some(completion) = completion.as_ref() {
-@@ -734,6 +737,7 @@ impl UnifiedExecProcessManager {
+         // Once a process takes over an open item, cancellation must drive its
+@@ -753,6 +756,7 @@ impl UnifiedExecProcessManager {
                      .metrics_sidecar
                      .take()
                      .filter(|_| !stopped),
@@ -578,7 +578,7 @@ index 8efc01b4f685eefa8df4b34d4d866c40cbcb2941..bb6866fc4f8ca7ab12b64e47f1a7c723
                  Arc::clone(&output_buffer),
                  Arc::clone(&initial_exec_command_active),
              );
-@@ -1358,6 +1362,7 @@ impl UnifiedExecProcessManager {
+@@ -1377,6 +1381,7 @@ impl UnifiedExecProcessManager {
          network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
          publication: Option<TaskTrackerToken>,
          metrics_sidecar: Option<PluginMetricsSidecar>,
@@ -586,7 +586,7 @@ index 8efc01b4f685eefa8df4b34d4d866c40cbcb2941..bb6866fc4f8ca7ab12b64e47f1a7c723
          output_buffer: Arc<tokio::sync::Mutex<OutputBuffers>>,
          initial_exec_command_active: Arc<AtomicBool>,
      ) {
-@@ -1397,6 +1402,7 @@ impl UnifiedExecProcessManager {
+@@ -1416,6 +1421,7 @@ impl UnifiedExecProcessManager {
              network_denial_monitor,
              publication,
              plugin_metrics_sidecar,
@@ -595,7 +595,7 @@ index 8efc01b4f685eefa8df4b34d4d866c40cbcb2941..bb6866fc4f8ca7ab12b64e47f1a7c723
          if stopped {
              let session = Arc::clone(&context.session);
 diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
-index bd3516c53e3e264e26feac01126be89f678ee55e..4f6318d7064af0055c6ba680d29b026e85a04819 100644
+index f72e2fcc1bd4381f73537caac33807f4f149be11..3fb09b853d829de298c2babe8134b6c4fd262ae2 100644
 --- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
 @@ -215,9 +215,13 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
@@ -742,10 +742,10 @@ index 93e385c3822046b03e9847a8bf8a52ab87b59c8c..7ba1faacbd3e977c4c454e8ab986e010
  }
 
 diff --git a/codex-rs/network-proxy/src/lib.rs b/codex-rs/network-proxy/src/lib.rs
-index a13d171509acb580de3fcae81ccc9989fac2424b..e062e41da4a77663ab00cb1d8dedbb51101c501a 100644
+index 27d79ebad1106126860c4cb2b429be945478753d..184b67e9d18e365d7018312e8d121491d5ec62c1 100644
 --- a/codex-rs/network-proxy/src/lib.rs
 +++ b/codex-rs/network-proxy/src/lib.rs
-@@ -109,7 +109,7 @@ pub use proxy::Args;
+@@ -110,7 +110,7 @@ pub use proxy::Args;
  #[cfg(target_os = "macos")]
  pub use proxy::CODEX_PROXY_GIT_SSH_COMMAND_MARKER;
  pub use proxy::DEFAULT_NO_PROXY_VALUE;
@@ -755,10 +755,10 @@ index a13d171509acb580de3fcae81ccc9989fac2424b..e062e41da4a77663ab00cb1d8dedbb51
  pub use proxy::ManagedProxyLaunch;
  pub use proxy::ManagedProxyRouting;
 diff --git a/codex-rs/network-proxy/src/proxy.rs b/codex-rs/network-proxy/src/proxy.rs
-index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d514f833c 100644
+index 6d6c297c009e6255848b0877957d62ebf3952eb6..d67d9c47faa1e2c09755f0e356af82bbb341c812 100644
 --- a/codex-rs/network-proxy/src/proxy.rs
 +++ b/codex-rs/network-proxy/src/proxy.rs
-@@ -42,6 +42,12 @@ use std::ops::RangeInclusive;
+@@ -43,6 +43,12 @@ use std::ops::RangeInclusive;
  use std::sync::Arc;
  use std::sync::Mutex;
  use std::sync::RwLock;
@@ -771,7 +771,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
  use tracing::warn;
 
  use self::execution_scope::ExecutionScope;
-@@ -51,6 +57,12 @@ const WINDOWS_MANAGED_HTTP_PROXY_PORTS: RangeInclusive<u16> = 3128..=3159;
+@@ -52,6 +58,12 @@ const WINDOWS_MANAGED_HTTP_PROXY_PORTS: RangeInclusive<u16> = 3128..=3159;
  #[cfg(target_os = "windows")]
  const WINDOWS_MANAGED_SOCKS_PROXY_PORTS: RangeInclusive<u16> = 8081..=8112;
 
@@ -784,7 +784,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
  #[derive(Debug, Clone, Parser)]
  #[command(name = "codex-network-proxy", about = "Codex network sandbox proxy")]
  pub struct Args {}
-@@ -190,6 +202,7 @@ pub struct NetworkProxyBuilder {
+@@ -192,6 +204,7 @@ pub struct NetworkProxyBuilder {
      managed_proxy_routing: ManagedProxyRouting,
      policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
      blocked_request_observer: Option<Arc<dyn BlockedRequestObserver>>,
@@ -792,7 +792,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
  }
 
  impl Default for NetworkProxyBuilder {
-@@ -203,6 +216,7 @@ impl Default for NetworkProxyBuilder {
+@@ -206,6 +219,7 @@ impl Default for NetworkProxyBuilder {
              managed_proxy_routing: ManagedProxyRouting::default(),
              policy_decider: None,
              blocked_request_observer: None,
@@ -800,7 +800,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
          }
      }
  }
-@@ -265,27 +279,12 @@ impl NetworkProxyBuilder {
+@@ -275,27 +289,12 @@ impl NetworkProxyBuilder {
          self
      }
 
@@ -832,7 +832,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
      pub async fn build(self) -> Result<NetworkProxy> {
          let state = self.state.context(Self::MISSING_STATE)?;
          state
-@@ -384,6 +383,8 @@ impl NetworkProxyBuilder {
+@@ -412,6 +411,8 @@ impl NetworkProxyBuilder {
          Ok(NetworkProxy {
              state,
              policy_decider: self.policy_decider,
@@ -841,7 +841,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
              execution_scope: None,
              local_runtime: Some(Arc::new(LocalNetworkProxy {
                  http_addr,
-@@ -585,6 +586,8 @@ pub struct PreparedManagedNetwork {
+@@ -613,6 +614,8 @@ pub struct PreparedManagedNetwork {
      pub env: HashMap<String, String>,
      /// Matching sandbox policy and executor-local CA grant.
      pub sandbox_context: PreparedNetworkRoute,
@@ -850,7 +850,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
  }
 
  /// Sandbox inputs captured together when the proxy prepares a command environment.
-@@ -643,6 +646,140 @@ impl From<ManagedNetworkSandboxContext> for PreparedNetworkRoute {
+@@ -671,6 +674,140 @@ impl From<ManagedNetworkSandboxContext> for PreparedNetworkRoute {
  struct EnvironmentProxy {
      addrs: EnvironmentProxyAddrs,
      runtime: ProxyRuntime,
@@ -991,7 +991,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
  }
 
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-@@ -715,6 +852,8 @@ pub struct LocalNetworkProxy {
+@@ -743,6 +880,8 @@ pub struct LocalNetworkProxy {
      reserved_listeners: Option<Arc<ReservedListeners>>,
      managed_proxy_routing: ManagedProxyRouting,
      environment_proxies: Arc<Mutex<HashMap<String, EnvironmentProxy>>>,
@@ -1000,7 +1000,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
      #[cfg(target_os = "windows")]
      windows_runtime: Option<Arc<WindowsSharedProxyRuntime>>,
  }
-@@ -1347,7 +1486,9 @@ impl NetworkProxy {
+@@ -1375,7 +1514,9 @@ impl NetworkProxy {
 
      fn prepare_for_client(
          &self,
@@ -1011,7 +1011,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
          client: EnvironmentProxyClient,
          environment_id: Option<&str>,
      ) -> Result<PreparedNetworkRoute> {
-@@ -1454,11 +1595,35 @@ impl NetworkProxy {
+@@ -1476,11 +1617,35 @@ impl NetworkProxy {
                  dangerously_allow_all_unix_sockets: runtime_settings
                      .dangerously_allow_all_unix_sockets,
              },
@@ -1050,7 +1050,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
      }
 
      /// Prepares a snapshot for redaction, retaining dummies even for destinations that bypass
-@@ -1580,21 +1745,27 @@ impl NetworkProxy {
+@@ -1655,21 +1820,27 @@ impl NetworkProxy {
          &self,
          env: &mut HashMap<String, String>,
          environment_id: &str,
@@ -1087,7 +1087,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
      }
 
      /// Applies the environment-specific proxy settings and returns the matching portable sandbox
-@@ -1604,8 +1775,26 @@ impl NetworkProxy {
+@@ -1679,8 +1850,26 @@ impl NetworkProxy {
          mut env: HashMap<String, String>,
          environment_id: Option<&str>,
      ) -> Result<PreparedManagedNetwork> {
@@ -1116,7 +1116,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
              EnvironmentProxyClient::SandboxedProcess,
              environment_id,
          )?;
-@@ -1622,8 +1811,12 @@ impl NetworkProxy {
+@@ -1697,8 +1886,12 @@ impl NetworkProxy {
          mut env: HashMap<String, String>,
          environment_id: &str,
      ) -> Result<PreparedManagedNetwork> {
@@ -1131,7 +1131,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
              EnvironmentProxyClient::TrustedBridge,
              Some(environment_id),
          )?;
-@@ -1639,7 +1832,7 @@ impl NetworkProxy {
+@@ -1714,7 +1907,7 @@ impl NetworkProxy {
          environment_id: &str,
          #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
          client: EnvironmentProxyClient,
@@ -1140,7 +1140,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
          if let Some(execution_scope) = self.execution_scope.as_ref() {
              anyhow::ensure!(
                  execution_scope.environment_id == environment_id,
-@@ -1665,9 +1858,13 @@ impl NetworkProxy {
+@@ -1740,9 +1933,13 @@ impl NetworkProxy {
                  ),
                  "network proxy for environment `{environment_id}` was prepared for a different client type"
              );
@@ -1155,7 +1155,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
          #[cfg(target_os = "windows")]
          if client == EnvironmentProxyClient::SandboxedProcess
              && let Some(windows_runtime) = local.windows_runtime.as_ref()
-@@ -1699,19 +1896,27 @@ impl NetworkProxy {
+@@ -1774,19 +1971,27 @@ impl NetworkProxy {
                  http_addr: local.http_addr,
                  socks_addr: local.socks_addr,
              };
@@ -1187,7 +1187,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
          let listeners =
              reserve_loopback_ephemeral_listeners(local.socks_enabled).with_context(|| {
                  format!("failed to reserve network proxy for environment `{environment_id}`")
-@@ -1733,6 +1938,16 @@ impl NetworkProxy {
+@@ -1808,6 +2013,16 @@ impl NetworkProxy {
 
          let mut listeners = ProxyListeners::new();
          let environment_id = environment_id.to_string();
@@ -1204,7 +1204,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
          let http_state = self.state.clone();
          let http_decider = self.policy_decider.clone();
          let http_environment_id = Some(environment_id.clone());
-@@ -1772,9 +1987,10 @@ impl NetworkProxy {
+@@ -1847,9 +2062,10 @@ impl NetworkProxy {
              EnvironmentProxy {
                  addrs,
                  runtime: ProxyRuntime::Listeners(listeners),
@@ -1216,7 +1216,7 @@ index 4e1e11d43e87f2e4b63c31849593ec4af6162650..015eaf36af4109ef9918dfd90f56f05d
      }
 
      /// Verifies that an in-place reload preserves the running proxy's listeners.
-@@ -2632,6 +2848,237 @@ mod tests {
+@@ -2717,6 +2933,237 @@ mod tests {
          Ok(())
      }
 

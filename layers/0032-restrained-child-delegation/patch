@@ -954,10 +954,10 @@ index a635a17f72b8a2057eabaaa62443878d4200cc1f..5d664ff45463b739bc951dcc7f2472c0
 +06:function_call/update_plan:{"plan":[{"status":"in_progress","step":"Continue in the new context window"}]}
 +07:function_call_output:Plan updated
 diff --git a/codex-rs/core/tests/suite/subagent_notifications.rs b/codex-rs/core/tests/suite/subagent_notifications.rs
-index 341be802da9bf6ef564f926c043f9147b8145443..a613250a86dc5aec60a9da428a9c057c2fc33719 100644
+index 4f11e667a5980500d674fa4ee03f2dc0a07a84f5..56858cfe845104121ac5b4e343d24ab7a9e10663 100644
 --- a/codex-rs/core/tests/suite/subagent_notifications.rs
 +++ b/codex-rs/core/tests/suite/subagent_notifications.rs
-@@ -147,7 +147,7 @@ const FULL_HISTORY_SHARED_USAGE_HINT: &str = "Shared delegation guidance.";
+@@ -150,7 +150,7 @@ const FULL_HISTORY_SHARED_USAGE_HINT: &str = "Shared delegation guidance.";
  const FULL_HISTORY_PROACTIVE_PROMPT: &str = "switch to proactive delegation";
  const FULL_HISTORY_EXPLICIT_PROMPT: &str = "restore explicit-only delegation";
  const FULL_HISTORY_PROACTIVE_POLICY: &str = "Proactive multi-agent delegation is active.";
@@ -966,7 +966,7 @@ index 341be802da9bf6ef564f926c043f9147b8145443..a613250a86dc5aec60a9da428a9c057c
 
  fn body_contains(req: &wiremock::Request, text: &str) -> bool {
      decoded_body(req)
-@@ -1676,7 +1676,7 @@ enum FullHistoryV2ModelSelection {
+@@ -1679,7 +1679,7 @@ enum FullHistoryV2ModelSelection {
  #[test_case(FullHistoryV2ModelSelection::WorldStateIdentity; "world state appends context window when agent identity changes")]
  #[test_case(FullHistoryV2ModelSelection::CurrentTimeReminders; "full fork appends current-time reminders after inherited notices")]
  #[test_case(FullHistoryV2ModelSelection::MultiAgentModeInstructions; "full fork appends child multi-agent mode instructions")]
@@ -975,7 +975,7 @@ index 341be802da9bf6ef564f926c043f9147b8145443..a613250a86dc5aec60a9da428a9c057c
  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
  async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_context(
      selection: FullHistoryV2ModelSelection,
-@@ -2045,8 +2045,15 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -2048,8 +2048,15 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
              (
                  mode_instruction_count(&parent_request.message_input_texts("developer")),
                  mode_instruction_count(&child_developer_messages),
@@ -992,7 +992,7 @@ index 341be802da9bf6ef564f926c043f9147b8145443..a613250a86dc5aec60a9da428a9c057c
          );
      }
      if matches!(
-@@ -2057,10 +2064,10 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -2060,10 +2067,10 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
              .message_input_texts("developer")
              .into_iter()
              .rfind(|message| message.starts_with(MULTI_AGENT_MODE_OPEN_TAG))
@@ -1005,7 +1005,7 @@ index 341be802da9bf6ef564f926c043f9147b8145443..a613250a86dc5aec60a9da428a9c057c
          assert_eq!(
              (
                  child_developer_messages
-@@ -2080,7 +2087,7 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -2083,7 +2090,7 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
                      .filter(|message| message.contains(FULL_HISTORY_SHARED_USAGE_HINT))
                      .count(),
              ),

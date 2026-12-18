@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index a5a72726d7672308d14d9bbe37a4551ecbbcfe6a..8abe4c51c7813919585b937e9917aab1ef121074 100644
+index e3bc5644a167b1e9356c72f4cd3efb7245d1a908..c59a094588e3117d030537a35e8323a237540844 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -5431,6 +5431,7 @@ dependencies = [
+@@ -5436,6 +5436,7 @@ dependencies = [
  name = "codex-thread-store"
  version = "0.0.0"
  dependencies = [
@@ -649,7 +649,7 @@ index ab5f95cb63a781674ebe23ca21e72f44a9f6b326..46f94e6fa996fc45ce2bf9a171264216
      Ok(())
  }
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 13506173a4769a9f761e6bcd6358b92e2d212347..8c60a0968c0c0c8d171d529100bd24460cd73600 100644
+index 8f5f3b6b0cc74303ca564a8ed372a45dc6a5b2c3..949e6bc1c50ca11b34ee543c0da8e3f334cca0d0 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -502,6 +502,7 @@ async fn goal_supervisor_helper_uses_full_history_fork_without_spawn_call_id() {
@@ -750,7 +750,7 @@ index 13506173a4769a9f761e6bcd6358b92e2d212347..8c60a0968c0c0c8d171d529100bd2446
          "role prompt should not be duplicated in the user assignment"
      );
 
-@@ -8688,18 +8657,70 @@ async fn resume_agent_from_rollout_reads_archived_rollout_path() {
+@@ -8687,18 +8656,70 @@ async fn resume_agent_from_rollout_reads_archived_rollout_path() {
          .await
          .expect("child thread should archive");
 
@@ -822,7 +822,7 @@ index 13506173a4769a9f761e6bcd6358b92e2d212347..8c60a0968c0c0c8d171d529100bd2446
  }
 
  #[test_case::test_case(vec!["child-plugin".to_string()]; "saved disabled plugin")]
-@@ -11222,18 +11243,52 @@ while True:
+@@ -11221,18 +11242,52 @@ while True:
      );
      let parent_tool_signatures = request_tool_signatures(&parent_body);
      let child_tool_signatures = request_tool_signatures(&child_body);
@@ -877,7 +877,7 @@ index 13506173a4769a9f761e6bcd6358b92e2d212347..8c60a0968c0c0c8d171d529100bd2446
      );
      assert!(
          parent_tool_signatures.is_disjoint(&supervisor_tool_signatures),
-@@ -11244,13 +11299,8 @@ while True:
+@@ -11243,13 +11298,8 @@ while True:
          "the exact goal supervisor helper must expose the supervisor tools: tools={child_tool_signatures:#?}"
      );
      for expected_tool in [
@@ -5461,10 +5461,10 @@ index aa2b822fc97baa2df34e0fb806a91b86904c4d55..3cbce91918546639a5ae1e59427efeba
          codex_rollout::SESSIONS_SUBDIR,
          codex_rollout::ARCHIVED_SESSIONS_SUBDIR,
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index 4dce4d563a53272b8ee21f49879cda163cbe5af7..b3d6755ad92388fe21570d07f13c927c58799bb2 100644
+index 511f6cbbb2315d30ae1f9044043543a1a8796f3f..cf6a26c2c46814577755a14d4d202b1c2f463321 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
-@@ -118,9 +118,11 @@ pub(super) async fn resume_thread(
+@@ -120,9 +120,11 @@ pub(super) async fn resume_thread(
      store: &LocalThreadStore,
      params: ResumeThreadParams,
  ) -> ThreadStoreResult<Arc<Vec<RolloutItem>>> {
@@ -5478,7 +5478,7 @@ index 4dce4d563a53272b8ee21f49879cda163cbe5af7..b3d6755ad92388fe21570d07f13c927c
      let has_requested_path = params.rollout_path.is_some();
      let has_supplied_history = params.history.is_some();
      let rollout_path = match params.rollout_path {
-@@ -171,6 +173,53 @@ pub(super) async fn resume_thread(
+@@ -173,6 +175,53 @@ pub(super) async fn resume_thread(
              });
          }
      }
@@ -5532,7 +5532,7 @@ index 4dce4d563a53272b8ee21f49879cda163cbe5af7..b3d6755ad92388fe21570d07f13c927c
      let history = match params.history {
          Some(history)
              if !matches!(
-@@ -262,6 +311,17 @@ pub(super) async fn resume_thread(
+@@ -264,6 +313,17 @@ pub(super) async fn resume_thread(
      } else {
          None
      };
@@ -5550,7 +5550,7 @@ index 4dce4d563a53272b8ee21f49879cda163cbe5af7..b3d6755ad92388fe21570d07f13c927c
      store
          .insert_live_recorder(
              params.thread_id,
-@@ -272,7 +332,6 @@ pub(super) async fn resume_thread(
+@@ -274,7 +334,6 @@ pub(super) async fn resume_thread(
              ThreadPersistenceMode::Durable,
          )
          .await?;
@@ -5559,7 +5559,7 @@ index 4dce4d563a53272b8ee21f49879cda163cbe5af7..b3d6755ad92388fe21570d07f13c927c
          && let Some(entry) = store.live_recorders.lock().await.get_mut(&params.thread_id)
      {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 63518fd661ffede43b24775cc4f06e855ea77bc9..0cd1a8cee99bf1eab97ba4328304ec40ff7a5f9e 100644
+index e61329143e7a183a01011793398d2af0729de234..d15a838ecec5e56229d01ee720f3706999c5e0b5 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -1,6 +1,10 @@
@@ -5573,7 +5573,7 @@ index 63518fd661ffede43b24775cc4f06e855ea77bc9..0cd1a8cee99bf1eab97ba4328304ec40
  mod helpers;
  mod history_revision;
  mod list_threads;
-@@ -235,19 +239,39 @@ struct LiveRecorderRecovery {
+@@ -237,19 +241,39 @@ struct LiveRecorderRecovery {
  /// stable thread-ID order. A same-store live recorder already owns its cross-process lock, so its
  /// entry supplies that half of the reservation until the in-process mutex is released.
  struct RolloutWriterReservation {
@@ -5617,7 +5617,7 @@ index 63518fd661ffede43b24775cc4f06e855ea77bc9..0cd1a8cee99bf1eab97ba4328304ec40
      }
  }
 
-@@ -534,13 +558,59 @@ impl LocalThreadStore {
+@@ -536,13 +560,59 @@ impl LocalThreadStore {
          Ok(Some(recorder.rollout_path().to_path_buf()))
      }
 
@@ -5678,7 +5678,7 @@ index 63518fd661ffede43b24775cc4f06e855ea77bc9..0cd1a8cee99bf1eab97ba4328304ec40
      }
 
      /// Freezes a thread only while the expected physical rollout remains selected.
-@@ -550,13 +620,50 @@ impl LocalThreadStore {
+@@ -552,13 +622,50 @@ impl LocalThreadStore {
          expected_rollout_id: codex_protocol::RolloutId,
          params: FreezeRolloutSegmentParams,
      ) -> ThreadStoreResult<FrozenRolloutSegment> {
@@ -5733,7 +5733,7 @@ index 63518fd661ffede43b24775cc4f06e855ea77bc9..0cd1a8cee99bf1eab97ba4328304ec40
      }
 
      /// Freezes a paginated fork without reading history excluded from its response.
-@@ -777,18 +884,20 @@ impl LocalThreadStore {
+@@ -779,18 +886,20 @@ impl LocalThreadStore {
          thread_ids.dedup();
          let mut in_process_guards = Vec::with_capacity(thread_ids.len());
          for &thread_id in &thread_ids {
@@ -5759,7 +5759,7 @@ index 63518fd661ffede43b24775cc4f06e855ea77bc9..0cd1a8cee99bf1eab97ba4328304ec40
          })
      }
 
-@@ -1648,7 +1757,7 @@ mod tests {
+@@ -1666,7 +1775,7 @@ mod tests {
              .expect("recover recorder");
          drop(store);
 
@@ -5768,7 +5768,7 @@ index 63518fd661ffede43b24775cc4f06e855ea77bc9..0cd1a8cee99bf1eab97ba4328304ec40
          assert!(
              matches!(locks.acquire(thread_id), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
          );
-@@ -2669,7 +2778,7 @@ mod tests {
+@@ -2687,7 +2796,7 @@ mod tests {
              drop(recorder);
 
              // Reacquire before yielding: shutdown must await the task, not merely drop its entry.

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/exec-server/src/environment_config.rs b/codex-rs/exec-server/src/environment_config.rs
-index 463d29213139eb0b6c144bca5f2c98b0fd2f820c..0eee05a4e54aeb1f707d932e8628502094ab351e 100644
+index 690c0143670cb5284546dd57e81dfcf8c53fe553..fb34ca17bb5fbc218e5dccd9934eac9927814949 100644
 --- a/codex-rs/exec-server/src/environment_config.rs
 +++ b/codex-rs/exec-server/src/environment_config.rs
-@@ -253,7 +253,8 @@ impl Environment {
+@@ -263,7 +263,8 @@ impl Environment {
              .map(|(servers, _, _)| servers)
      }
 
@@ -12,7 +12,7 @@ index 463d29213139eb0b6c144bca5f2c98b0fd2f820c..0eee05a4e54aeb1f707d932e86285020
      pub async fn discover_http_mcp_servers_with_empty_proof(
          &self,
          cwd: PathUri,
-@@ -350,16 +351,43 @@ impl Environment {
+@@ -360,16 +361,43 @@ impl Environment {
      }
  }
 

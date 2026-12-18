@@ -788,10 +788,10 @@ index e524ac584236b0473589cb8441ce31af857402e5..03e7b6fca6e7bb3ba3525297598499a8
  }
 
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index efa482059aa9d67272059d54eebcaff1d930df9c..53dcf85398053bb4fb37e86fc4add81141d4a9b6 100644
+index 5d24fe06424998434cb0a08c8a8b322d1571cbf8..ce2aa20e7920c8892c14dbbbc6c0982b9b6c3182 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -139,6 +139,51 @@ WHERE next_rollout_byte_offset >= 0
+@@ -140,6 +140,51 @@ WHERE next_rollout_byte_offset >= 0
          .await
          .map_err(thread_history_error)?;
      }
@@ -843,7 +843,7 @@ index efa482059aa9d67272059d54eebcaff1d930df9c..53dcf85398053bb4fb37e86fc4add811
      for statement in [
          r#"
  CREATE TRIGGER IF NOT EXISTS frodex_thread_turns_projection_insert
-@@ -224,6 +269,61 @@ BEGIN
+@@ -225,6 +270,61 @@ BEGIN
          ELSE next_rollout_byte_offset
      END
      WHERE thread_id = OLD.thread_id;
@@ -905,7 +905,7 @@ index efa482059aa9d67272059d54eebcaff1d930df9c..53dcf85398053bb4fb37e86fc4add811
  END
          "#,
      ] {
-@@ -406,9 +506,11 @@ pub(super) async fn publish_staged_projection(
+@@ -407,9 +507,11 @@ pub(super) async fn publish_staged_projection(
              ),
          });
      }

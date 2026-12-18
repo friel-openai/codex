@@ -1,5 +1,5 @@
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
-index d851870f1cf54dadbeca2f8f8a12f818f2c4c689..a5885753d6faca1f4d358123ecf06ccbce1c8e4c 100644
+index c87dfbb53fedd74bca5432ec1dd65d3554b3424d..f04106439c0a3445012b3152bf8eec6ec0200e4d 100644
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
 @@ -5376,6 +5376,7 @@ mod tests {

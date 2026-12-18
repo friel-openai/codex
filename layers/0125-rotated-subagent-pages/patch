@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index b5cd52995ae61bff8aebd39517a2d47f20312c4f..b468328a2f68cf746a9df220fafbf3567480408e 100644
+index dbcefc6c53ca9dbd69c4b5206075780e18792784..7387f8de552b5c72f4aaebfcddbf7bb1774d580b 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4761,9 +4761,14 @@ impl ThreadRequestProcessor {
+@@ -4794,9 +4794,14 @@ impl ThreadRequestProcessor {
                  )))
              })?
              .meta;

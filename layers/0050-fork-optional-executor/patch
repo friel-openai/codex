@@ -913,10 +913,10 @@ index 9dcfe77386ec28ece66a58964accc06740d678f1..c757db9187f0d82378556e7527a660e6
  async fn default_thread_environment_requests_use_manager_default_id() {
      let cwd = AbsolutePathBuf::current_dir().expect("cwd");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 172fc34a6d0c5ed7dbd74abbbf732777351b0a92..67f6a04571590d95f83e12b23a80210b8d8a0921 100644
+index 899d212d9e49d8a2186b8c6bd32fcf5e29d330de..e9f621eda7bcafffea8e1bd38e8bb824e3221867 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -682,6 +682,8 @@ pub(crate) struct StartupEnvironmentDiscovery {
+@@ -684,6 +684,8 @@ pub(crate) struct StartupEnvironmentDiscovery {
      pub(crate) cold_resume: bool,
      /// Ordinary local conversation does not await registry secondaries.
      pub(crate) defer_registry_secondaries: bool,
@@ -925,7 +925,7 @@ index 172fc34a6d0c5ed7dbd74abbbf732777351b0a92..67f6a04571590d95f83e12b23a80210b
      /// Explicit exceptions for one cold resume, never part of saved settings.
      pub(crate) optional_on_resume: Arc<HashSet<String>>,
      /// Present only for the actual local-primary registry selection at a new app-server start.
-@@ -752,6 +754,7 @@ impl StartThreadOptions {
+@@ -773,6 +775,7 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: false,
                  defer_registry_secondaries: implicit_selection,
@@ -933,7 +933,7 @@ index 172fc34a6d0c5ed7dbd74abbbf732777351b0a92..67f6a04571590d95f83e12b23a80210b
                  optional_on_resume: Arc::default(),
                  default_registrations,
              });
-@@ -862,6 +865,7 @@ impl StartThreadOptions {
+@@ -883,6 +886,7 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: true,
                  defer_registry_secondaries,
@@ -941,7 +941,7 @@ index 172fc34a6d0c5ed7dbd74abbbf732777351b0a92..67f6a04571590d95f83e12b23a80210b
                  optional_on_resume: Arc::new(optional_on_resume),
                  default_registrations: HashMap::new(),
              });
-@@ -3012,13 +3016,25 @@ impl ThreadManager {
+@@ -3123,13 +3127,25 @@ impl ThreadManager {
          {
              meta.meta.multi_agent_version = Some(multi_agent_version);
          }
@@ -973,7 +973,7 @@ index 172fc34a6d0c5ed7dbd74abbbf732777351b0a92..67f6a04571590d95f83e12b23a80210b
          if options.config.workspace_roots_explicit
              && let Some(environments) = environments.as_mut()
          {
-@@ -3045,7 +3061,42 @@ impl ThreadManager {
+@@ -3156,7 +3172,42 @@ impl ThreadManager {
          }
          let agent_control = self.agent_control_for_config(&options.config);
          options.initial_history = history;

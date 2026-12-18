@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index 00babd1a9f79dbebe5a7dd73247415715303d527..59e30661f5f912be5ca379615583a500252b59bf 100644
+index 7f1532aeb05e7fed92bef38d72f52843efcb5f5b..989d0619665ee645006ddedafe50ae9856435712 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
 @@ -206,6 +206,42 @@ struct ThreadEnvironmentOverride {
@@ -45,7 +45,7 @@ index 00babd1a9f79dbebe5a7dd73247415715303d527..59e30661f5f912be5ca379615583a500
  struct ThreadSettingsBuildParams {
      method: &'static str,
      disabled_plugin_ids: Option<Vec<String>>,
-@@ -978,7 +1014,7 @@ impl TurnRequestProcessor {
+@@ -981,7 +1017,7 @@ impl TurnRequestProcessor {
              return ThreadEnvironmentOverride::default();
          }
 
@@ -54,7 +54,7 @@ index 00babd1a9f79dbebe5a7dd73247415715303d527..59e30661f5f912be5ca379615583a500
          // `runtimeWorkspaceRoots` is only a compatibility input for default environments.
          if let Some(environment_requests) = environment_requests {
              let legacy_fallback_cwd = match cwd {
-@@ -992,11 +1028,31 @@ impl TurnRequestProcessor {
+@@ -995,11 +1031,31 @@ impl TurnRequestProcessor {
                      None => thread.config_snapshot().await.cwd().clone(),
                  },
              };
@@ -311,10 +311,10 @@ index 93dc7a932d0e6db2c7d7ca50fec0716b3f1a239f..73d3ae04b99f956b921813be0aaa295f
          })
          .await?;
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 7a77e41e28a877baea339ca038fdadb3f094f153..4f6f26ce5461b4b85129d0f272c1d69266df5a90 100644
+index 583edd13c0f19c314d8d82708348d91f2053e599..9b27e48d6ea90df6cac85c3d02b30d77d15383c2 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1273,6 +1273,9 @@ impl CodexThread {
+@@ -1272,6 +1272,9 @@ impl CodexThread {
                  approval_policy,
                  approvals_reviewer,
              },
@@ -401,7 +401,7 @@ index fe989219f87704bfa548b5600e58242ffb2c9e5c..a5bf1ff13a361f62d0c908ecb1a0fe00
              ensure_configs_stay_owner_provided(current_environments, &environments.environments)?;
          }
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 25a5a5b4e49f86376b4af14ffc1df4eac4a5917e..dc182dd975b5eb2aa5f30dc1ad3a6923fbfdacc4 100644
+index 4eae4a3ab4b13dd58a3601b08b22bdc11ebb4f68..5edb15f2ee2a3d5db66c266ffa0787c90395ad49 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
 @@ -699,6 +699,8 @@ pub(crate) struct SessionSettingsUpdate {

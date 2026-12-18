@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 17f68056e0d892460885dc2f1160dbd78e2cb8ee..cf81b922e52776339c38b2eb5d1fdce2811f1063 100644
+index d68bb9c94a6b8f0a47e8844f02998305d807ed05..7088e02d2e20843c13027810ff10d87d5f3e3f0e 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -7339,6 +7339,11 @@ impl ThreadRequestProcessor {
+@@ -7370,6 +7370,11 @@ impl ThreadRequestProcessor {
              .await?
          {
              permit.check_id(existing_thread_id)?;
@@ -14,7 +14,7 @@ index 17f68056e0d892460885dc2f1160dbd78e2cb8ee..cf81b922e52776339c38b2eb5d1fdce2
              let source_thread = crate::thread_state::ThreadResumeTimings::measure(
                  &mut timings.lookup,
                  self.read_stored_thread_for_resume(
-@@ -7714,7 +7719,13 @@ impl ThreadRequestProcessor {
+@@ -7750,7 +7755,13 @@ impl ThreadRequestProcessor {
                  )
                  .await?;
              }

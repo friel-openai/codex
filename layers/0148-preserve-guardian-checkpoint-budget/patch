@@ -274,7 +274,7 @@ index a2ec05159c2536e7c2addc4fef440f1c152b3dd7..44a2b98f1a734ea74a6635c3938c1ffe
          } else {
              codex_history::GuardianHistoryCheckpoint(Vec::new())
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 7f3ccf68653fa447c8b4385725eedb51f72cdf34..37cacdc7354ba3762a0babf0bf2af4bc1f18b10d 100644
+index 15c18f18219c4880e94a9623458e32bf914f75e4..64f1b92ddef7155fed60c7fae031d10b4c9665fc 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -5598,6 +5598,7 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren

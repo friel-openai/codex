@@ -507,10 +507,10 @@ index dc12529a68b43757b2e3f61467f68e7fe3f2aaab..710b8ac8741ce380cd03168bb71ad449
                  .map_err(|err| CodexErr::Fatal(err.to_string()))?;
              let mut cursor = None;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 569cadc1a5111c4882dd3c72e9be4e2ea1d52dd2..0ca8471f62c961c657dd30fde258f0a42fc897d9 100644
+index 17f314321b671bf4ee89e7fe7c86d326bd3c5f72..39a95df92061a356069e9b2e4f527d19d9762590 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1039,6 +1039,27 @@ impl LocalThreadStore {
+@@ -1041,6 +1041,27 @@ impl LocalThreadStore {
          .await
      }
 
@@ -927,10 +927,10 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
          thread_id: resolved.rollout_id,
          end_ordinal_exclusive,
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index e6f854706f81e8cb6c7e027fe7c6b8127f41380c..68a0ae034248ae88bf544716892cb932d76f81cb 100644
+index c904232dabc2ea918718343b9f34aab7f3a75641..3a7961d1bc7dead899ebd806ef58bd66a02a009c 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -77,6 +77,7 @@ use tempfile::TempDir;
+@@ -80,6 +80,7 @@ use tempfile::TempDir;
 
  use super::super::LocalThreadStore;
  use super::super::LocalThreadStoreConfig;
@@ -938,7 +938,7 @@ index e6f854706f81e8cb6c7e027fe7c6b8127f41380c..68a0ae034248ae88bf544716892cb932
  use super::super::paginated_fork::inject_lineage_persistence_pause;
  use super::super::test_support::test_config;
  use crate::AppendThreadItemsParams;
-@@ -86,6 +87,7 @@ use crate::ForkBoundary;
+@@ -89,6 +90,7 @@ use crate::ForkBoundary;
  use crate::FreezeRolloutSegmentParams;
  use crate::ListThreadsParams;
  use crate::ListTurnsParams;
@@ -946,7 +946,7 @@ index e6f854706f81e8cb6c7e027fe7c6b8127f41380c..68a0ae034248ae88bf544716892cb932
  use crate::PersistContext;
  use crate::PrepareForkParams;
  use crate::PreparedFork;
-@@ -3886,6 +3888,459 @@ async fn ephemeral_latest_side_uses_certified_active_context_without_freezing_so
+@@ -3890,6 +3892,459 @@ async fn ephemeral_latest_side_uses_certified_active_context_without_freezing_so
      );
  }
 

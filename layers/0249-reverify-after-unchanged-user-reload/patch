@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
-index a159d1265a66be410a09a66c1f81a2f538528d70..bdcd6579c8eae0ad0792ba86907c4d02ddb06563 100644
+index e4ed37fedadf8cf5d0b2a7c8e1c9179b05343944..ad299e0b56d0dc5ba1dbd7056f4b5d48fdb7214b 100644
 --- a/codex-rs/core/src/session/config_refresh.rs
 +++ b/codex-rs/core/src/session/config_refresh.rs
-@@ -405,11 +405,17 @@ impl Session {
+@@ -448,11 +448,17 @@ impl Session {
                      .models_manager
                      .replace_custom_models(config.custom_models.clone());
              }
@@ -25,7 +25,7 @@ index a159d1265a66be410a09a66c1f81a2f538528d70..bdcd6579c8eae0ad0792ba86907c4d02
                  && same_worker_inputs(
                      &state.session_configuration.original_config_do_not_use,
                      &config,
-@@ -417,7 +423,9 @@ impl Session {
+@@ -460,7 +466,9 @@ impl Session {
              state.session_configuration.original_config_do_not_use = Arc::clone(&config);
              state.guardian_config_snapshots.clear();
              drop(policy_guard);
@@ -35,7 +35,7 @@ index a159d1265a66be410a09a66c1f81a2f538528d70..bdcd6579c8eae0ad0792ba86907c4d02
                  RuntimeConfigRefresh::User => McpRefreshReason::UserConfigReloaded,
                  RuntimeConfigRefresh::Mcp if reapplied => McpRefreshReason::McpConfigReapplied,
                  RuntimeConfigRefresh::Mcp => McpRefreshReason::McpConfigReloaded,
-@@ -456,9 +464,12 @@ fn same_worker_inputs(current: &Config, next: &Config) -> bool {
+@@ -506,9 +514,12 @@ fn same_worker_inputs(current: &Config, next: &Config) -> bool {
          _ => false,
      };
      same_policy
@@ -49,7 +49,7 @@ index a159d1265a66be410a09a66c1f81a2f538528d70..bdcd6579c8eae0ad0792ba86907c4d02
          && current.runtime_feature_defaults == next.runtime_feature_defaults
          && before.requirements() == after.requirements()
 diff --git a/codex-rs/core/src/session/config_refresh_tests.rs b/codex-rs/core/src/session/config_refresh_tests.rs
-index 5c168db87a51267da4faf21fa1f9fb03b16dbe67..f7023886e519b3b587b29948b32ed25bf9e4bbf4 100644
+index c1015c44fd62698872f40fc825c85726a81d2004..c01475fa897b2ce1f94739baabcf1cff916032a3 100644
 --- a/codex-rs/core/src/session/config_refresh_tests.rs
 +++ b/codex-rs/core/src/session/config_refresh_tests.rs
 @@ -11,6 +11,95 @@ use codex_config::test_support::CloudConfigBundleFixture;
@@ -339,10 +339,10 @@ index bdadb9e01556bc4808005ece96b810d4e8ab566b..44271a51601a5edaf6bf0800f52186af
          | Interruption::ReplacedRegistration => {
              assert!(retry.is_err(), "a revoked selection cannot be reverified");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index d70b7eb15c82a802f98517dd146b00859ab7eb25..d5de601aeebde4be172142e9c22bad227e9fa877 100644
+index 1fbbc5ad4eadbcd5caf89793e69fbfafde197d7c..5537102fc62a46b9adea8850f4eb281569059962 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -543,6 +543,8 @@ pub enum McpRefreshReason {
+@@ -545,6 +545,8 @@ pub enum McpRefreshReason {
      TaskStartedExecutorDiscovery,
      TurnStartContributorPreparedMcp,
      UserConfigFilesReloaded,
@@ -351,7 +351,7 @@ index d70b7eb15c82a802f98517dd146b00859ab7eb25..d5de601aeebde4be172142e9c22bad22
      UserConfigReloaded,
      /// Links to the field-level diff logged when the installed plugin cache changed.
      InstalledPluginMetadata(uuid::Uuid),
-@@ -590,6 +592,7 @@ impl McpRefreshReason {
+@@ -592,6 +594,7 @@ impl McpRefreshReason {
              Self::TaskStartedExecutorDiscovery => "task_started_executor_discovery",
              Self::TurnStartContributorPreparedMcp => "turn_start_contributor_prepared_mcp",
              Self::UserConfigFilesReloaded => "user_config_files_reloaded",

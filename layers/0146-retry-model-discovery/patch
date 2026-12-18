@@ -1,8 +1,8 @@
 diff --git a/codex-rs/models-manager/src/manager.rs b/codex-rs/models-manager/src/manager.rs
-index a824ebd4a4c021fd460374462c30d5bd30888400..55aaa1150e493f61895518f6a59247378ebda9ad 100644
+index f49815de3f8e2f2bc5e4b4670cddfb801519dd47..678e989077ebb5329496b4b9a8972cc2c08950ac 100644
 --- a/codex-rs/models-manager/src/manager.rs
 +++ b/codex-rs/models-manager/src/manager.rs
-@@ -269,7 +269,7 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
+@@ -274,7 +274,7 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
          http_client_factory: HttpClientFactory,
      ) -> ModelsManagerFuture<'_, Vec<CatalogModel>>;
 
@@ -11,7 +11,7 @@ index a824ebd4a4c021fd460374462c30d5bd30888400..55aaa1150e493f61895518f6a5924737
      /// Static catalogs need no refresh. Failures follow the catalog's fallback policy.
      fn refresh_after_auth_change(
          &self,
-@@ -633,6 +633,8 @@ impl ModelCatalogSettings {
+@@ -638,6 +638,8 @@ impl ModelCatalogSettings {
  pub struct OpenAiModelsManager {
      originator_managers: std::sync::Mutex<HashMap<ModelCatalogOriginator, SharedModelsManager>>,
      remote_models: RwLock<CatalogState>,
@@ -20,7 +20,7 @@ index a824ebd4a4c021fd460374462c30d5bd30888400..55aaa1150e493f61895518f6a5924737
      catalog_updates: watch::Sender<Option<Arc<RefreshedModelCatalog>>>,
      settings: ModelCatalogSettings,
      // Alias refreshes apply to every originator partition of this provider.
-@@ -743,6 +745,7 @@ impl OpenAiModelsManager {
+@@ -748,6 +750,7 @@ impl OpenAiModelsManager {
      ) -> Self {
          Self {
              originator_managers: std::sync::Mutex::new(HashMap::new()),
@@ -28,7 +28,7 @@ index a824ebd4a4c021fd460374462c30d5bd30888400..55aaa1150e493f61895518f6a5924737
              catalog_updates: watch::Sender::new(None),
              remote_models: RwLock::new(CatalogState::bundled(ModelsCacheEntry {
                  fetched_at: Utc::now(),
-@@ -975,9 +978,7 @@ impl ModelsManager for OpenAiModelsManager {
+@@ -980,9 +983,7 @@ impl ModelsManager for OpenAiModelsManager {
                  if !self.should_refresh_models().await {
                      return Ok(());
                  }
@@ -39,7 +39,7 @@ index a824ebd4a4c021fd460374462c30d5bd30888400..55aaa1150e493f61895518f6a5924737
                      return Ok(());
                  }
                  self.refresh_available_models(
-@@ -991,7 +992,7 @@ impl ModelsManager for OpenAiModelsManager {
+@@ -996,7 +997,7 @@ impl ModelsManager for OpenAiModelsManager {
                  tokio::time::timeout(Duration::from_secs(/*secs*/ 5), refresh).await,
                  Ok(Ok(()))
              ) {
@@ -48,7 +48,7 @@ index a824ebd4a4c021fd460374462c30d5bd30888400..55aaa1150e493f61895518f6a5924737
              }
          })
      }
-@@ -1149,9 +1150,15 @@ impl OpenAiModelsManager {
+@@ -1162,9 +1163,15 @@ impl OpenAiModelsManager {
      }
 
      fn catalog_is_initialized(&self, catalog: &CatalogState) -> bool {
@@ -66,7 +66,7 @@ index a824ebd4a4c021fd460374462c30d5bd30888400..55aaa1150e493f61895518f6a5924737
      }
 
      /// Selects the catalog available under the current provider and auth identity.
-@@ -1272,6 +1279,21 @@ impl OpenAiModelsManager {
+@@ -1285,6 +1292,21 @@ impl OpenAiModelsManager {
                  if let Some(resolution) = self.try_load_cache(mode).await {
                      return Ok(resolution);
                  }
@@ -88,7 +88,7 @@ index a824ebd4a4c021fd460374462c30d5bd30888400..55aaa1150e493f61895518f6a5924737
                  self.fetch_and_update_models(http_client_factory, mode)
                      .await
              }
-@@ -1282,6 +1304,34 @@ impl OpenAiModelsManager {
+@@ -1295,6 +1317,34 @@ impl OpenAiModelsManager {
          }
      }
 
@@ -123,7 +123,7 @@ index a824ebd4a4c021fd460374462c30d5bd30888400..55aaa1150e493f61895518f6a5924737
      async fn fetch_and_update_models(
          &self,
          http_client_factory: &HttpClientFactory,
-@@ -1506,12 +1556,15 @@ impl OpenAiModelsManager {
+@@ -1519,12 +1569,15 @@ impl OpenAiModelsManager {
              codex_otel::start_global_timer("codex.remote_models.load_cache.duration_ms", &[]);
          let client_version = crate::client_version_to_whole();
          info!(client_version, "models cache: evaluating cache eligibility");
@@ -141,7 +141,7 @@ index a824ebd4a4c021fd460374462c30d5bd30888400..55aaa1150e493f61895518f6a5924737
              {
                  return None;
              }
-@@ -1538,13 +1591,19 @@ impl OpenAiModelsManager {
+@@ -1551,13 +1604,19 @@ impl OpenAiModelsManager {
              );
              return None;
          }

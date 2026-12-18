@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 6d371c61f7542ca84605517c88a734e8bf159833..c5bd109462c833fe7e7103535ea5619a70aad963 100644
+index edd9ef9134ee371492508d8bd1d98b2cb6da3feb..a56b19316d83aef71db9dc480b48fdef59f6a306 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -12243,35 +12243,30 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
+@@ -12242,35 +12242,30 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
              .item,
          RolloutItem::SessionMeta(_)
      ));
@@ -57,7 +57,7 @@ index 6d371c61f7542ca84605517c88a734e8bf159833..c5bd109462c833fe7e7103535ea5619a
 
      // The current checkpoint is valid. Only an obsolete ordinary record is interrupted, so
      // interactive resume can load the checkpoint while the supervisor's FullHistory fork must
-@@ -12365,23 +12360,18 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
+@@ -12364,23 +12359,18 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
      };
      let history_base_before = meta.meta.history_base;
      assert_eq!(history_base_before.is_some(), rotate_ancestor);

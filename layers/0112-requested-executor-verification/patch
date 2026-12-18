@@ -3067,7 +3067,7 @@ index 12be9f1bd57be0efb58233f40041ff992462ecd5..d0d4b8b5296203f25944a0a69beba205
 
      assert_eq!(snapshot.local_environment_cwd(), Some(cwd));
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index 856c00a0d705698e3a1e74b5ddfc345d27e89bdb..f113036e1f8f16c033c9665750771088298a4bb6 100644
+index 653565214a19491ae014e08f399c36b4da06a3cf..1d82086b36e255052c23898ae784dc99301a7768 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
 @@ -811,6 +811,7 @@ async fn guardian_mcp_uses_thread_permissions_for_an_unavailable_captured_enviro
@@ -3190,10 +3190,10 @@ index e670938a30938b0c722a26036cc0e6f40c70bdde..8cdcf8eac99ee2a210003717af37c9ad
          }
      }
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index a56b5933d3af7b76c818ef2394c81025c4a9043e..4ede149d956f323aa4bfc3fa1355c4ae9671d895 100644
+index ea2ee7c1ed4fa38fae7a8f7fb2d35f8b0521ae49..79f1068db7f562d66063fb1d1133a7dfc5b27cee 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -1606,6 +1606,12 @@ impl Session {
+@@ -1635,6 +1635,12 @@ impl Session {
              dynamic_tools: Arc::from(dynamic_tools),
              user_shell_override,
          };
@@ -3206,7 +3206,7 @@ index a56b5933d3af7b76c818ef2394c81025c4a9043e..4ede149d956f323aa4bfc3fa1355c4ae
          session_configuration
              .validate(&environment_selections)
              .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
-@@ -3368,6 +3374,11 @@ impl Session {
+@@ -3397,6 +3403,11 @@ impl Session {
                  self.services
                      .turn_environments
                      .revoke_active_initial_recovery();
@@ -3218,7 +3218,7 @@ index a56b5933d3af7b76c818ef2394c81025c4a9043e..4ede149d956f323aa4bfc3fa1355c4ae
              }
              self.services
                  .turn_environments
-@@ -5877,17 +5888,58 @@ impl Session {
+@@ -5967,17 +5978,58 @@ impl Session {
              settings.model_info.as_ref(),
          );
          let session_telemetry = settings.telemetry(&turn_context.session_telemetry);
@@ -3280,10 +3280,10 @@ index a56b5933d3af7b76c818ef2394c81025c4a9043e..4ede149d956f323aa4bfc3fa1355c4ae
                  .services
                  .agents_md_manager
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index b575aecdbdf9ac928abb5fc38371dd8929e4500a..34f82bc554f072ff1f20f7db5e321833087fb9e7 100644
+index fff42c93e6e756295a3eeadbecaf660d7943e655..113bbc7427c917666454e37b48e6a7b1ed1fe7a0 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -13693,6 +13693,7 @@ async fn capability_roots_require_turn_environment_selection() {
+@@ -13690,6 +13690,7 @@ async fn capability_roots_require_turn_environment_selection() {
      );
      let selected_environments = TurnEnvironmentSnapshot {
          environments: vec![TurnEnvironmentState::Ready(environment)],
@@ -3291,7 +3291,7 @@ index b575aecdbdf9ac928abb5fc38371dd8929e4500a..34f82bc554f072ff1f20f7db5e321833
      };
 
      let unselected_roots = session
-@@ -13761,6 +13762,7 @@ async fn conflicting_ready_environment_root_ids_keep_first_location() {
+@@ -13758,6 +13759,7 @@ async fn conflicting_ready_environment_root_ids_keep_first_location() {
              .into_iter()
              .map(TurnEnvironmentState::Ready)
              .collect(),
@@ -3406,7 +3406,7 @@ index 90fe08712389a1f57f88754036b15f17625102e7..a4cf77d3c1592aa88220635698d71788
          &self,
          invocation: &ToolInvocation,
 diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
-index 4f6318d7064af0055c6ba680d29b026e85a04819..cb31dab771ace6b2a1379c295f29c4bd290e83c9 100644
+index 3fb09b853d829de298c2babe8134b6c4fd262ae2..b0ccf1c93ebc5f0e12a1f84b5efde76d17b13bf5 100644
 --- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
 @@ -514,6 +514,7 @@ async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow:

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/linux-sandbox/src/bwrap.rs b/codex-rs/linux-sandbox/src/bwrap.rs
-index 8e2069e2a0d0f025cc6fb0fa7fac0b47080d52e5..7b0f8f00c397714363346073f1e37ca3f9435cae 100644
+index ad0e0629b0d04c53e724f58562bf565ecad5937d..c093edadef2ec16e79617db2793069168f9f0770 100644
 --- a/codex-rs/linux-sandbox/src/bwrap.rs
 +++ b/codex-rs/linux-sandbox/src/bwrap.rs
-@@ -702,8 +702,14 @@ pub(crate) fn create_filesystem_plan(
+@@ -680,8 +680,14 @@ pub(crate) fn create_filesystem_plan(
          .collect();
      unreadable_ancestors_of_writable_roots.sort_by_key(|path| path_depth(path));
 
@@ -18,16 +18,16 @@ index 8e2069e2a0d0f025cc6fb0fa7fac0b47080d52e5..7b0f8f00c397714363346073f1e37ca3
      }
 
      // Path ordering visits parents before descendants. Bind each physical root
-@@ -727,6 +733,8 @@ pub(crate) fn create_filesystem_plan(
-         bwrap_args.args.push(path_to_string(mount_root));
-         bwrap_args.args.push(path_to_string(mount_root));
+@@ -704,6 +710,8 @@ pub(crate) fn create_filesystem_plan(
+         let bind = Op::Write(Source::Path(mount_root.to_path_buf())).at(mount_root);
+         bwrap_args.mounts.push(bind);
          let mut parents = BTreeSet::new();
 +        // A new bind exposes any descendants masked before the bind.
 +        masked_missing_files.retain(|path| !path.starts_with(mount_root));
          let mut read_only_mounts = IndexSet::new();
          for writable_root in aliases {
              let root = writable_root.root.as_path();
-@@ -827,6 +835,7 @@ pub(crate) fn create_filesystem_plan(
+@@ -807,6 +815,7 @@ pub(crate) fn create_filesystem_plan(
                  subpath,
                  &allowed_write_paths,
                  daemon_directories,
@@ -35,16 +35,16 @@ index 8e2069e2a0d0f025cc6fb0fa7fac0b47080d52e5..7b0f8f00c397714363346073f1e37ca3
              )?;
          }
          applied_read_only.extend(read_only_mounts);
-@@ -842,6 +851,8 @@ pub(crate) fn create_filesystem_plan(
+@@ -822,6 +831,8 @@ pub(crate) fn create_filesystem_plan(
              None
          };
          if let Some(registry_mount) = registry_mount {
 +            // This bind can shadow missing-file masks under the registry.
 +            masked_missing_files.retain(|path| !path.starts_with(registry_mount));
              fs::create_dir_all(&registry_root)?;
-             bwrap_args.args.push("--ro-bind".to_string());
-             bwrap_args.args.push(path_to_string(registry_mount));
-@@ -873,7 +884,12 @@ pub(crate) fn create_filesystem_plan(
+             let bind = Op::Read(Source::Path(registry_mount.to_path_buf())).at(registry_mount);
+             bwrap_args.mounts.push(bind);
+@@ -852,7 +863,12 @@ pub(crate) fn create_filesystem_plan(
                  validate_unreadable_root(unreadable_root, &allowed_write_paths)?;
                  continue;
              }
@@ -58,7 +58,7 @@ index 8e2069e2a0d0f025cc6fb0fa7fac0b47080d52e5..7b0f8f00c397714363346073f1e37ca3
          }
      }
 
-@@ -889,7 +905,12 @@ pub(crate) fn create_filesystem_plan(
+@@ -868,7 +884,12 @@ pub(crate) fn create_filesystem_plan(
          .collect();
      rootless_unreadable_roots.sort_by_key(|path| path_depth(path));
      for unreadable_root in rootless_unreadable_roots {
@@ -72,7 +72,7 @@ index 8e2069e2a0d0f025cc6fb0fa7fac0b47080d52e5..7b0f8f00c397714363346073f1e37ca3
      }
 
      if options.mask_wslg_distro
-@@ -1309,6 +1330,7 @@ fn append_read_only_subpath_args(
+@@ -1275,6 +1296,7 @@ fn append_read_only_subpath_args(
      subpath: &Path,
      allowed_write_paths: &[PathBuf],
      daemon_directories: &BTreeSet<PathBuf>,
@@ -80,7 +80,7 @@ index 8e2069e2a0d0f025cc6fb0fa7fac0b47080d52e5..7b0f8f00c397714363346073f1e37ca3
  ) -> Result<()> {
      if let Some(metadata) = transient_empty_metadata_path(subpath)
          && is_within_allowed_write_paths(subpath, allowed_write_paths)
-@@ -1331,7 +1353,7 @@ fn append_read_only_subpath_args(
+@@ -1297,7 +1319,7 @@ fn append_read_only_subpath_args(
          metadata
      } else if let Some(missing) = find_first_non_existent_component(subpath) {
          if is_within_allowed_write_paths(&missing, allowed_write_paths) {
@@ -89,8 +89,8 @@ index 8e2069e2a0d0f025cc6fb0fa7fac0b47080d52e5..7b0f8f00c397714363346073f1e37ca3
          }
          return Ok(());
      } else {
-@@ -1382,7 +1404,11 @@ fn append_empty_directory_args(bwrap_args: &mut BwrapArgs, path: &Path) {
-     bwrap_args.args.push(path_to_string(path));
+@@ -1341,7 +1363,11 @@ fn append_empty_directory_args(bwrap_args: &mut BwrapArgs, path: &Path) {
+     ]);
  }
 
 -fn append_missing_read_only_subpath_args(bwrap_args: &mut BwrapArgs, path: &Path) {
@@ -102,7 +102,7 @@ index 8e2069e2a0d0f025cc6fb0fa7fac0b47080d52e5..7b0f8f00c397714363346073f1e37ca3
      if path.file_name().is_some_and(is_protected_metadata_name) {
          append_empty_directory_args(bwrap_args, path);
          bwrap_args
-@@ -1391,10 +1417,19 @@ fn append_missing_read_only_subpath_args(bwrap_args: &mut BwrapArgs, path: &Path
+@@ -1350,10 +1376,19 @@ fn append_missing_read_only_subpath_args(bwrap_args: &mut BwrapArgs, path: &Path
          return;
      }
 
@@ -124,7 +124,7 @@ index 8e2069e2a0d0f025cc6fb0fa7fac0b47080d52e5..7b0f8f00c397714363346073f1e37ca3
      append_empty_file_bind_data_args(bwrap_args, path);
      bwrap_args
          .synthetic_mount_targets
-@@ -1429,13 +1464,18 @@ fn append_unreadable_root_args(
+@@ -1388,13 +1423,18 @@ fn append_unreadable_root_args(
      bwrap_args: &mut BwrapArgs,
      unreadable_root: &Path,
      allowed_write_paths: &[PathBuf],

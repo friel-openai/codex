@@ -322,7 +322,7 @@ index 34cc8108b98b41d0944c1682b46d601493e5b46e..8e703715a8c41b6704128b6cbca6a18f
                      cursor: None,
                      limit: Some(200),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index f1b8f797af64109bb23da4f65ee17417057537e8..8021b8bc50e7d8a118fc51fdccad621bc4a22dbc 100644
+index 857b457a021cb7e510bd3dfbff505b4056852746..71405f2041431c9fc6d06e52007d1b96d04212bf 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
 @@ -68,8 +68,8 @@ use codex_core::config::ConfigBuilder;
@@ -621,7 +621,7 @@ index f1b8f797af64109bb23da4f65ee17417057537e8..8021b8bc50e7d8a118fc51fdccad621b
                  started_at_ms: None,
                  completed_at_ms: None,
              })
-@@ -6053,6 +6074,8 @@ async fn create_paginated_thread(
+@@ -6054,6 +6075,8 @@ async fn create_paginated_thread(
              last_inherited_turn_id: None,
              inherited_history_visibility: Default::default(),
              subagent_history_start_ordinal: None,
@@ -644,10 +644,10 @@ index 6f798da0f28ca60f3562f1f3579a513671859f37..e80814d09d8d7642d6d69e520e6a6b5e
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(codex_home.path().to_path_buf()),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 53182fc6c7749745c4afc02d3f7291aa39554ba8..4f840ba27e2ca34cf09b715d213566913a25bf15 100644
+index 7acbd3348da598c7181bfa22ae75d5a217425978..27d6c62d0277f5394da97b2b68930b56eff558ea 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -426,6 +426,7 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() ->
+@@ -444,6 +444,7 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() ->
              collaboration_mode_kind: Default::default(),
          }),
          EventMsg::ItemCompleted(ItemCompletedEvent {

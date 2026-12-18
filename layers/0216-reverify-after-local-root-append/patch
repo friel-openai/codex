@@ -677,7 +677,7 @@ index e1a835592f609ea98f698225e89ba2840d19018d..11343f5401f4334e4bfd0768474c2558
  fn retry_after_publication_requires_only_credential_invalidations() {
      let refresh = McpRefresh::new();
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index 165e1142317089bdbc4c78c878633bde8d8cf2bd..1604f6b9f336af7add7ea0c9e6ebe6ee131ef490 100644
+index bd4415eb49d9ccb62dfc43247db4390ed0e45e37..5196c60a54b03b27d8d210dd9461e3bc14aff992 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
 @@ -70,7 +70,9 @@ mod publication_tests {
@@ -727,10 +727,10 @@ index 165e1142317089bdbc4c78c878633bde8d8cf2bd..1604f6b9f336af7add7ea0c9e6ebe6ee
                      recoveries: guarded_recoveries.clone(),
                      completed: false,
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 9bd9c3f99c2fdb1ee42a916673c84fdf98e1f4f5..91055691046297f2daaa0813da23192b92f38b73 100644
+index e5d2c1baed8855c046dbe540d567be244bf46e2f..08c7834dbeffe017e41d6a630865a4b3b24f3c6b 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3367,6 +3367,7 @@ impl Session {
+@@ -3394,6 +3394,7 @@ impl Session {
                          .environments
                          .first()
                          .map(|primary| &primary.workspace_roots);
@@ -738,7 +738,7 @@ index 9bd9c3f99c2fdb1ee42a916673c84fdf98e1f4f5..91055691046297f2daaa0813da23192b
              if state
                  .session_configuration
                  .default_secondary_environments
-@@ -3377,12 +3378,14 @@ impl Session {
+@@ -3404,12 +3405,14 @@ impl Session {
                          DefaultSecondaryEnvironment::InitiallyUnavailable(_)
                      )
                  })

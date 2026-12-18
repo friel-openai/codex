@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index 6dbdd4fc970cebd8ca0e70acabed9a8dd8c6a62f..ee915db5d72816fa5f6171264b5db19dbcf52c36 100644
+index 65e5ce82f618cf8dd38cf9e212bab0d2a4f1d32f..f09f6bbfd79d239af2b37a0119ea51c6200c9fc7 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
 @@ -123,6 +123,10 @@ A single record can be large, so the response size in bytes varies.
@@ -38,7 +38,7 @@ index cf46f8b623cddadbcf5fb966cc1ae157215da299..1e1b9ff8558fbe573022e495139bea1a
          let patterns = Arc::clone(self.compiled_patterns()?);
          lines
 diff --git a/codex-rs/state/src/runtime/threads.rs b/codex-rs/state/src/runtime/threads.rs
-index 131ed61f6212ad934d9096a65540024f0049bcba..be71afec5d1c06027cda34f432979c37b2267cfb 100644
+index 444dae69318b3fc623cea8332d90f3774c7269ab..30cba2a489aad0830052512d04176fffac6a0f6d 100644
 --- a/codex-rs/state/src/runtime/threads.rs
 +++ b/codex-rs/state/src/runtime/threads.rs
 @@ -819,7 +819,20 @@ ON CONFLICT(child_thread_id) DO NOTHING
@@ -92,7 +92,7 @@ index 131ed61f6212ad934d9096a65540024f0049bcba..be71afec5d1c06027cda34f432979c37
 
          let rows = builder.build().fetch_all(self.pool.as_ref()).await?;
          let mut items = Vec::with_capacity(rows.len());
-@@ -1785,11 +1805,28 @@ fn one_thread_id_from_rows(
+@@ -1803,11 +1823,28 @@ fn one_thread_id_from_rows(
      }
  }
 

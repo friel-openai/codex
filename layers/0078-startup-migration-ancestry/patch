@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index dce961070f439680b27e9964227747a8526c68e6..6501b599d00be524bc9a92ee2f855dbcf104a954 100644
+index 0a7257110bca568b204f2b9cda864aa4b6a4030c..c8e36413d6aacad46be7fe53c3cbd122d58ce84c 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -191,6 +191,7 @@ pub use list::read_session_meta_line_exact;
+@@ -199,6 +199,7 @@ pub use list::read_session_meta_line_exact;
  pub use list::read_thread_item_from_rollout;
  pub use list::read_thread_item_from_rollout_with_indexed_preview;
  pub use list::rollout_date_parts;

@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063db9fb2de 100644
+index 55c63a9a8cb848cb25a62e2c43559f41ae9592f0..ca071a292d8902225f223de4b431a2a92d628a8a 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
 @@ -7,6 +7,7 @@ mod daemon_snapshot;
@@ -10,7 +10,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
  mod resume_permit;
  mod workspace_switching;
  use resume_permit::ResumePermit;
-@@ -410,6 +411,7 @@ struct ResumeConfigState {
+@@ -413,6 +414,7 @@ struct ResumeConfigState {
  struct ResumeRetryState<'a> {
      prepared_config: Option<PreparedResumeConfig>,
      rejoin_permissions: Option<PreparedRejoinPermissions>,
@@ -18,7 +18,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
      force_exclusive: bool,
      held_permit: Option<ResumePermit<'a>>,
  }
-@@ -429,7 +431,7 @@ struct PreparedRejoinPermissions {
+@@ -432,7 +434,7 @@ struct PreparedRejoinPermissions {
  }
 
  impl PreparedRejoinPermissions {
@@ -27,7 +27,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
          &self,
          thread: &Arc<CodexThread>,
          snapshot: &ThreadConfigSnapshot,
-@@ -445,7 +447,6 @@ impl PreparedRejoinPermissions {
+@@ -448,7 +450,6 @@ impl PreparedRejoinPermissions {
              && self.active_config.permissions.network == config.permissions.network
              && self.active_config.features == config.features
              && self.network_unchanged
@@ -35,7 +35,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
      }
  }
 
-@@ -1060,6 +1061,14 @@ impl ThreadRequestProcessor {
+@@ -1063,6 +1064,14 @@ impl ThreadRequestProcessor {
              let current_config = thread.effective_config().await;
              let cwd = snapshot.cwd().as_path().to_path_buf();
              let roots = snapshot.workspace_roots.clone();
@@ -50,7 +50,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
              let config_has = |key: &str| {
                  params
                      .config
-@@ -6281,6 +6290,7 @@ impl ThreadRequestProcessor {
+@@ -6312,6 +6321,7 @@ impl ThreadRequestProcessor {
                      app_server_client_version.clone(),
                      /*cold_resume_history*/ None,
                      retry.rejoin_permissions.as_ref(),
@@ -58,7 +58,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
                      timings,
                  )
                  .await?
-@@ -6626,6 +6636,10 @@ impl ThreadRequestProcessor {
+@@ -6657,6 +6667,10 @@ impl ThreadRequestProcessor {
                  })?;
 
              let cold_resume_history = paginated_resume.then(|| thread_history.get_rollout_items());
@@ -69,7 +69,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
              // Attach to the resolved child with only the caller's history-paging preferences.
              let attach_params = ThreadResumeParams {
                  thread_id: child_thread_id.to_string(),
-@@ -6642,6 +6656,7 @@ impl ThreadRequestProcessor {
+@@ -6673,6 +6687,7 @@ impl ThreadRequestProcessor {
                      app_server_client_version,
                      cold_resume_history,
                      /*rejoin_permissions*/ None,
@@ -77,7 +77,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
                      timings,
                  )
                  .await?
-@@ -7251,6 +7266,7 @@ impl ThreadRequestProcessor {
+@@ -7282,6 +7297,7 @@ impl ThreadRequestProcessor {
          app_server_client_version: Option<String>,
          cold_resume_history: Option<&[RolloutItem]>,
          rejoin_permissions: Option<&PreparedRejoinPermissions>,
@@ -85,7 +85,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
          timings: &mut crate::thread_state::ThreadResumeTimings,
      ) -> Result<RunningThreadResumeResult, JSONRPCErrorError> {
          let running_thread = if params.history.is_some() {
-@@ -7366,14 +7382,36 @@ impl ThreadRequestProcessor {
+@@ -7402,14 +7418,36 @@ impl ThreadRequestProcessor {
              {
                  return Ok(RunningThreadResumeResult::NeedsExclusive);
              }
@@ -125,7 +125,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
                  &config_snapshot,
                  selected_service_tier.as_deref(),
                  equivalent_permissions,
-@@ -7393,10 +7431,21 @@ impl ThreadRequestProcessor {
+@@ -7429,10 +7467,21 @@ impl ThreadRequestProcessor {
 
                  // Parent-owned V2 children must not be rebuilt from public resume overrides.
                  // A recovery turn can already own the core slot before either status changes.
@@ -151,7 +151,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
                      && matches!(loaded_status, ThreadStatus::Idle)
                      && !is_running
                      && !existing_thread.has_active_turn().await
-@@ -7457,7 +7506,7 @@ impl ThreadRequestProcessor {
+@@ -7493,7 +7542,7 @@ impl ThreadRequestProcessor {
                  }
 
                  if rejoin_has_unapplied_security_override(
@@ -160,7 +160,7 @@ index 75e505f8654eabbb94e1d15f99f7cfe8996bbb28..6e5ce5375b6528d7b08fa2e996294063
                      &config_snapshot,
                      equivalent_permissions,
                  ) {
-@@ -7496,6 +7545,11 @@ impl ThreadRequestProcessor {
+@@ -7532,6 +7581,11 @@ impl ThreadRequestProcessor {
              )
              .await
              .map_err(|err| config_load_error(&err))?;
@@ -832,10 +832,10 @@ index 0000000000000000000000000000000000000000..93f5c189be93bfa5c71138d3b2a09672
 +    Ok(())
 +}
 diff --git a/codex-rs/config/src/state.rs b/codex-rs/config/src/state.rs
-index d70400f4e116ccb4505a926714f7b161b299e267..b8326ada5bff294ac26988edaadf23fe032f2e15 100644
+index efc408a476f7a281dfd2a35d7d5e610b35b981ab..2b2a770944a87b40466911a61bc3eca7823340ef 100644
 --- a/codex-rs/config/src/state.rs
 +++ b/codex-rs/config/src/state.rs
-@@ -762,6 +762,47 @@ impl ConfigLayerStack {
+@@ -770,6 +770,47 @@ impl ConfigLayerStack {
          self.with_session_section("plugins", plugins)
      }
 
@@ -884,10 +884,10 @@ index d70400f4e116ccb4505a926714f7b161b299e267..b8326ada5bff294ac26988edaadf23fe
      pub fn with_session_apps(self, apps: TomlValue) -> std::io::Result<Self> {
          // Validate the override but keep its original TOML so omitted fields inherit.
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 38ad9fb078fa3ffa95a94f25bb2a2791385ab03c..728c0b60aa86dfa558fe4b11b07e43143b8dc047 100644
+index cc5653c6b42c917019201bef8eac4be6fdb717b7..1df31ce5765fdce2b0e5dca66aa07b85ca84c3ad 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1806,6 +1806,15 @@ impl CodexThread {
+@@ -1811,6 +1811,15 @@ impl CodexThread {
          self.session.reproject_mcp_on_next_turn();
      }
 
@@ -1133,10 +1133,10 @@ index 0000000000000000000000000000000000000000..09bf600702b2388a2f551e39f3763911
 +    }
 +}
 diff --git a/codex-rs/core/src/config/mod.rs b/codex-rs/core/src/config/mod.rs
-index 373f38ef89e2bea71ddc63a9a73df1c5ee3aa43a..e60c0e0254a44bd1e5e5a58664e45f3ed8ea6bfa 100644
+index 38c9d93d17e884470edb423afb9a8d06bbc891b0..5a754831e736bb357327ebed150fdeefaec2c854 100644
 --- a/codex-rs/core/src/config/mod.rs
 +++ b/codex-rs/core/src/config/mod.rs
-@@ -205,6 +205,8 @@ mod requirements;
+@@ -206,6 +206,8 @@ mod requirements;
  mod resolved_permission_profile;
  pub(crate) use guardian_policy::resolve_guardian_policy_text;
  pub(crate) use guardian_policy::resolve_guardian_reviewer;
@@ -1202,7 +1202,7 @@ index 8bf46a880df585c8326e28840e6cee7e4a4f357f..d57efb2a4e08d177ec717e3d0a24b90d
                          decision,
                          grant,
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index ec4998e7131efec45843e497fbf2495a33788383..ddca16f4419b6e099d194b1668acd6d5fd0809e7 100644
+index 785d310691e2ff7c6ca725505ac7d80e504be949..2b88e3b3839481f60a22f55b18d3ffa1992e579c 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
 @@ -544,6 +544,123 @@ impl Session {
@@ -1330,10 +1330,10 @@ index ec4998e7131efec45843e497fbf2495a33788383..ddca16f4419b6e099d194b1668acd6d5
          name = "mcp.runtime.resolve_for_step",
          skip_all,
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index d09826a1459a89fb2cde772763ba1d43d86b493a..7f3ccf68653fa447c8b4385725eedb51f72cdf34 100644
+index 9fcde5e6cef91c5216da7cdb9502444d8a22c127..15c18f18219c4880e94a9623458e32bf914f75e4 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -12902,6 +12902,134 @@ async fn refresh_mcp_servers_uses_latest_state_for_existing_turns() {
+@@ -12899,6 +12899,134 @@ async fn refresh_mcp_servers_uses_latest_state_for_existing_turns() {
      );
  }
 

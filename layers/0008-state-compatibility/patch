@@ -1664,7 +1664,7 @@ index 72b16a17123104b8a0b7d5892a29a63f3860c841..af7543b75088918fc736b3a884f312f2
  async fn guardian_metadata_cleanup_preserves_custom_names_and_titles() {
      let sqlite_home = crate::runtime::test_support::unique_temp_dir();
 diff --git a/codex-rs/state/src/sqlite.rs b/codex-rs/state/src/sqlite.rs
-index acf48397addcdfe28617ec3619180c067bb19a96..ebdf6e4486a087ede08a6b5e97b5c7ceb542b0c3 100644
+index 550af446bcfee2cfd28b4b7c3152ceed14713c93..e8cb6ee366a2dd130135e4fdccea73b1f601c5f5 100644
 --- a/codex-rs/state/src/sqlite.rs
 +++ b/codex-rs/state/src/sqlite.rs
 @@ -11,7 +11,9 @@
@@ -1859,7 +1859,7 @@ index acf48397addcdfe28617ec3619180c067bb19a96..ebdf6e4486a087ede08a6b5e97b5c7ce
  }
 
  #[derive(Clone, Copy, Eq, PartialEq)]
-@@ -447,9 +552,22 @@ impl SqliteConfig {
+@@ -455,9 +560,22 @@ impl SqliteConfig {
      ) -> anyhow::Result<SqlitePool> {
          let path = spec.path(self);
          let started = Instant::now();
@@ -1885,7 +1885,7 @@ index acf48397addcdfe28617ec3619180c067bb19a96..ebdf6e4486a087ede08a6b5e97b5c7ce
          telemetry::record_init_result(
              telemetry_override,
              spec.kind,
-@@ -461,24 +579,22 @@ impl SqliteConfig {
+@@ -469,24 +587,22 @@ impl SqliteConfig {
              RuntimeDbInitError::new(spec.label, "open", path.as_path(), source)
          })?;
          let started = Instant::now();

@@ -276,7 +276,7 @@ index 19490d80c198c0949e5d4ed2ca1813f963a85dcf..98330591601f89ca4189263dd2903435
      async fn input_queue_uses_unambiguous_trigger_parent_and_first_root() {
          let (parent, peer, root, root2) = (Some("a"), Some("b"), Some("r"), Some("s"));
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 825ccb5ff74fffb3f224ac8d3cda23a8f32e7820..21e63e111ad15ec56bcecb97e679b8e32e06387d 100644
+index 71b828920b51ec76d19ebcbe10c1da34f34a037e..7b80680402820aad22e880f554de017cf734210d 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
 @@ -389,7 +389,7 @@ impl Session {
@@ -288,7 +288,7 @@ index 825ccb5ff74fffb3f224ac8d3cda23a8f32e7820..21e63e111ad15ec56bcecb97e679b8e3
          task: T,
          reservation: Option<&Arc<Mutex<TurnState>>>,
      ) -> TurnInputSubmission {
-@@ -491,10 +491,19 @@ impl Session {
+@@ -492,10 +492,19 @@ impl Session {
          };
          debug_assert!(turn.task.is_none());
          // Keep mail in its queue until a task owns it. Suspension can save it if it wins this lock.

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index c4157f56f715ce03de4b4e194f0011f76235471f..46bd392343d0f0f93fd9816a057b73c39f62c0a3 100644
+index 333d8c3935b4645e93005a23425c9f7d10b333f9..bf2e0fb3114d012c0efe9aa457648662f4c78a09 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -4078,6 +4078,25 @@ impl Session {
+@@ -4110,6 +4110,25 @@ impl Session {
              ))
              .await;
          }
@@ -28,7 +28,7 @@ index c4157f56f715ce03de4b4e194f0011f76235471f..46bd392343d0f0f93fd9816a057b73c3
          self.maybe_publish_terminal_agent_result(turn_context, &legacy_source)
              .await;
          self.maybe_mirror_event_text_to_realtime(&legacy_source)
-@@ -4288,9 +4307,9 @@ impl Session {
+@@ -4320,9 +4339,9 @@ impl Session {
              .await;
      }
 
@@ -40,9 +40,9 @@ index c4157f56f715ce03de4b4e194f0011f76235471f..46bd392343d0f0f93fd9816a057b73c3
          persist: bool,
          metadata: Option<RolloutEventMetadata>,
          at_publication: impl FnOnce() -> T,
-@@ -4345,6 +4364,31 @@ impl Session {
-         if flush_guardian_completion && let Err(err) = self.flush_rollout().await {
-             warn!("failed to flush completed Guardian review: {err}");
+@@ -4419,6 +4438,31 @@ impl Session {
+                 );
+             }
          }
 +        if let Some(error) = self.history_write_error() {
 +            let error = error.to_error_event(/*message_prefix*/ None);
@@ -72,7 +72,7 @@ index c4157f56f715ce03de4b4e194f0011f76235471f..46bd392343d0f0f93fd9816a057b73c3
          // Freeze timing after awaited preparation. Host predicates and observers
          // run in the caller, outside both the history and timing locks.
          let captured = at_publication();
-@@ -6788,6 +6832,14 @@ impl Session {
+@@ -6878,6 +6922,14 @@ impl Session {
          Ok(true)
      }
 
@@ -102,7 +102,7 @@ index 127ae038c4228c3dca43a6d75b2fc7c035039033..d0cafc40bb0d003258fa708567f3e1d6
              Ok(()) => Ok(None),
              Err(error) => match error.details() {
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 5fe25c541d73d0d5ddf47699c5e18e582cc655fe..7987d5e9d7a2708abc90e25b495cec19f93efac5 100644
+index 2077bce8a81a71165e1ac5353026d43bdc03f985..c4aa30d248fab5f6e6a197cfeae748cc6df5c36d 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -7150,6 +7150,19 @@ async fn open_thread_persistence(session: &mut Session) -> PathBuf {
@@ -200,10 +200,10 @@ index 5fe25c541d73d0d5ddf47699c5e18e582cc655fe..7987d5e9d7a2708abc90e25b495cec19
      let rollout_path = open_thread_persistence(session).await;
      session
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 117b82028fe7121204f16cd43f03b81fa385f4d4..0c4bc1059b64db1f4766bf071c74caf37b495fe3 100644
+index 68260e5013a86d6b82393c0c3d13f8b073b46c40..c5917d75c9e688418318374163460911e293a6c0 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
-@@ -540,7 +540,9 @@ impl Session {
+@@ -541,7 +541,9 @@ impl Session {
          let ctx = Arc::clone(&turn_context);
          let task_for_run = Arc::clone(&task);
          let task_cancellation_token = cancellation_token.child_token();
@@ -214,7 +214,7 @@ index 117b82028fe7121204f16cd43f03b81fa385f4d4..0c4bc1059b64db1f4766bf071c74caf3
          // Task-owned turn spans keep a core-owned span open for the
          // full task lifecycle after the submission dispatch span ends.
          let reasoning_effort = turn_context.effective_reasoning_effort_for_tracing();
-@@ -565,13 +567,16 @@ impl Session {
+@@ -567,13 +569,16 @@ impl Session {
              let mut ctx_for_finish = Arc::clone(&ctx);
              let mut _tool_result_capture = None;
              let mut task_result = async {
@@ -232,7 +232,7 @@ index 117b82028fe7121204f16cd43f03b81fa385f4d4..0c4bc1059b64db1f4766bf071c74caf3
                      ).await?,
                      None => task_input,
                  };
-@@ -587,7 +592,7 @@ impl Session {
+@@ -589,7 +594,7 @@ impl Session {
                          Arc::clone(&session),
                          ctx,
                          input,
@@ -241,7 +241,7 @@ index 117b82028fe7121204f16cd43f03b81fa385f4d4..0c4bc1059b64db1f4766bf071c74caf3
                      )
                      .instrument(trace_span!("session_task.run"))
                      .await
-@@ -626,9 +631,9 @@ impl Session {
+@@ -628,9 +633,9 @@ impl Session {
                      } else {
                          RunTurnProviderStartup::Ready(None)
                      };
@@ -253,7 +253,7 @@ index 117b82028fe7121204f16cd43f03b81fa385f4d4..0c4bc1059b64db1f4766bf071c74caf3
                  };
              }
              done_clone.notify_waiters();
-@@ -640,7 +645,12 @@ impl Session {
+@@ -642,7 +647,12 @@ impl Session {
                  &turn_context,
              );
          }
@@ -267,7 +267,7 @@ index 117b82028fe7121204f16cd43f03b81fa385f4d4..0c4bc1059b64db1f4766bf071c74caf3
          let timer = turn_context
              .session_telemetry
              .start_timer(TURN_E2E_DURATION_METRIC, &[])
-@@ -731,7 +741,7 @@ impl Session {
+@@ -733,7 +743,7 @@ impl Session {
          self: &Arc<Self>,
          sub_id: String,
      ) {
@@ -276,7 +276,7 @@ index 117b82028fe7121204f16cd43f03b81fa385f4d4..0c4bc1059b64db1f4766bf071c74caf3
              return;
          }
 
-@@ -953,6 +963,26 @@ impl Session {
+@@ -954,6 +964,26 @@ impl Session {
          }
      }
 
@@ -303,7 +303,7 @@ index 117b82028fe7121204f16cd43f03b81fa385f4d4..0c4bc1059b64db1f4766bf071c74caf3
      /// Closes admission, or returns the regular turn's sampling state if a steer won the race.
      #[expect(
          clippy::await_holding_invalid_type,
-@@ -963,6 +993,10 @@ impl Session {
+@@ -964,6 +994,10 @@ impl Session {
          turn_context: Arc<TurnContext>,
          task_result: SessionTaskResult,
      ) -> TaskFinishAction {
@@ -314,7 +314,7 @@ index 117b82028fe7121204f16cd43f03b81fa385f4d4..0c4bc1059b64db1f4766bf071c74caf3
          let successful = task_result.is_ok();
          let (regular_output, abort, task_error) = match task_result {
              Ok(output) => (output, None, None),
-@@ -1299,6 +1333,11 @@ impl Session {
+@@ -1300,6 +1334,11 @@ impl Session {
          drop(outcome_handoff);
          // A parent interrupt must not let an idle contributor restart the child.
          if cleared_active_turn && !sampling_interrupted {
@@ -325,12 +325,12 @@ index 117b82028fe7121204f16cd43f03b81fa385f4d4..0c4bc1059b64db1f4766bf071c74caf3
 +            };
              self.emit_thread_idle_lifecycle_if_idle(idle_cause).await;
          }
-         // Private reviewers already flushed the terminal event before delivering it.
+         // Private reviewers already queued or flushed the save before delivering the terminal event.
 diff --git a/codex-rs/thread-store/src/live_thread.rs b/codex-rs/thread-store/src/live_thread.rs
-index a3a634cf593c64e17147c5dc98d5e2ad5bfe6022..06df02e4eb552d04a50376c463f0fb410f426d78 100644
+index 9c02da76aae967890de4a42d5e2c9aa9bcb5d9da..b4a619e93faeafb1be08b27a6fe266846e2eb394 100644
 --- a/codex-rs/thread-store/src/live_thread.rs
 +++ b/codex-rs/thread-store/src/live_thread.rs
-@@ -495,6 +495,13 @@ impl LiveThread {
+@@ -501,6 +501,13 @@ impl LiveThread {
              .persist_appended_items(raw_items)
              .await
              .inspect_err(|error| {
@@ -344,7 +344,7 @@ index a3a634cf593c64e17147c5dc98d5e2ad5bfe6022..06df02e4eb552d04a50376c463f0fb41
                  if self.local_writer.is_some()
                      && matches!(error, ThreadStoreError::ThreadNotFound { .. })
                  {
-@@ -952,10 +959,10 @@ impl LiveThread {
+@@ -958,10 +965,10 @@ impl LiveThread {
      }
 
      fn ensure_persistence_available(&self, operation: &str) -> ThreadStoreResult<()> {
@@ -357,7 +357,7 @@ index a3a634cf593c64e17147c5dc98d5e2ad5bfe6022..06df02e4eb552d04a50376c463f0fb41
                      self.thread_id
                  ),
              });
-@@ -963,12 +970,29 @@ impl LiveThread {
+@@ -969,12 +976,29 @@ impl LiveThread {
          Ok(())
      }
 
@@ -390,10 +390,10 @@ index a3a634cf593c64e17147c5dc98d5e2ad5bfe6022..06df02e4eb552d04a50376c463f0fb41
 
      pub async fn load_history(
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index 3ee65bba3d61f91cfb1be956d03a03bacae84180..b57285522f6ff0ed129bbf5c96043154bfc809ef 100644
+index bc4ff8914d664144ede9d24db63186a5a20c55d7..663af226194f57392797b4a888188c45fda29075 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
-@@ -99,8 +99,7 @@ pub(super) async fn create_thread(
+@@ -101,8 +101,7 @@ pub(super) async fn create_thread(
              return Err(error);
          }
      }
@@ -403,7 +403,7 @@ index 3ee65bba3d61f91cfb1be956d03a03bacae84180..b57285522f6ff0ed129bbf5c96043154
          .insert_live_recorder(
              thread_id,
              recorder,
-@@ -465,8 +464,7 @@ pub(super) async fn resume_thread(
+@@ -467,8 +466,7 @@ pub(super) async fn resume_thread(
              ),
          });
      }
@@ -413,7 +413,7 @@ index 3ee65bba3d61f91cfb1be956d03a03bacae84180..b57285522f6ff0ed129bbf5c96043154
          .insert_live_recorder(
              params.thread_id,
              recorder,
-@@ -1224,7 +1222,7 @@ async fn live_writer_parts_for(
+@@ -1226,7 +1224,7 @@ async fn live_writer_parts_for(
          // Shutdown and reopen reuse the thread ID. Check the writer while holding
          // the same per-thread lock that protects enqueue, before recovering it.
          if let Some(expected) = expected_writer
@@ -422,7 +422,7 @@ index 3ee65bba3d61f91cfb1be956d03a03bacae84180..b57285522f6ff0ed129bbf5c96043154
          {
              return Err(ThreadStoreError::Conflict {
                  message: format!(
-@@ -1347,7 +1345,10 @@ async fn write_and_project_reserved(
+@@ -1349,7 +1347,10 @@ async fn write_and_project_reserved(
              }
              RolloutWriteOp::Flush => return Ok(()),
              RolloutWriteOp::Persist => {
@@ -434,7 +434,7 @@ index 3ee65bba3d61f91cfb1be956d03a03bacae84180..b57285522f6ff0ed129bbf5c96043154
                  let mut live_recorders = store.live_recorders.lock().await;
                  let entry = live_recorders
                      .get_mut(&thread_id)
-@@ -1366,7 +1367,14 @@ async fn write_and_project_reserved(
+@@ -1368,7 +1369,14 @@ async fn write_and_project_reserved(
              )
              .await?;
          }
@@ -450,7 +450,7 @@ index 3ee65bba3d61f91cfb1be956d03a03bacae84180..b57285522f6ff0ed129bbf5c96043154
      }
      if inherited_legacy_reference {
          disable_inherited_legacy_history_projection(store, thread_id, rollout_id).await?;
-@@ -1474,6 +1482,15 @@ pub(super) async fn invalidate_segmented_legacy_projection(
+@@ -1476,6 +1484,15 @@ pub(super) async fn invalidate_segmented_legacy_projection(
      }
  }
 
@@ -467,10 +467,10 @@ index 3ee65bba3d61f91cfb1be956d03a03bacae84180..b57285522f6ff0ed129bbf5c96043154
      recorder: &RolloutRecorder,
      write: RolloutWriteOp,
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 41f876d13ff3f7003f80c0316f48d74c3c374706..b503d4a7fa2c99ab1e5ace2c69108f464b25e89e 100644
+index 1b9a966040e478fc4e423db76cd775f7bea3dcf3..681ff9c6701e357a06a833c054db9e2aac295e5e 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -229,7 +229,12 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
+@@ -231,7 +231,12 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
  type WriterLockGuard = Arc<codex_rollout::WriterLockGuard>;
 
  /// Identifies one local writer across segment rotations without keeping it open.
@@ -484,7 +484,7 @@ index 41f876d13ff3f7003f80c0316f48d74c3c374706..b503d4a7fa2c99ab1e5ace2c69108f46
 
  fn writer_lock_error(error: std::io::Error) -> ThreadStoreError {
      if error.kind() == std::io::ErrorKind::WouldBlock {
-@@ -250,8 +255,8 @@ struct LiveRecorderEntry {
+@@ -252,8 +257,8 @@ struct LiveRecorderEntry {
      /// Segment rotation installs this before shutting down the previous recorder so cancellation
      /// or a transient post-commit reopen failure cannot reuse a recorder whose task has exited.
      recovery: Option<LiveRecorderRecovery>,
@@ -495,7 +495,7 @@ index 41f876d13ff3f7003f80c0316f48d74c3c374706..b503d4a7fa2c99ab1e5ace2c69108f46
      // Rollout projection rows are keyed by immutable rollout ID, not the stable thread ID used
      // to find this live writer.
      rollout_id: ThreadId,
-@@ -277,13 +282,18 @@ struct LiveRecorderEntry {
+@@ -279,13 +284,18 @@ struct LiveRecorderEntry {
 
  impl LiveRecorderEntry {
      fn check_writer_failure(&self) -> ThreadStoreResult<()> {
@@ -515,7 +515,7 @@ index 41f876d13ff3f7003f80c0316f48d74c3c374706..b503d4a7fa2c99ab1e5ace2c69108f46
              .map_err(|error| ThreadStoreError::Internal {
                  message: error.to_string(),
              })
-@@ -1543,16 +1553,20 @@ impl LocalThreadStore {
+@@ -1547,16 +1557,20 @@ impl LocalThreadStore {
          history_mode: ThreadHistoryMode,
          writer_lock: WriterLockGuard,
          persistence_mode: ThreadPersistenceMode,
@@ -538,7 +538,7 @@ index 41f876d13ff3f7003f80c0316f48d74c3c374706..b503d4a7fa2c99ab1e5ace2c69108f46
                      rollout_id,
                      history_mode,
                      writer_lock,
-@@ -1562,7 +1576,7 @@ impl LocalThreadStore {
+@@ -1566,7 +1580,7 @@ impl LocalThreadStore {
                      legacy_history_projection_enabled: true,
                      legacy_history_builder_needs_rebuild: false,
                  });

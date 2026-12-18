@@ -112,7 +112,7 @@ index 0000000000000000000000000000000000000000..612bdb5744171a4a4e717d49742c4dba
 +    Ok(())
 +}
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 509a7540e058a4aefedb8290ae0c696ce78179b9..d24545eb12065d64b78c2032e3453499593e5828 100644
+index 68aac24fd35f8ef6489c04e137377b7705dc4eec..6cc97c359d6de2b6108ebabb690796d4f9403588 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -174,6 +174,9 @@ use toml::Value as TomlValue;
@@ -126,10 +126,10 @@ index 509a7540e058a4aefedb8290ae0c696ce78179b9..d24545eb12065d64b78c2032e3453499
      async fn resume_agent_from_rollout(
          &self,
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 4a382ff9a3f0802f7648aae8ba6b4e0ff3f15182..6eaddc5491a66289c969291012b190758bfe420f 100644
+index 4fc800dbd3968b1da29dfab247b108b8e77ec86f..39d51c8baead6d662f50c2891e45f8c03da686f3 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1015,6 +1015,26 @@ impl CodexThread {
+@@ -1014,6 +1014,26 @@ impl CodexThread {
              )
              .await?;
          }
@@ -156,7 +156,7 @@ index 4a382ff9a3f0802f7648aae8ba6b4e0ff3f15182..6eaddc5491a66289c969291012b19075
          self.io.submit_turn_input(request, mode).await
      }
 
-@@ -1518,6 +1538,17 @@ impl CodexThread {
+@@ -1523,6 +1543,17 @@ impl CodexThread {
              }
              // Resolve the recipient's history and policy before committing the batch.
              let turn = self.session.history_injection_context().await?;
@@ -175,10 +175,10 @@ index 4a382ff9a3f0802f7648aae8ba6b4e0ff3f15182..6eaddc5491a66289c969291012b19075
                  let through = self
                      .session
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 9518df396803ee195ce75536c063e317caa9d4c7..290498e97d5d8a8a41effbf063b52fce7809b0b5 100644
+index 32720f763883c03008d9d52e21f05a7fde129c43..d7f61fa795f075f521166c4f8c56d817406317ed 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -1962,13 +1962,24 @@ impl SessionIo {
+@@ -1989,13 +1989,24 @@ impl SessionIo {
          &self,
          request: impl Into<WithTurnExtensionData<TurnInputRequest<ResolvedUserInput>>>,
          mode: TurnInputMode,
@@ -204,7 +204,7 @@ index 9518df396803ee195ce75536c063e317caa9d4c7..290498e97d5d8a8a41effbf063b52fce
          let trace = request.trace.take();
          self.submit_with_id(Box::new(Submission {
              id,
-@@ -1981,7 +1992,7 @@ impl SessionIo {
+@@ -2008,7 +2019,7 @@ impl SessionIo {
              turn_extension_init,
              parent_turn_id: None,
              root_turn_id: None,

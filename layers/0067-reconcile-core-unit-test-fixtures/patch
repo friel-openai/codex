@@ -103,7 +103,7 @@ index 022dfc6d6dd2a60c606b24cbc2145c2a16c70758..be533e986f4b56f3d9a553d52aeb7db9
          /*external_time_provider*/ None,
      );
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b141ee4d8 100644
+index d46b831b0a13d95a71497770a53219c00da3c653..0f46e9753db0b89e59c1a7a15825fd0a0e3162d8 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -1360,15 +1360,15 @@ async fn selected_v2_agent_metadata_uses_indexed_identity_without_reading_rollou
@@ -152,7 +152,7 @@ index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b
          })
          .await
          .expect("page repaired native history");
-@@ -5170,8 +5172,12 @@ async fn full_history_agent_fork_uses_nonlocal_thread_store() {
+@@ -5169,8 +5171,12 @@ async fn full_history_agent_fork_uses_nonlocal_thread_store() {
      let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("dummy"));
      let manager = ThreadManager::new(
          &config,
@@ -167,7 +167,7 @@ index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b
          crate::CodexAppsToolsCache::default(),
          SessionSource::Exec,
          Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
-@@ -5181,7 +5187,6 @@ async fn full_history_agent_fork_uses_nonlocal_thread_store() {
+@@ -5180,7 +5186,6 @@ async fn full_history_agent_fork_uses_nonlocal_thread_store() {
          crate::thread_manager::passthrough_image_store(),
          store.clone(),
          /*agent_graph_store*/ None,
@@ -175,7 +175,7 @@ index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b
          /*attestation_provider*/ None,
          /*external_time_provider*/ None,
      );
-@@ -5405,7 +5410,7 @@ async fn full_history_fork_copies_paginated_history_base_lineage_across_resume()
+@@ -5404,7 +5409,7 @@ async fn full_history_fork_copies_paginated_history_base_lineage_across_resume()
              subagent_history_start_ordinal: None,
              persistence_mode: ThreadPersistenceMode::Durable,
              initial_rollout_ordinal: 0,
@@ -184,7 +184,7 @@ index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b
              runtime_workspace_roots: None,
              metadata: ThreadPersistenceMetadata {
                  cwd: Some(harness.config.cwd.to_path_buf()),
-@@ -5854,6 +5859,7 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
+@@ -5853,6 +5858,7 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
                  items.to_vec(),
                  step.to_turn_context_item(),
                  world_state.render_full().0,
@@ -192,7 +192,7 @@ index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b
                  crate::compact::CompactedHistoryMetadata {
                      input_goal_ids: Default::default(),
                      message: String::new(),
-@@ -11140,8 +11146,12 @@ async fn goal_supervisor_execution_settings_change_restarts_running_helper_inner
+@@ -11139,8 +11145,12 @@ async fn goal_supervisor_execution_settings_change_restarts_running_helper_inner
      crate::thread_manager::set_thread_manager_test_mode_for_tests(true);
      let manager = ThreadManager::new(
          &config,
@@ -207,7 +207,7 @@ index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b
          crate::CodexAppsToolsCache::default(),
          SessionSource::Exec,
          Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
-@@ -11151,7 +11161,6 @@ async fn goal_supervisor_execution_settings_change_restarts_running_helper_inner
+@@ -11150,7 +11160,6 @@ async fn goal_supervisor_execution_settings_change_restarts_running_helper_inner
          crate::thread_manager::passthrough_image_store(),
          crate::thread_manager::thread_store_from_config(&config, state_db.clone()),
          crate::thread_manager::local_agent_graph_store_from_state_db(state_db.as_ref()),
@@ -215,7 +215,7 @@ index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b
          /*attestation_provider*/ None,
          /*external_time_provider*/ None,
      );
-@@ -11846,9 +11855,9 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
+@@ -11845,9 +11854,9 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
                  compaction_response_id: None,
                  latest_token_usage_record: None,
                  window_number: Some(window_number),
@@ -227,7 +227,7 @@ index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b
                  segment_state_checkpoint: None,
              },
              Some(previous_turn_settings),
-@@ -12230,8 +12239,12 @@ while True:
+@@ -12229,8 +12238,12 @@ while True:
      let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("dummy"));
      let manager = ThreadManager::new(
          &config,
@@ -242,7 +242,7 @@ index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b
          crate::CodexAppsToolsCache::default(),
          SessionSource::Exec,
          Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
-@@ -12241,7 +12254,6 @@ while True:
+@@ -12240,7 +12253,6 @@ while True:
          crate::thread_manager::passthrough_image_store(),
          store,
          crate::thread_manager::local_agent_graph_store_from_state_db(state_db.as_ref()),
@@ -250,7 +250,7 @@ index d6793e973af155a14aca02128d840f92c45d710d..d3e62d6cd4dcdf4a006eb8c308ff1b2b
          /*attestation_provider*/ None,
          /*external_time_provider*/ None,
      );
-@@ -13154,7 +13166,9 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -13153,7 +13165,9 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
          TurnStartOptions {
              turn_trigger: None,
              final_output_json_schema: None,
@@ -301,10 +301,10 @@ index 0a1fda7ef782ad391a8d7276bd87ffb7112c66b3..3e47b8c236e208a8233bc8fa7ab15b7b
 
      let refresh = tokio::time::timeout(
 diff --git a/codex-rs/core/src/client_tests.rs b/codex-rs/core/src/client_tests.rs
-index 1252de29d93cb9e0cf53fbac7fdf96657d980a44..72032388ee43566f58eef83f5168cc672573add2 100644
+index 480e744af66ef53b6a7209a37ed903a0882da894..86806d76c4c53f5e8e9e8548c1ca13c58aab4fcf 100644
 --- a/codex-rs/core/src/client_tests.rs
 +++ b/codex-rs/core/src/client_tests.rs
-@@ -1582,7 +1582,7 @@ fn developer_message_item(text: &str) -> ResponseItem {
+@@ -1685,7 +1685,7 @@ fn developer_message_item(text: &str) -> ResponseItem {
 
  fn reasoning_item(id: &str, text: &str) -> ResponseItem {
      ResponseItem::Reasoning {
@@ -313,7 +313,7 @@ index 1252de29d93cb9e0cf53fbac7fdf96657d980a44..72032388ee43566f58eef83f5168cc67
          summary: vec![ReasoningItemReasoningSummary::SummaryText {
              text: "summary".to_string(),
          }],
-@@ -1985,6 +1985,7 @@ fn ephemeral_root_fork_cache_key_survives_transitive_subagent_forks() {
+@@ -2088,6 +2088,7 @@ fn ephemeral_root_fork_cache_key_survives_transitive_subagent_forks() {
          sender,
          /*codex_responses_headers*/ None,
          crate::cyber_access_program::ApiKeyCyberAccessPrograms::UnsupportedProvider,
@@ -321,7 +321,7 @@ index 1252de29d93cb9e0cf53fbac7fdf96657d980a44..72032388ee43566f58eef83f5168cc67
      );
      let child = fork_test_model_client(&ephemeral_root, spawned_session_source());
      let grandchild = fork_test_model_client(&child, spawned_session_source());
-@@ -2039,6 +2040,7 @@ fn guardian_scoped_cache_key_is_not_inherited_by_forks() {
+@@ -2142,6 +2143,7 @@ fn guardian_scoped_cache_key_is_not_inherited_by_forks() {
          sender,
          /*codex_responses_headers*/ None,
          crate::cyber_access_program::ApiKeyCyberAccessPrograms::UnsupportedProvider,
@@ -329,7 +329,7 @@ index 1252de29d93cb9e0cf53fbac7fdf96657d980a44..72032388ee43566f58eef83f5168cc67
      );
      let child = fork_test_model_client(&guardian, spawned_session_source());
      assert_eq!(child.fork_prompt_cache_key(), guardian.state.thread_id);
-@@ -2064,6 +2066,7 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
+@@ -2167,6 +2169,7 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
          include: Vec::new(),
          service_tier: Some("test-tier".to_string()),
          prompt_cache_key: Some(ThreadId::new().to_string()),
@@ -337,7 +337,7 @@ index 1252de29d93cb9e0cf53fbac7fdf96657d980a44..72032388ee43566f58eef83f5168cc67
          text: None,
          client_metadata: None,
          access_programs: None,
-@@ -2087,7 +2090,8 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
+@@ -2190,7 +2193,8 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
      let (_last_response_tx, last_response_rx) = tokio::sync::oneshot::channel();
      session.websocket_session.last_response_rx = Some(last_response_rx);
      session.websocket_session.last_response_from_untraced_warmup = true;
@@ -347,7 +347,7 @@ index 1252de29d93cb9e0cf53fbac7fdf96657d980a44..72032388ee43566f58eef83f5168cc67
      session
          .websocket_session
          .responses_headers
-@@ -2105,7 +2109,7 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
+@@ -2208,7 +2212,7 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
      assert!(session.websocket_session.last_response_rx.is_none());
      assert!(!session.websocket_session.last_response_from_untraced_warmup);
      assert!(!session.websocket_session.connection_reused());
@@ -372,7 +372,7 @@ index 21b1bf6aa17c2403f5488872cfe493b40b51aaaf..053e4186facbb1cc7947a75223afb739
          name: Some("send_message_to_thread".to_string()),
          namespace: Some("frodex".to_string()),
 diff --git a/codex-rs/core/src/compact_remote_v2.rs b/codex-rs/core/src/compact_remote_v2.rs
-index d85543eb6b36ba35adfa2fbd5f2f18f1f1460f60..6d080f8c0f732914ef66dad3a402d4dff9bf76ef 100644
+index 09e7cf5862bb6b2e78a3f0c5dae9e19b2771aaba..321e425abb22a26275fdd211595767704cf239ec 100644
 --- a/codex-rs/core/src/compact_remote_v2.rs
 +++ b/codex-rs/core/src/compact_remote_v2.rs
 @@ -1279,6 +1279,7 @@ mod tests {
@@ -384,7 +384,7 @@ index d85543eb6b36ba35adfa2fbd5f2f18f1f1460f60..6d080f8c0f732914ef66dad3a402d4df
          assert!(!history.iter().any(|item| item == &assignment));
 
 diff --git a/codex-rs/core/src/config/managed_config_tests.rs b/codex-rs/core/src/config/managed_config_tests.rs
-index 8183f29a83642d7a812cc050fb7bcb8216e84f12..32e15eff8bbf7bd9aadb0d2ba65b5a371b9fbd26 100644
+index 78c27e189d0dad29f012ebc5a26a3f89b407d72a..c7093428855eba555b58a690628c3d49d304e02d 100644
 --- a/codex-rs/core/src/config/managed_config_tests.rs
 +++ b/codex-rs/core/src/config/managed_config_tests.rs
 @@ -176,10 +176,6 @@ async fn load_config_uses_auto_review_guardian_policy_config(
@@ -398,7 +398,7 @@ index 8183f29a83642d7a812cc050fb7bcb8216e84f12..32e15eff8bbf7bd9aadb0d2ba65b5a37
              ..Default::default()
          }),
          ..Default::default()
-@@ -394,7 +390,6 @@ async fn requirements_guardian_policy_beats_auto_review() -> std::io::Result<()>
+@@ -391,7 +387,6 @@ async fn requirements_guardian_policy_beats_auto_review() -> std::io::Result<()>
          let cfg = ConfigToml {
              auto_review: Some(AutoReviewToml {
                  policy: Some("Use the user-configured guardian policy.".to_string()),
@@ -406,7 +406,7 @@ index 8183f29a83642d7a812cc050fb7bcb8216e84f12..32e15eff8bbf7bd9aadb0d2ba65b5a37
                  ..Default::default()
              }),
              ..Default::default()
-@@ -2603,8 +2598,6 @@ async fn auto_review_ultrafast_is_opt_in() -> std::io::Result<()> {
+@@ -2601,8 +2596,6 @@ async fn auto_review_ultrafast_is_opt_in() -> std::io::Result<()> {
                  timeout_ms: None,
                  circuit_break_action: None,
                  policy: None,
@@ -530,10 +530,10 @@ index 911232aa5f760f7967410cc98327f2eeeb2af4f7..7c40972cffedb3f09bb2ca09988f8a0a
      original.review_history = Some(review_history);
      original.guardian_review_mode = GuardianContextMode::Legacy;
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index fd309e6d16f96abb3034d51d3cd9e30772e9f026..26eae2c86d81afdc558991a4a6640525d3fa2a40 100644
+index 0d8df372d7b265214961fce492a33aac03a23686..393fd67857c5999dbd96101dde32c26d3d820553 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
-@@ -4338,13 +4338,7 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
+@@ -4341,13 +4341,7 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
      .expect("config layer stack");
      let mut parent_config = Config::load_config_with_layer_stack(
          LOCAL_FS.as_ref(),
@@ -1082,7 +1082,7 @@ index 2fc8d4c27a3d1af8cf3af3f6f0dd2149406f7eda..ec2435509987ca8930c8b30afa655b40
          dynamic_tools: None,
          last_started_turn_id: None,
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 756cf139af6925801ef2f112dc2cfcf0cf5183bb..865c95994494130235b5f060c48fb68bccedb93b 100644
+index 06009c409e7f94c7b104978cdf1fe4925dea5d84..7edab2b0a9bd909c7b26f8efd6b732f1e2c45806 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -3057,7 +3057,9 @@ async fn reconstruct_history_matches_live_compactions() {
@@ -1334,7 +1334,7 @@ index 756cf139af6925801ef2f112dc2cfcf0cf5183bb..865c95994494130235b5f060c48fb68b
              model_info: turn_context.model_info(),
              compaction_response_id: "failed-prefix".to_string(),
              reviewer_compaction_hash: Some("test-compaction-model-hash".to_string()),
-@@ -11816,6 +11840,7 @@ async fn queued_client_info_update_succeeds_after_compacted_checkpoint_commits()
+@@ -11813,6 +11837,7 @@ async fn queued_client_info_update_succeeds_after_compacted_checkpoint_commits()
              replacement_history,
              turn_context.to_turn_context_item(),
              world_state_baseline,
@@ -1477,10 +1477,10 @@ index a6c99e4d769549e3cd526803d25842ee20bb00b7..83cfd356983e4fe14c82857e3fee6704
          /*external_time_provider*/ None,
      ));
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-index 13305ae359c7301742480b1bcce1e5996697e9ce..dc9a1f5d4d5010e6245542e7cbdfdb9484d00c3e 100644
+index cc23f43f3a02545767af5d383e3092c49d7f018b..9621c9c3afce1e011c8322c109fd8db04edf3ea8 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-@@ -5540,6 +5540,7 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
+@@ -5567,6 +5567,7 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
          .expect("test config should allow sqlite");
      let state_db = init_state_db(&config).await;
      let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("dummy"));
@@ -1488,7 +1488,7 @@ index 13305ae359c7301742480b1bcce1e5996697e9ce..dc9a1f5d4d5010e6245542e7cbdfdb94
      let manager = ThreadManager::new(
          &config,
          crate::build_startup_models(
-@@ -5555,7 +5556,7 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
+@@ -5582,7 +5583,7 @@ async fn tool_handlers_cascade_close_and_resume_and_keep_explicitly_closed_subtr
          Arc::new(crate::test_support::EmptyUserInstructionsProvider),
          /*analytics_events_client*/ None,
          crate::thread_manager::passthrough_image_store(),

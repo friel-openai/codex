@@ -1,8 +1,8 @@
 diff --git a/codex-rs/analytics/src/reducer.rs b/codex-rs/analytics/src/reducer.rs
-index ba4e9612a78711c8bee2241815e8dd76b26bafcd..d6fa14f659a7b04687fc5a11de5a28c5b8861c8a 100644
+index 8f337965280f9539fbd3c93758190b70df2a990e..46b7531420222b6faaff93734679d33aaa631880 100644
 --- a/codex-rs/analytics/src/reducer.rs
 +++ b/codex-rs/analytics/src/reducer.rs
-@@ -586,7 +586,9 @@ impl TurnToolCounts {
+@@ -587,7 +587,9 @@ impl TurnToolCounts {
              | ThreadItemPayload::Sleep(_)
              | ThreadItemPayload::EnteredReviewMode { .. }
              | ThreadItemPayload::ExitedReviewMode { .. }
@@ -13,7 +13,7 @@ index ba4e9612a78711c8bee2241815e8dd76b26bafcd..d6fa14f659a7b04687fc5a11de5a28c5
          }
          self.total += 1;
      }
-@@ -3031,7 +3033,9 @@ pub(crate) fn tracked_tool_item_id(item: &ThreadItemPayload) -> Option<&str> {
+@@ -3037,7 +3039,9 @@ pub(crate) fn tracked_tool_item_id(item: &ThreadItemPayload) -> Option<&str> {
          | ThreadItemPayload::Sleep(_)
          | ThreadItemPayload::EnteredReviewMode { .. }
          | ThreadItemPayload::ExitedReviewMode { .. }
@@ -4178,7 +4178,7 @@ index 20aebc03350de65e7e035e844ed4c63bf2287f24..c9cb2716f4ec3c9d826768933c5005c3
 +    }
 +}
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/item.rs b/codex-rs/app-server-protocol/src/protocol/v2/item.rs
-index 87e445cec97235424579b66a22b5fa3bf8aa464b..ea3df1c0bd11d1dbf59d0de79ede6fd784220a52 100644
+index 756421978d99e5c7825af80bd593e5dce6ef445c..ee141f12e7113eaf5990bd1f7975d0c72305af6a 100644
 --- a/codex-rs/app-server-protocol/src/protocol/v2/item.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/item.rs
 @@ -52,6 +52,7 @@ use codex_protocol::protocol::ExecCommandSource as CoreExecCommandSource;
@@ -4214,7 +4214,7 @@ index 87e445cec97235424579b66a22b5fa3bf8aa464b..ea3df1c0bd11d1dbf59d0de79ede6fd7
      /// EXPERIMENTAL - proposed plan item content. The completed plan item is
      /// authoritative and may not match the concatenation of `PlanDelta` text.
      Plan {
-@@ -549,6 +568,8 @@ impl ThreadItemPayload {
+@@ -553,6 +572,8 @@ impl ThreadItemPayload {
              | Self::HookPrompt { id, .. }
              | Self::AgentMessage { id, .. }
              | Self::FunctionCallOutput { id, .. }
@@ -4224,7 +4224,7 @@ index 87e445cec97235424579b66a22b5fa3bf8aa464b..ea3df1c0bd11d1dbf59d0de79ede6fd7
              | Self::Reasoning { id, .. }
              | Self::CommandExecution { id, .. }
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/tests.rs b/codex-rs/app-server-protocol/src/protocol/v2/tests.rs
-index 8d8f88385b72d918931fdbb252deb803b8521840..77762779d3f42e12e96a408ebb67ee609e6e2f93 100644
+index 990f47fd0ba81e91d954599c71a92540c9320167..85e91d044acfd23b9c3808e136eb4fcd76059891 100644
 --- a/codex-rs/app-server-protocol/src/protocol/v2/tests.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/tests.rs
 @@ -28,11 +28,13 @@ use codex_protocol::memory_citation::MemoryCitationEntry as CoreMemoryCitationEn
@@ -4285,10 +4285,10 @@ index 8d8f88385b72d918931fdbb252deb803b8521840..77762779d3f42e12e96a408ebb67ee60
  fn thread_items_list_round_trips() {
      let params = ThreadItemsListParams {
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index d72bde388a3f55b0fec291d078f930b8c129db52..b584aacd7a0fda858d519c5ef2ed6ae47c7fb860 100644
+index 38980134c15aee1363947a7828690aac80040e52..4104c6f62ce144fbb562268d241781c9e5e64ca5 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -2157,6 +2157,7 @@ mod tests {
+@@ -2159,6 +2159,7 @@ mod tests {
      use codex_protocol::protocol::EventMsg;
      use codex_protocol::protocol::GuardianAssessmentEvent;
      use codex_protocol::protocol::GuardianAssessmentStatus;
@@ -4296,7 +4296,7 @@ index d72bde388a3f55b0fec291d078f930b8c129db52..b584aacd7a0fda858d519c5ef2ed6ae4
      use codex_protocol::protocol::ItemCompletedEvent;
      use codex_protocol::protocol::ItemStartedEvent;
      use codex_protocol::protocol::RateLimitSnapshot;
-@@ -4087,4 +4088,42 @@ mod tests {
+@@ -4122,4 +4123,42 @@ mod tests {
          assert!(rx.try_recv().is_err(), "no extra messages expected");
          Ok(())
      }
@@ -4523,7 +4523,7 @@ index f77b82340c7e79c1e71f0fe0fe2b47e2c30618d6..c79e9f3c88a663f6404dd32b3e50e29e
              (older_child_id.to_string(), Some(parent_id.to_string())),
          ]
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index e0384a3278227f146f39e88d70cefd3a15ed94aa..5d5030f8210bbc5cc8689f669c3ad947f3df71b4 100644
+index 4cfdb7b6f8e2bef5d75f9e00d513edbd2872be6a..99f31a501972f86d3bf9b3a4069576d14e00782a 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
 @@ -1599,8 +1599,8 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
@@ -4549,7 +4549,7 @@ index e0384a3278227f146f39e88d70cefd3a15ed94aa..5d5030f8210bbc5cc8689f669c3ad947
                          && text == "older turn updated from a newer segment"
              )));
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 255195e2fa6a1be491d72003c7f435d5f9321e96..2d171abe74ba1a459355741f9a43ad53e8e4278b 100644
+index d3d1085a868eec922eec2dba9ce702d976ae03b5..68f2777f355796808447d6a6b3b74b9435c76d32 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 @@ -58,6 +58,7 @@ use codex_app_server_protocol::ThreadGoalSetResponse;
@@ -4560,15 +4560,15 @@ index 255195e2fa6a1be491d72003c7f435d5f9321e96..2d171abe74ba1a459355741f9a43ad53
  use codex_app_server_protocol::ThreadItemPayload;
  use codex_app_server_protocol::ThreadListResponse;
  use codex_app_server_protocol::ThreadLoadedListParams;
-@@ -97,6 +98,7 @@ use codex_core::test_support::all_model_presets;
- use codex_exec_server::LOCAL_ENVIRONMENT_ID;
- use codex_features::Feature;
+@@ -99,6 +100,7 @@ use codex_features::Feature;
+ use codex_login::AuthKeyringBackendKind;
  use codex_login::REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR;
+ use codex_login::login_with_api_key;
 +use codex_protocol::AgentPath;
  use codex_protocol::ThreadId;
  use codex_protocol::config_types::CollaborationMode;
  use codex_protocol::config_types::ModeKind;
-@@ -114,6 +116,7 @@ use codex_protocol::openai_models::ReasoningEffort;
+@@ -116,6 +118,7 @@ use codex_protocol::openai_models::ReasoningEffort;
  use codex_protocol::protocol::AgentMessageEvent;
  use codex_protocol::protocol::EventMsg;
  use codex_protocol::protocol::ImageGenerationEndEvent;
@@ -4576,7 +4576,7 @@ index 255195e2fa6a1be491d72003c7f435d5f9321e96..2d171abe74ba1a459355741f9a43ad53
  use codex_protocol::protocol::McpInvocation;
  use codex_protocol::protocol::McpToolCallEndEvent;
  use codex_protocol::protocol::MultiAgentVersion;
-@@ -7033,6 +7036,70 @@ async fn thread_resume_supports_history_and_overrides() -> Result<()> {
+@@ -7034,6 +7037,70 @@ async fn thread_resume_supports_history_and_overrides() -> Result<()> {
      Ok(())
  }
 
@@ -4648,7 +4648,7 @@ index 255195e2fa6a1be491d72003c7f435d5f9321e96..2d171abe74ba1a459355741f9a43ad53
      mcp: TestAppServer,
      thread_id: String,
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 5a8b705acef5ee57bcb7d973d3e2d7621c9ff143..92f289d14f3cc0735727fde629e933c4fee39f70 100644
+index b98c94375bb26cc2ae055a4c9f8ee4123af81200..a5f9a68ee1e6abc70879d77856c6502ee877587b 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -696,6 +696,24 @@ async fn on_event_updates_status_from_task_complete() {
@@ -4677,7 +4677,7 @@ index 5a8b705acef5ee57bcb7d973d3e2d7621c9ff143..92f289d14f3cc0735727fde629e933c4
  async fn on_event_updates_status_from_error() {
      let status = agent_status_from_event(&EventMsg::Error(ErrorEvent {
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs b/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs
-index 8bd4feace756810839db80ab43c3464c9264ab26..eb89861803c77ed8ad89141fb88110dfbdb334ac 100644
+index 069590de38a14398ac55f152e69bf2c794834f49..d02f407f2009aaedbab0b6a7dab340e27d5df96c 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents/send_input.rs
 @@ -1,7 +1,12 @@
@@ -4693,7 +4693,7 @@ index 8bd4feace756810839db80ab43c3464c9264ab26..eb89861803c77ed8ad89141fb88110df
  use codex_protocol::error::CodexErrorDetails;
  use codex_protocol::protocol::Op;
  use codex_tools::ToolSpec;
-@@ -45,6 +50,8 @@ impl Handler {
+@@ -47,6 +52,8 @@ impl Handler {
          let arguments = function_arguments(payload)?;
          let args: SendInputArgs = parse_arguments(&arguments)?;
          let receiver_thread_id = parse_agent_id_target(&args.target)?;
@@ -4701,15 +4701,15 @@ index 8bd4feace756810839db80ab43c3464c9264ab26..eb89861803c77ed8ad89141fb88110df
 +        let items = args.items.clone();
          let input_items = parse_collab_input(args.message, args.items)?;
          let prompt = render_input_preview(&input_items);
-         let input_items = input_items
-@@ -98,19 +105,62 @@ impl Handler {
+         let mut resolved_items = Vec::with_capacity(input_items.len());
+@@ -105,19 +112,62 @@ impl Handler {
                  }),
              )
              .await;
 -        let result = local_agent_control
 -            .send_input_to_thread(
 -                &thread,
--                input_items,
+-                resolved_items,
 -                crate::TurnStartOptions {
 -                    parent_turn_id: Some(turn.sub_id.clone()),
 -                    root_turn_id: turn.turn_metadata_state.root_turn_id(),
@@ -4763,7 +4763,7 @@ index 8bd4feace756810839db80ab43c3464c9264ab26..eb89861803c77ed8ad89141fb88110df
 +                local_agent_control
 +                    .send_input_to_thread(
 +                        &thread,
-+                        input_items,
++                        resolved_items,
 +                        crate::TurnStartOptions {
 +                            parent_turn_id: Some(turn.sub_id.clone()),
 +                            root_turn_id: turn.turn_metadata_state.root_turn_id(),
@@ -4778,7 +4778,7 @@ index 8bd4feace756810839db80ab43c3464c9264ab26..eb89861803c77ed8ad89141fb88110df
          drop(residency_pin);
          let status = if result
              .as_ref()
-@@ -156,6 +206,13 @@ impl CoreToolRuntime for Handler {
+@@ -163,6 +213,13 @@ impl CoreToolRuntime for Handler {
      }
  }
 
@@ -4793,10 +4793,10 @@ index 8bd4feace756810839db80ab43c3464c9264ab26..eb89861803c77ed8ad89141fb88110df
  struct SendInputArgs {
      target: String,
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-index f5b116d01a69217a4bf4148121b2ae9a54c6cc9d..c14d625133244506a3fcfc03678026c49de63896 100644
+index 69d5572bb56dfbfcce954dc4bfc4a772e97c7da4..5be17ca34e61ea346e93dbd04f2b6f7dee26b27b 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-@@ -2449,7 +2449,6 @@ async fn spawn_agent_rejects_when_depth_limit_exceeded() {
+@@ -2476,7 +2476,6 @@ async fn spawn_agent_rejects_when_depth_limit_exceeded() {
          agent_nickname: None,
          agent_role: None,
      });
@@ -4804,7 +4804,7 @@ index f5b116d01a69217a4bf4148121b2ae9a54c6cc9d..c14d625133244506a3fcfc03678026c4
      let invocation = invocation(
          Arc::new(session),
          Arc::new(turn),
-@@ -2747,6 +2746,81 @@ async fn send_input_accepts_structured_items() {
+@@ -2774,6 +2773,81 @@ async fn send_input_accepts_structured_items() {
          .expect("shutdown should submit");
  }
 
@@ -4887,7 +4887,7 @@ index f5b116d01a69217a4bf4148121b2ae9a54c6cc9d..c14d625133244506a3fcfc03678026c4
  async fn resume_agent_rejects_invalid_id() {
      let (session, turn) = make_session_and_context().await;
 diff --git a/codex-rs/core/src/unified_exec/async_watcher_tests.rs b/codex-rs/core/src/unified_exec/async_watcher_tests.rs
-index a0cf872a80dc2bbd11cda15bfa3d90179bb0bad7..89cd4deae742f7f8aff687a87a0e1b1be28b03c8 100644
+index ba96fc9d2545b254eeb266c4195a3cd3a3440e6d..5b589b4df323b1e9f274b205dcd359d2f753136a 100644
 --- a/codex-rs/core/src/unified_exec/async_watcher_tests.rs
 +++ b/codex-rs/core/src/unified_exec/async_watcher_tests.rs
 @@ -239,6 +239,45 @@ async fn streaming_output_preserves_multibyte_characters_across_chunks() -> anyh
@@ -4936,7 +4936,7 @@ index a0cf872a80dc2bbd11cda15bfa3d90179bb0bad7..89cd4deae742f7f8aff687a87a0e1b1b
  #[tokio::test]
  async fn streaming_output_finishes_on_close_without_waiting_for_grace() -> anyhow::Result<()> {
      let StreamingOutputHarness {
-@@ -441,6 +480,43 @@ fn utf8_boundary_batches_malformed_output() {
+@@ -446,6 +485,43 @@ fn utf8_boundary_batches_malformed_output() {
      assert_eq!(utf8_boundary(b"a\xffbbb"), 5);
  }
 
@@ -4981,7 +4981,7 @@ index a0cf872a80dc2bbd11cda15bfa3d90179bb0bad7..89cd4deae742f7f8aff687a87a0e1b1b
  async fn streaming_output_bounds_invalid_bytes() {
      let (session, turn, rx_event) = make_session_and_context_with_rx().await;
 diff --git a/codex-rs/git-utils/src/info.rs b/codex-rs/git-utils/src/info.rs
-index 4592957433d38804c416cfc8a2f359c755071dac..c107339d66d4017f722deb5de1405240066085d3 100644
+index 0240543add2ccba3cc39e6d79028d1712d0e9337..9b79cc97abbb31b3dd996e858a609394b55e1168 100644
 --- a/codex-rs/git-utils/src/info.rs
 +++ b/codex-rs/git-utils/src/info.rs
 @@ -9,6 +9,7 @@ use std::ffi::OsStr;
@@ -5012,8 +5012,8 @@ index 4592957433d38804c416cfc8a2f359c755071dac..c107339d66d4017f722deb5de1405240
  #[derive(Serialize, Deserialize, Clone, Debug)]
  pub struct GitDiffToRemote {
      pub sha: GitSha,
-@@ -128,6 +142,57 @@ pub async fn collect_git_info(cwd: &Path) -> Option<GitInfo> {
-     Some(git_info)
+@@ -128,6 +142,57 @@ fn git_info_from_probes(
+     })
  }
 
 +/// Returns canonical worktree and common-directory paths for the registered checkout containing
@@ -5175,7 +5175,7 @@ index 48b3ee04d4c964f5bae2adb9105da5897fed8e22..7c266278026d8fe8560a50a0fd60f58b
  pub use info::get_head_state;
  pub use info::git_diff_to_remote;
 diff --git a/codex-rs/state/src/runtime/threads.rs b/codex-rs/state/src/runtime/threads.rs
-index 26970070742aa04f3e9293003211675dd471ca60..2a6bdaa8872e98b768fe569176458e982a9cbf10 100644
+index 9a5c2c94bc0bd898713abd87b6d6239bcc8404b8..b1bf6bf496fcab238ab510ddc04814a6e15ea4d2 100644
 --- a/codex-rs/state/src/runtime/threads.rs
 +++ b/codex-rs/state/src/runtime/threads.rs
 @@ -449,7 +449,7 @@ ON CONFLICT(child_thread_id) DO NOTHING
@@ -5187,7 +5187,7 @@ index 26970070742aa04f3e9293003211675dd471ca60..2a6bdaa8872e98b768fe569176458e98
      pub async fn list_threads_by_parent(
          &self,
          page_size: usize,
-@@ -1390,6 +1390,8 @@ WITH RECURSIVE subtree(child_thread_id, parent_thread_id) AS (
+@@ -1408,6 +1408,8 @@ WITH RECURSIVE subtree(child_thread_id, parent_thread_id) AS (
          Some(crate::ThreadRelationFilter::DirectChildrenOf(parent_thread_id)) => {
              builder.push(" AND listed_edge.parent_thread_id = ");
              builder.push_bind(parent_thread_id.to_string());
@@ -5196,7 +5196,7 @@ index 26970070742aa04f3e9293003211675dd471ca60..2a6bdaa8872e98b768fe569176458e98
          }
          Some(crate::ThreadRelationFilter::DescendantsOf(ancestor_thread_id)) => {
              if filters.included_thread_ids.is_some() {
-@@ -2903,7 +2905,7 @@ mod tests {
+@@ -2921,7 +2923,7 @@ mod tests {
      }
 
      #[tokio::test]
@@ -5205,7 +5205,7 @@ index 26970070742aa04f3e9293003211675dd471ca60..2a6bdaa8872e98b768fe569176458e98
          let codex_home = unique_temp_dir();
          let runtime = StateRuntime::init(
              crate::SqliteConfig::new_for_testing(codex_home.as_path().abs()),
-@@ -2916,13 +2918,16 @@ mod tests {
+@@ -2934,13 +2936,16 @@ mod tests {
              ThreadId::from_string("00000000-0000-0000-0000-000000000001").expect("valid thread id");
          let second_child_id =
              ThreadId::from_string("00000000-0000-0000-0000-000000000002").expect("valid thread id");
@@ -5223,7 +5223,7 @@ index 26970070742aa04f3e9293003211675dd471ca60..2a6bdaa8872e98b768fe569176458e98
          ] {
              let mut metadata = test_thread_metadata(&codex_home, thread_id, codex_home.clone());
              metadata.created_at =
-@@ -2946,6 +2951,11 @@ mod tests {
+@@ -2964,6 +2969,11 @@ mod tests {
              (
                  parent_id,
                  second_child_id,
@@ -5235,7 +5235,7 @@ index 26970070742aa04f3e9293003211675dd471ca60..2a6bdaa8872e98b768fe569176458e98
                  DirectionalThreadSpawnEdgeStatus::Closed,
              ),
              (
-@@ -3077,14 +3087,14 @@ mod tests {
+@@ -3095,14 +3105,14 @@ mod tests {
                  second_descendant_page.next_anchor,
              ),
              (
@@ -5254,7 +5254,7 @@ index 26970070742aa04f3e9293003211675dd471ca60..2a6bdaa8872e98b768fe569176458e98
                  None,
              )
          );
-@@ -3111,7 +3121,12 @@ mod tests {
+@@ -3129,7 +3139,12 @@ mod tests {
                  .iter()
                  .map(|item| item.id)
                  .collect::<Vec<_>>(),
@@ -5269,13 +5269,13 @@ index 26970070742aa04f3e9293003211675dd471ca60..2a6bdaa8872e98b768fe569176458e98
      }
 
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index f2c33ab4cc4d33cbfd1d2101df7ce5ff6281c279..c8680606be6bf02d5db9fa8405126212ce15571b 100644
+index 43918ecd57b8c6b8f844b6b0589c1db03da9d008..1e85389e4ffe17a4eebd5b032cfb6a975260dbd7 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -644,6 +644,8 @@ WHERE thread_id = ?
+@@ -657,6 +657,8 @@ WHERE thread_id = ?
+                 ..
              }
              | ThreadItemPayload::HookPrompt { .. }
-             | ThreadItemPayload::FunctionCallOutput { .. }
 +            | ThreadItemPayload::InterAgentCommunication { .. }
 +            | ThreadItemPayload::RawResponseItem { .. }
              | ThreadItemPayload::Plan { .. }
@@ -5295,10 +5295,10 @@ index 36b63d9d87bc95e303132bea467889b169ad8895..f06412eb3e34775fb2a93d54fd7ac9fb
          | ThreadItemPayload::Reasoning { .. }
          | ThreadItemPayload::CommandExecution { .. }
 diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
-index d68ab96f23ce4aa745b87a4541f2e364cff44ab2..c18db0d5cc03fb1c6fede2138b6abba95e97ad1e 100644
+index 1087acf0a16bd57ef03e7bf5c4db6e78494336a6..ebf5466d76621e1ce91b5ce78cadec8940e30786 100644
 --- a/codex-rs/tui/src/app.rs
 +++ b/codex-rs/tui/src/app.rs
-@@ -267,6 +267,7 @@ mod footer_selection;
+@@ -268,6 +268,7 @@ mod footer_selection;
  mod native_history;
  mod owned_transcript;
  mod pending_interactive_replay;
@@ -5306,7 +5306,7 @@ index d68ab96f23ce4aa745b87a4541f2e364cff44ab2..c18db0d5cc03fb1c6fede2138b6abba9
  mod permission_shortcuts;
  mod pets;
  mod platform_actions;
-@@ -355,7 +356,7 @@ use self::side::SideParentStatus;
+@@ -357,7 +358,7 @@ use self::side::SideParentStatus;
  use self::side::SideParentStatusChange;
  use self::side::SideThreadState;
  use self::startup_prompts::*;
@@ -5329,10 +5329,10 @@ index 3410943ecf0e82d5d5d9f5e84dca600c13b8f61f..fa603ca35e778154df8a29e78413479f
              return None;
          }
 diff --git a/codex-rs/tui/src/app/background_requests.rs b/codex-rs/tui/src/app/background_requests.rs
-index ecf88f185d932f487f5a9b929863cdfaef87261e..017256c6eea388087994af0984640be314cdc177 100644
+index 111b673619f9d994a958a95607d69eae7f84bcd1..b4c7851b010cefcb798b334ee2fe4ee28b1fee7b 100644
 --- a/codex-rs/tui/src/app/background_requests.rs
 +++ b/codex-rs/tui/src/app/background_requests.rs
-@@ -834,17 +834,34 @@ impl App {
+@@ -945,17 +945,34 @@ impl App {
          thread_id: ThreadId,
          event: FeedbackThreadEvent,
      ) {
@@ -5375,10 +5375,10 @@ index ecf88f185d932f487f5a9b929863cdfaef87261e..017256c6eea388087994af0984640be3
 
      pub(super) async fn handle_feedback_submitted(
 diff --git a/codex-rs/tui/src/app/event_dispatch.rs b/codex-rs/tui/src/app/event_dispatch.rs
-index d37d71d0d6fc8904c766232caa6b0a94ec38d843..747ae67926515cd6a71787e4a80259d819b5588c 100644
+index 5234c601d8f0884e8a6bd1db9d96ddd4e5960bcd..5e5a150aff583e1d74d91ab8e0f4c585a9a49e47 100644
 --- a/codex-rs/tui/src/app/event_dispatch.rs
 +++ b/codex-rs/tui/src/app/event_dispatch.rs
-@@ -1669,6 +1669,20 @@ impl App {
+@@ -1739,6 +1739,20 @@ impl App {
              AppEvent::SubmitThreadOp { thread_id, op } => {
                  self.submit_thread_op(app_server, thread_id, op).await?;
              }
@@ -5438,7 +5438,7 @@ index 0000000000000000000000000000000000000000..22e18025b2b37d5573a2e9e746e3484d
 +    }
 +}
 diff --git a/codex-rs/tui/src/app/tests.rs b/codex-rs/tui/src/app/tests.rs
-index 095356d59f9fe197d007f723a8bf05abbf81ccf0..a28547799acddf0c5275dedbd8d9bb64e857bdfc 100644
+index 66d1c1846c7de334e632be72d114face26b14d6f..718b6980fc01c8b65d21af8ded0d7dde5709d625 100644
 --- a/codex-rs/tui/src/app/tests.rs
 +++ b/codex-rs/tui/src/app/tests.rs
 @@ -20,6 +20,8 @@ mod security_setup_tests;
@@ -5737,10 +5737,10 @@ index 0000000000000000000000000000000000000000..8cd4e7185269a1ecc83ba64aac0b7de8
 +    Ok(())
 +}
 diff --git a/codex-rs/tui/src/app/tests/safety_buffering.rs b/codex-rs/tui/src/app/tests/safety_buffering.rs
-index 504283cc74d03aae9ac9a6d202f4c4ffad4746d0..c04649eca2f8f362e1b4fd2f9e57006a960c265d 100644
+index d4272e92964469ce9624e67b4b27076f6e064342..7ac0494b64b16f8935640bf5f689741bcae959fc 100644
 --- a/codex-rs/tui/src/app/tests/safety_buffering.rs
 +++ b/codex-rs/tui/src/app/tests/safety_buffering.rs
-@@ -2053,6 +2053,7 @@ goals = true
+@@ -2061,6 +2061,7 @@ goals = true
          let rendered_retry = forked_history
              .lines()
              .skip_while(|line| !line.contains(RETRY_PROMPT))
@@ -5766,7 +5766,7 @@ index 94774a3f19bf267a9d1b1cf38ef0081532d43cc1..05af8bad03371c2f67a308b3d631fca0
 +                                             Keep the accepted steer
 +                                                                               ⚠ Full-history hydration is deprecated for paginated threads; omit `includeTurns` or set it to `false`, then page with `thread/turns/list` and `thread/items/list`.• done  Worked for [duration] • [completion time]
 diff --git a/codex-rs/tui/src/app/tests/turn_submission.rs b/codex-rs/tui/src/app/tests/turn_submission.rs
-index daf9c639d7f80bd106edcc938e8f2672c083b8b9..0d0b08ce9d0fe60cd4e34f18c1d103d4f2c8416a 100644
+index d590fef49db7c31531ea6e55928ef8eea205e37c..744042ab4a27a551be33db751476eb81404c7cc0 100644
 --- a/codex-rs/tui/src/app/tests/turn_submission.rs
 +++ b/codex-rs/tui/src/app/tests/turn_submission.rs
 @@ -203,12 +203,17 @@ async fn turn_start_failure_is_shown_without_exiting() -> Result<()> {
@@ -5789,10 +5789,10 @@ index daf9c639d7f80bd106edcc938e8f2672c083b8b9..0d0b08ce9d0fe60cd4e34f18c1d103d4
      › hello
 
 diff --git a/codex-rs/tui/src/app/thread_events.rs b/codex-rs/tui/src/app/thread_events.rs
-index cdedf842e32b9f99d646466fbd9683cffabf21c2..6a02b5bcc1f46e93228cab0650c2f16603045103 100644
+index 5ef5e9645b6295cf5dc3c481520849431d7d7804..acf868aeb845b94cf2993a852fcb25965c5be2ad 100644
 --- a/codex-rs/tui/src/app/thread_events.rs
 +++ b/codex-rs/tui/src/app/thread_events.rs
-@@ -807,6 +807,22 @@ fn file_change_item_changes(
+@@ -824,6 +824,22 @@ fn file_change_item_changes(
      }
  }
 
@@ -5815,7 +5815,7 @@ index cdedf842e32b9f99d646466fbd9683cffabf21c2..6a02b5bcc1f46e93228cab0650c2f166
  #[derive(Debug)]
  pub(super) struct ThreadEventChannel {
      /// Set on backend handoff so a retained channel is detached through its owning session.
-@@ -824,6 +840,10 @@ pub(super) struct ThreadEventChannel {
+@@ -841,6 +857,10 @@ pub(super) struct ThreadEventChannel {
  }
 
  impl ThreadEventChannel {
@@ -5827,10 +5827,10 @@ index cdedf842e32b9f99d646466fbd9683cffabf21c2..6a02b5bcc1f46e93228cab0650c2f166
          Self::with_store(Arc::new(Mutex::new(ThreadEventStore::new(capacity))))
      }
 diff --git a/codex-rs/tui/src/app/thread_routing.rs b/codex-rs/tui/src/app/thread_routing.rs
-index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e73b188c6 100644
+index 8b5304e4f9e796d702b63ed07cd9f0fd65796b02..4c0e0f9c2b757ff867cec13e3e921e62b9bbca64 100644
 --- a/codex-rs/tui/src/app/thread_routing.rs
 +++ b/codex-rs/tui/src/app/thread_routing.rs
-@@ -818,9 +818,10 @@ impl App {
+@@ -851,9 +851,10 @@ impl App {
                      .active_turn_id_for_thread(thread_id)
                      .await
                      .unwrap_or_default();
@@ -5844,7 +5844,7 @@ index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e
                  self.reset_backtrack_state();
                  if !turn_id.is_empty() {
                      let mut store = thread_event_store.lock().await;
-@@ -838,6 +839,7 @@ impl App {
+@@ -871,6 +872,7 @@ impl App {
                  }
                  let request_handle = app_server.request_handle();
                  let request_ids = [app_server.next_request_id(), app_server.next_request_id()];
@@ -5852,7 +5852,7 @@ index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e
                  tokio::spawn(async move {
                      for (attempt, request_id) in request_ids.into_iter().enumerate() {
                          let result = request_handle
-@@ -869,22 +871,12 @@ impl App {
+@@ -902,22 +904,12 @@ impl App {
                                      warning: codex_app_server_protocol::WarningNotification {
                                          thread_id: Some(thread_id.to_string()),
                                          message: format!("Failed to interrupt turn: {error}"),
@@ -5880,7 +5880,7 @@ index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e
                                  break;
                              }
                          }
-@@ -1353,8 +1345,17 @@ impl App {
+@@ -1428,8 +1420,17 @@ impl App {
          let is_turn_started = matches!(notification, ServerNotification::TurnStarted(_));
          let is_thread_closed = matches!(notification, ServerNotification::ThreadClosed(_));
          let notification_status_change = SideParentStatusChange::for_notification(&notification);
@@ -5898,9 +5898,9 @@ index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e
 +            has_pending_approvals,
 +        ) = {
              let mut guard = store.lock().await;
-             if guard.session.is_none()
-                 && let Some(session) = inferred_session
-@@ -1407,11 +1408,13 @@ impl App {
+             if guard.replays_discarded_fragment(&notification) {
+                 return Ok(());
+@@ -1485,11 +1486,13 @@ impl App {
                  guard.push_notification(notification);
                  None
              };
@@ -5914,7 +5914,7 @@ index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e
              )
          };
          if is_turn_started {
-@@ -1482,7 +1485,7 @@ impl App {
+@@ -1560,7 +1563,7 @@ impl App {
          } else if previous_pending_status.is_some() {
              self.clear_side_parent_action_status(thread_id);
          }
@@ -5923,7 +5923,7 @@ index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e
          Ok(())
      }
 
-@@ -1593,11 +1596,19 @@ impl App {
+@@ -1671,11 +1674,19 @@ impl App {
          } else {
              None
          };
@@ -5946,7 +5946,7 @@ index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e
          };
          let request_status = SideParentStatus::for_request(&request);
 
-@@ -1615,7 +1626,7 @@ impl App {
+@@ -1693,7 +1704,7 @@ impl App {
          if let Some(status) = pending_status.or(request_status) {
              self.set_side_parent_status(thread_id, Some(status));
          }
@@ -5955,7 +5955,7 @@ index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e
          Ok(())
      }
 
-@@ -1624,8 +1635,12 @@ impl App {
+@@ -1702,8 +1713,12 @@ impl App {
          thread_id: ThreadId,
          event: HistoryLookupResponse,
      ) -> Result<()> {
@@ -5970,7 +5970,7 @@ index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e
              let mut guard = store.lock().await;
              // A live view already owns its received history entries.
              if (self.active_thread_id() != Some(thread_id)
-@@ -1636,12 +1651,25 @@ impl App {
+@@ -1714,12 +1729,25 @@ impl App {
              {
                  guard.push_buffered_event(ThreadBufferedEvent::HistoryEntryResponse(event.clone()));
              }
@@ -6002,7 +6002,7 @@ index b88e019a9515b39a3488f9fcf953bd41b677533b..0676f8bc18ba4d6dd65a2db3582c888e
      }
 
 diff --git a/codex-rs/tui/src/app_event.rs b/codex-rs/tui/src/app_event.rs
-index a68db071b2ebfe7458e4cc1281128ab27dfafb9a..bfe310bad4dc058569c846735005c4d3a59e5e47 100644
+index 516df03f54f08c6589b57c9dcdd11cdef693f60e..7f6ff2d9b0091d92523e8c3e6069328db768e0ad 100644
 --- a/codex-rs/tui/src/app_event.rs
 +++ b/codex-rs/tui/src/app_event.rs
 @@ -32,6 +32,7 @@ use codex_app_server_protocol::PluginReadParams;
@@ -6021,7 +6021,7 @@ index a68db071b2ebfe7458e4cc1281128ab27dfafb9a..bfe310bad4dc058569c846735005c4d3
  use crate::app_command::AppCommand;
  use crate::app_server_session::AppServerStartedThread;
  use crate::backend_id::BackendId;
-@@ -642,6 +644,13 @@ pub(crate) enum AppEvent {
+@@ -664,6 +666,13 @@ pub(crate) enum AppEvent {
          prompt: String,
      },
 
@@ -6036,10 +6036,10 @@ index a68db071b2ebfe7458e4cc1281128ab27dfafb9a..bfe310bad4dc058569c846735005c4d3
      ThreadHistoryEntryResponse {
          thread_id: ThreadId,
 diff --git a/codex-rs/tui/src/app_server_session.rs b/codex-rs/tui/src/app_server_session.rs
-index e97b40369e1cd05562e07f96a70fb75f3d7fcf47..8f3892fb27370d20b8b729bacc6000454f0190c7 100644
+index e5da3992a5fcb78c2e42850388d086fd57cca9ad..0889ec40a46dd0ee38db21683e3551249d693b68 100644
 --- a/codex-rs/tui/src/app_server_session.rs
 +++ b/codex-rs/tui/src/app_server_session.rs
-@@ -3343,6 +3343,7 @@ fn thread_start_params_with_reviewer(
+@@ -3396,6 +3396,7 @@ fn thread_start_params_with_reviewer(
          developer_instructions: with_terminal_visualization_instructions(
              config, /*control_instructions*/ None,
          ),
@@ -6047,7 +6047,7 @@ index e97b40369e1cd05562e07f96a70fb75f3d7fcf47..8f3892fb27370d20b8b729bacc600045
          ..ThreadStartParams::default()
      }
  }
-@@ -4801,6 +4802,7 @@ model = "gpt-5.1-codex"
+@@ -4846,6 +4847,7 @@ model = "gpt-5.1-codex"
          assert_eq!(params.model_provider, None);
          assert_eq!(params.thread_source, Some(ThreadSource::User));
          assert_eq!(params.dynamic_tools, None);
@@ -6056,7 +6056,7 @@ index e97b40369e1cd05562e07f96a70fb75f3d7fcf47..8f3892fb27370d20b8b729bacc600045
 
      #[tokio::test]
 diff --git a/codex-rs/tui/src/chatwidget.rs b/codex-rs/tui/src/chatwidget.rs
-index 0bf869c7771e706e3d4b9fa110669158b122cb76..d9fa721f9efaa7251a7c7377a4b3a1b967133b5d 100644
+index d3339953db6df981c6d1e5a5ddeed1d7945ac9c5..3ed390622dd24dad6d35bac0e0976aa9fa66a349 100644
 --- a/codex-rs/tui/src/chatwidget.rs
 +++ b/codex-rs/tui/src/chatwidget.rs
 @@ -146,8 +146,13 @@ use codex_protocol::config_types::WindowsSandboxLevel;
@@ -6142,7 +6142,7 @@ index 0bf869c7771e706e3d4b9fa110669158b122cb76..d9fa721f9efaa7251a7c7377a4b3a1b9
      let trimmed = name.trim();
      (!trimmed.is_empty()).then(|| trimmed.to_string())
 diff --git a/codex-rs/tui/src/chatwidget/protocol.rs b/codex-rs/tui/src/chatwidget/protocol.rs
-index 878cae127a56b646440db7f4bf3bba2a1e875a34..d8e65d704e722450dd61e043077849a51fc7803e 100644
+index f0ab1da179426626f3e2de6c238e1ab611e9eb06..57fbd3765eb11616888d1666c7b8003182fe70fb 100644
 --- a/codex-rs/tui/src/chatwidget/protocol.rs
 +++ b/codex-rs/tui/src/chatwidget/protocol.rs
 @@ -27,10 +27,22 @@ impl ChatWidget {
@@ -6172,7 +6172,7 @@ index 878cae127a56b646440db7f4bf3bba2a1e875a34..d8e65d704e722450dd61e043077849a5
      }
 
      pub(crate) fn handle_server_notification(
-@@ -201,6 +213,9 @@ impl ChatWidget {
+@@ -206,6 +218,9 @@ impl ChatWidget {
              ServerNotification::ItemCompleted(notification) => {
                  self.handle_item_completed_notification(notification, replay_kind);
              }
@@ -6182,7 +6182,7 @@ index 878cae127a56b646440db7f4bf3bba2a1e875a34..d8e65d704e722450dd61e043077849a5
              ServerNotification::AgentMessageDelta(notification) => {
                  self.restore_realtime_transcripts_before_turn(&notification.turn_id);
                  if !self
-@@ -476,7 +491,6 @@ impl ChatWidget {
+@@ -481,7 +496,6 @@ impl ChatWidget {
              | ServerNotification::ThreadDeleted(_)
              | ServerNotification::ThreadUnarchived(_)
              | ServerNotification::ThreadAttachmentUpdated(_)
@@ -6190,7 +6190,7 @@ index 878cae127a56b646440db7f4bf3bba2a1e875a34..d8e65d704e722450dd61e043077849a5
              | ServerNotification::RawResponseCompleted(_)
              | ServerNotification::CommandExecOutputDelta(_)
              | ServerNotification::ProcessOutputDelta(_)
-@@ -802,6 +816,7 @@ impl ChatWidget {
+@@ -807,6 +821,7 @@ impl ChatWidget {
                  reasoning_effort,
                  agents_states,
              }),
@@ -6199,10 +6199,10 @@ index 878cae127a56b646440db7f4bf3bba2a1e875a34..d8e65d704e722450dd61e043077849a5
                  self.enter_review_mode_with_hint(review, /*from_replay*/ false);
              }
 diff --git a/codex-rs/tui/src/chatwidget/replay.rs b/codex-rs/tui/src/chatwidget/replay.rs
-index a4f51e5dcd53fe271c0c48ababb63dd4fcc21183..fd4af768b3f7e5bfc2b5046c630a4509972d4328 100644
+index 7ee770aa86be3a59783c132f153c1d2d98ea8568..7a7a476c99e0fa1efb7ee8950812c9d0dfdeac2a 100644
 --- a/codex-rs/tui/src/chatwidget/replay.rs
 +++ b/codex-rs/tui/src/chatwidget/replay.rs
-@@ -946,6 +946,10 @@ impl ChatWidget {
+@@ -986,6 +986,10 @@ impl ChatWidget {
              }),
              item @ ThreadItemPayload::SubAgentActivity { .. } => self.on_sub_agent_activity(item),
              item @ ThreadItemPayload::DynamicToolCall { .. } => self.on_dynamic_tool_item(item),
@@ -6261,7 +6261,7 @@ index 0000000000000000000000000000000000000000..e36b27f6c90fd7477707578ba77f7f68
 +---
 +• Agent message: analysis complete from /root/worker
 diff --git a/codex-rs/tui/src/chatwidget/tests/app_server.rs b/codex-rs/tui/src/chatwidget/tests/app_server.rs
-index 7d5846d073cb3cffe8cd8c856ce23e104b3a6758..fc75a2cae0d90003a39c4660d4fbf3d244dbc3df 100644
+index d633f0fc4a8e3e07948c9ef268d0c890303568e2..e1c26518ca94f4b3e1fbe60087aec4382a8343e6 100644
 --- a/codex-rs/tui/src/chatwidget/tests/app_server.rs
 +++ b/codex-rs/tui/src/chatwidget/tests/app_server.rs
 @@ -1,9 +1,15 @@
@@ -6280,7 +6280,7 @@ index 7d5846d073cb3cffe8cd8c856ce23e104b3a6758..fc75a2cae0d90003a39c4660d4fbf3d2
  use pretty_assertions::assert_eq;
 
  const SAFETY_BUFFERING_HEADER_TEXT: &str = "Giving this request a little extra thought";
-@@ -1107,6 +1113,169 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
+@@ -1108,6 +1114,169 @@ async fn collab_spawn_end_shows_requested_model_and_effort() {
      );
  }
 
@@ -6450,7 +6450,7 @@ index 7d5846d073cb3cffe8cd8c856ce23e104b3a6758..fc75a2cae0d90003a39c4660d4fbf3d2
  #[tokio::test]
  async fn live_app_server_user_message_item_completed_does_not_duplicate_rendered_prompt() {
      let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-@@ -1178,11 +1347,11 @@ async fn live_app_server_user_message_omits_unsupported_media() {
+@@ -1179,11 +1348,11 @@ async fn live_app_server_user_message_omits_unsupported_media() {
          /*replay_kind*/ None,
      );
 
@@ -6465,10 +6465,10 @@ index 7d5846d073cb3cffe8cd8c856ce23e104b3a6758..fc75a2cae0d90003a39c4660d4fbf3d2
  }
 
 diff --git a/codex-rs/tui/src/chatwidget/tests/composer_submission.rs b/codex-rs/tui/src/chatwidget/tests/composer_submission.rs
-index ad753989b20679cf5bfc740d6046759b6422a695..4d7d379209b1068ff486ac5f3ebcd9ac1a947b36 100644
+index 205ac4c469c0760fdd7d04add98dc2280d3c2251..4ee0eff8371338182e2dd39ea1a2c34367bc0e1e 100644
 --- a/codex-rs/tui/src/chatwidget/tests/composer_submission.rs
 +++ b/codex-rs/tui/src/chatwidget/tests/composer_submission.rs
-@@ -2691,7 +2691,8 @@ async fn output_free_ctrl_c_interrupt_keeps_prompt_and_opens_blank_composer() {
+@@ -2728,7 +2728,8 @@ async fn output_free_ctrl_c_interrupt_keeps_prompt_and_opens_blank_composer() {
      insta::assert_snapshot!(
          "output_free_ctrl_c_interrupt_keeps_prompt_and_blank_composer",
          format!(
@@ -6479,7 +6479,7 @@ index ad753989b20679cf5bfc740d6046759b6422a695..4d7d379209b1068ff486ac5f3ebcd9ac
          )
      );
 diff --git a/codex-rs/tui/src/chatwidget/tests/helpers.rs b/codex-rs/tui/src/chatwidget/tests/helpers.rs
-index fce5f542cfd24614e863df202954d31f8949c2f8..e9639890a3210582f62a6240ecb5fd6c1df282fb 100644
+index 46a56fca39c3faa661ca1559d1c29ac6151bc5c0..f20e93045baab9d55bfec3d3cb371950022bd33a 100644
 --- a/codex-rs/tui/src/chatwidget/tests/helpers.rs
 +++ b/codex-rs/tui/src/chatwidget/tests/helpers.rs
 @@ -423,7 +423,7 @@ pub(crate) async fn make_chatwidget_manual_with_sender() -> (
@@ -6598,10 +6598,10 @@ index b4b943060ab5b0831428013a9a8def0f3f5a2510..9d6f7dcf64e7e1d24a4230277a060ae0
 
  ■ Conversation interrupted - use /feedback if something went wrong
 diff --git a/codex-rs/tui/src/chatwidget/tests/status_and_layout.rs b/codex-rs/tui/src/chatwidget/tests/status_and_layout.rs
-index f01e65ceb8270b37af077ee14d26cb44ea827314..bc2d6639951c77d821f67789071ecb118d2b9ed4 100644
+index 40d24fcdffef2d6810bb5e33db06443cd67448e4..3b6ebd0cf705b55ec56ab679406c9a5fde04c606 100644
 --- a/codex-rs/tui/src/chatwidget/tests/status_and_layout.rs
 +++ b/codex-rs/tui/src/chatwidget/tests/status_and_layout.rs
-@@ -2795,7 +2795,7 @@ async fn answer_phase_controls_working_status_snapshot() {
+@@ -2848,7 +2848,7 @@ async fn answer_phase_controls_working_status_snapshot() {
              crate::custom_terminal::Terminal::with_options(backend).expect("terminal");
          terminal.set_viewport_area(viewport);
 
@@ -6638,19 +6638,18 @@ index a7fd60ee56cda33a75dceb8d7354b384b6fa2e82..2593deb37ec657c04108f0fff30bc27a
                  "type": "plan", "id": id, "text": truncate(text, DEFAULT_OUTPUT_CHARS)
              }),
 diff --git a/codex-rs/tui/src/history_cell/messages.rs b/codex-rs/tui/src/history_cell/messages.rs
-index 5d34b79c349f4d62c5d8f2e361c532bbe93401a6..17f744f3d91d04ee9bcf864cadf59fccb45d8323 100644
+index db0af190a6c9627dfd455985fce11903841792ec..5ce7e9cc8391a9cbd88aec9ab46f2f15309593bd 100644
 --- a/codex-rs/tui/src/history_cell/messages.rs
 +++ b/codex-rs/tui/src/history_cell/messages.rs
-@@ -6,6 +6,8 @@ use super::*;
- use crate::async_question_reply::AsyncQuestionReply;
+@@ -8,6 +8,7 @@ use crate::style::ReplyColors;
  use crate::style::accent_color_on;
  use crate::style::history_prompt_style;
-+use crate::terminal_hyperlinks::LogicalLineSource;
+ use crate::terminal_hyperlinks::LogicalLineSource;
 +use crate::terminal_hyperlinks::UserMessageLayout;
  use crate::terminal_hyperlinks::annotate_web_urls;
  use crate::terminal_hyperlinks::lines_with_sources_eq;
  use crate::terminal_hyperlinks::remap_source_wrapped_line;
-@@ -13,6 +15,27 @@ use crate::wrapping::url_preserving_wrap_options;
+@@ -15,6 +16,27 @@ use crate::wrapping::url_preserving_wrap_options;
  use crate::wrapping::word_wrap_line_with_source;
  pub(crate) use codex_utils_cli::sanitize_terminal_text as sanitize_user_text;
  use std::borrow::Cow;
@@ -6678,7 +6677,7 @@ index 5d34b79c349f4d62c5d8f2e361c532bbe93401a6..17f744f3d91d04ee9bcf864cadf59fcc
 
  #[derive(Debug)]
  pub(crate) struct UserHistoryCell {
-@@ -179,6 +202,71 @@ impl UserHistoryCell {
+@@ -181,6 +203,71 @@ impl UserHistoryCell {
      }
  }
 
@@ -6750,7 +6749,7 @@ index 5d34b79c349f4d62c5d8f2e361c532bbe93401a6..17f744f3d91d04ee9bcf864cadf59fcc
  impl HistoryCell for UserHistoryCell {
      fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
          visible_lines(self.display_hyperlink_lines(width))
-@@ -211,10 +299,12 @@ impl HistoryCell for UserHistoryCell {
+@@ -213,10 +300,12 @@ impl HistoryCell for UserHistoryCell {
          } else {
              &[]
          };
@@ -6767,7 +6766,7 @@ index 5d34b79c349f4d62c5d8f2e361c532bbe93401a6..17f744f3d91d04ee9bcf864cadf59fcc
              .max(/*other*/ 1);
 
          let style = history_prompt_style();
-@@ -279,11 +369,11 @@ impl HistoryCell for UserHistoryCell {
+@@ -281,11 +370,11 @@ impl HistoryCell for UserHistoryCell {
          lines.extend(wrapped_message);
          lines.push(HyperlinkLine::new(Line::from("").style(style)));
          for source in lines.iter_mut().filter_map(|line| line.source.as_mut()) {
@@ -6781,7 +6780,7 @@ index 5d34b79c349f4d62c5d8f2e361c532bbe93401a6..17f744f3d91d04ee9bcf864cadf59fcc
      }
 
      fn compact_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-@@ -302,6 +392,27 @@ impl HistoryCell for UserHistoryCell {
+@@ -304,6 +393,27 @@ impl HistoryCell for UserHistoryCell {
          }
          lines
      }
@@ -6914,7 +6913,7 @@ index 2d8a2fac39bcfa25f3e8f04d7fd24a07056f1d89..3734530c39ddc305bc4c1a0f25cd2889
 +
 +              [Image #1]
 diff --git a/codex-rs/tui/src/history_cell/tests.rs b/codex-rs/tui/src/history_cell/tests.rs
-index 740da2c98c0ec966eef1de4e734c25b16183bbae..462192703562a0a1449007849c6c4e1e1f195c0a 100644
+index 4440f9f64cbebb1251314a01cd64d38d815c8eff..aaf675ef564cc2043ac685fa423eb19cbad41693 100644
 --- a/codex-rs/tui/src/history_cell/tests.rs
 +++ b/codex-rs/tui/src/history_cell/tests.rs
 @@ -160,6 +160,13 @@ fn render_lines(lines: &[Line<'static>]) -> Vec<String> {
@@ -6940,7 +6939,7 @@ index 740da2c98c0ec966eef1de4e734c25b16183bbae..462192703562a0a1449007849c6c4e1e
              })
              .collect::<Vec<_>>()
              .join("\n")
-@@ -2183,7 +2192,7 @@ fn user_history_cell_wraps_and_prefixes_each_line_snapshot() {
+@@ -2194,7 +2203,7 @@ fn user_history_cell_wraps_and_prefixes_each_line_snapshot() {
      // Small width to force wrapping more clearly. Effective wrap width is width-2 due to the ▌ prefix and trailing space.
      let width: u16 = 12;
      let lines = cell.display_lines(width);
@@ -6949,7 +6948,7 @@ index 740da2c98c0ec966eef1de4e734c25b16183bbae..462192703562a0a1449007849c6c4e1e
 
      assert_eq!(render_lines(&cell.raw_lines()), ["_count_rows"]);
      insta::assert_snapshot!(rendered);
-@@ -2225,8 +2234,11 @@ fn user_history_cell_wraps_long_urls_inside_the_message_gutter() {
+@@ -2236,8 +2245,11 @@ fn user_history_cell_wraps_long_urls_inside_the_message_gutter() {
          linked_rows.iter().all(|line| {
              line.line
                  .spans
@@ -6963,7 +6962,7 @@ index 740da2c98c0ec966eef1de4e734c25b16183bbae..462192703562a0a1449007849c6c4e1e
          }),
          "wrapped URL rows must retain the user-message gutter: {linked_rows:?}"
      );
-@@ -2241,8 +2253,172 @@ fn user_history_cell_wraps_long_urls_inside_the_message_gutter() {
+@@ -2252,8 +2264,172 @@ fn user_history_cell_wraps_long_urls_inside_the_message_gutter() {
 
      insta::assert_snapshot!(
          "user_history_cell_wraps_long_urls_inside_the_message_gutter",
@@ -7137,7 +7136,7 @@ index 740da2c98c0ec966eef1de4e734c25b16183bbae..462192703562a0a1449007849c6c4e1e
  }
 
  #[test]
-@@ -2255,7 +2431,7 @@ fn user_history_cell_renders_remote_image_urls() {
+@@ -2266,7 +2442,7 @@ fn user_history_cell_renders_remote_image_urls() {
          remote_image_urls: vec!["https://example.com/example.png".to_string()],
      };
 
@@ -7146,7 +7145,7 @@ index 740da2c98c0ec966eef1de4e734c25b16183bbae..462192703562a0a1449007849c6c4e1e
 
      assert!(rendered.contains("[Image #1]"));
      assert!(rendered.contains("describe these"));
-@@ -2312,7 +2488,7 @@ fn user_history_cell_summarizes_inline_data_urls() {
+@@ -2323,7 +2499,7 @@ fn user_history_cell_summarizes_inline_data_urls() {
          remote_image_urls: vec!["data:image/png;base64,aGVsbG8=".to_string()],
      };
 
@@ -7155,7 +7154,7 @@ index 740da2c98c0ec966eef1de4e734c25b16183bbae..462192703562a0a1449007849c6c4e1e
 
      assert!(rendered.contains("[Image #1]"));
      assert!(rendered.contains("describe inline image"));
-@@ -2341,7 +2517,7 @@ fn user_history_cell_numbers_multiple_remote_images() {
+@@ -2352,7 +2528,7 @@ fn user_history_cell_numbers_multiple_remote_images() {
          ],
      };
 
@@ -7164,7 +7163,7 @@ index 740da2c98c0ec966eef1de4e734c25b16183bbae..462192703562a0a1449007849c6c4e1e
 
      assert!(rendered.contains("[Image #1]"));
      assert!(rendered.contains("[Image #2]"));
-@@ -2458,7 +2634,7 @@ fn render_uses_wrapping_for_long_url_like_line() {
+@@ -2469,7 +2645,7 @@ fn render_uses_wrapping_for_long_url_like_line() {
          .enumerate()
          .map(|(index, row)| {
              if index == 0 {
@@ -7538,7 +7537,7 @@ index 9f91fbb79d2fc2d1cf1d6d55836acfd4cffc8fa7..500e402fda51a14ee2570eedfdeccdd5
  async fn skips_stale_listed_thread_before_valid_label() -> color_eyre::Result<()> {
      let temp_dir = TempDir::new()?;
 diff --git a/codex-rs/tui/src/pager_overlay/transcript.rs b/codex-rs/tui/src/pager_overlay/transcript.rs
-index 15f063e0e051c52a12c1193ef961ab100661c062..99d1433f25f5e8491a92c144ffd225d97147f825 100644
+index 5774c6b488ef6f314cf543a147cc6f8b6b1f53d3..ab4eb28082128add3690bbfcc63aea24f437f321 100644
 --- a/codex-rs/tui/src/pager_overlay/transcript.rs
 +++ b/codex-rs/tui/src/pager_overlay/transcript.rs
 @@ -6,6 +6,7 @@
@@ -7549,7 +7548,7 @@ index 15f063e0e051c52a12c1193ef961ab100661c062..99d1433f25f5e8491a92c144ffd225d9
  use crate::history_cell::is_session_history_prefix_cell;
  use crate::keymap::RuntimeKeymap;
  use crate::motion::MotionMode;
-@@ -457,7 +458,7 @@ impl TranscriptOverlay {
+@@ -483,7 +484,7 @@ impl TranscriptOverlay {
                  *highlight += added;
              }
          }
@@ -7558,7 +7557,7 @@ index 15f063e0e051c52a12c1193ef961ab100661c062..99d1433f25f5e8491a92c144ffd225d9
          self.view.history_loaded(&self.cells, index..index + added);
      }
 
-@@ -572,7 +573,7 @@ impl TranscriptOverlay {
+@@ -598,7 +599,7 @@ impl TranscriptOverlay {
          self.pending_highlight = self
              .pending_highlight
              .filter(|index| *index < self.cells.len());
@@ -7567,7 +7566,7 @@ index 15f063e0e051c52a12c1193ef961ab100661c062..99d1433f25f5e8491a92c144ffd225d9
      }
 
      pub(crate) fn regroup_stream(
-@@ -633,7 +634,7 @@ impl TranscriptOverlay {
+@@ -659,7 +660,7 @@ impl TranscriptOverlay {
          }
          self.scroll_layout_current = false;
          self.cells.splice(start..end, [consolidated]);
@@ -7576,7 +7575,7 @@ index 15f063e0e051c52a12c1193ef961ab100661c062..99d1433f25f5e8491a92c144ffd225d9
      }
 
      pub(crate) fn sync_live_tail(
-@@ -657,7 +658,17 @@ impl TranscriptOverlay {
+@@ -683,7 +684,17 @@ impl TranscriptOverlay {
      pub(crate) fn set_highlight_cell(&mut self, cell: Option<usize>) {
          self.highlight_cell = cell.filter(|index| *index < self.cells.len());
          self.pending_highlight = self.highlight_cell;
@@ -7596,10 +7595,10 @@ index 15f063e0e051c52a12c1193ef961ab100661c062..99d1433f25f5e8491a92c144ffd225d9
 
      /// Apply prompt navigation before scrolling, even when both keys precede the next draw.
 diff --git a/codex-rs/tui/src/pager_overlay/transcript_tests.rs b/codex-rs/tui/src/pager_overlay/transcript_tests.rs
-index 23e8905d88c0355c272d03b9b6aff3332aa6fefb..7c2c9271ada817d242788755714d986c4f967a39 100644
+index c90d1d58dfc84d6d59140ea2b1f89141e452f763..9ad3fd7e3c7664495821f15859a46d6a5c207347 100644
 --- a/codex-rs/tui/src/pager_overlay/transcript_tests.rs
 +++ b/codex-rs/tui/src/pager_overlay/transcript_tests.rs
-@@ -574,6 +574,56 @@ fn highlighting_reveals_prompt_body_when_only_padding_is_visible() {
+@@ -643,6 +643,56 @@ fn highlighting_reveals_prompt_body_when_only_padding_is_visible() {
      assert_eq!(highlighted, "first prompt");
  }
 
@@ -7657,7 +7656,7 @@ index 23e8905d88c0355c272d03b9b6aff3332aa6fefb..7c2c9271ada817d242788755714d986c
  fn transcript_overlay_snapshots_paginated_history_states() {
      let mut overlay = transcript_overlay(vec![Arc::new(TestCell {
 diff --git a/codex-rs/tui/src/terminal_hyperlinks.rs b/codex-rs/tui/src/terminal_hyperlinks.rs
-index c697d71b555dcf09d2758dfa4dfab14d7135dbb1..a9216deab5b9626a1554352cac57a76be581692b 100644
+index da0ebc74b99d708bfe211796d5a40a63decc243f..4f31eedbe3b58378524319f259b73b4bc26c2f69 100644
 --- a/codex-rs/tui/src/terminal_hyperlinks.rs
 +++ b/codex-rs/tui/src/terminal_hyperlinks.rs
 @@ -13,6 +13,7 @@ pub(crate) use paragraph::HyperlinkText;
@@ -7669,10 +7668,10 @@ index c697d71b555dcf09d2758dfa4dfab14d7135dbb1..a9216deab5b9626a1554352cac57a76b
  use std::num::NonZeroU16;
  use std::ops::Range;
 diff --git a/codex-rs/tui/src/terminal_hyperlinks/source.rs b/codex-rs/tui/src/terminal_hyperlinks/source.rs
-index 40c4fe4895f8213d6995d0cf076f2b372bef0f02..94f0de4dd53e87075a027f40496482364189dd85 100644
+index 3a01635a002f945d5d4278b2d29efeaad4886af0..ab42f5d1dc55342c668d9f3dd1101e0402ecf0bd 100644
 --- a/codex-rs/tui/src/terminal_hyperlinks/source.rs
 +++ b/codex-rs/tui/src/terminal_hyperlinks/source.rs
-@@ -16,6 +16,14 @@ pub(crate) enum LineWrapPolicy {
+@@ -17,6 +17,14 @@ pub(crate) enum LineWrapPolicy {
      Hard,
  }
 
@@ -7687,7 +7686,7 @@ index 40c4fe4895f8213d6995d0cf076f2b372bef0f02..94f0de4dd53e87075a027f4049648236
  /// A displayed line's contiguous fragment of one original logical line.
  ///
  /// Wrapped fragments share `text`. `prefix_bytes` counts synthetic display bytes before
-@@ -43,6 +51,8 @@ pub(crate) struct LogicalLineSource {
+@@ -49,6 +57,8 @@ pub(crate) struct LogicalLineSource {
      pub(crate) continuation_indent: Line<'static>,
      /// Blank columns after wrapped content; they remain outside the copied source text.
      pub(crate) right_reserve: u16,
@@ -7696,7 +7695,7 @@ index 40c4fe4895f8213d6995d0cf076f2b372bef0f02..94f0de4dd53e87075a027f4049648236
  }
 
  impl LogicalLineSource {
-@@ -63,6 +73,7 @@ impl LogicalLineSource {
+@@ -71,6 +81,7 @@ impl LogicalLineSource {
              wrap_policy: LineWrapPolicy::Word,
              continuation_indent: Line::default(),
              right_reserve: 0,
@@ -7704,7 +7703,7 @@ index 40c4fe4895f8213d6995d0cf076f2b372bef0f02..94f0de4dd53e87075a027f4049648236
          }
      }
 
-@@ -126,6 +137,7 @@ impl LogicalLineSource {
+@@ -137,6 +148,7 @@ impl LogicalLineSource {
              wrap_policy: self.wrap_policy,
              continuation_indent: self.continuation_indent.clone(),
              right_reserve: self.right_reserve,
@@ -7864,10 +7863,10 @@ index 33f4bf3b0eab06e267a3c515cf0feb9d35486f97..ff56db6e93e9ff05dadfa539b6da46d3
      ]
  }
 diff --git a/codex-rs/tui/src/transcript_view/text.rs b/codex-rs/tui/src/transcript_view/text.rs
-index 246eac1433563015957a9b32669b646ff83e162b..cec87ba5a942806ab33d872354fd26b3755f5cd5 100644
+index a88ce92a74fc1d5610d4bcb1f0b555102b3c44d4..0adaf16faaa5ab021967645a7573da293e62ece7 100644
 --- a/codex-rs/tui/src/transcript_view/text.rs
 +++ b/codex-rs/tui/src/transcript_view/text.rs
-@@ -1209,21 +1209,64 @@ impl TextLayout {
+@@ -1247,21 +1247,64 @@ impl TextLayout {
          let width = width.max(/*other*/ 1);
          let mut text = String::new();
          let mut rows = Vec::new();

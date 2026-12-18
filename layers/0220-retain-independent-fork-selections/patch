@@ -221,10 +221,10 @@ index 4a6002af38d1db77f2ca75ee756da6e1f35aff3b..a90babc9d5e5fe87b1e6d63167c21682
      EnvironmentConfig {
          environment_hooks: Default::default(),
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 71c1ac0cc19dbde0f18cadcf54f1ca1c07234028..ddd272e89c3014c2ace911071c63af2a950a3094 100644
+index 472a53106318f06a48f3cb84fdfeed84e69c3f22..737ef75432834f9b8f4b30dfca42c79911233b98 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -3150,6 +3150,17 @@ impl ThreadManager {
+@@ -3261,6 +3261,17 @@ impl ThreadManager {
          options.initial_history = history;
          let inherited_selection = options.environments.is_none();
          options.environments = options.environments.or(environments);

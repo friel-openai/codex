@@ -14,7 +14,7 @@ index a33f8eb1d0ace5d526ddab53893941a11604d2e1..405397e0ce2d3b5c098e80ed8dee4a1d
      StdinApproval(crate::tools::sandboxing::ToolError),
      #[error("failed to write to stdin")]
 diff --git a/codex-rs/core/src/unified_exec/mod.rs b/codex-rs/core/src/unified_exec/mod.rs
-index cda73a50f364592aae6e894fd13750da9fdd954f..54287d59a65e52f91cda7c1fc5cb3a89ae64429d 100644
+index 6be1a44039331627359c8eb12b8c499cb0a2a3c4..7fd90e6feb89dc41bf669a91e881167a585356e6 100644
 --- a/codex-rs/core/src/unified_exec/mod.rs
 +++ b/codex-rs/core/src/unified_exec/mod.rs
 @@ -192,6 +192,9 @@ struct ProcessEntry {
@@ -28,10 +28,10 @@ index cda73a50f364592aae6e894fd13750da9fdd954f..54287d59a65e52f91cda7c1fc5cb3a89
      network_approval: Option<DeferredNetworkApproval>,
      session: Weak<Session>,
 diff --git a/codex-rs/core/src/unified_exec/mod_tests.rs b/codex-rs/core/src/unified_exec/mod_tests.rs
-index b06165c103d6d2d5e7b0c96ceaa104e1f1f564b8..f0a9b47dacbaaa070b3b7264270b16398dec9355 100644
+index d499d5017c941c52b71d6e7d604c966a6e6453e4..6496c4a5eb82e5fccf2121822f1073a1de43850a 100644
 --- a/codex-rs/core/src/unified_exec/mod_tests.rs
 +++ b/codex-rs/core/src/unified_exec/mod_tests.rs
-@@ -143,6 +143,7 @@ async fn exec_command_with_tty(
+@@ -145,6 +145,7 @@ async fn exec_command_with_tty(
              hook_command: cmd.to_string(),
              tty,
              environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
@@ -39,7 +39,7 @@ index b06165c103d6d2d5e7b0c96ceaa104e1f1f564b8..f0a9b47dacbaaa070b3b7264270b1639
              permissions: TerminalPermissions::for_launch(
                  turn.initial_environments
                      .resolve_env(/*target*/ None)
-@@ -615,6 +616,7 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
+@@ -618,6 +619,7 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
              hook_command: "sleep 60".to_string(),
              tty: true,
              environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
@@ -47,7 +47,7 @@ index b06165c103d6d2d5e7b0c96ceaa104e1f1f564b8..f0a9b47dacbaaa070b3b7264270b1639
              permissions: TerminalPermissions::for_launch(
                  turn.initial_environments
                      .resolve_env(/*target*/ None)
-@@ -705,6 +707,7 @@ async fn terminating_during_stdin_poll_returns_exited_response(
+@@ -708,6 +710,7 @@ async fn terminating_during_stdin_poll_returns_exited_response(
              hook_command: "sleep 60".to_string(),
              tty: true,
              environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
@@ -56,7 +56,7 @@ index b06165c103d6d2d5e7b0c96ceaa104e1f1f564b8..f0a9b47dacbaaa070b3b7264270b1639
                  turn.initial_environments
                      .resolve_env(/*target*/ None)
 diff --git a/codex-rs/core/src/unified_exec/process_manager.rs b/codex-rs/core/src/unified_exec/process_manager.rs
-index bb6866fc4f8ca7ab12b64e47f1a7c7235ba86266..f00c52da3bb6998161bb999d330dee7a25c97865 100644
+index 9f055c52caf088d511b8663a6a4ab8985bf6e639..88d1b9070a2a3a769aca26e834db9981776337e7 100644
 --- a/codex-rs/core/src/unified_exec/process_manager.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager.rs
 @@ -575,6 +575,7 @@ impl UnifiedExecProcessManager {
@@ -67,7 +67,7 @@ index bb6866fc4f8ca7ab12b64e47f1a7c7235ba86266..f00c52da3bb6998161bb999d330dee7a
          let process = self.open_session_with_sandbox(&request, context).await;
 
          let (attempt, mut deferred_network_approval) = match process {
-@@ -725,6 +726,7 @@ impl UnifiedExecProcessManager {
+@@ -744,6 +745,7 @@ impl UnifiedExecProcessManager {
                  prepared.hook_command.clone(),
                  cwd.clone(),
                  prepared.turn_environment.selection.environment_id.clone(),
@@ -75,7 +75,7 @@ index bb6866fc4f8ca7ab12b64e47f1a7c7235ba86266..f00c52da3bb6998161bb999d330dee7a
                  permissions,
                  plugin_attribution.clone(),
                  start,
-@@ -1031,14 +1033,20 @@ impl UnifiedExecProcessManager {
+@@ -1050,14 +1052,20 @@ impl UnifiedExecProcessManager {
          let _interaction_guard = locked_process.interaction_lock().lock_owned().await;
          // A queued write must observe strict review enabled while it was waiting.
          let strict_auto_review = context.step_context.turn.strict_auto_review_enabled();
@@ -98,7 +98,7 @@ index bb6866fc4f8ca7ab12b64e47f1a7c7235ba86266..f00c52da3bb6998161bb999d330dee7a
          };
          if let Some((approval, approval_reason)) = approval {
              let unreviewable_input_error = || {
-@@ -1129,6 +1137,9 @@ impl UnifiedExecProcessManager {
+@@ -1148,6 +1156,9 @@ impl UnifiedExecProcessManager {
          // A Code Mode callback can outlive its turn while approval is pending.
          // Cancel before a write can consume the final output of an exited remote process.
          let has_input = !request.input.is_empty();
@@ -108,7 +108,7 @@ index bb6866fc4f8ca7ab12b64e47f1a7c7235ba86266..f00c52da3bb6998161bb999d330dee7a
          if has_input
              && (context.cancellation_token.is_cancelled()
                  || context.step_context.turn_cancellation.is_cancelled())
-@@ -1255,6 +1266,10 @@ impl UnifiedExecProcessManager {
+@@ -1274,6 +1285,10 @@ impl UnifiedExecProcessManager {
                  .await;
          }
 
@@ -119,7 +119,7 @@ index bb6866fc4f8ca7ab12b64e47f1a7c7235ba86266..f00c52da3bb6998161bb999d330dee7a
          Ok(response)
      }
 
-@@ -1353,6 +1368,7 @@ impl UnifiedExecProcessManager {
+@@ -1372,6 +1387,7 @@ impl UnifiedExecProcessManager {
          hook_command: String,
          cwd: PathUri,
          environment_id: String,
@@ -127,7 +127,7 @@ index bb6866fc4f8ca7ab12b64e47f1a7c7235ba86266..f00c52da3bb6998161bb999d330dee7a
          permissions: super::TerminalPermissions,
          plugin_attribution: Option<PluginCommandAttribution>,
          started_at: Instant,
-@@ -1378,6 +1394,7 @@ impl UnifiedExecProcessManager {
+@@ -1397,6 +1413,7 @@ impl UnifiedExecProcessManager {
              hook_command,
              tty,
              environment_id,
@@ -135,7 +135,7 @@ index bb6866fc4f8ca7ab12b64e47f1a7c7235ba86266..f00c52da3bb6998161bb999d330dee7a
              permissions,
              network_approval,
              session: Arc::downgrade(&context.session),
-@@ -1965,6 +1982,10 @@ impl UnifiedExecProcessManager {
+@@ -1976,6 +1993,10 @@ impl UnifiedExecProcessManager {
              .processes
              .get(&process_id)
              .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
@@ -147,7 +147,7 @@ index bb6866fc4f8ca7ab12b64e47f1a7c7235ba86266..f00c52da3bb6998161bb999d330dee7a
              process_id,
              process: Arc::clone(&entry.process),
 diff --git a/codex-rs/core/src/unified_exec/process_manager_tests.rs b/codex-rs/core/src/unified_exec/process_manager_tests.rs
-index 060b7af14c8b692f746393965e3c9e088e0a99e4..315c0b8bcb5e8c5376941732730be97088e5aaae 100644
+index 84c89b167646fb213226e04fbdf520da3887bc41..ae80036f7c95b76c1b44e51a0ec0c97b2892c9ff 100644
 --- a/codex-rs/core/src/unified_exec/process_manager_tests.rs
 +++ b/codex-rs/core/src/unified_exec/process_manager_tests.rs
 @@ -622,6 +622,7 @@ async fn remote_terminal(
@@ -224,7 +224,7 @@ index 060b7af14c8b692f746393965e3c9e088e0a99e4..315c0b8bcb5e8c5376941732730be970
  #[tokio::test(start_paused = true)]
  async fn accepted_terminal_input_starts_the_output_window_immediately() {
      let (context, terminal, _cleanup) =
-@@ -881,7 +941,7 @@ fn pruning_protects_recent_processes_even_if_exited() {
+@@ -889,7 +949,7 @@ fn pruning_protects_recent_processes_even_if_exited() {
  #[cfg(unix)]
  #[tokio::test]
  async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing() {
@@ -233,7 +233,7 @@ index 060b7af14c8b692f746393965e3c9e088e0a99e4..315c0b8bcb5e8c5376941732730be970
      let exited_process = Arc::new(
          crate::unified_exec::process_tests::remote_process(
              codex_exec_server::WriteStatus::Accepted,
-@@ -927,6 +987,7 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
+@@ -935,6 +995,7 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
                  hook_command: format!("command-{process_id}"),
                  tty: false,
                  environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),

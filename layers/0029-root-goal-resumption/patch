@@ -1,5 +1,5 @@
 diff --git a/codex-rs/ext/goal/src/extension.rs b/codex-rs/ext/goal/src/extension.rs
-index cef30ab1e7cc08d98d2e69697654ac15ab463786..3650dbace658b8a6152f47421e26ab52b2f4bbf0 100644
+index 4cedfc5d93e42f1a9cc8b55ea0b712739c1f870d..e3bbfc33d6112f71f681916d9f245b6dee4f87e3 100644
 --- a/codex-rs/ext/goal/src/extension.rs
 +++ b/codex-rs/ext/goal/src/extension.rs
 @@ -48,6 +48,7 @@ use crate::analytics::GoalAnalytics;
@@ -18,7 +18,7 @@ index cef30ab1e7cc08d98d2e69697654ac15ab463786..3650dbace658b8a6152f47421e26ab52
                          root_accounting_state,
                      },
                  )
-@@ -619,14 +621,22 @@ where
+@@ -620,14 +622,22 @@ where
                  self.metrics.clone(),
              ),
          ];
@@ -208,10 +208,10 @@ index 0000000000000000000000000000000000000000..b8bcc3480cb7460e4200456cc98e0a2c
 +    }
 +}
 diff --git a/codex-rs/ext/goal/src/runtime.rs b/codex-rs/ext/goal/src/runtime.rs
-index 04f62577817f07070aae9f2c54b9e98d9e36093d..13b095cd74279fb5bcc1c16bb5acb814820af24f 100644
+index be1cb69f5a9deab3026dfd6c6038d7253bf8530f..2fc408316fff9996e7e718ba66de3157a74d1799 100644
 --- a/codex-rs/ext/goal/src/runtime.rs
 +++ b/codex-rs/ext/goal/src/runtime.rs
-@@ -36,6 +36,8 @@ pub(crate) struct GoalRuntimeConfig {
+@@ -33,6 +33,8 @@ pub(crate) struct GoalRuntimeConfig {
      pub(crate) enabled: bool,
      pub(crate) tools_available_for_thread: bool,
      pub(crate) tools_visible_for_thread: bool,
@@ -220,23 +220,23 @@ index 04f62577817f07070aae9f2c54b9e98d9e36093d..13b095cd74279fb5bcc1c16bb5acb814
      pub(crate) root_accounting_state: Option<Arc<GoalAccountingState>>,
  }
 
-@@ -65,6 +67,7 @@ struct GoalRuntimeInner {
+@@ -62,6 +64,7 @@ struct GoalRuntimeInner {
      enabled: AtomicBool,
      tools_available_for_thread: bool,
      tools_visible_for_thread: bool,
 +    resume_available_for_thread: bool,
      goal_state_lock: Semaphore,
-     daybreak: Mutex<Option<(String, GoalDaybreakPreference)>>,
  }
-@@ -132,6 +135,7 @@ impl GoalRuntimeHandle {
+
+@@ -116,6 +119,7 @@ impl GoalRuntimeHandle {
                  enabled: AtomicBool::new(config.enabled),
                  tools_available_for_thread: config.tools_available_for_thread,
                  tools_visible_for_thread: config.tools_visible_for_thread,
 +                resume_available_for_thread: config.resume_available_for_thread,
                  goal_state_lock: Semaphore::new(/*permits*/ 1),
-                 daybreak: Mutex::new(None),
              }),
-@@ -154,6 +158,10 @@ impl GoalRuntimeHandle {
+         }
+@@ -137,6 +141,10 @@ impl GoalRuntimeHandle {
          self.is_enabled() && self.inner.tools_available_for_thread
      }
 

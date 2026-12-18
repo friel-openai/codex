@@ -40,10 +40,10 @@ index f50adc0421cd21b96e4ac07758b6c9fb7f8f4e39..e60f1eda06adeb9e1d7ea841a8bb35d9
              env_http_headers: Some(
                  [
 diff --git a/codex-rs/model-provider-info/src/model_provider_info_tests.rs b/codex-rs/model-provider-info/src/model_provider_info_tests.rs
-index 85965b60f084a9e0081cbe811db52fb9bb9cf1aa..b82c80e5ff617827e2bb7d2f29a4d7e7bdc72565 100644
+index aff621fbf66fcadd54ca07da2df48be0aa224f39..f3fb0302d74d1af9da3834088877ba86b8a0b848 100644
 --- a/codex-rs/model-provider-info/src/model_provider_info_tests.rs
 +++ b/codex-rs/model-provider-info/src/model_provider_info_tests.rs
-@@ -257,6 +257,37 @@ fn codex_backend_routes_require_codex_base_url() {
+@@ -270,6 +270,37 @@ fn codex_backend_routes_require_codex_base_url() {
      }
  }
 

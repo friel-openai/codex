@@ -211,7 +211,7 @@ index e56d8fe1ff2840df44c714d126bbce929d4e5f85..4e7b192e3beb84327806815f950ba94d
 +    })
 +}
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index 70d7a6ba8a173ba45511d7e1d45eebefb7437016..1e929c574302b80ebb0f39c96c12100a574477e5 100644
+index c24075c7254b9bc97a5729a601fe3c6762c0c7a8..64bfff36e0ff14e43184be5dcdf2a0a99698b2a5 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
 @@ -560,13 +560,15 @@ impl Session {

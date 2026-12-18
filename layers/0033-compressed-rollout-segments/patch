@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/compression.rs b/codex-rs/rollout/src/compression.rs
-index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d41113a8a 100644
+index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a373185125e9fbd6c 100644
 --- a/codex-rs/rollout/src/compression.rs
 +++ b/codex-rs/rollout/src/compression.rs
-@@ -374,8 +374,6 @@ mod worker {
+@@ -373,8 +373,6 @@ mod worker {
      use std::fs::Permissions;
      use std::io;
      use std::io::Write;
@@ -11,7 +11,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
      use std::path::Path;
      use std::path::PathBuf;
      use std::sync::Arc;
-@@ -390,6 +388,8 @@ mod worker {
+@@ -389,6 +387,8 @@ mod worker {
      use tokio::task::JoinSet;
 
      use crate::ARCHIVED_SESSIONS_SUBDIR;
@@ -20,7 +20,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
      use crate::SESSIONS_SUBDIR;
 
      use super::RolloutCompressionTrigger;
-@@ -559,6 +559,7 @@ mod worker {
+@@ -558,6 +558,7 @@ mod worker {
              for root in [
                  codex_home.join(ARCHIVED_SESSIONS_SUBDIR),
                  codex_home.join(SESSIONS_SUBDIR),
@@ -28,7 +28,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
              ] {
                  if started_at.elapsed() >= WORKER_MAX_RUNTIME {
                      stats.time_budget_exhausted = true;
-@@ -689,6 +690,13 @@ mod worker {
+@@ -688,6 +689,13 @@ mod worker {
          let mut stack = vec![root.to_path_buf()];
          let mut jobs = JoinSet::new();
          while let Some(dir) = stack.pop() {
@@ -42,7 +42,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
              if started_at.elapsed() >= WORKER_MAX_RUNTIME {
                  stats.time_budget_exhausted = true;
                  break;
-@@ -757,27 +765,39 @@ mod worker {
+@@ -756,27 +764,39 @@ mod worker {
                      metrics::file(trigger, "skipped_unreadable_meta");
                      continue;
                  };
@@ -101,7 +101,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
                      Err(err) => {
                          stats.scan_errors = true;
                          let reason = err
-@@ -833,7 +853,8 @@ mod worker {
+@@ -832,7 +852,8 @@ mod worker {
                      // Blocking work retains maintenance ownership even if the async worker exits.
                      let result = compress_rollout_if_cold_blocking(
                          path.as_path(),
@@ -111,7 +111,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
                          thread_id,
                          &maintenance,
                          trigger,
-@@ -849,6 +870,31 @@ mod worker {
+@@ -848,6 +869,31 @@ mod worker {
 
      type CompressionJobResult = (PathBuf, Duration, io::Result<CompressionMeasurement>);
 
@@ -143,7 +143,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
      #[derive(Debug, Clone, Copy, PartialEq, Eq)]
      enum CompressionOutcome {
          Compressed,
-@@ -935,7 +981,8 @@ mod worker {
+@@ -934,7 +980,8 @@ mod worker {
 
      fn compress_rollout_if_cold_blocking(
          path: &Path,
@@ -153,7 +153,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
          thread_id: codex_protocol::ThreadId,
          maintenance: &crate::maintenance::RolloutCompressionMaintenanceGuard,
          trigger: RolloutCompressionTrigger,
-@@ -947,21 +994,18 @@ mod worker {
+@@ -946,21 +993,18 @@ mod worker {
                  /*compressed_bytes*/ None,
              ));
          }
@@ -184,7 +184,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
              return Ok(CompressionMeasurement::new(
                  CompressionOutcome::SkippedAlreadyCompressed,
                  source_bytes,
-@@ -993,7 +1037,7 @@ mod worker {
+@@ -992,7 +1036,7 @@ mod worker {
                  let _ = resume.recv();
              }
          }
@@ -193,7 +193,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
              .inspect_err(|err| FailureMetric::File(trigger).record("encode_and_write", err))?
          {
              return Ok(CompressionMeasurement::new(
-@@ -1039,9 +1083,10 @@ mod worker {
+@@ -1038,9 +1082,10 @@ mod worker {
              .len();
 
          // Encoding and verification do not block writers. Coordination prevents writer
@@ -207,7 +207,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
              .try_acquire_for_publication(thread_id)
              .inspect_err(|err| FailureMetric::File(trigger).record("writer_lock", err))?
          else {
-@@ -1092,8 +1137,14 @@ mod worker {
+@@ -1091,8 +1136,14 @@ mod worker {
                  /*compressed_bytes*/ None,
              ));
          }
@@ -222,7 +222,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
          Ok(CompressionMeasurement::new(
              CompressionOutcome::Compressed,
              source_bytes,
-@@ -1101,16 +1152,18 @@ mod worker {
+@@ -1100,16 +1151,18 @@ mod worker {
          ))
      }
 
@@ -243,7 +243,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
              Ok(metadata) => metadata,
              Err(err) if err.kind() == io::ErrorKind::NotFound => {
                  return Ok(ColdFileState::NotCold(None));
-@@ -1120,13 +1173,21 @@ mod worker {
+@@ -1119,13 +1172,21 @@ mod worker {
          if !metadata.is_file() {
              return Ok(ColdFileState::NotCold(None));
          }
@@ -266,7 +266,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
          };
          if !is_cold(modified) {
              return Ok(ColdFileState::NotCold(Some(state)));
-@@ -1139,29 +1200,58 @@ mod worker {
+@@ -1138,29 +1199,58 @@ mod worker {
      }
 
      fn same_file_state(path: &Path, expected: &FileState) -> io::Result<bool> {
@@ -337,7 +337,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
          // Preserve fast byte-bound checks for paginated history without decoding the whole file.
          encoder.set_pledged_src_size(Some(input.metadata()?.len()))?;
          if !copy_until_foreground(&mut input, &mut encoder, maintenance)? {
-@@ -1208,6 +1298,7 @@ mod worker {
+@@ -1207,6 +1297,7 @@ mod worker {
          for root in [
              codex_home.join(SESSIONS_SUBDIR),
              codex_home.join(ARCHIVED_SESSIONS_SUBDIR),
@@ -345,7 +345,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
          ] {
              if maintenance.should_yield()? {
                  break;
-@@ -1235,6 +1326,12 @@ mod worker {
+@@ -1234,6 +1325,12 @@ mod worker {
          }
          let mut stack = vec![root.to_path_buf()];
          while let Some(dir) = stack.pop() {
@@ -358,7 +358,7 @@ index fa24ce98138a28048d4037fd0fe6d0048f53d345..2d2425d1027bcd94587e1af8214fd31d
              if maintenance.should_yield()? {
                  return Ok(errors);
              }
-@@ -1272,8 +1369,15 @@ mod worker {
+@@ -1271,8 +1368,15 @@ mod worker {
                      continue;
                  }
                  if file_type.is_file()
@@ -789,10 +789,10 @@ index 8ddf76a2d9e8bcfc50565d82da07003e2369526f..045486ce0fa1b65de55a933ebdcf0d3b
  async fn full_scan_capacity_preserves_plain_and_compressed_records() -> anyhow::Result<()> {
      let home = TempDir::new()?;
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index d7107d3f02eaf912969ccc7114ce8781f88b825c..d4f6097269ac7ccec5fd99fb760d451e29c8cb06 100644
+index 1ae18949849c194e19f37511091681239924b5b1..b33ce3cdc8abcd9a2889df5c4cf1843189ff6230 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -238,6 +238,7 @@ pub use reference::materialize_model_context_rollout_items_from;
+@@ -248,6 +248,7 @@ pub use reference::materialize_model_context_rollout_items_from;
  pub use reference::materialize_recent_rollout_items;
  pub use reference::materialize_recent_rollout_lines;
  pub use reference::materialize_recent_rollout_lines_from;
@@ -1678,7 +1678,7 @@ index ccc655eb655a85c8d32ed7be062801968bc5e601..4f67063e34599388ea54c9cff818b97f
          reference_policy,
          needs_repair: false,
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index 9329da0b7c0e741976746bf47fb018fac7ef589c..d7925c530894e2da06805e5d4a380b02be6f7538 100644
+index 8afd963ad4ad09f0c660ae5fd48396599019e9c5..a10808f8820b73598e5681ddaeacea2c43ec19ea 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
 @@ -1,4 +1,6 @@
@@ -1698,7 +1698,7 @@ index 9329da0b7c0e741976746bf47fb018fac7ef589c..d7925c530894e2da06805e5d4a380b02
  use tracing::warn;
 
  use super::LocalThreadStore;
-@@ -499,17 +498,6 @@ async fn build_segmented_legacy_history_projection(
+@@ -501,17 +500,6 @@ async fn build_segmented_legacy_history_projection(
      }
 
      let lineage = segmented_legacy_rollout_paths(store, thread_id, rollout_path).await?;
@@ -1716,7 +1716,7 @@ index 9329da0b7c0e741976746bf47fb018fac7ef589c..d7925c530894e2da06805e5d4a380b02
 
      let rollout_id = super::thread_rollout_resolver::rollout_id_from_path_or_legacy_thread_id(
          rollout_path,
-@@ -517,16 +505,15 @@ async fn build_segmented_legacy_history_projection(
+@@ -519,16 +507,15 @@ async fn build_segmented_legacy_history_projection(
          ThreadHistoryMode::Legacy,
      )?;
      let projection = super::thread_history::projection_state(store, rollout_id).await?;
@@ -1736,7 +1736,7 @@ index 9329da0b7c0e741976746bf47fb018fac7ef589c..d7925c530894e2da06805e5d4a380b02
          )
          .await;
      }
-@@ -589,6 +576,22 @@ async fn build_segmented_legacy_history_projection(
+@@ -591,6 +578,22 @@ async fn build_segmented_legacy_history_projection(
      Ok(builder)
  }
 
@@ -1759,7 +1759,7 @@ index 9329da0b7c0e741976746bf47fb018fac7ef589c..d7925c530894e2da06805e5d4a380b02
  async fn segmented_legacy_rollout_paths(
      store: &LocalThreadStore,
      thread_id: ThreadId,
-@@ -715,21 +718,19 @@ async fn stream_segmented_legacy_history_builder(
+@@ -717,21 +720,19 @@ async fn stream_segmented_legacy_history_builder(
      let mut builder = ThreadHistoryBuilder::new();
      builder.handle_rollout_item_with_changes(&canonical_session_meta);
      for rollout_path in lineage {

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 15ed25c2492498f3a6285b98bc01a94e04b047bc..6502ddca014ee9056ecc3910600f03fb067c18aa 100644
+index 8bbb83d662fad9c6b92c8bb6054df37c912ba144..58268edb93698b5a359656ac06a3b93175154bd6 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5528,13 +5528,21 @@ impl ThreadRequestProcessor {
+@@ -5559,13 +5559,21 @@ impl ThreadRequestProcessor {
          limit: Option<u32>,
          sort_direction: SortDirection,
      ) -> std::io::Result<LegacyHistoryWindow> {
@@ -27,7 +27,7 @@ index 15ed25c2492498f3a6285b98bc01a94e04b047bc..6502ddca014ee9056ecc3910600f03fb
                  has_older_reference: false,
              });
          }
-@@ -5581,7 +5589,10 @@ impl ThreadRequestProcessor {
+@@ -5612,7 +5620,10 @@ impl ThreadRequestProcessor {
          let mut partial_before_error = None;
          let mut last_successful_reference_limit: Option<usize> = None;
          loop {
@@ -39,7 +39,7 @@ index 15ed25c2492498f3a6285b98bc01a94e04b047bc..6502ddca014ee9056ecc3910600f03fb
                  Ok(materialized) => materialized,
                  Err(error) => {
                      if cursor.is_some()
-@@ -5593,7 +5604,10 @@ impl ThreadRequestProcessor {
+@@ -5624,7 +5635,10 @@ impl ThreadRequestProcessor {
                          let mut recovered = None;
                          while lower <= upper {
                              let reference_limit = lower + (upper - lower) / 2;
@@ -395,7 +395,7 @@ index 0000000000000000000000000000000000000000..1140693b9a925c58ca4f303a59ddf4f3
 +    Ok(())
 +}
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 8a5bbefbbb7b177fd5e82a11accbdbe5a1c75657..f9d0c08483e8e79acc1d2150ce17daf54d4ccf98 100644
+index 6c9b9e990437191b4bd4e454a1946d0025f4c679..e79f05671def387687569f910179d57e4aaddbeb 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -98,6 +98,7 @@ use codex_protocol::protocol::EventMsg;
@@ -441,7 +441,7 @@ index 8a5bbefbbb7b177fd5e82a11accbdbe5a1c75657..f9d0c08483e8e79acc1d2150ce17daf5
  use pretty_assertions::assert_eq;
  use serial_test::serial;
  use std::ffi::OsStr;
-@@ -11311,6 +11319,411 @@ fn paginated_goal_supervisor_helper_preserves_parent_request_prefix() -> anyhow:
+@@ -11310,6 +11318,411 @@ fn paginated_goal_supervisor_helper_preserves_parent_request_prefix() -> anyhow:
      )
  }
 
@@ -1040,7 +1040,7 @@ index 0000000000000000000000000000000000000000..153d83230741db3961d236c14a3af7ed
 +    }
 +}
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index 87e148f4696e7e0dcb056ee1e7aa661686a494af..d7107d3f02eaf912969ccc7114ce8781f88b825c 100644
+index 08b0747a26ba87ff51b643909f59e8e9af65bb5f..1ae18949849c194e19f37511091681239924b5b1 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
 @@ -8,6 +8,7 @@ use serde_json::Value;
@@ -1059,7 +1059,7 @@ index 87e148f4696e7e0dcb056ee1e7aa661686a494af..d7107d3f02eaf912969ccc7114ce8781
  pub(crate) mod recorder;
  mod reference;
  mod reverse_jsonl_scanner;
-@@ -159,6 +161,8 @@ pub async fn materialize_rollout_for_reference(
+@@ -167,6 +169,8 @@ pub async fn materialize_rollout_for_reference(
  pub use config::Config;
  pub use config::RolloutConfig;
  pub use config::RolloutConfigView;
@@ -1196,7 +1196,7 @@ index 0000000000000000000000000000000000000000..6e21dc33d97b6ef55362a85ef7d9bb2a
 +    }
 +}
 diff --git a/codex-rs/rollout/src/recorder.rs b/codex-rs/rollout/src/recorder.rs
-index 1be5890b6703b5049251bf169978ee986031b4fd..1c336e7fcd1a5d6799728141f1df7592fa587a9d 100644
+index abd9434f540de4b8046ea68153aa5c90f28e739d..fd25ea4fb58e7172c53e41aa8cbfc7253607e518 100644
 --- a/codex-rs/rollout/src/recorder.rs
 +++ b/codex-rs/rollout/src/recorder.rs
 @@ -57,6 +57,7 @@ use super::list::parse_timestamp_uuid_from_filename;
@@ -1207,7 +1207,7 @@ index 1be5890b6703b5049251bf169978ee986031b4fd..1c336e7fcd1a5d6799728141f1df7592
  use super::rollout_file_name::RolloutFileName;
  use super::session_index::find_thread_names_by_ids;
  use crate::InitialHistory;
-@@ -1277,67 +1278,18 @@ impl RolloutRecorder {
+@@ -1294,67 +1295,18 @@ impl RolloutRecorder {
          byte_limit: Option<u64>,
      ) -> std::io::Result<(Vec<RolloutLine>, Option<ThreadId>, usize)> {
          trace!("Resuming rollout from {path:?}");
@@ -1280,7 +1280,7 @@ index 1be5890b6703b5049251bf169978ee986031b4fd..1c336e7fcd1a5d6799728141f1df7592
 
              tracing::debug!(
                  "Resumed rollout with {} items, thread ID: {:?}, parse errors: {}",
-@@ -1350,6 +1302,28 @@ impl RolloutRecorder {
+@@ -1367,6 +1319,28 @@ impl RolloutRecorder {
          .await
      }
 
@@ -1310,7 +1310,7 @@ index 1be5890b6703b5049251bf169978ee986031b4fd..1c336e7fcd1a5d6799728141f1df7592
          let (items, thread_id, _parse_errors) = Self::load_rollout_items(path).await?;
          let conversation_id = thread_id
 diff --git a/codex-rs/rollout/src/recorder_tests.rs b/codex-rs/rollout/src/recorder_tests.rs
-index 0ced6dca3c9b515d527da1abecca6c98d6277f98..51672e6c1932be32c44a1146abfe2df2f18a7d95 100644
+index bbf56d69636aeac8b9f79ab3df67e0dd0af6e3da..7f345840f988a04471efe6af25dc8df4bbacec4e 100644
 --- a/codex-rs/rollout/src/recorder_tests.rs
 +++ b/codex-rs/rollout/src/recorder_tests.rs
 @@ -487,7 +487,7 @@ async fn load_rollout_items_normalizes_legacy_sleep_without_weakening_errors() -

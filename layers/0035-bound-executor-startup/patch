@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 1df0caa984ac097b94bf5861c01234a4b8620ee2..e1e6d4e5dc67efed141caea45110db4fbf1504fe 100644
+index c6547ffd517b3e879ecba6e2ea2d103c7771895b..baf0210ca3f57904e341e9bd6e82595d39d88124 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2084,6 +2084,7 @@ impl ThreadRequestProcessor {
+@@ -2103,6 +2103,7 @@ impl ThreadRequestProcessor {
              }
          }
 
@@ -10,27 +10,16 @@ index 1df0caa984ac097b94bf5861c01234a4b8620ee2..e1e6d4e5dc67efed141caea45110db4f
          let environment_requests = environment_requests.unwrap_or_else(|| {
              listener_task_context
                  .thread_manager
-@@ -2113,6 +2114,8 @@ impl ThreadRequestProcessor {
-             thread_extension_init.insert(selected_capability_roots);
+@@ -2142,6 +2143,7 @@ impl ThreadRequestProcessor {
+                 .thread_extension_init
+                 .insert(selected_capability_roots);
          }
-         let mut start_options = StartThreadOptions::new(config);
-+        start_options.thread_extension_init = thread_extension_init;
 +        start_options.bound_startup_environment_discovery(implicit_environment_selection);
          let reserved_thread_id = if start_options.config.ephemeral {
              None
          } else {
-@@ -2154,9 +2157,6 @@ impl ThreadRequestProcessor {
-                 metrics_service_name: service_name,
-                 parent_trace: request_trace,
-                 environments: Some(environment_requests),
--                thread_extension_init,
--                prevent_daybreak_program_propagation_enrollment:
--                    daybreak_program_propagation_enrolled == Some(false),
-                 client_mcp_extensions,
-                 ..start_options
-             })
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index ee7bd59821f5175acea357c27e03ff09f7330358..4e645d9e50a62c3b6cd8b567af028f52f01cdf33 100644
+index 70358611003b8909e3bb4f94e48e956a272e176e..152de646066f7390e5e54956aa3cc445826eb710 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
 @@ -20,6 +20,8 @@ use codex_protocol::models::FunctionCallOutputBody;
@@ -42,7 +31,7 @@ index ee7bd59821f5175acea357c27e03ff09f7330358..4e645d9e50a62c3b6cd8b567af028f52
  use codex_protocol::protocol::TurnEnvironmentRequests;
  use codex_protocol::protocol::TurnSettingsUpdate;
  use codex_protocol::protocol::TurnSettingsUpdateOutcome;
-@@ -1000,8 +1002,11 @@ impl TurnRequestProcessor {
+@@ -1003,8 +1005,11 @@ impl TurnRequestProcessor {
          }
 
          // Default-environment updates retain the task's fallback roots, not its active roots.
@@ -56,7 +45,7 @@ index ee7bd59821f5175acea357c27e03ff09f7330358..4e645d9e50a62c3b6cd8b567af028f52
          let legacy_fallback_cwd = cwd.unwrap_or_else(|| current_cwd.clone());
          let workspace_roots = match workspace_roots {
              Some(workspace_roots) => workspace_roots,
-@@ -1011,9 +1016,25 @@ impl TurnRequestProcessor {
+@@ -1014,9 +1019,25 @@ impl TurnRequestProcessor {
                  legacy_fallback_cwd.clone(),
              ),
          };
@@ -313,7 +302,7 @@ index c6ce9b7f3bf103ee1b89a4f9d5979da52c09c94e..0d6a8b4a21adf75861b9dbcc1147cdb9
  async fn turn_model_context_uses_selected_environment() -> Result<()> {
      let server = responses::start_mock_server().await;
 diff --git a/codex-rs/core/src/agent/control/spawn.rs b/codex-rs/core/src/agent/control/spawn.rs
-index d8a0dc1ca626528455c421f41dd61e0af75702f8..99256aafc3e222653f3c5c0833a199da8e54dd0b 100644
+index a947a091173fe95d65c9cb951a07212175eb0fe9..f31c4d3f5dab8d51a1c3e13c9fe7fd4b9d6a92fc 100644
 --- a/codex-rs/core/src/agent/control/spawn.rs
 +++ b/codex-rs/core/src/agent/control/spawn.rs
 @@ -443,7 +443,9 @@ impl LocalAgentControl {
@@ -1107,7 +1096,7 @@ index 18bcb67444a96923fffb04f9b9f49f50c91d9b3c..2e1bb4bae094e12e4219ce85b1ca99e8
 
  pub(super) fn test_environment_config() -> EnvironmentConfig {
 diff --git a/codex-rs/core/src/mcp.rs b/codex-rs/core/src/mcp.rs
-index 53aeea11c0b0ad5ae5c4ab3de95bc69199382222..256b54432e3bfe4bc5fdfbe625c756a415d5815c 100644
+index 95106fd01f5ef4635ca06b7d7281fca22ae771b9..b36f0764dcfe72ac2c746287172f97f60acfbba7 100644
 --- a/codex-rs/core/src/mcp.rs
 +++ b/codex-rs/core/src/mcp.rs
 @@ -82,9 +82,9 @@ impl<'a> McpEnvironmentScope<'a> {
@@ -1147,7 +1136,7 @@ index f7497ad496244904ca658397adf54b6db4dde2e0..fe989219f87704bfa548b5600e58242f
                  validate_environment_config(selection, config, features).map_err(|error| {
                      ConstraintError::InvalidValue {
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 0cdfff75ca9ad021054a20b9b033a1fae87141bd..ff392cef830d99650d1214563c1727808fc1e29e 100644
+index 9e6fd708934212fa7219b386ce28a4c86fbd2604..28a22cfae85579bf204c3539cdf9a6f9ecf83b64 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
 @@ -44,6 +44,7 @@ use crate::context::world_state::WorldStateSnapshot;
@@ -1158,7 +1147,7 @@ index 0cdfff75ca9ad021054a20b9b033a1fae87141bd..ff392cef830d99650d1214563c172780
  use crate::environment_selection::TurnEnvironmentSnapshot;
  use crate::exec_policy::BANNED_PREFIX_SUGGESTIONS;
  use crate::exec_policy::ExecPolicyManager;
-@@ -1248,7 +1249,7 @@ impl Session {
+@@ -1249,7 +1250,7 @@ impl Session {
                      roots
                  }
              };
@@ -1166,8 +1155,8 @@ index 0cdfff75ca9ad021054a20b9b033a1fae87141bd..ff392cef830d99650d1214563c172780
 +        let mut environment_selections =
              TurnEnvironmentSelection::select_all(environment_requests, &selected_capability_roots);
          // Enforce snapshot-only instructions for both managed and inline isolated sessions.
-         let instructions = if isolation == codex_extension_api::SessionIsolation::Isolated {
-@@ -1542,16 +1543,7 @@ impl Session {
+         let instructions = if isolation != codex_extension_api::SessionIsolation::Inherit {
+@@ -1571,16 +1572,7 @@ impl Session {
              );
          // Replace any inherited context before startup hooks see this thread's effective auth.
          thread_extension_init.insert(provider_auth.clone());
@@ -1185,7 +1174,7 @@ index 0cdfff75ca9ad021054a20b9b033a1fae87141bd..ff392cef830d99650d1214563c172780
              turn_extension_init,
              provider: provider_auth.model_provider(config.model_provider.clone()),
              step_settings: Arc::new(StepSettings {
-@@ -1599,6 +1591,34 @@ impl Session {
+@@ -1628,6 +1620,34 @@ impl Session {
          session_configuration
              .validate(&environment_selections)
              .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
@@ -1221,10 +1210,10 @@ index 0cdfff75ca9ad021054a20b9b033a1fae87141bd..ff392cef830d99650d1214563c172780
 
          // Generate a unique ID for the lifetime of this session.
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index ac0df0c81da09c03aa88f0750f2e588d2a8c69d3..5ce8970c39f37382c0844cafc71749c6fffae0ea 100644
+index d78bf0222ed76ba4b33cbd91ecc33f326a75c27b..0ab231bc6bd03462d0416b26f905f516b9d7a76a 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
-@@ -1350,7 +1350,7 @@ impl Session {
+@@ -1351,7 +1351,7 @@ impl Session {
                  .iter()
                  .find(|environment| {
                      environment.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID
@@ -1234,10 +1223,10 @@ index ac0df0c81da09c03aa88f0750f2e588d2a8c69d3..5ce8970c39f37382c0844cafc71749c6
          );
          config.model = Some(
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index d5c18ffe95e73f6132ab4fb80cfe025b519a4f49..01b485c91ecaf7207c51c7d96b06a3c8cc77775d 100644
+index c1a0c1aaf3ab655f9e559bfb140da835514f1a9a..3107272fdc0c9813f445ab76e95623ce3d9e81b4 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -672,6 +672,11 @@ pub struct StartThreadOptions {
+@@ -674,6 +674,11 @@ pub struct StartThreadOptions {
      pub disabled_plugin_ids: Option<Vec<String>>,
  }
 
@@ -1249,7 +1238,7 @@ index d5c18ffe95e73f6132ab4fb80cfe025b519a4f49..01b485c91ecaf7207c51c7d96b06a3c8
  /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
  struct InheritedThreadInstructions(Instructions);
 
-@@ -701,6 +706,12 @@ impl StartThreadOptions {
+@@ -722,6 +727,12 @@ impl StartThreadOptions {
          )
      }
 
@@ -1333,7 +1322,7 @@ index 97e2f9a07c1278620853aa4499cd1e628a9d21c2..e833476def0bacb7188c7dcc3f017d89
          }
  }
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
-index 34b094f1c1223c376813f11a142fdca16f0a6824..d851870f1cf54dadbeca2f8f8a12f818f2c4c689 100644
+index c0db740f7dd75b0b4319d761552715f694977025..c87dfbb53fedd74bca5432ec1dd65d3554b3424d 100644
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
 @@ -5443,6 +5443,11 @@ mod tests {

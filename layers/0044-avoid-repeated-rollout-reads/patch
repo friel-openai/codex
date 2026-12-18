@@ -21,10 +21,10 @@ index 07b69e1baee616423ed27701b68fe84e5be81f09..620bfd3f4163a17f52177b2ebdb11d7a
          if let Some(scope) = serialization_scope {
              let (key, access) = RequestSerializationQueueKey::from_scope(connection_id, scope);
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 4d1d37f05178ed0610961c2efe04100598f1d065..51dd7536c089d08f7c2d373e6df598798f31c93d 100644
+index e9bde8a3d26ad2ddcec5785217c9e25bcbf0c393..e1ee03726c9cfc007446b86d9a139e6557857efd 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4077,17 +4077,25 @@ impl ThreadRequestProcessor {
+@@ -4110,17 +4110,25 @@ impl ThreadRequestProcessor {
              .load_persisted_thread_for_read(thread_id, /*include_turns*/ false)
              .await?;
          let config_snapshot = loaded_thread.configured_snapshot().await;
@@ -58,7 +58,7 @@ index 4d1d37f05178ed0610961c2efe04100598f1d065..51dd7536c089d08f7c2d373e6df59879
              if !include_turns {
                  if let Some(title) = display_thread_title(
                      thread.history_mode,
-@@ -4100,9 +4108,9 @@ impl ThreadRequestProcessor {
+@@ -4133,9 +4141,9 @@ impl ThreadRequestProcessor {
              }
              thread
          } else {
@@ -143,10 +143,10 @@ index b520927c25671ecb23944416e1cea9671748b7fb..18b61b46a2a708dc88a9828c7770b0f0
                  RequestSerializationQueueKey::Thread { thread_id } => Some(thread_id.as_str()),
                  _ => None,
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 9eb4a71c178b9d4dbb0ab6127657a91baacf97b8..6970013bf282fe506fc15095abf7b2421a1c1864 100644
+index 9d23ccbf01c46dd794a670047da0cfbd5ea5490b..949cdb1525da0ed503dd63116a9d8c011141962d 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1307,6 +1307,16 @@ impl LocalThreadStore {
+@@ -1309,6 +1309,16 @@ impl LocalThreadStore {
          .await
      }
 
@@ -164,10 +164,10 @@ index 9eb4a71c178b9d4dbb0ab6127657a91baacf97b8..6970013bf282fe506fc15095abf7b242
      pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
          self.await_automatic_rollout_migration(params.thread_id)
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 53dcf85398053bb4fb37e86fc4add81141d4a9b6..ca1f4952cbb47901a68be931bf33bda01d9a82ed 100644
+index ce2aa20e7920c8892c14dbbbc6c0982b9b6c3182..31cc11921dfefd0c7fd211741d5c37929ed5a98a 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -32,6 +32,7 @@ pub(super) use read::list_segmented_legacy_items;
+@@ -33,6 +33,7 @@ pub(super) use read::list_segmented_legacy_items;
  pub(super) use read::list_segmented_legacy_turns;
  pub(super) use read::list_turns;
  pub(super) use read::read_history_head;

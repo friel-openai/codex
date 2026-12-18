@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 6502ddca014ee9056ecc3910600f03fb067c18aa..1df0caa984ac097b94bf5861c01234a4b8620ee2 100644
+index 58268edb93698b5a359656ac06a3b93175154bd6..c6547ffd517b3e879ecba6e2ea2d103c7771895b 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2479,7 +2479,7 @@ impl ThreadRequestProcessor {
+@@ -2510,7 +2510,7 @@ impl ThreadRequestProcessor {
                          "archive failed for thread {thread_id}; prior archived identities were retired, but runtime shutdown reported an error: {cleanup_err}"
                      );
                  }
@@ -11,7 +11,7 @@ index 6502ddca014ee9056ecc3910600f03fb067c18aa..1df0caa984ac097b94bf5861c01234a4
              }
          };
          let mut current_agent_ids_to_evict = already_archived_thread_ids;
-@@ -7356,6 +7356,28 @@ impl ThreadRequestProcessor {
+@@ -7392,6 +7392,28 @@ impl ThreadRequestProcessor {
          &self,
          stored_thread: &StoredThread,
      ) -> Result<(), JSONRPCErrorError> {
@@ -976,10 +976,10 @@ index 06c5330733b15d575fc99641ebe1006844e8b1ba..247c9cf657466ffa76d41075fbacd6e2
  mod tests {
      use std::time::Duration;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 1098eabacd60cd892dfbf4592ea88e118bbd8f87..5b3ba9fc07dccba53013abe9aecb745c12c69866 100644
+index c12394056227ae12f86b808a23d1537b5197c421..144b73fd37065b1cf5af25bbbe98cfdd9eac2f18 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1860,8 +1860,6 @@ impl ThreadStore for LocalThreadStore {
+@@ -1878,8 +1878,6 @@ impl ThreadStore for LocalThreadStore {
 
      fn archive_thread(&self, params: ArchiveThreadParams) -> ThreadStoreFuture<'_, ()> {
          Box::pin(async move {
@@ -988,7 +988,7 @@ index 1098eabacd60cd892dfbf4592ea88e118bbd8f87..5b3ba9fc07dccba53013abe9aecb745c
              archive_thread::archive_threads(
                  self,
                  ArchiveThreadsParams {
-@@ -1878,12 +1876,7 @@ impl ThreadStore for LocalThreadStore {
+@@ -1896,12 +1894,7 @@ impl ThreadStore for LocalThreadStore {
          &self,
          params: ArchiveThreadsParams,
      ) -> ThreadStoreFuture<'_, Vec<ThreadId>> {

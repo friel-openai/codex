@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 5aa15aa155a609437e6e7e8b2ffde9c80b3635ab..ae4aea0ad003580c96fe2b3ca1246cbeb92a65d6 100644
+index 13dcad5421fb3cb0cf4188b7d83e4eef059fc25c..49ff1ae1ddf8353213b90f1a0c61bba68b654853 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -3080,6 +3080,7 @@ dependencies = [
@@ -11,7 +11,7 @@ index 5aa15aa155a609437e6e7e8b2ffde9c80b3635ab..ae4aea0ad003580c96fe2b3ca1246cbe
   "chrono",
   "codex-agent-graph-store",
 diff --git a/codex-rs/core/Cargo.toml b/codex-rs/core/Cargo.toml
-index d16e4e4dd94893cd70e56237b22fadc649527023..c3a9f6e17734f383856d98e51712a36003799913 100644
+index c876411dc065513273120391c4e095a13cf75f46..9a13a11a0aa6e5ef4fe478bcd9881c8e8b86a40e 100644
 --- a/codex-rs/core/Cargo.toml
 +++ b/codex-rs/core/Cargo.toml
 @@ -18,6 +18,7 @@ anyhow = { workspace = true }
@@ -147,7 +147,7 @@ index af5df0740ae8f617a6ce893e53ab0b7d6bb08b2d..a42d0d20b015d1af65f4b5d470cc4eb8
              .send_inter_agent_communication(
                  parent_thread_id,
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 9ae0571257d9c857ad06ce5d879954d9e255d142..2db392dbddf8646dd868c7d5aea2d340d2d30558 100644
+index 1a9bcaa7935413ac14fc8a9a70f50c2cd6606212..576c72078b1cd04125106fd47cf0830006283646 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -230,9 +230,17 @@ mod continuity_restoration_tests;
@@ -495,10 +495,10 @@ index 9ae0571257d9c857ad06ce5d879954d9e255d142..2db392dbddf8646dd868c7d5aea2d340
  async fn queue_only_send_keeps_source_tool_call_id_in_evicted_mailbox() {
      let (harness, control, parent_id, child) = evicted_v2_child().await;
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 987903b50918c1906f8a22d58a74becef16c0a16..32bd65fab5704948f53dd044d3077126ae4af026 100644
+index 295d45904b8d5dde39ccde09f9713f45fd9668b8..797472beefe6bed07ea7f2d718b41a61f2abf1dc 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -686,7 +686,7 @@ impl CodexThread {
+@@ -708,7 +708,7 @@ impl CodexThread {
 
      pub async fn submit_with_trace(
          &self,
@@ -506,8 +506,8 @@ index 987903b50918c1906f8a22d58a74becef16c0a16..32bd65fab5704948f53dd044d3077126
 +        mut op: Op,
          trace: Option<W3cTraceContext>,
      ) -> CodexResult<String> {
-         if self.tool_policy().dynamic_tools_only && matches!(op, Op::Review { .. }) {
-@@ -704,14 +704,29 @@ impl CodexThread {
+         if (self.session_isolation() == SessionIsolation::Explicit
+@@ -729,14 +729,29 @@ impl CodexThread {
          } else {
              None
          };
@@ -539,7 +539,7 @@ index 987903b50918c1906f8a22d58a74becef16c0a16..32bd65fab5704948f53dd044d3077126
              )
              .await
      }
-@@ -1428,7 +1443,7 @@ impl CodexThread {
+@@ -1433,7 +1448,7 @@ impl CodexThread {
          // mixed history and multipart/encrypted items on the raw injection path.
          if !config.multi_agent_v2.disable_native_tools
              && !items.is_empty()
@@ -548,7 +548,7 @@ index 987903b50918c1906f8a22d58a74becef16c0a16..32bd65fab5704948f53dd044d3077126
              && match self.multi_agent_version() {
                  Some(version) => version,
                  None => self.session.resolve_multi_agent_version_for_model(
-@@ -1438,20 +1453,38 @@ impl CodexThread {
+@@ -1443,20 +1458,38 @@ impl CodexThread {
              }
              .uses_v2_runtime()
          {
@@ -596,7 +596,7 @@ index 987903b50918c1906f8a22d58a74becef16c0a16..32bd65fab5704948f53dd044d3077126
              }
              return Ok(());
          }
-@@ -1464,14 +1497,69 @@ impl CodexThread {
+@@ -1469,14 +1502,69 @@ impl CodexThread {
          &self,
          items: Vec<impl Into<InjectedResponseItem>>,
      ) -> CodexResult<()> {
@@ -924,10 +924,10 @@ index 44f2445f46db937668a84a979618a0a3e1f9cc75..d32588781dde9ad4a6db2ea3814e4fe3
  fn unloaded_foreign_and_subagent_destinations_are_rejected() -> anyhow::Result<()> {
      run_test_with_large_stack("independent message boundaries", || async {
 diff --git a/codex-rs/core/src/session/inject.rs b/codex-rs/core/src/session/inject.rs
-index 9266fc0302e196e309df675ab7b6096c7e0e423b..34c9fb3ab693c83c76c2596c67c3cdbc43388d7f 100644
+index 2483a1ee81d706189350c1bd15e2a8369f3d09a7..5fd2e8bb6604756475bdd02f7ad4049bc5ed85e8 100644
 --- a/codex-rs/core/src/session/inject.rs
 +++ b/codex-rs/core/src/session/inject.rs
-@@ -300,14 +300,15 @@ impl Session {
+@@ -309,14 +309,15 @@ impl Session {
          let (items, images) = self
              .prepare_input_items(turn_context, turn_context.model_info(), items)
              .await?;
@@ -1012,10 +1012,10 @@ index 3db44468c6b53997ab7d143712b9929636f99b43..bca3b0501d7954acfbe1b2b439a23934
          strip_response_item_ids(&raw_history_items(&resumed_session.clone_history().await)),
          strip_response_item_ids(std::slice::from_ref(&expected_item))
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 83f9a37e5bb0899c6700666c37483dd5d116ea5e..bb4c01959891b4dfabc1fc396448cbb779ab6829 100644
+index 9e9d1a9a90e5648a28e85ee976bd991d9cd520c6..292c4588d4a2c583139dc4894f0beb68a94292c8 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -312,6 +312,7 @@ mod model_catalog_settings;
+@@ -313,6 +313,7 @@ mod model_catalog_settings;
  mod model_id_mapping;
  mod model_routing;
  pub(crate) mod multi_agents;
@@ -1023,7 +1023,7 @@ index 83f9a37e5bb0899c6700666c37483dd5d116ea5e..bb4c01959891b4dfabc1fc396448cbb7
  mod persistence_repair;
  mod plugin_selection;
  pub(crate) mod prompts;
-@@ -1842,10 +1843,14 @@ impl SessionIo {
+@@ -1869,10 +1870,14 @@ impl SessionIo {
          trace: Option<W3cTraceContext>,
          parent_turn_id: Option<String>,
          root_turn_id: Option<String>,
@@ -1041,7 +1041,7 @@ index 83f9a37e5bb0899c6700666c37483dd5d116ea5e..bb4c01959891b4dfabc1fc396448cbb7
          let WithTurnExtensionData {
              request: op,
              turn_extension_init,
-@@ -1860,7 +1865,14 @@ impl SessionIo {
+@@ -1887,7 +1892,14 @@ impl SessionIo {
              residency_guard,
              message_delivery,
          };
@@ -1057,7 +1057,7 @@ index 83f9a37e5bb0899c6700666c37483dd5d116ea5e..bb4c01959891b4dfabc1fc396448cbb7
          Ok(id)
      }
 
-@@ -2555,6 +2567,8 @@ impl Session {
+@@ -2582,6 +2594,8 @@ impl Session {
                  let previous_turn_settings = self
                      .apply_rollout_reconstruction(&turn_context, &logical_rollout_items)
                      .await;
@@ -1066,7 +1066,7 @@ index 83f9a37e5bb0899c6700666c37483dd5d116ea5e..bb4c01959891b4dfabc1fc396448cbb7
 
                  // If resuming, warn when the last recorded model differs from the current one.
                  let curr: &str = turn_context.model_info().slug.as_str();
-@@ -5747,15 +5761,27 @@ impl Session {
+@@ -5821,15 +5835,27 @@ impl Session {
                  .map(RolloutItem::EventMsg)
                  .chain(items.into_iter().map(RolloutItem::ResponseItem))
                  .collect::<Vec<_>>();
@@ -1099,7 +1099,7 @@ index 83f9a37e5bb0899c6700666c37483dd5d116ea5e..bb4c01959891b4dfabc1fc396448cbb7
              }
          }
          drop(early_guard);
-@@ -6531,11 +6557,11 @@ impl Session {
+@@ -6621,11 +6647,11 @@ impl Session {
                  RolloutItem::ResponseItem(response_item),
              ])
              .await;
@@ -1746,10 +1746,10 @@ index 99146e022d57a6939f51d14f1eff99b24a2206b7..2e8a589f99dc18b22ce8b2ed6fd865fb
      pub message_delivery: Option<crate::agent_communication::MessageDelivery>,
  }
 diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
-index a382a48cacc1cf1cfc56cfbd183aaa86ddbe563d..839defd8cc37e0228afc3a8069a207e6a7ec136b 100644
+index fef4d2b40c92b82edb8213537447e5284fefdd58..e1ec169d8029f97ad0ea0af64b3a2af191f51f2e 100644
 --- a/codex-rs/core/src/session/turn_input.rs
 +++ b/codex-rs/core/src/session/turn_input.rs
-@@ -614,7 +614,6 @@ async fn start_or_steer(
+@@ -599,7 +599,6 @@ async fn start_or_steer(
              else {
                  unreachable!("explicit user input can enter Plan mode");
              };
@@ -1757,7 +1757,7 @@ index a382a48cacc1cf1cfc56cfbd183aaa86ddbe563d..839defd8cc37e0228afc3a8069a207e6
              turn_context
                  .turn_metadata_state
                  .apply_start_responsesapi_client_metadata(responsesapi_client_metadata);
-@@ -639,9 +638,27 @@ async fn start_or_steer(
+@@ -624,9 +623,27 @@ async fn start_or_steer(
                      .await,
                  );
              }
@@ -1787,7 +1787,7 @@ index a382a48cacc1cf1cfc56cfbd183aaa86ddbe563d..839defd8cc37e0228afc3a8069a207e6
          }
          outcome => Ok(outcome),
      }
-@@ -1292,6 +1309,11 @@ impl Session {
+@@ -1286,6 +1303,11 @@ impl Session {
          };
          self.save_text_steer_receipt(&active_task.turn_context, &input)
              .await?;
@@ -1818,10 +1818,10 @@ index ad871395687a5a0d577ff978ceb5e8ce06b3c75b..a26a60b8cf238e51c24d513c4223b008
      // Bound the future layout depth of this additional native-delivery path.
      Box::pin(handlers::inter_agent_communication(
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 7c16f1e556626d38246ef46b4d4aa4f1c56727e9..8b118c9344c7896d512ca13a6ceb1e43fca57007 100644
+index dbcf45b629c30396a0d3d7e9da9658386b250136..0b8e1263cc06c409ca11ab5c300c7fdf8d9eab20 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -4146,7 +4146,7 @@ impl ThreadManagerState {
+@@ -4257,7 +4257,7 @@ impl ThreadManagerState {
          parent_turn_id: Option<String>,
          root_turn_id: Option<String>,
          residency_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
@@ -1830,7 +1830,7 @@ index 7c16f1e556626d38246ef46b4d4aa4f1c56727e9..8b118c9344c7896d512ca13a6ceb1e43
      ) -> CodexResult<String> {
          if let Some(ops_log) = &self.ops_log
              && let Ok(mut log) = ops_log.lock()
-@@ -4161,8 +4161,8 @@ impl ThreadManagerState {
+@@ -4272,8 +4272,8 @@ impl ThreadManagerState {
                  /*trace*/ None,
                  parent_turn_id,
                  root_turn_id,

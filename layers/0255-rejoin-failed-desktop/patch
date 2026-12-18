@@ -27,12 +27,12 @@ index f71c6eca40875d49d5ff03b4f8da666d003a838f..3c513cb93849f665b4edc8a792ae6bb4
          session_registration(resolved)?;
          if resolved.mcp_servers.get().get(Self::SERVER)
 diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
-index bdcd6579c8eae0ad0792ba86907c4d02ddb06563..0f719341e2e778236c2681f4bf3799d378593357 100644
+index ad299e0b56d0dc5ba1dbd7056f4b5d48fdb7214b..6c41296b17b04da5d14f6899c5eaabdb540a1962 100644
 --- a/codex-rs/core/src/session/config_refresh.rs
 +++ b/codex-rs/core/src/session/config_refresh.rs
-@@ -168,8 +168,11 @@ impl Session {
-         scope: RuntimeConfigRefresh,
+@@ -211,8 +211,11 @@ impl Session {
          desktop: Option<&crate::config::DesktopMcpUpdate>,
+         prewarm: McpPrewarmTiming,
      ) -> Result<Arc<Config>, ConfigRefreshOutcome> {
 +        // A Desktop reload must merge the validated session registration,
 +        // but compare the live owner against the original capture below.
@@ -43,7 +43,7 @@ index bdcd6579c8eae0ad0792ba86907c4d02ddb06563..0f719341e2e778236c2681f4bf3799d3
                  Ok(config) => (config, ConfigRefreshOutcome::Published, None),
                  Err(error) => {
                      let mut config = expected_config.as_ref().clone();
-@@ -259,10 +262,11 @@ impl Session {
+@@ -302,10 +305,11 @@ impl Session {
                  {
                      return Err(ConfigRefreshOutcome::Stale);
                  }
@@ -59,7 +59,7 @@ index bdcd6579c8eae0ad0792ba86907c4d02ddb06563..0f719341e2e778236c2681f4bf3799d3
                  {
                      return Err(ConfigRefreshOutcome::Rejected);
 diff --git a/codex-rs/core/src/session/config_refresh_tests.rs b/codex-rs/core/src/session/config_refresh_tests.rs
-index f7023886e519b3b587b29948b32ed25bf9e4bbf4..b87695540d43a405b52e9d5d23aaa06e27271574 100644
+index c01475fa897b2ce1f94739baabcf1cff916032a3..1493b09e11d3af7e56050587ac1a104947a42508 100644
 --- a/codex-rs/core/src/session/config_refresh_tests.rs
 +++ b/codex-rs/core/src/session/config_refresh_tests.rs
 @@ -102,8 +102,32 @@ async fn rejected_user_reload_does_not_count_as_unchanged_worker_inputs() {
@@ -288,7 +288,7 @@ index f7023886e519b3b587b29948b32ed25bf9e4bbf4..b87695540d43a405b52e9d5d23aaa06e
      assert_eq!(
          refreshed
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 0f7f28fe94be0a70da9aebdc5fb32de06e68efef..2d1e93e18a6debc6c366bb40b605634399503509 100644
+index 52a498de9471b5bf7ff72dbeff85c8c23efa5b54..799273d5431587638eafc6dc8f1e9fd123ef5622 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
 @@ -558,6 +558,10 @@ impl Session {

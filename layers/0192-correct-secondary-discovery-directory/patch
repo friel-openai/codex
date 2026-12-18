@@ -141,7 +141,7 @@ index 7dd8083b8397694a097a74679b634a70af1a4c11..7bb8fb26edf2848dc57f5e52e7df7cfe
          }
 
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 7987d5e9d7a2708abc90e25b495cec19f93efac5..1254177457a33f0b655c1e259df668026113736a 100644
+index c4aa30d248fab5f6e6a197cfeae748cc6df5c36d..9f89df8417234f46cd2e6d28be2a036191ddcf35 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -8633,6 +8633,101 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd

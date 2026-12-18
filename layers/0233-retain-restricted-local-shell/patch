@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 60f550021336be42f6cdaac36bd52e087d20caf8..9518df396803ee195ce75536c063e317caa9d4c7 100644
+index 47ea12afd5aadd86ecfb18c0007c461c907952b7..32720f763883c03008d9d52e21f05a7fde129c43 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -1057,6 +1057,35 @@ pub(crate) fn assign_missing_item_id(
+@@ -1058,6 +1058,35 @@ pub(crate) fn assign_missing_item_id(
      }
  }
 
@@ -38,7 +38,7 @@ index 60f550021336be42f6cdaac36bd52e087d20caf8..9518df396803ee195ce75536c063e317
  impl Session {
      fn compaction_resume_metadata(&self, state: &SessionState) -> CompactionResumeMetadata {
          CompactionResumeMetadata {
-@@ -1669,6 +1698,20 @@ impl Session {
+@@ -1696,6 +1725,20 @@ impl Session {
          if isolation == codex_extension_api::SessionIsolation::Inherit
              && let Some(environments) = &inherited_environments
          {
@@ -60,7 +60,7 @@ index 60f550021336be42f6cdaac36bd52e087d20caf8..9518df396803ee195ce75536c063e317
                  environments.child_default_secondaries(&environment_manager);
              Arc::make_mut(&mut session_configuration.resume_optional_environment_ids)
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 2ca4bd800ec9dad9f45cdf04e9dfd3681b5fdb34..eb6e05c0aacbc32fb8f18b058a2e7edf63d7657a 100644
+index 235f19e54eb77253a77c4086601c94b56aab6bab..7fa385814ad4a48e3f4b1e2f09750e5084db960f 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -8702,6 +8702,50 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd

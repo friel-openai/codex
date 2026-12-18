@@ -94,10 +94,10 @@ index e591f8d36e9b9f45da3efa97fba5b65210087c7a..e6ddef75507cbc9e8b396dfd9c782bd2
  async fn cancelled_command_approval_reaches_the_current_subscriber() -> Result<()> {
      use codex_app_server_protocol::ServerRequest;
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index e321afbde4f64ebcef85ce1c6f046574b94f2828..9109ae251fca55ddafa4de19e72b03237b2d47f9 100644
+index 0e5b6a580b3a8f1fc9b0b0f58a97231d5bed2764..fd1a30155d9db11f7ed0c0b70963daab83c735c4 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -6811,6 +6811,10 @@ impl ThreadRequestProcessor {
+@@ -6844,6 +6844,10 @@ impl ThreadRequestProcessor {
          clippy::await_holding_invalid_type,
          reason = "listener state creation must be serialized against terminal listener cleanup"
      )]
@@ -108,7 +108,7 @@ index e321afbde4f64ebcef85ce1c6f046574b94f2828..9109ae251fca55ddafa4de19e72b0323
      #[tracing::instrument(level = "trace", skip_all)]
      async fn resume_running_thread(
          &self,
-@@ -6843,6 +6847,7 @@ impl ThreadRequestProcessor {
+@@ -6876,6 +6880,7 @@ impl ThreadRequestProcessor {
              )
              .await?
          {
@@ -116,7 +116,7 @@ index e321afbde4f64ebcef85ce1c6f046574b94f2828..9109ae251fca55ddafa4de19e72b0323
              let source_thread = crate::thread_state::ThreadResumeTimings::measure(
                  &mut timings.lookup,
                  self.read_stored_thread_for_resume(
-@@ -6864,6 +6869,7 @@ impl ThreadRequestProcessor {
+@@ -6897,6 +6902,7 @@ impl ThreadRequestProcessor {
              )
              .await?;
              let existing_thread_id = source_thread.thread_id;

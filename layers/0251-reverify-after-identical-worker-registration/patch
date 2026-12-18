@@ -638,7 +638,7 @@ index ee1ea0dac9b8be2a1eba21808c73f2c2531c3340..6669589b938a8bcc082b11dabd965731
          !self.is_attachment_bound()
              && matches!(self.recovery_policy, RecoveryPolicy::Wait)
 diff --git a/codex-rs/exec-server/src/client_refresh_tests.rs b/codex-rs/exec-server/src/client_refresh_tests.rs
-index f460720c1efe6b40c9026e0415f223a5dc860498..c82f4285d5a3346dc0430112692d32a8960ff4e1 100644
+index 1b5dba40f29147d2168c5495c5cab1c0eb2af41c..88c5e77142fdc6fe9996abb3e7a46d946ff09b24 100644
 --- a/codex-rs/exec-server/src/client_refresh_tests.rs
 +++ b/codex-rs/exec-server/src/client_refresh_tests.rs
 @@ -54,6 +54,36 @@ fn requested_worker_handshake_needs_a_literal_loopback_and_bearer() {

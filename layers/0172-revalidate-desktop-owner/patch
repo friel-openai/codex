@@ -17,15 +17,43 @@ index a9e2d316a2171e6088f5b519fdad779da439cc18..6fdfd4304fb228e19a1f1dc2a0d8d906
      pub async fn invalidated(&self) {
          let mut changes = self.policy.0.subscribe();
 diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
-index 1a20799c18f299487c36ee9856461dc7a609af91..13cf2a66e365da624c885811a490a25860c17e8d 100644
+index 7c1096ce8b627b919c857685feb2707175a77592..d5b6c2933d3c3a0ef1269735052cad14c499ef70 100644
 --- a/codex-rs/core/src/session/config_refresh.rs
 +++ b/codex-rs/core/src/session/config_refresh.rs
-@@ -150,6 +150,24 @@ impl Session {
+@@ -155,13 +155,13 @@ impl Session {
          next_config: Config,
          scope: RuntimeConfigRefresh,
      ) -> ConfigRefreshOutcome {
+-        self.refresh_config_with_prewarm(
+-            expected_config,
+-            next_config,
+-            scope,
+-            McpPrewarmTiming::Immediate,
+-        )
+-        .await
 +        match self
 +            .publish_config_refresh(expected_config, next_config, scope, None)
++            .await
++        {
++            Ok(_) => ConfigRefreshOutcome::Published,
++            Err(outcome) => outcome,
++        }
+     }
+
+     pub(crate) async fn refresh_mcp_config_for_turn(
+@@ -169,22 +169,48 @@ impl Session {
+         expected_config: Arc<Config>,
+         next_config: Config,
+     ) -> ConfigRefreshOutcome {
+-        self.refresh_config_with_prewarm(
++        match self
++            .publish_config_refresh_with_prewarm(
++                expected_config,
++                next_config,
++                RuntimeConfigRefresh::Mcp,
++                /*desktop*/ None,
++                McpPrewarmTiming::OnTurnStart,
++            )
 +            .await
 +        {
 +            Ok(_) => ConfigRefreshOutcome::Published,
@@ -42,10 +70,32 @@ index 1a20799c18f299487c36ee9856461dc7a609af91..13cf2a66e365da624c885811a490a258
 +        scope: RuntimeConfigRefresh,
 +        desktop: Option<&crate::config::DesktopMcpUpdate>,
 +    ) -> Result<Arc<Config>, ConfigRefreshOutcome> {
++        self.publish_config_refresh_with_prewarm(
+             expected_config,
+             next_config,
+-            RuntimeConfigRefresh::Mcp,
+-            McpPrewarmTiming::OnTurnStart,
++            scope,
++            desktop,
++            McpPrewarmTiming::Immediate,
+         )
+         .await
+     }
+
+-    async fn refresh_config_with_prewarm(
++    async fn publish_config_refresh_with_prewarm(
+         &self,
+         expected_config: Arc<Config>,
+         next_config: Config,
+         scope: RuntimeConfigRefresh,
++        desktop: Option<&crate::config::DesktopMcpUpdate>,
+         prewarm: McpPrewarmTiming,
+-    ) -> ConfigRefreshOutcome {
++    ) -> Result<Arc<Config>, ConfigRefreshOutcome> {
          let (mut config, mut outcome, rejection_kind) =
              match expected_config.resolve_runtime_refresh(&next_config, scope) {
                  Ok(config) => (config, ConfigRefreshOutcome::Published, None),
-@@ -232,6 +250,24 @@ impl Session {
+@@ -267,6 +293,24 @@ impl Session {
          let (previous_config, new_config) = {
              let mut state = self.state.lock().await;
              let current = &state.session_configuration.original_config_do_not_use;
@@ -70,7 +120,7 @@ index 1a20799c18f299487c36ee9856461dc7a609af91..13cf2a66e365da624c885811a490a258
              if !Arc::ptr_eq(current, &expected_config) {
                  let snapshots = &state.guardian_config_snapshots;
                  if !matches!(scope, RuntimeConfigRefresh::Mcp)
-@@ -242,7 +278,7 @@ impl Session {
+@@ -277,7 +321,7 @@ impl Session {
                          .iter()
                          .any(|owner| std::ptr::eq(owner.as_ptr(), Arc::as_ptr(&expected_config)))
                  {
@@ -79,7 +129,7 @@ index 1a20799c18f299487c36ee9856461dc7a609af91..13cf2a66e365da624c885811a490a258
                  }
                  // All MCP inputs still belong to the captured owner. Carry forward
                  // the Guardian policy that was published while we loaded them.
-@@ -260,7 +296,10 @@ impl Session {
+@@ -295,7 +339,10 @@ impl Session {
                  .unwrap_or(CloudConfigBundleBindingStatus::Current);
              match policy_status {
                  CloudConfigBundleBindingStatus::Current => {}
@@ -91,10 +141,10 @@ index 1a20799c18f299487c36ee9856461dc7a609af91..13cf2a66e365da624c885811a490a258
                  CloudConfigBundleBindingStatus::Suspended => {
                      // Publish ordinary changes under the last valid requirements,
                      // but revoke enterprise authority until a valid policy is loaded.
-@@ -387,7 +426,11 @@ impl Session {
+@@ -429,7 +476,11 @@ impl Session {
+         } else {
+             self.schedule_mcp_prewarm();
          }
-         self.emit_config_changed_contributors(previous_config.as_ref(), new_config.as_ref());
-         self.schedule_mcp_prewarm();
 -        self.refresh_hooks(config).await;
 -        outcome
 +        self.refresh_hooks(Arc::clone(&config)).await;
@@ -106,7 +156,7 @@ index 1a20799c18f299487c36ee9856461dc7a609af91..13cf2a66e365da624c885811a490a258
      }
  }
 diff --git a/codex-rs/core/src/session/config_refresh_tests.rs b/codex-rs/core/src/session/config_refresh_tests.rs
-index e85f6037d6f540fb917dc3d45e1a30ad717cbf50..5c168db87a51267da4faf21fa1f9fb03b16dbe67 100644
+index a3c9b1f17a79fb5e97fec2168d5a74bba6a98882..c1015c44fd62698872f40fc825c85726a81d2004 100644
 --- a/codex-rs/core/src/session/config_refresh_tests.rs
 +++ b/codex-rs/core/src/session/config_refresh_tests.rs
 @@ -11,6 +11,128 @@ use codex_config::test_support::CloudConfigBundleFixture;
@@ -239,7 +289,7 @@ index e85f6037d6f540fb917dc3d45e1a30ad717cbf50..5c168db87a51267da4faf21fa1f9fb03
  async fn guardian_refresh_reports_a_suspended_live_update() -> anyhow::Result<()> {
      struct TestPolicyLoader {
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 78148c1dc726d87f880fb684cda24e1dbce1434f..6dc934daec54635e75083af8973a30e9d6d48654 100644
+index d0baf9b0d44480fd0af610786fbfa678bbc2d9f8..0189763fcb495f849ea114919dd11b635ac4e3e6 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
 @@ -550,6 +550,7 @@ impl Session {

@@ -45,10 +45,10 @@ index 53c389ec7cbbf2c8a78f453170f67753c3e2a633..3b8de2a01d7f0a42fb69f4e8274cf402
              {
                  let observed = recorder
 diff --git a/codex-rs/core/tests/suite/remote_env.rs b/codex-rs/core/tests/suite/remote_env.rs
-index c3ef7ae1e81240f19bbab992822a63837e0b642e..f39a72f272b7f3c2bfcd08c9bae477707c3741b2 100644
+index 683cc8b4cd71eb4d7d586dfa10e2c2f6258e2d89..9991cc9de9df8173c3b8af6d360cc32e192e9cb1 100644
 --- a/codex-rs/core/tests/suite/remote_env.rs
 +++ b/codex-rs/core/tests/suite/remote_env.rs
-@@ -3435,7 +3435,7 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
+@@ -3487,7 +3487,7 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
              selected_capability_roots: Vec::new(),
          }),
      };
@@ -57,7 +57,7 @@ index c3ef7ae1e81240f19bbab992822a63837e0b642e..f39a72f272b7f3c2bfcd08c9bae47770
      let mut created_threads = test.thread_manager.subscribe_thread_created();
 
      test.codex
-@@ -3469,37 +3469,6 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
+@@ -3521,37 +3521,6 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
          .await
          .context("timed out waiting for the subagent thread")??;
      let child_thread = test.thread_manager.get_thread(child_thread_id).await?;

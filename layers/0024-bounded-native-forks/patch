@@ -652,10 +652,10 @@ index c3039b94791b82d9d27c75ad98de7644a240589d..5272d2e29dca180a3a68c089d72565c6
      let parent_thread_id = create_fake_rollout(
          codex_home.path(),
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b5b1ad1a0 100644
+index e79f05671def387687569f910179d57e4aaddbeb..bbb04459a5d3e5f1ab5c7dcbc3ef702b485f3119 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -5777,6 +5777,266 @@ async fn full_history_fork_copies_paginated_history_base_lineage_across_resume()
+@@ -5776,6 +5776,266 @@ async fn full_history_fork_copies_paginated_history_base_lineage_across_resume()
          .expect("shutdown reopened full-history child");
  }
 
@@ -922,7 +922,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
  #[test_case::test_case(MultiAgentVersion::V1, true, false; "v1_gate_enabled")]
  #[test_case::test_case(MultiAgentVersion::V2, false, false; "v2_gate_disabled")]
  #[test_case::test_case(MultiAgentVersion::V2, true, true; "v2_gate_enabled")]
-@@ -10846,9 +11106,56 @@ async fn goal_supervisor_execution_settings_change_restarts_running_helper_inner
+@@ -10845,9 +11105,56 @@ async fn goal_supervisor_execution_settings_change_restarts_running_helper_inner
      let _ = config.features.enable(Feature::Goals);
      let _ = config.features.enable(Feature::GoalSupervisor);
      let _ = config.features.enable(Feature::MultiAgentV2);
@@ -980,7 +980,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
      let state_db = harness
          .state_db
          .as_ref()
-@@ -11111,6 +11418,7 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
+@@ -11110,6 +11417,7 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
          "Keep retrying after transient supervisor failures.",
      )
      .await?;
@@ -988,7 +988,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
 
      // Reserve in the parent's registry; the harness control owns a separate agent tree.
      let parent_control = parent_thread
-@@ -11294,6 +11602,11 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
+@@ -11293,6 +11601,11 @@ async fn failed_goal_supervisor_waits_for_one_persisted_retry_inner(
          2,
          "the second implicit failure should advance the backoff tier"
      );
@@ -1000,7 +1000,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
      Ok(())
  }
 
-@@ -11304,6 +11617,7 @@ fn goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot() -> an
+@@ -11303,6 +11616,7 @@ fn goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot() -> an
          "goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot",
          goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot_inner(
              ThreadHistoryMode::Legacy,
@@ -1008,7 +1008,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
          ),
      )
  }
-@@ -11315,10 +11629,46 @@ fn paginated_goal_supervisor_helper_preserves_parent_request_prefix() -> anyhow:
+@@ -11314,10 +11628,46 @@ fn paginated_goal_supervisor_helper_preserves_parent_request_prefix() -> anyhow:
          "paginated_goal_supervisor_helper_preserves_parent_request_prefix",
          goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot_inner(
              ThreadHistoryMode::Paginated,
@@ -1055,7 +1055,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
  #[test]
  #[serial(fork_env)]
  fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record() -> anyhow::Result<()> {
-@@ -11726,6 +12076,7 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
+@@ -11725,6 +12075,7 @@ async fn paginated_goal_supervisor_follows_up_after_corrupt_ordinary_record_inne
 
  async fn goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot_inner(
      history_mode: ThreadHistoryMode,
@@ -1063,7 +1063,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
  ) -> anyhow::Result<()> {
      const MATERIALIZE_EPHEMERAL_ROLLOUTS: &str = "CODEX_MATERIALIZE_EPHEMERAL_ROLLOUTS";
      const AGENTS_MARKER: &str =
-@@ -11735,20 +12086,23 @@ async fn goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot_i
+@@ -11734,20 +12085,23 @@ async fn goal_supervisor_helper_request_uses_parent_cache_key_and_mcp_snapshot_i
      let _materialize_ephemeral_rollouts =
          EnvVarGuard::set(MATERIALIZE_EPHEMERAL_ROLLOUTS, OsStr::new("1"));
      let server = start_mock_server().await;
@@ -1101,7 +1101,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
      let (home, mut config) = test_config().await;
      let _ = config.features.enable(Feature::AgentPromptInjection);
      let _ = config.features.enable(Feature::MultiAgentV2);
-@@ -11946,6 +12300,13 @@ while True:
+@@ -11945,6 +12299,13 @@ while True:
          parent_thread.session.flush_rollout().await?;
      }
      let before_thread_ids = harness.manager.list_thread_ids().await;
@@ -1115,7 +1115,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
      let (goal_id, goal) = create_active_thread_goal_for_test(
          state_db,
          parent_thread_id,
-@@ -11992,16 +12353,22 @@ while True:
+@@ -11991,16 +12352,22 @@ while True:
              panic!("paginated supervisor child should load as resumed physical history");
          };
          assert!(
@@ -1140,7 +1140,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
      let requests = request_log.requests();
      assert_eq!(requests.len(), 2);
      let parent_body = requests[0].body_json();
-@@ -12073,6 +12440,16 @@ while True:
+@@ -12072,6 +12439,16 @@ while True:
          "goal supervisor helpers must preserve the exact parent request prefix, including both instruction providers and workspace AGENTS.md in their original order"
      );
      let child_suffix = &child_input[parent_input.len()..];
@@ -1157,7 +1157,7 @@ index f9d0c08483e8e79acc1d2150ce17daf54d4ccf98..3596fe61e64d99c2e656f8f41c2c7a2b
      assert!(
          child_suffix.iter().all(|item| {
              item["content"]
-@@ -12205,6 +12582,46 @@ while True:
+@@ -12204,6 +12581,46 @@ while True:
          "the inherited MCP snapshot should be discoverable through tool_search: {child_body:#}"
      );
 
@@ -1455,7 +1455,7 @@ index 671c66c064ffb429ec9db158be8d50ce4a5018f5..065d70b285ca7c8ba477fdc4bcc954f9
          .goal_supervisor_runtime
          .snooze_records
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 482303ce29293dbad90ebfe270fba3487073d805..0f7cf00c49584e4fc3a4613276b225b96ac00ebd 100644
+index a2c900ab3f4fce4fa3ea4ded7914f89b93b11041..6f181088b5d5b1998db31abc804438c352f63ef7 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -5046,13 +5046,49 @@ async fn record_initial_history_preserves_all_segmented_legacy_fork_model_messag
@@ -1715,10 +1715,10 @@ index 482303ce29293dbad90ebfe270fba3487073d805..0f7cf00c49584e4fc3a4613276b225b9
          state.set_previous_turn_settings(Some(previous_turn_settings.clone()));
          state.restore_auto_compact_window(/*window_number*/ 7, window_ids);
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index ea32c670cae12fbb14508feb470623b798954afa..7829dd53afb027433694ea0e1fd7ab224bb9ff5c 100644
+index aecc4d6ef583c374dfe8bb869f7477c11fa34dae..8b34f9841b4891c3e9871c40474e717b00531b51 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -244,6 +244,7 @@ fn capture_test_op(op: &Op) -> Option<Op> {
+@@ -246,6 +246,7 @@ fn capture_test_op(op: &Op) -> Option<Op> {
      match op {
          Op::Interrupt => Some(Op::Interrupt),
          Op::InterruptAgent => Some(Op::InterruptAgent),
@@ -1726,7 +1726,7 @@ index ea32c670cae12fbb14508feb470623b798954afa..7829dd53afb027433694ea0e1fd7ab22
          Op::InterAgentCommunication {
              communication,
              start_options,
-@@ -437,6 +438,31 @@ pub(crate) enum FullHistorySourceReservation {
+@@ -439,6 +440,31 @@ pub(crate) enum FullHistorySourceReservation {
  pub(crate) type SharedFullHistorySourceReservation =
      Arc<std::sync::Mutex<FullHistorySourceReservation>>;
 
@@ -1758,7 +1758,7 @@ index ea32c670cae12fbb14508feb470623b798954afa..7829dd53afb027433694ea0e1fd7ab22
  /// Preserve legacy `fork_legacy_thread(usize, ...)` callsites by mapping them to the
  /// existing truncate-before-nth-user-message snapshot mode.
  impl From<usize> for ForkSnapshot {
-@@ -3180,10 +3206,12 @@ impl ThreadManagerState {
+@@ -3291,10 +3317,12 @@ impl ThreadManagerState {
          &self,
          source_thread_id: ThreadId,
          codex_home: &std::path::Path,
@@ -1771,7 +1771,7 @@ index ea32c670cae12fbb14508feb470623b798954afa..7829dd53afb027433694ea0e1fd7ab22
          FullHistorySourceReservation,
          Option<u64>,
      )> {
-@@ -3228,10 +3256,12 @@ impl ThreadManagerState {
+@@ -3339,10 +3367,12 @@ impl ThreadManagerState {
                          .collect::<Vec<_>>();
                  let model_history =
                      materialize_model_context_rollout_items_from(codex_home, lines).await?;
@@ -1784,7 +1784,7 @@ index ea32c670cae12fbb14508feb470623b798954afa..7829dd53afb027433694ea0e1fd7ab22
                      FullHistorySourceReservation::Referenced {
                          _reservation: reservation,
                      },
-@@ -3253,10 +3283,12 @@ impl ThreadManagerState {
+@@ -3364,10 +3394,12 @@ impl ThreadManagerState {
              if let Some(copied_history) = &prepared.copied_history {
                  let logical_history = copied_history.as_ref().clone();
                  let model_history = prepared.model_context.as_ref().clone();
@@ -1797,7 +1797,7 @@ index ea32c670cae12fbb14508feb470623b798954afa..7829dd53afb027433694ea0e1fd7ab22
                      FullHistorySourceReservation::Prepared {
                          _prepared: Box::new(prepared),
                      },
-@@ -3271,27 +3303,41 @@ impl ThreadManagerState {
+@@ -3382,27 +3414,41 @@ impl ThreadManagerState {
                  })?,
              );
              let model_history = prepared.model_context.as_ref().clone();
@@ -1856,7 +1856,7 @@ index ea32c670cae12fbb14508feb470623b798954afa..7829dd53afb027433694ea0e1fd7ab22
                  FullHistorySourceReservation::Prepared {
                      _prepared: Box::new(prepared),
                  },
-@@ -3315,10 +3361,12 @@ impl ThreadManagerState {
+@@ -3426,10 +3472,12 @@ impl ThreadManagerState {
              .collect();
          let logical_history =
              materialize_model_context_rollout_items_from(codex_home, lines).await?;
@@ -1869,7 +1869,7 @@ index ea32c670cae12fbb14508feb470623b798954afa..7829dd53afb027433694ea0e1fd7ab22
              FullHistorySourceReservation::Referenced {
                  _reservation: reservation,
              },
-@@ -3403,7 +3451,7 @@ impl ThreadManagerState {
+@@ -3514,7 +3562,7 @@ impl ThreadManagerState {
                              "failed to prepare paginated fork source {source_thread_id}: {err}"
                          ))
                      })?;
@@ -1878,7 +1878,7 @@ index ea32c670cae12fbb14508feb470623b798954afa..7829dd53afb027433694ea0e1fd7ab22
                          codex_thread_store::PreparedForkHistory::FrozenRollout => (
                              prepared.frozen_segment.clone(),
                              prepared.response_history.as_ref().clone(),
-@@ -3417,6 +3465,17 @@ impl ThreadManagerState {
+@@ -3528,6 +3576,17 @@ impl ThreadManagerState {
                              ));
                          }
                      };
@@ -3184,10 +3184,10 @@ index e65c481b2858f1c9d81ecdb9b9950ddf56d86061..e524ac584236b0473589cb8441ce31af
 
  #[tokio::test]
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index ccdda17d26b5218d52a35110b37b78e0d0db4d63..efa482059aa9d67272059d54eebcaff1d930df9c 100644
+index 1fa45714cb6a8a8e2d0d0e557ccbd68d75e4109b..5d24fe06424998434cb0a08c8a8b322d1571cbf8 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -859,7 +859,7 @@ async fn apply_change_set(
+@@ -860,7 +860,7 @@ async fn apply_change_set(
          };
          // The same turn can appear again as it moves from started to completed. Update its latest
          // status, error, and timestamps, but keep the rollout ordinal from the first record that
@@ -3196,7 +3196,7 @@ index ccdda17d26b5218d52a35110b37b78e0d0db4d63..efa482059aa9d67272059d54eebcaff1
          sqlx::query(
              r#"
  INSERT INTO thread_turns (
-@@ -883,7 +883,7 @@ ON CONFLICT(thread_id, turn_id) DO UPDATE SET
+@@ -884,7 +884,7 @@ ON CONFLICT(thread_id, turn_id) DO UPDATE SET
      rollout_end_byte_offset = excluded.rollout_end_byte_offset,
      status = excluded.status,
      error_json = excluded.error_json,
@@ -3270,10 +3270,10 @@ index c7a6d981e90e55de8c6fde576b23a2c7306cf676..8b4ac971565a30cc48c0e62c05e4dd0d
      }
  }
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a669689807 100644
+index cfc59b911bd836d7276bb743650953cd610f9300..cfdf027f94d96b300d71ac5a56b0cc65f81f6abf 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -3957,6 +3957,15 @@ fn certified_test_checkpoint(message: &str) -> CertifiedSegmentStateCheckpoint {
+@@ -3961,6 +3961,15 @@ fn certified_test_checkpoint(message: &str) -> CertifiedSegmentStateCheckpoint {
 
  #[tokio::test]
  async fn indexed_latest_fork_preserves_same_thread_nested_user_cutoff() {
@@ -3289,7 +3289,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
      let home = TempDir::new().expect("temp dir");
      let store = projection_store(home.path()).await;
      let thread_id = ThreadId::default();
-@@ -3966,6 +3975,28 @@ async fn indexed_latest_fork_preserves_same_thread_nested_user_cutoff() {
+@@ -3970,6 +3979,28 @@ async fn indexed_latest_fork_preserves_same_thread_nested_user_cutoff() {
          .await
          .expect("persist paginated source metadata");
      let mut predecessor_reference = None;
@@ -3318,7 +3318,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
      for index in 0..3 {
          let turn_id = format!("turn-{index}");
          store
-@@ -4025,6 +4056,8 @@ async fn indexed_latest_fork_preserves_same_thread_nested_user_cutoff() {
+@@ -4029,6 +4060,8 @@ async fn indexed_latest_fork_preserves_same_thread_nested_user_cutoff() {
      let (mut predecessor_reference, predecessor_end_ordinal) =
          predecessor_reference.expect("sealed predecessor reference");
      predecessor_reference.nth_user_message = Some(1);
@@ -3327,7 +3327,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
      lines[0].ordinal = Some(predecessor_end_ordinal);
      for (offset, line) in lines[1..].iter_mut().enumerate() {
          let offset = u64::try_from(offset).expect("compatibility ordinal offset");
-@@ -4056,11 +4089,13 @@ async fn indexed_latest_fork_preserves_same_thread_nested_user_cutoff() {
+@@ -4060,11 +4093,13 @@ async fn indexed_latest_fork_preserves_same_thread_nested_user_cutoff() {
          + "\n";
      fs::write(active_path.as_path(), encoded.as_bytes())
          .expect("replace source rollout with inherited user cutoff");
@@ -3343,7 +3343,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
      );
 
      let prepared = store
-@@ -4080,6 +4115,86 @@ async fn indexed_latest_fork_preserves_same_thread_nested_user_cutoff() {
+@@ -4084,6 +4119,86 @@ async fn indexed_latest_fork_preserves_same_thread_nested_user_cutoff() {
          prepared.response_history.as_slice(),
          "cutoff message 2"
      ));
@@ -3430,7 +3430,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
  }
 
  #[tokio::test]
-@@ -4209,12 +4324,21 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing()
+@@ -4213,12 +4328,21 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing()
      // A standalone source still becomes plain before its first shared reference, so the default
      // mode does not introduce compressed lineages that older readers cannot follow.
      compress_rollout(ancestor_path.as_path());
@@ -3456,7 +3456,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
      assert!(ancestor_path.exists());
 
      let source_thread_id = ThreadId::default();
-@@ -4263,7 +4387,8 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing()
+@@ -4267,7 +4391,8 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing()
          prepare_paginated_fork(&store, source_thread_id, ForkBoundary::Latest),
          prepare_paginated_fork(&store, source_thread_id, ForkBoundary::Latest),
      );
@@ -3466,7 +3466,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
      assert!(!source_path.exists());
      assert!(ancestor_compressed_path.exists());
      assert!(source_compressed_path.exists());
-@@ -4300,11 +4425,12 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing()
+@@ -4304,11 +4429,12 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing()
              .expect("source rollout filename"),
      );
      fs::rename(&source_compressed_path, &external_path).expect("move shared source outside home");
@@ -3481,7 +3481,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
              history: None,
              include_archived: true,
              metadata: ThreadPersistenceMetadata {
-@@ -4314,22 +4440,66 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing()
+@@ -4318,22 +4444,66 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing()
              },
          })
          .await
@@ -3560,7 +3560,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
  }
 
  #[tokio::test]
-@@ -4563,10 +4733,10 @@ async fn cancelled_fork_keeps_source_reserved_until_lineage_materialization_fini
+@@ -4567,10 +4737,10 @@ async fn cancelled_fork_keeps_source_reserved_until_lineage_materialization_fini
      });
      tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
          .await
@@ -3574,7 +3574,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
      );
      preparation.abort();
      assert!(
-@@ -7179,7 +7349,7 @@ async fn paginated_legacy_events_never_publish_a_complete_stateless_projection()
+@@ -7227,7 +7397,7 @@ async fn paginated_legacy_events_never_publish_a_complete_stateless_projection()
  }
 
  #[tokio::test]
@@ -3583,7 +3583,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
      let home = TempDir::new().expect("temp dir");
      let store = projection_store(home.path()).await;
      let ancestor_thread_id = ThreadId::default();
-@@ -7206,6 +7376,12 @@ async fn paginated_fork_materializes_compressed_source_and_ancestor() {
+@@ -7254,6 +7424,12 @@ async fn paginated_fork_materializes_compressed_source_and_ancestor() {
      let ancestor_prepared =
          prepare_paginated_fork(&store, ancestor_thread_id, ForkBoundary::Latest).await;
      let ancestor_base = ancestor_prepared.history_base.expect("ancestor prefix");
@@ -3596,7 +3596,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
      let inherited_path = ancestor_prepared
          .frozen_segment
          .as_ref()
-@@ -7235,6 +7411,7 @@ async fn paginated_fork_materializes_compressed_source_and_ancestor() {
+@@ -7283,6 +7459,7 @@ async fn paginated_fork_materializes_compressed_source_and_ancestor() {
          .append_items(AppendThreadItemsParams {
              thread_id: source_thread_id,
              items: vec![
@@ -3604,7 +3604,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
                  turn_started("source-turn"),
                  user_message("inherited source message"),
                  turn_completed("source-turn"),
-@@ -7250,6 +7427,20 @@ async fn paginated_fork_materializes_compressed_source_and_ancestor() {
+@@ -7298,6 +7475,20 @@ async fn paginated_fork_materializes_compressed_source_and_ancestor() {
          .shutdown_thread(source_thread_id)
          .await
          .expect("shutdown source");
@@ -3625,7 +3625,7 @@ index 538962b5bb5c6ba090dda066719ea18a50c1c9a8..6d0863b9d889136b4c33ed26a1ff13a6
      let ancestor_compressed_path = inherited_path.with_extension("jsonl.zst");
      let source_compressed_path = source_path.with_extension("jsonl.zst");
      compress_rollout(inherited_path.as_path());
-@@ -7269,18 +7460,18 @@ async fn paginated_fork_materializes_compressed_source_and_ancestor() {
+@@ -7317,18 +7508,18 @@ async fn paginated_fork_materializes_compressed_source_and_ancestor() {
          ancestor_path.exists(),
          "the original ancestor remains untouched"
      );

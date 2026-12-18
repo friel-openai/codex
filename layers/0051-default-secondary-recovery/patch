@@ -849,7 +849,7 @@ index c757db9187f0d82378556e7527a660e61e579ab3..12be9f1bd57be0efb58233f40041ff99
          background: None,
      });
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index 513024f8b6971ffc9adf8bc20aefb976327989af..61b2b918010a3ebca73b9f99b13da1554b362763 100644
+index ffb92a24a56ba72b125f6771d2e66733e840fb55..28e678a8afa88495afeaf71474bf3f5876294004 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
 @@ -17,6 +17,7 @@ use tracing::debug_span;
@@ -860,7 +860,7 @@ index 513024f8b6971ffc9adf8bc20aefb976327989af..61b2b918010a3ebca73b9f99b13da155
  use crate::session::thread_settings;
  use crate::session::turn_input;
 
-@@ -476,6 +477,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -477,6 +478,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
          let mut state = sess.state.lock().await;
          // Stop admission and take the current warmup together so resume cannot replace it.
          state.shutting_down = true;
@@ -873,7 +873,7 @@ index 513024f8b6971ffc9adf8bc20aefb976327989af..61b2b918010a3ebca73b9f99b13da155
      };
      if let Some(startup_prewarm) = startup_prewarm {
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 5231e69d433ccc231be61d0bd0417f90acc3202f..a9af064729acfe56262cce95aefaefc77da178db 100644
+index 16dab59ba6ff5581dec87b79756497f301987870..a51d9edf5d55d111c0091c994c1efab51e08a168 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
 @@ -521,7 +521,7 @@ impl SessionConfiguration {

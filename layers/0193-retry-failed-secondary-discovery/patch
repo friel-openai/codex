@@ -143,7 +143,7 @@ index 71d19109c4d0dead0675b6843d8c976f1ba5f7cb..42982b944ac694d0e4c53fbf03e5b8dc
      let admission = &mut state
          .default_secondary_admissions
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index 3a2e0c4a9cbeadcc557d478df9ac109d424cd7c1..70d7a6ba8a173ba45511d7e1d45eebefb7437016 100644
+index 6d73156e46ba43864d986a4be624a86de2a0e659..c24075c7254b9bc97a5729a601fe3c6762c0c7a8 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
 @@ -321,7 +321,9 @@ impl Session {

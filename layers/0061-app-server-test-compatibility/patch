@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index 21a505466053a2a112ff23ec310b2eee8fbd5b17..005e39180cb3682b5f245fae2e71895e903d1674 100644
+index e7e7197e35ce8eee2969601c92f4f801668a73b4..da2741615ab6973918a71271fb588f70d61387e8 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -4185,6 +4185,7 @@ mod tests {
+@@ -4220,6 +4220,7 @@ mod tests {
                      id,
                      text,
                      phase,
@@ -10,7 +10,7 @@ index 21a505466053a2a112ff23ec310b2eee8fbd5b17..005e39180cb3682b5f245fae2e71895e
                      delivery,
                      questions,
                      memory_citation,
-@@ -4198,6 +4199,7 @@ mod tests {
+@@ -4233,6 +4234,7 @@ mod tests {
                      "Agent message: ready for review from /root/goal_supervisor"
                  );
                  assert_eq!(phase, Some(MessagePhase::Commentary));

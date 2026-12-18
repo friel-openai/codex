@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 6e5ce5375b6528d7b08fa2e996294063db9fb2de..da58fea77787d749f0e028526f7fbcdaa319a19e 100644
+index ca071a292d8902225f223de4b431a2a92d628a8a..493b7a9dd4696da48a0bf6e2d437e11b4caaa80a 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -1522,6 +1522,7 @@ impl ThreadRequestProcessor {
+@@ -1525,6 +1525,7 @@ impl ThreadRequestProcessor {
              .await;
          }
          if include_turns
@@ -10,7 +10,7 @@ index 6e5ce5375b6528d7b08fa2e996294063db9fb2de..da58fea77787d749f0e028526f7fbcda
              && let Ok(thread_id) = ThreadId::from_string(&thread_id)
              && let Some(projection) = self.subagent_history_projection(thread_id).await
          {
-@@ -1539,6 +1540,7 @@ impl ThreadRequestProcessor {
+@@ -1542,6 +1543,7 @@ impl ThreadRequestProcessor {
          let thread_id = params.thread_id.clone();
          let mut response = self.thread_turns_list_response_inner(params, experimental_api_enabled).await?;
          if include_full_items
@@ -18,7 +18,7 @@ index 6e5ce5375b6528d7b08fa2e996294063db9fb2de..da58fea77787d749f0e028526f7fbcda
              && let Ok(thread_id) = ThreadId::from_string(&thread_id)
              && let Some(projection) = self.subagent_history_projection(thread_id).await
          {
-@@ -7129,10 +7131,10 @@ impl ThreadRequestProcessor {
+@@ -7160,10 +7162,10 @@ impl ThreadRequestProcessor {
                      })
                      .filter(|turn_id| !turn_id.is_empty())
                      .filter(|_| !paginated_resume || thread.forked_from_id.is_none());
@@ -308,10 +308,10 @@ index 651c7f11c5a86b18d11e5bf854cc7db3f4f09648..24d6c1ea92de9324157ca103d0501752
  async fn projection_preserves_agent_identities_after_decimal_token_count() {
      let home = TempDir::new().expect("temporary rollout home");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 0672604b998c38f55457631cf1c884163ac4a85e..43f6519bf5b3647d813b859490a051c49b81707f 100644
+index 7d670b282c64a54606205c6de347820fcbce07fe..0f1d21a2e9e5e968e8abdf37d68df9882ae78d39 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -2806,6 +2806,7 @@ impl ThreadManager {
+@@ -2879,6 +2879,7 @@ impl ThreadManager {
              InitialHistory::Forked(prepared_response_history)
          };
          let synthesized_suffix = &snapshot_response_history.get_rollout_items()[prepared_items..];
@@ -319,7 +319,7 @@ index 0672604b998c38f55457631cf1c884163ac4a85e..43f6519bf5b3647d813b859490a051c4
          let mut history = if let Some(copied_history) = copied_history {
              let copied_history = Arc::unwrap_or_clone(Arc::clone(copied_history));
              if interrupt_if_open {
-@@ -2818,7 +2819,26 @@ impl ThreadManager {
+@@ -2891,7 +2892,26 @@ impl ThreadManager {
                  InitialHistory::Forked(copied_history)
              }
          } else if let Some(frozen_segment) = prepared.frozen_segment.clone() {
@@ -347,7 +347,7 @@ index 0672604b998c38f55457631cf1c884163ac4a85e..43f6519bf5b3647d813b859490a051c4
          } else if options.config.ephemeral {
              snapshot_response_history.clone()
          } else {
-@@ -2894,7 +2914,7 @@ impl ThreadManager {
+@@ -2967,7 +2987,7 @@ impl ThreadManager {
                  ForkHistory {
                      snapshot: None,
                      initial_history: history,
@@ -357,10 +357,10 @@ index 0672604b998c38f55457631cf1c884163ac4a85e..43f6519bf5b3647d813b859490a051c4
                      model_history_override: Some(model_history_override),
                      settings_history_override: Some(Arc::clone(&prepared.latest_model_context)),
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index 6501b599d00be524bc9a92ee2f855dbcf104a954..752a0a1ddcf424c6eac2e6fa638efbdcec280ede 100644
+index c8e36413d6aacad46be7fe53c3cbd122d58ce84c..f2232327afb2262d1e800d263fe8f4ad5856da44 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -245,8 +245,10 @@ pub use reference::materialize_recent_rollout_lines_from_with_path;
+@@ -255,8 +255,10 @@ pub use reference::materialize_recent_rollout_lines_from_with_path;
  pub use reference::materialize_rollout_items;
  pub use reference::materialize_rollout_lines;
  pub use reference::materialize_rollout_lines_from;

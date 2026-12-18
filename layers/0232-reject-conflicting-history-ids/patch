@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 2db392dbddf8646dd868c7d5aea2d340d2d30558..f94bae153b1ac30a4fbabde12b5ddf62a5b2f669 100644
+index 576c72078b1cd04125106fd47cf0830006283646..67cdbebcf54a483c4aada6802faa77bccb0adce9 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -2317,6 +2317,21 @@ async fn rejected_native_mail_batch_publishes_no_prefix() -> anyhow::Result<()>
@@ -25,10 +25,10 @@ index 2db392dbddf8646dd868c7d5aea2d340d2d30558..f94bae153b1ac30a4fbabde12b5ddf62
          recipient
              .inject_response_items(vec![message("original"), message("conflict")])
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 32bd65fab5704948f53dd044d3077126ae4af026..4a382ff9a3f0802f7648aae8ba6b4e0ff3f15182 100644
+index 797472beefe6bed07ea7f2d718b41a61f2abf1dc..4fc800dbd3968b1da29dfab247b108b8e77ec86f 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1523,10 +1523,10 @@ impl CodexThread {
+@@ -1528,10 +1528,10 @@ impl CodexThread {
                      .session
                      .inject_client_response_items(items, &turn)
                      .await?;
@@ -42,7 +42,7 @@ index 32bd65fab5704948f53dd044d3077126ae4af026..4a382ff9a3f0802f7648aae8ba6b4e0f
              };
              items = items
                  .into_iter()
-@@ -1542,7 +1542,7 @@ impl CodexThread {
+@@ -1547,7 +1547,7 @@ impl CodexThread {
              }
              // A client retry with fresh IDs must not duplicate a committed batch.
              // An interrupted publication leaves the original IDs in the inbox.

@@ -21,7 +21,7 @@ index bb46db523eb393a8f40aac012e3f6cb1621e780f..4e273a0abc14ec06fb457dfafa3dada5
          matches!(op, Op::InterAgentCommunication { communication: actual, start_options }
              if id == child.thread_id && actual == communication && start_options.parent_turn_id.is_none())
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index d24545eb12065d64b78c2032e3453499593e5828..f4e08e2297148303207e33dc20b21cd8838a8ad3 100644
+index 6cc97c359d6de2b6108ebabb690796d4f9403588..0ef3149db329ac5ce20b8475d349dccdef2cada4 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -2846,16 +2846,18 @@ async fn cancelled_v2_send_finishes_reload_registration() {

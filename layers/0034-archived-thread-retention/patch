@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 86ff228f65e34458abcbb99a995e818e26a3539b..2d752abd97d3b8edd49629f9cbb3e846479a4b00 100644
+index 5988d92219d1a3c0e0054bcb88067b6e7cf7f391..6e71719efe1cd0cca03b3b40c3100924b38fd2bf 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -2685,6 +2685,7 @@ dependencies = [
@@ -39,7 +39,7 @@ index 7f208bd133a876092cb653b086c1318d2e03f1fd..765b92a687cc78c5461d2dce5cf6bdc0
  codex-model-provider = { workspace = true }
  codex-models-manager = { workspace = true }
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index 24bba2ae96802494f610c50c44754f823426351b..65c7e55e3bb51c97705c203a99047e25b1b63ccb 100644
+index 5cd3383ea394baac76d18e0c478a5a94e23e6f6a..402f284dcc33cb6c416d7d848f307f81bc4cc97a 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
 @@ -72,6 +72,7 @@ mod mcp_login;
@@ -50,7 +50,7 @@ index 24bba2ae96802494f610c50c44754f823426351b..65c7e55e3bb51c97705c203a99047e25
  mod queue_cmd;
  mod remote_control_cmd;
  #[cfg(target_os = "windows")]
-@@ -221,6 +222,9 @@ enum Subcommand {
+@@ -224,6 +225,9 @@ enum Subcommand {
      /// [experimental] Migrate configured SQLite databases to DELETE mode in place.
      MigrateNfsDb(migrate_nfs_db::MigrateNfsDbCommand),
 
@@ -60,7 +60,7 @@ index 24bba2ae96802494f610c50c44754f823426351b..65c7e55e3bb51c97705c203a99047e25
      /// Unarchive a saved session by id or session name.
      Unarchive(SessionArchiveCommand),
 
-@@ -1706,6 +1710,14 @@ async fn dispatch_cli(
+@@ -1771,6 +1775,14 @@ async fn dispatch_cli(
              )
              .await?;
          }
@@ -75,7 +75,7 @@ index 24bba2ae96802494f610c50c44754f823426351b..65c7e55e3bb51c97705c203a99047e25
          Some(Subcommand::Unarchive(cmd)) => {
              let output = run_session_archive_cli_command(
                  codex_tui::SessionArchiveAction::Unarchive,
-@@ -2453,6 +2465,7 @@ fn unsupported_subcommand_name_for_strict_config(
+@@ -2518,6 +2530,7 @@ fn unsupported_subcommand_name_for_strict_config(
          Some(Subcommand::Plugin(_)) => Some("plugin"),
          Some(Subcommand::MigrateRollouts(_)) => Some("migrate-rollouts"),
          Some(Subcommand::MigrateNfsDb(_)) => Some("migrate-nfs-db"),
@@ -83,7 +83,7 @@ index 24bba2ae96802494f610c50c44754f823426351b..65c7e55e3bb51c97705c203a99047e25
          #[cfg(any(target_os = "macos", target_os = "windows"))]
          Some(Subcommand::App(_)) => Some("app"),
          Some(Subcommand::Login(_)) => Some("login"),
-@@ -4467,6 +4480,55 @@ enabled = true
+@@ -4535,6 +4548,55 @@ enabled = true
          );
      }
 
@@ -375,7 +375,7 @@ index 633c0b82ce5d129158c3a2a86884e379fc5281f6..9bda7910d36e4278e9a093e116afd037
 
  impl DeleteThreadFailure {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 5b3ba9fc07dccba53013abe9aecb745c12c69866..9eb4a71c178b9d4dbb0ab6127657a91baacf97b8 100644
+index 144b73fd37065b1cf5af25bbbe98cfdd9eac2f18..9d23ccbf01c46dd794a670047da0cfbd5ea5490b 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -18,6 +18,7 @@ mod paginated_fork;
@@ -386,7 +386,7 @@ index 5b3ba9fc07dccba53013abe9aecb745c12c69866..9eb4a71c178b9d4dbb0ab6127657a91b
  mod read_thread;
  mod revert_thread;
  mod rollout_migration;
-@@ -154,6 +155,7 @@ use crate::UpdateProjectParams;
+@@ -156,6 +157,7 @@ use crate::UpdateProjectParams;
  use crate::UpdateThreadMetadataParams;
  use crate::UpdatedProject;
 

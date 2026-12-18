@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/compression.rs b/codex-rs/rollout/src/compression.rs
-index 2d2425d1027bcd94587e1af8214fd31d41113a8a..260edff779afdc6e9cb3e7964b2f3ca468072b6d 100644
+index c363aaa81431f53a6182ff6a373185125e9fbd6c..673bffb46658f8c02eed012b0006110347d3da3b 100644
 --- a/codex-rs/rollout/src/compression.rs
 +++ b/codex-rs/rollout/src/compression.rs
-@@ -191,7 +191,8 @@ pub(crate) fn materialize_rollout_for_append_blocking(path: &Path) -> io::Result
+@@ -190,7 +190,8 @@ pub(crate) fn materialize_rollout_for_append_blocking(path: &Path) -> io::Result
          stage = "set_metadata";
          access_metadata::copy(&input, output.as_file())?;
          stage = "verify";
@@ -13,10 +13,10 @@ index 2d2425d1027bcd94587e1af8214fd31d41113a8a..260edff779afdc6e9cb3e7964b2f3ca4
          output.as_file().sync_all()?;
          stage = "publish";
 diff --git a/codex-rs/rollout/src/recorder.rs b/codex-rs/rollout/src/recorder.rs
-index 0a0fa84dd273a03ff4c73bda448b15010c0c8d5a..ce7a3e7339b5a2c022c0ba85d75fcc320d399749 100644
+index e0cf915a41647f97eb6dcf4ed27ac160191b591f..5c4de39948f7cb3bd8ff172e014c7f509169c045 100644
 --- a/codex-rs/rollout/src/recorder.rs
 +++ b/codex-rs/rollout/src/recorder.rs
-@@ -1345,9 +1345,9 @@ impl RolloutRecorder {
+@@ -1362,9 +1362,9 @@ impl RolloutRecorder {
          }))
      }
 
@@ -28,7 +28,7 @@ index 0a0fa84dd273a03ff4c73bda448b15010c0c8d5a..ce7a3e7339b5a2c022c0ba85d75fcc32
      pub async fn shutdown(&self) -> std::io::Result<()> {
          let (tx_done, rx_done) = oneshot::channel();
          match self.tx.send(RolloutCmd::Shutdown { ack: tx_done }).await {
-@@ -1957,7 +1957,7 @@ struct RolloutWriterState {
+@@ -1974,7 +1974,7 @@ struct RolloutWriterState {
      pending_items: Vec<RolloutItem>,
      /// A sealed V1 event requires a disk barrier, even if background append drained its item.
      realtime_sync_pending: bool,
@@ -36,8 +36,8 @@ index 0a0fa84dd273a03ff4c73bda448b15010c0c8d5a..ce7a3e7339b5a2c022c0ba85d75fcc32
 +    /// Directory entries to sync before acknowledging a realtime seal or shutdown.
      #[cfg(unix)]
      directories_to_sync: Vec<PathBuf>,
-     meta: Option<SessionMeta>,
-@@ -2021,18 +2021,8 @@ impl RolloutWriterState {
+     meta: Option<(SessionMeta, RolloutGitInfo)>,
+@@ -2037,18 +2037,8 @@ impl RolloutWriterState {
              return Ok(());
          }
          self.write_pending_with_recovery("flush").await?;
@@ -58,7 +58,7 @@ index 0a0fa84dd273a03ff4c73bda448b15010c0c8d5a..ce7a3e7339b5a2c022c0ba85d75fcc32
          }
          Ok(())
      }
-@@ -2041,7 +2031,27 @@ impl RolloutWriterState {
+@@ -2057,7 +2047,27 @@ impl RolloutWriterState {
          if self.is_deferred() && self.pending_items.is_empty() {
              return Ok(());
          }
@@ -87,7 +87,7 @@ index 0a0fa84dd273a03ff4c73bda448b15010c0c8d5a..ce7a3e7339b5a2c022c0ba85d75fcc32
      }
 
      async fn write_pending_with_recovery(&mut self, operation: &str) -> std::io::Result<()> {
-@@ -2288,20 +2298,50 @@ async fn open_rollout_for_append(
+@@ -2310,20 +2320,50 @@ async fn open_rollout_for_append(
  }
 
  fn ensure_rollout_is_newline_terminated(file: &mut File) -> std::io::Result<()> {
@@ -147,7 +147,7 @@ index 0a0fa84dd273a03ff4c73bda448b15010c0c8d5a..ce7a3e7339b5a2c022c0ba85d75fcc32
      file: tokio::fs::File,
  }
 diff --git a/codex-rs/rollout/src/recorder_tests.rs b/codex-rs/rollout/src/recorder_tests.rs
-index 0bdbc1ce0a5a2463972e784367bc8e00d0c1c3ac..46ae2d4df99cddce35acb95964890eec1f5f40c1 100644
+index 62f7a8b3c22412a13c3c82d03473971ea44a0180..ca56cca535f2b214777233644274399bc50eb0dd 100644
 --- a/codex-rs/rollout/src/recorder_tests.rs
 +++ b/codex-rs/rollout/src/recorder_tests.rs
 @@ -1547,6 +1547,70 @@ async fn first_realtime_seal_requires_directory_sync_after_ordinary_writes() ->

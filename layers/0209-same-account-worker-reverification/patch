@@ -16,10 +16,10 @@ index 6fdfd4304fb228e19a1f1dc2a0d8d906e5e302a5..0f03b9d75b563025b0d6abc14d6d0553
      /// The caller must still hold a current read guard through publication.
      pub fn supersedes(&self, previous: &Self) -> bool {
 diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
-index 13cf2a66e365da624c885811a490a25860c17e8d..a159d1265a66be410a09a66c1f81a2f538528d70 100644
+index d5b6c2933d3c3a0ef1269735052cad14c499ef70..e4ed37fedadf8cf5d0b2a7c8e1c9179b05343944 100644
 --- a/codex-rs/core/src/session/config_refresh.rs
 +++ b/codex-rs/core/src/session/config_refresh.rs
-@@ -405,11 +405,21 @@ impl Session {
+@@ -448,11 +448,21 @@ impl Session {
                      .models_manager
                      .replace_custom_models(config.custom_models.clone());
              }
@@ -41,7 +41,7 @@ index 13cf2a66e365da624c885811a490a25860c17e8d..a159d1265a66be410a09a66c1f81a2f5
                  RuntimeConfigRefresh::Mcp => McpRefreshReason::McpConfigReloaded,
                  RuntimeConfigRefresh::UserFiles => McpRefreshReason::UserConfigFilesReloaded,
              });
-@@ -434,3 +444,24 @@ impl Session {
+@@ -484,3 +494,24 @@ impl Session {
          }
      }
  }
@@ -172,7 +172,7 @@ index c82c560988bacf46173af4e4f5e70174e59564ea..e1a835592f609ea98f698225e89ba284
  fn next_turn_reprojection_is_not_claimed_by_prewarm() {
      let refresh = McpRefresh::new();
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index 1e929c574302b80ebb0f39c96c12100a574477e5..165e1142317089bdbc4c78c878633bde8d8cf2bd 100644
+index 64bfff36e0ff14e43184be5dcdf2a0a99698b2a5..bd4415eb49d9ccb62dfc43247db4390ed0e45e37 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
 @@ -223,6 +223,26 @@ impl Session {
@@ -208,7 +208,7 @@ index 1e929c574302b80ebb0f39c96c12100a574477e5..165e1142317089bdbc4c78c878633bde
          Box::pin(async move {
 +            let owner = self.services.auth_manager.auth_owner();
              let skip_executor_discovery = self.isolation
-                 == codex_extension_api::SessionIsolation::Isolated
+                 != codex_extension_api::SessionIsolation::Inherit
                  || self
 @@ -257,6 +278,7 @@ impl Session {
                      projection_future.inspect(|_| projection_done.notify_one()),
@@ -321,10 +321,10 @@ index 1e929c574302b80ebb0f39c96c12100a574477e5..165e1142317089bdbc4c78c878633bde
              }
              // A recovered worker changes the catalog the fork inherited from its parent.
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 6db3df344a3f133d6709e696c9a80f5fde05fbf6..9bd9c3f99c2fdb1ee42a916673c84fdf98e1f4f5 100644
+index 3723bbd0796297a4a908f13723189a3fe754f17d..e5d2c1baed8855c046dbe540d567be244bf46e2f 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -5830,16 +5830,28 @@ impl Session {
+@@ -5904,16 +5904,28 @@ impl Session {
          required_servers: &[String],
          required_plugins: &HashSet<String>,
      ) -> CodexResult<Arc<StepContext>> {
@@ -359,10 +359,10 @@ index 6db3df344a3f133d6709e696c9a80f5fde05fbf6..9bd9c3f99c2fdb1ee42a916673c84fdf
              .await;
          Ok(step_context)
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 8eec33e4eb6b3407ef7610bd4d4048b9bfa47ecb..71c1ac0cc19dbde0f18cadcf54f1ca1c07234028 100644
+index 5cd7afeeacab1351aa8bb427e083aad615a481ee..472a53106318f06a48f3cb84fdfeed84e69c3f22 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -520,6 +520,8 @@ pub enum McpRefreshReason {
+@@ -522,6 +522,8 @@ pub enum McpRefreshReason {
      ExtensionCatalogChanged,
      HardRefreshCodexAppsTools,
      MarketplaceUpgraded,
@@ -371,7 +371,7 @@ index 8eec33e4eb6b3407ef7610bd4d4048b9bfa47ecb..71c1ac0cc19dbde0f18cadcf54f1ca1c
      McpConfigReloaded,
      McpOAuthLoginCompleted,
      NonCuratedPluginCacheRefreshed,
-@@ -565,6 +567,7 @@ impl McpRefreshReason {
+@@ -567,6 +569,7 @@ impl McpRefreshReason {
              Self::ExtensionCatalogChanged => "extension_catalog_changed",
              Self::HardRefreshCodexAppsTools => "hard_refresh_codex_apps_tools",
              Self::MarketplaceUpgraded => "marketplace_upgraded",

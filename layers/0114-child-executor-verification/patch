@@ -1240,7 +1240,7 @@ index 8cdcf8eac99ee2a210003717af37c9ad9973eb30..e33abff6fb075874338edad177d9809f
          let mut future = state.session_configuration.environments.clone();
          let inherited = matches!(source, ConfigUpdateSource::Inherited);
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index b9ab4dbb03296cbc2f7cc10666f7267abfe932bf..994509e067ecead16e49f82fcd1ce630a89f0dd9 100644
+index 16a9f6433dc136a554b8b9075ece1eb942590c2d..c662f9e491a2d9809c94009c0c8040f59c856127 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
 @@ -16,8 +16,8 @@ use tracing::Instrument;
@@ -1253,7 +1253,7 @@ index b9ab4dbb03296cbc2f7cc10666f7267abfe932bf..994509e067ecead16e49f82fcd1ce630
  use crate::session::thread_settings;
  use crate::session::turn_input;
 
-@@ -478,10 +478,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -479,10 +479,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
          // Stop admission and take the current warmup together so resume cannot replace it.
          state.shutting_down = true;
          // Unload must stop optional executor discovery even if session handles outlive shutdown.
@@ -1270,10 +1270,10 @@ index b9ab4dbb03296cbc2f7cc10666f7267abfe932bf..994509e067ecead16e49f82fcd1ce630
      };
      if let Some(startup_prewarm) = startup_prewarm {
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 4ede149d956f323aa4bfc3fa1355c4ae9671d895..8a281862a4aa954237496cfbea2051916359cfe9 100644
+index 79f1068db7f562d66063fb1d1133a7dfc5b27cee..1072de9fdd681317715ec469858352f978100cec 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3303,6 +3303,14 @@ impl Session {
+@@ -3332,6 +3332,14 @@ impl Session {
              credential_masking_warning,
          ) = {
              let mut state = self.state.lock().await;
@@ -1288,7 +1288,7 @@ index 4ede149d956f323aa4bfc3fa1355c4ae9671d895..8a281862a4aa954237496cfbea205191
              if self.persistence_restart_required() {
                  return Err(crate::config::ConstraintError::empty_field(
                      "thread_settings_restart_required",
-@@ -3533,6 +3541,32 @@ impl Session {
+@@ -3562,6 +3570,32 @@ impl Session {
          snapshot.await.without_initial_recovery()
      }
 
@@ -1322,7 +1322,7 @@ index 4ede149d956f323aa4bfc3fa1355c4ae9671d895..8a281862a4aa954237496cfbea205191
          let state = self.state.lock().await;
          state.session_configuration.environments.clone()
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index f8e351facbfa13a3dc75018d532255bace4bfd9b..9b7b89d2231258e251d67287993fe8803b3b96dc 100644
+index 92b955250939fae0c3e9aa59b5003ebcc3c419d2..aa96d631fe06b3af2d599daf4ea62580fd544465 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
 @@ -64,6 +64,8 @@ use codex_protocol::protocol::CodexErrorInfo;
@@ -1349,7 +1349,7 @@ index f8e351facbfa13a3dc75018d532255bace4bfd9b..9b7b89d2231258e251d67287993fe880
  pub(crate) type SessionTaskResult = CodexResult<Option<regular::RegularTaskOutput>>;
 
  /// Whether task completion should publish an interrupted turn.
-@@ -737,6 +747,11 @@ impl Session {
+@@ -739,6 +749,11 @@ impl Session {
          let wake_options = self.input_queue.pending_wake_options().await;
          let triggered = wake_options.is_some();
          let start_options = wake_options.unwrap_or(previous_options);
@@ -1361,10 +1361,10 @@ index f8e351facbfa13a3dc75018d532255bace4bfd9b..9b7b89d2231258e251d67287993fe880
          let options = NewTurnContextOptions {
              client_turn_id: None,
              direct_only_tool_namespaces: start_options.direct_only_tool_namespaces,
-@@ -745,7 +760,7 @@ impl Session {
+@@ -746,7 +761,7 @@ impl Session {
+             prompt_cache_ttl: start_options.prompt_cache_ttl,
              cyber_access_program: start_options.cyber_access_program,
-             helper_admission: triggered.then_some(helper_admission).flatten(),
-             goal_daybreak: None,
+             daybreak_admission: triggered.then_some(daybreak_admission).flatten(),
 -            allow_initial_default_recovery: false,
 +            allow_initial_default_recovery,
          };

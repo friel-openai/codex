@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/thread.rs b/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
-index bdc5fcc1dabec01f672d17480584b3e840f5064e..0563fbea43c48bbf0d61ff3884a8887f3b8dcb22 100644
+index e1a5542eed94781e5df573ff42873567bd6ecb34..010e144e6b44cdb431e0d21c6877be23e4e6c5fc 100644
 --- a/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
-@@ -429,6 +429,13 @@ pub struct ThreadResumeParams {
+@@ -437,6 +437,13 @@ pub struct ThreadResumeParams {
      #[ts(optional = nullable)]
      pub path: Option<PathBuf>,
 
@@ -17,10 +17,10 @@ index bdc5fcc1dabec01f672d17480584b3e840f5064e..0563fbea43c48bbf0d61ff3884a8887f
      #[ts(optional = nullable)]
      pub model: Option<String>,
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index e880f09053ddd1fcabbb5746d62065a82a2f78f4..a9f96084d97df5a0be0ddec204eedb0c6ea0d8db 100644
+index d87dcdb560498f934eb44aa5ace4af492708752d..b691403dfbb877774394e73d149052b9eb3e20c9 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
-@@ -795,6 +795,41 @@ selection. A request can complete after the tool call is canceled if the turn is
+@@ -835,6 +835,41 @@ selection. A request can complete after the tool call is canceled if the turn is
  The host manages executor lifetime and supplies the selections when restoring a thread
  in a new session.
 
@@ -63,10 +63,10 @@ index e880f09053ddd1fcabbb5746d62065a82a2f78f4..a9f96084d97df5a0be0ddec204eedb0c
 
  `thread/start`, `thread/resume`, `thread/settings/update`, and `turn/start` still
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index fe4c00a27c7bf7b33c9584c0e4751ec13542f016..7a2331ed5df015c5d70f4135fd213f2df6d97999 100644
+index 65bb565d2854b64a95874dac107308fd611b0fba..3c52bfb3dfc12323602275f988dd4d220436a3f4 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5824,6 +5824,13 @@ impl ThreadRequestProcessor {
+@@ -5857,6 +5857,13 @@ impl ThreadRequestProcessor {
                  "`permissions` cannot be combined with `sandbox`",
              ));
          }
@@ -80,7 +80,7 @@ index fe4c00a27c7bf7b33c9584c0e4751ec13542f016..7a2331ed5df015c5d70f4135fd213f2d
          let redact_resume_payloads =
              should_redact_thread_resume_payloads(app_server_client_name.as_deref());
 
-@@ -5892,6 +5899,7 @@ impl ThreadRequestProcessor {
+@@ -5925,6 +5932,7 @@ impl ThreadRequestProcessor {
              thread_id,
              history,
              path,
@@ -88,7 +88,7 @@ index fe4c00a27c7bf7b33c9584c0e4751ec13542f016..7a2331ed5df015c5d70f4135fd213f2d
              model,
              model_provider,
              service_tier,
-@@ -5909,6 +5917,8 @@ impl ThreadRequestProcessor {
+@@ -5942,6 +5950,8 @@ impl ThreadRequestProcessor {
              initial_turns_page,
          } = params.clone();
          let include_turns = !exclude_turns;
@@ -97,7 +97,7 @@ index fe4c00a27c7bf7b33c9584c0e4751ec13542f016..7a2331ed5df015c5d70f4135fd213f2d
 
          let prepared_model_context = retry
              .prepared_config
-@@ -6115,6 +6125,11 @@ impl ThreadRequestProcessor {
+@@ -6148,6 +6158,11 @@ impl ThreadRequestProcessor {
              && let Some((source, _)) = thread_history.get_resumed_session_sources()
              && !can_accept_direct_input(thread_history.get_multi_agent_version(), &source)
          {
@@ -109,7 +109,7 @@ index fe4c00a27c7bf7b33c9584c0e4751ec13542f016..7a2331ed5df015c5d70f4135fd213f2d
              let ThreadResumeTarget::Client(request_id) = target else {
                  return Ok(ControlFlow::Break(()));
              };
-@@ -6356,22 +6371,26 @@ impl ThreadRequestProcessor {
+@@ -6389,22 +6404,26 @@ impl ThreadRequestProcessor {
              }
          }
          let response_history = thread_history.clone();
@@ -152,10 +152,10 @@ index fe4c00a27c7bf7b33c9584c0e4751ec13542f016..7a2331ed5df015c5d70f4135fd213f2d
              Ok(NewThread {
                  thread_id,
                  thread: codex_thread,
-@@ -6787,6 +6806,11 @@ impl ThreadRequestProcessor {
-                 &self.auth_manager,
-                 &source_thread,
-             )?;
+@@ -6825,6 +6844,11 @@ impl ThreadRequestProcessor {
+                     "cannot resume an explicitly isolated thread",
+                 ));
+             }
 +            if params.optional_environment_ids.is_some() {
 +                return Err(invalid_request(
 +                    "`optionalEnvironmentIds` requires a cold resume; this thread is already loaded",
@@ -177,10 +177,10 @@ index 5d9e7586971eb7219a320ed0d7812eb10d05aed5..ff614c5ffdd0ed530bae5bdb062c6624
              model_provider: None,
              service_tier: Some(Some("priority".to_string())),
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index 4e645d9e50a62c3b6cd8b567af028f52f01cdf33..00babd1a9f79dbebe5a7dd73247415715303d527 100644
+index 152de646066f7390e5e54956aa3cc445826eb710..7f1532aeb05e7fed92bef38d72f52843efcb5f5b 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
-@@ -1016,30 +1016,23 @@ impl TurnRequestProcessor {
+@@ -1019,30 +1019,23 @@ impl TurnRequestProcessor {
                  legacy_fallback_cwd.clone(),
              ),
          };
@@ -1245,10 +1245,10 @@ index 60d75d46f3710072fa84eada60803fb6fb52a4ef..097cf12d0a4a7011757798bdcc28d5c3
 
      pub(crate) fn new(
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index ff392cef830d99650d1214563c1727808fc1e29e..006df6e0e3b5269efaff746d235590da7a0dd753 100644
+index 28a22cfae85579bf204c3539cdf9a6f9ecf83b64..be64e7bcbc71fa549bd4bea17e75bb0da2cbd3e9 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -1543,6 +1543,8 @@ impl Session {
+@@ -1572,6 +1572,8 @@ impl Session {
              );
          // Replace any inherited context before startup hooks see this thread's effective auth.
          thread_extension_init.insert(provider_auth.clone());
@@ -1257,7 +1257,7 @@ index ff392cef830d99650d1214563c1727808fc1e29e..006df6e0e3b5269efaff746d235590da
          let mut session_configuration = SessionConfiguration {
              turn_extension_init,
              provider: provider_auth.model_provider(config.model_provider.clone()),
-@@ -1558,6 +1560,13 @@ impl Session {
+@@ -1587,6 +1589,13 @@ impl Session {
                  approvals_reviewer: config.approvals_reviewer,
              }),
              environments: environment_selections.clone(),
@@ -1271,7 +1271,7 @@ index ff392cef830d99650d1214563c1727808fc1e29e..006df6e0e3b5269efaff746d235590da
              model_info_overrides: config.to_models_manager_config().into(),
              developer_instructions: config.developer_instructions.clone(),
              base_instructions,
-@@ -1592,12 +1601,13 @@ impl Session {
+@@ -1621,12 +1630,13 @@ impl Session {
              .validate(&environment_selections)
              .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
          // DeferredExecutor lets an explicit attachment connect after thread/start.
@@ -1289,7 +1289,7 @@ index ff392cef830d99650d1214563c1727808fc1e29e..006df6e0e3b5269efaff746d235590da
                  Arc::clone(&environment_manager),
                  session_configuration
                      .user_shell_override
-@@ -1610,9 +1620,15 @@ impl Session {
+@@ -1639,9 +1649,15 @@ impl Session {
                  config.as_ref(),
                  &mut environment_selections,
                  discovery.implicit_selection,
@@ -1307,7 +1307,7 @@ index ff392cef830d99650d1214563c1727808fc1e29e..006df6e0e3b5269efaff746d235590da
              inherited_environments
          };
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index f556c1443ec29981421f54e2d198dfeced43368f..25a5a5b4e49f86376b4af14ffc1df4eac4a5917e 100644
+index 340bc05805ce297bc74f434a7d005401de36f1b3..4eae4a3ab4b13dd58a3601b08b22bdc11ebb4f68 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
 @@ -46,7 +46,7 @@ use codex_protocol::mcp::ClientMcpExtensions;
@@ -1404,7 +1404,7 @@ index f556c1443ec29981421f54e2d198dfeced43368f..25a5a5b4e49f86376b4af14ffc1df4ea
          }
          let cwd_changed = next_configuration.legacy_fallback_cwd != current_cwd;
          if let Some(runtime_workspace_roots) = &updates.runtime_workspace_roots {
-@@ -966,6 +986,8 @@ impl Session {
+@@ -968,6 +988,8 @@ impl Session {
          git_enrichment_policy: GitEnrichmentPolicy,
          windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
      ) -> anyhow::Result<Arc<Self>> {
@@ -1413,7 +1413,7 @@ index f556c1443ec29981421f54e2d198dfeced43368f..25a5a5b4e49f86376b4af14ffc1df4ea
          debug!(
              "Configuring session: model={}; provider={:?}",
              session_configuration
-@@ -1905,15 +1927,18 @@ impl Session {
+@@ -1910,15 +1932,18 @@ impl Session {
                  "session_init.thread_name_lookup",
                  otel.name = "session_init.thread_name_lookup",
              ));
@@ -1442,7 +1442,7 @@ index f556c1443ec29981421f54e2d198dfeced43368f..25a5a5b4e49f86376b4af14ffc1df4ea
                  |message| Event {
                      id: INITIAL_SUBMIT_ID.to_owned(),
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 47966478835d1388eb08ca69c442352f18dbef65..8f15ab8c1ae4f70cc7d0a97d81aa92cb9a8e71be 100644
+index 41615e1ff8666e64a1eb2ee67538c13a6fc7e4a1..6f744c74402838a2fde44db768e3c6965ca792f0 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -6605,7 +6605,70 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
@@ -1625,7 +1625,7 @@ index 47966478835d1388eb08ca69c442352f18dbef65..8f15ab8c1ae4f70cc7d0a97d81aa92cb
          provider: create_model_provider(
              config.model_provider.clone(),
              Some(Arc::clone(&auth_manager)),
-@@ -12358,6 +12492,8 @@ where
+@@ -12355,6 +12489,8 @@ where
      let session_configuration = SessionConfiguration {
          turn_extension_init: Default::default(),
          environments: default_environments.clone(),
@@ -1635,7 +1635,7 @@ index 47966478835d1388eb08ca69c442352f18dbef65..8f15ab8c1ae4f70cc7d0a97d81aa92cb
              config.model_provider.clone(),
              Some(Arc::clone(&auth_manager)),
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 01b485c91ecaf7207c51c7d96b06a3c8cc77775d..e64d93bea177eb4c905c6ac3303ab532de597e08 100644
+index 3107272fdc0c9813f445ab76e95623ce3d9e81b4..620f47897442edf25ff4ca7c63cc6630cdb4939b 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -61,6 +61,7 @@ use codex_code_mode::CodeModeSessionProvider;
@@ -1646,7 +1646,7 @@ index 01b485c91ecaf7207c51c7d96b06a3c8cc77775d..e64d93bea177eb4c905c6ac3303ab532
  use codex_execpolicy::Policy;
  use codex_execpolicy::RequirementsExecPolicy;
  use codex_extension_api::ExtensionDataInit;
-@@ -110,6 +111,7 @@ use codex_protocol::protocol::SessionConfiguredEvent;
+@@ -112,6 +113,7 @@ use codex_protocol::protocol::SessionConfiguredEvent;
  use codex_protocol::protocol::SessionSource;
  use codex_protocol::protocol::SubAgentSource;
  use codex_protocol::protocol::ThreadHistoryMode;
@@ -1654,7 +1654,7 @@ index 01b485c91ecaf7207c51c7d96b06a3c8cc77775d..e64d93bea177eb4c905c6ac3303ab532
  use codex_protocol::protocol::ThreadSource;
  use codex_protocol::protocol::TurnEnvironmentRequest;
  use codex_protocol::protocol::TurnEnvironmentSelection;
-@@ -672,9 +674,12 @@ pub struct StartThreadOptions {
+@@ -674,9 +676,12 @@ pub struct StartThreadOptions {
      pub disabled_plugin_ids: Option<Vec<String>>,
  }
 
@@ -1668,7 +1668,7 @@ index 01b485c91ecaf7207c51c7d96b06a3c8cc77775d..e64d93bea177eb4c905c6ac3303ab532
  }
 
  /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
-@@ -709,7 +714,117 @@ impl StartThreadOptions {
+@@ -730,7 +735,117 @@ impl StartThreadOptions {
      /// Bounds executor discovery for app-server thread/start before workspace startup work.
      pub fn bound_startup_environment_discovery(&mut self, implicit_selection: bool) {
          self.thread_extension_init

@@ -247,7 +247,7 @@ index 11343f5401f4334e4bfd0768474c2558121866e8..d92028ef25ade5d3073ee402b5b9191a
  }
 
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index 4de1bac2a40bf376287479ee7244413a87ed610f..a5db22a33fa320ec5590a1dbc71a16d888ab0b3c 100644
+index adb7e8eac4dfbc20be53bd987309889c5f0dfd0f..9b8e291ef0eac9e90cf0d12fa7d49d4399e0e246 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
 @@ -41,10 +41,6 @@ struct ExecutorMcpServers<'a> {
@@ -522,10 +522,10 @@ index 0ea6877f83509d9e9ada586965ba093f2172d246..3eeb1d10a6bb544952d6ed05c83a5ae1
          let _ = server.await;
      }
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index ddd272e89c3014c2ace911071c63af2a950a3094..7c16f1e556626d38246ef46b4d4aa4f1c56727e9 100644
+index 737ef75432834f9b8f4b30dfca42c79911233b98..dbcf45b629c30396a0d3d7e9da9658386b250136 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -531,6 +531,8 @@ pub enum McpRefreshReason {
+@@ -533,6 +533,8 @@ pub enum McpRefreshReason {
      PluginUninstalled,
      PreviousRefreshUnpublished,
      RemotePluginUninstalled,
@@ -534,7 +534,7 @@ index ddd272e89c3014c2ace911071c63af2a950a3094..7c16f1e556626d38246ef46b4d4aa4f1
      RuntimeAuthChanged,
      SelectedCapabilityRootsChanged,
      ServerStartupFailed,
-@@ -577,6 +579,7 @@ impl McpRefreshReason {
+@@ -579,6 +581,7 @@ impl McpRefreshReason {
              Self::PluginUninstalled => "plugin_uninstalled",
              Self::PreviousRefreshUnpublished => "previous_refresh_unpublished",
              Self::RemotePluginUninstalled => "remote_plugin_uninstalled",

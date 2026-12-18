@@ -181,10 +181,10 @@ index 6a67c7e61f913ef72c85a0ad6c59ef0bfed5f971..2724c88ad5b1a741f22e8582658a6efb
      TurnStartParams {
          thread_id,
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 728c0b60aa86dfa558fe4b11b07e43143b8dc047..06803400a45468905c9a7a7c3d3d6494201a9880 100644
+index 1df31ce5765fdce2b0e5dca66aa07b85ca84c3ad..95b8061cda704c1e47dfee2469e304efe05277ad 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1664,6 +1664,9 @@ impl CodexThread {
+@@ -1669,6 +1669,9 @@ impl CodexThread {
          include_archived: bool,
      ) -> ThreadStoreResult<StoredThread> {
          self.ensure_saved_target_persistence().await?;
@@ -195,10 +195,10 @@ index 728c0b60aa86dfa558fe4b11b07e43143b8dc047..06803400a45468905c9a7a7c3d3d6494
              .session
              .live_thread_for_persistence("update thread metadata")
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 4a69ccdf2d68874a43ddb118d4b4871737310566..3250f0f5804d39099e1d815212b444035b43f13e 100644
+index 95e6e581df1e4dc335c7e6d1c54a2d266ac01c1f..a78decffed685690dc66412bc539bd06a78c277a 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -2485,6 +2485,10 @@ impl Session {
+@@ -2512,6 +2512,10 @@ impl Session {
          {
              let mut state = self.state.lock().await;
              state.set_next_turn_is_first(!has_prior_user_turns);
@@ -210,7 +210,7 @@ index 4a69ccdf2d68874a43ddb118d4b4871737310566..3250f0f5804d39099e1d815212b44403
          let turn_context = match conversation_history {
              InitialHistory::New | InitialHistory::Cleared => {
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 1a08b9aeeeab5fde91f4a40a59039adc9f976557..bb27c15098b4603400dc99ea2e45818f953763b5 100644
+index f1c6ab8948d7a011f510f7ac8e6fa8629755a06f..5d0ee0c9919edc26c740c1a4d0d556e7f66fd877 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -9028,6 +9028,73 @@ async fn compaction_checkpoint_waits_for_accepted_settings_persistence() {

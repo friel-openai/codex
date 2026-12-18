@@ -11,7 +11,7 @@ index cabe29b3b45cc74fb42c6294076aceb2178be27e..a6b795321eac84fe043e2946ef14b1b1
          (200, -32020, "Server not initialized", true),
          (403, -32020, "Server not initialized", false),
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 3f73df328b223950495b7f4f1fe00a9f20efed21..9ae0571257d9c857ad06ce5d879954d9e255d142 100644
+index 7d7baf4f5e22f945064202161c281f3904c4af1d..1a9bcaa7935413ac14fc8a9a70f50c2cd6606212 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -2789,6 +2789,21 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
@@ -36,7 +36,7 @@ index 3f73df328b223950495b7f4f1fe00a9f20efed21..9ae0571257d9c857ad06ce5d879954d9
              let residency_pin = match route {
                  V2ReloadRoute::NestedParent => {
                      harness
-@@ -13077,7 +13092,7 @@ while True:
+@@ -13076,7 +13091,7 @@ while True:
              .filter(|tool| {
                  !matches!(
                      tool.get("name").and_then(serde_json::Value::as_str),
@@ -45,7 +45,7 @@ index 3f73df328b223950495b7f4f1fe00a9f20efed21..9ae0571257d9c857ad06ce5d879954d9
                  )
              })
              .cloned()
-@@ -13095,6 +13110,7 @@ while True:
+@@ -13094,6 +13109,7 @@ while True:
          "supervisor.followup_parent".to_string(),
      ]);
      let replaced_collaboration_tool_signatures = std::collections::BTreeSet::from([
@@ -163,7 +163,7 @@ index 5d900a793350e2f32214a275119a45ea786997eb..5e60d6948df294a438178b62e164cb61
      let opaque = ResponseItem::Compaction {
          id: Some(codex_protocol::ResponseItemId::with_suffix("cmp", "opaque")),
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 349f47369a18a948930feeaa9cfead0c097e7df8..ed66e93797610c63d4fcbed75753995656050626 100644
+index 102191f562ecada792af44ca5358fe36a3cae4c1..00bde01d53f7b93685f7441c507ce6b83e581896 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -7435,7 +7435,7 @@ async fn assert_compacted_history_freezes_the_previous_rollout_segment(
@@ -194,10 +194,10 @@ index 349f47369a18a948930feeaa9cfead0c097e7df8..ed66e93797610c63d4fcbed757539956
      let thread_id = ThreadId::default();
      let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("Test API Key"));
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index 26f9b6d17f88aa13865deaf5db8961b7ef85128f..8a06cde3dd0117bc90d24919a94689ebc030addf 100644
+index c014faf4b3902ec32c114f3064a8d256a9ace2fc..f7d3a89c73ab20cd808a412dab6520297e55f134 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
-@@ -489,6 +489,10 @@ enum TurnContextBuildMode {
+@@ -490,6 +490,10 @@ enum TurnContextBuildMode {
      /// Warm-ups use tool definitions and existing history, so they can skip host skill discovery.
      StartupPrewarm,
 
@@ -208,15 +208,7 @@ index 26f9b6d17f88aa13865deaf5db8961b7ef85128f..8a06cde3dd0117bc90d24919a94689eb
      /// Captures recording settings without updating shared model/multi-agent metadata
      /// or discovering skills. Must not initialize context or capture an execution step.
      InjectItems,
-@@ -1676,6 +1680,7 @@ impl Session {
-                 self.resolve_multi_agent_version_for_model(&model_info, &per_turn_config)
-             }
-             TurnContextBuildMode::StartupPrewarm
-+            | TurnContextBuildMode::WorkspaceRefresh
-             | TurnContextBuildMode::InjectItems
-             | TurnContextBuildMode::SessionEnd => per_turn_config.multi_agent_version_for_model(
-                 self.multi_agent_version()
-@@ -2017,7 +2022,7 @@ impl Session {
+@@ -2029,7 +2033,7 @@ impl Session {
                      cyber_access_program: current.cyber_access_program,
                      ..Default::default()
                  },
@@ -1478,10 +1470,10 @@ index a4dbfbde12e54df66df1b66c499ae2d4e451c275..107b9a7a8c64f1727cc935a67cc6f82a
      [01] <context_window>
      [02]
 diff --git a/codex-rs/core/tests/suite/subagent_notifications.rs b/codex-rs/core/tests/suite/subagent_notifications.rs
-index fd5fe7daf4aa195df682c94aaa5f3ee7669d8b9d..2977e5d5999b00e5c67463490ee5c2c89a178445 100644
+index de6f7c2e66c7b32806a0d8abdc5063f3fff6a5f6..f4b4a628a8dcf19548a2b87f48f5bcd68ba04238 100644
 --- a/codex-rs/core/tests/suite/subagent_notifications.rs
 +++ b/codex-rs/core/tests/suite/subagent_notifications.rs
-@@ -2280,7 +2280,16 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() ->
+@@ -2283,7 +2283,16 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() ->
              }
          })
          .with_config(move |config| {
@@ -1499,7 +1491,7 @@ index fd5fe7daf4aa195df682c94aaa5f3ee7669d8b9d..2977e5d5999b00e5c67463490ee5c2c8
                  if let Err(err) = config.features.enable(feature) {
                      panic!("test config should allow enabling {feature:?}: {err}");
                  }
-@@ -2301,13 +2310,17 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() ->
+@@ -2304,13 +2313,17 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() ->
          .await?;
 
      test.submit_turn(TURN_1_PROMPT).await?;
@@ -1537,15 +1529,20 @@ index 72bcf9259faa90145305e07189e0ec00358b57df..0e800553894196be13f172a5eb505ba4
              .collect::<Vec<_>>(),
      );
 diff --git a/codex-rs/model-provider/src/gcp/gcp_tests.rs b/codex-rs/model-provider/src/gcp/gcp_tests.rs
-index 0ae6f501b0042a63bc0f7ed3816e0a492816d130..9d140a35180c8f1ce457b461f92e9c20a3182037 100644
+index 9f62f05dd59b2b22986f1733de4d04562e9cfe31..2a1bb6b393cf4a2df9121a1800b7562476870a8d 100644
 --- a/codex-rs/model-provider/src/gcp/gcp_tests.rs
 +++ b/codex-rs/model-provider/src/gcp/gcp_tests.rs
-@@ -398,8 +398,8 @@ async fn configured_vertex_models_preserve_tool_mode_response_format_and_custom_
+@@ -397,9 +397,12 @@ async fn custom_vertex_slugs_preserve_tool_mode_response_format_and_custom_tiers
+             let alias = manager
                  .get_model_info("vertex-local", &ModelsManagerConfig::default())
                  .await;
-             assert_eq!(alias.request_model.as_deref(), Some(model));
--            assert_eq!(alias.tool_mode, Some(ToolMode::Direct));
--            assert!(!alias.use_responses_lite);
+-            assert_eq!(alias.request_model.as_deref(), Some(expected_model.slug.as_str()));
+-            assert_eq!(alias.tool_mode, Some(tool_mode));
+-            assert_eq!(alias.use_responses_lite, use_responses_lite);
++            assert_eq!(
++                alias.request_model.as_deref(),
++                Some(expected_model.slug.as_str())
++            );
 +            assert_eq!(alias.tool_mode, expected_model.tool_mode);
 +            assert_eq!(alias.use_responses_lite, expected_model.use_responses_lite);
              assert_eq!(alias.apply_patch_tool_type, None);

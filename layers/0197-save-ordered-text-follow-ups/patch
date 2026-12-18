@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 46bd392343d0f0f93fd9816a057b73c39f62c0a3..5432451b2295301b496ded2593deb60ea6907c46 100644
+index bf2e0fb3114d012c0efe9aa457648662f4c78a09..1c7a5e7c12079a4df70e51cd2d1ce487b477c106 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3989,6 +3989,11 @@ impl Session {
+@@ -4021,6 +4021,11 @@ impl Session {
 
      /// Persist the event to rollout and send it to clients.
      pub(crate) async fn send_event(&self, turn_context: &TurnContext, msg: EventMsg) {
@@ -14,7 +14,7 @@ index 46bd392343d0f0f93fd9816a057b73c39f62c0a3..5432451b2295301b496ded2593deb60e
          crate::agent::turn_metrics::record_terminal_event(turn_context, &msg);
          if let Some((item_id, started_at_ms)) = msg.guardian_command_start() {
              // The client can see the command before execution. Keep its first start
-@@ -4061,7 +4066,7 @@ impl Session {
+@@ -4093,7 +4098,7 @@ impl Session {
          {
              let observation = Box::pin(self.send_event_raw_with_persistence(
                  event,
@@ -23,7 +23,7 @@ index 46bd392343d0f0f93fd9816a057b73c39f62c0a3..5432451b2295301b496ded2593deb60e
                  metadata,
                  || matched.capture(timing, self.thread_id, &turn_context.sub_id),
              ))
-@@ -4072,7 +4077,7 @@ impl Session {
+@@ -4104,7 +4109,7 @@ impl Session {
          } else {
              Box::pin(self.send_event_raw_with_persistence(
                  event,
@@ -32,7 +32,7 @@ index 46bd392343d0f0f93fd9816a057b73c39f62c0a3..5432451b2295301b496ded2593deb60e
                  metadata,
                  || (),
              ))
-@@ -8160,16 +8165,59 @@ impl Session {
+@@ -8252,16 +8257,59 @@ impl Session {
          // Existing clients use this accepted input item to identify delegated turns.
          // The realtime receipt adds provenance without changing that live contract.
          user_message_item.client_id = client_id;
@@ -102,7 +102,7 @@ index 46bd392343d0f0f93fd9816a057b73c39f62c0a3..5432451b2295301b496ded2593deb60e
      }
 
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 1254177457a33f0b655c1e259df668026113736a..e4f3719e112a5c98bed4e6e7ae920b33df44756a 100644
+index 9f89df8417234f46cd2e6d28be2a036191ddcf35..274b6a8258a7987e3f4c0f9e94b21e69098b5afb 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -7219,6 +7219,76 @@ async fn open_thread_persistence_with_history_mode(
@@ -183,7 +183,7 @@ index 1254177457a33f0b655c1e259df668026113736a..e4f3719e112a5c98bed4e6e7ae920b33
  async fn paginated_writer_failure_cannot_publish_a_successful_turn() {
      for fail_before_completion in [false, true] {
 diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
-index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86ddbe563d 100644
+index 38a8bb418a02d513a7a84829e4dcecadf64828ed..fef4d2b40c92b82edb8213537447e5284fefdd58 100644
 --- a/codex-rs/core/src/session/turn_input.rs
 +++ b/codex-rs/core/src/session/turn_input.rs
 @@ -1,9 +1,8 @@
@@ -198,7 +198,7 @@ index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86
  //!
  //! Persistent thread settings apply on Started and Steered. Turn start
  //! options only update turn context on Started; input provenance follows each request.
-@@ -578,16 +577,15 @@ async fn start_or_steer(
+@@ -563,16 +562,15 @@ async fn start_or_steer(
              responsesapi_client_metadata.clone(),
              input_metadata.clone(),
          )
@@ -221,7 +221,7 @@ index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86
              // MAv1 sends explicit input to spawned agents as part of an existing
              // parent's work. Client RPCs are gated separately by the host.
              let is_delegated_input = settings.start_options.parent_turn_id.is_some()
-@@ -645,7 +643,7 @@ async fn start_or_steer(
+@@ -630,7 +628,7 @@ async fn start_or_steer(
                  .spawn_task(turn_context, task_input, RegularTask::new())
                  .await)
          }
@@ -230,7 +230,7 @@ index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86
      }
  }
 
-@@ -891,20 +889,100 @@ async fn steer(
+@@ -885,20 +883,100 @@ async fn steer(
              responsesapi_client_metadata,
              input_metadata,
          )
@@ -338,7 +338,7 @@ index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86
      #[expect(
          clippy::await_holding_invalid_type,
          reason = "deliver context atomically to its originating turn"
-@@ -1117,7 +1195,7 @@ impl Session {
+@@ -1111,7 +1189,7 @@ impl Session {
          reason = "sender evidence is prepared separately before acquiring the admission lock"
      )]
      async fn steer_input(
@@ -347,7 +347,7 @@ index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86
          dispatch_span: &tracing::Span,
          input: &mut SubmittedTurnInput,
          sender_messages: Option<&GuardianSenderMessages>,
-@@ -1126,7 +1204,8 @@ impl Session {
+@@ -1120,7 +1198,8 @@ impl Session {
          required_final_output_json_schema: Option<&Value>,
          responsesapi_client_metadata: ResponsesApiClientMetadataUpdate,
          input_metadata: UserInputMetadata,
@@ -357,7 +357,7 @@ index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86
          let mut active = loop {
              let active = self.active_turn.lock().await;
              let Some(interrupt) = active
-@@ -1137,29 +1216,29 @@ impl Session {
+@@ -1131,29 +1210,29 @@ impl Session {
                  break active;
              };
              if expected_turn_id.is_some() {
@@ -392,7 +392,7 @@ index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86
                  expected: expected_turn_id.to_string(),
                  actual: active_turn_id.clone(),
              });
-@@ -1168,19 +1247,19 @@ impl Session {
+@@ -1162,19 +1241,19 @@ impl Session {
          match active_task.kind {
              crate::state::TaskKind::Regular => {}
              crate::state::TaskKind::Review => {
@@ -415,7 +415,7 @@ index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86
          }
          // Compare JSON values directly instead of serialized schema text.
          // Value equality ignores object key order while preserving array and
-@@ -1188,12 +1267,8 @@ impl Session {
+@@ -1182,12 +1261,8 @@ impl Session {
          if let Some(required_schema) = required_final_output_json_schema
              && active_task.turn_context.final_output_json_schema.as_ref() != Some(required_schema)
          {
@@ -429,7 +429,7 @@ index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86
 
          let input = match input {
              SubmittedTurnInput::UserInput { content, client_id } => TurnInput::UserInput {
-@@ -1215,6 +1290,12 @@ impl Session {
+@@ -1209,6 +1284,12 @@ impl Session {
                  .await
              }
          };
@@ -442,7 +442,7 @@ index 9bd9cb0a3871c4350c6b87dee4882414ec06c7d1..a382a48cacc1cf1cfc56cfbd183aaa86
          self.bind_realtime_handoffs_to_turn(std::slice::from_ref(&input), active_turn_id)
              .await;
          let user_steer =
-@@ -1241,10 +1322,10 @@ impl Session {
+@@ -1235,10 +1316,10 @@ impl Session {
          if let Some(link) = active_task.span_link.clone() {
              link.add_to(dispatch_span);
          }

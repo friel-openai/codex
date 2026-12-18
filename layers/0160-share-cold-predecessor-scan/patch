@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 881c3f3d2a8b5893b5c321b16f7220355b818286..2cc117270ea714322f869f2bcac6049e24e7e838 100644
+index 74f5a485c6fb93ed9ffb17d319b2fe73921c0d94..25ea35f9815366c7afdce7fdb4fcf2cfc204556d 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4398,15 +4398,22 @@ impl ThreadRequestProcessor {
+@@ -4429,15 +4429,22 @@ impl ThreadRequestProcessor {
              .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
          let loaded_thread =
              get_loaded_thread_for_persistence(&self.thread_manager, thread_uuid).await?;
@@ -33,10 +33,10 @@ index 881c3f3d2a8b5893b5c321b16f7220355b818286..2cc117270ea714322f869f2bcac6049e
                  let page = self
                      .paginated_thread_turns_list_response(
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 47778bbd14f88af44bbe1c7c45e439ad2c51e323..684994e0a3bb8d8482300676e6b51d7808b86e6d 100644
+index a77dab110be1063cb67952eac7c0b3c5fd43a7bc..0796eb8e26dbb4ad3237a4956878b38afe5b9f99 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1646,6 +1646,27 @@ impl LocalThreadStore {
+@@ -1650,6 +1650,27 @@ impl LocalThreadStore {
          thread_history::resume_backwards_cursors(self, thread_id).await
      }
 

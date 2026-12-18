@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 1bb6bb003b7054012da15ab745208843828ad658..ed75616e759313e28a88777fc941944c6ed59880 100644
+index fc21cc6357fa5245f7c644699d4a8431d45b6d6c..4cb1e8f8ac81128f7add157d803af940141780bb 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -1669,12 +1669,7 @@ impl ThreadManager {
+@@ -1742,12 +1742,7 @@ impl ThreadManager {
          else {
              return;
          };

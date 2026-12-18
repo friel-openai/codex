@@ -374,7 +374,7 @@ index b97e74ce05107143ab92ba1d3006f6e825dd5035..16b957e06d93d531a732fc314773e1b8
      result.as_ref().is_err_and(|error| {
          !is_retryable_registry_error(error)
 diff --git a/codex-rs/exec-server/src/client_refresh_tests.rs b/codex-rs/exec-server/src/client_refresh_tests.rs
-index 3b10c0ccc993c6baf62916b1fde6ebf01f43f2db..f460720c1efe6b40c9026e0415f223a5dc860498 100644
+index 9aedc01449f629d1d66332055af4e6142c5ad85f..1b5dba40f29147d2168c5495c5cab1c0eb2af41c 100644
 --- a/codex-rs/exec-server/src/client_refresh_tests.rs
 +++ b/codex-rs/exec-server/src/client_refresh_tests.rs
 @@ -32,6 +32,31 @@ use crate::server::ConnectionProcessor;
@@ -409,7 +409,7 @@ index 3b10c0ccc993c6baf62916b1fde6ebf01f43f2db..f460720c1efe6b40c9026e0415f223a5
  // These tests exercise real sockets, not keepalive deadlines. The shared unit-test
  // Pong timeout is only 100 ms and can expire during Noise handshakes under load.
  // A blocking task prevents paused time from auto-advancing while socket I/O is
-@@ -1458,7 +1483,14 @@ async fn late_recovery_callback_cannot_overwrite_retirement() -> Result<()> {
+@@ -1501,7 +1526,14 @@ async fn late_recovery_callback_cannot_overwrite_retirement() -> Result<()> {
      let mut state = client.subscribe_connection_state();
      let rpc = {
          let current = client.current_client.lock().unwrap();

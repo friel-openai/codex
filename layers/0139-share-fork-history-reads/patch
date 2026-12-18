@@ -77,10 +77,10 @@ index 5c24c3a6563b64c7c0c4bc07528d4280113bee42..a33713ab23cff7211a0aa22799d909df
              .entry(item.turn_id.clone())
              .or_insert_with(Vec::new)
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 9b611e07979c74072e3ca429d23d0733cf5951a7..6a81de0f27b29253c79d3b646cc37e483d7d9593 100644
+index f477faa60c92d1c92e814e8ddb0c69bf7733872e..621408fc510727384ca50501c48d89d9ef263270 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -30,6 +30,7 @@ pub(super) use projection_certificate::ProjectionCertificate;
+@@ -31,6 +31,7 @@ pub(super) use projection_certificate::ProjectionCertificate;
  pub(super) use projection_certificate::certificate_is_current;
  pub(super) use projection_certificate::leaf_identity as projection_leaf_identity;
 

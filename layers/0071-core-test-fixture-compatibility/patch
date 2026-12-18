@@ -58,7 +58,7 @@ index 1c8c7c63d06fe6e0fb3977e949c1b8170a23f237..1255f84ee44bcde30945001c0e18769a
              /*arguments*/ None,
              /*meta*/ None,
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index e6a160e8cbca9e451340c1893bb475f48c228683..2cb906f88ad5528a1810df95cd16954213c1d274 100644
+index 5deab84ab0bc95416612f19d2220f6f664d91d3d..15c1c432b03cb4032b5f9f811a82768618ee057e 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -2734,8 +2734,8 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
@@ -72,7 +72,7 @@ index e6a160e8cbca9e451340c1893bb475f48c228683..2cb906f88ad5528a1810df95cd169542
          },
      );
      if matches!(route, V2ReloadRoute::Sender) {
-@@ -7341,7 +7341,7 @@ while True:
+@@ -7340,7 +7340,7 @@ while True:
      assert!(
          parent_mcp_tools
              .iter()
@@ -81,7 +81,7 @@ index e6a160e8cbca9e451340c1893bb475f48c228683..2cb906f88ad5528a1810df95cd169542
          "parent MCP manager should expose live MCP tools before forking: tools={parent_mcp_tools:#?}"
      );
      parent
-@@ -12456,7 +12456,7 @@ while True:
+@@ -12455,7 +12455,7 @@ while True:
      assert!(
          parent_mcp_tools
              .iter()
@@ -90,7 +90,7 @@ index e6a160e8cbca9e451340c1893bb475f48c228683..2cb906f88ad5528a1810df95cd169542
          "parent MCP manager should expose live MCP tools before forking: tools={parent_mcp_tools:#?}"
      );
      parent_thread
-@@ -12521,7 +12521,7 @@ while True:
+@@ -12520,7 +12520,7 @@ while True:
          child_mcp_tool_snapshot
              .tools
              .iter()
@@ -99,7 +99,7 @@ index e6a160e8cbca9e451340c1893bb475f48c228683..2cb906f88ad5528a1810df95cd169542
          "goal supervisor helper should inherit the parent MCP tool snapshot"
      );
 
-@@ -13340,7 +13340,8 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -13339,7 +13339,8 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
              root_turn_id: None,
              cyber_access_program: None,
              initiating_agent_path: None,
@@ -109,7 +109,7 @@ index e6a160e8cbca9e451340c1893bb475f48c228683..2cb906f88ad5528a1810df95cd169542
      ));
      let child_thread = harness.manager.get_thread(child.thread_id).await.unwrap();
      persist_thread_for_tree_resume(&child_thread, "child persisted").await;
-@@ -13567,7 +13568,10 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -13566,7 +13567,10 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
              .contains("queued non-triggering messages")
      );
      assert_eq!(
@@ -121,7 +121,7 @@ index e6a160e8cbca9e451340c1893bb475f48c228683..2cb906f88ad5528a1810df95cd169542
          retained_messages
              .into_iter()
              .map(crate::PendingAgentMessage::from)
-@@ -13577,7 +13581,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -13576,7 +13580,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
          original_control
              .runtime
              .mailboxes
@@ -131,10 +131,10 @@ index e6a160e8cbca9e451340c1893bb475f48c228683..2cb906f88ad5528a1810df95cd169542
      );
      assert!(Arc::ptr_eq(
 diff --git a/codex-rs/core/src/client_tests.rs b/codex-rs/core/src/client_tests.rs
-index 72032388ee43566f58eef83f5168cc672573add2..696f5d9ade7ec81f3930349bb1cbc34af07a1a80 100644
+index 86806d76c4c53f5e8e9e8548c1ca13c58aab4fcf..abb62e423a2c7c734b1f2b899ee7f6af5b9d70d0 100644
 --- a/codex-rs/core/src/client_tests.rs
 +++ b/codex-rs/core/src/client_tests.rs
-@@ -1627,7 +1627,7 @@ fn test_response_continuation() -> ResponseContinuation {
+@@ -1730,7 +1730,7 @@ fn test_response_continuation() -> ResponseContinuation {
              text: None,
              client_metadata: None,
              access_programs: None,
@@ -143,7 +143,7 @@ index 72032388ee43566f58eef83f5168cc672573add2..696f5d9ade7ec81f3930349bb1cbc34a
          }),
          last_response: LastResponse {
              response_id: "parent-resp".to_string(),
-@@ -1956,7 +1956,7 @@ async fn stream_client_test_request(
+@@ -2059,7 +2059,7 @@ async fn stream_client_test_request(
  ) -> String {
      let mut stream = session
          .stream(
@@ -152,7 +152,7 @@ index 72032388ee43566f58eef83f5168cc672573add2..696f5d9ade7ec81f3930349bb1cbc34a
              &test_model_info(),
              &test_session_telemetry(),
              /*effort*/ None,
-@@ -2050,7 +2050,7 @@ fn guardian_scoped_cache_key_is_not_inherited_by_forks() {
+@@ -2153,7 +2153,7 @@ fn guardian_scoped_cache_key_is_not_inherited_by_forks() {
  #[test]
  fn model_reroute_reset_discards_provider_route_segment_state() {
      let client = test_model_client(SessionSource::Cli);
@@ -161,7 +161,7 @@ index 72032388ee43566f58eef83f5168cc672573add2..696f5d9ade7ec81f3930349bb1cbc34a
          model: "test-primary".to_string(),
          input: vec![
              developer_message_item("test instructions"),
-@@ -2070,7 +2070,8 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
+@@ -2173,7 +2173,8 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
          text: None,
          client_metadata: None,
          access_programs: None,
@@ -171,7 +171,7 @@ index 72032388ee43566f58eef83f5168cc672573add2..696f5d9ade7ec81f3930349bb1cbc34a
      let continuation = ResponseContinuation {
          request: request.clone(),
          last_response: LastResponse {
-@@ -4196,7 +4197,7 @@ async fn intercepted_output_reaches_trace_and_websocket_bookkeeping() -> anyhow:
+@@ -4349,7 +4350,7 @@ async fn intercepted_output_reaches_trace_and_websocket_bookkeeping() -> anyhow:
          request: Some(request.clone()),
      }
      .into_raw_stream()?;
@@ -181,7 +181,7 @@ index 72032388ee43566f58eef83f5168cc672573add2..696f5d9ade7ec81f3930349bb1cbc34a
      while let Some(event) = stream.next().await {
          if let ResponseEvent::OutputItemDone(item) = event? {
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index 373b0fed1267553f574b87cce58a5feb99fb238d..856c00a0d705698e3a1e74b5ddfc345d27e89bdb 100644
+index 7502e62350fed655be25ab169d5667a582bbbb2b..653565214a19491ae014e08f399c36b4da06a3cf 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
 @@ -3821,9 +3821,13 @@ async fn guardian_review_session_config_uses_fixed_ultrafast_profile_when_enable
@@ -425,7 +425,7 @@ index ff4d41d5f461df142154433657ae5938a5a61d9c..798e0ee6656eb60b892cd21dd840eee4
              .expect("persist captured settings in the new context window");
          assert_eq!(
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index fb46f6fcf76ff91ea9273ada2a21320a9c97e3ff..b575aecdbdf9ac928abb5fc38371dd8929e4500a 100644
+index 2b849bd4035bc025c8c44a52b470fd8f7fbeecd5..fff42c93e6e756295a3eeadbecaf660d7943e655 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -7762,7 +7762,7 @@ async fn failed_compaction_restores_state_and_allows_persisted_continuation(pref
@@ -446,7 +446,7 @@ index fb46f6fcf76ff91ea9273ada2a21320a9c97e3ff..b575aecdbdf9ac928abb5fc38371dd89
      } else {
          CompactedHistoryMetadata {
              input_goal_ids: Default::default(),
-@@ -11616,8 +11616,8 @@ async fn submit_with_trace_cancelled_when_queue_full_does_not_enqueue() {
+@@ -11613,8 +11613,8 @@ async fn submit_with_trace_cancelled_when_queue_full_does_not_enqueue() {
      };
      assert!(submit_settings().is_none());
      assert!(matches!(
@@ -457,7 +457,7 @@ index fb46f6fcf76ff91ea9273ada2a21320a9c97e3ff..b575aecdbdf9ac928abb5fc38371dd89
      ));
      assert!(
          rx_sub.try_recv().is_err(),
-@@ -11628,7 +11628,10 @@ async fn submit_with_trace_cancelled_when_queue_full_does_not_enqueue() {
+@@ -11625,7 +11625,10 @@ async fn submit_with_trace_cancelled_when_queue_full_does_not_enqueue() {
          .expect("accepted");
      let submitted = rx_sub.try_recv().expect("accepted settings");
      assert_eq!(submitted.id, id);
@@ -469,7 +469,7 @@ index fb46f6fcf76ff91ea9273ada2a21320a9c97e3ff..b575aecdbdf9ac928abb5fc38371dd89
      assert!(rx_sub.try_recv().is_err());
  }
 
-@@ -11745,7 +11748,7 @@ async fn queued_thread_settings_fail_after_checkpoint_becomes_indeterminate() {
+@@ -11742,7 +11745,7 @@ async fn queued_thread_settings_fail_after_checkpoint_becomes_indeterminate() {
          .await;
      let (tx_sub, rx_sub) = async_channel::bounded(1);
      tx_sub
@@ -478,7 +478,7 @@ index fb46f6fcf76ff91ea9273ada2a21320a9c97e3ff..b575aecdbdf9ac928abb5fc38371dd89
              id: "settings-after-checkpoint".to_string(),
              turn_extension_init: None,
              op: Op::ThreadSettings {
-@@ -11754,13 +11757,14 @@ async fn queued_thread_settings_fail_after_checkpoint_becomes_indeterminate() {
+@@ -11751,13 +11754,14 @@ async fn queued_thread_settings_fail_after_checkpoint_becomes_indeterminate() {
                      ..Default::default()
                  },
                  reply: None,
@@ -495,7 +495,7 @@ index fb46f6fcf76ff91ea9273ada2a21320a9c97e3ff..b575aecdbdf9ac928abb5fc38371dd89
          .await
          .expect("submit settings");
      let mut submissions = Box::pin(tokio::task::unconstrained(submission_loop(
-@@ -16926,7 +16930,7 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
+@@ -16924,7 +16928,7 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
  }
 
  #[test_case::test_case(MultiAgentVersion::V1, "user", TurnAborted::INTERRUPTED_GUIDANCE; "v1")]
@@ -505,10 +505,10 @@ index fb46f6fcf76ff91ea9273ada2a21320a9c97e3ff..b575aecdbdf9ac928abb5fc38371dd89
  async fn abort_review_task_emits_exited_then_aborted_and_records_history(
      version: MultiAgentVersion,
 diff --git a/codex-rs/core/src/session/turn_start_mcp_tests.rs b/codex-rs/core/src/session/turn_start_mcp_tests.rs
-index 47c9d7ab68011891ae3f94ffa1ee67e2d8c155ee..f3121858d54f0223ad9a3dd868d2ce752b766207 100644
+index ab662ed80ced10eaf25467bda51f6b5c4bb892fd..101f169dab23e48d0f8aab807d9b5f97c186911f 100644
 --- a/codex-rs/core/src/session/turn_start_mcp_tests.rs
 +++ b/codex-rs/core/src/session/turn_start_mcp_tests.rs
-@@ -377,6 +377,9 @@ async fn mcp_budget_stop_at_handoff(phase: McpPause) -> anyhow::Result<()> {
+@@ -464,6 +464,9 @@ async fn mcp_budget_stop_at_handoff(phase: McpPause) -> anyhow::Result<()> {
      let reply = response.await?;
      let (count, outcome) = match phase {
          McpPause::Start => {
@@ -556,10 +556,10 @@ index 83cfd356983e4fe14c82857e3fee670468112437..cfdce94a82fd9169a17cf417a4041ebd
              prompt_cache_key: None,
              initial_history,
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-index dc9a1f5d4d5010e6245542e7cbdfdb9484d00c3e..95afc779c3cddc046f78c38c1b73ae3eddb2f489 100644
+index 9621c9c3afce1e011c8322c109fd8db04edf3ea8..82e022aa6b038ed47b8506d7e961733c5944046c 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_tests.rs
-@@ -1798,10 +1798,7 @@ async fn multi_agent_v2_parent_target_prefers_an_owned_child_named_parent() {
+@@ -1825,10 +1825,7 @@ async fn multi_agent_v2_parent_target_prefers_an_owned_child_named_parent() {
          .control(session.session_id())
          .spawn_agent_with_metadata(
              config.clone(),
@@ -571,7 +571,7 @@ index dc9a1f5d4d5010e6245542e7cbdfdb9484d00c3e..95afc779c3cddc046f78c38c1b73ae3e
              SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                  parent_thread_id: root.thread_id,
                  depth: 1,
-@@ -1822,10 +1819,7 @@ async fn multi_agent_v2_parent_target_prefers_an_owned_child_named_parent() {
+@@ -1849,10 +1846,7 @@ async fn multi_agent_v2_parent_target_prefers_an_owned_child_named_parent() {
          .control(session.session_id())
          .spawn_agent_with_metadata(
              config,
@@ -583,7 +583,7 @@ index dc9a1f5d4d5010e6245542e7cbdfdb9484d00c3e..95afc779c3cddc046f78c38c1b73ae3e
              SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
                  parent_thread_id: worker_thread_id,
                  depth: 2,
-@@ -2145,10 +2139,7 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
+@@ -2172,10 +2166,7 @@ async fn multi_agent_v2_list_agents_returns_completed_status() {
          .control(session.session_id())
          .spawn_agent_with_metadata(
              config,

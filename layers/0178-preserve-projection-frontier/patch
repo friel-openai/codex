@@ -1,5 +1,5 @@
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index 1b47440bf5fc3446ee1bb246a7bfaaa707775dd3..c6fb7ec589beb8b8ff5e05f7f5a89f16d18dc6e1 100644
+index e327b1d6d0189cc4db7731af67daee5d3581d94f..120e124765dfdc76f3c0ebecd487d314d6d73975 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
 @@ -14,6 +14,7 @@ mod maintenance;

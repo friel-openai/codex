@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index b729aca6c9edbe52649432ee0ff8111376086a12..21a505466053a2a112ff23ec310b2eee8fbd5b17 100644
+index 4a90e8688b4aab2a1633a80bbd0645616a81e904..e7e7197e35ce8eee2969601c92f4f801668a73b4 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -1616,6 +1616,7 @@ fn raw_response_item_completed_notification(
+@@ -1618,6 +1618,7 @@ fn raw_response_item_completed_notification(
              thread_id: conversation_id.to_string(),
              turn_id: turn_id.to_string(),
              item: thread_item,
@@ -10,7 +10,7 @@ index b729aca6c9edbe52649432ee0ff8111376086a12..21a505466053a2a112ff23ec310b2eee
              completed_at_ms: now_unix_timestamp_ms(),
          };
          return ServerNotification::ItemCompleted(notification);
-@@ -1642,6 +1643,7 @@ fn inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> Opti
+@@ -1644,6 +1645,7 @@ fn inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> Opti
              .unwrap_or_else(|| format!("item-{}", ThreadId::new())),
          text,
          phase: Some(MessagePhase::Commentary),
@@ -19,10 +19,10 @@ index b729aca6c9edbe52649432ee0ff8111376086a12..21a505466053a2a112ff23ec310b2eee
          questions: None,
          memory_citation: None,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 228d08f0acd998e82a8aa8d2313c839e4760f1ac..3325795c3967618e4ca621975d57acf531159068 100644
+index 95169c506c960e6334db6857249d06b32df4a8ed..6ee81f617b35194a9df1877c7c56cb72e6f98c57 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -65,7 +65,6 @@ use codex_protocol::error::CodexErrorDetails;
+@@ -68,7 +68,6 @@ use codex_protocol::error::CodexErrorDetails;
  use codex_protocol::mcp::ClientMcpExtensions;
  use codex_protocol::mcp::plain_output_text;
  use codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH;
@@ -30,7 +30,7 @@ index 228d08f0acd998e82a8aa8d2313c839e4760f1ac..3325795c3967618e4ca621975d57acf5
  use codex_protocol::protocol::SubAgentSource;
  use codex_protocol::protocol::ThreadHistoryMode;
  use codex_rollout::ReverseJsonlScanner;
-@@ -4815,6 +4814,7 @@ impl ThreadRequestProcessor {
+@@ -4848,6 +4847,7 @@ impl ThreadRequestProcessor {
                      ThreadItemEntry {
                          turn_id: turn.id.clone(),
                          item,
@@ -38,7 +38,7 @@ index 228d08f0acd998e82a8aa8d2313c839e4760f1ac..3325795c3967618e4ca621975d57acf5
                          started_at_ms: timestamps.started_at_ms,
                          completed_at_ms: timestamps.completed_at_ms,
                      }
-@@ -8459,8 +8459,10 @@ impl ThreadRequestProcessor {
+@@ -8497,8 +8497,10 @@ impl ThreadRequestProcessor {
              .and_then(|fork| fork.preview_before_compaction.take())
          {
              preview

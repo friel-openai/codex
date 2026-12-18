@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index cd650df9ec20b32d8ad09466ae561024f666840c..4b2f7ae918fffbc3d0423cd594b2fe4fc1fe0c53 100644
+index bd8978f69ab394b6e94abca1b13b30e41a14cc56..987816173916778d70f2c316cb6734101e583aee 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
-@@ -241,6 +241,22 @@ pub(super) async fn resume_thread(
+@@ -243,6 +243,22 @@ pub(super) async fn resume_thread(
      };
      // Repair may have waited for a concurrent rotation. Validate selection again while owned.
      require_selected_rollout_path(store, params.thread_id, rollout_path.as_path()).await?;
@@ -25,7 +25,7 @@ index cd650df9ec20b32d8ad09466ae561024f666840c..4b2f7ae918fffbc3d0423cd594b2fe4f
      let history = match params.history {
          Some(history)
              if !matches!(
-@@ -251,7 +267,8 @@ pub(super) async fn resume_thread(
+@@ -253,7 +269,8 @@ pub(super) async fn resume_thread(
              history
          }
          Some(history)

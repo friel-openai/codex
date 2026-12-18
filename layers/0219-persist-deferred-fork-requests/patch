@@ -27,7 +27,7 @@ index b65499d1d76711da6a1f3fabc705340ffa020111..5961883404b888e46bb6e7dc5e9782fc
          match self {
              Self::Ready(original) => {
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index c38b11f6d9cc0a178bffbb1979ce2cb59024874c..6fd576d3ced1146e90ee7b3fa58e5f9d7106f0ca 100644
+index f9e49a1e87dd2f6cf6ac36c69a6be3fccf55b128..9df959a5da479ba8bdc2aa322fef6268ba816817 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
 @@ -408,6 +408,27 @@ impl SessionConfiguration {
@@ -71,7 +71,7 @@ index c38b11f6d9cc0a178bffbb1979ce2cb59024874c..6fd576d3ced1146e90ee7b3fa58e5f9d
                      environment.config = EnvironmentConfigState::FromThread;
                  }
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index ed66e93797610c63d4fcbed75753995656050626..2ca4bd800ec9dad9f45cdf04e9dfd3681b5fdb34 100644
+index 00bde01d53f7b93685f7441c507ce6b83e581896..235f19e54eb77253a77c4086601c94b56aab6bab 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -8702,6 +8702,69 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd

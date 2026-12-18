@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 4afa9316a7ee9c532d269326c61dddea91a19133..72bb5c70cdec38ee29e5797a0fed44cb85bb027b 100644
+index 0337acb6a4432723d014a49075f7cd399bcdcf71..e66174ded0a37950ab6de0a178e890c79a8feae0 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -236,6 +236,11 @@ async fn test_config_with_cli_overrides(
@@ -14,7 +14,7 @@ index 4afa9316a7ee9c532d269326c61dddea91a19133..72bb5c70cdec38ee29e5797a0fed44cb
      let config = ConfigBuilder::without_managed_config_for_tests()
          .codex_home(home.path().to_path_buf())
          .cli_overrides(cli_overrides)
-@@ -5109,20 +5114,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5108,20 +5113,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
              &[spawn_agent_call(&parent_spawn_call_id)],
          )
          .await;
@@ -47,7 +47,7 @@ index 4afa9316a7ee9c532d269326c61dddea91a19133..72bb5c70cdec38ee29e5797a0fed44cb
              RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
                  content_token_count: None,
                  thread_id: parent_thread_id,
-@@ -5242,11 +5248,26 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5241,11 +5247,26 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
          copied_idless_context.id().is_some_and(|id| !id.is_empty()),
          "copied model context should receive response item ids before persistence"
      );
@@ -77,7 +77,7 @@ index 4afa9316a7ee9c532d269326c61dddea91a19133..72bb5c70cdec38ee29e5797a0fed44cb
      );
      let copied_parent_context_count = lines
          .iter()
-@@ -5288,13 +5309,18 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5287,13 +5308,18 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
          .get_thread(resumed_thread_id)
          .await
          .expect("resumed copied-prefix child should be registered");
@@ -100,7 +100,7 @@ index 4afa9316a7ee9c532d269326c61dddea91a19133..72bb5c70cdec38ee29e5797a0fed44cb
 
      let _ = harness
          .control
-@@ -6036,6 +6062,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
+@@ -6035,6 +6061,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
          .cloned()
          .collect::<Vec<_>>();
      assert_eq!(recorded_parent_items.len(), items.len());
@@ -113,7 +113,7 @@ index 4afa9316a7ee9c532d269326c61dddea91a19133..72bb5c70cdec38ee29e5797a0fed44cb
          for (expected, recorded) in items.iter_mut().zip(&recorded_parent_items) {
              let source = recorded
 diff --git a/codex-rs/core/src/agent/host/spawn_tests.rs b/codex-rs/core/src/agent/host/spawn_tests.rs
-index 3a282ccdcbf6a1095e8bb4e5697ad83e98c5780a..c3921f113c1e084bdd5421042450da47bfb95fb2 100644
+index aad9a88f354038e449dfba79807a390fa3f977dc..b6cc661bbae7b048f7f737708ff26f179c7fca8c 100644
 --- a/codex-rs/core/src/agent/host/spawn_tests.rs
 +++ b/codex-rs/core/src/agent/host/spawn_tests.rs
 @@ -36,6 +36,16 @@ use std::task::Poll;
@@ -133,7 +133,7 @@ index 3a282ccdcbf6a1095e8bb4e5697ad83e98c5780a..c3921f113c1e084bdd5421042450da47
  async fn spawn_call(parent: &CodexThread) -> anyhow::Result<ToolInvocation> {
      parent
          .thread_extension_data()
-@@ -65,9 +75,7 @@ async fn spawn_call(parent: &CodexThread) -> anyhow::Result<ToolInvocation> {
+@@ -64,9 +74,7 @@ async fn spawn_call(parent: &CodexThread) -> anyhow::Result<ToolInvocation> {
  async fn prepare_child_retains_loaded_exec_policy_requirements_after_mcp_refresh()
  -> anyhow::Result<()> {
      let home = tempfile::tempdir()?;
@@ -144,7 +144,7 @@ index 3a282ccdcbf6a1095e8bb4e5697ad83e98c5780a..c3921f113c1e084bdd5421042450da47
          .cloud_config_bundle(CloudConfigBundleFixture::loader_with_enterprise_requirement(
              "[[rules.prefix_rules]]\npattern = [{ token = 'managed-command' }]\ndecision = 'forbidden'",
          ))
-@@ -93,7 +101,7 @@ async fn prepare_child_retains_loaded_exec_policy_requirements_after_mcp_refresh
+@@ -92,7 +100,7 @@ async fn prepare_child_retains_loaded_exec_policy_requirements_after_mcp_refresh
          .expect("startup has a managed exec policy");
      assert_eq!(
          parent
@@ -1187,10 +1187,10 @@ index a1489cb15378961184b51a900770f6cde8e1c56b..0cae17b8b09b8fe4d9bcdf552e271a3e
              config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
              config
 diff --git a/codex-rs/core/tests/suite/rmcp_client.rs b/codex-rs/core/tests/suite/rmcp_client.rs
-index 18feaf0e165880d309699e1f92225c5b4a7b7004..03e976216a05c25930d5de15fa8dcb2347751394 100644
+index 435325bc505542a2cbd29a41cde0592e34ad7b81..7fa6cbceac0287d9c31ba2cc8a584f717f71d34d 100644
 --- a/codex-rs/core/tests/suite/rmcp_client.rs
 +++ b/codex-rs/core/tests/suite/rmcp_client.rs
-@@ -114,6 +114,7 @@ use core_test_support::skip_if_wine_exec;
+@@ -116,6 +116,7 @@ use core_test_support::skip_if_wine_exec;
  use core_test_support::stdio_server_bin;
  use core_test_support::submit_thread_settings;
  use core_test_support::test_codex::TestCodex;
@@ -1198,7 +1198,7 @@ index 18feaf0e165880d309699e1f92225c5b4a7b7004..03e976216a05c25930d5de15fa8dcb23
  use core_test_support::test_codex::test_codex;
  use core_test_support::test_codex::test_env;
  use core_test_support::test_codex::turn_permission_fields;
-@@ -229,6 +230,18 @@ enum McpCallEvent {
+@@ -231,6 +232,18 @@ enum McpCallEvent {
 
  const REMOTE_MCP_ENVIRONMENT: &str = "remote";
 

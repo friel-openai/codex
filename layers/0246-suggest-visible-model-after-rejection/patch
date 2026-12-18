@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index f100c693b479cab4d536ce0c54c779ba73c41d49..e369625acb10243b9530c7a42824a0a255573309 100644
+index ffdfb90cb1ea480683717c22c1e74a0133841161..5ab8a1fda755967f6f38699e8724a35d9115562a 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
-@@ -1531,7 +1531,18 @@ pub(crate) async fn run_turn(
+@@ -1532,7 +1532,18 @@ pub(crate) async fn run_turn(
                      .await;
                  sess.track_turn_codex_error(turn_context.as_ref(), &e);
                  let mut error_event = terminal_error_event(&e, /*message_prefix*/ None);
@@ -22,7 +22,7 @@ index f100c693b479cab4d536ce0c54c779ba73c41d49..e369625acb10243b9530c7a42824a0a2
                      error_event.message.push_str(
                          " Please shorten the recordings or send fewer recordings together.",
                      );
-@@ -1588,6 +1599,44 @@ async fn wait_for_retained_prompt(
+@@ -1589,6 +1600,44 @@ async fn wait_for_retained_prompt(
      Ok(resume)
  }
 

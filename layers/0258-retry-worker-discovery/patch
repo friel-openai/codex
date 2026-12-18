@@ -188,10 +188,10 @@ index d3105b9744d739ce27044dfdc42c77e9db207257..3ee485c310a0543f59eea48e0b687789
      }));
      let inherited = TurnEnvironmentSnapshot {
 diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
-index 0f719341e2e778236c2681f4bf3799d378593357..79f38a4d892d9d59ea43016f15e3d0447bf1a046 100644
+index 6c41296b17b04da5d14f6899c5eaabdb540a1962..52acdc42b1f512cc8c5c6f0030816bac2bcc9f0b 100644
 --- a/codex-rs/core/src/session/config_refresh.rs
 +++ b/codex-rs/core/src/session/config_refresh.rs
-@@ -423,6 +423,7 @@ impl Session {
+@@ -466,6 +466,7 @@ impl Session {
                  && same_worker_inputs(
                      &state.session_configuration.original_config_do_not_use,
                      &config,
@@ -199,7 +199,7 @@ index 0f719341e2e778236c2681f4bf3799d378593357..79f38a4d892d9d59ea43016f15e3d044
                  );
              state.session_configuration.original_config_do_not_use = Arc::clone(&config);
              state.guardian_config_snapshots.clear();
-@@ -459,7 +460,7 @@ impl Session {
+@@ -509,7 +510,7 @@ impl Session {
 
  /// Equality permits a new verification request, never use of the old grant.
  /// The executor must still re-read its instructions and own MCP catalog.
@@ -208,7 +208,7 @@ index 0f719341e2e778236c2681f4bf3799d378593357..79f38a4d892d9d59ea43016f15e3d044
      let before = &current.config_layer_stack;
      let after = &next.config_layer_stack;
      let same_policy = match (before.cloud_config_binding(), after.cloud_config_binding()) {
-@@ -478,5 +479,30 @@ fn same_worker_inputs(current: &Config, next: &Config) -> bool {
+@@ -528,5 +529,30 @@ fn same_worker_inputs(current: &Config, next: &Config) -> bool {
          && current.runtime_feature_defaults == next.runtime_feature_defaults
          && before.requirements() == after.requirements()
          && before.requirements_toml() == after.requirements_toml()
@@ -590,7 +590,7 @@ index 40dcd8b3dd944cb50dc9bce6a5ce3c6b3ed5d9bf..98e1ecc45116262088be82b0ebb3b2fd
      refresh.invalidate(McpRefreshReason::RequestedWorkerVerified);
      assert!(refresh.permits_worker_retry(/*interrupted*/ false));
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index a5db22a33fa320ec5590a1dbc71a16d888ab0b3c..3b9b5c5ecd9e1cb895f5f35d396a079d5fd9fe3f 100644
+index 9b8e291ef0eac9e90cf0d12fa7d49d4399e0e246..37fd20f4ee933ebfba4292fefd3484ca505dcaac 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
 @@ -129,9 +129,18 @@ impl Session {

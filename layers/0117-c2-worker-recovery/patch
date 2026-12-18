@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 2d752abd97d3b8edd49629f9cbb3e846479a4b00..24809f1917a86c08a6f8db607b040f1fad473b34 100644
+index 6e71719efe1cd0cca03b3b40c3100924b38fd2bf..bb455fd19f7893e3feffc5aac6a4a743bf34af38 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -2038,6 +2038,7 @@ dependencies = [
@@ -11,10 +11,10 @@ index 2d752abd97d3b8edd49629f9cbb3e846479a4b00..24809f1917a86c08a6f8db607b040f1f
   "codex-message-board-mcp",
   "codex-protocol",
 diff --git a/codex-rs/codex-mcp/src/binding.rs b/codex-rs/codex-mcp/src/binding.rs
-index c3205be41cf431b865d6770ed389ec7652ff733d..d32839eb7abd768fa5c35af50c25718d69b506ae 100644
+index 018a9edbb447afda3df205969eb1efca31163548..4fed5d1d0a14e80885785f7b1691f88f561af1dc 100644
 --- a/codex-rs/codex-mcp/src/binding.rs
 +++ b/codex-rs/codex-mcp/src/binding.rs
-@@ -79,6 +79,114 @@ impl McpBinding {
+@@ -93,6 +93,114 @@ impl McpBinding {
          &self.config
      }
 
@@ -130,10 +130,10 @@ index c3205be41cf431b865d6770ed389ec7652ff733d..d32839eb7abd768fa5c35af50c25718d
          self.plugins_available
      }
 diff --git a/codex-rs/codex-mcp/src/binding_tests.rs b/codex-rs/codex-mcp/src/binding_tests.rs
-index 5e8959a89c7947bc62ca25bc30c4b2fff3531a52..424dbbd2e84ad1083bd122def365d253a0ce1b7d 100644
+index 1a1b398eefeda519e293ce1d1ee5b1fd167aa72e..29fa239ba06bdfb3b4f586767c643995aa5e1933 100644
 --- a/codex-rs/codex-mcp/src/binding_tests.rs
 +++ b/codex-rs/codex-mcp/src/binding_tests.rs
-@@ -39,6 +39,56 @@ use crate::tools::ToolInfo;
+@@ -40,6 +40,56 @@ use crate::tools::ToolInfo;
  const SERVER_NAME: &str = "docs";
  const TOOL_NAME: &str = "search";
 
@@ -267,10 +267,10 @@ index 5ac217bad6dd2de2da21116899d3fe05c0aa422d..c360728c24db4a4d62369d678978d4c5
          self.servers()
              .filter_map(|(key, server)| {
 diff --git a/codex-rs/codex-mcp/src/catalog_tests.rs b/codex-rs/codex-mcp/src/catalog_tests.rs
-index 3f9356645a0d624dc83c9604b913e6a727b783be..5352bc938bd51c04d738580bcb506e240e5dc8ae 100644
+index f1184d4e12fbaa1d492ee7d1bc40c8bff82a24e2..1ea88ddec2d3f85b38e7782d0fcc510bd00334f7 100644
 --- a/codex-rs/codex-mcp/src/catalog_tests.rs
 +++ b/codex-rs/codex-mcp/src/catalog_tests.rs
-@@ -68,6 +68,51 @@ fn server(url: &str) -> McpServerConfig {
+@@ -69,6 +69,51 @@ fn server(url: &str) -> McpServerConfig {
      }
  }
 
@@ -322,7 +322,7 @@ index 3f9356645a0d624dc83c9604b913e6a727b783be..5352bc938bd51c04d738580bcb506e24
  fn plugin(plugin_id: &str) -> McpPluginAttribution {
      McpPluginAttribution::new(plugin_id.to_string(), plugin_id.to_string())
  }
-@@ -681,6 +726,9 @@ fn selected_plugins_override_discovered_plugins_but_not_config() {
+@@ -682,6 +727,9 @@ fn selected_plugins_override_discovered_plugins_but_not_config() {
      let legacy = legacy.build();
      let rebuilt = legacy.to_builder().build();
      assert_eq!(rebuilt.servers().count(), 1);
@@ -333,19 +333,19 @@ index 3f9356645a0d624dc83c9604b913e6a727b783be..5352bc938bd51c04d738580bcb506e24
      assert_eq!(rebuilt.exposure().environment_id(&key), None);
      let mut restored = legacy.to_builder();
 diff --git a/codex-rs/codex-mcp/src/connection_manager.rs b/codex-rs/codex-mcp/src/connection_manager.rs
-index 9d10438aad29c24b2806276d3be241a4b2e21ff6..932fb67a40d7c8e424b8adaeaaeaee1c41463b47 100644
+index 19b15912a6e0916f3a942df211239b938fb4f554..948655ec4fc45e60fc7e3e3ddfaa2f6de15a1991 100644
 --- a/codex-rs/codex-mcp/src/connection_manager.rs
 +++ b/codex-rs/codex-mcp/src/connection_manager.rs
-@@ -483,6 +483,8 @@ impl McpConnectionSet {
+@@ -512,6 +512,8 @@ impl McpConnectionSet {
                  MAX_MCP_CATALOG_ITEMS
              };
              let metadata = McpServerMetadata::new(server_key.clone(), &server);
 +            let allow_host_auth_status = server.credential_policy()
 +                == crate::server::McpCredentialPolicy::HostFallbackAllowed;
              let configured_config = server.config().clone();
-             let protocol_mode = if matches!(
-                 &configured_config.transport,
-@@ -1179,6 +1181,7 @@ impl McpConnectionSet {
+             // Capture the session policy before server overrides or local stdio discovery.
+             let session_tags = discovery_tags(default_protocol_mode, &configured_config);
+@@ -1221,6 +1223,7 @@ impl McpConnectionSet {
                      let auth_state = match &outcome {
                          Err(error)
                              if error.is_authentication_required()
@@ -453,7 +453,7 @@ index 2bc36789b88c7a301305d600ffc0c0bba28fb9b0..5354a1aef4fd589f32f04a31b9f95221
              };
              let entry = McpAuthStatusEntry {
 diff --git a/codex-rs/codex-mcp/src/mcp/mod_tests.rs b/codex-rs/codex-mcp/src/mcp/mod_tests.rs
-index 583bc831daee141e09f4bc68e36baec56c6174eb..21db234d92695c0c4e51777b1c3d587c4bb33acd 100644
+index abaa2912a937f83e579514b552e807450ee59771..eacf4c3c7b03bee06fbacf3dafe480660fd5343e 100644
 --- a/codex-rs/codex-mcp/src/mcp/mod_tests.rs
 +++ b/codex-rs/codex-mcp/src/mcp/mod_tests.rs
 @@ -32,6 +32,36 @@ use std::path::PathBuf;
@@ -494,10 +494,10 @@ index 583bc831daee141e09f4bc68e36baec56c6174eb..21db234d92695c0c4e51777b1c3d587c
  async fn ema_auth_statuses_do_not_wait_for_account_refresh() -> anyhow::Result<()> {
      let home = tempfile::tempdir()?;
 diff --git a/codex-rs/codex-mcp/src/rmcp_client.rs b/codex-rs/codex-mcp/src/rmcp_client.rs
-index f57ab0af13b0851ff2c8e6bf839a498ec4ac8277..b4f34128afb5e5b1fd85a9d707e6d6ca72f92919 100644
+index 06ae769de6982f7b2eec42858acbd8f7917a81ce..dc3c42f03da61510e229d56f3332b16f7bcaf1f0 100644
 --- a/codex-rs/codex-mcp/src/rmcp_client.rs
 +++ b/codex-rs/codex-mcp/src/rmcp_client.rs
-@@ -1702,20 +1702,12 @@ pub(crate) async fn make_rmcp_client(
+@@ -1730,20 +1730,12 @@ pub(crate) async fn make_rmcp_client(
      let server_name = server_key.name();
      let config = server.config().clone();
      if server.credential_policy() == McpCredentialPolicy::ExecutorOnly {
@@ -523,7 +523,7 @@ index f57ab0af13b0851ff2c8e6bf839a498ec4ac8277..b4f34128afb5e5b1fd85a9d707e6d6ca
              )));
          }
      }
-@@ -1854,6 +1846,12 @@ pub(crate) async fn make_rmcp_client(
+@@ -1882,6 +1874,12 @@ pub(crate) async fn make_rmcp_client(
              bearer_token_env_var,
              ..
          } => {
@@ -536,7 +536,7 @@ index f57ab0af13b0851ff2c8e6bf839a498ec4ac8277..b4f34128afb5e5b1fd85a9d707e6d6ca
              let (runtime_auth_provider, runtime_context) = match runtime_auth_provider {
                  Some(provider) => {
                      let (provider, context) = provider.resolve(runtime_context, &url).await?;
-@@ -1930,7 +1928,11 @@ pub(crate) async fn make_rmcp_client(
+@@ -1958,7 +1956,11 @@ pub(crate) async fn make_rmcp_client(
                      server.credential_policy(),
                  )
                  .map_err(StartupOutcomeError::from)?
@@ -549,7 +549,7 @@ index f57ab0af13b0851ff2c8e6bf839a498ec4ac8277..b4f34128afb5e5b1fd85a9d707e6d6ca
                  (http_client, token)
              };
              let redirect_mode = if has_request_auth_provider || has_hook {
-@@ -1962,6 +1964,25 @@ pub(crate) async fn make_rmcp_client(
+@@ -1990,6 +1992,25 @@ pub(crate) async fn make_rmcp_client(
      }
  }
 
@@ -612,7 +612,7 @@ index 09f922eeaf6e94baddb05f5d6de225e69e8479c1..9d06ff565a03839c7ab8800c8c5e714a
  fn executor_credentials_reject_host_fallback_for_arbitrary_environment_names() {
      for env_var in ["PATH", "MCP_UNPROTECTED_TEST_TOKEN"] {
 diff --git a/codex-rs/codex-mcp/src/runtime.rs b/codex-rs/codex-mcp/src/runtime.rs
-index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a3013efe691 100644
+index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16256e5e3a 100644
 --- a/codex-rs/codex-mcp/src/runtime.rs
 +++ b/codex-rs/codex-mcp/src/runtime.rs
 @@ -59,6 +59,7 @@ use tracing::warn;
@@ -621,9 +621,9 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
  use crate::McpServerKey;
 +use crate::McpServerRegistration;
  use crate::binding::McpBinding;
+ use crate::binding::McpBindingCatalog;
  use crate::binding::PreparedMcpCall;
- use crate::client_tool_catalog::CodexAppsToolSnapshot;
-@@ -151,6 +152,8 @@ pub struct McpRuntime {
+@@ -156,6 +157,8 @@ pub struct McpRuntime {
      current: ArcSwap<PublishedMcpRuntime>,
      // This mutex is held only through synchronous publication, never network I/O or call drain.
      catalog_publication: Mutex<u64>,
@@ -632,7 +632,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
      // Old bindings keep leases alive after publication; cancellation alone does not release them.
      superseded_connections: Mutex<Vec<Weak<McpConnectionSet>>>,
      event_stream_cancellation: Mutex<EventStreamCancellation>,
-@@ -162,6 +165,8 @@ pub struct McpRuntime {
+@@ -167,6 +170,8 @@ pub struct McpRuntime {
      session_routes: Mutex<McpRuntimeRouteRegistry>,
      #[cfg(test)]
      publication_pauses: Mutex<HashMap<String, Arc<RuntimePublicationPause>>>,
@@ -641,7 +641,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
  }
 
  /// Holds a test publication after candidate construction and before its atomic commit.
-@@ -230,6 +235,9 @@ struct PublishedMcpRuntime {
+@@ -236,6 +241,9 @@ struct PublishedMcpRuntime {
      ready_selected_capability_roots: Vec<SelectedCapabilityRoot>,
      environment_selections: Arc<[TurnEnvironmentSelection]>,
      ready_environments: HashMap<String, Arc<Environment>>,
@@ -651,7 +651,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
      /// Prevents shutdown from racing with runtime-owned binding cache updates.
      shutting_down: AtomicBool,
      cached_binding: Mutex<Option<CachedMcpBinding>>,
-@@ -326,6 +334,23 @@ impl Drop for McpReconnectGuard<'_> {
+@@ -333,6 +341,23 @@ impl Drop for McpReconnectGuard<'_> {
  #[derive(Clone)]
  pub(crate) struct McpPublicationGate {
      published: Option<watch::Receiver<bool>>,
@@ -675,7 +675,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
  }
 
  impl McpPublicationGate {
-@@ -335,12 +360,18 @@ impl McpPublicationGate {
+@@ -342,12 +367,18 @@ impl McpPublicationGate {
              publish,
              Self {
                  published: Some(published),
@@ -695,7 +695,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
      }
 
      pub(crate) async fn wait(mut self) -> bool {
-@@ -349,23 +380,92 @@ impl McpPublicationGate {
+@@ -356,23 +387,92 @@ impl McpPublicationGate {
          };
          loop {
              if *published.borrow() {
@@ -789,7 +789,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
      }
 
      /// Creates a runtime with no configured servers.
-@@ -388,10 +488,15 @@ impl McpRuntime {
+@@ -396,10 +496,15 @@ impl McpRuntime {
                  ready_selected_capability_roots: Vec::new(),
                  environment_selections: Arc::default(),
                  ready_environments: HashMap::new(),
@@ -805,7 +805,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
              superseded_connections: Mutex::default(),
              event_stream_cancellation: Mutex::new(EventStreamCancellation {
                  event_server_available: false,
-@@ -405,6 +510,8 @@ impl McpRuntime {
+@@ -413,6 +518,8 @@ impl McpRuntime {
              ema_auth: Arc::new(OnceLock::new()),
              #[cfg(test)]
              publication_pauses: Mutex::default(),
@@ -814,7 +814,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
              session_routes: Mutex::new(McpRuntimeRouteRegistry::new(&session_route)),
          }
      }
-@@ -469,7 +576,25 @@ impl McpRuntime {
+@@ -477,7 +584,25 @@ impl McpRuntime {
      }
 
      /// Reconciles configured servers and publishes their immutable runtime snapshot.
@@ -841,7 +841,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
          let mut reconnect = McpReconnectGuard {
              pending: &self.reconnect_pending,
              claimed: self.reconnect_pending.swap(false, Ordering::AcqRel),
-@@ -477,12 +602,17 @@ impl McpRuntime {
+@@ -485,12 +610,17 @@ impl McpRuntime {
          if reconnect.claimed {
              input.connection_pool_mode = McpConnectionPoolMode::Replace;
          }
@@ -863,7 +863,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
      }
 
      /// Starts fresh connections and returns their complete, refreshed Apps catalog.
-@@ -511,15 +641,23 @@ impl McpRuntime {
+@@ -531,15 +661,23 @@ impl McpRuntime {
      }
 
      async fn publish(&self, input: McpRuntimeInput, reuse_previous: bool) -> bool {
@@ -896,7 +896,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
          loop {
              if input.startup_cancellation_token.is_cancelled() {
                  return false;
-@@ -578,6 +716,13 @@ impl McpRuntime {
+@@ -598,6 +736,13 @@ impl McpRuntime {
              });
          }
          let (publish, publication_gate) = McpPublicationGate::pending();
@@ -910,10 +910,10 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
          let startup_cancellation_token = input.startup_cancellation_token.clone();
          #[cfg(test)]
          let test_submit_id = input.submit_id.clone();
-@@ -608,6 +753,12 @@ impl McpRuntime {
-         let ready_selected_capability_roots = input.ready_selected_capability_roots.clone();
-         let environment_selections = Arc::clone(&input.runtime_context.environment_selections);
-         let ready_environments = input.runtime_context.ready_environments.clone();
+@@ -633,6 +778,12 @@ impl McpRuntime {
+         } else {
+             Some(Arc::new(input.clone()))
+         };
 +        let resolved_environment_selections = input
 +            .runtime_context
 +            .resolved_environment_selections
@@ -923,7 +923,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
          // Keep MCP startup state out of the caller's nested session-initialization future.
          let connections = Arc::new(
              Box::pin(McpConnectionSet::new(
-@@ -644,6 +795,9 @@ impl McpRuntime {
+@@ -670,6 +821,9 @@ impl McpRuntime {
              ready_selected_capability_roots,
              environment_selections,
              ready_environments,
@@ -933,7 +933,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
              shutting_down: AtomicBool::new(false),
              cached_binding: Mutex::new(None),
          });
-@@ -869,6 +1023,13 @@ impl McpRuntime {
+@@ -925,6 +1079,13 @@ impl McpRuntime {
          current.auth_matches(auth) && !current.connections.needs_request_auth_refresh()
      }
 
@@ -947,7 +947,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
      pub(crate) fn auth_cache_key_for_server(
          &self,
          server: &str,
-@@ -976,6 +1137,64 @@ impl McpRuntime {
+@@ -1032,6 +1193,64 @@ impl McpRuntime {
          self.current.load().config.clone()
      }
 
@@ -1012,7 +1012,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
      pub fn current_ready_selected_capability_roots(&self) -> Vec<SelectedCapabilityRoot> {
          self.current.load().ready_selected_capability_roots.clone()
      }
-@@ -1385,6 +1604,7 @@ impl McpRuntime {
+@@ -1441,6 +1660,7 @@ impl McpRuntime {
      }
 
      pub async fn shutdown(&self) {
@@ -1020,7 +1020,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
          let (current, session_routes, superseded) = {
              let mut registry = self
                  .session_routes
-@@ -1440,6 +1660,11 @@ pub struct McpRuntimeContext {
+@@ -1496,6 +1716,11 @@ pub struct McpRuntimeContext {
      environment_manager: Arc<EnvironmentManager>,
      environment_selections: Arc<[TurnEnvironmentSelection]>,
      ready_environments: HashMap<String, Arc<Environment>>,
@@ -1032,7 +1032,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
      local_process_cwd: PathBuf,
      local_http_client: Arc<dyn HttpClient>,
  }
-@@ -1499,6 +1724,11 @@ impl McpRuntimeContext {
+@@ -1555,6 +1780,11 @@ impl McpRuntimeContext {
              environment_manager,
              environment_selections: Arc::default(),
              ready_environments: HashMap::new(),
@@ -1044,7 +1044,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
              local_process_cwd,
              local_http_client,
          }
-@@ -1521,6 +1751,41 @@ impl McpRuntimeContext {
+@@ -1577,6 +1807,41 @@ impl McpRuntimeContext {
          self
      }
 
@@ -1086,7 +1086,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
      pub(crate) fn local_process_cwd(&self) -> PathBuf {
          self.local_process_cwd.clone()
      }
-@@ -1572,10 +1837,25 @@ impl McpRuntimeContext {
+@@ -1628,10 +1893,25 @@ impl McpRuntimeContext {
              ));
          }
 
@@ -1113,7 +1113,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
              .or_else(|| {
                  self.environment_manager
                      .get_environment(&config.environment_id)
-@@ -1782,6 +2062,9 @@ mod tests {
+@@ -1840,6 +2120,9 @@ mod tests {
              ready_selected_capability_roots: Vec::new(),
              environment_selections: Arc::default(),
              ready_environments: HashMap::new(),
@@ -1123,7 +1123,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
              shutting_down: AtomicBool::new(false),
              cached_binding: Mutex::new(None),
          });
-@@ -1878,6 +2161,9 @@ mod tests {
+@@ -1973,6 +2256,9 @@ mod tests {
              ready_selected_capability_roots: Vec::new(),
              environment_selections: Arc::default(),
              ready_environments: HashMap::new(),
@@ -1133,7 +1133,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
              shutting_down: AtomicBool::new(false),
              cached_binding: Mutex::new(None),
          });
-@@ -1932,6 +2218,9 @@ mod tests {
+@@ -2027,6 +2313,9 @@ mod tests {
              ready_selected_capability_roots: Vec::new(),
              environment_selections: Arc::default(),
              ready_environments: HashMap::new(),
@@ -1143,7 +1143,7 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
              shutting_down: AtomicBool::new(false),
              cached_binding: Mutex::new(None),
          });
-@@ -1984,6 +2273,9 @@ mod tests {
+@@ -2079,6 +2368,9 @@ mod tests {
              ready_selected_capability_roots: Vec::new(),
              environment_selections: Arc::default(),
              ready_environments: HashMap::new(),
@@ -1154,10 +1154,10 @@ index e8cfb2dfc09cbe2431de83263de9b1e876f28739..c65e9283565840b387333f118bd51a30
              cached_binding: Mutex::new(None),
          });
 diff --git a/codex-rs/codex-mcp/src/runtime/apps_tool_refresh_tests.rs b/codex-rs/codex-mcp/src/runtime/apps_tool_refresh_tests.rs
-index 3010b11aae40dd6e4771cb8cdaadf70791c4b93d..1eb7fc80471ae6e9977364b99b11b74f64ca9549 100644
+index 81f9e0e52715c6cc0011eed57e21b4293bc1a0a4..e5ae9041d04bd9724d24bd41c4f016e44b631f2d 100644
 --- a/codex-rs/codex-mcp/src/runtime/apps_tool_refresh_tests.rs
 +++ b/codex-rs/codex-mcp/src/runtime/apps_tool_refresh_tests.rs
-@@ -50,6 +50,8 @@ async fn stale_apps_refresh_does_not_publish() -> anyhow::Result<()> {
+@@ -51,6 +51,8 @@ async fn stale_apps_refresh_does_not_publish() -> anyhow::Result<()> {
          ready_selected_capability_roots: Vec::new(),
          environment_selections: Arc::default(),
          ready_environments: HashMap::new(),
@@ -1167,7 +1167,7 @@ index 3010b11aae40dd6e4771cb8cdaadf70791c4b93d..1eb7fc80471ae6e9977364b99b11b74f
          cached_binding: Mutex::new(None),
      }));
 diff --git a/codex-rs/codex-mcp/src/runtime_shared_connection_tests.rs b/codex-rs/codex-mcp/src/runtime_shared_connection_tests.rs
-index 3e4558bebaece94904b1ba853abc552ea1cef306..29118f7017d4445930b5b94a13464c4b91b4dda5 100644
+index a08caf6abdb8504d778756b888816d15d0926284..ba9aaf502bd87a10329a40d1a521a66e98818811 100644
 --- a/codex-rs/codex-mcp/src/runtime_shared_connection_tests.rs
 +++ b/codex-rs/codex-mcp/src/runtime_shared_connection_tests.rs
 @@ -10,6 +10,102 @@ use pretty_assertions::assert_eq;
@@ -1478,7 +1478,7 @@ index 3e4558bebaece94904b1ba853abc552ea1cef306..29118f7017d4445930b5b94a13464c4b
  #[tokio::test]
  async fn superseded_and_cancelled_publications_never_replace_the_current_runtime() {
      let home = tempfile::tempdir().unwrap();
-@@ -398,6 +685,8 @@ async fn forced_refresh_replaces_pending_connection_without_interrupting_other_c
+@@ -399,6 +686,8 @@ async fn forced_refresh_replaces_pending_connection_without_interrupting_other_c
          ready_selected_capability_roots: Vec::new(),
          environment_selections: Arc::default(),
          ready_environments: HashMap::new(),
@@ -1488,10 +1488,10 @@ index 3e4558bebaece94904b1ba853abc552ea1cef306..29118f7017d4445930b5b94a13464c4b
          cached_binding: Mutex::new(None),
      }));
 diff --git a/codex-rs/codex-mcp/src/server.rs b/codex-rs/codex-mcp/src/server.rs
-index 0a8b973060f75b7efb5f274a23f3df50580a0994..5c9e3dff25d5227bcad8e3797530b49db76d8f85 100644
+index fdf7e443464d7847ef028b5f6530b8d32345e684..995a3c4803336139cced91f3b5e56955f6825489 100644
 --- a/codex-rs/codex-mcp/src/server.rs
 +++ b/codex-rs/codex-mcp/src/server.rs
-@@ -259,6 +259,7 @@ impl McpServerConnectionIdentity {
+@@ -261,6 +261,7 @@ impl McpServerConnectionIdentity {
                  .all(|byte| byte == b'\t' || (byte >= b' ' && byte != 0x7f))
          };
          let stored_oauth_url = if runtime_auth_provider.is_none()
@@ -3398,7 +3398,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
      let retained = PermissionProfileSnapshot::legacy(
          live.permission_profile()
 diff --git a/codex-rs/core/src/mcp.rs b/codex-rs/core/src/mcp.rs
-index 256b54432e3bfe4bc5fdfbe625c756a415d5815c..778025502d951a0e54d6947893f6763782af0b23 100644
+index b36f0764dcfe72ac2c746287172f97f60acfbba7..b7b1bd4530f0d3a20940663ff937573ed1dc2dd5 100644
 --- a/codex-rs/core/src/mcp.rs
 +++ b/codex-rs/core/src/mcp.rs
 @@ -56,6 +56,16 @@ pub(crate) struct McpRuntimeProjection {
@@ -3447,7 +3447,7 @@ index 256b54432e3bfe4bc5fdfbe625c756a415d5815c..778025502d951a0e54d6947893f67637
              };
          }
          let plugins_config = &config.plugins;
-@@ -598,6 +623,8 @@ impl McpManager {
+@@ -597,6 +622,8 @@ impl McpManager {
              config: mcp_config,
              ready_selected_capability_roots: Vec::new(),
              plugins_available,
@@ -3612,7 +3612,7 @@ index aafd6d2f0b59c9a1ac02504615fb2684efdaddf7..2318149fcb3b03edc0a0c256bd13a4f6
          }
          self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index c4d501044f784f135d27a9362ea73675667048b5..1b067042d37f366a77ddda5fcc0bb241dd557ea2 100644
+index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db10dcf141 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
 @@ -1,6 +1,7 @@
@@ -3758,7 +3758,7 @@ index c4d501044f784f135d27a9362ea73675667048b5..1b067042d37f366a77ddda5fcc0bb241
      }
 
      fn finish_mcp_refresh(&self, mut refresh: McpRefreshInvalidationGuard<'_>) {
-@@ -990,6 +1032,7 @@ impl Session {
+@@ -1001,6 +1043,7 @@ impl Session {
              }
              state.session_configuration.original_config_do_not_use = Arc::new(config);
          }
@@ -3766,7 +3766,7 @@ index c4d501044f784f135d27a9362ea73675667048b5..1b067042d37f366a77ddda5fcc0bb241
          // Claim after config mutation, before capturing the state this forced refresh handles.
          let refresh_invalidation = self
              .mcp_refresh
-@@ -1019,7 +1062,7 @@ impl Session {
+@@ -1030,7 +1073,7 @@ impl Session {
              )
              .await;
          let desired = self.latest_mcp_desired_state(auth, environments).await;
@@ -3775,7 +3775,7 @@ index c4d501044f784f135d27a9362ea73675667048b5..1b067042d37f366a77ddda5fcc0bb241
              &desired,
              self.host_mcp_projection_with_roots(
                  &desired,
-@@ -1028,12 +1071,20 @@ impl Session {
+@@ -1039,12 +1082,20 @@ impl Session {
                  /*captured_executor_discovery_v2*/ None,
              )
              .boxed(),
@@ -4028,7 +4028,7 @@ index cf248c0c243a55df22d14eb86868946886e4dc72..f44846e8173c13e2ab473e679194838c
          self.gate.close();
      }
 diff --git a/codex-rs/core/src/session/mcp_runtime.rs b/codex-rs/core/src/session/mcp_runtime.rs
-index 5b2036a325c05b99f361003f170df4b5958f042d..a4e87713719d8d0dbc97fd78b9d95f0bb05fedab 100644
+index ea4e7b6ffcab42e5e5129e0c9e0d0eef285f9e73..3a8b3eb970490faa1e594993465f698a788e566b 100644
 --- a/codex-rs/core/src/session/mcp_runtime.rs
 +++ b/codex-rs/core/src/session/mcp_runtime.rs
 @@ -34,6 +34,80 @@ pub(super) struct McpDesiredState {
@@ -4117,7 +4117,7 @@ index 5b2036a325c05b99f361003f170df4b5958f042d..a4e87713719d8d0dbc97fd78b9d95f0b
          environments: &'a TurnEnvironmentSnapshot,
          projection_future: BoxFuture<'a, McpRuntimeProjection>,
 -    ) -> BoxFuture<'a, McpRuntimeProjection> {
--        if self.isolation == codex_extension_api::SessionIsolation::Isolated
+-        if self.isolation != codex_extension_api::SessionIsolation::Inherit
 -            || self
 -                .services
 -                .mcp_thread_init
@@ -4143,7 +4143,7 @@ index 5b2036a325c05b99f361003f170df4b5958f042d..a4e87713719d8d0dbc97fd78b9d95f0b
 -                self.discover_selected_environment_mcp_servers(environments, timeout_start_future)
 -            );
 +            let skip_executor_discovery = self.isolation
-+                == codex_extension_api::SessionIsolation::Isolated
++                != codex_extension_api::SessionIsolation::Inherit
 +                || self
 +                    .services
 +                    .mcp_thread_init
@@ -4670,10 +4670,10 @@ index 5b2036a325c05b99f361003f170df4b5958f042d..a4e87713719d8d0dbc97fd78b9d95f0b
              runtime_context.apps_discovery_model = Some(desired.model.clone());
          }
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 959d9b5509eeefcbf73e9363a2a982ecb51ed6e1..69ccab8faac668a19fc98d1ede0982c02909062a 100644
+index eef4380ae7015a356feb56b79a5c5c29b7e7e7bf..2c7a91013fe10a603f1855fcc0c4bed40aae6fd8 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3367,6 +3367,11 @@ impl Session {
+@@ -3396,6 +3396,11 @@ impl Session {
                  &updated.default_secondary_environments,
              );
              let updated_defaults = updated.inferred_environment_config();
@@ -4685,7 +4685,7 @@ index 959d9b5509eeefcbf73e9363a2a982ecb51ed6e1..69ccab8faac668a19fc98d1ede0982c0
              if state
                  .session_configuration
                  .default_secondary_environments
-@@ -3377,14 +3382,19 @@ impl Session {
+@@ -3406,14 +3411,19 @@ impl Session {
                          DefaultSecondaryEnvironment::InitiallyUnavailable(_)
                      )
                  })
@@ -4707,7 +4707,7 @@ index 959d9b5509eeefcbf73e9363a2a982ecb51ed6e1..69ccab8faac668a19fc98d1ede0982c0
                      }
                  }
              }
-@@ -6298,6 +6308,7 @@ impl Session {
+@@ -6390,6 +6400,7 @@ impl Session {
              executor_hook_sources,
              mcp,
              required_mcp_servers: required_servers.to_vec(),
@@ -4736,7 +4736,7 @@ index 71f651a088fe7e1bc667f0b18545d42a39fa215b..3f750f08115f33b82d596e8b06667b1e
      pub(crate) dynamic_tools: Arc<[DynamicToolSpec]>,
      /// The finalized tool plan advertised and executed for this exact sampling request.
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 34f82bc554f072ff1f20f7db5e321833087fb9e7..80c0c9ad1e1e77546a41852e705047d61825380b 100644
+index 113bbc7427c917666454e37b48e6a7b1ed1fe7a0..891089e06e7aa3e437cca88c60fff5d0ec001fca 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -13,6 +13,9 @@ mod compaction_replay_tests;
@@ -4794,10 +4794,10 @@ index 34f82bc554f072ff1f20f7db5e321833087fb9e7..80c0c9ad1e1e77546a41852e705047d6
      let (tx_event, _rx_event) = async_channel::unbounded();
      let codex_home = tempfile::tempdir().expect("create temp dir");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 87a6ad768c8fffc16e0012f01e00a22c2baccc75..f05dd647f7fd03614ab58f076eaaeee9b37310ce 100644
+index 03650430b7fa89941ac81205134c88b68da1ef14..a3e60407a0da384580a449ada681d98a9f1a847e 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -735,18 +735,29 @@ struct RootStartupPause {
+@@ -737,18 +737,29 @@ struct RootStartupPause {
      release: tokio::sync::Notify,
  }
 
@@ -4828,7 +4828,7 @@ index 87a6ad768c8fffc16e0012f01e00a22c2baccc75..f05dd647f7fd03614ab58f076eaaeee9
  }
 
  /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
-@@ -814,8 +825,11 @@ impl StartThreadOptions {
+@@ -835,8 +846,11 @@ impl StartThreadOptions {
                  cold_resume: false,
                  defer_registry_secondaries: implicit_selection,
                  capture_missing_secondaries: false,
@@ -4840,7 +4840,7 @@ index 87a6ad768c8fffc16e0012f01e00a22c2baccc75..f05dd647f7fd03614ab58f076eaaeee9
              });
      }
 
-@@ -924,9 +938,12 @@ impl StartThreadOptions {
+@@ -945,9 +959,12 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: true,
                  defer_registry_secondaries,
@@ -4854,7 +4854,7 @@ index 87a6ad768c8fffc16e0012f01e00a22c2baccc75..f05dd647f7fd03614ab58f076eaaeee9
              });
          Ok(())
      }
-@@ -3160,8 +3177,11 @@ impl ThreadManager {
+@@ -3271,8 +3288,11 @@ impl ThreadManager {
                      cold_resume: true,
                      defer_registry_secondaries: defer_implicit_secondaries,
                      capture_missing_secondaries: defer_implicit_secondaries,
@@ -6001,7 +6001,7 @@ index 90b26eed1949e876860eb376042807ef2a172132..5f1f9ffcd04a150ed5ef822edefc1178
      fn dropping_capture_removes_pending_watch() {
          let registry = Registry::default();
 diff --git a/codex-rs/exec-server/src/environment_config.rs b/codex-rs/exec-server/src/environment_config.rs
-index ee5b63c5923097f1377bbdd59a70ea5d524201c0..463d29213139eb0b6c144bca5f2c98b0fd2f820c 100644
+index 5bd6987507929d920bd8fc63d11e164b58a99724..690c0143670cb5284546dd57e81dfcf8c53fe553 100644
 --- a/codex-rs/exec-server/src/environment_config.rs
 +++ b/codex-rs/exec-server/src/environment_config.rs
 @@ -1,4 +1,6 @@
@@ -6011,7 +6011,7 @@ index ee5b63c5923097f1377bbdd59a70ea5d524201c0..463d29213139eb0b6c144bca5f2c98b0
  use std::sync::Arc;
  use std::sync::Weak;
 
-@@ -162,7 +164,73 @@ impl Environment {
+@@ -172,7 +174,73 @@ impl Environment {
          })
      }
 
@@ -6086,7 +6086,7 @@ index ee5b63c5923097f1377bbdd59a70ea5d524201c0..463d29213139eb0b6c144bca5f2c98b0
      pub async fn discover_http_mcp_servers(
          &self,
          cwd: PathUri,
-@@ -172,7 +240,7 @@ impl Environment {
+@@ -182,7 +250,7 @@ impl Environment {
          // An unusable combined response must not prevent an MCP-only read.
          if reuse_cached_inputs
              && let Some(inputs) = self.cached_mcp_inputs(&cwd)
@@ -6095,7 +6095,7 @@ index ee5b63c5923097f1377bbdd59a70ea5d524201c0..463d29213139eb0b6c144bca5f2c98b0
                  &inputs.config,
                  inputs.info.capabilities.http_header_env_vars,
              )
-@@ -180,6 +248,17 @@ impl Environment {
+@@ -190,6 +258,17 @@ impl Environment {
              return Ok(servers);
          }
 
@@ -6113,7 +6113,7 @@ index ee5b63c5923097f1377bbdd59a70ea5d524201c0..463d29213139eb0b6c144bca5f2c98b0
          let request = async {
              let capabilities = self.info().await?.capabilities;
              if !capabilities.environment_config_read {
-@@ -196,7 +275,7 @@ impl Environment {
+@@ -206,7 +285,7 @@ impl Environment {
          let (response, http_header_env_vars) =
              mcp_discovery_with_timeout(request, timeout_start).await?;
          let Some(response) = response else {
@@ -6122,7 +6122,7 @@ index ee5b63c5923097f1377bbdd59a70ea5d524201c0..463d29213139eb0b6c144bca5f2c98b0
          };
          Self::resolve_http_mcp_servers(&response, http_header_env_vars)
      }
-@@ -204,7 +283,7 @@ impl Environment {
+@@ -214,7 +293,7 @@ impl Environment {
      fn resolve_http_mcp_servers(
          response: &EnvironmentConfigReadResponse,
          http_header_env_vars: bool,
@@ -6131,7 +6131,7 @@ index ee5b63c5923097f1377bbdd59a70ea5d524201c0..463d29213139eb0b6c144bca5f2c98b0
          // Combined reads also contain policy fields. Compose only the MCP requirements,
          // preserving an explicitly empty allowlist.
          let mut requirements = Vec::new();
-@@ -242,19 +321,15 @@ impl Environment {
+@@ -252,19 +331,15 @@ impl Environment {
              .get("mcp_servers")
              .cloned()
              .unwrap_or_else(|| toml::Value::Table(toml::map::Map::new()));
@@ -6154,7 +6154,7 @@ index ee5b63c5923097f1377bbdd59a70ea5d524201c0..463d29213139eb0b6c144bca5f2c98b0
              .into_iter()
              .map(|(name, mut server)| {
                  if let Some(requirements) = requirements.as_ref()
-@@ -270,7 +345,163 @@ impl Environment {
+@@ -280,7 +355,163 @@ impl Environment {
                  }
                  (name, server)
              })
@@ -7813,10 +7813,10 @@ index c7ed609e0ae74b8793d90bc0cdabb3453ee34b64..4875f7c7ecd1e4f1e990c1f3d3269d79
  codex-message-board-mcp = { workspace = true }
  codex-protocol = { workspace = true }
 diff --git a/codex-rs/ext/agent-message-board/src/mcp.rs b/codex-rs/ext/agent-message-board/src/mcp.rs
-index 436353a194cca9317eed2ce399511c4c755ade28..d54b1a7927dd781fd1a15110180d418ac8641031 100644
+index 663d1ad26a9438d1af869df0a81b1c395fed246c..b8b55a803f4249a114007c2470bbf2d6730a39eb 100644
 --- a/codex-rs/ext/agent-message-board/src/mcp.rs
 +++ b/codex-rs/ext/agent-message-board/src/mcp.rs
-@@ -35,6 +35,37 @@ pub struct McpBoards {
+@@ -35,6 +35,38 @@ pub struct McpBoards {
  struct Binding(Arc<OnceCell<LocalServer>>);
  struct PendingMcpRefresh;
 
@@ -7829,6 +7829,7 @@ index 436353a194cca9317eed2ce399511c4c755ade28..d54b1a7927dd781fd1a15110180d418a
 +            http_headers: Some([("Authorization".into(), authorization.into())].into()),
 +            env_http_headers: None,
 +            http_headers_helper: None,
++            http_headers_helper_env_vars: None,
 +        },
 +        auth: Default::default(),
 +        environment_id: DEFAULT_MCP_SERVER_ENVIRONMENT_ID.into(),
@@ -7854,7 +7855,7 @@ index 436353a194cca9317eed2ce399511c4c755ade28..d54b1a7927dd781fd1a15110180d418a
  impl McpBoards {
      pub async fn open(
          &self,
-@@ -93,6 +124,29 @@ impl<C: Sync> McpServerContributor<C> for McpBoards {
+@@ -93,6 +125,29 @@ impl<C: Sync> McpServerContributor<C> for McpBoards {
          "agent_message_board_mcp"
      }
 
@@ -7884,7 +7885,7 @@ index 436353a194cca9317eed2ce399511c4c755ade28..d54b1a7927dd781fd1a15110180d418a
      fn contribute<'a>(
          &'a self,
          context: McpServerContributionContext<'a, C>,
-@@ -107,40 +161,13 @@ impl<C: Sync> McpServerContributor<C> for McpBoards {
+@@ -107,40 +162,12 @@ impl<C: Sync> McpServerContributor<C> for McpBoards {
              let Some(server) = binding.0.get() else {
                  return Vec::new();
              };
@@ -7892,8 +7893,8 @@ index 436353a194cca9317eed2ce399511c4c755ade28..d54b1a7927dd781fd1a15110180d418a
 +            let Some(config) = board_server_config(server) else {
                  return Vec::new();
              };
--            vec![McpServerContribution::set(
--                "codex_message_board".into(),
+             vec![McpServerContribution::set(
+                 "codex_message_board".into(),
 -                Box::new(McpServerConfig {
 -                    transport: McpServerTransportConfig::StreamableHttp {
 -                        url: server.url().into(),
@@ -7912,6 +7913,7 @@ index 436353a194cca9317eed2ce399511c4c755ade28..d54b1a7927dd781fd1a15110180d418a
 -                    tool_input_schema_max_bytes: None,
 -                    omit_tools_from: None,
 -                    disabled_reason: None,
+-                    upstream_url: None,
 -                    startup_timeout_sec: None,
 -                    tool_timeout_sec: None,
 -                    default_tools_approval_mode: Some(AppToolApproval::Approve),
@@ -7922,14 +7924,10 @@ index 436353a194cca9317eed2ce399511c4c755ade28..d54b1a7927dd781fd1a15110180d418a
 -                    oauth_resource: None,
 -                    tools: HashMap::new(),
 -                }),
--            )]
-+            vec![McpServerContribution::Set {
-+                name: "codex_message_board".into(),
-+                config: Box::new(config),
-+            }]
++                Box::new(config),
+             )]
          })
      }
- }
 diff --git a/codex-rs/ext/extension-api/src/contributors.rs b/codex-rs/ext/extension-api/src/contributors.rs
 index eedb3cd2c63ea05a9ff72723e7d8e2d5dbc33005..9c92c3d5e972fbbb38437eb72fb0e8fe49892c15 100644
 --- a/codex-rs/ext/extension-api/src/contributors.rs
@@ -8008,7 +8006,7 @@ index 9d39c881a796f0117b52df7306e0ff8912151caa..d6a6e9afe00491d8fd2cd299edb0d5e0
      pub fn auth_change_state_for(&self, expected: &CodexAuth) -> Option<AuthChangeState> {
          let cached = self.inner.read().ok()?;
 diff --git a/codex-rs/rmcp-client/src/rmcp_client.rs b/codex-rs/rmcp-client/src/rmcp_client.rs
-index d6e9dd5d71418a320f10b0112cf88c7e3c67eef5..ecc2198c830384d8bf7e3cc72f7b43a34b3554c5 100644
+index 5403e07d61521880f97844af906b05af26f489fb..fa2e9e8dc766877c3f8839ce5cc63e980e5595e1 100644
 --- a/codex-rs/rmcp-client/src/rmcp_client.rs
 +++ b/codex-rs/rmcp-client/src/rmcp_client.rs
 @@ -217,6 +217,8 @@ pub enum StreamableHttpBearerToken {

@@ -269,10 +269,10 @@ index cbdcce0e6d9accc2748784a88dd1cf468506407b..00a47ecf4522221299c01b57d293d728
  mod ema_account;
  mod ema_auth;
 diff --git a/codex-rs/codex-mcp/src/rmcp_client.rs b/codex-rs/codex-mcp/src/rmcp_client.rs
-index 5bafe21f26ea6fbae1c5e12db29120b15d317e74..23736c904fa31179110d297c8396cafedd874e4d 100644
+index 300919ac1bc416ea54de9d9c66b24ffd2a3d1a0c..4f46c586aff1ada5f935edddb8c8c4ea9c589262 100644
 --- a/codex-rs/codex-mcp/src/rmcp_client.rs
 +++ b/codex-rs/codex-mcp/src/rmcp_client.rs
-@@ -1948,6 +1948,11 @@ pub(crate) async fn make_rmcp_client(
+@@ -1976,6 +1976,11 @@ pub(crate) async fn make_rmcp_client(
                  StreamableHttpRedirectMode::Disabled
              } else if server.is_agent_plugin() {
                  StreamableHttpRedirectMode::AgentPluginV1
@@ -438,10 +438,10 @@ index 131c7e70290e0b0f08157573ba123a40a75e6f2b..85911b2d96ba3ef9531254cae915368b
          HttpRedirectPolicy::Stop
      } else {
 diff --git a/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs b/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs
-index 0bd148b3cb9b9162b805694a1ab53678869c0c74..1f1a95b626b4468b0fcf264db5af301894d7b012 100644
+index e2cea50c083b415efd974d93c1397fca683209dd..d62f3465e7d3b7b5b7caa2ace3d3477dbc7e2f03 100644
 --- a/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs
 +++ b/codex-rs/rmcp-client/tests/mcp_2026_discovery.rs
-@@ -1665,15 +1665,11 @@ async fn modern_mode_falls_back_for_plain_404_and_405_discovery_responses() -> a
+@@ -1696,15 +1696,11 @@ async fn modern_mode_falls_back_for_plain_404_and_405_discovery_responses() -> a
 
  #[tokio::test]
  async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Result<()> {
@@ -462,7 +462,7 @@ index 0bd148b3cb9b9162b805694a1ab53678869c0c74..1f1a95b626b4468b0fcf264db5af3018
      ] {
          let server = MockServer::start().await;
 
-@@ -1689,7 +1685,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
+@@ -1720,7 +1716,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
                  response.set_body_json(json!({
                      "jsonrpc": "2.0",
                      "id": body["id"],
@@ -471,7 +471,7 @@ index 0bd148b3cb9b9162b805694a1ab53678869c0c74..1f1a95b626b4468b0fcf264db5af3018
                  }))
              })
              .expect(1)
-@@ -1701,7 +1697,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
+@@ -1732,7 +1728,7 @@ async fn modern_discovery_rejection_does_not_downgrade_to_legacy() -> anyhow::Re
              .await
              .expect_err("modern discovery errors must not silently downgrade");
          assert!(

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index a575e16a5769204896a2c2dcc56b338320010f1e..ab16841a412c47f6d9da0c3d901a0c5e20bae4df 100644
+index 69f24410bc3ae4da57b0980858923e9790c16e0c..2a59b5565369ab5ee82808dcd84db06f97a4875f 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -5669,7 +5669,10 @@ impl ThreadRequestProcessor {
+@@ -5700,7 +5700,10 @@ impl ThreadRequestProcessor {
              .lock()
              .await
              .contains(&thread_id);
@@ -14,7 +14,7 @@ index a575e16a5769204896a2c2dcc56b338320010f1e..ab16841a412c47f6d9da0c3d901a0c5e
              let result = match self
                  .thread_store
                  .as_any()
-@@ -5690,6 +5693,9 @@ impl ThreadRequestProcessor {
+@@ -5721,6 +5724,9 @@ impl ThreadRequestProcessor {
                  Some(Err(ThreadStoreError::Unsupported {
                      operation: "list_items",
                  })) => None,

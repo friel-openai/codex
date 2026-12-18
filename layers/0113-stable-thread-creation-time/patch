@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index c3e16bd049228930206b5002bf89340bef8bf0b3..e6024d2881129ac6b021b5c059298051ddd770e4 100644
+index c9c359212520747eb7090964d198e860e37f71ff..82d631e6cf29c708d22b8a67371af1aba1038816 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2241,7 +2241,14 @@ impl ThreadRequestProcessor {
+@@ -2273,7 +2273,14 @@ impl ThreadRequestProcessor {
                  otel.name = "app_server.thread_start.config_snapshot",
              ))
              .await;
@@ -18,7 +18,7 @@ index c3e16bd049228930206b5002bf89340bef8bf0b3..e6024d2881129ac6b021b5c059298051
          thread.project_id = project_id.clone();
          thread.daybreak_enabled = daybreak_enabled;
 
-@@ -7957,8 +7964,14 @@ impl ThreadRequestProcessor {
+@@ -7995,8 +8002,14 @@ impl ThreadRequestProcessor {
                  }
              }
              InitialHistory::Forked(items) => {
@@ -35,7 +35,7 @@ index c3e16bd049228930206b5002bf89340bef8bf0b3..e6024d2881129ac6b021b5c059298051
                  thread.preview = preview_from_rollout_items(items);
                  Ok(thread)
              }
-@@ -8895,6 +8908,7 @@ impl ThreadRequestProcessor {
+@@ -8933,6 +8946,7 @@ impl ThreadRequestProcessor {
                  thread_id,
                  session_configured.session_id.to_string(),
                  forked_thread.multi_agent_version(),
@@ -43,7 +43,7 @@ index c3e16bd049228930206b5002bf89340bef8bf0b3..e6024d2881129ac6b021b5c059298051
                  &config_snapshot,
                  /*path*/ None,
              );
-@@ -10232,6 +10246,7 @@ fn build_thread_from_snapshot(
+@@ -10270,6 +10284,7 @@ fn build_thread_from_snapshot(
      thread_id: ThreadId,
      session_id: String,
      multi_agent_version: Option<codex_protocol::protocol::MultiAgentVersion>,
@@ -51,7 +51,7 @@ index c3e16bd049228930206b5002bf89340bef8bf0b3..e6024d2881129ac6b021b5c059298051
      config_snapshot: &ThreadConfigSnapshot,
  ) -> Result<Thread, JSONRPCErrorError> {
      let now = time::OffsetDateTime::now_utc().unix_timestamp();
-@@ -10259,7 +10274,7 @@ fn build_thread_from_snapshot(
+@@ -10297,7 +10312,7 @@ fn build_thread_from_snapshot(
          model_provider: config_snapshot.model_provider_id.clone(),
          model: Some(config_snapshot.model.clone()),
          reasoning_effort: config_snapshot.reasoning_effort.clone(),
@@ -60,7 +60,7 @@ index c3e16bd049228930206b5002bf89340bef8bf0b3..e6024d2881129ac6b021b5c059298051
          updated_at: now,
          recency_at: Some(now),
          status: ThreadStatus::NotLoaded,
-@@ -10324,6 +10339,7 @@ fn build_thread_from_loaded_snapshot(
+@@ -10362,6 +10377,7 @@ fn build_thread_from_loaded_snapshot(
          thread_id,
          loaded_thread.startup_metadata().session_id.to_string(),
          loaded_thread.multi_agent_version(),
@@ -69,7 +69,7 @@ index c3e16bd049228930206b5002bf89340bef8bf0b3..e6024d2881129ac6b021b5c059298051
          loaded_thread.rollout_path(),
      )
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index 680a849c82f23e80223b6aab6a252d9e8488cf15..6ab9b64510bd90ee71936ab1c5c8468b773afa01 100644
+index cd6c464c0aaf8cc5a014c3938bfb818a62c4ccde..2ad6a0631c8a081af748c43503082cd546296698 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
 @@ -37,6 +37,8 @@ use codex_app_server_protocol::ThreadItemsReadParams;
@@ -265,10 +265,10 @@ index 680a849c82f23e80223b6aab6a252d9e8488cf15..6ab9b64510bd90ee71936ab1c5c8468b
  async fn thread_read_include_turns_rejects_unmaterialized_loaded_thread() -> Result<()> {
      let server = create_mock_responses_server_repeating_assistant("Done").await;
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index af03c0bd2f9ce0dd79ff54cf2f9bf0eb0476495c..e93c9cb481b2d438d123848aeb14192487dab675 100644
+index e1021ccf72aad42218067a07a8344a2dd47a329a..c6907370fc250467a7c12fdc5058a9769dcbf78e 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -272,6 +272,8 @@ pub struct CodexThread {
+@@ -282,6 +282,8 @@ pub struct CodexThread {
      // reviewers keep their existing subagent identity inside the session.
      pub(crate) session_source: SessionSource,
      startup_metadata: ThreadStartupMetadata,
@@ -277,7 +277,7 @@ index af03c0bd2f9ce0dd79ff54cf2f9bf0eb0476495c..e93c9cb481b2d438d123848aeb141924
      /// Resumed Paginated sessions may contain only recent segments and cannot seed exact forks.
      model_history_complete: bool,
      rollout_path: Option<PathBuf>,
-@@ -352,12 +354,17 @@ impl CodexThread {
+@@ -362,12 +364,17 @@ impl CodexThread {
          session_source: SessionSource,
          model_history_complete: bool,
      ) -> Self {
@@ -295,7 +295,7 @@ index af03c0bd2f9ce0dd79ff54cf2f9bf0eb0476495c..e93c9cb481b2d438d123848aeb141924
              model_history_complete,
              rollout_path,
              out_of_band_elicitations: Mutex::new(OutOfBandElicitations::default()),
-@@ -1588,11 +1595,9 @@ impl CodexThread {
+@@ -1593,11 +1600,9 @@ impl CodexThread {
          &self.startup_metadata
      }
 
@@ -311,7 +311,7 @@ index af03c0bd2f9ce0dd79ff54cf2f9bf0eb0476495c..e93c9cb481b2d438d123848aeb141924
 
      pub(crate) fn is_running(&self) -> bool {
 diff --git a/codex-rs/rollout/src/recorder.rs b/codex-rs/rollout/src/recorder.rs
-index 44d02236a2c17e175aaad18c91871eee599d219c..0a0fa84dd273a03ff4c73bda448b15010c0c8d5a 100644
+index 6fe4283568322680358e752ae8ae828e63ded984..e0cf915a41647f97eb6dcf4ed27ac160191b591f 100644
 --- a/codex-rs/rollout/src/recorder.rs
 +++ b/codex-rs/rollout/src/recorder.rs
 @@ -94,6 +94,8 @@ pub struct RolloutRecorder {
@@ -322,8 +322,8 @@ index 44d02236a2c17e175aaad18c91871eee599d219c..0a0fa84dd273a03ff4c73bda448b1501
 +    creation_timestamp: Option<String>,
  }
 
- #[derive(Clone)]
-@@ -1082,7 +1084,7 @@ impl RolloutRecorder {
+ /// A live thread has already checked Git, even if the workspace had no repository.
+@@ -1099,7 +1101,7 @@ impl RolloutRecorder {
              }
          };
          let rollout_path = state.rollout_path.clone();
@@ -332,7 +332,7 @@ index 44d02236a2c17e175aaad18c91871eee599d219c..0a0fa84dd273a03ff4c73bda448b1501
 
          // A reasonably-sized bounded channel. If the buffer fills up the send
          // future will yield, which is fine – we only need to ensure we do not
-@@ -1111,6 +1113,7 @@ impl RolloutRecorder {
+@@ -1128,6 +1130,7 @@ impl RolloutRecorder {
              tx,
              writer_task,
              rollout_path,
@@ -340,7 +340,7 @@ index 44d02236a2c17e175aaad18c91871eee599d219c..0a0fa84dd273a03ff4c73bda448b1501
          })
      }
 
-@@ -1118,12 +1121,9 @@ impl RolloutRecorder {
+@@ -1135,12 +1138,9 @@ impl RolloutRecorder {
          self.rollout_path.as_path()
      }
 
@@ -357,10 +357,18 @@ index 44d02236a2c17e175aaad18c91871eee599d219c..0a0fa84dd273a03ff4c73bda448b1501
 
      /// Reads the creation metadata while this writer still defers its rollout file.
 diff --git a/codex-rs/thread-store/src/in_memory.rs b/codex-rs/thread-store/src/in_memory.rs
-index f2997077c0875bb0bb0f7ac470e2e02876b9b951..1e69174288df1a7e36511f2cb1266ac098260371 100644
+index f2997077c0875bb0bb0f7ac470e2e02876b9b951..0213ba62ecc8050d236ed4007113c3e06aca9fc9 100644
 --- a/codex-rs/thread-store/src/in_memory.rs
 +++ b/codex-rs/thread-store/src/in_memory.rs
-@@ -733,6 +733,8 @@ struct InMemoryThreadStoreState {
+@@ -14,6 +14,7 @@ use chrono::Utc;
+ use codex_protocol::ThreadId;
+ use codex_protocol::models::PermissionProfile;
+ use codex_protocol::protocol::AskForApproval;
++use codex_protocol::protocol::GitInfo;
+ use codex_protocol::protocol::SessionContextWindow;
+ use codex_protocol::protocol::SessionMeta;
+ use codex_protocol::protocol::SessionMetaLine;
+@@ -733,6 +734,8 @@ struct InMemoryThreadStoreState {
      segment_checkpoint_outcomes: VecDeque<SegmentCheckpointPersistenceOutcome>,
      #[cfg(test)]
      root_recency_touch_results: std::collections::VecDeque<RootRecencyTouchScript>,
@@ -369,7 +377,7 @@ index f2997077c0875bb0bb0f7ac470e2e02876b9b951..1e69174288df1a7e36511f2cb1266ac0
  }
 
  #[cfg(test)]
-@@ -873,7 +875,24 @@ impl InMemoryThreadStore {
+@@ -873,7 +876,24 @@ impl InMemoryThreadStore {
          (started, release)
      }
 
@@ -395,7 +403,7 @@ index f2997077c0875bb0bb0f7ac470e2e02876b9b951..1e69174288df1a7e36511f2cb1266ac0
          let mut state = self.state.lock().await;
          state.calls.create_thread += 1;
          let created_at = Utc::now();
-@@ -919,7 +938,7 @@ impl InMemoryThreadStore {
+@@ -919,7 +939,7 @@ impl InMemoryThreadStore {
              })));
          state.creation_times.insert(params.thread_id, created_at);
          state.created_threads.insert(params.thread_id, params);
@@ -404,7 +412,7 @@ index f2997077c0875bb0bb0f7ac470e2e02876b9b951..1e69174288df1a7e36511f2cb1266ac0
      }
 
      async fn resume_thread(
-@@ -1302,7 +1321,22 @@ impl ThreadStore for InMemoryThreadStore {
+@@ -1302,7 +1322,23 @@ impl ThreadStore for InMemoryThreadStore {
      }
 
      fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
@@ -419,6 +427,7 @@ index f2997077c0875bb0bb0f7ac470e2e02876b9b951..1e69174288df1a7e36511f2cb1266ac0
 +    fn create_thread_with_created_at(
 +        &self,
 +        params: CreateThreadParams,
++        _git_info: Option<GitInfo>,
 +    ) -> ThreadStoreFuture<'_, Option<DateTime<Utc>>> {
 +        Box::pin(async move {
 +            InMemoryThreadStore::create_thread(self, params)
@@ -429,7 +438,7 @@ index f2997077c0875bb0bb0f7ac470e2e02876b9b951..1e69174288df1a7e36511f2cb1266ac0
 
      fn resume_thread(
 diff --git a/codex-rs/thread-store/src/live_thread.rs b/codex-rs/thread-store/src/live_thread.rs
-index 8a35444d758e55ccf2ed6607f620bb39c1e05921..6831e180d4f97ce2532eb27bb503c2c26f65bd23 100644
+index 92d45d770c041d04bd4dde1d895d80661e4e889b..a23ad5e37f89430b5113a1e09336118d0341a032 100644
 --- a/codex-rs/thread-store/src/live_thread.rs
 +++ b/codex-rs/thread-store/src/live_thread.rs
 @@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
@@ -457,12 +466,12 @@ index 8a35444d758e55ccf2ed6607f620bb39c1e05921..6831e180d4f97ce2532eb27bb503c2c2
      metadata_sync: Arc<Mutex<ThreadMetadataSync>>,
      persistence_mode: Arc<Mutex<ThreadPersistenceMode>>,
      /// Rejects later persistence after a checkpoint may have committed ambiguously.
-@@ -254,21 +258,40 @@ impl LiveThread {
-         } else {
+@@ -255,25 +259,44 @@ impl LiveThread {
              None
          };
--        let metadata_sync =
-+        let mut metadata_sync =
+         // The first rollout write may happen after the user switches branches.
+-        let (metadata_sync, git_info) =
++        let (mut metadata_sync, git_info) =
              ThreadMetadataSync::for_create(&params, inherited_preview.as_deref()).await;
 +        let created_at_fallback = metadata_sync.initial_created_at().unwrap_or_else(Utc::now);
          let persistence_mode = params.persistence_mode;
@@ -479,9 +488,13 @@ index 8a35444d758e55ccf2ed6607f620bb39c1e05921..6831e180d4f97ce2532eb27bb503c2c2
 +                    include_history: false,
 +                }).await.ok().map(|thread| thread.created_at)
              }
--            None => thread_store.create_thread(params).await?,
+             None => {
+                 thread_store
+-                    .create_thread_with_git_info(params, git_info)
++                    .create_thread_with_created_at(params, git_info)
+                     .await?
+             }
 -        }
-+            None => thread_store.create_thread_with_created_at(params).await?,
 +        };
 +        let created_at = match timestamp {
 +            Some(created_at) => {
@@ -502,7 +515,7 @@ index 8a35444d758e55ccf2ed6607f620bb39c1e05921..6831e180d4f97ce2532eb27bb503c2c2
              metadata_sync: Arc::new(Mutex::new(metadata_sync)),
              persistence_mode: Arc::new(Mutex::new(persistence_mode)),
              persistence_restart_required: Arc::new(AtomicBool::new(false)),
-@@ -336,16 +359,18 @@ impl LiveThread {
+@@ -341,16 +364,18 @@ impl LiveThread {
          resume_preparation: Option<ThreadStoreResumePreparation>,
      ) -> ThreadStoreResult<(Self, Arc<Vec<RolloutItem>>)> {
          let thread_id = params.thread_id;
@@ -527,7 +540,7 @@ index 8a35444d758e55ccf2ed6607f620bb39c1e05921..6831e180d4f97ce2532eb27bb503c2c2
          } else {
              None
          };
-@@ -357,13 +382,34 @@ impl LiveThread {
+@@ -362,13 +387,34 @@ impl LiveThread {
              }
              None => thread_store.resume_thread(params.clone()).await?,
          };
@@ -563,7 +576,7 @@ index 8a35444d758e55ccf2ed6607f620bb39c1e05921..6831e180d4f97ce2532eb27bb503c2c2
                  metadata_sync: Arc::new(Mutex::new(metadata_sync)),
                  persistence_mode: Arc::new(Mutex::new(ThreadPersistenceMode::Durable)),
                  persistence_restart_required: Arc::new(AtomicBool::new(false)),
-@@ -374,6 +420,11 @@ impl LiveThread {
+@@ -379,6 +425,11 @@ impl LiveThread {
          ))
      }
 
@@ -730,10 +743,10 @@ index 56c5481b6d64c2efced570f5320194d1194fd0da..ce02c47a580926869cc8d1f286d3195e
  async fn preparation_keeps_deferred_metadata_unpublished_until_standard_persist() {
      let store = Arc::new(InMemoryThreadStore::default());
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 87abf9148371620e75b5d12e7a4d17475f8c50b7..945a483e1fcef26a92f3e60985966a0cb2b4f7e1 100644
+index a45f028cd62f511ada0e94787a4a5ef7ae18437e..82f1cfddb5d01b67088aab84a6626b6b98d35822 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -914,6 +914,17 @@ impl LocalThreadStore {
+@@ -916,6 +916,17 @@ impl LocalThreadStore {
          live_writer::rollout_path(self, thread_id).await
      }
 
@@ -751,17 +764,18 @@ index 87abf9148371620e75b5d12e7a4d17475f8c50b7..945a483e1fcef26a92f3e60985966a0c
      /// Select only materialized rollout inputs without creating a file for untouched threads.
      pub(crate) async fn feedback_rollout_path(
          &self,
-@@ -1718,6 +1729,21 @@ impl ThreadStore for LocalThreadStore {
-         Box::pin(async move { live_writer::create_thread(self, params).await })
+@@ -1736,6 +1747,22 @@ impl ThreadStore for LocalThreadStore {
+         ))
      }
 
 +    fn create_thread_with_created_at(
 +        &self,
 +        params: CreateThreadParams,
++        git_info: Option<GitInfo>,
 +    ) -> ThreadStoreFuture<'_, Option<chrono::DateTime<chrono::Utc>>> {
 +        Box::pin(async move {
 +            let thread_id = params.thread_id;
-+            live_writer::create_thread(self, params).await?;
++            self.create_thread_with_git_info(params, git_info).await?;
 +            Ok(self
 +                .live_creation_timestamp(thread_id)
 +                .await
@@ -1176,16 +1190,16 @@ index 7cd976c493e5a2e0fe59b1b359f40a5b6f920d43..15d26c8eb72b9eecc76e202e99e60dbc
  }
 
 diff --git a/codex-rs/thread-store/src/store.rs b/codex-rs/thread-store/src/store.rs
-index 04e8be90e13ad219c259853568c77ee6da88c535..31e7753ec5262d1b2c424957f1305d3c88460822 100644
+index 1634e3b4b6c1bb7d5e15fd25e0fe6ef9bf0a28e1..63347496977a15985d723212210b3f23ad9e5fb5 100644
 --- a/codex-rs/thread-store/src/store.rs
 +++ b/codex-rs/thread-store/src/store.rs
 @@ -1,3 +1,5 @@
 +use chrono::DateTime;
 +use chrono::Utc;
  use codex_protocol::ThreadId;
+ use codex_protocol::protocol::GitInfo;
  use codex_protocol::protocol::SessionMeta;
- use codex_protocol::protocol::ThreadHistoryMode;
-@@ -229,6 +231,30 @@ pub trait ThreadStore: Any + Send + Sync {
+@@ -245,6 +247,31 @@ pub trait ThreadStore: Any + Send + Sync {
          })
      }
 
@@ -1197,10 +1211,11 @@ index 04e8be90e13ad219c259853568c77ee6da88c535..31e7753ec5262d1b2c424957f1305d3c
 +    fn create_thread_with_created_at(
 +        &self,
 +        params: CreateThreadParams,
++        git_info: Option<GitInfo>,
 +    ) -> ThreadStoreFuture<'_, Option<DateTime<Utc>>> {
 +        Box::pin(async move {
 +            let thread_id = params.thread_id;
-+            self.create_thread(params).await?;
++            self.create_thread_with_git_info(params, git_info).await?;
 +            Ok(self
 +                .read_thread(ReadThreadParams {
 +                    thread_id,
@@ -1217,11 +1232,11 @@ index 04e8be90e13ad219c259853568c77ee6da88c535..31e7753ec5262d1b2c424957f1305d3c
      ///
      /// The entry remains in memory until the first successful metadata update for that thread.
 diff --git a/codex-rs/thread-store/src/thread_metadata_sync.rs b/codex-rs/thread-store/src/thread_metadata_sync.rs
-index 4fbe59df5e14210c3a8d085b78a26fdd3398ef0a..ec5ef7bfb304f8f8ff22f0fdff2c5850374d596b 100644
+index 95d41b4fbed2f7f374c11da42beec6e1ed0cc141..88971e1e580728c38d4bfded159e38f55d4da08c 100644
 --- a/codex-rs/thread-store/src/thread_metadata_sync.rs
 +++ b/codex-rs/thread-store/src/thread_metadata_sync.rs
-@@ -108,6 +108,30 @@ impl ThreadMetadataSync {
-         }
+@@ -99,6 +99,30 @@ impl ThreadMetadataSync {
+         (sync, git_info)
      }
 
 +    pub(crate) fn initial_created_at(&self) -> Option<DateTime<Utc>> {
@@ -1251,7 +1266,7 @@ index 4fbe59df5e14210c3a8d085b78a26fdd3398ef0a..ec5ef7bfb304f8f8ff22f0fdff2c5850
      pub(crate) fn for_resume(
          params: &ResumeThreadParams,
          metadata: Option<&ThreadMetadata>,
-@@ -423,7 +447,7 @@ fn parse_memory_mode(value: &str) -> Option<ThreadMemoryMode> {
+@@ -414,7 +438,7 @@ fn parse_memory_mode(value: &str) -> Option<ThreadMemoryMode> {
      }
  }
 

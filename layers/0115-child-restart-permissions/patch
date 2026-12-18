@@ -2329,7 +2329,7 @@ index 49d16f484f642f56caa2e54d7d2c01a441376c21..96ef74483003daacd66d6a0dd9a0fcbd
 +    }
 +}
 diff --git a/codex-rs/core/src/agent/control/spawn.rs b/codex-rs/core/src/agent/control/spawn.rs
-index 9ad48cdcbead45de9c03437cff932303a89e8756..29b424f433a4d63ddf03f666864d6e20fc8838c4 100644
+index 232b2be3b0f7f61b01be5c5d9d8ff2b605f7f1a8..c0f64b96077492020da8414149388b44f26834c0 100644
 --- a/codex-rs/core/src/agent/control/spawn.rs
 +++ b/codex-rs/core/src/agent/control/spawn.rs
 @@ -135,7 +135,7 @@ impl LocalAgentControl {
@@ -2859,10 +2859,10 @@ index e33abff6fb075874338edad177d9809f2dc3aa04..aafd6d2f0b59c9a1ac02504615fb2684
      pub(crate) async fn verify_requested_default_secondary(
          &self,
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 8a281862a4aa954237496cfbea2051916359cfe9..959d9b5509eeefcbf73e9363a2a982ecb51ed6e1 100644
+index 1072de9fdd681317715ec469858352f978100cec..eef4380ae7015a356feb56b79a5c5c29b7e7e7bf 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3541,6 +3541,26 @@ impl Session {
+@@ -3570,6 +3570,26 @@ impl Session {
          snapshot.await.without_initial_recovery()
      }
 

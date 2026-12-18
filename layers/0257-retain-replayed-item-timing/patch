@@ -28,7 +28,7 @@ index f5ec3833f5418814871ca8ef7f70a8a16de7caed..fdc6132c83064129934086915cbd868c
              event:
                  event @ (EventMsg::TurnStarted(_)
 diff --git a/codex-rs/app-server-protocol/src/protocol/thread_history_tests.rs b/codex-rs/app-server-protocol/src/protocol/thread_history_tests.rs
-index 5c23388a539c2c71f5fd993ce152b47298d71899..f59cb1f6ab64a10a24a9b72cfcb5355b4612ff3c 100644
+index ea898193eb6f6a1624b2332d3530bc1d7636b10c..078df5c8b4f7a27ace8468b23fa2a27546dc2144 100644
 --- a/codex-rs/app-server-protocol/src/protocol/thread_history_tests.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/thread_history_tests.rs
 @@ -531,6 +531,42 @@ fn ignores_user_message_item_lifecycle_events() {

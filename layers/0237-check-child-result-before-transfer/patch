@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index f4e08e2297148303207e33dc20b21cd8838a8ad3..cfba51d9ea98478097d60ee1d0d6e188b2c36ace 100644
+index 0ef3149db329ac5ce20b8475d349dccdef2cada4..ebc4320eeac70e31a642ce0bb2d690d8d664c92f 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -14023,19 +14023,39 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -14022,19 +14022,39 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
          .input_queue
          .drain_mailbox_input_items()
          .await;
@@ -51,7 +51,7 @@ index f4e08e2297148303207e33dc20b21cd8838a8ad3..cfba51d9ea98478097d60ee1d0d6e188
      assert!(matches!(
          start_options,
          TurnStartOptions {
-@@ -14203,11 +14223,6 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -14202,11 +14222,6 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
              .collect::<Vec<_>>()
      );
      // The fixture consumed the mailbox directly, without the normal history writer.

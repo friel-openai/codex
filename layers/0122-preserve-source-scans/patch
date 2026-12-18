@@ -239,10 +239,10 @@ index 4431154ab4df072cb8f3f4c5378462ae2b2efb24..c2bc17d42323c2d19e27db23229a793a
                          child_meta.runtime_workspace_roots.as_ref().map(Vec::len),
                          Some(workspace_roots.len())
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index a925d59ae3b1dd38ca891e346a72916ec3789236..9b611e07979c74072e3ca429d23d0733cf5951a7 100644
+index 820a8e4d0258be6edb28144aaccd6b90e2d3874a..f477faa60c92d1c92e814e8ddb0c69bf7733872e 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -653,6 +653,24 @@ pub(super) async fn publish_staged_projection(
+@@ -654,6 +654,24 @@ pub(super) async fn publish_staged_projection(
              message: "staged history projection reuses the selected rollout identity".to_string(),
          });
      }
@@ -267,7 +267,7 @@ index a925d59ae3b1dd38ca891e346a72916ec3789236..9b611e07979c74072e3ca429d23d0733
      let pool = store.thread_history_db().await?;
      let mut transaction = pool
          .begin_with("BEGIN IMMEDIATE")
-@@ -723,6 +741,23 @@ pub(super) async fn publish_staged_projection(
+@@ -724,6 +742,23 @@ pub(super) async fn publish_staged_projection(
      transaction.commit().await.map_err(thread_history_error)?;
      #[cfg(test)]
      super::projection_rebuild::crash_at_boundary(selected_thread_id, "after_projection_commit");
