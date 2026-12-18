@@ -562,7 +562,6 @@ impl TestHost {
             .handle(ToolInvocation {
                 session: Arc::clone(&source.thread.session),
                 step_context: StepContext::for_test(Arc::clone(&self.turn)),
-                turn: Arc::clone(&self.turn),
                 cancellation_token: CancellationToken::new(),
                 tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
                 call_id: "message-call".into(),

@@ -288,9 +288,9 @@ async fn prepared_spawn_captures_policy_after_fork_history() -> anyhow::Result<(
     let session = &parent.session;
     let call = spawn_call(&parent).await?;
     let reservation = InvocationReservation::default();
-    reservation.reserve(session, &call.turn, &call.call_id)?;
+    reservation.reserve(session, &call.step_context.turn, &call.call_id)?;
     let _guard = reservation.activate(&call);
-    let invocation = parent.tool_invocation(&call.turn.sub_id, &call.call_id)?;
+    let invocation = parent.tool_invocation(&call.step_context.turn.sub_id, &call.call_id)?;
     let (request, _) = crate::thread_spawn::prepare(
         session,
         &call.step_context,

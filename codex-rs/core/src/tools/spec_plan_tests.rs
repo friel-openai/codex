@@ -1683,7 +1683,7 @@ async fn catalog_miss_discovers_deferred_client_tools_without_mcp() {
     use_chatgpt_auth(&mut turn);
     let model = turn
         .provider
-        .models_manager_without_cache(/*config_model_catalog*/ None)
+        .models_manager_without_cache(/*config_model_catalog*/ None, Default::default())
         .get_model_info("future-model", &Default::default())
         .await;
     let mut registry = crate::tools::registry::ToolRegistry::default();
