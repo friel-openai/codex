@@ -7758,6 +7758,7 @@ while True:
                 disabled_tools: None,
                 scopes: None,
                 oauth_resource: None,
+                upstream_url: None,
                 tools: std::collections::HashMap::new(),
             },
         )]))
@@ -13074,6 +13075,7 @@ while True:
                 disabled_tools: None,
                 scopes: None,
                 oauth_resource: None,
+                upstream_url: None,
                 tools: std::collections::HashMap::new(),
             },
         )]))

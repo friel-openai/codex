@@ -27,10 +27,11 @@ async fn handle_promote_agent(
 ) -> Result<PromoteAgentResult, FunctionCallError> {
     let ToolInvocation {
         session,
-        turn,
+        step_context,
         payload,
         ..
     } = invocation;
+    let turn = step_context.turn.clone();
     if !turn.config.multi_agent_v2.enable_thread_adoption {
         return Err(FunctionCallError::RespondToModel(
             "Thread adoption is disabled. Set `[features.multi_agent_v2] enable_thread_adoption = true` in config.toml to enable it."

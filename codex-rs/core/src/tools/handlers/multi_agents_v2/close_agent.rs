@@ -20,10 +20,11 @@ impl ToolExecutor<ToolInvocation> for Handler {
         Box::pin(async move {
             let arguments = function_arguments(invocation.payload.clone())?;
             let args: CloseAgentArgs = parse_arguments(&arguments)?;
-            let caller_agent_path = match invocation.turn.session_source.get_agent_path() {
+            let turn = &invocation.step_context.turn;
+            let caller_agent_path = match turn.session_source.get_agent_path() {
                 Some(agent_path) => agent_path,
-                None if invocation.turn.parent_thread_id.is_none()
-                    && !invocation.turn.session_source.is_non_root_agent() =>
+                None if turn.parent_thread_id.is_none()
+                    && !turn.session_source.is_non_root_agent() =>
                 {
                     AgentPath::root()
                 }
@@ -33,8 +34,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
                     ));
                 }
             };
-            let agent_id =
-                resolve_agent_target(&invocation.session, &invocation.turn, &args.target).await?;
+            let agent_id = resolve_agent_target(&invocation.session, turn, &args.target).await?;
             let receiver_agent = invocation
                 .session
                 .services

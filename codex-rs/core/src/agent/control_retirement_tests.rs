@@ -111,6 +111,7 @@ async fn finished_goal_supervisor_releases_shared_mcp_lease_inner() -> anyhow::R
             scopes: None,
             oauth: None,
             oauth_resource: None,
+            upstream_url: None,
             tools: HashMap::new(),
         },
     )]))?;

@@ -149,7 +149,7 @@ impl Handler {
             })
             .transpose()?;
         let session = &invocation.session;
-        let turn = &invocation.turn;
+        let turn = &invocation.step_context.turn;
         if session.session_source().await.is_non_root_agent() {
             return Err(invalid("only root threads may create independent forks"));
         }

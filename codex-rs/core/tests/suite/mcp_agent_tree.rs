@@ -113,6 +113,7 @@ fn configure_mcp_with_env_and_timeout(
             startup_readiness: Default::default(),
             tool_timeout_sec,
             tool_input_schema_max_bytes: None,
+            upstream_url: None,
             default_tools_approval_mode: None,
             enabled_tools: None,
             disabled_tools: None,
