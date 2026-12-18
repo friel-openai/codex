@@ -1782,6 +1782,7 @@ async fn a_conflicting_fork_or_start_keeps_the_original_editors() -> Result<()> 
 
     let fork = AppEvent::ForkCurrentSession {
         name: Some("fork".into()),
+        placement: None,
     };
     boxed_future!(app.handle_event(&mut tui, &mut server, fork)).await?;
     assert_eq!(recorded_params(&requests, "thread/fork").len(), 1);

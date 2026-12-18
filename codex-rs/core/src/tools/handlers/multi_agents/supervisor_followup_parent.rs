@@ -27,7 +27,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
         Box::pin(async move {
             handle_followup_parent(invocation)
                 .await
-                .map(boxed_tool_output)
+                .map(SupervisorFollowupParentResult::into_output)
         })
     }
 }
@@ -136,25 +136,10 @@ struct SupervisorFollowupParentResult {
     delivered: bool,
 }
 
-impl ToolOutput for SupervisorFollowupParentResult {
-    fn log_output(&self) -> String {
-        tool_output_json_text(self, "followup_parent")
-    }
-
-    fn success_for_logging(&self) -> bool {
-        true
-    }
-
-    fn terminal_no_response(&self) -> bool {
-        self.delivered
-    }
-
-    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
-        tool_output_response_item(call_id, payload, self, Some(true), "followup_parent")
-    }
-
-    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
-        tool_output_code_mode_result(self, "followup_parent")
+impl SupervisorFollowupParentResult {
+    fn into_output(self) -> Box<dyn ToolOutput> {
+        let terminal_no_response = self.delivered;
+        agent_tool_output_with_terminal("followup_parent", self, terminal_no_response)
     }
 }
 
