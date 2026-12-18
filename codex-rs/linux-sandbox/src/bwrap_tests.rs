@@ -586,6 +586,7 @@ fn inspection_errors_do_not_register_removable_mount_targets() {
     let writable = [root.clone()];
     let mut args = BwrapArgs {
         args: Vec::new(),
+        mounts: Vec::new(),
         proc_self_fd_access: ProcAccess::Inherited,
         preserved_files: Vec::new(),
         synthetic_mount_targets: Vec::new(),
@@ -615,6 +616,7 @@ fn inspection_errors_do_not_register_removable_mount_targets() {
         Some(libc::EIO)
     );
     assert!(args.synthetic_mount_targets.is_empty());
+    assert!(args.mounts.is_empty());
     assert!(args.args.is_empty());
     assert!(root.is_symlink());
 }
