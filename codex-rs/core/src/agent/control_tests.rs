@@ -2846,16 +2846,18 @@ async fn cancelled_v2_send_finishes_reload_registration() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        messages,
-        vec![InterAgentCommunication::new(
+    let mut expected = InterAgentCommunication::new(
             AgentPath::root(),
             child.metadata.agent_path.unwrap(),
             Vec::new(),
             "Message Type: NEW_TASK\nTask name: /root/worker\nSender: /root\nPayload:\nfollow-up after cancellation".to_string(),
             /*trigger_turn*/ true,
-        )],
     );
+    expected.id = Some(ResponseItemId::with_suffix(
+        "amsg_mail",
+        &blake3::hash(receipt.submission_id.as_bytes()).to_hex()[..40],
+    ));
+    assert_eq!(messages, vec![expected]);
 }
 
 #[tokio::test]
