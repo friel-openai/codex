@@ -5904,16 +5904,28 @@ impl Session {
         required_servers: &[String],
         required_plugins: &HashSet<String>,
     ) -> CodexResult<Arc<StepContext>> {
-        let preparation_id = PreparationId::reserve(&turn_context);
-        let (step_context, timing) = self
-            .capture_step_context_inner(
-                turn_context,
+        let capture = |preparation_id| {
+            self.capture_step_context_inner(
+                Arc::clone(&turn_context),
                 cancellation_token,
                 required_servers,
                 required_plugins,
                 preparation_id,
             )
-            .await?;
+        };
+        let mut preparation_id = PreparationId::reserve(&turn_context);
+        let (mut step_context, mut timing) = capture(preparation_id).await?;
+        // MCP publication follows instruction discovery. A worker revoked in
+        // between must not appear in the next prompt as ready. Recapture once;
+        // repeated churn cannot block local work, and dispatch still checks
+        // each captured connection independently.
+        if step_context.environments.environments.iter().any(|slot| {
+            matches!(slot, crate::environment_selection::TurnEnvironmentState::Ready(worker)
+                if worker.initial_recovery.as_ref().is_some_and(|r| r.cancellation().is_cancelled()))
+        }) {
+            preparation_id = PreparationId::reserve(&turn_context);
+            (step_context, timing) = capture(preparation_id).await?;
+        }
         self.retain_step_context(&step_context, preparation_id.map(|id| (id, &timing)))
             .await;
         Ok(step_context)
