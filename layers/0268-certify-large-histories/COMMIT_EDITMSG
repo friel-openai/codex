@@ -1,0 +1,10 @@
+Verify large rotated histories without retaining every item ID
+
+Keep the item index bounded. When it fills, replay the selected
+same-owner files into staging and verify the checkpoint and timeline
+before publishing a certificate. Install a missing index but refuse
+conflicting rows. Recognize older optional fields and delivered
+prompts without changing stored item payloads.
+
+Check the live root metadata before the certificate lookup so
+oldest-first pages can reuse the same proof as cold reads.

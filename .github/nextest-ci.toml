@@ -1,6 +1,11 @@
 [profile.local]
 slow-timeout = { period = "60s", terminate-after = 2 }
 
+# Write and independently replay more than 200,000 item completions.
+[[profile.local.overrides]]
+filter = "test(=local::segment::tests::large_native_history_certifies_cold_page_and_retains_proof_across_rotation)"
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 # Building the 1,000-segment fixture alone can take nearly ten minutes.
 # Keep the file-open assertions on the measured requests unchanged.
 [[profile.local.overrides]]
