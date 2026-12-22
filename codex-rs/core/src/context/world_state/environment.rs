@@ -284,9 +284,6 @@ impl EnvironmentsState {
             timezone: self.timezone.clone(),
             network: self.rendered_network(),
             filesystem: self.filesystem.clone(),
-            subagents: self.subagents.clone(),
-            subagents_format: self.subagents_format,
-            include_subagents: self.subagents.is_some(),
         }
     }
 }
@@ -318,20 +315,26 @@ impl WorldStateSection for EnvironmentsState {
             }
             PreviousSectionState::Absent | PreviousSectionState::Unknown => &empty,
         };
+        let subagents_changed = self.subagents != previous.subagents
+            || self.subagents_format != previous.subagents_format;
         let update = |body| WorldStateUpdate {
             placement: Placement::Mergeable,
             content: WorldStateUpdateContent::Environment(Box::new(RenderedEnvironments {
                 body,
                 subagents: self.subagents.clone(),
+                subagents_format: self.subagents_format,
+                include_subagents: subagents_changed,
             })),
         };
         if self.mode == EnvironmentContextMode::Roster {
             let roster = self.rendered_roster();
-            let changed = previous.roster.as_ref() != Some(&roster.ids);
+            let changed = subagents_changed || previous.roster.as_ref() != Some(&roster.ids);
             // Older readers ignore the roster and see an empty inline baseline. They
             // will publish the environment facts on their first turn after a downgrade.
             let snapshot = EnvironmentsSnapshot {
                 roster: Some(roster.ids.clone()),
+                subagents: self.subagents.clone(),
+                subagents_format: self.subagents_format,
                 ..Default::default()
             };
             let fragment = changed.then(|| update(EnvironmentBody::Roster(roster)));
@@ -390,42 +393,35 @@ impl WorldStateSection for EnvironmentsState {
             || current.timezone != previous.timezone
             || current.network != previous.network
             || current.filesystem != previous.filesystem;
-        let subagents_changed = current.subagents != previous.subagents
-            || current.subagents_format != previous.subagents_format;
         let legacy_single = !self.per_environment
             && is_legacy_single(&self.environments)
             && updates
                 .values()
                 .all(|update| matches!(update, EnvironmentUpdate::Current(_)));
-        let fragment = (initial || !updates.is_empty() || turn_context_values_changed || subagents_changed).then(|| {
-            let environment = Box::new(RenderedEnvironments {
-                updates,
-                legacy_single,
-                legacy_labels: !self.per_environment
-                    && (multiple_environments || previous_multiple_environments),
-                shell_version: self.shell_version.clone(),
-                shell_version_removed: self.shell_version.is_none()
-                    && previous.shell_version.is_some(),
-                current_date: self.current_date.clone(),
-                current_date_removed: self.current_date.is_none()
-                    && previous.current_date.is_some(),
-                current_date_is_utc: if self.current_date.is_some() {
-                    self.current_date_is_utc
-                } else {
-                    previous.current_date_is_utc
-                },
-                timezone: self.timezone.clone(),
-                network: current.network.clone(),
-                filesystem: self.filesystem.clone(),
-                subagents: self.subagents.clone(),
-                    subagents_format: self.subagents_format,
-                    include_subagents: subagents_changed,
+        let fragment =
+            (initial || !updates.is_empty() || turn_context_values_changed || subagents_changed)
+                .then(|| {
+                    update(EnvironmentBody::Inline(InlineEnvironments {
+                        updates,
+                        legacy_single,
+                        legacy_labels: !self.per_environment
+                            && (multiple_environments || previous_multiple_environments),
+                        shell_version: self.shell_version.clone(),
+                        shell_version_removed: self.shell_version.is_none()
+                            && previous.shell_version.is_some(),
+                        current_date: self.current_date.clone(),
+                        current_date_removed: self.current_date.is_none()
+                            && previous.current_date.is_some(),
+                        current_date_is_utc: if self.current_date.is_some() {
+                            self.current_date_is_utc
+                        } else {
+                            previous.current_date_is_utc
+                        },
+                        timezone: self.timezone.clone(),
+                        network: current.network.clone(),
+                        filesystem: self.filesystem.clone(),
+                    }))
                 });
-                WorldStateUpdate {
-                    placement: Placement::Mergeable,
-                    content: WorldStateUpdateContent::Environment(environment),
-                }
-            });
         (Some(current), fragment.into_iter().collect())
     }
 }
@@ -455,6 +451,8 @@ impl ContextualUserFragment for EnvironmentsState {
         RenderedEnvironments {
             body,
             subagents: self.subagents.clone(),
+            subagents_format: self.subagents_format,
+            include_subagents: self.subagents.is_some(),
         }
         .body()
     }
@@ -463,6 +461,9 @@ impl ContextualUserFragment for EnvironmentsState {
 pub(crate) struct RenderedEnvironments {
     body: EnvironmentBody,
     pub(super) subagents: Option<String>,
+    subagents_format: EnvironmentSubagentsFormat,
+    /// Whether this fragment carries a current subagent value or an explicit empty tombstone.
+    include_subagents: bool,
 }
 
 enum EnvironmentBody {
@@ -486,10 +487,6 @@ struct InlineEnvironments {
     timezone: Option<String>,
     network: Option<String>,
     filesystem: Option<FileSystemContext>,
-    pub(crate) subagents: Option<String>,
-    subagents_format: EnvironmentSubagentsFormat,
-    /// Whether this fragment carries a current subagent value or an explicit empty tombstone.
-    include_subagents: bool,
 }
 
 impl RenderedEnvironments {
@@ -502,7 +499,7 @@ impl RenderedEnvironments {
     pub(super) fn is_empty(&self) -> bool {
         match &self.body {
             EnvironmentBody::Roster(_) => false,
-            EnvironmentBody::Inline(inline) => inline.is_empty() && self.subagents.is_none(),
+            EnvironmentBody::Inline(inline) => inline.is_empty() && !self.include_subagents,
         }
     }
 }
@@ -517,7 +514,6 @@ impl InlineEnvironments {
             && self.timezone.is_none()
             && self.network.is_none()
             && self.filesystem.is_none()
-            && !self.include_subagents
     }
 }
 
@@ -548,17 +544,47 @@ impl ContextualUserFragment for RenderedEnvironments {
             EnvironmentBody::Inline(inline) => inline.render(),
             EnvironmentBody::Roster(roster) => roster.render(),
         };
-        if let Some(subagents) = &self.subagents {
-            if !rendered.ends_with('\n') {
-                rendered.push('\n');
+        if self.include_subagents {
+            if let Some(subagents) = &self.subagents {
+                let mut rendered_subagents = "  <subagents>\n".to_string();
+                match self.subagents_format {
+                    EnvironmentSubagentsFormat::EscapedText => {
+                        for line in subagents.lines() {
+                            let mut escaped_line = "    ".to_string();
+                            push_xml_escaped_text(&mut escaped_line, line);
+                            escaped_line.push('\n');
+                            if rendered_subagents
+                                .len()
+                                .saturating_add(escaped_line.len())
+                                .saturating_add("  </subagents>\n".len())
+                                > MAX_RENDERED_SUBAGENTS_BYTES
+                            {
+                                if rendered_subagents
+                                    .len()
+                                    .saturating_add(OMITTED_SUBAGENTS_LINE.len())
+                                    .saturating_add("  </subagents>\n".len())
+                                    <= MAX_RENDERED_SUBAGENTS_BYTES
+                                {
+                                    rendered_subagents.push_str(OMITTED_SUBAGENTS_LINE);
+                                }
+                                break;
+                            }
+                            rendered_subagents.push_str(&escaped_line);
+                        }
+                    }
+                    EnvironmentSubagentsFormat::TrustedAgentXml => {
+                        for line in subagents.lines() {
+                            rendered_subagents.push_str("    ");
+                            rendered_subagents.push_str(line);
+                            rendered_subagents.push('\n');
+                        }
+                    }
+                }
+                rendered_subagents.push_str("  </subagents>\n");
+                rendered.push_str(&rendered_subagents);
+            } else {
+                rendered.push_str("  <subagents />\n");
             }
-            rendered.push_str("  <subagents>\n");
-            for line in subagents.lines() {
-                rendered.push_str("    ");
-                rendered.push_str(line);
-                rendered.push('\n');
-            }
-            rendered.push_str("  </subagents>\n");
         }
         input_text(rendered)
     }
@@ -638,49 +664,7 @@ impl InlineEnvironments {
             rendered.push_str(&filesystem.render());
             rendered.push('\n');
         }
-        if self.include_subagents {
-            if let Some(subagents) = &self.subagents {
-                let mut rendered_subagents = "  <subagents>\n".to_string();
-                match self.subagents_format {
-                    EnvironmentSubagentsFormat::EscapedText => {
-                        for line in subagents.lines() {
-                            let mut escaped_line = "    ".to_string();
-                            push_xml_escaped_text(&mut escaped_line, line);
-                            escaped_line.push('\n');
-                            if rendered_subagents
-                                .len()
-                                .saturating_add(escaped_line.len())
-                                .saturating_add("  </subagents>\n".len())
-                                > MAX_RENDERED_SUBAGENTS_BYTES
-                            {
-                                if rendered_subagents
-                                    .len()
-                                    .saturating_add(OMITTED_SUBAGENTS_LINE.len())
-                                    .saturating_add("  </subagents>\n".len())
-                                    <= MAX_RENDERED_SUBAGENTS_BYTES
-                                {
-                                    rendered_subagents.push_str(OMITTED_SUBAGENTS_LINE);
-                                }
-                                break;
-                            }
-                            rendered_subagents.push_str(&escaped_line);
-                        }
-                    }
-                    EnvironmentSubagentsFormat::TrustedAgentXml => {
-                        for line in subagents.lines() {
-                            rendered_subagents.push_str("    ");
-                            rendered_subagents.push_str(line);
-                            rendered_subagents.push('\n');
-                        }
-                    }
-                }
-                rendered_subagents.push_str("  </subagents>\n");
-                rendered.push_str(&rendered_subagents);
-            } else {
-                rendered.push_str("  <subagents />\n");
-            }
-        }
-        input_text(rendered)
+        rendered
     }
 }
 
