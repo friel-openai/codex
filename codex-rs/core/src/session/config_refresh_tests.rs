@@ -102,8 +102,32 @@ async fn rejected_user_reload_does_not_count_as_unchanged_worker_inputs() {
 
 #[tokio::test]
 async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication() {
+    check_desktop_policy_refresh(DesktopRefresh::Echo).await;
+}
+
+#[tokio::test]
+async fn desktop_failed_endpoint_can_rotate_after_equivalent_policy_refresh() {
+    check_desktop_policy_refresh(DesktopRefresh::Endpoint).await;
+}
+
+#[tokio::test]
+async fn desktop_failed_bearer_can_rotate_after_equivalent_policy_refresh() {
+    check_desktop_policy_refresh(DesktopRefresh::Bearer).await;
+}
+
+/// The mock answers only the final endpoint and credential.
+#[derive(Clone, Copy)]
+enum DesktopRefresh {
+    Echo,
+    Endpoint,
+    Bearer,
+}
+
+async fn check_desktop_policy_refresh(case: DesktopRefresh) {
+    const POLICY: &str = "Desktop MCP registration conflicts with existing configuration or policy";
     use crate::config::DesktopMcpUpdate;
     use codex_config::CloudConfigBundleBindingStatus;
+    use codex_protocol::protocol::AskForApproval;
     use serde_json::json;
     use wiremock::ResponseTemplate;
 
@@ -147,9 +171,27 @@ async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication()
     };
     policy.publish_snapshot(&mut cloud);
     let mut config = session.get_config().await.as_ref().clone();
-    config.config_layer_stack = config
-        .config_layer_stack
-        .with_cloud_config_binding(cloud.binding.take());
+    let with_policies = |stack: &codex_config::ConfigLayerStack, policies| {
+        let sourced = codex_config::ConfigRequirementsWithSources {
+            allowed_approval_policies: Some(Sourced::new(
+                policies,
+                RequirementSource::LegacyManagedConfigTomlFromMdm,
+            )),
+            ..Default::default()
+        };
+        codex_config::ConfigLayerStack::new(
+            stack.all_layers_low_to_high().cloned().collect(),
+            sourced.clone().try_into().unwrap(),
+            sourced.into_toml(),
+        )
+        .unwrap()
+        .with_cloud_config_binding(stack.cloud_config_binding().cloned())
+    };
+    config.config_layer_stack = with_policies(
+        &config.config_layer_stack,
+        vec![AskForApproval::OnRequest, AskForApproval::Never],
+    )
+    .with_cloud_config_binding(cloud.binding.take());
     session
         .state
         .lock()
@@ -163,20 +205,44 @@ async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication()
         http_headers.Authorization = "Bearer fixture"
     };
     registration.insert("url".into(), format!("{}/mcp", server.uri()).into());
-    let attach = DesktopMcpUpdate::prepare(
-        session.get_config().await,
-        settings.clone(),
-        registration.clone().into(),
-    )
-    .unwrap();
-    session
-        .reattach_desktop_mcp(&attach, &attach.next)
-        .await
-        .unwrap();
+    let other = wiremock::MockServer::start().await;
+    let mut initial = registration.clone();
+    match case {
+        DesktopRefresh::Echo => {}
+        DesktopRefresh::Endpoint => {
+            initial.insert("url".into(), format!("{}/mcp", other.uri()).into());
+        }
+        DesktopRefresh::Bearer => {
+            initial.get_mut("http_headers").unwrap()["Authorization"] = "Bearer previous".into();
+        }
+    }
+    let attach =
+        DesktopMcpUpdate::prepare(session.get_config().await, settings.clone(), initial.into())
+            .unwrap();
+    let result = session.reattach_desktop_mcp(&attach, &attach.next).await;
+    if matches!(case, DesktopRefresh::Echo) {
+        result.unwrap();
+    } else {
+        assert_eq!(
+            result,
+            Err(
+                "Desktop MCP server could not be attached; check the local endpoint and retry resume"
+            )
+        );
+        let runtime = &session.services.mcp_runtime;
+        let published = runtime.current_config().unwrap();
+        assert_eq!(
+            runtime
+                .connection_statuses(&published)
+                .await
+                .get(&codex_mcp::McpServerKey::unscoped("codex_app")),
+            Some(&codex_protocol::mcp::McpServerConnectionStatus::Failed)
+        );
+    }
     let echo = DesktopMcpUpdate::prepare(
         session.get_config().await,
         settings.clone(),
-        registration.into(),
+        registration.clone().into(),
     )
     .unwrap();
 
@@ -202,12 +268,103 @@ async fn desktop_echo_refreshes_a_stale_revision_only_after_policy_publication()
     latest.config_layer_stack = latest
         .config_layer_stack
         .with_cloud_config_binding(cloud.binding.take());
-    assert!(session.reattach_desktop_mcp(&echo, &latest).await.is_err());
+    assert_eq!(
+        session.reattach_desktop_mcp(&echo, &latest).await,
+        Err(POLICY)
+    );
     assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
 
     latest.config_layer_stack = latest.config_layer_stack.with_cloud_config_binding(binding);
+    let mut restricted = latest.clone();
+    let stack = &latest.config_layer_stack;
+    let mut requirements = stack.requirements().clone();
+    requirements.gateway_enrolled = !requirements.gateway_enrolled;
+    restricted.config_layer_stack = codex_config::ConfigLayerStack::new(
+        stack.all_layers_low_to_high().cloned().collect(),
+        requirements,
+        stack.requirements_toml().clone(),
+    )
+    .unwrap()
+    .with_cloud_config_binding(stack.cloud_config_binding().cloned());
+    assert_eq!(
+        session.reattach_desktop_mcp(&echo, &restricted).await,
+        Err(POLICY)
+    );
+    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
+
+    // Removing Never changes the allowed policies but not the selected one.
+    restricted.config_layer_stack = with_policies(stack, vec![AskForApproval::OnRequest]);
+    assert!(restricted.config_layer_stack.requirements() == stack.requirements());
+    assert_eq!(
+        session.reattach_desktop_mcp(&echo, &restricted).await,
+        Err(POLICY)
+    );
+    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
+
+    let mut raced = settings.clone();
+    raced.model.push_str("-changed");
+    let raced = DesktopMcpUpdate::prepare(
+        session.get_config().await,
+        raced,
+        registration.clone().into(),
+    )
+    .unwrap();
+    assert_eq!(
+        session.reattach_desktop_mcp(&raced, &latest).await,
+        Err("thread owner or settings changed during Desktop MCP attach; retry resume")
+    );
+    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
+    {
+        let mut state = session.state.lock().await;
+        state.session_configuration.parent_thread_id = Some(codex_protocol::ThreadId::new());
+    }
+    assert_eq!(
+        session.reattach_desktop_mcp(&echo, &latest).await,
+        Err("Desktop MCP must be configured on the owning thread")
+    );
+    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
+    session
+        .state
+        .lock()
+        .await
+        .session_configuration
+        .parent_thread_id = None;
+    // A working connection cannot be replaced on a stale owner. A failed one
+    // does not authorize additional tools, even at the intended new endpoint.
+    if matches!(case, DesktopRefresh::Echo) {
+        registration.insert("url".into(), format!("{}/mcp", other.uri()).into());
+    } else {
+        registration.insert(
+            "enabled_tools".into(),
+            toml::Value::Array(vec![
+                "create_thread".into(),
+                "send_message_to_thread".into(),
+            ]),
+        );
+    }
+    let denied = DesktopMcpUpdate::prepare(
+        session.get_config().await,
+        settings.clone(),
+        registration.into(),
+    )
+    .unwrap();
+    let mut denied_config = denied.next.as_ref().clone();
+    denied_config.config_layer_stack = denied_config
+        .config_layer_stack
+        .with_cloud_config_binding(latest.config_layer_stack.cloud_config_binding().cloned());
+    let reason = if matches!(case, DesktopRefresh::Echo) {
+        "thread or policy changed during Desktop MCP attach; retry resume"
+    } else {
+        POLICY
+    };
+    assert_eq!(
+        session.reattach_desktop_mcp(&denied, &denied_config).await,
+        Err(reason)
+    );
+    assert!(Arc::ptr_eq(&session.get_config().await, &echo.owner));
     session.reattach_desktop_mcp(&echo, &latest).await.unwrap();
     let refreshed = session.get_config().await;
+    echo.validate_reload(&refreshed).unwrap();
     assert!(!Arc::ptr_eq(&refreshed, &echo.owner));
     assert_eq!(
         refreshed
