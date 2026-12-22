@@ -23,6 +23,8 @@ use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
 use codex_model_provider_info::GCP_PROVIDER_ID;
 use codex_otel::SessionTelemetry;
 use codex_plugin::ExecutorPluginHookSource;
+use codex_prompts::ResolvedModelMessages;
+use codex_protocol::config_types::ModeKind;
 use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::openai_models::PersistentTurnBudget;

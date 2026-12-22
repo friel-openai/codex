@@ -733,6 +733,7 @@ mod tests {
                 history_mode: Default::default(),
                 subagent_history_start_ordinal: None,
                 history_base: None,
+                inherited_history_visibility: codex_thread_store::InheritedHistoryVisibility::Full,
                 persistence_mode: Default::default(),
                 initial_rollout_ordinal: 0,
                 initial_window_id: codex_protocol::ContextWindowId::new_uuid_v7(),
