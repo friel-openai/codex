@@ -366,9 +366,7 @@ async fn stalled_final_read_reports_incomplete_output_and_retains_transcript(
             sandbox_type: None,
         },
         OutputDrainPolicy::WaitForOutputClosure,
-    )
-    .await
-    .unwrap();
+    );
     let output = process.output_handles();
     output
         .output_buffer

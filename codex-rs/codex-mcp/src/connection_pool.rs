@@ -3049,6 +3049,7 @@ impl McpConnectionLease {
                     return Err(crate::rmcp_client::StartupOutcomeError::Failed {
                         error: format!("{error:#}"),
                         http_status: None,
+                        retryable_since: None,
                         is_authentication_required: true,
                         is_ema_authentication_required: true,
                         shutdown: None,
@@ -3249,6 +3250,19 @@ impl McpConnectionLease {
             .check_new_request()
             .ok()?;
         connection.check_new_request().ok()?;
+        self.inner
+            .slot
+            .try_acquire(route)
+            .then(|| Self::new(Arc::clone(&self.inner.slot)))
+    }
+
+    /// A retry can be cancelled independently of the runtime whose clients it keeps.
+    /// Cloning the lease would let either runtime release the other's ownership.
+    pub(crate) fn retain_for_http_retry(&self, route: &Arc<McpSessionRoute>) -> Option<Self> {
+        let connection = self.current().ok()?;
+        if connection.client.ema_auth.is_some() {
+            return self.retain_ema_for_route(route);
+        }
         self.inner
             .slot
             .try_acquire(route)

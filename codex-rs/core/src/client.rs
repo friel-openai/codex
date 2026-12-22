@@ -2017,9 +2017,6 @@ impl ModelClientSession {
             .replace(Arc::clone(tools));
         previous.is_some_and(|previous| previous != *tools)
     }
-    pub(crate) fn turn_state(&self) -> Arc<OnceLock<String>> {
-        Arc::clone(&self.turn_state)
-    }
 
     /// Starts a provider route segment after the model request configuration changes.
     ///
@@ -2029,7 +2026,8 @@ impl ModelClientSession {
     /// WebSocket cache. Fork continuation state is cleared for the same reason.
     pub(crate) fn reset_for_model_reroute(&mut self) {
         self.websocket_session.reset(Some("other"));
-        self.turn_state = Arc::new(OnceLock::new());
+        self.turn_state =
+            ResponsesTurnState::new(self.turn_state.owner.clone(), /*token*/ None);
         *self
             .client
             .state

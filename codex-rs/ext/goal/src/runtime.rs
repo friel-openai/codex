@@ -521,7 +521,6 @@ impl GoalRuntimeHandle {
             .get::<TurnStartOptions>()
             .map(|options| options.as_ref().clone())
             .unwrap_or_default();
-        let selection = self.daybreak_for_goal(&goal.goal_id);
         let goal_id = goal.goal_id.clone();
         let goal = protocol_goal_from_state(goal);
         let supervisor_started = match trigger {
