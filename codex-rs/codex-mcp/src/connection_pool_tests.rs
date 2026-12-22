@@ -403,6 +403,7 @@ impl LeasePeer {
                             launch,
                         )
                         .await
+                        .result
                     }
                     .boxed()
                     .shared()
@@ -525,14 +526,29 @@ async fn dropping_lease_outside_runtime_releases_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn failed_lease_open_on_a_new_connection_is_timed() {
-    let mut peer = LeasePeer::new();
-    let attach = peer.attach();
-    let _open = peer.next("codex/connection/open").await;
-    tokio::time::advance(LEASE_REQUEST_TIMEOUT).await;
-    let attempt = attach.await.unwrap();
+async fn failed_transport_startup_on_a_new_connection_is_timed() {
+    // Wire leases are opened lazily, after the shared transport has finished startup.
+    let peer = LeasePeer::new();
+    let attempt = peer
+        .pool
+        .connect(
+            Arc::default(),
+            peer.key,
+            McpConnectionRequestRouter::default(),
+            Arc::default(),
+            /*tool_catalog_cache_context*/ None,
+            CancellationToken::new(),
+            |_, _| {
+                futures::future::ready(Err(StartupOutcomeError::from(anyhow::anyhow!(
+                    "startup failed"
+                ))))
+                .boxed()
+                .shared()
+            },
+        )
+        .await;
     let Err(StartupOutcomeError::Failed { error, .. }) = attempt.result else {
-        panic!("expected lease open to fail");
+        panic!("expected startup to fail");
     };
     let status = McpStartupStatus::Failed {
         error,
@@ -549,9 +565,7 @@ async fn timed_out_open_is_released_after_the_server_acknowledges_it() {
     let attach = peer.attach();
     let open = peer.next("codex/connection/open").await;
     tokio::time::advance(LEASE_REQUEST_TIMEOUT).await;
-    let attempt = attach.await.unwrap();
-    assert!(attempt.result.is_err());
-    assert!(attempt.measurement.is_none());
+    assert!(attach.await.unwrap().is_err());
     assert!(
         tokio::time::timeout(Duration::from_secs(1), peer.frames.recv())
             .await
@@ -687,7 +701,8 @@ async fn raw_transport_is_not_reused_by_a_different_request_router() -> Result<(
             CancellationToken::new(),
             &launch,
         )
-        .await?;
+        .await
+        .result?;
     start_next.notify_one();
     let second = pool
         .connect(
@@ -699,7 +714,8 @@ async fn raw_transport_is_not_reused_by_a_different_request_router() -> Result<(
             CancellationToken::new(),
             &launch,
         )
-        .await?;
+        .await
+        .result?;
     assert_eq!(starts.load(Ordering::SeqCst), 2);
     assert!(!Arc::ptr_eq(&first.client, &second.client));
     Ok(())
@@ -1372,6 +1388,7 @@ fn ema_identity(owner: Arc<OnceLock<crate::ema_auth::EmaAuthContext>>) -> McpCon
     let mut server = root_pool_config("enterprise");
     server.auth = McpServerAuth::EmaAuth;
     server.transport = McpServerTransportConfig::StreamableHttp {
+        http_headers_helper_env_vars: None,
         url: "https://enterprise.example/mcp".to_string(),
         bearer_token_env_var: None,
         http_headers: None,
@@ -2085,6 +2102,7 @@ fn client_with_startup(
     client: ManagedClientFuture,
 ) -> AsyncManagedClient {
     AsyncManagedClient {
+        startup_warning_emitted: None,
         ema_authority: None,
         client,
         is_codex_apps_mcp_server: false,
@@ -2303,6 +2321,7 @@ async fn reconnect_elicitation_uses_the_triggering_session_route() -> anyhow::Re
         .shared()
     });
     let async_client = AsyncManagedClient {
+        startup_warning_emitted: None,
         ema_authority: None,
         client: async {
             Err(StartupOutcomeError::Failed {

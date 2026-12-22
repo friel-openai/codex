@@ -451,6 +451,7 @@ mod tests {
             cwd: PathUri::from_abs_path(&config.cwd),
             workspace_roots: Vec::new(),
             config: EnvironmentConfigState::Ready(EnvironmentConfig {
+                plugins: Default::default(),
                 environment_hooks: Default::default(),
                 allow_login_shell: true,
                 workspace_roots: Vec::new(),
