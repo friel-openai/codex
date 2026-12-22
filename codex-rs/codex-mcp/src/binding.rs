@@ -51,6 +51,7 @@ pub(crate) struct McpBindingCatalog {
     pub(crate) calls: HashMap<McpServerKey, HashMap<String, PreparedToolInfo>>,
 }
 
+#[derive(Clone)]
 pub(crate) struct McpCallSource {
     pub(crate) snapshot: Arc<ToolCatalogSnapshot>,
     pub(crate) metadata: McpServerMetadata,
@@ -238,8 +239,11 @@ impl McpBinding {
             clients: Arc::clone(&self.clients),
             config: Arc::clone(&self.config),
             plugins_available: self.plugins_available,
-            tools: tools.into(),
-            calls: self.calls.clone(),
+            catalog: Arc::new(McpBindingCatalog {
+                tools: tools.into(),
+                calls: self.catalog.calls.clone(),
+            }),
+            sources: self.sources.clone(),
         }
     }
 

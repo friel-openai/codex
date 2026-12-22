@@ -218,7 +218,7 @@ async fn request<T: DeserializeOwned>(
     let call_id = format!("{}-section-{suffix}", invocation.call_id);
     let future = request_dynamic_tool(
         &invocation.session,
-        &invocation.turn,
+        &invocation.step_context.turn,
         call_id.clone(),
         tool,
         arguments,
