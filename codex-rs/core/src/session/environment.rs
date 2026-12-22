@@ -463,14 +463,18 @@ impl Session {
                 .verify_requested_default_secondary(&turn.config, rejection, &turn.sub_id, cancelled)
                 .await
         } else {
-            Err(OnDemandFailure::Ineligible)
+            Err(OnDemandFailure::Ineligible(
+                "The worker was not deferred at startup.",
+            ))
         };
         let guard = match guard {
             Ok(guard) => guard,
             Err(error) if current().await && !cancelled.is_cancelled() => {
                 let reason = match error {
-                    OnDemandFailure::Ineligible => {
-                        ineligible_selection_message(turn.session_source.is_non_root_agent())
+                    OnDemandFailure::Ineligible(detail) => {
+                        let message =
+                            ineligible_selection_message(turn.session_source.is_non_root_agent());
+                        return Err(format!("{message} {detail}"));
                     }
                     OnDemandFailure::RegistrationChanged => {
                         "No usable execution environment: the captured worker registration is no longer current. Fresh verification is required."
