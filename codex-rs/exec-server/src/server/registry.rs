@@ -42,6 +42,10 @@ use crate::protocol::INITIALIZED_METHOD;
 use crate::protocol::InitializeParams;
 use crate::protocol::JSONRPCErrorError;
 use crate::protocol::ReadParams;
+use crate::protocol::SELECTED_WORKER_PREPARE_METHOD;
+use crate::protocol::SELECTED_WORKER_START_METHOD;
+use crate::protocol::SelectedWorkerPrepareParams;
+use crate::protocol::SelectedWorkerStartParams;
 use crate::protocol::SignalParams;
 use crate::protocol::TerminateParams;
 use crate::protocol::WireCapabilityRootsDiscoverParams;
@@ -91,6 +95,18 @@ pub(crate) fn build_router() -> RpcRouter<ExecServerHandler> {
                 .and_then(codex_otel::context_from_w3c_trace_context)
                 .map(|context| context.span().span_context().clone());
             handler.exec(params.into(), launch_context).await
+        },
+    );
+    router.request(
+        SELECTED_WORKER_PREPARE_METHOD,
+        |handler: Arc<ExecServerHandler>, params: SelectedWorkerPrepareParams| async move {
+            handler.selected_worker_prepare(params)
+        },
+    );
+    router.request(
+        SELECTED_WORKER_START_METHOD,
+        |handler: Arc<ExecServerHandler>, params: SelectedWorkerStartParams| async move {
+            handler.selected_worker_start(params)
         },
     );
     router.request(
