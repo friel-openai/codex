@@ -51,44 +51,58 @@ pub(crate) fn exec_environment_for_input(
         let Some(environment_id) = selection else {
             return result;
         };
-        let rejection = invocation
-            .step_context
-            .environments
-            .environments
-            .iter()
-            .find_map(|environment| environment.rejection_for_verification(&environment_id));
-        let Some(rejection) = rejection else {
-            return result;
-        };
-        match tokio::time::timeout(
-            crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET,
-            invocation.session.verify_requested_default_secondary(
-                &invocation.turn,
-                rejection,
-                &invocation.step_context,
-                &invocation.cancellation_token,
-            ),
-        )
-        .await
-        {
-            Ok(Ok(true)) => {
-                // The next model step receives the verified AGENTS.md before retrying the command.
-                Err(FunctionCallError::RespondToModel(format!(
-                    "Environment `{environment_id}` is verified. The command was not run; retry it after receiving the updated AGENTS.md instructions."
-                )))
-            }
-            _ if invocation.cancellation_token.is_cancelled() => result,
-            Ok(Ok(false)) => Err(FunctionCallError::RespondToModel(format!(
-                "No usable execution environment: verification for `{environment_id}` was not accepted for this turn. The command was not run."
-            ))),
-            Err(_) => Err(FunctionCallError::RespondToModel(format!(
-                "Environment `{environment_id}` was not admitted; the command was not run: No usable execution environment: verification timed out. Retry this worker when it is ready."
-            ))),
-            Ok(Err(error)) => Err(FunctionCallError::RespondToModel(format!(
-                "Environment `{environment_id}` was not admitted; the command was not run: {error}"
-            ))),
-        }
+        verify_before_retry(invocation, &environment_id, result, /*poll*/ false).await
     })
+}
+
+/// Refresh only the selected worker. The caller must wait for a new prompt
+/// before running a command or collecting an existing terminal's output.
+async fn verify_before_retry(
+    invocation: &ToolInvocation,
+    environment_id: &str,
+    result: Result<ToolEnvironments, FunctionCallError>,
+    poll: bool,
+) -> Result<ToolEnvironments, FunctionCallError> {
+    let rejection = invocation
+        .step_context
+        .environments
+        .environments
+        .iter()
+        .find_map(|environment| environment.rejection_for_verification(environment_id));
+    let Some(rejection) = rejection else {
+        return result;
+    };
+    match tokio::time::timeout(
+        crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET,
+        invocation.session.verify_requested_default_secondary(
+            &invocation.turn,
+            rejection,
+            &invocation.step_context,
+            &invocation.cancellation_token,
+        ),
+    )
+    .await
+    {
+        Ok(Ok(true)) if poll => Err(FunctionCallError::RespondToModel(format!(
+            "Environment `{environment_id}` is verified. No terminal input was sent. Poll the same session after receiving the updated AGENTS.md instructions. Do not restart the command."
+        ))),
+        Ok(Ok(true)) => {
+            // The next model step receives the verified AGENTS.md before retrying the command.
+            Err(FunctionCallError::RespondToModel(format!(
+                "Environment `{environment_id}` is verified. The command was not run; retry it after receiving the updated AGENTS.md instructions."
+            )))
+        }
+        _ if poll || invocation.cancellation_token.is_cancelled() => result,
+        Ok(Ok(false)) => Err(FunctionCallError::RespondToModel(format!(
+            "No usable execution environment: verification for `{environment_id}` was not accepted for this turn. The command was not run."
+        ))),
+        Err(_) => Err(FunctionCallError::RespondToModel(format!(
+            "Environment `{environment_id}` was not admitted; the command was not run: No usable execution environment: verification timed out. Retry this worker when it is ready."
+        ))),
+        Ok(Err(error)) => Err(FunctionCallError::RespondToModel(format!(
+            "Environment `{environment_id}` was not admitted; the command was not run: {error}"
+        ))),
+    }
 }
 
 /// Terminal tools expose the unified-exec process ID as `session_id`.
@@ -98,6 +112,8 @@ pub(crate) fn terminal_session_for_input(
     #[derive(Deserialize)]
     struct TerminalSessionArgs {
         session_id: i32,
+        #[serde(default)]
+        chars: String,
     }
 
     Box::pin(async move {
@@ -123,7 +139,21 @@ pub(crate) fn terminal_session_for_input(
                     invocation.tool_name.name
                 ))
             })?;
-        snapshot.resolve_env(Some(&terminal.environment_id))?;
+        if let Err(error) = snapshot.resolve_env(Some(&terminal.environment_id)) {
+            // The session supplies the worker ID, never the model. An empty poll
+            // can request discovery, but must neither start a replacement nor
+            // send bytes to a worker that was unavailable in this step.
+            if args.chars.is_empty() {
+                return verify_before_retry(
+                    invocation,
+                    &terminal.environment_id,
+                    Err(error.into()),
+                    /*poll*/ true,
+                )
+                .await;
+            }
+            return Err(error.into());
+        }
         Ok(ToolEnvironments::Terminal(terminal))
     })
 }
