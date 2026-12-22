@@ -5700,7 +5700,10 @@ impl ThreadRequestProcessor {
             .lock()
             .await
             .contains(&thread_id);
-        let fast_page = if !has_anchor {
+        // An item ID, unlike an opaque cursor, is independent of the reader
+        // that served earlier pages. A compatibility window can omit it even
+        // when the selected sources and their complete checkpoint contain it.
+        let fast_page = if !has_anchor || unprojected {
             let result = match self
                 .thread_store
                 .as_any()
@@ -5721,6 +5724,9 @@ impl ThreadRequestProcessor {
                 Some(Err(ThreadStoreError::Unsupported {
                     operation: "list_items",
                 })) => None,
+                Some(Err(ThreadStoreError::InvalidRequest { message })) if has_anchor => {
+                    return Err(invalid_params(message));
+                }
                 Some(Err(err)) => {
                     return Err(internal_error(format!(
                         "failed to check thread item sources: {err}"
