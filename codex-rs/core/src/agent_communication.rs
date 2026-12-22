@@ -1,6 +1,8 @@
 //! Direct-message diagnostics and delivery ownership across queues and eviction.
 //! Only history commitment consumes mail; dropping its last owner releases its attachments.
 
+use codex_diagnostics::Gauge;
+use codex_diagnostics::GaugeGuard;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::MessageLifecycleContributor;
 use codex_extension_api::MessageLifecycleInput;
@@ -19,9 +21,6 @@ use std::sync::PoisonError;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
-pub(crate) static PENDING_MAILBOX_MESSAGES: codex_diagnostics::Gauge =
-    codex_diagnostics::Gauge::new("core.mailbox.pending");
-
 const AGENT_COMMUNICATION_TARGET: &str = "codex_otel.agent_communication";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +32,40 @@ pub(crate) enum AgentCommunicationKind {
     Followup,
     Result,
     CompletionWatcher,
+}
+
+/// Counts a queued entry, not a delivery or a durable history write. Both
+/// the evicted mailbox and the session queue use the same classification.
+pub(crate) struct PendingMailGuard {
+    _total: GaugeGuard,
+    _by_kind: GaugeGuard,
+}
+
+impl PendingMailGuard {
+    pub(crate) fn track(kind: Option<AgentCommunicationKind>) -> Self {
+        static ALL: Gauge = Gauge::new("core.mailbox.pending");
+        static MESSAGES: Gauge = Gauge::new("core.mailbox.pending_messages");
+        static TASKS: Gauge = Gauge::new("core.mailbox.pending_tasks");
+        static RESULTS: Gauge = Gauge::new("core.mailbox.pending_results");
+        static WATCHERS: Gauge = Gauge::new("core.mailbox.pending_watchers");
+        static UNKNOWN: Gauge = Gauge::new("core.mailbox.pending_unknown");
+
+        // A parent message may be the child's only report. A missing
+        // delivery kind is not evidence that a message is a notification.
+        let by_kind = match kind {
+            Some(AgentCommunicationKind::Message | AgentCommunicationKind::ParentMessage) => {
+                &MESSAGES
+            }
+            Some(AgentCommunicationKind::Spawn | AgentCommunicationKind::Followup) => &TASKS,
+            Some(AgentCommunicationKind::Result) => &RESULTS,
+            Some(AgentCommunicationKind::CompletionWatcher) => &WATCHERS,
+            None => &UNKNOWN,
+        };
+        Self {
+            _total: ALL.track(),
+            _by_kind: by_kind.track(),
+        }
+    }
 }
 
 impl AgentCommunicationKind {
@@ -300,5 +333,40 @@ impl MessageDelivery {
 impl fmt::Debug for MessageDelivery {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MessageDelivery").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AgentCommunicationKind::CompletionWatcher;
+    use super::AgentCommunicationKind::Followup;
+    use super::AgentCommunicationKind::Message;
+    use super::AgentCommunicationKind::ParentMessage;
+    use super::AgentCommunicationKind::Result;
+    use super::AgentCommunicationKind::Spawn;
+    use super::PendingMailGuard;
+
+    #[test]
+    fn pending_mail_counts_do_not_classify_parent_messages_or_unknown_mail_as_watchers() {
+        for (kind, expected) in [
+            (Some(Spawn), "core.mailbox.pending_tasks"),
+            (Some(Followup), "core.mailbox.pending_tasks"),
+            (Some(Message), "core.mailbox.pending_messages"),
+            (Some(ParentMessage), "core.mailbox.pending_messages"),
+            (Some(Result), "core.mailbox.pending_results"),
+            (Some(CompletionWatcher), "core.mailbox.pending_watchers"),
+            (None, "core.mailbox.pending_unknown"),
+        ] {
+            let _entry = PendingMailGuard::track(kind);
+            let snapshot = codex_diagnostics::snapshot();
+            for name in ["core.mailbox.pending", expected] {
+                assert!(
+                    snapshot
+                        .gauges
+                        .iter()
+                        .any(|gauge| gauge.name == name && gauge.value > 0)
+                );
+            }
+        }
     }
 }
