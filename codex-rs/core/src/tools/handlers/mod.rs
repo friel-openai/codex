@@ -3,6 +3,7 @@ pub(crate) mod apply_patch_spec;
 mod config;
 mod current_time;
 pub(crate) mod dynamic;
+mod environment_info;
 pub(crate) mod extension_tools;
 mod get_context_remaining;
 pub(crate) mod get_context_remaining_spec;
