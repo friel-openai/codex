@@ -42,6 +42,7 @@ struct Worker {
     url: OnceLock<String>,
     connections: AtomicUsize,
     hold_next_read: AtomicBool,
+    hold_config_read: AtomicBool,
     reading: Notify,
     resume_read: Notify,
     disconnect: AtomicBool,
@@ -81,11 +82,17 @@ impl Worker {
                             "shell": {"name": "bash", "path": "/bin/bash"},
                             "capabilities": {"environmentConfigRead": true}
                         }}),
-                        "environmentConfig/read" => json!({"result": {
-                            "codexHomeDir": "file:///codex-home",
-                            "config": {"layers": [], "cloudInsertionIndex": 0},
-                            "requirements": {"layers": [], "cloudInsertionIndex": 0}
-                        }}),
+                        "environmentConfig/read" => {
+                            if worker.hold_config_read.swap(false, Ordering::SeqCst) {
+                                worker.reading.notify_one();
+                                worker.resume_read.notified().await;
+                            }
+                            json!({"result": {
+                                "codexHomeDir": "file:///codex-home",
+                                "config": {"layers": [], "cloudInsertionIndex": 0},
+                                "requirements": {"layers": [], "cloudInsertionIndex": 0}
+                            }})
+                        }
                         "fs/getMetadata" if agents_md => json!({"result": {
                             "isDirectory": false, "isFile": true, "isSymlink": false,
                             "size": instructions.len(), "createdAtMs": 0, "modifiedAtMs": 0
@@ -333,6 +340,107 @@ async fn identical_upsert_never_establishes_worker_eligibility(inherit: bool) {
         "{message}"
     );
     assert_eq!(worker.starts.load(Ordering::SeqCst), 0);
+    finish.notify_one();
+}
+
+/// The worker is already disclosed but its MCP catalog has not been published.
+#[derive(Clone, Copy, PartialEq)]
+enum DuringPublication {
+    Identical,
+    DifferentBearer,
+    SignedOut,
+    PolicyChanged,
+}
+
+#[test_case::test_case(DuringPublication::Identical; "identical")]
+#[test_case::test_case(DuringPublication::DifferentBearer; "different_bearer")]
+#[test_case::test_case(DuringPublication::SignedOut; "signed_out")]
+#[test_case::test_case(DuringPublication::PolicyChanged; "policy_changed")]
+#[tokio::test]
+async fn upsert_during_worker_publication(change: DuringPublication) {
+    let (session, turn) = make_session_and_context_with_config(|config| {
+        config.ephemeral = true;
+        config.active_project.trust_level = Some(TrustLevel::Trusted);
+        config
+            .permissions
+            .approval_policy
+            .set(AskForApproval::Never)
+            .unwrap();
+    })
+    .await;
+    let session = Arc::new(session);
+    let turn = Arc::new(turn);
+    let worker = Arc::new(Worker::default());
+    let id = "selected";
+    let _server = worker.register(&session, id).await;
+    let mut selections = session.configured_environment_selections().await;
+    selections.push(TurnEnvironmentSelection {
+        environment_id: id.into(),
+        ..selections[0].clone()
+    });
+    let finish = begin_selected_turn(&session, &turn, &mut selections, /*cold_resume*/ false).await;
+    let cancelled = CancellationToken::new();
+    let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
+    let step = capture().await.unwrap();
+    let message = request(&session, &turn, &step, id).await.unwrap_err();
+    assert!(
+        message.contains("is verified. The command was not run"),
+        "{message}"
+    );
+    let environments = &session.services.turn_environments;
+    let initial = environments.snapshot_now();
+    let old = initial.resolve_env(Some(id)).unwrap();
+    worker.hold_config_read.store(true, Ordering::SeqCst);
+    let publication = capture();
+    tokio::pin!(publication);
+    tokio::select! {
+        _ = worker.reading.notified() => {}
+        _ = &mut publication => panic!("worker publication skipped the config read"),
+    }
+    let bearer = if change == DuringPublication::DifferentBearer {
+        "Bearer changed"
+    } else {
+        "Bearer test"
+    };
+    worker.upsert(&session, id, bearer);
+    assert!(old.environment().check_connected_view().is_err());
+    environments
+        .environment_manager()
+        .get_environment(id)
+        .unwrap()
+        .force_info()
+        .await
+        .unwrap();
+    if change == DuringPublication::SignedOut {
+        let auth = &session.services.auth_manager;
+        let owner = auth.auth_owner();
+        auth.restrict_auth_modes(Vec::new()).unwrap();
+        auth.reload().await;
+        assert!(!owner.is_current());
+    } else if change == DuringPublication::PolicyChanged {
+        session.mark_mcp_runtime_dirty(crate::McpRefreshReason::McpConfigReloaded);
+    }
+    worker.resume_read.notify_one();
+    let step = publication.await.unwrap();
+    assert!(old.environment().check_connected_view().is_err());
+    assert!(environments.snapshot_now().resolve_env(Some(id)).is_err());
+    let retry = request(&session, &turn, &step, id).await.unwrap_err();
+    assert_eq!(worker.starts.load(Ordering::SeqCst), 0);
+    if change == DuringPublication::Identical {
+        assert!(
+            retry.contains("is verified. The command was not run"),
+            "{retry}"
+        );
+        let step = capture().await.unwrap();
+        let instructions = step.loaded_agents_md.as_ref().unwrap().text();
+        assert_eq!(instructions.matches("instructions for selected").count(), 1);
+        assert!(instructions.contains("instructions for selected on connection 1"));
+        request(&session, &turn, &step, id).await.unwrap();
+        assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
+    } else {
+        assert!(retry.contains("was not admitted"), "{retry}");
+        assert!(environments.snapshot_now().resolve_env(Some(id)).is_err());
+    }
     finish.notify_one();
 }
 
