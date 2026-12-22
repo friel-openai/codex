@@ -512,6 +512,8 @@ impl McpConnectionSet {
                 MAX_MCP_CATALOG_ITEMS
             };
             let metadata = McpServerMetadata::new(server_key.clone(), &server);
+            let allow_host_auth_status = server.credential_policy()
+                == crate::server::McpCredentialPolicy::HostFallbackAllowed;
             let configured_config = server.config().clone();
             // Capture the session policy before server overrides or local stdio discovery.
             let session_tags = discovery_tags(default_protocol_mode, &configured_config);
@@ -1221,6 +1223,7 @@ impl McpConnectionSet {
                     let auth_state = match &outcome {
                         Err(error)
                             if error.is_authentication_required()
+                                && allow_host_auth_status
                                 && !has_runtime_auth
                                 && !matches!(configured_config.auth, McpServerAuth::EmaAuth)
                                 && !unchanged_auth_failure =>
