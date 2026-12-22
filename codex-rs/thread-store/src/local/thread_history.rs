@@ -30,6 +30,7 @@ pub(super) use bulk_projection::BulkProjection;
 pub(super) use projection_certificate::FileIdentity as ProjectionLeafIdentity;
 pub(super) use projection_certificate::ProjectionCertificate;
 pub(super) use projection_certificate::certificate_is_current;
+pub(super) use projection_certificate::certificate_is_current_for_single_owner;
 pub(super) use projection_certificate::leaf_identity as projection_leaf_identity;
 
 pub(super) use read::fork_pages;
@@ -60,6 +61,7 @@ pub(super) use turn_lookup::first_user_preview;
 pub(super) use uncertified_items::PreparedNativeLineageScan;
 pub(super) use uncertified_items::UncertifiedItemScan;
 pub(super) use uncertified_items::has_current_cached_native_lineage;
+pub(super) use uncertified_items::native_replay_lineage;
 pub(super) use uncertified_items::prepare_native_lineage_scan;
 pub(super) use uncertified_items::prepared_native_lineage_is_current;
 pub(super) use uncertified_items::publish_native_lineage_scan;
@@ -724,19 +726,7 @@ pub(super) async fn publish_staged_projection(
             .await
             .map_err(thread_history_error)?;
     }
-    for statement in [
-        "UPDATE thread_turns SET thread_id = ? WHERE thread_id = ?",
-        "UPDATE thread_items SET thread_id = ? WHERE thread_id = ?",
-        "UPDATE thread_realtime_items SET thread_id = ? WHERE thread_id = ?",
-        "UPDATE thread_history_projection_state SET thread_id = ? WHERE thread_id = ?",
-    ] {
-        sqlx::query(statement)
-            .bind(thread_id.as_str())
-            .bind(staging_thread_id.as_str())
-            .execute(&mut *transaction)
-            .await
-            .map_err(thread_history_error)?;
-    }
+    install_staged_rows(&mut transaction, &thread_id, &staging_thread_id).await?;
     if certify && let Some(certificate) = certificate {
         projection_certificate::publish(&mut transaction, certificate).await?;
     }
@@ -761,6 +751,28 @@ pub(super) async fn publish_staged_projection(
         });
         // The optional cache write cannot change the already committed projection result.
         let _ = tokio::time::timeout(std::time::Duration::from_millis(50), restore).await;
+    }
+    Ok(())
+}
+
+/// The caller has established that the destination is empty in this transaction.
+async fn install_staged_rows(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    thread_id: &str,
+    staging_thread_id: &str,
+) -> ThreadStoreResult<()> {
+    for statement in [
+        "UPDATE thread_turns SET thread_id = ? WHERE thread_id = ?",
+        "UPDATE thread_items SET thread_id = ? WHERE thread_id = ?",
+        "UPDATE thread_realtime_items SET thread_id = ? WHERE thread_id = ?",
+        "UPDATE thread_history_projection_state SET thread_id = ? WHERE thread_id = ?",
+    ] {
+        sqlx::query(statement)
+            .bind(thread_id)
+            .bind(staging_thread_id)
+            .execute(&mut **transaction)
+            .await
+            .map_err(thread_history_error)?;
     }
     Ok(())
 }

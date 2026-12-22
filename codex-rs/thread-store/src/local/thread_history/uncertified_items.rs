@@ -182,7 +182,9 @@ pub(super) fn notify_swap_completion(id: ThreadId) {
 }
 const MAX_ANCESTOR_TURNS: usize = 200_000;
 const MAX_ANCESTOR_TURN_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CACHED_ANCHORS: usize = 200_000;
 const MAX_ANCHOR_BYTES: usize = 32 * 1024 * 1024;
+const ANCHOR_LIMIT: &str = "rotated item index exceeds its source verification limit";
 const MAX_ROOT_ITEMS: usize = 20_000;
 const MAX_SUMMARY_SOURCE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SCAN_RECORD_BYTES: usize = 16 * 1024 * 1024;
@@ -1751,6 +1753,60 @@ fn verify_root_prefix(
     false
 }
 
+/// A partial anchor vector cannot establish creation order or prove an item's absence.
+/// Only a verified projection can substitute for a complete source scan.
+pub(super) enum PageIndex {
+    Sources(Box<(DiscoveredLineage, Arc<UncertifiedItemScan>, SourceScan)>),
+    Certified,
+}
+
+pub(super) async fn page_index(
+    store: &LocalThreadStore,
+    id: ThreadId,
+) -> ThreadStoreResult<Option<PageIndex>> {
+    match indexed_sources_with_root(store, id).await {
+        Ok(sources) => Ok(sources.map(|s| PageIndex::Sources(Box::new(s)))),
+        Err(ThreadStoreError::Internal { message }) if message == ANCHOR_LIMIT => {
+            // The scan slot and any in-flight file scans have been released. Do
+            // not stage from inside the scanner: migration also calls it.
+            if Box::pin(super::super::projection_rebuild::certify_large_history(
+                store, id,
+            ))
+            .await?
+            {
+                return Ok(Some(PageIndex::Certified));
+            }
+            Err(ThreadStoreError::Internal { message })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// A predecessor can exhaust the anchor budget before the reader reaches
+/// the mutable root. Check that root too, including rollback and record limits.
+/// The staging reader verifies deferred cutoff coordinates while streaming.
+pub(in crate::local) async fn native_replay_lineage(
+    store: &LocalThreadStore,
+    id: ThreadId,
+) -> ThreadStoreResult<Option<RolloutLineage>> {
+    let Some(graph) = discover(store, id).await? else {
+        return Ok(None);
+    };
+    if graph.attached || graph.subagent || graph.reference_backed {
+        return Ok(None);
+    }
+    match scan_root_index(&graph, None).await {
+        Ok(Some(_)) => {}
+        Err(ThreadStoreError::Internal { message }) if message == ANCHOR_LIMIT => {}
+        Ok(None) => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    if !identities_unchanged(&graph).await {
+        return Ok(None);
+    }
+    Ok(Some(graph.lineage))
+}
+
 /// Selects a new root snapshot if the root grew before it could be opened.
 pub(super) async fn indexed_sources_with_root(
     store: &LocalThreadStore,
@@ -1871,6 +1927,11 @@ pub(super) async fn scan_root_index(
     .map_err(thread_history_error)?
     {
         Ok(Some(mut result)) => {
+            if result.anchor_limit_exceeded {
+                return Err(ThreadStoreError::Internal {
+                    message: ANCHOR_LIMIT.to_string(),
+                });
+            }
             if let Some((suffix, count, last)) = result.projected_padding.take() {
                 let store = store.expect("only a store-backed root has a committed checkpoint");
                 suffix.verify(store, root_start).await?;
@@ -2754,6 +2815,7 @@ async fn scan_ancestors_with_prefix(
         })
     });
     let mut anchor_count = prefix.map_or(0, |scan| scan.anchors.len());
+    let mut anchor_limit_exceeded = false;
     let mut turn_bytes = turn_ids
         .iter()
         .fold(0usize, |bytes, turn| bytes.saturating_add(turn.len()));
@@ -2788,25 +2850,39 @@ async fn scan_ancestors_with_prefix(
             if turn_ids.insert(turn.clone()) {
                 turn_bytes = turn_bytes.saturating_add(turn.len());
             }
-            turn_segments.entry(turn.clone()).or_default().push(index);
+            if !anchor_limit_exceeded {
+                turn_segments.entry(turn.clone()).or_default().push(index);
+            }
         }
         anchor_bytes = anchor_bytes.saturating_add(scan.anchor_bytes);
         anchor_count = anchor_count.saturating_add(scan.anchors.len());
         event_count = event_count.saturating_add(scan.turns.len());
         if turn_ids.len() > MAX_ANCESTOR_TURNS
             || turn_bytes > MAX_ANCESTOR_TURN_BYTES
-            || anchor_bytes > MAX_ANCHOR_BYTES
-            || anchor_count > MAX_ANCESTOR_TURNS
             || event_count > MAX_ANCESTOR_TURNS
         {
             return Err(ThreadStoreError::Internal {
                 message: "rotated history index exceeds its source verification limit".to_string(),
             });
         }
-        results.push((index, scan));
+        // Finish validating the cutoffs and turn limits even after the item
+        // index stops fitting in memory. Never cache the incomplete scan.
+        anchor_limit_exceeded |= scan.anchor_limit_exceeded
+            || anchor_bytes > MAX_ANCHOR_BYTES
+            || anchor_count > MAX_CACHED_ANCHORS;
+        if anchor_limit_exceeded {
+            results.clear();
+        } else {
+            results.push((index, scan));
+        }
     }
     if !ancestor_identities_unchanged(graph).await {
         return Ok(None);
+    }
+    if anchor_limit_exceeded {
+        return Err(ThreadStoreError::Internal {
+            message: ANCHOR_LIMIT.to_string(),
+        });
     }
     results.sort_by_key(|(index, _)| *index);
     let mut turn_events = prefix.map_or_else(Vec::new, |scan| scan.turn_events.clone());
@@ -2971,6 +3047,8 @@ pub(super) struct SourceScan {
     summary_bytes: usize,
     pub(super) anchors: Vec<SourceItemAnchor>,
     anchor_bytes: usize,
+    // If set, this scan can validate boundaries but cannot answer a page.
+    anchor_limit_exceeded: bool,
     pub(super) root_snapshot: Option<RootSnapshot>,
     projected_padding: Option<(padding::ProjectedPadding, usize, (u64, u64))>,
 }
@@ -3845,20 +3923,20 @@ fn scan_source(
                     .anchor_bytes
                     .saturating_add(turn.len() + item.id.len());
                 if result.anchor_bytes > MAX_ANCHOR_BYTES
-                    || result.anchors.len() >= MAX_ANCESTOR_TURNS
+                    || result.anchors.len() >= MAX_CACHED_ANCHORS
                 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::OutOfMemory,
-                        "rotated item index exceeds its source verification limit",
-                    ));
+                    result.anchor_limit_exceeded = true;
+                    result.anchors.clear();
                 }
-                result.anchors.push(SourceItemAnchor {
-                    ordinal: record.ordinal,
-                    owner: segment.thread_id(),
-                    turn_id: turn.to_string(),
-                    item_id: item.id.into_owned(),
-                    payload_bytes: record.payload.get().len(),
-                });
+                if !result.anchor_limit_exceeded {
+                    result.anchors.push(SourceItemAnchor {
+                        ordinal: record.ordinal,
+                        owner: segment.thread_id(),
+                        turn_id: turn.to_string(),
+                        item_id: item.id.into_owned(),
+                        payload_bytes: record.payload.get().len(),
+                    });
+                }
             }
             if header.kind == "item_completed" {
                 let Some(turn_id) = header.turn_id else {

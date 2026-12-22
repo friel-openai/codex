@@ -198,6 +198,102 @@ pub(super) async fn rebuild_waiting_with_certificate(
     rebuild_waiting_inner(store, thread_id, true).await
 }
 
+/// Verify a large native history without replacing the selected projection. A fork
+/// may already own the writer reservation, so this must not wait on a rebuild
+/// that needs that reservation. Stage under a private ID and recheck the files.
+pub(super) async fn certify_large_history(
+    store: &LocalThreadStore,
+    thread_id: ThreadId,
+) -> ThreadStoreResult<bool> {
+    static REPLAY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _replay = REPLAY.lock().await;
+    let Some(selected) =
+        thread_rollout_resolver::resolve_current_including_archived(store, thread_id).await?
+    else {
+        return Ok(false);
+    };
+    let meta = codex_rollout::read_session_meta_line_exact(&selected.path)
+        .await
+        .map_err(projection_io_error)?
+        .meta;
+    if meta.id != thread_id
+        || meta.history_mode != ThreadHistoryMode::Paginated
+        || meta.history_base.is_none()
+        || meta.attached_thread
+        || meta.subagent_history_start_ordinal.is_some()
+        || meta.forked_from_id.is_some()
+        || selected.path.extension().is_none_or(|ext| ext != "jsonl")
+    {
+        return Ok(false);
+    }
+    if thread_history::certificate_is_current_for_single_owner(
+        store,
+        selected.rollout_id,
+        &selected.path,
+        thread_id,
+    )
+    .await?
+    {
+        return Ok(true);
+    }
+    let Some(lineage) = thread_history::native_replay_lineage(store, thread_id).await? else {
+        return Ok(false);
+    };
+    if lineage.root_rollout_id != selected.rollout_id
+        || lineage.leaf_path() != selected.path
+        || lineage.segments.len() < 2
+        || lineage.has_exclusions()
+        || lineage.has_attached_visibility
+        || lineage.segments.iter().enumerate().any(|(index, segment)| {
+            segment.thread_id != thread_id
+                || segment.uses_fork_boundary
+                || segment.uses_history_base != (index != 0)
+                || !segment.history_page_visible
+                || segment.history_page_start.is_some()
+                || segment.filters_items()
+        })
+    {
+        return Ok(false);
+    }
+    let paths = lineage
+        .segments
+        .iter()
+        .map(|s| s.rollout_path.clone())
+        .collect::<Vec<_>>();
+    super::rollout_migration::ensure_no_pending_history_migration(store, thread_id, &paths).await?;
+    let stamps = lineage.projection_source_stamps().await?;
+    let Some(certificate) =
+        thread_history::ProjectionCertificate::capture(&lineage, &stamps).await?
+    else {
+        return Ok(false);
+    };
+    cleanup_stale_staging(store).await?;
+    let staging = ThreadId::new();
+    let guard = ProjectionStagingGuard::create(store, thread_id, staging).await?;
+    let result = async {
+        stage_lineage(store, staging, &lineage).await?;
+        #[cfg(test)]
+        pause_after_staging(thread_id).await;
+        let Some(current) = thread_history::native_replay_lineage(store, thread_id).await? else {
+            return Ok(false);
+        };
+        if !current.same_projection_selection(&lineage)
+            || current.projection_source_stamps().await? != stamps
+        {
+            return Err(ThreadStoreError::Conflict {
+                message: "rotated history changed during projection verification".to_string(),
+            });
+        }
+        super::rollout_migration::ensure_no_pending_history_migration(store, thread_id, &paths)
+            .await?;
+        certificate.certify_existing(store, staging).await?;
+        Ok(true)
+    }
+    .await;
+    discard_staging(store, staging, guard).await?;
+    result
+}
+
 async fn rebuild_waiting_inner(
     store: &LocalThreadStore,
     thread_id: ThreadId,
