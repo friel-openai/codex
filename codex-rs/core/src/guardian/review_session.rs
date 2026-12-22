@@ -283,7 +283,11 @@ pub(super) fn review_turn(
         permission_profile: config.permissions.permission_profile().clone(),
         reasoning_summary: config.model_reasoning_summary.unwrap_or_default(),
         personality: config.personality,
-        model: review_model.model.clone(),
+        // Preserve the routing alias selected when this review session was created.
+        model: config
+            .model
+            .clone()
+            .unwrap_or_else(|| review_model.model.clone()),
         reasoning_effort: review_model.reasoning_effort.clone(),
         cyber_access_program: parent_turn.cyber_access_program.filter(|_| {
             crate::RequiredCyberAccessPrograms::for_thread(&session.services.thread_extension_data)
