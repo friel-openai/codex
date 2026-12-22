@@ -30,6 +30,18 @@ struct RolloutOrdinalEnvelope {
     ordinal: Option<u64>,
 }
 
+/// Require a complete record envelope without interpreting future payload schemas.
+#[derive(Deserialize)]
+struct WriterTail {
+    ordinal: u64,
+    #[serde(rename = "timestamp")]
+    _timestamp: String,
+    #[serde(rename = "type")]
+    _kind: String,
+    #[serde(rename = "payload")]
+    _payload: serde::de::IgnoredAny,
+}
+
 /// Reads a physical record's ordinal without decoding its payload.
 pub fn rollout_ordinal_from_slice(bytes: &[u8]) -> Result<Option<u64>, serde_json::Error> {
     serde_json::from_slice::<RolloutOrdinalEnvelope>(bytes).map(|record| record.ordinal)
@@ -88,24 +100,20 @@ pub(crate) fn ordinal_state_for_rollout(
     let len = file.metadata()?.len();
 
     let mut scanner = ReverseJsonlScanner::new(file)?;
-    let record = loop {
-        match scanner.scan_next::<RolloutOrdinalEnvelope>()? {
-            Some(ScanOutcome::Parsed(record)) => break record,
-            Some(ScanOutcome::Rejected(_)) => continue,
-            None => {
-                return Err(io::Error::other(format!(
-                    "rollout at {} contains no valid records",
+    // A torn final record may already have an ordinal in SQLite. Never skip
+    // it and reuse its ordinal, even if earlier records decode successfully.
+    let ordinal = match scanner.scan_next::<WriterTail>()? {
+        Some(ScanOutcome::Parsed(record)) => record.ordinal,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "cannot verify the final paginated rollout ordinal at {}. Preserve the rollout and history database before recovery",
                     path.display()
-                )));
-            }
+                ),
+            ));
         }
     };
-    let ordinal = record.ordinal.ok_or_else(|| {
-        io::Error::other(format!(
-            "final paginated rollout record at {} is missing an ordinal",
-            path.display()
-        ))
-    })?;
     if let Some(checkpoint) = checkpoint {
         let next = ordinal.saturating_add(1);
         check_rollout_checkpoint(checkpoint, first, meta.history_base, len, next)?;
