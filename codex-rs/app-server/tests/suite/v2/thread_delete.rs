@@ -14,10 +14,13 @@ use codex_app_server_protocol::ThreadArchiveResponse;
 use codex_app_server_protocol::ThreadDeleteParams;
 use codex_app_server_protocol::ThreadDeleteResponse;
 use codex_app_server_protocol::ThreadDeletedNotification;
+use codex_app_server_protocol::ThreadForkParams;
+use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadLoadedListParams;
 use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
+use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::TurnStartParams;
@@ -45,6 +48,62 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[tokio::test]
+async fn thread_delete_unloads_a_saved_side_chat_and_reports_it_before_its_parent() -> Result<()> {
+    let server = create_mock_responses_server_repeating_assistant("Done").await;
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(home.path())?;
+    let parent = create_fake_paginated_rollout(
+        home.path(),
+        "2025-01-05T12-00-00",
+        "2025-01-05T12:00:00Z",
+        "parent",
+        Some("mock_provider"),
+        /*git_info*/ None,
+    )?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    let id = mcp
+        .send_thread_fork_request(ThreadForkParams {
+            thread_id: parent.clone(),
+            attach_to_source: true,
+            thread_source: Some(ThreadSource::Feature(
+                codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT.to_string(),
+            )),
+            ..Default::default()
+        })
+        .await?;
+    let fork: ThreadForkResponse = mcp.read_response(id).await?;
+    let child = fork.thread.id;
+    let path = fork.thread.path.expect("persisted side chat");
+    assert!(path.exists());
+    let id = mcp
+        .send_thread_delete_request(ThreadDeleteParams {
+            thread_id: parent.clone(),
+            saved_side_chat_ids: Some(vec![child.clone(), child.clone()]),
+        })
+        .await?;
+    let _: ThreadDeleteResponse = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+    for expected in [child, parent] {
+        let deleted: ThreadDeletedNotification = timeout(
+            DEFAULT_READ_TIMEOUT,
+            mcp.read_notification("thread/deleted"),
+        )
+        .await??;
+        assert_eq!(deleted.thread_id, expected);
+    }
+    let id = mcp
+        .send_thread_loaded_list_request(ThreadLoadedListParams::default())
+        .await?;
+    let loaded: ThreadLoadedListResponse = mcp.read_response(id).await?;
+    assert!(loaded.data.is_empty());
+    assert!(!path.exists());
+    Ok(())
+}
 
 #[tokio::test]
 async fn thread_delete_rejects_paginated_writer_owned_by_another_process() -> Result<()> {
@@ -249,6 +308,7 @@ async fn thread_delete_deletes_spawned_descendants(fail_state_cleanup: bool) -> 
 
         let delete_id = mcp
             .send_thread_delete_request(ThreadDeleteParams {
+                saved_side_chat_ids: None,
                 thread_id: parent_id.clone(),
             })
             .await?;

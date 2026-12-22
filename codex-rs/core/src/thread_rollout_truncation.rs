@@ -52,10 +52,16 @@ pub(crate) fn user_message_positions_in_rollout(items: &[RolloutItem]) -> Vec<us
     let mut active_turn_start = None;
     for (idx, item) in items.iter().enumerate() {
         match item {
-            RolloutItem::EventMsg(EventMsg::TurnStarted(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(_),
+                ..
+            } => {
                 active_turn_start = Some(idx);
             }
-            RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::UserMessage(_),
+                ..
+            } => {
                 event_user_positions.push(active_turn_start.unwrap_or(idx));
             }
             RolloutItem::ResponseItem(item)
@@ -71,7 +77,10 @@ pub(crate) fn user_message_positions_in_rollout(items: &[RolloutItem]) -> Vec<us
             {
                 response_user_positions.push(active_turn_start.unwrap_or(idx));
             }
-            RolloutItem::EventMsg(EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_),
+                ..
+            } => {
                 active_turn_start = None;
             }
             RolloutItem::EventMsg {
