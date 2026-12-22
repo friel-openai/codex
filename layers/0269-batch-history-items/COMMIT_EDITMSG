@@ -1,0 +1,5 @@
+Batch ordered item writes during history projection
+
+The paginated projector awaited SQLite once per item and again for each summary update. Upsert up to 64 rows for the same turn in their original order, keeping creation ordinals and the first known timestamps. Flush before lifecycle changes and evaluate delivered prompts against their exact preceding items.
+
+Compare the projected rows with separate commits across duplicate updates, summaries and a replacement that would otherwise change the opening prompt.

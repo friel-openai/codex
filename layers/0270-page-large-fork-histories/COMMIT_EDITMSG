@@ -1,0 +1,3 @@
+Page large fork histories through a temporary SQLite item index
+
+When a complete source scan exceeds the anchor cache and cannot use a single-owner projection, index the verified events in a temporary database. Preserve creation order and late updates, check source identities on reuse, and recheck padded roots against the current checkpoint.

@@ -1,0 +1,1084 @@
+diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
+index d98bf03b01d970fde8a7174e00a081ab17275141..b7562f0ba2057130c645a9268ba38449e67244e3 100644
+--- a/codex-rs/thread-store/src/local/mod.rs
++++ b/codex-rs/thread-store/src/local/mod.rs
+@@ -222,6 +222,8 @@ pub struct LocalThreadStore {
+     /// Shares source-only ancestor scans between concurrent turn-item requests.
+     uncertified_item_scans:
+         Arc<Mutex<HashMap<ThreadId, Arc<Mutex<Option<Arc<thread_history::UncertifiedItemScan>>>>>>>,
++    /// Keep at most one temporary item database for overlapping history pages.
++    overflow_history: Arc<Mutex<Option<Arc<thread_history::OverflowHistory>>>>,
+     /// Coordinates first-request rollout conversion with thread-specific reads.
+     rollout_migration_coordinator: Arc<rollout_migration::StartupMigrationCoordinator>,
+ }
+@@ -494,6 +496,7 @@ impl LocalThreadStore {
+             projection_certificate_attempts: Arc::new(StdMutex::new(HashMap::new())),
+             projection_rebuild_gate: Arc::new(Mutex::new(())),
+             uncertified_item_scans: Arc::new(Mutex::new(HashMap::new())),
++            overflow_history: Arc::new(Mutex::new(None)),
+             rollout_migration_coordinator: Arc::new(
+                 rollout_migration::StartupMigrationCoordinator::default(),
+             ),
+diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
+index bd20b29a8f5b5eba68ac495efce105fb8337b3bd..f10069fd267bbef6ffe7acae443a5ec99a10daef 100644
+--- a/codex-rs/thread-store/src/local/thread_history.rs
++++ b/codex-rs/thread-store/src/local/thread_history.rs
+@@ -60,6 +60,7 @@ pub(super) use turn_lookup::find_visible_turn;
+ pub(super) use turn_lookup::first_user_preview;
+ pub(super) use uncertified_items::PreparedNativeLineageScan;
+ pub(super) use uncertified_items::UncertifiedItemScan;
++pub(super) use uncertified_items::OverflowHistory;
+ pub(super) use uncertified_items::has_current_cached_native_lineage;
+ pub(super) use uncertified_items::native_replay_lineage;
+ pub(super) use uncertified_items::prepare_native_lineage_scan;
+diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
+index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d05e35578d 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read.rs
+@@ -46,6 +46,7 @@ use super::uncertified_items::SourceItemAnchor;
+ use super::uncertified_items::SourceScan;
+ use super::uncertified_items::SourceTurnEvent;
+ use super::uncertified_items::UncertifiedItemScan;
++use super::uncertified_items::overflow::AnchorQuery;
+ use crate::ItemPage;
+ use crate::ListItemsParams;
+ use crate::ListItemsPosition;
+@@ -263,7 +264,7 @@ struct AggregateTurn {
+ }
+
+ #[derive(Clone, Copy, PartialEq, Eq)]
+-enum SummaryKind {
++pub(super) enum SummaryKind {
+     User,
+     FinalAgent,
+     LegacyAgent,
+@@ -277,7 +278,7 @@ struct AggregateItem {
+     kind: SummaryKind,
+ }
+
+-fn summary_kind(item: &ThreadItem) -> SummaryKind {
++pub(super) fn summary_kind(item: &ThreadItem) -> SummaryKind {
+     match &item.payload {
+         ThreadItemPayload::UserMessage { .. } => SummaryKind::User,
+         ThreadItemPayload::AgentMessage {
+@@ -435,35 +436,47 @@ async fn read_event_windows(
+     payloads: ItemPayloads,
+     metadata: Vec<SourceTurnEvent>,
+ ) -> ThreadStoreResult<(HashMap<String, AggregateTurn>, SourceItems)> {
+-    let mut anchors: Vec<_> = scan
+-        .anchors
+-        .iter()
+-        .chain(&root.anchors)
+-        .filter(|anchor| {
+-            selected_turns.contains(&anchor.turn_id) && payloads.includes_anchor(anchor)
+-        })
+-        .collect();
+-    anchors.sort_unstable_by_key(|anchor| anchor.ordinal);
+-    let payloads = Arc::new(payloads);
+     let limit = uncertified_items::summary_source_limit();
++    let mut windows = Vec::new();
++    let mut ids = HashSet::new();
++    let mut bytes = 0usize;
++    let mut charge = |a: &SourceItemAnchor| {
++        if selected_turns.contains(&a.turn_id) && payloads.includes_anchor(a) {
++            if bytes != 0 && bytes.saturating_add(a.payload_bytes) > limit {
++                windows.push((std::mem::take(&mut ids), Some(a.ordinal)));
++                bytes = 0;
++            }
++            ids.insert(a.turn_id.clone());
++            bytes = bytes.saturating_add(a.payload_bytes);
++        }
++    };
++    if let Some(index) = &root.overflow {
++        let page = if let ItemPayloads::Page(ids) = &payloads {
++            Some(ids)
++        } else {
++            None
++        };
++        index
++            .visit(AnchorQuery::Events(page), |a| {
++                charge(&a);
++                true
++            })
++            .await?;
++    } else {
++        let mut anchors: Vec<_> = scan.anchors.iter().chain(&root.anchors).collect();
++        anchors.sort_unstable_by_key(|anchor| anchor.ordinal);
++        anchors.into_iter().for_each(charge);
++    }
++    if ids.is_empty() {
++        ids.clone_from(selected_turns);
++    }
++    windows.push((ids, None));
++    let payloads = Arc::new(payloads);
+     let mut metadata = metadata.into_iter().peekable();
+     let mut turns = HashMap::new();
+     let mut items = HashMap::new();
+-    let mut anchors = anchors.into_iter().peekable();
+     let mut start = 0;
+-    loop {
+-        let mut bytes = 0usize;
+-        let mut ids = HashSet::new();
+-        while let Some(anchor) = anchors
+-            .next_if(|anchor| bytes == 0 || bytes.saturating_add(anchor.payload_bytes) <= limit)
+-        {
+-            ids.insert(anchor.turn_id.clone());
+-            bytes = bytes.saturating_add(anchor.payload_bytes);
+-        }
+-        if ids.is_empty() {
+-            ids.clone_from(selected_turns);
+-        }
+-        let next = anchors.peek().map(|a| a.ordinal);
++    for (ids, next) in windows {
+         let end = next.map_or(u64::MAX, |ordinal| ordinal.saturating_sub(1));
+         let Some(mut window) = uncertified_items::scan_selected_items(
+             graph,
+@@ -715,34 +728,37 @@ async fn turns_from_sources(
+     let (turns, items) = if params.items_view == StoredTurnItemsView::Summary
+         && !selected.is_empty()
+     {
+-        for (id, _) in &selected {
+-            let owner = initial.get(id).expect("selected turn exists").owner;
+-            if scan
+-                .anchors
+-                .iter()
+-                .chain(root.anchors.iter())
+-                .any(|anchor| anchor.turn_id == *id && anchor.owner != owner)
+-            {
++        let ids: HashSet<_> = selected.iter().map(|(id, _)| id.clone()).collect();
++        let matches_owner = |a: &SourceItemAnchor| {
++            !ids.contains(&a.turn_id) || initial.get(&a.turn_id).is_some_and(|t| t.owner == a.owner)
++        };
++        let payloads = if let Some(index) = &root.overflow {
++            let mut valid = true;
++            index
++                .visit(AnchorQuery::Owners, |a| {
++                    valid = matches_owner(&a);
++                    valid
++                })
++                .await?;
++            if !valid {
+                 return Ok(None);
+             }
+-        }
+-        let ids: HashSet<_> = selected.iter().map(|(id, _)| id.clone()).collect();
+-        let mut seen = HashSet::new();
+-        let mut repeated = HashSet::new();
+-        for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
+-            if ids.contains(&anchor.turn_id) && !seen.insert((&anchor.turn_id, &anchor.item_id)) {
+-                repeated.insert(anchor.item_id.clone());
++            ItemPayloads::Page(index.summary_ids(&ids, &events).await?)
++        } else {
++            let mut seen = HashSet::new();
++            let mut repeated = HashSet::new();
++            for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
++                if !matches_owner(anchor) {
++                    return Ok(None);
++                }
++                if ids.contains(&anchor.turn_id) && !seen.insert((&anchor.turn_id, &anchor.item_id))
++                {
++                    repeated.insert(anchor.item_id.clone());
++                }
+             }
+-        }
+-        read_event_windows(
+-            graph,
+-            scan,
+-            root,
+-            &ids,
+-            ItemPayloads::Summary(repeated),
+-            events,
+-        )
+-        .await?
++            ItemPayloads::Summary(repeated)
++        };
++        read_event_windows(graph, scan, root, &ids, payloads, events).await?
+     } else {
+         (initial, HashMap::new())
+     };
+@@ -956,7 +972,11 @@ async fn source_resume_cursors(
+             .and_modify(|ordinal| *ordinal = (*ordinal).min(anchor.ordinal))
+             .or_insert(anchor.ordinal);
+     }
+-    let newest_item = creations.values().copied().max();
++    let newest_item = if let Some(index) = &root.overflow {
++        index.newest().await?
++    } else {
++        creations.values().copied().max()
++    };
+     if newest_turn.is_none() && newest_item.is_none() && !scan.attached && !scan.subagent {
+         return Ok(None);
+     }
+@@ -1277,10 +1297,10 @@ async fn try_source_backed_fork_pages(
+         return Ok(None);
+     }
+     validate_thread_for_paginated_reads(store, id, turns.include_archived, "list_turns").await?;
+-    let Some((graph, scan, root)) = uncertified_items::indexed_sources_with_root(store, id).await?
+-    else {
++    let Some(PageIndex::Sources(index)) = uncertified_items::page_index(store, id).await? else {
+         return Ok(None);
+     };
++    let (graph, scan, root) = *index;
+     if graph.lineage.root_rollout_id() != resolved.rollout_id
+         || graph.lineage.leaf_path() != resolved.path
+     {
+@@ -1507,6 +1527,15 @@ async fn items_from_sources(
+         turns.clone()
+     } else if let Some(turn) = turn_id.filter(|_| update_query) {
+         [turn.to_string()].into_iter().collect()
++    } else if update_query && let Some(index) = &root.overflow {
++        let mut ids = HashSet::new();
++        index
++            .visit(AnchorQuery::Owners, |a| {
++                ids.insert(a.turn_id);
++                true
++            })
++            .await?;
++        ids
+     } else if update_query {
+         scan.anchors
+             .iter()
+@@ -1514,8 +1543,76 @@ async fn items_from_sources(
+             .map(|anchor| anchor.turn_id.clone())
+             .collect()
+     } else {
++        let mut page = Vec::new();
++        if let Some(index) = &root.overflow {
++            let descending = params.sort_direction == crate::SortDirection::Desc;
++            let mut boundary = None;
++            if let Some(ListItemsPosition::ItemAnchor { item_id }) = &params.position {
++                index
++                    .visit(
++                        AnchorQuery::Creations {
++                            turn: turn_id,
++                            item: Some(item_id),
++                            descending,
++                        },
++                        |a| {
++                            boundary = Some(a.ordinal);
++                            page.push(a);
++                            false
++                        },
++                    )
++                    .await?;
++            }
++            let requested = params
++                .item_ids
++                .as_ref()
++                .map(|ids| ids.iter().collect::<HashSet<_>>());
++            let mut remaining = params.page_size.saturating_add(1);
++            index
++                .visit(
++                    AnchorQuery::Creations {
++                        turn: turn_id,
++                        item: None,
++                        descending,
++                    },
++                    |a| {
++                        if requested
++                            .as_ref()
++                            .is_some_and(|ids| !ids.contains(&a.item_id))
++                        {
++                            return true;
++                        }
++                        let after = |pos: u64| {
++                            if descending {
++                                a.ordinal < pos
++                            } else {
++                                a.ordinal > pos
++                            }
++                        };
++                        let include = if let Some(pos) = boundary {
++                            after(pos)
++                        } else {
++                            cursor.as_ref().is_none_or(|c| {
++                                after(c.rollout_ordinal)
++                                    || (c.include_anchor && c.rollout_ordinal == a.ordinal)
++                            })
++                        };
++                        if include {
++                            page.push(a);
++                            remaining -= 1;
++                        }
++                        remaining != 0
++                    },
++                )
++                .await?;
++        }
+         let mut first = HashMap::new();
+-        for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
++        let available = if root.overflow.is_some() {
++            &page
++        } else {
++            &root.anchors
++        };
++        for anchor in scan.anchors.iter().chain(available) {
+             if turn_id.is_some_and(|id| id != anchor.turn_id) {
+                 continue;
+             }
+@@ -1634,14 +1731,25 @@ async fn items_from_sources(
+         }));
+     }
+     let mut owner_by_turn = HashMap::new();
+-    for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
+-        if selected_turns.contains(&anchor.turn_id)
+-            && owner_by_turn
+-                .insert(anchor.turn_id.as_str(), anchor.owner)
+-                .is_some_and(|owner| owner != anchor.owner)
+-        {
++    let mut accept_owner = |anchor: &SourceItemAnchor| {
++        !selected_turns.contains(&anchor.turn_id)
++            || owner_by_turn
++                .insert(anchor.turn_id.clone(), anchor.owner)
++                .is_none_or(|owner| owner == anchor.owner)
++    };
++    if let Some(index) = &root.overflow {
++        let mut valid = true;
++        index
++            .visit(AnchorQuery::Owners, |a| {
++                valid = accept_owner(&a);
++                valid
++            })
++            .await?;
++        if !valid {
+             return Ok(None);
+         }
++    } else if !scan.anchors.iter().chain(&root.anchors).all(accept_owner) {
++        return Ok(None);
+     }
+     let (_, items) =
+         read_event_windows(&graph, &scan, &root, &selected_turns, payloads, Vec::new()).await?;
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index a5e31ddff150204a490d96c7a4f562ba3c011bf9..0f7c5b3aa2bd7971b65e5245bdc95a8adfbe5b5a 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -1715,6 +1715,36 @@ async fn check_projected_settings_after_zeros(start: usize, end: usize) {
+     assert_eq!(fs::read(&root).unwrap(), before);
+ }
+
++#[tokio::test]
++async fn overflow_root_padding_rechecks_a_later_checkpoint() {
++    let (_home, store, id, _, root, _) = missing_predecessor_item_fixture().await;
++    assert!(store.rebuild_history_projection(id).await.unwrap());
++    let (bytes, _) = padded_predecessor(&root, &[0; 915]);
++    fs::write(&root, &bytes).unwrap();
++    let params = turn_params(
++        id,
++        None,
++        1,
++        SortDirection::Desc,
++        StoredTurnItemsView::NotLoaded,
++    );
++    let read = || super::source_backed_turns(&store, &params, super::TurnReadOptions::default());
++    let spill = &uncertified_items::TEST_CACHED_ANCHORS;
++    let page = spill.scope(0, read()).await.unwrap().unwrap();
++    assert_eq!(page.turns[0].turn_id, "turn");
++    assert!(store.overflow_history.lock().await.is_none());
++    sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = ? WHERE thread_id = ?")
++        .bind(bytes.len() as i64 + 1)
++        .bind(id.to_string())
++        .execute(history_db(&store).await)
++        .await.unwrap();
++    assert!(matches!(
++        spill.scope(0, read()).await,
++        Err(ThreadStoreError::Conflict { .. })
++    ));
++    assert_eq!(fs::read(root).unwrap(), bytes);
++}
++
+ #[tokio::test]
+ async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
+     let (_home, store, id, _predecessor, root, _) = missing_predecessor_item_fixture().await;
+@@ -1878,6 +1908,16 @@ async fn unaligned_root_padding_requires_an_existing_exact_projection_checkpoint
+         SortDirection::Desc,
+         StoredTurnItemsView::Summary,
+     );
++    let forced = uncertified_items::TEST_CACHED_ANCHORS
++        .scope(
++            0,
++            super::source_backed_turns(&store, &params, super::TurnReadOptions::default()),
++        )
++        .await
++        .unwrap()
++        .unwrap();
++    assert_eq!(forced.turns[0].turn_id, "new");
++    assert!(store.overflow_history.lock().await.is_none());
+     let first = store
+         .try_list_projected_source_turns(&params)
+         .await
+@@ -3552,6 +3592,74 @@ async fn compressed_fork_fixture(
+     )
+ }
+
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn overflow_fork_pages_preserve_order_owners_and_cursors() {
++    let (_home, store, id, _, _, ancestors, _) = compressed_fork_fixture(4).await;
++    let pages = || async {
++        let mut values = Vec::new();
++        for direction in [SortDirection::Asc, SortDirection::Desc] {
++            let items = item_params(id, None, None, 2, direction);
++            for view in [StoredTurnItemsView::Summary, StoredTurnItemsView::NotLoaded] {
++                let turns = turn_params(id, None, 3, direction, view);
++                let both = try_source_backed_fork_pages(&store, &turns, &items)
++                    .await
++                    .unwrap()
++                    .unwrap();
++                assert!(!both.1.items.is_empty());
++                let item = &both.1.items[0];
++                let mut request = item_params(id, Some(&item.turn_id), None, 2, direction);
++                request.position = Some(ListItemsPosition::ItemAnchor {
++                    item_id: item.item_id.clone(),
++                });
++                let anchored = store.list_items(request).await.unwrap();
++                let head = super::source_resume_cursors(&store, id).await.unwrap();
++                values.push(serde_json::to_value((both, anchored, head)).unwrap());
++            }
++        }
++        values
++    };
++    let spill = &super::uncertified_items::TEST_CACHED_ANCHORS;
++    let actual = spill.scope(0, pages()).await;
++    assert!(
++        store
++            .uncertified_item_scans
++            .lock()
++            .await
++            .get(&id)
++            .unwrap()
++            .lock()
++            .await
++            .is_none()
++    );
++    assert!(store.overflow_history.lock().await.take().is_some());
++    assert_eq!(actual, pages().await);
++    store.uncertified_item_scans.lock().await.clear();
++    sqlx::query("DELETE FROM frodex_source_scan_cache")
++        .execute(history_db(&store).await)
++        .await
++        .unwrap();
++    assert_eq!(actual, spill.scope(0, pages()).await);
++    assert!(store.overflow_history.lock().await.is_some());
++    let path = &ancestors[0];
++    let bytes = fs::read(path).unwrap();
++    fs::write(path, &bytes[..bytes.len() / 2]).unwrap();
++    let turns = turn_params(
++        id,
++        None,
++        1,
++        SortDirection::Desc,
++        StoredTurnItemsView::NotLoaded,
++    );
++    let items = item_params(id, None, None, 2, SortDirection::Desc);
++    assert!(!matches!(
++        spill
++            .scope(0, try_source_backed_fork_pages(&store, &turns, &items))
++            .await,
++        Ok(Some(_))
++    ));
++}
++
+ #[cfg(target_os = "linux")]
+ #[tokio::test]
+ async fn full_fork_pages_match_independent_reads_and_reject_replaced_ancestor() {
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index 0e9ea317fcf9d292a830e82029a3cfc2f3a1d80d..8d7f1342704c27cedcad723c9d824196245d7801 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -53,6 +53,8 @@ use crate::ThreadStoreError;
+ use crate::ThreadStoreResult;
+ use crate::local::thread_history_materialization::aligned_zero_padding;
+
++pub(super) mod overflow;
++use overflow::AnchorIndex;
+ mod padding;
+ mod persistent_scan;
+ #[cfg(test)]
+@@ -183,6 +185,10 @@ pub(super) fn notify_swap_completion(id: ThreadId) {
+ const MAX_ANCESTOR_TURNS: usize = 200_000;
+ const MAX_ANCESTOR_TURN_BYTES: usize = 8 * 1024 * 1024;
+ const MAX_CACHED_ANCHORS: usize = 200_000;
++#[cfg(test)]
++tokio::task_local! {
++    pub(super) static TEST_CACHED_ANCHORS: usize;
++}
+ const MAX_ANCHOR_BYTES: usize = 32 * 1024 * 1024;
+ const ANCHOR_LIMIT: &str = "rotated item index exceeds its source verification limit";
+ const MAX_ROOT_ITEMS: usize = 20_000;
+@@ -1764,6 +1770,15 @@ pub(super) async fn page_index(
+     store: &LocalThreadStore,
+     id: ThreadId,
+ ) -> ThreadStoreResult<Option<PageIndex>> {
++    let previous = store.overflow_history.lock().await.clone();
++    if let Some(previous) = previous.filter(|p| p.id == id)
++        && let Some(current) = discover_cached(store, id, &previous.scan).await?
++        && current.identities.last() == Some(&previous.root_identity)
++        && current.lineage.segments().last() == Some(&previous.scan.root)
++    {
++        ensure_sources_have_no_pending_migration(store, id, &current).await?;
++        return Ok(Some(previous.page(current)));
++    }
+     match indexed_sources_with_root(store, id).await {
+         Ok(sources) => Ok(sources.map(|s| PageIndex::Sources(Box::new(s)))),
+         Err(ThreadStoreError::Internal { message }) if message == ANCHOR_LIMIT => {
+@@ -1776,12 +1791,91 @@ pub(super) async fn page_index(
+             {
+                 return Ok(Some(PageIndex::Certified));
+             }
+-            Err(ThreadStoreError::Internal { message })
++            // An inherited or filtered history must not acquire a single-owner
++            // certificate. Re-read the selected sources into private storage.
++            overflow_page_index(store, id).await.map(Some)
+         }
+         Err(error) => Err(error),
+     }
+ }
+
++/// Unlike the predecessor-only scan, this index includes the mutable root.
++/// A changed root, even a pure append, needs a new index. Never publish it
++/// as a persistent scan or use it to authorize a projection replacement.
++pub(in crate::local) struct OverflowHistory {
++    id: ThreadId,
++    scan: Arc<UncertifiedItemScan>,
++    root_identity: FileIdentity,
++    root_snapshot: Option<RootSnapshot>,
++    turns: Vec<SourceTurnEvent>,
++    first: Vec<SourceItemAnchor>,
++    disk: AnchorIndex,
++}
++
++impl OverflowHistory {
++    fn page(&self, graph: DiscoveredLineage) -> PageIndex {
++        let root = SourceScan {
++            overflow: Some(self.disk.clone()),
++            anchors: self.first.clone(),
++            root_snapshot: self.root_snapshot.clone(),
++            turns: self.turns.clone(),
++            ..Default::default()
++        };
++        PageIndex::Sources(Box::new((graph, self.scan.clone(), root)))
++    }
++}
++
++async fn overflow_page_index(
++    store: &LocalThreadStore,
++    id: ThreadId,
++) -> ThreadStoreResult<PageIndex> {
++    let changed = || ThreadStoreError::Conflict {
++        message: "rotated history changed during item index verification".into(),
++    };
++    let mut walk = HistoryPageWalk::new(store, id).await?;
++    let graph = if matches!(walk.next_older_deferred().await?, WalkStep::Segment) {
++        if walk.complete() {
++            return Err(changed());
++        }
++        discover(store, id).await?
++    } else if selected_has_subagent_boundary(store, id).await? {
++        discover_subagent(store, id).await?
++    } else {
++        discover_attached(store, id).await?
++    }
++    .ok_or_else(changed)?;
++    if !supported_owner_order(&graph) {
++        return Err(changed());
++    }
++    ensure_sources_have_no_pending_migration(store, id, &graph).await?;
++    let disk = AnchorIndex::new().await?;
++    let scan = scan_predecessors(&graph, None, false, Some(disk.clone()))
++        .await?
++        .ok_or_else(changed)?;
++    let root = scan_root_with_index(&graph, Some(store), Some(disk.clone()), false)
++        .await?
++        .ok_or_else(changed)?;
++    let first = disk.finish().await?;
++    if !sources_still_current(store, id, &graph, &scan, root.root_snapshot.as_ref()).await? {
++        return Err(changed());
++    }
++    ensure_sources_have_no_pending_migration(store, id, &graph).await?;
++    let snapshot = Arc::new(OverflowHistory {
++        id,
++        scan: Arc::new(scan),
++        root_identity: graph.identities.last().ok_or_else(changed)?.clone(),
++        root_snapshot: root.root_snapshot,
++        turns: root.turns,
++        first,
++        disk,
++    });
++    // A previously absent checkpoint may later contradict a padded prefix.
++    if !root.has_padding {
++        *store.overflow_history.lock().await = Some(snapshot.clone());
++    }
++    Ok(snapshot.page(graph))
++}
++
+ /// A predecessor can exhaust the anchor budget before the reader reaches
+ /// the mutable root. Check that root too, including rollback and record limits.
+ /// The staging reader verifies deferred cutoff coordinates while streaming.
+@@ -1795,11 +1889,10 @@ pub(in crate::local) async fn native_replay_lineage(
+     if graph.attached || graph.subagent || graph.reference_backed {
+         return Ok(None);
+     }
+-    match scan_root_index(&graph, None).await {
+-        Ok(Some(_)) => {}
+-        Err(ThreadStoreError::Internal { message }) if message == ANCHOR_LIMIT => {}
+-        Ok(None) => return Ok(None),
+-        Err(error) => return Err(error),
++    // Padding can support a checked source read but never a new certificate.
++    match scan_root_with_index(&graph, Some(store), None, true).await? {
++        Some(root) if !root.has_padding => {}
++        _ => return Ok(None),
+     }
+     if !identities_unchanged(&graph).await {
+         return Ok(None);
+@@ -1863,7 +1956,7 @@ pub(in crate::local) async fn verify_active_rollout_padding(
+     if root.rollout_path() != path || graph.reference_backed || root.uses_fork_boundary {
+         return Err(conflict());
+     }
+-    let selected = scan_root_index(&graph, Some(store))
++    let selected = scan_root_with_index(&graph, Some(store), None, true)
+         .await?
+         .ok_or_else(conflict)?;
+     if selected.root_snapshot.is_none()
+@@ -1878,6 +1971,15 @@ pub(in crate::local) async fn verify_active_rollout_padding(
+ pub(super) async fn scan_root_index(
+     graph: &DiscoveredLineage,
+     store: Option<&LocalThreadStore>,
++) -> ThreadStoreResult<Option<SourceScan>> {
++    scan_root_with_index(graph, store, None, false).await
++}
++
++async fn scan_root_with_index(
++    graph: &DiscoveredLineage,
++    store: Option<&LocalThreadStore>,
++    disk: Option<AnchorIndex>,
++    verification_only: bool,
+ ) -> ThreadStoreResult<Option<SourceScan>> {
+     let root = graph
+         .lineage
+@@ -1911,7 +2013,7 @@ pub(super) async fn scan_root_index(
+     let root_start = root.physical_start_ordinal;
+     let rollout_id = root.rollout_id();
+     match tokio::task::spawn_blocking(move || {
+-        scan_source(
++        scan_source_into(
+             &root,
+             Some(""),
+             true,
+@@ -1921,13 +2023,14 @@ pub(super) async fn scan_root_index(
+             guard.as_ref(),
+             None,
+             require_canonical,
++            disk.as_ref(),
+         )
+     })
+     .await
+     .map_err(thread_history_error)?
+     {
+         Ok(Some(mut result)) => {
+-            if result.anchor_limit_exceeded {
++            if result.anchor_limit_exceeded && !verification_only {
+                 return Err(ThreadStoreError::Internal {
+                     message: ANCHOR_LIMIT.to_string(),
+                 });
+@@ -2153,7 +2256,14 @@ pub(in crate::local) async fn try_list_uncertified_turn_items(
+             let Some(graph) = discover(store, params.thread_id).await? else {
+                 return Ok(None);
+             };
+-            *cached = scan_ancestors(&graph).await?.map(Arc::new);
++            // This optional shortcut must not reject a page that requires the
++            // full reader. A disk-backed scan is never a predecessor cache.
++            *cached = match scan_ancestors(&graph).await {
++                Err(ThreadStoreError::Internal { message }) if message == ANCHOR_LIMIT => {
++                    return Ok(None);
++                }
++                other => other?.map(Arc::new),
++            };
+             let Some(scan) = cached.as_ref() else {
+                 return Ok(None);
+             };
+@@ -2763,6 +2873,15 @@ async fn scan_ancestors_with_prefix(
+     graph: &DiscoveredLineage,
+     prefix: Option<&UncertifiedItemScan>,
+     require_sealed_cutoffs: bool,
++) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
++    scan_predecessors(graph, prefix, require_sealed_cutoffs, None).await
++}
++
++async fn scan_predecessors(
++    graph: &DiscoveredLineage,
++    prefix: Option<&UncertifiedItemScan>,
++    require_sealed_cutoffs: bool,
++    disk: Option<AnchorIndex>,
+ ) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
+     let segments = graph.lineage.segments();
+     let root = segments.last().expect("discover requires a root").clone();
+@@ -2778,6 +2897,7 @@ async fn scan_ancestors_with_prefix(
+         .enumerate()
+         .map(move |(index, segment)| {
+             let stop = stop.clone();
++            let disk = disk.clone();
+             let source_guard = reference_backed.then(|| ReferenceSourceGuard {
+                 identity: identities[index].clone(),
+                 predecessor: (index + prefix_len)
+@@ -2788,7 +2908,7 @@ async fn scan_ancestors_with_prefix(
+                 (
+                     index + prefix_len,
+                     tokio::task::spawn_blocking(move || {
+-                        scan_source(
++                        scan_source_into(
+                             &segment,
+                             None,
+                             true,
+@@ -2798,6 +2918,7 @@ async fn scan_ancestors_with_prefix(
+                             None,
+                             source_guard.as_ref(),
+                             require_canonical,
++                            disk.as_ref(),
+                         )
+                     })
+                     .await,
+@@ -2867,9 +2988,11 @@ async fn scan_ancestors_with_prefix(
+         }
+         // Finish validating the cutoffs and turn limits even after the item
+         // index stops fitting in memory. Never cache the incomplete scan.
+-        anchor_limit_exceeded |= scan.anchor_limit_exceeded
+-            || anchor_bytes > MAX_ANCHOR_BYTES
+-            || anchor_count > MAX_CACHED_ANCHORS;
++        let limit = MAX_CACHED_ANCHORS;
++        #[cfg(test)]
++        let limit = TEST_CACHED_ANCHORS.try_with(|n| *n).unwrap_or(limit);
++        anchor_limit_exceeded |=
++            scan.anchor_limit_exceeded || anchor_bytes > MAX_ANCHOR_BYTES || anchor_count > limit;
+         if anchor_limit_exceeded {
+             results.clear();
+         } else {
+@@ -3036,6 +3159,10 @@ impl SourceTurnEvent {
+
+ #[derive(Default)]
+ pub(super) struct SourceScan {
++    /// Padding verification may depend on state not present in file identities.
++    has_padding: bool,
++    /// Only the root of a request-local scan owns the complete disk index.
++    pub(super) overflow: Option<AnchorIndex>,
+     // A selected prefix can be readable without proving that the recorded byte
+     // and ordinal cutoffs end exactly at decoded EOF. Leave those migrations to
+     // the full resolver, which also checks the excluded suffix.
+@@ -3390,6 +3517,32 @@ fn scan_source(
+     root_guard: Option<&RootReadGuard>,
+     source_guard: Option<&ReferenceSourceGuard>,
+     require_canonical: bool,
++) -> io::Result<Option<SourceScan>> {
++    scan_source_into(
++        segment,
++        requested_turn,
++        collect_turns,
++        summary_turns,
++        collect_anchors,
++        stop,
++        root_guard,
++        source_guard,
++        require_canonical,
++        None,
++    )
++}
++
++fn scan_source_into(
++    segment: &RolloutLineageSegment,
++    requested_turn: Option<&str>,
++    collect_turns: bool,
++    summary_turns: Option<&ItemWindow>,
++    collect_anchors: bool,
++    stop: &Arc<AtomicBool>,
++    root_guard: Option<&RootReadGuard>,
++    source_guard: Option<&ReferenceSourceGuard>,
++    require_canonical: bool,
++    disk: Option<&AnchorIndex>,
+ ) -> io::Result<Option<SourceScan>> {
+     let path = segment.rollout_path();
+     let file = std::fs::File::open(path)?;
+@@ -3490,6 +3643,7 @@ fn scan_source(
+     };
+     let mut record_index = 0_usize;
+     let mut result = SourceScan::default();
++    let mut kinds = Vec::new();
+     let mut items: HashMap<String, (i64, StoredThreadItem)> = HashMap::new();
+     let mut root_digest = root_guard.map(|_| Sha256::new());
+     loop {
+@@ -3922,7 +4076,21 @@ fn scan_source(
+                 result.anchor_bytes = result
+                     .anchor_bytes
+                     .saturating_add(turn.len() + item.id.len());
+-                if result.anchor_bytes > MAX_ANCHOR_BYTES
++                if let Some(disk) = disk {
++                    if record.ordinal > i64::MAX as u64 {
++                        return Err(io::Error::other("item ordinal outside SQLite range"));
++                    }
++                    if result.anchors.len() >= 256 || result.anchor_bytes > 1024 * 1024 {
++                        disk.write(&mut result.anchors, &mut kinds)?;
++                        result.anchor_bytes = turn.len() + item.id.len();
++                    }
++                    let Ok(EventMsg::ItemCompleted(event)) =
++                        serde_json::from_str::<EventMsg>(record.payload.get())
++                    else {
++                        return Ok(None);
++                    };
++                    kinds.push(super::read::summary_kind(&ThreadItem::from(&event)));
++                } else if result.anchor_bytes > MAX_ANCHOR_BYTES
+                     || result.anchors.len() >= MAX_CACHED_ANCHORS
+                 {
+                     result.anchor_limit_exceeded = true;
+@@ -4056,7 +4224,12 @@ fn scan_source(
+     }
+     result.items = items.into_values().collect();
+     result.items.sort_by_key(|item| item.0);
++    if let Some(disk) = disk {
++        disk.write(&mut result.anchors, &mut kinds)?;
++        result.anchor_bytes = 0;
++    }
+     if let Some(last) = padding {
++        result.has_padding = true;
+         if let Some(suffix) = suffix {
+             result.projected_padding = Some((suffix, padding_count, last));
+         } else {
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items/overflow.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items/overflow.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..07e02c6d8635536d80f80c82dbd0ed91305183b6
+--- /dev/null
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items/overflow.rs
+@@ -0,0 +1,236 @@
++//! Snapshot-local anchor storage for histories that have no projection proof.
++//! Unlike a scan cache, this database cannot outlive the verified snapshot.
++use std::collections::HashMap;
++use std::collections::HashSet;
++use std::io;
++use std::sync::Arc;
++
++use codex_protocol::ThreadId;
++use futures::TryStreamExt;
++use sqlx::Connection;
++use sqlx::SqliteConnection;
++use sqlx::sqlite::SqliteConnectOptions;
++use tokio::sync::Mutex;
++
++use super::super::read::SummaryKind;
++use super::SourceItemAnchor;
++use super::SourceTurnEvent;
++use super::thread_history_error;
++use crate::ThreadStoreResult;
++
++/// SQLite opens a private, automatically deleted database for an empty name.
++/// The only writers are blocking file scanners. No connection to either
++/// durable store is shared with them.
++#[derive(Clone)]
++pub(in crate::local::thread_history) struct AnchorIndex(Arc<Mutex<SqliteConnection>>);
++
++impl AnchorIndex {
++    pub(super) async fn new() -> ThreadStoreResult<Self> {
++        let options = SqliteConnectOptions::new()
++            .filename("")
++            .pragma("cache_size", "-4096");
++        let mut db = SqliteConnection::connect_with(&options)
++            .await
++            .map_err(thread_history_error)?;
++        sqlx::query("CREATE TABLE events (position INTEGER PRIMARY KEY, owner TEXT NOT NULL, turn TEXT NOT NULL, item TEXT NOT NULL, bytes INTEGER NOT NULL, kind TEXT NOT NULL)")
++            .execute(&mut db).await.map_err(thread_history_error)?;
++        Ok(Self(Arc::new(Mutex::new(db))))
++    }
++
++    /// Flush bounded batches from spawn_blocking. Any failed insert invalidates
++    /// the entire request, not just the current source.
++    pub(super) fn write(
++        &self,
++        anchors: &mut Vec<SourceItemAnchor>,
++        kinds: &mut Vec<SummaryKind>,
++    ) -> io::Result<()> {
++        if anchors.len() != kinds.len() {
++            return Err(io::Error::other("missing item type in source index"));
++        }
++        if anchors.is_empty() {
++            return Ok(());
++        }
++        let mut insert = sqlx::QueryBuilder::<sqlx::Sqlite>::new("INSERT INTO events ");
++        insert.push_values(
++            anchors.drain(..).zip(kinds.drain(..)),
++            |mut row, (a, kind)| {
++                row.push_bind(a.ordinal as i64)
++                    .push_bind(a.owner.to_string())
++                    .push_bind(a.turn_id)
++                    .push_bind(a.item_id)
++                    .push_bind(a.payload_bytes as i64)
++                    .push_bind(match kind {
++                        SummaryKind::User => "user",
++                        SummaryKind::FinalAgent => "final",
++                        SummaryKind::LegacyAgent => "legacy",
++                        SummaryKind::Other => "other",
++                    });
++            },
++        );
++        tokio::runtime::Handle::current().block_on(async {
++            let mut db = self.0.lock().await;
++            insert
++                .build()
++                .persistent(false)
++                .execute(&mut *db)
++                .await
++                .map_err(io::Error::other)
++        })?;
++        Ok(())
++    }
++
++    pub(super) async fn finish(&self) -> ThreadStoreResult<Vec<SourceItemAnchor>> {
++        let mut db = self.0.lock().await;
++        sqlx::query("CREATE INDEX history_items ON events(turn, item, owner, position, bytes)")
++            .execute(&mut *db)
++            .await
++            .map_err(thread_history_error)?;
++        // Fork interruption normalization needs to know if *any* item from
++        // the new owner precedes its first turn event.
++        let mut first = Vec::new();
++        let mut rows = sqlx::query_as::<_, (String, i64, String, String, i64)>(
++            "SELECT owner, position, turn, item, bytes FROM events WHERE position IN (SELECT MIN(position) FROM events GROUP BY owner)")
++            .fetch(&mut *db);
++        while let Some((owner, ordinal, turn_id, item_id, bytes)) =
++            rows.try_next().await.map_err(thread_history_error)?
++        {
++            first.push(SourceItemAnchor {
++                owner: ThreadId::from_string(&owner).map_err(thread_history_error)?,
++                ordinal: ordinal as u64,
++                turn_id,
++                item_id,
++                payload_bytes: usize::try_from(bytes).map_err(thread_history_error)?,
++            });
++        }
++        Ok(first)
++    }
++
++    pub(in crate::local::thread_history) async fn newest(&self) -> ThreadStoreResult<Option<u64>> {
++        let mut db = self.0.lock().await;
++        let newest: Option<i64> = sqlx::query_scalar(
++            "SELECT MAX(created) FROM (SELECT MIN(position) AS created FROM events GROUP BY turn, item, owner)"
++        ).fetch_one(&mut *db).await.map_err(thread_history_error)?;
++        Ok(newest.map(|n| n as u64))
++    }
++
++    /// At a turn boundary the reducer chooses by original position and latest
++    /// kind. Between boundaries it sees the first user and last final message
++    /// in event order. Keep every version of those IDs, including late updates.
++    pub(in crate::local::thread_history) async fn summary_ids(
++        &self,
++        selected: &HashSet<String>,
++        events: &[SourceTurnEvent],
++    ) -> ThreadStoreResult<HashMap<String, HashSet<String>>> {
++        let mut db = self.0.lock().await;
++        let mut ids = HashMap::new();
++        for turn in selected {
++            let mut start = -1;
++            let mut found = HashSet::new();
++            let boundaries = events.iter().filter_map(|event| match event {
++                SourceTurnEvent::Turn(ordinal, _, meta) if meta.turn_id == *turn => Some(*ordinal),
++                _ => None,
++            });
++            for end in boundaries.chain(std::iter::once(i64::MAX as u64)) {
++                let end = i64::try_from(end).map_err(thread_history_error)?;
++                let candidates = sqlx::query_scalar::<_, String>(
++                    r#"
++WITH versions AS (
++    SELECT item, MIN(position) AS created, MAX(position) AS updated
++    FROM events WHERE turn=?1 AND position < ?3 GROUP BY item
++), current AS (
++    SELECT v.item, v.created, e.kind FROM versions v JOIN events e ON e.position = v.updated
++), changes AS (
++    SELECT item, position, kind FROM events WHERE turn=?1 AND position>?2 AND position<?3
++)
++SELECT item FROM (SELECT item FROM current WHERE kind='user' ORDER BY created LIMIT 1)
++UNION SELECT item FROM (SELECT item FROM current WHERE kind='final' ORDER BY created DESC LIMIT 1)
++UNION SELECT item FROM (SELECT item FROM current WHERE kind='legacy' ORDER BY created DESC LIMIT 1)
++UNION SELECT item FROM (SELECT item FROM changes WHERE kind='user' ORDER BY position LIMIT 1)
++UNION SELECT item FROM (SELECT item FROM changes WHERE kind='final' ORDER BY position DESC LIMIT 1)
++                "#,
++                )
++                .bind(turn)
++                .bind(start)
++                .bind(end)
++                .fetch_all(&mut *db)
++                .await
++                .map_err(thread_history_error)?;
++                found.extend(candidates);
++                start = end;
++            }
++            ids.insert(turn.clone(), found);
++        }
++        Ok(ids)
++    }
++
++    /// Creation order is scoped by owner and turn. Stream the aggregate so
++    /// even a one-item page can include the last update of the first item.
++    pub(in crate::local::thread_history) async fn visit(
++        &self,
++        query: AnchorQuery<'_>,
++        mut accept: impl FnMut(SourceItemAnchor) -> bool,
++    ) -> ThreadStoreResult<()> {
++        let mut db = self.0.lock().await;
++        let mut sql = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
++        match query {
++            AnchorQuery::Events(ids) => {
++                sql.push("SELECT position,owner,turn,item,bytes FROM events");
++                if let Some(ids) = ids {
++                    sql.push(" WHERE (turn,item) IN (SELECT t.key,i.value FROM json_each(")
++                        .push_bind(serde_json::to_string(ids).map_err(thread_history_error)?)
++                        .push(") t, json_each(t.value) i)");
++                }
++                sql.push(" ORDER BY position");
++            }
++            AnchorQuery::Owners => {
++                sql.push("SELECT MIN(position),owner,turn,'',0 FROM events GROUP BY turn,owner");
++            }
++            AnchorQuery::Creations {
++                turn,
++                item,
++                descending,
++            } => {
++                sql.push("SELECT MIN(position),owner,turn,item,SUM(bytes) FROM events WHERE 1");
++                if let Some(turn) = turn {
++                    sql.push(" AND turn=").push_bind(turn.to_owned());
++                }
++                if let Some(item) = item {
++                    sql.push(" AND item=").push_bind(item.to_owned());
++                }
++                sql.push(" GROUP BY turn,item,owner ORDER BY 1");
++                if descending {
++                    sql.push(" DESC");
++                }
++            }
++        }
++        let mut rows = sql
++            .build_query_as::<(i64, String, String, String, i64)>()
++            .fetch(&mut *db);
++        while let Some((ordinal, owner, turn_id, item_id, bytes)) =
++            rows.try_next().await.map_err(thread_history_error)?
++        {
++            if !accept(SourceItemAnchor {
++                ordinal: ordinal as u64,
++                owner: ThreadId::from_string(&owner).map_err(thread_history_error)?,
++                turn_id,
++                item_id,
++                payload_bytes: usize::try_from(bytes).map_err(thread_history_error)?,
++            }) {
++                break;
++            }
++        }
++        Ok(())
++    }
++}
++
++/// Only the item selector orders by creation. Payload windows always use
++/// physical event order so updates stay after their originals.
++pub(in crate::local::thread_history) enum AnchorQuery<'a> {
++    Events(Option<&'a HashMap<String, HashSet<String>>>),
++    Owners,
++    Creations {
++        turn: Option<&'a str>,
++        item: Option<&'a str>,
++        descending: bool,
++    },
++}
