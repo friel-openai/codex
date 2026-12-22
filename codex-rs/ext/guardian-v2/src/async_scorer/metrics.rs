@@ -54,6 +54,7 @@ pub(super) fn sampler_failure_reason(error: &LunaSamplerError) -> &'static str {
             ApiError::SpendLimitExceeded(_) | ApiError::QuotaExceeded => "quota_exceeded",
             ApiError::UsageNotIncluded => "usage_not_included",
             ApiError::SessionBudgetExceeded => "session_budget_exceeded",
+            ApiError::UsageLimitReached(_) => "usage_limit_reached",
             ApiError::Retryable { .. } => "retryable_api_error",
             ApiError::RateLimitExceeded { .. } | ApiError::RateLimit(_) => "rate_limit",
             ApiError::ModelNotFound { .. } => "model_not_found",
@@ -63,6 +64,7 @@ pub(super) fn sampler_failure_reason(error: &LunaSamplerError) -> &'static str {
             ApiError::AccessProgramNotEnabled { .. } => "access_program_not_enabled",
             ApiError::StrongSessionRequired { .. } => "strong_session_required",
             ApiError::ContentPolicyViolation { .. } => "content_policy_violation",
+            ApiError::ModelUnavailable { .. } => "model_unavailable",
             ApiError::CyberPolicy { .. }
             | ApiError::BioPolicy { .. }
             | ApiError::InferenceHookDenied { .. }
