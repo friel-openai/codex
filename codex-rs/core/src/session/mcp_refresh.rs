@@ -61,8 +61,8 @@ impl McpRefresh {
     }
 
     /// A cancelled refresh or interrupted read needs a new verification. A rejected
-    /// publication also needs evidence that credentials or another worker superseded
-    /// it. The caller must check the original account generation in either case.
+    /// publication also needs a credential refresh, another verified worker or
+    /// unchanged worker inputs on user reload. The caller checks the account generation.
     pub(super) fn permits_worker_retry(&self, interrupted: bool) -> bool {
         let pending = self
             .pending
@@ -72,10 +72,11 @@ impl McpRefresh {
             return interrupted;
         }
         let mut credentials = false;
-        let mut reapplied = false;
+        let mut requires_credentials = false;
         for reason in pending.iter() {
             match reason {
-                McpRefreshReason::RequestedWorkerVerified => {}
+                McpRefreshReason::RequestedWorkerVerified
+                | McpRefreshReason::UserConfigReapplied => {}
                 McpRefreshReason::AccountAuthReloaded
                 | McpRefreshReason::AccountLoginCompleted
                 | McpRefreshReason::AuthChangeNotification
@@ -83,25 +84,27 @@ impl McpRefresh {
                 // Login also refreshes these. Neither by itself explains an
                 // interrupted publication; a changed config is a different reason.
                 McpRefreshReason::AccountPluginCacheChanged
-                | McpRefreshReason::McpConfigReapplied => reapplied = true,
+                | McpRefreshReason::McpConfigReapplied => requires_credentials = true,
                 _ => return false,
             }
         }
-        credentials || !reapplied
+        credentials || !requires_credentials
     }
 
-    /// A directory update can overlap verification of another selected worker
-    /// or a credential refresh by the same owner, but not a policy change.
+    /// PendingExecutorMcpPublication can drop after a failed catalog read
+    /// already revoked the view. Cleanup must not revoke the authority to
+    /// request fresh verification unless a conflicting change is pending.
     pub(super) fn blocks_workspace_recheck(&self) -> bool {
         let pending = self
             .pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut credentials = false;
-        let mut reapplied = false;
+        let mut requires_credentials = false;
         for reason in pending.iter() {
             match reason {
                 McpRefreshReason::RequestedWorkerVerified
+                | McpRefreshReason::UserConfigReapplied
                 | McpRefreshReason::CurrentEnvironmentsChanged
                 | McpRefreshReason::EnvironmentBindingsChanged => {}
                 McpRefreshReason::AccountAuthReloaded
@@ -109,11 +112,11 @@ impl McpRefresh {
                 | McpRefreshReason::AuthChangeNotification
                 | McpRefreshReason::RuntimeAuthChanged => credentials = true,
                 McpRefreshReason::AccountPluginCacheChanged
-                | McpRefreshReason::McpConfigReapplied => reapplied = true,
+                | McpRefreshReason::McpConfigReapplied => requires_credentials = true,
                 _ => return true,
             }
         }
-        reapplied && !credentials
+        requires_credentials && !credentials
     }
 
     /// Completes an admission only if no newer MCP invalidation has been recorded.
