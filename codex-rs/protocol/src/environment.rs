@@ -138,17 +138,17 @@ pub struct TurnEnvironmentSelection {
 }
 
 impl TurnEnvironmentSelection {
-    /// Capture requests in ID order so equality, startup, and discovery ignore caller order.
+    /// Preserve selection order: startup and child admission distinguish the
+    /// first environment from optional workers. Sorting can grant a worker
+    /// the primary's role merely because its ID sorts before "local".
     pub fn select_all(
         requests: Vec<TurnEnvironmentRequest>,
         roots: &[SelectedCapabilityRoot],
     ) -> Vec<Self> {
-        let mut selections: Vec<_> = requests
+        requests
             .into_iter()
             .map(|request| Self::new(request, roots))
-            .collect();
-        selections.sort_by(|a, b| a.environment_id.cmp(&b.environment_id));
-        selections
+            .collect()
     }
 
     /// Attaches this environment's roots before the selection enters runtime state.
