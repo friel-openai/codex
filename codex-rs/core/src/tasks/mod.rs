@@ -389,7 +389,7 @@ impl Session {
     pub(crate) async fn register_task<T: SessionTask>(
         self: &Arc<Self>,
         turn_context: Arc<TurnContext>,
-        input: Vec<TurnInput>,
+        mut input: Vec<TurnInput>,
         task: T,
         reservation: Option<&Arc<Mutex<TurnState>>>,
     ) -> TurnInputSubmission {
@@ -492,10 +492,19 @@ impl Session {
         };
         debug_assert!(turn.task.is_none());
         // Keep mail in its queue until a task owns it. Suspension can save it if it wins this lock.
-        let (pending_items, _) = self.input_queue.drain_mailbox_input_items().await;
-        // A follow-up can carry injections from a previous turn. Claim their IDs before admission.
-        for input in &pending_items {
-            if let TurnInput::ResponseItem(item) = input
+        let submitted_count = input.len();
+        // A user turn samples before draining pending input. Append restored mail after the
+        // original submission so its additional context still belongs to the first item.
+        let user_turn = task_kind == TaskKind::Regular
+            && matches!(input.first(), Some(TurnInput::UserInput { content, .. }) if !content.is_empty());
+        let (pending_items, _) = self
+            .input_queue
+            .drain_mailbox_for_turn(user_turn.then_some(&mut input))
+            .await;
+        // Claim injected IDs before admission, including restored messages that now
+        // accompany the initial submission rather than the pending queue.
+        for entry in input[submitted_count..].iter().chain(&pending_items) {
+            if let TurnInput::ResponseItem(item) = entry
                 && let Some(id) = item.item.id()
             {
                 turn.injected_mail_ids.insert(id.clone());
