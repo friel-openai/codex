@@ -17,6 +17,7 @@ use super::LocalThreadStore;
 use super::MAX_ANCESTOR_TURN_BYTES;
 use super::MAX_ANCESTOR_TURNS;
 use super::MAX_ANCHOR_BYTES;
+use super::MAX_CACHED_ANCHORS;
 use super::SourceTurnEvent;
 use super::UncertifiedItemScan;
 
@@ -500,7 +501,7 @@ fn validate(
         || scan.root.rollout_id() != root_rollout_id
         || scan.ancestors.is_empty()
         || scan.ancestors.len() != scan.identities.len()
-        || scan.anchors.len() > MAX_ANCESTOR_TURNS
+        || scan.anchors.len() > MAX_CACHED_ANCHORS
         || scan.turn_events.len() > MAX_ANCESTOR_TURNS
     {
         return None;

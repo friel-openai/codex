@@ -834,6 +834,568 @@ async fn fresh_writer_seeds_certificate_only_for_empty_nonforked_projection() {
 }
 
 #[cfg(unix)]
+async fn uncertified_native_history(batches: usize) -> (TempDir, LocalThreadStore, ThreadId) {
+    let home = TempDir::new().unwrap();
+    let store = state_backed_store(home.path()).await;
+    let thread_id = ThreadId::new();
+    store
+        .create_thread(create_params(thread_id, ThreadHistoryMode::Paginated))
+        .await
+        .unwrap();
+    store
+        .persist_thread(thread_id, PersistContext::Standard)
+        .await
+        .unwrap();
+    let path = store.live_rollout_path(thread_id).await.unwrap();
+    let metadata = codex_state::ThreadMetadataBuilder::new(
+        thread_id,
+        path,
+        chrono::Utc::now(),
+        SessionSource::Exec,
+    )
+    .with_history_mode(ThreadHistoryMode::Paginated)
+    .with_cwd(home.path().to_path_buf());
+    store
+        .state_db()
+        .await
+        .unwrap()
+        .upsert_thread(&metadata.build(&store.config.default_model_provider_id))
+        .await
+        .unwrap();
+    // The last update to "first" must not move it past newer items.
+    append_turn(&store, thread_id, "older", "first", "original").await;
+    for segment in 0..2 {
+        let event = turn_items(thread_id, "older", "first", "updated").remove(1);
+        for batch in 0..batches {
+            let items = (0..1_000)
+                .map(|offset| {
+                    let id = format!("item-{segment}-{batch}-{offset}");
+                    turn_items(thread_id, "older", &id, "value").remove(1)
+                })
+                .collect();
+            store
+                .append_items(AppendThreadItemsParams { thread_id, items })
+                .await
+                .unwrap();
+        }
+        if segment == 1 && batches > 0 {
+            store
+                .append_items(AppendThreadItemsParams {
+                    thread_id,
+                    items: vec![event],
+                })
+                .await
+                .unwrap();
+        }
+        store
+            .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::rotate(Vec::new()))
+            .await
+            .unwrap();
+    }
+    append_turn(&store, thread_id, "recent", "latest", "recent").await;
+    store.flush_thread(thread_id).await.unwrap();
+    let pool = store.thread_history_db().await.unwrap();
+    sqlx::query("DELETE FROM frodex_history_lineage_proofs WHERE root_id = ?")
+        .bind(thread_id.to_string())
+        .execute(pool)
+        .await
+        .unwrap();
+    (home, store, thread_id)
+}
+
+#[cfg(unix)]
+fn latest_native_turn(thread_id: ThreadId) -> crate::ListTurnsParams {
+    crate::ListTurnsParams {
+        thread_id,
+        cursor: None,
+        include_archived: false,
+        page_size: 1,
+        sort_direction: crate::SortDirection::Desc,
+        items_view: crate::StoredTurnItemsView::NotLoaded,
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn large_native_history_certifies_cold_page_and_retains_proof_across_rotation() {
+    let (home, store, thread_id) = uncertified_native_history(100).await;
+    let reader = state_backed_store(home.path()).await;
+    assert!(
+        !reader
+            .has_current_history_certificate(thread_id)
+            .await
+            .unwrap()
+    );
+    let request = latest_native_turn(thread_id);
+    let page = reader.list_turns(request.clone()).await.unwrap();
+    assert_eq!(page.turns.len(), 1);
+    assert_eq!(page.turns[0].turn_id, "recent");
+    assert!(page.next_cursor.is_some());
+    assert!(
+        reader
+            .has_current_history_certificate(thread_id)
+            .await
+            .unwrap()
+    );
+    let items = reader
+        .list_items(crate::ListItemsParams {
+            thread_id,
+            turn_id: Some("older".to_string()),
+            item_ids: None,
+            position: None,
+            include_archived: false,
+            page_size: 2,
+            sort_direction: crate::SortDirection::Asc,
+            sort_key: crate::ItemSortKey::CreatedAtOrdinal,
+            before_updated_at_ordinal: None,
+            after_updated_at_ordinal: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(items.items.len(), 2);
+    assert_eq!(items.items[0].item_id, "first");
+    assert_eq!(items.items[1].item_id, "item-0-0-0");
+    assert!(items.next_cursor.is_some());
+    assert!(items.items[0].updated_at_ordinal > items.items[1].updated_at_ordinal);
+    assert!(String::from_utf8_lossy(&items.items[0].item_json).contains("updated"));
+    let cursors = reader.resume_backwards_cursors(thread_id).await.unwrap();
+    assert_eq!(cursors.0, page.backwards_cursor);
+    assert!(cursors.1.is_some());
+    append_turn(&store, thread_id, "append", "append-item", "append").await;
+    store.flush_thread(thread_id).await.unwrap();
+    assert!(
+        reader
+            .has_current_history_certificate(thread_id)
+            .await
+            .unwrap()
+    );
+    store
+        .freeze_thread_segment(thread_id, FreezeRolloutSegmentParams::rotate(Vec::new()))
+        .await
+        .unwrap();
+    append_turn(&store, thread_id, "rotated", "rotated-item", "rotated").await;
+    store.flush_thread(thread_id).await.unwrap();
+    let restarted = state_backed_store(home.path()).await;
+    assert!(
+        restarted
+            .has_current_history_certificate(thread_id)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        restarted.list_turns(request).await.unwrap().turns[0].turn_id,
+        "rotated"
+    );
+}
+
+#[cfg(unix)]
+async fn commit_fixture_checkpoint(store: &LocalThreadStore, id: ThreadId) {
+    // Fixture edits fire today's integrity triggers. Recreate a committed
+    // older checkpoint, so a refusal must come from comparing the actual rows.
+    sqlx::query(
+        "UPDATE thread_history_projection_state
+                 SET next_rollout_byte_offset = -1 - next_rollout_byte_offset
+                 WHERE thread_id = ? AND next_rollout_byte_offset < 0",
+    )
+    .bind(id.to_string())
+    .execute(store.thread_history_db().await.unwrap())
+    .await
+    .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_replay_uses_the_same_proof_for_loaded_and_cold_oldest_pages() {
+    use super::super::projection_rebuild::certify_large_history;
+    use super::super::thread_history::test_observation;
+
+    let (home, loaded, id) = uncertified_native_history(0).await;
+    assert!(certify_large_history(&loaded, id).await.unwrap());
+    let cold = state_backed_store(home.path()).await;
+    for (name, store) in [("cold", &cold), ("loaded", &loaded)] {
+        for (size, view) in [
+            (1, crate::StoredTurnItemsView::Summary),
+            (12, crate::StoredTurnItemsView::Summary),
+            (12, crate::StoredTurnItemsView::NotLoaded),
+        ] {
+            test_observation::watch(id, &[]);
+            // The app server checks the complete projection before a
+            // cursorless ascending page, even when only one turn is needed.
+            assert!(store.has_history_projection(id).await.unwrap());
+            let params = crate::ListTurnsParams {
+                page_size: size,
+                sort_direction: crate::SortDirection::Asc,
+                items_view: view,
+                ..latest_native_turn(id)
+            };
+            let page = store.list_turns(params.clone()).await.unwrap();
+            let annotated = store.list_turns_with_sources(params, None).await.unwrap();
+            assert_eq!(page.turns[0].turn_id, "older");
+            assert_eq!(page.turns.len(), size.min(2));
+            assert_eq!(annotated.turns[0].turn_id, page.turns[0].turn_id);
+            assert_eq!(annotated.turns[0].items, page.turns[0].items);
+            assert_eq!(
+                test_observation::take(id, &[]).0.projection_resolutions,
+                0,
+                "{name} {view:?} limit {size}"
+            );
+        }
+    }
+    sqlx::query("DELETE FROM frodex_history_lineage_proofs WHERE root_id = ?")
+        .bind(id.to_string())
+        .execute(loaded.thread_history_db().await.unwrap())
+        .await
+        .unwrap();
+    test_observation::watch(id, &[]);
+    assert!(loaded.has_history_projection(id).await.unwrap());
+    assert_eq!(test_observation::take(id, &[]).0.projection_resolutions, 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_replay_preserves_conflicting_rows_and_checkpoint() {
+    use super::super::projection_rebuild::certify_large_history;
+
+    for (alter, check) in [
+        (
+            "UPDATE thread_items SET item_json = 'different' WHERE thread_id = ? AND item_id = 'latest'",
+            "SELECT COUNT(*) FROM thread_items WHERE thread_id = ? AND item_id = 'latest' AND item_json = 'different'",
+        ),
+        (
+            "UPDATE thread_turns SET rollout_end_byte_offset = -1 WHERE thread_id = ? AND turn_id = 'recent'",
+            "SELECT COUNT(*) FROM thread_turns WHERE thread_id = ? AND turn_id = 'recent' AND rollout_end_byte_offset = -1",
+        ),
+        (
+            "INSERT INTO thread_realtime_items VALUES (?, 'only-in-sqlite', 99, 10, 'event', '{}')",
+            "SELECT COUNT(*) FROM thread_realtime_items WHERE thread_id = ? AND item_id = 'only-in-sqlite'",
+        ),
+        (
+            "UPDATE thread_history_projection_state SET next_rollout_ordinal = 999 WHERE thread_id = ?",
+            "SELECT COUNT(*) FROM thread_history_projection_state WHERE thread_id = ? AND next_rollout_ordinal = 999",
+        ),
+        (
+            "DELETE FROM thread_history_projection_state WHERE thread_id = ?",
+            "SELECT COUNT(*) FROM thread_items WHERE thread_id = ? AND item_id = 'first'",
+        ),
+    ] {
+        let (_home, store, id) = uncertified_native_history(0).await;
+        let db = store.thread_history_db().await.unwrap();
+        let path = store.live_rollout_path(id).await.unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(
+            sqlx::query(alter)
+                .bind(id.to_string())
+                .execute(db)
+                .await
+                .unwrap()
+                .rows_affected(),
+            1
+        );
+        commit_fixture_checkpoint(&store, id).await;
+        assert!(
+            matches!(
+                certify_large_history(&store, id).await,
+                Err(ThreadStoreError::Conflict { .. })
+            ),
+            "{alter}"
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(check)
+                .bind(id.to_string())
+                .fetch_one(db)
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(!store.has_current_history_certificate(id).await.unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_replay_accepts_only_known_legacy_payloads_and_delivered_prompts() {
+    use super::super::projection_rebuild::certify_large_history;
+    use codex_protocol::items::AgentMessageContent;
+    use codex_protocol::items::AgentMessageItem;
+    use codex_protocol::items::FunctionCallOutputItem;
+    use codex_protocol::items::McpToolCallItem;
+    use codex_protocol::items::McpToolCallStatus;
+    use codex_protocol::models::FunctionCallOutputBody;
+    use codex_protocol::models::MessagePhase;
+
+    let (_home, store, id) = uncertified_native_history(0).await;
+    let mut items = turn_items(id, "scheduled", "unused", "unused");
+    let completed = |item| {
+        RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+            thread_id: id,
+            turn_id: "scheduled".into(),
+            content_token_count: None,
+            item,
+            started_at_ms: None,
+            completed_at_ms: 11,
+        }))
+    };
+    items.splice(
+        1..2,
+        [
+            completed(TurnItem::FunctionCallOutput(FunctionCallOutputItem {
+                id: "opening".into(),
+                namespace: Some("agent".into()),
+                name: "automation_run".into(),
+                output: FunctionCallOutputBody::Text("scheduled prompt".into()),
+            })),
+            completed(TurnItem::McpToolCall(McpToolCallItem {
+                id: "tool".into(),
+                server: "example".into(),
+                tool: "read".into(),
+                arguments: serde_json::json!({}),
+                environment_id: None,
+                connector_id: None,
+                mcp_app_resource_uri: None,
+                mcp_app_ui: None,
+                link_id: None,
+                app_name: None,
+                action_name: None,
+                plugin_id: None,
+                read_only_hint: None,
+                status: McpToolCallStatus::Completed,
+                result: None,
+                error: None,
+                duration: None,
+            })),
+            completed(TurnItem::AgentMessage(AgentMessageItem {
+                id: "answer".into(),
+                content: vec![AgentMessageContent::Text {
+                    text: "answer".into(),
+                }],
+                phase: Some(MessagePhase::FinalAnswer),
+                moderation: None,
+                memory_citation: None,
+                delivery: None,
+                questions: None,
+            })),
+        ],
+    );
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id: id,
+            items,
+        })
+        .await
+        .unwrap();
+    store.flush_thread(id).await.unwrap();
+    let db = store.thread_history_db().await.unwrap();
+    for (item, field) in [("answer", "$.moderation"), ("tool", "$.environmentId")] {
+        let updated = sqlx::query(
+            "UPDATE thread_items SET item_json = json_remove(item_json, ?1)
+            WHERE thread_id = ?2 AND item_id = ?3 AND json_type(item_json, ?1) = 'null'",
+        )
+        .bind(field)
+        .bind(id.to_string())
+        .bind(item)
+        .execute(db)
+        .await
+        .unwrap();
+        assert_eq!(updated.rows_affected(), 1, "{item}");
+    }
+    let changed = sqlx::query(
+        "UPDATE thread_turns SET first_user_item_id = NULL
+        WHERE thread_id = ? AND turn_id = 'scheduled' AND first_user_item_id = 'opening'",
+    )
+    .bind(id.to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+    commit_fixture_checkpoint(&store, id).await;
+    assert!(certify_large_history(&store, id).await.unwrap());
+    assert!(store.has_current_history_certificate(id).await.unwrap());
+    assert!(store.has_bounded_history_root_projection(id).await.unwrap());
+    let page = store
+        .list_turns(crate::ListTurnsParams {
+            items_view: crate::StoredTurnItemsView::Summary,
+            ..latest_native_turn(id)
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.turns[0].items[0].item_id, "opening");
+    assert_eq!(page.turns[0].items[1].item_id, "answer");
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id: id,
+            items: vec![completed(TurnItem::FunctionCallOutput(
+                FunctionCallOutputItem {
+                    id: "opening".into(),
+                    namespace: None,
+                    name: "read".into(),
+                    output: FunctionCallOutputBody::Text("ordinary result".into()),
+                },
+            ))],
+        })
+        .await
+        .unwrap();
+    store.flush_thread(id).await.unwrap();
+    sqlx::query(
+        "UPDATE thread_turns SET first_user_item_id = NULL
+         WHERE thread_id = ? AND turn_id = 'scheduled'",
+    )
+    .bind(id.to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    commit_fixture_checkpoint(&store, id).await;
+    assert!(matches!(
+        certify_large_history(&store, id).await,
+        Err(ThreadStoreError::Conflict { .. })
+    ));
+    // Restore the matching pointer so it cannot mask a payload mismatch.
+    sqlx::query(
+        "UPDATE thread_turns SET first_user_item_id = 'opening'
+         WHERE thread_id = ? AND turn_id = 'scheduled' AND first_user_item_id IS NULL",
+    )
+    .bind(id.to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    commit_fixture_checkpoint(&store, id).await;
+    assert!(certify_large_history(&store, id).await.unwrap());
+    sqlx::query(
+        "UPDATE thread_items SET item_json = json_set(item_json, '$.environmentId', 'different')
+        WHERE thread_id = ? AND item_id = 'tool'",
+    )
+    .bind(id.to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    commit_fixture_checkpoint(&store, id).await;
+    assert!(matches!(
+        certify_large_history(&store, id).await,
+        Err(ThreadStoreError::Conflict { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_replay_rechecks_changes_and_cleans_abandoned_staging() {
+    use super::super::projection_rebuild::certify_large_history;
+
+    let (_home, store, id) = uncertified_native_history(0).await;
+    let db = store.thread_history_db().await.unwrap();
+    for cancel in [true, false] {
+        let pause = inject_projection_rebuild_pause(id);
+        let reader = store.clone();
+        let replay = tokio::spawn(async move { certify_large_history(&reader, id).await });
+        tokio::time::timeout(std::time::Duration::from_secs(10), pause.entered.notified())
+            .await
+            .unwrap();
+        if cancel {
+            replay.abort();
+            assert!(replay.await.unwrap_err().is_cancelled());
+        } else {
+            append_turn(&store, id, "changed", "new", "new").await;
+            store.flush_thread(id).await.unwrap();
+            pause.release.notify_one();
+            assert!(matches!(
+                replay.await.unwrap(),
+                Err(ThreadStoreError::Conflict { .. })
+            ));
+        }
+        assert!(!store.has_current_history_certificate(id).await.unwrap());
+    }
+    let checkpoints: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM thread_history_projection_state")
+            .fetch_one(db)
+            .await
+            .unwrap();
+    assert_eq!(checkpoints, 1);
+    assert!(certify_large_history(&store, id).await.unwrap());
+    assert!(store.has_current_history_certificate(id).await.unwrap());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn native_replay_certifies_an_empty_index_and_refuses_root_rollback() {
+    use super::super::projection_rebuild::certify_large_history;
+    use codex_protocol::protocol::ThreadRolledBackEvent;
+    use codex_protocol::protocol::TurnAbortReason;
+    use codex_protocol::protocol::TurnAbortedEvent;
+
+    let (_home, store, id) = uncertified_native_history(0).await;
+    let start = turn_items(id, "interrupted", "unused", "unused").remove(0);
+    let end = RolloutItem::EventMsg(EventMsg::TurnAborted(TurnAbortedEvent {
+        root_turn_id: None,
+        turn_id: Some("interrupted".into()),
+        client_turn_id: None,
+        reason: TurnAbortReason::Interrupted,
+        error: None,
+        started_at: Some(10),
+        completed_at: Some(11),
+        duration_ms: Some(1000),
+    }));
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id: id,
+            items: vec![start, end],
+        })
+        .await
+        .unwrap();
+    store.flush_thread(id).await.unwrap();
+    super::super::thread_history::delete_thread(&store, id)
+        .await
+        .unwrap();
+    // An empty destination does not by itself prove the replay reached EOF.
+    let pause = inject_projection_rebuild_pause(id);
+    let reader = store.clone();
+    let replay = tokio::spawn(async move { certify_large_history(&reader, id).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), pause.entered.notified())
+        .await
+        .unwrap();
+    let truncated = sqlx::query(
+        "UPDATE thread_history_projection_state SET next_rollout_byte_offset = 1
+         WHERE thread_id != ?",
+    )
+    .bind(id.to_string())
+    .execute(store.thread_history_db().await.unwrap())
+    .await
+    .unwrap();
+    assert_eq!(truncated.rows_affected(), 1);
+    pause.release.notify_one();
+    assert!(matches!(
+        replay.await.unwrap(),
+        Err(ThreadStoreError::Conflict { .. })
+    ));
+    assert!(!store.has_current_history_certificate(id).await.unwrap());
+    assert!(certify_large_history(&store, id).await.unwrap());
+    let page = store
+        .list_turns(crate::ListTurnsParams {
+            items_view: crate::StoredTurnItemsView::Summary,
+            ..latest_native_turn(id)
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.turns[0].turn_id, "interrupted");
+    assert!(page.turns[0].items.is_empty());
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id: id,
+            items: vec![RolloutItem::EventMsg(EventMsg::ThreadRolledBack(
+                ThreadRolledBackEvent { num_turns: 1 },
+            ))],
+        })
+        .await
+        .unwrap();
+    store.flush_thread(id).await.unwrap();
+    sqlx::query("DELETE FROM frodex_history_lineage_proofs WHERE root_id = ?")
+        .bind(id.to_string())
+        .execute(store.thread_history_db().await.unwrap())
+        .await
+        .unwrap();
+    assert!(!certify_large_history(&store, id).await.unwrap());
+    assert!(!store.has_current_history_certificate(id).await.unwrap());
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn native_rotation_retains_certified_lineage_until_source_changes() {
     let home = TempDir::new().expect("temp dir");
