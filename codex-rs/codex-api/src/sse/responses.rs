@@ -1699,6 +1699,7 @@ mod tests {
                     Err(ApiError::ModelNotFound {
                         message: actual,
                         status: None,
+                        ..
                     }),
                 ) => {
                     assert_eq!(actual, message);
@@ -1762,7 +1763,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_matches!(
             &events[0],
-            Err(ApiError::ModelNotFound { message, status: None })
+            Err(ApiError::ModelNotFound { message, status: None, .. })
                 if message == "model_not_found"
         );
     }
