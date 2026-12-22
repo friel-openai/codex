@@ -349,9 +349,13 @@ impl SampleTask {
         };
         // Do not cancel startup by dropping it: the owner must reclaim a partially initialized fork.
         let fork = if let Some(prepared) = prepared {
-            Box::pin(manager.fork_prepared_thread(*options, prepared))
-                .await
-                .map(|(fork, _)| fork)
+            Box::pin(manager.fork_prepared_thread(
+                *options,
+                prepared,
+                codex_thread_store::InheritedHistoryVisibility::Full,
+            ))
+            .await
+            .map(|(fork, _)| fork)
         } else {
             Box::pin(manager.fork_thread_from_history(
                 ForkSnapshot::Interrupted,

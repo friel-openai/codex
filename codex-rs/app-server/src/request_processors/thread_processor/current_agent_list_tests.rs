@@ -68,7 +68,7 @@ async fn current_agent_live_model_settings_override_stale_metadata() {
         .await
         .expect("test config");
     let member = member(ThreadId::new(), ThreadId::new(), "/root/explorer");
-    let (mut persisted, ..) = minimal_current_agent_thread(&config, &member);
+    let (mut persisted, _) = minimal_current_agent_thread(&config, &member).expect("test thread");
     assert_eq!(persisted.model, None);
     assert_eq!(persisted.reasoning_effort, None);
     persisted.model = Some("stale-model".to_string());
@@ -99,7 +99,8 @@ async fn current_agent_registry_identity_overrides_every_hydration_source() {
     let root_id = thread_id("00000000-0000-7000-8000-000000000001");
     let child_id = thread_id("00000000-0000-7000-8000-000000000002");
     let member = member(child_id, root_id, "/root/explorer");
-    let (mut thread, mut core_source, ..) = minimal_current_agent_thread(&config, &member);
+    let (mut thread, mut core_source) =
+        minimal_current_agent_thread(&config, &member).expect("test thread");
 
     thread.agent_nickname = Some("stale nickname".to_string());
     thread.agent_role = Some("stale role".to_string());

@@ -179,7 +179,7 @@ fn rollout_reference_does_not_allocate_model_ids() {
 }
 
 #[test]
-fn latest_disabled_plugin_ids_preserves_owned_updates_and_clears() -> Result<()> {
+fn latest_thread_settings_preserve_owned_updates_and_clears() -> Result<()> {
     let thread_id = ThreadId::new();
     let ancestor_id = ThreadId::new();
     let mut selected = thread_settings_snapshot(vec!["example@marketplace".to_string()])?;
@@ -1295,6 +1295,44 @@ fn response_message(role: &str) -> ResponseItem {
 }
 
 #[test]
+fn supervisor_fork_excludes_thread_only_items_and_parent_review_replay() -> Result<()> {
+    let mut private = ResponseItemEnvelope::new(response_message("developer"));
+    private.metadata.get_or_insert_default().retain_in_children = Some(false);
+    let mut inherited = ResponseItemEnvelope::new(response_message("user"));
+    inherited
+        .metadata
+        .get_or_insert_default()
+        .delivered_assistant_message_incomplete = true;
+    let version = Some(MultiAgentVersion::V2);
+    assert!(!retain_inherited_supervisor_rollout_item(
+        &mut RolloutItem::ResponseItem(private.clone()),
+        version,
+    ));
+    let mut checkpoint: CompactedItem = serde_json::from_value(json!({"message": ""}))?;
+    checkpoint.replacement_history = Some(vec![private, inherited]);
+    checkpoint.retained_context_replay = Some(RetainedContextReplay {
+        legacy: RetainedContext::default(),
+        thread_owned_worker: RetainedContext::default(),
+        thread_owned_root: RetainedContext::default(),
+        review_input: None,
+        resolved_review_input: None,
+    });
+    let mut item = RolloutItem::Compacted(Box::new(checkpoint));
+    assert!(retain_inherited_supervisor_rollout_item(&mut item, version));
+    let RolloutItem::Compacted(checkpoint) = item else {
+        panic!("expected checkpoint");
+    };
+    assert_eq!(checkpoint.retained_context_replay, None);
+    let history = checkpoint.replacement_history.unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].item, response_message("user"));
+    let metadata = history[0].metadata.as_ref().unwrap();
+    assert!(metadata.inherited_user_message);
+    assert_eq!(metadata.confirmed_delivery(), None);
+    Ok(())
+}
+
+#[test]
 /// Preserves the stored compacted-item window metadata shape.
 fn compacted_item_serializes_window_number_and_id() -> Result<()> {
     let item = CompactedItem {
@@ -1430,7 +1468,7 @@ fn migration_retained_context_override_round_trips_without_changing_older_checkp
             phase: None,
         },
         crate::RetainedInputSource::Local(None),
-        &codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
+        &thread_context_ids(),
     );
     let mut legacy = crate::RetainedContext::default();
     legacy.mark_user_messages_incomplete();

@@ -283,7 +283,7 @@ pub(super) fn review_turn(
         permission_profile: config.permissions.permission_profile().clone(),
         reasoning_summary: config.model_reasoning_summary.unwrap_or_default(),
         personality: config.personality,
-        // Preserve the routing alias selected when this review session was created.
+        // Keep the routing alias on every review, including turns on a reused reviewer.
         model: config
             .model
             .clone()
