@@ -1,4 +1,3 @@
-use crate::environment_selection::TurnEnvironmentState;
 use crate::function_tool::FunctionCallError;
 use crate::sandboxing::SandboxPermissions;
 use crate::session::turn_context::TurnEnvironment;
@@ -57,14 +56,7 @@ pub(crate) fn exec_environment_for_input(
             .environments
             .environments
             .iter()
-            .find_map(|environment| match environment {
-                TurnEnvironmentState::Failed { selection, .. }
-                    if selection.environment_id == environment_id =>
-                {
-                    Some(selection)
-                }
-                _ => None,
-            });
+            .find_map(|environment| environment.rejection_for_verification(&environment_id));
         let Some(rejection) = rejection else {
             return result;
         };
