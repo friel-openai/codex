@@ -790,6 +790,26 @@ fn repeated_entries_must_be_unambiguous_concrete_grants() {
         child.clone(),
         &profile(&extra)
     ));
+    // A saved child can already repeat the read-only metadata entries.
+    let mut recorded = policy.clone();
+    let mut metadata = grant.clone();
+    metadata.path = FileSystemPath::Path {
+        path: AbsolutePathBuf::from_absolute_path("/workspace/.meta")
+            .expect("metadata")
+            .into(),
+    };
+    metadata.access = FileSystemAccessMode::Read;
+    recorded.entries.extend([metadata.clone(), metadata]);
+    let mut parent = recorded.clone();
+    parent.entries.insert(policy.entries.len(), grant.clone());
+    assert!(repeats_concrete_permissions(
+        profile(&parent),
+        &profile(&recorded)
+    ));
+    assert!(!repeats_concrete_permissions(
+        profile(&recorded),
+        &profile(&parent)
+    ));
 
     // Even if both policies contain a second rule for this path, reject the ambiguity.
     for access in [FileSystemAccessMode::Read, FileSystemAccessMode::Deny] {
