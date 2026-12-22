@@ -53,6 +53,8 @@ use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 use crate::local::thread_history_materialization::aligned_zero_padding;
 
+pub(super) mod overflow;
+use overflow::AnchorIndex;
 mod padding;
 mod persistent_scan;
 #[cfg(test)]
@@ -183,6 +185,10 @@ pub(super) fn notify_swap_completion(id: ThreadId) {
 const MAX_ANCESTOR_TURNS: usize = 200_000;
 const MAX_ANCESTOR_TURN_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CACHED_ANCHORS: usize = 200_000;
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static TEST_CACHED_ANCHORS: usize;
+}
 const MAX_ANCHOR_BYTES: usize = 32 * 1024 * 1024;
 const ANCHOR_LIMIT: &str = "rotated item index exceeds its source verification limit";
 const MAX_ROOT_ITEMS: usize = 20_000;
@@ -1764,6 +1770,15 @@ pub(super) async fn page_index(
     store: &LocalThreadStore,
     id: ThreadId,
 ) -> ThreadStoreResult<Option<PageIndex>> {
+    let previous = store.overflow_history.lock().await.clone();
+    if let Some(previous) = previous.filter(|p| p.id == id)
+        && let Some(current) = discover_cached(store, id, &previous.scan).await?
+        && current.identities.last() == Some(&previous.root_identity)
+        && current.lineage.segments().last() == Some(&previous.scan.root)
+    {
+        ensure_sources_have_no_pending_migration(store, id, &current).await?;
+        return Ok(Some(previous.page(current)));
+    }
     match indexed_sources_with_root(store, id).await {
         Ok(sources) => Ok(sources.map(|s| PageIndex::Sources(Box::new(s)))),
         Err(ThreadStoreError::Internal { message }) if message == ANCHOR_LIMIT => {
@@ -1776,10 +1791,89 @@ pub(super) async fn page_index(
             {
                 return Ok(Some(PageIndex::Certified));
             }
-            Err(ThreadStoreError::Internal { message })
+            // An inherited or filtered history must not acquire a single-owner
+            // certificate. Re-read the selected sources into private storage.
+            overflow_page_index(store, id).await.map(Some)
         }
         Err(error) => Err(error),
     }
+}
+
+/// Unlike the predecessor-only scan, this index includes the mutable root.
+/// A changed root, even a pure append, needs a new index. Never publish it
+/// as a persistent scan or use it to authorize a projection replacement.
+pub(in crate::local) struct OverflowHistory {
+    id: ThreadId,
+    scan: Arc<UncertifiedItemScan>,
+    root_identity: FileIdentity,
+    root_snapshot: Option<RootSnapshot>,
+    turns: Vec<SourceTurnEvent>,
+    first: Vec<SourceItemAnchor>,
+    disk: AnchorIndex,
+}
+
+impl OverflowHistory {
+    fn page(&self, graph: DiscoveredLineage) -> PageIndex {
+        let root = SourceScan {
+            overflow: Some(self.disk.clone()),
+            anchors: self.first.clone(),
+            root_snapshot: self.root_snapshot.clone(),
+            turns: self.turns.clone(),
+            ..Default::default()
+        };
+        PageIndex::Sources(Box::new((graph, self.scan.clone(), root)))
+    }
+}
+
+async fn overflow_page_index(
+    store: &LocalThreadStore,
+    id: ThreadId,
+) -> ThreadStoreResult<PageIndex> {
+    let changed = || ThreadStoreError::Conflict {
+        message: "rotated history changed during item index verification".into(),
+    };
+    let mut walk = HistoryPageWalk::new(store, id).await?;
+    let graph = if matches!(walk.next_older_deferred().await?, WalkStep::Segment) {
+        if walk.complete() {
+            return Err(changed());
+        }
+        discover(store, id).await?
+    } else if selected_has_subagent_boundary(store, id).await? {
+        discover_subagent(store, id).await?
+    } else {
+        discover_attached(store, id).await?
+    }
+    .ok_or_else(changed)?;
+    if !supported_owner_order(&graph) {
+        return Err(changed());
+    }
+    ensure_sources_have_no_pending_migration(store, id, &graph).await?;
+    let disk = AnchorIndex::new().await?;
+    let scan = scan_predecessors(&graph, None, false, Some(disk.clone()))
+        .await?
+        .ok_or_else(changed)?;
+    let root = scan_root_with_index(&graph, Some(store), Some(disk.clone()), false)
+        .await?
+        .ok_or_else(changed)?;
+    let first = disk.finish().await?;
+    if !sources_still_current(store, id, &graph, &scan, root.root_snapshot.as_ref()).await? {
+        return Err(changed());
+    }
+    ensure_sources_have_no_pending_migration(store, id, &graph).await?;
+    let snapshot = Arc::new(OverflowHistory {
+        id,
+        scan: Arc::new(scan),
+        root_identity: graph.identities.last().ok_or_else(changed)?.clone(),
+        root_snapshot: root.root_snapshot,
+        turns: root.turns,
+        first,
+        disk,
+    });
+    // A previously absent checkpoint may later contradict a padded prefix.
+    if !root.has_padding {
+        *store.overflow_history.lock().await = Some(snapshot.clone());
+    }
+    Ok(snapshot.page(graph))
 }
 
 /// A predecessor can exhaust the anchor budget before the reader reaches
@@ -1795,11 +1889,10 @@ pub(in crate::local) async fn native_replay_lineage(
     if graph.attached || graph.subagent || graph.reference_backed {
         return Ok(None);
     }
-    match scan_root_index(&graph, None).await {
-        Ok(Some(_)) => {}
-        Err(ThreadStoreError::Internal { message }) if message == ANCHOR_LIMIT => {}
-        Ok(None) => return Ok(None),
-        Err(error) => return Err(error),
+    // Padding can support a checked source read but never a new certificate.
+    match scan_root_with_index(&graph, Some(store), None, true).await? {
+        Some(root) if !root.has_padding => {}
+        _ => return Ok(None),
     }
     if !identities_unchanged(&graph).await {
         return Ok(None);
@@ -1863,7 +1956,7 @@ pub(in crate::local) async fn verify_active_rollout_padding(
     if root.rollout_path() != path || graph.reference_backed || root.uses_fork_boundary {
         return Err(conflict());
     }
-    let selected = scan_root_index(&graph, Some(store))
+    let selected = scan_root_with_index(&graph, Some(store), None, true)
         .await?
         .ok_or_else(conflict)?;
     if selected.root_snapshot.is_none()
@@ -1878,6 +1971,15 @@ pub(in crate::local) async fn verify_active_rollout_padding(
 pub(super) async fn scan_root_index(
     graph: &DiscoveredLineage,
     store: Option<&LocalThreadStore>,
+) -> ThreadStoreResult<Option<SourceScan>> {
+    scan_root_with_index(graph, store, None, false).await
+}
+
+async fn scan_root_with_index(
+    graph: &DiscoveredLineage,
+    store: Option<&LocalThreadStore>,
+    disk: Option<AnchorIndex>,
+    verification_only: bool,
 ) -> ThreadStoreResult<Option<SourceScan>> {
     let root = graph
         .lineage
@@ -1911,7 +2013,7 @@ pub(super) async fn scan_root_index(
     let root_start = root.physical_start_ordinal;
     let rollout_id = root.rollout_id();
     match tokio::task::spawn_blocking(move || {
-        scan_source(
+        scan_source_into(
             &root,
             Some(""),
             true,
@@ -1921,13 +2023,14 @@ pub(super) async fn scan_root_index(
             guard.as_ref(),
             None,
             require_canonical,
+            disk.as_ref(),
         )
     })
     .await
     .map_err(thread_history_error)?
     {
         Ok(Some(mut result)) => {
-            if result.anchor_limit_exceeded {
+            if result.anchor_limit_exceeded && !verification_only {
                 return Err(ThreadStoreError::Internal {
                     message: ANCHOR_LIMIT.to_string(),
                 });
@@ -2153,7 +2256,14 @@ pub(in crate::local) async fn try_list_uncertified_turn_items(
             let Some(graph) = discover(store, params.thread_id).await? else {
                 return Ok(None);
             };
-            *cached = scan_ancestors(&graph).await?.map(Arc::new);
+            // This optional shortcut must not reject a page that requires the
+            // full reader. A disk-backed scan is never a predecessor cache.
+            *cached = match scan_ancestors(&graph).await {
+                Err(ThreadStoreError::Internal { message }) if message == ANCHOR_LIMIT => {
+                    return Ok(None);
+                }
+                other => other?.map(Arc::new),
+            };
             let Some(scan) = cached.as_ref() else {
                 return Ok(None);
             };
@@ -2764,6 +2874,15 @@ async fn scan_ancestors_with_prefix(
     prefix: Option<&UncertifiedItemScan>,
     require_sealed_cutoffs: bool,
 ) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
+    scan_predecessors(graph, prefix, require_sealed_cutoffs, None).await
+}
+
+async fn scan_predecessors(
+    graph: &DiscoveredLineage,
+    prefix: Option<&UncertifiedItemScan>,
+    require_sealed_cutoffs: bool,
+    disk: Option<AnchorIndex>,
+) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
     let segments = graph.lineage.segments();
     let root = segments.last().expect("discover requires a root").clone();
     let cancelled = ScanCancellation::default();
@@ -2778,6 +2897,7 @@ async fn scan_ancestors_with_prefix(
         .enumerate()
         .map(move |(index, segment)| {
             let stop = stop.clone();
+            let disk = disk.clone();
             let source_guard = reference_backed.then(|| ReferenceSourceGuard {
                 identity: identities[index].clone(),
                 predecessor: (index + prefix_len)
@@ -2788,7 +2908,7 @@ async fn scan_ancestors_with_prefix(
                 (
                     index + prefix_len,
                     tokio::task::spawn_blocking(move || {
-                        scan_source(
+                        scan_source_into(
                             &segment,
                             None,
                             true,
@@ -2798,6 +2918,7 @@ async fn scan_ancestors_with_prefix(
                             None,
                             source_guard.as_ref(),
                             require_canonical,
+                            disk.as_ref(),
                         )
                     })
                     .await,
@@ -2867,9 +2988,11 @@ async fn scan_ancestors_with_prefix(
         }
         // Finish validating the cutoffs and turn limits even after the item
         // index stops fitting in memory. Never cache the incomplete scan.
-        anchor_limit_exceeded |= scan.anchor_limit_exceeded
-            || anchor_bytes > MAX_ANCHOR_BYTES
-            || anchor_count > MAX_CACHED_ANCHORS;
+        let limit = MAX_CACHED_ANCHORS;
+        #[cfg(test)]
+        let limit = TEST_CACHED_ANCHORS.try_with(|n| *n).unwrap_or(limit);
+        anchor_limit_exceeded |=
+            scan.anchor_limit_exceeded || anchor_bytes > MAX_ANCHOR_BYTES || anchor_count > limit;
         if anchor_limit_exceeded {
             results.clear();
         } else {
@@ -3036,6 +3159,10 @@ impl SourceTurnEvent {
 
 #[derive(Default)]
 pub(super) struct SourceScan {
+    /// Padding verification may depend on state not present in file identities.
+    has_padding: bool,
+    /// Only the root of a request-local scan owns the complete disk index.
+    pub(super) overflow: Option<AnchorIndex>,
     // A selected prefix can be readable without proving that the recorded byte
     // and ordinal cutoffs end exactly at decoded EOF. Leave those migrations to
     // the full resolver, which also checks the excluded suffix.
@@ -3391,6 +3518,32 @@ fn scan_source(
     source_guard: Option<&ReferenceSourceGuard>,
     require_canonical: bool,
 ) -> io::Result<Option<SourceScan>> {
+    scan_source_into(
+        segment,
+        requested_turn,
+        collect_turns,
+        summary_turns,
+        collect_anchors,
+        stop,
+        root_guard,
+        source_guard,
+        require_canonical,
+        None,
+    )
+}
+
+fn scan_source_into(
+    segment: &RolloutLineageSegment,
+    requested_turn: Option<&str>,
+    collect_turns: bool,
+    summary_turns: Option<&ItemWindow>,
+    collect_anchors: bool,
+    stop: &Arc<AtomicBool>,
+    root_guard: Option<&RootReadGuard>,
+    source_guard: Option<&ReferenceSourceGuard>,
+    require_canonical: bool,
+    disk: Option<&AnchorIndex>,
+) -> io::Result<Option<SourceScan>> {
     let path = segment.rollout_path();
     let file = std::fs::File::open(path)?;
     #[cfg(test)]
@@ -3490,6 +3643,7 @@ fn scan_source(
     };
     let mut record_index = 0_usize;
     let mut result = SourceScan::default();
+    let mut kinds = Vec::new();
     let mut items: HashMap<String, (i64, StoredThreadItem)> = HashMap::new();
     let mut root_digest = root_guard.map(|_| Sha256::new());
     loop {
@@ -3922,7 +4076,21 @@ fn scan_source(
                 result.anchor_bytes = result
                     .anchor_bytes
                     .saturating_add(turn.len() + item.id.len());
-                if result.anchor_bytes > MAX_ANCHOR_BYTES
+                if let Some(disk) = disk {
+                    if record.ordinal > i64::MAX as u64 {
+                        return Err(io::Error::other("item ordinal outside SQLite range"));
+                    }
+                    if result.anchors.len() >= 256 || result.anchor_bytes > 1024 * 1024 {
+                        disk.write(&mut result.anchors, &mut kinds)?;
+                        result.anchor_bytes = turn.len() + item.id.len();
+                    }
+                    let Ok(EventMsg::ItemCompleted(event)) =
+                        serde_json::from_str::<EventMsg>(record.payload.get())
+                    else {
+                        return Ok(None);
+                    };
+                    kinds.push(super::read::summary_kind(&ThreadItem::from(&event)));
+                } else if result.anchor_bytes > MAX_ANCHOR_BYTES
                     || result.anchors.len() >= MAX_CACHED_ANCHORS
                 {
                     result.anchor_limit_exceeded = true;
@@ -4056,7 +4224,12 @@ fn scan_source(
     }
     result.items = items.into_values().collect();
     result.items.sort_by_key(|item| item.0);
+    if let Some(disk) = disk {
+        disk.write(&mut result.anchors, &mut kinds)?;
+        result.anchor_bytes = 0;
+    }
     if let Some(last) = padding {
+        result.has_padding = true;
         if let Some(suffix) = suffix {
             result.projected_padding = Some((suffix, padding_count, last));
         } else {
