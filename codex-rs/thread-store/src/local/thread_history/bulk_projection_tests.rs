@@ -66,21 +66,101 @@ async fn rows(store: &LocalThreadStore, id: ThreadId) -> Vec<Vec<String>> {
     result
 }
 
-#[tokio::test]
-async fn bulk_projection_matches_ordered_sql_for_late_and_duplicate_events() {
-    let home = tempfile::tempdir().expect("Codex home");
-    let config = test_config(home.path());
+async fn projection_store(home: &std::path::Path) -> LocalThreadStore {
+    let config = test_config(home);
     let rollout_config = codex_rollout::RolloutConfig {
         codex_home: config.codex_home.clone(),
         sqlite: config.sqlite.clone(),
-        cwd: home.path().to_path_buf(),
+        cwd: home.to_path_buf(),
         model_provider_id: config.default_model_provider_id.clone(),
         generate_memories: false,
     };
     let db = codex_rollout::state_db::try_init(&rollout_config)
         .await
         .expect("state database");
-    let store = LocalThreadStore::new(config, Some(db));
+    LocalThreadStore::new(config, Some(db))
+}
+
+#[tokio::test]
+async fn item_batches_match_separate_commits_across_summary_boundaries() {
+    let home = tempfile::tempdir().expect("Codex home");
+    let store = projection_store(home.path()).await;
+    let mut compaction = item("first", "before", "userMessage", None);
+    compaction.changed_items[0].item = ThreadItem::untimed(ThreadItemPayload::ContextCompaction {
+        id: "before".into(),
+    });
+    let mut prompt = item("first", "opening", "userMessage", None);
+    prompt.changed_items[0].item = ThreadItem::untimed(
+        serde_json::from_value(json!({
+            "type": "functionCallOutput", "id": "opening", "namespace": "agent",
+            "name": "automation_run", "output": "scheduled prompt"
+        }))
+        .unwrap(),
+    );
+    let mut changes = vec![
+        turn("first", TurnStatus::InProgress),
+        compaction,
+        prompt,
+        // A later replacement of the compaction must not disqualify the opening prompt.
+        item("first", "before", "userMessage", None),
+        item("first", "one", "agentMessage", Some("final_answer")),
+        item("first", "two", "agentMessage", Some("final_answer")),
+        turn("second", TurnStatus::InProgress),
+    ];
+    for n in 0..130 {
+        let mut change = item("second", &format!("user-{}", n % 60), "userMessage", None);
+        change.changed_items[0].item.started_at_ms = (n >= 60).then_some(n);
+        change.changed_items[0].item.completed_at_ms = (n >= 120).then_some(n);
+        changes.push(change);
+    }
+    changes.extend([
+        item("first", "three", "agentMessage", Some("final_answer")),
+        item("second", "final", "agentMessage", Some("final_answer")),
+        turn("second", TurnStatus::Completed),
+        item("second", "late", "agentMessage", Some("final_answer")),
+    ]);
+    let lines = changes
+        .into_iter()
+        .enumerate()
+        .map(|(index, changes)| {
+            let ordinal = index as u64;
+            RolloutProjectionStep::Line(Box::new(ProjectedRolloutLine {
+                verifiable: true,
+                ordinal,
+                start_byte_offset: ordinal,
+                end_byte_offset: ordinal + 1,
+                fallback_created_at_ms: Some(index as i64),
+                changes,
+                realtime_item: None,
+            }))
+        })
+        .collect::<Vec<_>>();
+    let reference = ThreadId::new();
+    let batched = ThreadId::new();
+    for (index, line) in lines.iter().enumerate() {
+        let offset = index as u64;
+        thread_history::apply_projection(
+            &store,
+            reference,
+            None,
+            offset,
+            offset + 1,
+            0,
+            vec![line.clone()],
+        )
+        .await
+        .unwrap();
+    }
+    thread_history::apply_projection(&store, batched, None, 0, lines.len() as u64, 0, lines)
+        .await
+        .unwrap();
+    assert_eq!(rows(&store, reference).await, rows(&store, batched).await);
+}
+
+#[tokio::test]
+async fn bulk_projection_matches_ordered_sql_for_late_and_duplicate_events() {
+    let home = tempfile::tempdir().expect("Codex home");
+    let store = projection_store(home.path()).await;
     let mut legacy_completion = turn("a", TurnStatus::Completed);
     legacy_completion.changed_turns[0].started_at = None;
     let mut changes = vec![
