@@ -67,6 +67,7 @@ use codex_protocol::SanitizedGitUrl;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::mcp::ClientMcpExtensions;
+use codex_protocol::mcp::MCP_APP_UI_EXTENSION_ID;
 use codex_protocol::mcp::plain_output_text;
 use codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH;
 use codex_protocol::protocol::SubAgentSource;
@@ -6968,6 +6969,19 @@ impl ThreadRequestProcessor {
             }
         }
         let response_history = thread_history.clone();
+        // Goal activation and daemon recovery initialize MCP before a client attaches.
+        // A later resume reuses those connections and cannot renegotiate the HTML profile.
+        let client_mcp_extensions = if matches!(target, ThreadResumeTarget::DaemonRecovery(_))
+            && config.features.enabled(Feature::EnableMcpApps)
+            && client_mcp_extensions.iter().next().is_none()
+        {
+            ClientMcpExtensions::new([(
+                MCP_APP_UI_EXTENSION_ID.to_string(),
+                serde_json::json!({"mimeTypes": ["text/html;profile=mcp-app"]}),
+            )])
+        } else {
+            client_mcp_extensions
+        };
         let mut start_options = StartThreadOptions {
             parent_trace: match target {
                 ThreadResumeTarget::Client(request_id) => {
