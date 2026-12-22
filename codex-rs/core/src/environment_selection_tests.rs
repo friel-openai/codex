@@ -2201,7 +2201,7 @@ async fn check_appended_root(sign_out: bool) {
                     &CancellationToken::new(),
                 )
                 .await,
-            Err(OnDemandFailure::Ineligible)
+            Err(OnDemandFailure::Ineligible("The account changed."))
         ));
         return;
     }
@@ -2583,6 +2583,7 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
         rejection: rejection.clone(),
         revoked: attempt.revoked.clone(),
         requires_empty_mcp: false,
+        retired_for_retry: AtomicBool::new(false),
         reuse_unrelated_mcp_pending: AtomicBool::new(false),
     }));
     let inherited = TurnEnvironmentSnapshot {
