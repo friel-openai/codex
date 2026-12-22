@@ -993,7 +993,9 @@ impl McpRuntime {
                 }
                 cached
                     .as_ref()
-                    .filter(|cached| cached.identity == *identity && cached.model.as_deref() == model)
+                    .filter(|cached| {
+                        cached.identity == *identity && cached.model.as_deref() == model
+                    })
                     .and_then(|cached| {
                         catalog = Some(Arc::clone(&cached.catalog));
                         cached.binding.upgrade()
