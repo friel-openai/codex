@@ -22,6 +22,10 @@ pub(super) fn usage_hint_text(
         return None;
     }
 
+    if crate::goal_supervisor::is_goal_supervisor_helper_source(&turn_context.session_source) {
+        return None;
+    }
+
     let multi_agent_messages = ResolvedMultiAgentMessages::for_roles(
         turn_context.multi_agent_version,
         Some(&step_context.settings.model_info),
