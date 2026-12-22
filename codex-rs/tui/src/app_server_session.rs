@@ -4283,12 +4283,12 @@ model = "gpt-5.1-codex"
             .collect()
     }
 
-    async fn fetch_custom_aliases(app_server: &AppServerSession) -> Result<Vec<String>> {
+    async fn fetch_custom_aliases(app_server: &mut AppServerSession) -> Result<Vec<String>> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let request_id = Uuid::new_v4();
         app_server.fetch_models(
             request_id,
-            /*provider*/ None,
+            &crate::model_catalog::ModelCatalog::new(Vec::new(), /*provider*/ None),
             /*timeout*/ None,
             AppEventSender::new(tx),
         );
@@ -4318,19 +4318,22 @@ model = "gpt-5.1-codex"
         let codex_home = tempfile::tempdir().expect("tempdir");
         write_custom_alias_config(codex_home.path(), FIRST_ALIAS);
         let config = build_config(&codex_home).await;
-        let app_server = crate::start_embedded_app_server_for_picker(&config).await?;
+        let mut app_server = crate::start_embedded_app_server_for_picker(&config).await?;
 
-        assert_eq!(fetch_custom_aliases(&app_server).await?, vec![FIRST_ALIAS]);
+        assert_eq!(
+            fetch_custom_aliases(&mut app_server).await?,
+            vec![FIRST_ALIAS]
+        );
 
         write_custom_alias_config(codex_home.path(), RENAMED_ALIAS);
         assert_eq!(
-            fetch_custom_aliases(&app_server).await?,
+            fetch_custom_aliases(&mut app_server).await?,
             vec![RENAMED_ALIAS]
         );
 
         std::fs::write(codex_home.path().join("config.toml"), "")?;
         assert_eq!(
-            fetch_custom_aliases(&app_server).await?,
+            fetch_custom_aliases(&mut app_server).await?,
             Vec::<String>::new()
         );
         app_server.shutdown().await?;
