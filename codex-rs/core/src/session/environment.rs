@@ -547,19 +547,26 @@ impl Session {
         {
             return Ok(false);
         }
-        if !guard.requires_empty_mcp() {
-            if !current().await || cancelled.is_cancelled() || !guard.commit(cancelled) {
-                return Ok(false);
-            }
-            self.mark_mcp_runtime_dirty(McpRefreshReason::RequestedWorkerVerified);
-            return Ok(true);
-        }
         let Some(selected) = snapshot
             .turn_environments()
             .find(|environment| environment.selection.environment_id == rejection.environment_id)
         else {
             return Ok(false);
         };
+        if !guard.requires_empty_mcp() {
+            if !current().await
+                || !self.services.turn_environments.commit_on_demand(
+                    guard,
+                    &turn.sub_id,
+                    selected.environment(),
+                    cancelled,
+                )
+            {
+                return Ok(false);
+            }
+            self.mark_mcp_runtime_dirty(McpRefreshReason::RequestedWorkerVerified);
+            return Ok(true);
+        }
         let selected_environment = Arc::clone(selected.environment());
         {
             if turn
