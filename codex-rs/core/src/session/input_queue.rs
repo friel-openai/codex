@@ -186,6 +186,8 @@ pub(crate) struct InputQueue {
 
 pub(crate) struct PendingMailboxCommunication {
     pub(crate) communication: crate::PendingAgentMessage,
+    /// A verified inbox receipt predates the next explicit turn, unlike live queue-only mail.
+    restored: bool,
     start_options: TurnStartOptions,
     injected_after: Vec<ResponseItemEnvelope>,
     _diagnostics_guard: PendingMailGuard,
@@ -196,6 +198,7 @@ impl PendingMailboxCommunication {
         Self {
             _diagnostics_guard: PendingMailGuard::track(communication.kind()),
             communication,
+            restored: false,
             start_options,
             injected_after: Vec::new(),
         }
@@ -276,6 +279,7 @@ impl InputQueue {
         let mut pending = self.mailbox_pending_mails.lock().await;
         self.read_mailbox(&mut pending);
         let mut by_id = BTreeMap::new();
+        let restored_count = unread.len();
         let mut ordered = VecDeque::with_capacity(unread.len());
         for message in unread {
             if let Some(id) = &message.id {
@@ -297,6 +301,10 @@ impl InputQueue {
             } else {
                 ordered.push_back(mail);
             }
+        }
+        // The retained observer can replace the deserialized copy, but not its receipt.
+        for mail in ordered.iter_mut().take(restored_count) {
+            mail.restored = true;
         }
         *pending = ordered;
         self.activity_tx.send_replace(InputQueueActivity::Mailbox);
@@ -455,16 +463,26 @@ impl InputQueue {
     }
 
     pub(crate) async fn drain_mailbox_input_items(&self) -> (Vec<TurnInput>, TurnStartOptions) {
+        self.drain_mailbox_for_turn(None).await
+    }
+
+    pub(crate) async fn drain_mailbox_for_turn(
+        &self,
+        mut initial_input: Option<&mut Vec<TurnInput>>,
+    ) -> (Vec<TurnInput>, TurnStartOptions) {
         let mut pending_mails = self.mailbox_pending_mails.lock().await;
         self.read_mailbox(&mut pending_mails);
         let start_options = Self::trigger_turn_options(&pending_mails).unwrap_or_default();
-        let items = pending_mails
-            .drain(..)
-            .flat_map(|mail| {
-                std::iter::once(TurnInput::InterAgentCommunication(mail.communication))
-                    .chain(mail.injected_after.into_iter().map(TurnInput::ResponseItem))
-            })
-            .collect();
+        let mut items = Vec::new();
+        for mail in pending_mails.drain(..) {
+            // Never move restored mail ahead of a live follow-up or split off its attachments.
+            if !mail.restored || mail.communication.trigger_turn {
+                initial_input = None;
+            }
+            let target = initial_input.as_deref_mut().unwrap_or(&mut items);
+            target.push(TurnInput::InterAgentCommunication(mail.communication));
+            target.extend(mail.injected_after.into_iter().map(TurnInput::ResponseItem));
+        }
         (items, start_options)
     }
 
@@ -1016,6 +1034,69 @@ mod tests {
             ]
         );
         assert!(!input_queue.has_pending_mailbox_items().await);
+    }
+
+    #[tokio::test]
+    async fn user_turn_appends_only_restored_mail_before_sampling() {
+        let queue = InputQueue::new();
+        let mail = |text| make_mail(AgentPath::root(), AgentPath::root(), text, false);
+        let restored = mail("restored");
+        let live = mail("live");
+        queue.restore_mailbox(vec![restored.clone().into()]).await;
+        queue
+            .enqueue_mailbox_communication(live.clone().into(), Default::default())
+            .await;
+        assert!(queue.pending_wake_options().await.is_none());
+
+        let user = TurnInput::UserInput {
+            content: vec![ResolvedUserInput::text("explicit turn".into())],
+            client_id: None,
+            metadata: Default::default(),
+        };
+        let mut initial = vec![user.clone()];
+        let (pending, _) = queue.drain_mailbox_for_turn(Some(&mut initial)).await;
+        assert_eq!(
+            initial,
+            vec![user, TurnInput::InterAgentCommunication(restored.into())]
+        );
+        assert_eq!(
+            pending,
+            vec![TurnInput::InterAgentCommunication(live.into())]
+        );
+        assert!(!queue.has_pending_mailbox_items().await);
+    }
+
+    #[tokio::test]
+    async fn restored_mail_never_overtakes_a_retained_followup_or_its_attachment() {
+        let queue = InputQueue::new();
+        let mut followup = make_mail(AgentPath::root(), AgentPath::root(), "follow-up", true);
+        followup.id = Some(codex_protocol::ResponseItemId::with_suffix(
+            "amsg", "followup",
+        ));
+        queue
+            .enqueue_mailbox_communication(followup.clone().into(), Default::default())
+            .await;
+        let attachment = ResponseItemEnvelope::new(ResponseItem::Other);
+        queue.mailbox_pending_mails.lock().await[0]
+            .injected_after
+            .push(attachment.clone());
+        let mut recovered = followup.clone();
+        recovered.trigger_turn = false;
+        let later = make_mail(AgentPath::root(), AgentPath::root(), "later", false);
+        queue
+            .restore_mailbox(vec![recovered.into(), later.clone().into()])
+            .await;
+        let mut initial = Vec::new();
+        let (pending, _) = queue.drain_mailbox_for_turn(Some(&mut initial)).await;
+        assert!(initial.is_empty());
+        assert_eq!(
+            pending,
+            vec![
+                TurnInput::InterAgentCommunication(followup.into()),
+                TurnInput::ResponseItem(attachment),
+                TurnInput::InterAgentCommunication(later.into()),
+            ]
+        );
     }
 
     #[tokio::test]
