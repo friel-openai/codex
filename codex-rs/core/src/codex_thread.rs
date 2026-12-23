@@ -282,6 +282,8 @@ pub struct CodexThread {
     // reviewers keep their existing subagent identity inside the session.
     pub(crate) session_source: SessionSource,
     startup_metadata: ThreadStartupMetadata,
+    /// Stable fallback when the thread has no stored metadata.
+    created_at: DateTime<Utc>,
     /// Resumed Paginated sessions may contain only recent segments and cannot seed exact forks.
     model_history_complete: bool,
     rollout_path: Option<PathBuf>,
@@ -362,12 +364,17 @@ impl CodexThread {
         session_source: SessionSource,
         model_history_complete: bool,
     ) -> Self {
+        let created_at = session
+            .live_thread()
+            .map(|thread| thread.created_at())
+            .unwrap_or_else(Utc::now);
         Self {
             session,
             io,
             residency_gate: Arc::default(),
             session_source,
             startup_metadata,
+            created_at,
             model_history_complete,
             rollout_path,
             out_of_band_elicitations: Mutex::new(OutOfBandElicitations::default()),
@@ -1595,6 +1602,11 @@ impl CodexThread {
     /// Returns startup metadata without the one-time initial message replay.
     pub fn startup_metadata(&self) -> &ThreadStartupMetadata {
         &self.startup_metadata
+    }
+
+    /// Returns the captured creation time for a loaded thread without stored metadata.
+    pub fn created_at(&self) -> DateTime<Utc> {
+        self.created_at
     }
 
     pub(crate) fn is_running(&self) -> bool {
