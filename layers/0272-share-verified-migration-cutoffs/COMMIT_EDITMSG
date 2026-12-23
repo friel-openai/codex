@@ -1,0 +1,3 @@
+Reuse verified rotation cutoffs across migration and history reads
+
+Keep a single-owner scan that reached every sealed boundary even when its item index overflowed. Recheck file identities, filename selection and pending migrations before reusing it. Wait for projection verification before resume can append settings; only a complete replay may certify SQLite rows.

@@ -1,0 +1,890 @@
+diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
+index d82ed0c3d67c10efff8de68831ff0116fa5f73bc..883b02939a9fc2d910fe2dcd49c6126481b28f43 100644
+--- a/codex-rs/thread-store/src/local/mod.rs
++++ b/codex-rs/thread-store/src/local/mod.rs
+@@ -180,6 +180,10 @@ pub use rollout_migration::RolloutMigrationReferenceDependency;
+ pub use rollout_migration::RolloutMigrationReport;
+ pub use rollout_migration::RolloutMigrationStatus;
+
++/// A resume keeps this slot alive through migration. Another thread can
++/// replace the shared cutoff cache but cannot evict an in-flight result.
++type PageIndexSlot = Option<Arc<thread_history::VerifiedCutoffs>>;
++
+ /// Local filesystem/SQLite-backed implementation of [`ThreadStore`].
+ ///
+ /// Local storage has two compatibility surfaces. Rollout JSONL files are the
+@@ -224,9 +228,12 @@ pub struct LocalThreadStore {
+         Arc<Mutex<HashMap<ThreadId, Arc<Mutex<Option<Arc<thread_history::UncertifiedItemScan>>>>>>>,
+     /// Keep at most one temporary item database for overlapping history pages.
+     overflow_history: Arc<Mutex<Option<Arc<thread_history::OverflowHistory>>>>,
++    /// Last sealed single-owner history too large for the item index. Its
++    /// cutoffs cannot answer item queries or authorize SQLite rows.
++    overflow_cutoffs: Arc<Mutex<Option<Arc<thread_history::VerifiedCutoffs>>>>,
+     /// Readers of one thread share overflow verification even after its
+     /// in-memory predecessor scan has been discarded.
+-    page_index_builds: Arc<Mutex<HashMap<ThreadId, std::sync::Weak<Mutex<()>>>>>,
++    page_index_builds: Arc<Mutex<HashMap<ThreadId, std::sync::Weak<Mutex<PageIndexSlot>>>>>,
+     /// Coordinates first-request rollout conversion with thread-specific reads.
+     rollout_migration_coordinator: Arc<rollout_migration::StartupMigrationCoordinator>,
+ }
+@@ -500,6 +507,7 @@ impl LocalThreadStore {
+             projection_rebuild_gate: Arc::new(Mutex::new(())),
+             uncertified_item_scans: Arc::new(Mutex::new(HashMap::new())),
+             overflow_history: Arc::new(Mutex::new(None)),
++            overflow_cutoffs: Arc::default(),
+             page_index_builds: Arc::default(),
+             rollout_migration_coordinator: Arc::new(
+                 rollout_migration::StartupMigrationCoordinator::default(),
+@@ -567,6 +575,25 @@ impl LocalThreadStore {
+         Ok(existing)
+     }
+
++    /// Migration and page reads share the work for a single thread. Keep
++    /// only active locks: idle threads should not retain a scan or waiter.
++    async fn page_index_build(&self, id: ThreadId) -> Arc<Mutex<PageIndexSlot>> {
++        let mut builds = self.page_index_builds.lock().await;
++        if let Some(build) = builds.get(&id).and_then(std::sync::Weak::upgrade) {
++            return build;
++        }
++        builds.retain(|_, lock| lock.strong_count() != 0);
++        let cached = self
++            .overflow_cutoffs
++            .lock()
++            .await
++            .clone()
++            .filter(|scan| scan.owner == id);
++        let build = Arc::new(Mutex::new(cached));
++        builds.insert(id, Arc::downgrade(&build));
++        build
++    }
++
+     /// Returns whether the projected visible history can satisfy paginated reads.
+     pub async fn has_history_projection(&self, thread_id: ThreadId) -> ThreadStoreResult<bool> {
+         self.has_history_projection_with_verified_native_lineage(thread_id, None)
+@@ -1380,8 +1407,8 @@ impl LocalThreadStore {
+         git_info: Option<GitInfo>,
+     ) -> ThreadStoreResult<(Option<chrono::DateTime<chrono::Utc>>, LocalWriterId)> {
+         let thread_id = params.thread_id;
+-        let writer = live_writer::create_thread(self, params, RolloutGitInfo::Captured(git_info))
+-            .await?;
++        let writer =
++            live_writer::create_thread(self, params, RolloutGitInfo::Captured(git_info)).await?;
+         let created_at = self
+             .live_creation_timestamp(thread_id)
+             .await
+@@ -1757,8 +1784,11 @@ impl LocalThreadStore {
+         &self,
+         thread_id: ThreadId,
+     ) -> ThreadStoreResult<()> {
++        let build = self.page_index_build(thread_id).await;
+         self.await_automatic_rollout_migration_for_history_page(thread_id)
+-            .await
++            .await?;
++        let cutoffs = build.lock().await;
++        thread_history::verify_overflow_before_resume(self, thread_id, &cutoffs).await
+     }
+
+     /// Read indexed segmented legacy turns without changing the legacy cursor.
+diff --git a/codex-rs/thread-store/src/local/rollout_migration/startup.rs b/codex-rs/thread-store/src/local/rollout_migration/startup.rs
+index d5d09f0066a97a25fba23bfb8d6c1dc24307ee20..5de24ee6e16ee265d08b090401d0f627638cf605 100644
+--- a/codex-rs/thread-store/src/local/rollout_migration/startup.rs
++++ b/codex-rs/thread-store/src/local/rollout_migration/startup.rs
+@@ -413,6 +413,8 @@ async fn no_pending_migration_journals(home: &Path, ids: &[ThreadId]) -> Option<
+ /// Holds migration admission while a newly prepared source scan is checked for a native read.
+ struct PreparedNativeLineage {
+     _guard: codex_rollout::RolloutMaintenanceJobGuard,
++    /// Waiters may use the cutoffs only after successful publication.
++    index: Option<tokio::sync::OwnedMutexGuard<crate::local::PageIndexSlot>>,
+     scan: crate::local::thread_history::PreparedNativeLineageScan,
+     ids: Vec<ThreadId>,
+     rollout_id: ThreadId,
+@@ -459,6 +461,31 @@ async fn prepare_native_history_page(
+         return None;
+     }
+     let single_owner_miss = metadata.forked_from_id.is_none();
++    // Acquire before reserving any migrations. Otherwise a competing reader
++    // can miss the reservation and repeat the full lineage resolution.
++    let index = if single_owner_miss {
++        let guard = store.page_index_build(thread_id).await.lock_owned().await;
++        if live_writer::rollout_path(store, thread_id).await.is_ok()
++            || store
++                .rollout_migration_coordinator
++                .state
++                .lock()
++                .await
++                .entries
++                .contains_key(&thread_id)
++        {
++            return None;
++        }
++        let current = thread_rollout_resolver::resolve_current_including_archived(store, thread_id)
++            .await
++            .ok()??;
++        if current.path != resolved.path || current.rollout_id != resolved.rollout_id {
++            return None;
++        }
++        Some(guard)
++    } else {
++        None
++    };
+     // Do not parse a potentially large first local record just to republish an
+     // existing scan. The ordinary decision rechecks the certificate or scan.
+     if single_owner_miss
+@@ -589,6 +616,7 @@ async fn prepare_native_history_page(
+     }
+     Some(NativeHistoryPreparation::Ready(PreparedNativeLineage {
+         _guard: guard,
++        index,
+         scan,
+         ids,
+         rollout_id: resolved.rollout_id,
+@@ -954,6 +982,7 @@ async fn await_thread_migration_with_prepared(
+             }
+             let PreparedNativeLineage {
+                 _guard,
++                mut index,
+                 scan,
+                 rollout_id,
+                 path,
+@@ -968,9 +997,11 @@ async fn await_thread_migration_with_prepared(
+                     rollout_id,
+                     &path,
+                     scan,
++                    index.as_deref_mut(),
+                 )
+                 .await;
+                 drop(_guard);
++                drop(index);
+                 result
+             })
+             .await
+diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
+index f10069fd267bbef6ffe7acae443a5ec99a10daef..647f7b4dbc594554a42d6ca25bc3c573e0985e06 100644
+--- a/codex-rs/thread-store/src/local/thread_history.rs
++++ b/codex-rs/thread-store/src/local/thread_history.rs
+@@ -58,9 +58,10 @@ pub(super) use turn_lookup::find_projected_turn;
+ pub(super) use turn_lookup::find_source_turn;
+ pub(super) use turn_lookup::find_visible_turn;
+ pub(super) use turn_lookup::first_user_preview;
++pub(super) use uncertified_items::OverflowHistory;
+ pub(super) use uncertified_items::PreparedNativeLineageScan;
+ pub(super) use uncertified_items::UncertifiedItemScan;
+-pub(super) use uncertified_items::OverflowHistory;
++pub(super) use uncertified_items::VerifiedCutoffs;
+ pub(super) use uncertified_items::has_current_cached_native_lineage;
+ pub(super) use uncertified_items::native_replay_lineage;
+ pub(super) use uncertified_items::prepare_native_lineage_scan;
+@@ -68,6 +69,7 @@ pub(super) use uncertified_items::prepared_native_lineage_is_current;
+ pub(super) use uncertified_items::publish_native_lineage_scan;
+ pub(super) use uncertified_items::try_list_uncertified_turn_items;
+ pub(super) use uncertified_items::verify_active_rollout_padding;
++pub(super) use uncertified_items::verify_overflow_before_resume;
+ pub(super) use uncertified_root_head::read_deferred_compacted_head;
+
+ /// Request-scoped counters for source opens and migration decisions in history tests.
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index a6dd0949275ce6a47d5aaa8675c06c48baf28758..34780e17954d36f8f625365b1f60f3c2ac68c25c 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -3780,6 +3780,216 @@ async fn same_owner_history_page_leaves_visible_prefix_validation_to_migration()
+     assert_eq!(item_ids(&items), ["item-0"]);
+ }
+
++#[cfg(target_os = "linux")]
++async fn unproven_overflow_fixture() -> (
++    TempDir,
++    LocalThreadStore,
++    ListTurnsParams,
++    TurnPage,
++    Vec<std::path::PathBuf>,
++) {
++    let (home, store, id, _, paths) = source_scan_fixture(4, 0, None, None).await;
++    let params = turn_params(
++        id,
++        None,
++        3,
++        SortDirection::Desc,
++        StoredTurnItemsView::NotLoaded,
++    );
++    let spill = &uncertified_items::TEST_CACHED_ANCHORS;
++    // Keep the exact rows and frontier from a prior process, but no proof.
++    sqlx::query("DELETE FROM thread_history_projection_state WHERE thread_id = ?")
++        .bind(id.to_string())
++        .execute(history_db(&store).await)
++        .await
++        .unwrap();
++    let expected = spill
++        .scope(0, store.list_turns(params.clone()))
++        .await
++        .unwrap();
++    assert!(store.has_current_history_certificate(id).await.unwrap());
++    sqlx::query("DELETE FROM frodex_history_lineage_proofs WHERE root_id = ?")
++        .bind(id.to_string())
++        .execute(history_db(&store).await)
++        .await
++        .unwrap();
++    drop(store);
++    let store = reopen_history_store(home.path()).await;
++    store.start_automatic_rollout_migration();
++    assert!(!store.has_current_history_certificate(id).await.unwrap());
++    (home, store, params, expected, paths)
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn resume_verifies_overflow_before_settings_can_append() {
++    let (_home, store, params, expected, _) = unproven_overflow_fixture().await;
++    let id = params.thread_id;
++    let pause = crate::local::projection_rebuild::inject_projection_rebuild_pause(id);
++    let spill = &uncertified_items::TEST_CACHED_ANCHORS;
++    let mut resume = Box::pin(spill.scope(0, store.prepare_paginated_resume_history(id)));
++    tokio::select! {
++        result = &mut resume => panic!("resume skipped projection verification: {result:?}"),
++        entered = tokio::time::timeout(Duration::from_secs(30), pause.entered.notified()) => entered.unwrap(),
++    }
++    assert!(!store.has_current_history_certificate(id).await.unwrap());
++    let release = async {
++        pause.release.notify_one();
++        resume.await.unwrap();
++        assert!(store.has_current_history_certificate(id).await.unwrap());
++    };
++    let (page, ()) = tokio::join!(spill.scope(0, store.list_turns(params)), release);
++    assert_eq!(
++        serde_json::to_value(page.unwrap()).unwrap(),
++        serde_json::to_value(expected).unwrap()
++    );
++
++    // A second chat can evict the last scan after migration publishes
++    // but before the first chat resumes. Only its active slot survives.
++    let (_other_home, store, params, _, _) = unproven_overflow_fixture().await;
++    let id = params.thread_id;
++    let in_flight = store.page_index_build(id).await;
++    spill
++        .scope(0, store.read_thread_metadata_for_turn_page(id))
++        .await
++        .unwrap();
++    assert!(store.overflow_cutoffs.lock().await.take().is_some());
++    assert!(!store.has_current_history_certificate(id).await.unwrap());
++    let pinned = in_flight.lock().await;
++    super::super::verify_overflow_before_resume(&store, id, &pinned)
++        .await
++        .unwrap();
++    assert!(store.has_current_history_certificate(id).await.unwrap());
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn migration_and_pages_share_overflow_verification() {
++    use crate::local::thread_history::test_observation;
++
++    let (_home, store, params, expected, paths) = unproven_overflow_fixture().await;
++    let id = params.thread_id;
++    let spill = &uncertified_items::TEST_CACHED_ANCHORS;
++    test_observation::watch(id, &paths);
++    let scans = &uncertified_items::TEST_PREDECESSOR_SCANS;
++    let (pages, count) = scans
++        .scope(
++            std::cell::Cell::new(0),
++            spill.scope(0, async {
++                let metadata = || store.read_thread_metadata_for_turn_page(id);
++                let (first, second, third) = tokio::join!(metadata(), metadata(), metadata());
++                for result in [first, second, third] {
++                    result.unwrap();
++                }
++                assert!(!store.has_current_history_certificate(id).await.unwrap());
++                let read = || store.list_turns(params.clone());
++                let (first, second, third) = tokio::join!(read(), read(), read());
++                ([first, second, third], scans.with(std::cell::Cell::get))
++            }),
++        )
++        .await;
++    let (stages, opens) = test_observation::take(id, &paths);
++    for page in pages {
++        assert_eq!(
++            serde_json::to_value(page.unwrap()).unwrap(),
++            serde_json::to_value(&expected).unwrap()
++        );
++    }
++    assert!(store.has_current_history_certificate(id).await.unwrap());
++    assert_eq!(
++        (count, stages),
++        (1, test_observation::Stages::default()),
++        "{opens:?}"
++    );
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn overflow_publication_rechecks_projection_after_reservation() {
++    let (_home, store, id, root, _) = source_scan_fixture(4, 0, None, None).await;
++    let prepared = uncertified_items::TEST_CACHED_ANCHORS
++        .scope(
++            0,
++            super::super::prepare_native_lineage_scan(&store, id, id, &root, true),
++        )
++        .await
++        .unwrap();
++    let pause = uncertified_items::inject_native_publication_pause(id);
++    let change = async {
++        tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
++            .await
++            .unwrap();
++        sqlx::query(
++            "UPDATE thread_history_projection_state SET next_rollout_byte_offset = -1 - next_rollout_byte_offset WHERE thread_id = ?",
++        )
++        .bind(id.to_string())
++        .execute(history_db(&store).await)
++        .await
++        .unwrap();
++        pause.release.notify_one();
++    };
++    let (published, ()) = tokio::join!(
++        super::super::publish_native_lineage_scan(&store, id, id, &root, prepared, None),
++        change,
++    );
++    assert!(!published.unwrap());
++    assert!(store.overflow_cutoffs.lock().await.is_none());
++}
++
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn overflow_cutoffs_do_not_authorize_rows_or_changed_sources() {
++    use crate::local::thread_history::test_observation;
++
++    let (home, store, id, root, paths) = source_scan_fixture(4, 0, None, None).await;
++    store.start_automatic_rollout_migration();
++    let spill = &uncertified_items::TEST_CACHED_ANCHORS;
++    spill
++        .scope(0, store.read_thread_metadata_for_turn_page(id))
++        .await
++        .unwrap();
++    let current = || super::super::has_current_cached_native_lineage(&store, id, id, &root);
++    test_observation::watch(id, &paths);
++    assert!(current().await);
++    assert_eq!(test_observation::take(id, &paths).1, vec![0; paths.len()]);
++    assert!(!store.has_current_history_certificate(id).await.unwrap());
++    // The fixture has an EOF checkpoint but no projected rows.
++    let resume = spill
++        .scope(0, store.prepare_paginated_resume_history(id))
++        .await;
++    assert!(matches!(resume, Err(ThreadStoreError::Conflict { .. })));
++    let params = turn_params(
++        id,
++        None,
++        3,
++        SortDirection::Desc,
++        StoredTurnItemsView::NotLoaded,
++    );
++    let error = spill.scope(0, store.list_turns(params)).await.unwrap_err();
++    assert!(matches!(error, ThreadStoreError::Conflict { .. }));
++    assert!(!store.has_current_history_certificate(id).await.unwrap());
++
++    let directory = home.path().join("rollout-migrations");
++    fs::create_dir_all(&directory).unwrap();
++    let journal = directory.join(format!("{id}.pending"));
++    fs::write(&journal, b"invalid journal").unwrap();
++    assert!(!current().await);
++    fs::remove_file(&journal).unwrap();
++    assert!(current().await);
++
++    let replacement = paths[0].with_extension("replacement");
++    fs::copy(&paths[0], &replacement).unwrap();
++    fs::rename(replacement, &paths[0]).unwrap();
++    assert!(!current().await);
++    spill
++        .scope(0, store.read_thread_metadata_for_turn_page(id))
++        .await
++        .unwrap();
++    assert!(current().await);
++    append_timeline_record(&root, 15, timeline_user_item(id, "local", "other", "new"));
++    assert!(!current().await);
++}
++
+ #[cfg(target_os = "linux")]
+ #[tokio::test]
+ async fn concurrent_overflow_pages_share_verified_sources() {
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index 85f9e6aa2042ab4d1235b5e3f231970709a5ebda..89af047babce81072fe7d43549eb6bd8ac3c78cb 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -722,6 +722,7 @@ pub(in crate::local) struct UncertifiedItemScan {
+     pub(super) anchors: Vec<SourceItemAnchor>,
+ }
+
++#[derive(Clone)]
+ pub(super) struct DiscoveredLineage {
+     attached: bool,
+     pub(super) subagent: bool,
+@@ -825,6 +826,7 @@ pub(in crate::local) async fn has_current_cached_native_lineage(
+     current_cached_native_lineage(store, id, root_rollout_id, root_path)
+         .await
+         .is_some()
++        || current_overflow_cutoffs(store, id, root_rollout_id, root_path).await
+ }
+
+ async fn current_cached_native_lineage(
+@@ -1012,9 +1014,114 @@ async fn projection_swap_graph(
+     Some(graph)
+ }
+
++/// The predecessor scan reached every sealed cutoff but retained no item index.
++/// A different selection or a change to any file requires a new scan.
++pub(in crate::local) struct VerifiedCutoffs {
++    pub(in crate::local) owner: ThreadId,
++    graph: DiscoveredLineage,
++    /// Detect sibling replacements and changes to filename selection.
++    paths: Option<codex_rollout::RolloutPathSnapshot>,
++}
++
++impl VerifiedCutoffs {
++    async fn current_graph(
++        &self,
++        store: &LocalThreadStore,
++        id: ThreadId,
++    ) -> Option<DiscoveredLineage> {
++        if self.owner != id {
++            return None;
++        }
++        // A directory snapshot proves filename selection, not file content.
++        // Recheck every physical identity, including the mutable root. If
++        // directories changed, resolve the complete selection again.
++        if let Some(paths) = &self.paths {
++            let (root, ancestors) = self.graph.lineage.segments().split_last()?;
++            let mut walk = HistoryPageWalk::new(store, id).await.ok()?;
++            if matches!(walk.next_older_deferred().await.ok()?, WalkStep::Segment)
++                && !walk.complete()
++                && walk.current() == root
++                && ancestors.iter().all(|segment| {
++                    paths
++                        .get(&segment.rollout_id())
++                        .is_some_and(|path| path == segment.rollout_path())
++                })
++                && identities_unchanged(&self.graph).await
++                && walk.selected_is_current().await.ok()?
++                && paths.is_current().await
++            {
++                return Some(self.graph.clone());
++            }
++        }
++        let current = discover(store, id).await.ok()??;
++        (!current.attached
++            && !current.subagent
++            && !current.reference_backed
++            && current.identities == self.graph.identities
++            && current
++                .lineage
++                .same_projection_selection(&self.graph.lineage))
++        .then_some(current)
++    }
++}
++
++async fn current_overflow_cutoffs(
++    store: &LocalThreadStore,
++    id: ThreadId,
++    root_rollout_id: ThreadId,
++    root_path: &Path,
++) -> bool {
++    let Some(cutoffs) = store.overflow_cutoffs.lock().await.clone() else {
++        return false;
++    };
++    if cutoffs.graph.lineage.root_rollout_id() != root_rollout_id
++        || cutoffs.graph.lineage.leaf_path() != root_path
++    {
++        return false;
++    }
++    let Some(graph) = cutoffs.current_graph(store, id).await else {
++        return false;
++    };
++    ensure_sources_have_no_pending_migration(store, id, &graph)
++        .await
++        .is_ok()
++        && identities_unchanged(&graph).await
++}
++
++/// Finish the same verification a cursor would need before resume can
++/// append settings. Otherwise that append can invalidate a concurrent
++/// page's staged comparison and force another full replay.
++pub(in crate::local) async fn verify_overflow_before_resume(
++    store: &LocalThreadStore,
++    id: ThreadId,
++    cutoffs: &crate::local::PageIndexSlot,
++) -> ThreadStoreResult<()> {
++    let Some(cutoffs) = cutoffs else {
++        return Ok(());
++    };
++    if let Some(graph) = cutoffs.current_graph(store, id).await {
++        ensure_sources_have_no_pending_migration(store, id, &graph).await?;
++        if identities_unchanged(&graph).await {
++            // Noncanonical sources remain on the source-backed reader.
++            Box::pin(super::super::projection_rebuild::certify_large_history(
++                store, id,
++            ))
++            .await?;
++        }
++    }
++    Ok(())
++}
++
++/// Both outcomes establish native migration eligibility. Only a complete
++/// index may enter the item scan cache or be saved across restarts.
++enum NativeScan {
++    Indexed(Arc<UncertifiedItemScan>),
++    Cutoffs(Arc<VerifiedCutoffs>),
++}
++
+ /// An unpublished source scan and the identities its migration reservation must cover.
+ pub(in crate::local) struct PreparedNativeLineageScan {
+-    scan: Arc<UncertifiedItemScan>,
++    scan: NativeScan,
+     pub(in crate::local) ids: Vec<ThreadId>,
+     pub(in crate::local) paths: Vec<PathBuf>,
+ }
+@@ -1061,7 +1168,11 @@ pub(in crate::local) async fn prepared_native_lineage_is_current(
+     root_path: &Path,
+     prepared: &PreparedNativeLineageScan,
+ ) -> bool {
+-    let Ok(Some(graph)) = discover_cached(store, id, &prepared.scan).await else {
++    let graph = match &prepared.scan {
++        NativeScan::Indexed(scan) => discover_cached(store, id, scan).await.ok().flatten(),
++        NativeScan::Cutoffs(cutoffs) => cutoffs.current_graph(store, id).await,
++    };
++    let Some(graph) = graph else {
+         return false;
+     };
+     !graph.attached
+@@ -1090,7 +1201,7 @@ pub(in crate::local) async fn prepare_native_lineage_scan(
+         if single_owner_miss {
+             return None;
+         }
+-        existing
++        (existing.0, NativeScan::Indexed(existing.1))
+     } else {
+         let graph = discover(store, id).await.ok()??;
+         // A page may read a RolloutReference directly, but that does not make the
+@@ -1105,15 +1216,41 @@ pub(in crate::local) async fn prepare_native_lineage_scan(
+         {
+             return None;
+         }
+-        let scan = Arc::new(
+-            scan_ancestors_with_prefix(&graph, None, single_owner_miss)
+-                .await
+-                .ok()??,
+-        );
+-        let current = discover_cached_after_scan(store, id, &scan, &graph)
++        match scan_predecessors(&graph, None, single_owner_miss, None)
+             .await
+-            .ok()??;
+-        (current, scan)
++            .ok()??
++        {
++            PredecessorIndex::Complete(scan) => {
++                let current = discover_cached_after_scan(store, id, &scan, &graph)
++                    .await
++                    .ok()??;
++                (current, NativeScan::Indexed(Arc::from(scan)))
++            }
++            // scan_predecessors checks every cutoff and file identity before
++            // reporting the aggregate anchor limit. Never reuse a partial scan.
++            PredecessorIndex::Overflow if single_owner_miss => {
++                let ids = graph
++                    .lineage
++                    .segments()
++                    .iter()
++                    .map(RolloutLineageSegment::rollout_id)
++                    .collect();
++                let paths = codex_rollout::snapshot_rollout_paths_by_rollout_id(
++                    &store.config.codex_home,
++                    &ids,
++                )
++                .await
++                .ok()
++                .flatten();
++                let cutoffs = VerifiedCutoffs {
++                    owner: id,
++                    graph: graph.clone(),
++                    paths,
++                };
++                (graph, NativeScan::Cutoffs(Arc::new(cutoffs)))
++            }
++            PredecessorIndex::Overflow => return None,
++        }
+     };
+     if graph.attached
+         || graph.subagent
+@@ -1136,6 +1273,7 @@ pub(in crate::local) async fn publish_native_lineage_scan(
+     root_rollout_id: ThreadId,
+     root_path: &Path,
+     prepared: PreparedNativeLineageScan,
++    index: Option<&mut crate::local::PageIndexSlot>,
+ ) -> ThreadStoreResult<bool> {
+     crate::local::rollout_migration::ensure_no_pending_history_migration(
+         store,
+@@ -1158,6 +1296,35 @@ pub(in crate::local) async fn publish_native_lineage_scan(
+     }
+     #[cfg(test)]
+     pause_native_publication(id).await;
++    let unchanged = |current: super::RolloutProjectionState| {
++        current.lineage_complete
++            && current.next_byte_offset == projection.next_byte_offset
++            && current.next_ordinal == projection.next_ordinal
++    };
++    let scan = match &prepared.scan {
++        NativeScan::Indexed(scan) => scan,
++        NativeScan::Cutoffs(cutoffs) => {
++            crate::local::rollout_migration::ensure_no_pending_history_migration(
++                store,
++                id,
++                &prepared.paths,
++            )
++            .await?;
++            if !prepared_native_lineage_is_current(store, id, root_rollout_id, root_path, &prepared)
++                .await
++                || !super::projection_state(store, root_rollout_id)
++                    .await?
++                    .is_some_and(unchanged)
++            {
++                return Ok(false);
++            }
++            if let Some(index) = index {
++                *index = Some(cutoffs.clone());
++            }
++            *store.overflow_cutoffs.lock().await = Some(cutoffs.clone());
++            return Ok(true);
++        }
++    };
+     let slot = {
+         let mut scans = store.uncertified_item_scans.lock().await;
+         if !scans.contains_key(&id) && scans.len() >= MAX_CACHED_THREADS {
+@@ -1184,20 +1351,16 @@ pub(in crate::local) async fn publish_native_lineage_scan(
+     if !prepared_native_lineage_is_current(store, id, root_rollout_id, root_path, &prepared).await {
+         return Ok(false);
+     }
+-    *cached = Some(prepared.scan.clone());
++    *cached = Some(scan.clone());
+     drop(cached);
+-    persistent_scan::save(store, id, root_rollout_id, prepared.scan.clone()).await;
++    persistent_scan::save(store, id, root_rollout_id, scan.clone()).await;
+     #[cfg(test)]
+     pause_native_postsave(id).await;
+     let projection_current = super::projection_state(store, root_rollout_id)
+         .await
+         .ok()
+         .flatten()
+-        .is_some_and(|current| {
+-            current.lineage_complete
+-                && current.next_byte_offset == projection.next_byte_offset
+-                && current.next_ordinal == projection.next_ordinal
+-        });
++        .is_some_and(unchanged);
+     let journals = crate::local::rollout_migration::ensure_no_pending_history_migration(
+         store,
+         id,
+@@ -1214,12 +1377,12 @@ pub(in crate::local) async fn publish_native_lineage_scan(
+     let mut cached = slot.lock().await;
+     if cached
+         .as_ref()
+-        .is_some_and(|scan| Arc::ptr_eq(scan, &prepared.scan))
++        .is_some_and(|cached| Arc::ptr_eq(cached, scan))
+     {
+         *cached = None;
+     }
+     drop(cached);
+-    if !persistent_scan::remove_if_matching(store, id, root_rollout_id, prepared.scan).await {
++    if !persistent_scan::remove_if_matching(store, id, root_rollout_id, scan.clone()).await {
+         return Err(ThreadStoreError::Internal {
+             message: "failed to remove a stale prepared history scan".to_string(),
+         });
+@@ -1767,10 +1930,6 @@ pub(super) enum PageIndex {
+     Certified,
+ }
+
+-#[expect(
+-    clippy::await_holding_invalid_type,
+-    reason = "only one reader per logical thread can build an overflow index at a time"
+-)]
+ pub(super) async fn page_index(
+     store: &LocalThreadStore,
+     id: ThreadId,
+@@ -1778,34 +1937,26 @@ pub(super) async fn page_index(
+     // The scan slot cannot stay locked during replay (migration uses it).
+     // Coordinate readers separately, without holding a writer reservation
+     // or retaining idle threads. Waiters must recheck the current files.
+-    let build = {
+-        let mut builds = store.page_index_builds.lock().await;
+-        if let Some(build) = builds.get(&id).and_then(std::sync::Weak::upgrade) {
+-            build
+-        } else {
+-            builds.retain(|_, lock| lock.strong_count() != 0);
+-            let build = Arc::new(tokio::sync::Mutex::new(()));
+-            builds.insert(id, Arc::downgrade(&build));
+-            build
+-        }
+-    };
+-    let _guard = build.lock().await;
++    let _guard = store.page_index_build(id).await.lock_owned().await;
+     // Source-backed resume and page requests can arrive after the builder
+     // exits, including on a new process. Never substitute an uncertified
+     // checkpoint for a scan, even if the checkpoint points to EOF.
++    let mut verified_cutoffs = false;
+     if store.state_db.is_some() {
+         let mut walk = HistoryPageWalk::new(store, id).await?;
+-        if matches!(walk.next_older_deferred().await?, WalkStep::Segment)
+-            && !walk.complete()
+-            && super::certificate_is_current_for_single_owner(
++        if matches!(walk.next_older_deferred().await?, WalkStep::Segment) && !walk.complete() {
++            if super::certificate_is_current_for_single_owner(
+                 store,
+                 walk.root_rollout_id(),
+                 walk.root_path(),
+                 id,
+             )
+             .await?
+-        {
+-            return Ok(Some(PageIndex::Certified));
++            {
++                return Ok(Some(PageIndex::Certified));
++            }
++            verified_cutoffs =
++                current_overflow_cutoffs(store, id, walk.root_rollout_id(), walk.root_path()).await;
+         }
+     }
+     let previous = store.overflow_history.lock().await.clone();
+@@ -1817,24 +1968,25 @@ pub(super) async fn page_index(
+         ensure_sources_have_no_pending_migration(store, id, &current).await?;
+         return Ok(Some(previous.page(current)));
+     }
+-    match indexed_sources_with_root(store, id).await {
+-        Ok(sources) => Ok(sources.map(|s| PageIndex::Sources(Box::new(s)))),
+-        Err(ThreadStoreError::Internal { message }) if message == ANCHOR_LIMIT => {
+-            // The scan slot and any in-flight file scans have been released. Do
+-            // not stage from inside the scanner: migration also calls it.
+-            if Box::pin(super::super::projection_rebuild::certify_large_history(
+-                store, id,
+-            ))
+-            .await?
+-            {
+-                return Ok(Some(PageIndex::Certified));
+-            }
+-            // An inherited or filtered history must not acquire a single-owner
+-            // certificate. Re-read the selected sources into private storage.
+-            overflow_page_index(store, id).await.map(Some)
++    if !verified_cutoffs {
++        match indexed_sources_with_root(store, id).await {
++            Ok(sources) => return Ok(sources.map(|s| PageIndex::Sources(Box::new(s)))),
++            Err(ThreadStoreError::Internal { message }) if message == ANCHOR_LIMIT => {}
++            Err(error) => return Err(error),
+         }
+-        Err(error) => Err(error),
+     }
++    // A sealed cutoff replaces only the scan that hit the anchor limit.
++    // Verify the full projection after releasing the scan slot and migration locks.
++    if Box::pin(super::super::projection_rebuild::certify_large_history(
++        store, id,
++    ))
++    .await?
++    {
++        return Ok(Some(PageIndex::Certified));
++    }
++    // An inherited or filtered history must not acquire a single-owner
++    // certificate. Re-read the selected sources into private storage.
++    overflow_page_index(store, id).await.map(Some)
+ }
+
+ /// Unlike the predecessor-only scan, this index includes the mutable root.
+@@ -1889,7 +2041,8 @@ async fn overflow_page_index(
+     let disk = AnchorIndex::new().await?;
+     let scan = scan_predecessors(&graph, None, false, Some(disk.clone()))
+         .await?
+-        .ok_or_else(changed)?;
++        .ok_or_else(changed)?
++        .into_index()?;
+     let root = scan_root_with_index(&graph, Some(store), Some(disk.clone()), false)
+         .await?
+         .ok_or_else(changed)?;
+@@ -2912,7 +3065,28 @@ async fn scan_ancestors_with_prefix(
+     prefix: Option<&UncertifiedItemScan>,
+     require_sealed_cutoffs: bool,
+ ) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
+-    scan_predecessors(graph, prefix, require_sealed_cutoffs, None).await
++    scan_predecessors(graph, prefix, require_sealed_cutoffs, None)
++        .await?
++        .map(PredecessorIndex::into_index)
++        .transpose()
++}
++
++/// Overflow is distinct from a failed or partial scan: the reader still
++/// verified all requested cutoffs and file identities.
++enum PredecessorIndex {
++    Complete(Box<UncertifiedItemScan>),
++    Overflow,
++}
++
++impl PredecessorIndex {
++    fn into_index(self) -> ThreadStoreResult<UncertifiedItemScan> {
++        match self {
++            Self::Complete(index) => Ok(*index),
++            Self::Overflow => Err(ThreadStoreError::Internal {
++                message: ANCHOR_LIMIT.to_string(),
++            }),
++        }
++    }
+ }
+
+ async fn scan_predecessors(
+@@ -2920,7 +3094,7 @@ async fn scan_predecessors(
+     prefix: Option<&UncertifiedItemScan>,
+     require_sealed_cutoffs: bool,
+     disk: Option<AnchorIndex>,
+-) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
++) -> ThreadStoreResult<Option<PredecessorIndex>> {
+     #[cfg(test)]
+     let _ = TEST_PREDECESSOR_SCANS.try_with(|n| n.set(n.get() + 1));
+     let segments = graph.lineage.segments();
+@@ -3043,9 +3217,7 @@ async fn scan_predecessors(
+         return Ok(None);
+     }
+     if anchor_limit_exceeded {
+-        return Err(ThreadStoreError::Internal {
+-            message: ANCHOR_LIMIT.to_string(),
+-        });
++        return Ok(Some(PredecessorIndex::Overflow));
+     }
+     results.sort_by_key(|(index, _)| *index);
+     let mut turn_events = prefix.map_or_else(Vec::new, |scan| scan.turn_events.clone());
+@@ -3054,20 +3226,22 @@ async fn scan_predecessors(
+         turn_events.extend(scan.turns);
+         anchors.extend(scan.anchors);
+     }
+-    Ok(Some(UncertifiedItemScan {
+-        attached: graph.attached,
+-        subagent: graph.subagent,
+-        subagent_root: graph.subagent_root.clone(),
+-        reference_backed: graph.reference_backed,
+-        root,
+-        ancestors: segments[..segments.len() - 1].to_vec(),
+-        identities: graph.identities[..graph.identities.len() - 1].to_vec(),
+-        path_snapshot: tokio::sync::Mutex::new(None),
+-        turn_ids,
+-        turn_segments,
+-        turn_events,
+-        anchors,
+-    }))
++    Ok(Some(PredecessorIndex::Complete(Box::new(
++        UncertifiedItemScan {
++            attached: graph.attached,
++            subagent: graph.subagent,
++            subagent_root: graph.subagent_root.clone(),
++            reference_backed: graph.reference_backed,
++            root,
++            ancestors: segments[..segments.len() - 1].to_vec(),
++            identities: graph.identities[..graph.identities.len() - 1].to_vec(),
++            path_snapshot: tokio::sync::Mutex::new(None),
++            turn_ids,
++            turn_segments,
++            turn_events,
++            anchors,
++        },
++    ))))
+ }
+
+ #[derive(Default)]
