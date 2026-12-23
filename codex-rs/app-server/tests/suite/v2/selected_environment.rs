@@ -1039,8 +1039,9 @@ async fn thread_start_keeps_healthy_defaults_when_secondary_instruction_discover
     assert_ne!(success, Some(true));
     assert_eq!(
         output,
-        "No usable execution environment is available. Wait for an environment to become available before using this tool.",
+        "Environment `healthy` was not admitted; the command was not run: project instruction discovery or read failed due to an I/O error",
     );
+    assert!(!output.contains("test executor cannot read AGENTS.override.md metadata"));
     let request_id = app_server
         .send_thread_read_request(ThreadReadParams {
             thread_id,
