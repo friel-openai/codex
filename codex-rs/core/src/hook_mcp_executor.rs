@@ -84,6 +84,9 @@ impl HookMcpExecutor for CoreHookMcpExecutor {
                                 continue;
                             }
                             let prepared = prepared?;
+                            if registered_route_can_run_web_search(prepared.tool_info()) {
+                                check_raw_web_run(&session).await?;
+                            }
                             let admission_call = prepared.clone();
                             let result = prepared.call_with_admission(
                                 Some(call.timeout),

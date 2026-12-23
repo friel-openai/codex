@@ -152,6 +152,23 @@ impl EmaAuth {
 }
 
 impl EmaConnectionAuth {
+    #[cfg(test)]
+    pub(crate) fn for_test(authority: EmaRequestAuthority) -> Self {
+        let account = CodexAuth::create_dummy_chatgpt_auth_for_testing();
+        let owner = Arc::new(EmaAuth {
+            scope: McpEmaAuthScope::new("user".into(), "account".into()).expect("test scope"),
+            config: Arc::new(crate::mcp::tests::test_mcp_config(std::env::temp_dir())),
+            manager: AuthManager::from_auth_for_testing(account.clone()),
+            account,
+            authority: EmaRequestAuthority::default(),
+            _revocation: AbortOnDropHandle::new(tokio::spawn(std::future::pending())),
+        });
+        Self {
+            authority,
+            ..Self::new(owner, OAuthCredentialsStoreMode::Auto)
+        }
+    }
+
     pub(crate) fn new(owner: Arc<EmaAuth>, store_mode: OAuthCredentialsStoreMode) -> Self {
         Self {
             authority: owner.authority.child(),

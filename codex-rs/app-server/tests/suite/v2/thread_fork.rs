@@ -74,7 +74,6 @@ use codex_protocol::ThreadId;
 use codex_protocol::config_types::ApprovalsReviewer as ProtocolApprovalsReviewer;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::Settings;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::items::AgentMessageContent;
@@ -2619,6 +2618,7 @@ async fn paginated_thread_fork_preserves_completed_items_and_updated_item_snapsh
         append_rollout_item_to_path(
             source_path.as_path(),
             &RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                client_turn_id: None,
                 turn_attribution: None,
                 turn_id: turn_id.clone(),
                 root_turn_id: None,
@@ -2692,6 +2692,7 @@ async fn paginated_thread_fork_preserves_completed_items_and_updated_item_snapsh
         append_rollout_item_to_path(
             source_path.as_path(),
             &RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+                client_turn_id: None,
                 turn_id,
                 root_turn_id: None,
                 last_agent_message: None,
@@ -2715,7 +2716,7 @@ async fn paginated_thread_fork_preserves_completed_items_and_updated_item_snapsh
     let mut source_turns = Vec::new();
     let mut cursor = None;
     loop {
-        let response: ThreadTurnsListResponse = mcp
+        let response: TurnsPage = mcp
             .request(|request_id| ClientRequest::ThreadTurnsList {
                 request_id,
                 params: ThreadTurnsListParams {
@@ -2898,6 +2899,7 @@ pub(super) fn certified_indexed_fork_checkpoint(
         ThreadSettingsAppliedEvent {
             thread_id: None,
             thread_settings: ThreadSettingsSnapshot {
+                spawn_environment_ids: None,
                 spawn_service_tier_override: None,
                 guardian_retention: None,
                 model: "mock-model".to_string(),
@@ -3245,6 +3247,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
         });
         let mut items = vec![RolloutItem::EventMsg(EventMsg::TurnStarted(
             TurnStartedEvent {
+                client_turn_id: None,
                 turn_id: turn_id.clone(),
                 turn_attribution: None,
                 root_turn_id: None,
@@ -3291,6 +3294,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
         if source != IndexedForkSource::ColdCompactedActiveTurn || index + 1 < segment_count {
             items.push(RolloutItem::EventMsg(EventMsg::TurnComplete(
                 TurnCompleteEvent {
+                    client_turn_id: None,
                     turn_id,
                     root_turn_id: None,
                     last_agent_message: None,
@@ -3565,7 +3569,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
             let mut cursor = None;
             let mut turns = Vec::new();
             loop {
-                let page: ThreadTurnsListResponse = mcp
+                let page: TurnsPage = mcp
                     .request(|request_id| ClientRequest::ThreadTurnsList {
                         request_id,
                         params: ThreadTurnsListParams {
@@ -3589,7 +3593,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                 let mut next_cursor = None;
                 let mut next_ids = Vec::new();
                 loop {
-                    let page: ThreadTurnsListResponse = mcp
+                    let page: TurnsPage = mcp
                         .request(|request_id| ClientRequest::ThreadTurnsList {
                             request_id,
                             params: ThreadTurnsListParams {
@@ -3632,7 +3636,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                 let mut cursor = None;
                 let mut ids = Vec::new();
                 loop {
-                    let page: ThreadTurnsListResponse = mcp
+                    let page: TurnsPage = mcp
                         .request(|request_id| ClientRequest::ThreadTurnsList {
                             request_id,
                             params: ThreadTurnsListParams {
@@ -3650,7 +3654,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                         "each cursor must reach one inherited turn"
                     );
                     let anchor = page.backwards_cursor.clone().expect("page anchor");
-                    let anchored: ThreadTurnsListResponse = mcp
+                    let anchored: TurnsPage = mcp
                         .request(|request_id| ClientRequest::ThreadTurnsList {
                             request_id,
                             params: ThreadTurnsListParams {
@@ -3697,7 +3701,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                 let resume_cursor = resumed
                     .turns_backwards_cursor
                     .expect("resumed active fork must expose a turn cursor");
-                let head: ThreadTurnsListResponse = mcp
+                let head: TurnsPage = mcp
                     .request(|request_id| ClientRequest::ThreadTurnsList {
                         request_id,
                         params: ThreadTurnsListParams {
@@ -3713,7 +3717,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                     head.backwards_cursor.as_deref(),
                     Some(resume_cursor.as_str())
                 );
-                let anchored: ThreadTurnsListResponse = mcp
+                let anchored: TurnsPage = mcp
                     .request(|request_id| ClientRequest::ThreadTurnsList {
                         request_id,
                         params: ThreadTurnsListParams {

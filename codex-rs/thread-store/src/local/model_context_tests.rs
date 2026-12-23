@@ -651,6 +651,7 @@ async fn modern_unmarked_compaction_retains_sticky_state_from_predecessor() {
             ThreadSettingsAppliedEvent {
                 thread_id: Some(root_id),
                 thread_settings: ThreadSettingsSnapshot {
+                    spawn_environment_ids: None,
                     spawn_service_tier_override: None,
                     model: "sticky-model".to_string(),
                     model_provider_id: "sticky-provider".to_string(),
@@ -735,6 +736,7 @@ async fn modern_unmarked_compaction_retains_sticky_state_from_predecessor() {
                 unreachable!();
             };
             compacted.resume_metadata = Some(codex_rollout::CompactionResumeMetadata {
+                spawn_environment_grant: None,
                 next_item_ordinal: None,
                 observation_clock_floor_ms: None,
                 rejected_audio_file_ids: Default::default(),
@@ -810,6 +812,7 @@ async fn modern_unmarked_compaction_does_not_hide_missing_predecessor() {
                 unreachable!();
             };
             compacted.resume_metadata = Some(codex_rollout::CompactionResumeMetadata {
+                spawn_environment_grant: None,
                 next_item_ordinal: None,
                 observation_clock_floor_ms: None,
                 rejected_audio_file_ids: Default::default(),
@@ -1784,6 +1787,7 @@ async fn assert_fork_version_respects_inherited_segment_cutoffs(compressed: bool
                 unreachable!();
             };
             compacted.resume_metadata = Some(codex_rollout::CompactionResumeMetadata {
+                spawn_environment_grant: None,
                 next_item_ordinal: None,
                 observation_clock_floor_ms: None,
                 rejected_audio_file_ids: Default::default(),
@@ -2987,6 +2991,7 @@ fn modern_compacted(message: &str) -> RolloutItem {
         unreachable!("compacted helper returns a compaction");
     };
     compacted.resume_metadata = Some(codex_rollout::CompactionResumeMetadata {
+        spawn_environment_grant: None,
         next_item_ordinal: None,
         observation_clock_floor_ms: None,
         rejected_audio_file_ids: Default::default(),
@@ -3054,6 +3059,7 @@ fn certified_cleared_checkpoint(message: &str) -> CertifiedSegmentStateCheckpoin
             previous_window_id: None,
             window_id: Some(window_id),
             resume_metadata: Some(codex_rollout::CompactionResumeMetadata {
+                spawn_environment_grant: None,
                 next_item_ordinal: None,
                 observation_clock_floor_ms: None,
                 rejected_audio_file_ids: Default::default(),
@@ -3081,6 +3087,7 @@ fn certified_cleared_checkpoint(message: &str) -> CertifiedSegmentStateCheckpoin
         ThreadSettingsAppliedEvent {
             thread_id: None,
             thread_settings: ThreadSettingsSnapshot {
+                spawn_environment_ids: None,
                 spawn_service_tier_override: None,
                 model: "test-model".to_string(),
                 model_provider_id: "test-provider".to_string(),

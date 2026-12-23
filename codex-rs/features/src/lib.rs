@@ -547,6 +547,8 @@ pub enum Feature {
     GuardianExt,
     /// Enable persisted thread goals and automatic goal continuation.
     Goals,
+    /// Load native goal tool definitions on demand when tool search is available.
+    DeferGoalTools,
     /// Use an internal supervisor helper for active goal continuation.
     GoalSupervisor,
     /// Add current context-window metadata to model-visible context.

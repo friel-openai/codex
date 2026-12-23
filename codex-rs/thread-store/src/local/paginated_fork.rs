@@ -1761,6 +1761,7 @@ async fn try_prepare_indexed_latest_fork(
             (
                 turn.status,
                 turn.turn_id.clone(),
+                turn.client_turn_id.clone(),
                 turn.root_turn_id.clone(),
                 turn.started_at,
             )
@@ -1774,6 +1775,7 @@ async fn try_prepare_indexed_latest_fork(
             (
                 turn.status,
                 turn.turn_id.clone(),
+                turn.client_turn_id.clone(),
                 turn.root_turn_id.clone(),
                 turn.started_at,
             )
@@ -1799,6 +1801,7 @@ async fn try_prepare_indexed_latest_fork(
     let fork_response_history = if let Some((
         StoredTurnStatus::InProgress,
         turn_id,
+        client_turn_id,
         root_turn_id,
         started_at,
     )) = latest_turn
@@ -1810,6 +1813,7 @@ async fn try_prepare_indexed_latest_fork(
         items.push(RolloutItem::EventMsg(EventMsg::TurnStarted(
             TurnStartedEvent {
                 turn_id,
+                client_turn_id,
                 root_turn_id,
                 // Projection supplies turn ancestry, not a new authoritative attribution.
                 turn_attribution: None,
