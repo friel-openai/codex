@@ -60,6 +60,7 @@ use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
+use codex_protocol::protocol::ThreadGoal;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadMemoryMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
@@ -1096,6 +1097,54 @@ impl CodexThread {
             return None;
         }
         task.turn_context.turn_metadata_state.root_turn_id()
+    }
+
+    /// Returns the explicit program captured for continuations of the named active turn.
+    pub async fn active_turn_continuation_program(
+        &self,
+        expected_turn_id: &str,
+    ) -> Option<Arc<ContinuationCyberAccessProgram>> {
+        let active = self.session.active_turn.lock().await;
+        let task = active.as_ref()?.task.as_ref()?;
+        if task.turn_context.sub_id != expected_turn_id {
+            return None;
+        }
+        task.turn_context.extension_data.get()
+    }
+
+    pub async fn maybe_start_goal_supervisor_checkin(
+        &self,
+        goal_id: &str,
+        goal: &ThreadGoal,
+    ) -> anyhow::Result<bool> {
+        if !self.enabled(Feature::GoalSupervisor) {
+            return Ok(false);
+        }
+        crate::goal_supervisor::maybe_start_supervisor_checkin(&self.session, goal_id, goal)
+            .await?;
+        Ok(true)
+    }
+
+    pub async fn maybe_start_goal_supervisor_checkin_after_goal_resume(
+        &self,
+        goal_id: &str,
+        goal: &ThreadGoal,
+    ) -> anyhow::Result<bool> {
+        if !self.enabled(Feature::GoalSupervisor) {
+            return Ok(false);
+        }
+        crate::goal_supervisor::maybe_start_supervisor_checkin_after_goal_resume(
+            &self.session,
+            goal_id,
+            goal,
+        )
+        .await?;
+        Ok(true)
+    }
+
+    /// Returns whether this root currently owns a running internal goal supervisor helper.
+    pub async fn has_running_goal_supervisor(&self) -> bool {
+        crate::goal_supervisor::has_running_supervisor_helper(&self.session).await
     }
 
     pub async fn set_app_server_client_info(
