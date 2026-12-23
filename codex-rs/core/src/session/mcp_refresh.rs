@@ -4,6 +4,7 @@ use codex_protocol::ThreadId;
 use indexmap::IndexSet;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use tokio::sync::AcquireError;
@@ -13,9 +14,17 @@ use tokio_util::task::TaskTracker;
 use tracing::Instrument;
 use uuid::Uuid;
 
+/// A refresh owns its reasons until publication or cancellation. Taking the
+/// pending set must not make a concurrent discovery mistake a reload for a retry.
+#[derive(Default)]
+struct RefreshReasons {
+    pending: BTreeSet<McpRefreshReason>,
+    blocking_worker_claims: usize,
+}
+
 /// Owns MCP invalidation and the single gate used to publish runtime updates.
 pub(super) struct McpRefresh {
-    pending: Mutex<BTreeSet<McpRefreshReason>>,
+    reasons: Mutex<RefreshReasons>,
     // Kept separate from pending so prewarm cannot claim work reserved for a real turn.
     on_next_turn: AtomicBool,
     gate: Semaphore,
@@ -29,7 +38,7 @@ impl McpRefresh {
         // Closed trackers still accept tokens and wake waiters when empty.
         apps_refreshes.close();
         Self {
-            pending: Mutex::default(),
+            reasons: Mutex::default(),
             on_next_turn: AtomicBool::new(false),
             gate_id: Uuid::new_v4(),
             gate: Semaphore::new(/*permits*/ 1),
@@ -45,35 +54,44 @@ impl McpRefresh {
         self.on_next_turn.swap(false, Ordering::AcqRel)
     }
 
-    pub(super) fn invalidate(&self, reason: McpRefreshReason) {
-        self.pending
+    fn reasons(&self) -> MutexGuard<'_, RefreshReasons> {
+        self.reasons
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(reason);
+    }
+
+    pub(super) fn invalidate(&self, reason: McpRefreshReason) {
+        self.reasons().pending.insert(reason);
     }
 
     pub(super) fn is_pending(&self) -> bool {
-        !self
-            .pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty()
+        !self.reasons().pending.is_empty()
     }
 
     /// A cancelled refresh or interrupted read needs a new verification. A rejected
     /// publication also needs a credential refresh, another verified worker or
     /// unchanged worker inputs on user reload. The caller checks the account generation.
     pub(super) fn permits_worker_retry(&self, interrupted: bool) -> bool {
-        let pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if pending.is_empty() {
-            return interrupted;
-        }
+        let state = self.reasons();
+        state.blocking_worker_claims == 0
+            && (interrupted || !state.pending.is_empty())
+            && Self::retryable_reasons(state.pending.iter().copied())
+    }
+
+    /// The foreground step has already discarded a failed worker and recorded
+    /// its changed inventory. Discard the rest of that publication together.
+    pub(super) fn permits_inventory_retry(&self) -> bool {
+        let state = self.reasons();
+        let inventory = McpRefreshReason::ExecutorCapabilityInventoryChanged;
+        state.blocking_worker_claims == 0
+            && state.pending.contains(&inventory)
+            && Self::retryable_reasons(state.pending.iter().copied().filter(|r| *r != inventory))
+    }
+
+    fn retryable_reasons(reasons: impl Iterator<Item = McpRefreshReason>) -> bool {
         let mut credentials = false;
         let mut requires_credentials = false;
-        for reason in pending.iter() {
+        for reason in reasons {
             match reason {
                 McpRefreshReason::RequestedWorkerVerified
                 | McpRefreshReason::UserConfigReapplied => {}
@@ -95,13 +113,10 @@ impl McpRefresh {
     /// already revoked the view. Cleanup must not revoke the authority to
     /// request fresh verification unless a conflicting change is pending.
     pub(super) fn blocks_workspace_recheck(&self) -> bool {
-        let pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = self.reasons();
         let mut credentials = false;
         let mut requires_credentials = false;
-        for reason in pending.iter() {
+        for reason in &state.pending {
             match reason {
                 McpRefreshReason::RequestedWorkerVerified
                 | McpRefreshReason::UserConfigReapplied
@@ -121,26 +136,19 @@ impl McpRefresh {
 
     /// Completes an admission only if no newer MCP invalidation has been recorded.
     pub(super) fn with_no_pending(&self, complete: impl FnOnce() -> bool) -> bool {
-        let pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        pending.is_empty() && complete()
+        let state = self.reasons();
+        state.pending.is_empty() && complete()
     }
 
     #[cfg(test)]
     pub(super) fn has_pending_reason(&self, reason: McpRefreshReason) -> bool {
-        self.pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&reason)
+        self.reasons().pending.contains(&reason)
     }
 
     /// Take only the causes known at the start of this refresh. Later invalidations
     /// belong to the next publication, even if they have the same cause.
     pub(super) fn claim(&self, thread_id: ThreadId) -> Option<McpRefreshInvalidationGuard<'_>> {
-        let reasons = self.take_pending();
-        (!reasons.is_empty()).then(|| self.start(thread_id, reasons))
+        self.start(thread_id, None)
     }
 
     pub(super) fn claim_forced(
@@ -148,31 +156,49 @@ impl McpRefresh {
         thread_id: ThreadId,
         reason: McpRefreshReason,
     ) -> McpRefreshInvalidationGuard<'_> {
-        let mut reasons = self.take_pending();
-        reasons.insert(reason);
-        self.start(thread_id, reasons)
+        self.start(thread_id, Some(reason)).expect("forced reason")
     }
 
+    #[cfg(test)]
     pub(super) fn take_pending(&self) -> BTreeSet<McpRefreshReason> {
-        std::mem::take(
-            &mut *self
-                .pending
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        std::mem::take(&mut self.reasons().pending)
     }
 
     fn start(
         &self,
         thread_id: ThreadId,
-        reasons: BTreeSet<McpRefreshReason>,
-    ) -> McpRefreshInvalidationGuard<'_> {
+        forced: Option<McpRefreshReason>,
+    ) -> Option<McpRefreshInvalidationGuard<'_>> {
+        let mut state = self.reasons();
+        let mut reasons = std::mem::take(&mut state.pending);
+        reasons.extend(forced);
+        if reasons.is_empty() {
+            return None;
+        }
+        // Publishing a newly verified worker changes both its binding and
+        // the step's capability inventory. A later invalidation of either
+        // is still pending and must block retry.
+        let verifying = reasons.contains(&McpRefreshReason::RequestedWorkerVerified);
+        let blocks_worker_retry =
+            !Self::retryable_reasons(reasons.iter().copied().filter(|reason| {
+                !verifying
+                    || !matches!(
+                        reason,
+                        McpRefreshReason::EnvironmentBindingsChanged
+                            | McpRefreshReason::ExecutorCapabilityInventoryChanged
+                    )
+            }));
+        if blocks_worker_retry {
+            state.blocking_worker_claims += 1;
+        }
+        drop(state);
         tracing::info!(%thread_id, ?reasons, "refreshing MCP runtime");
-        McpRefreshInvalidationGuard {
+        Some(McpRefreshInvalidationGuard {
             refresh: self,
             reasons,
+            blocks_worker_retry,
             published: false,
-        }
+        })
     }
 
     pub(super) async fn acquire(
@@ -208,6 +234,7 @@ pub(super) struct McpRefreshPermit<'a> {
 pub(super) struct McpRefreshInvalidationGuard<'a> {
     refresh: &'a McpRefresh,
     reasons: BTreeSet<McpRefreshReason>,
+    blocks_worker_retry: bool,
     published: bool,
 }
 
@@ -241,14 +268,15 @@ impl McpRefreshInvalidationGuard<'_> {
 
 impl Drop for McpRefreshInvalidationGuard<'_> {
     fn drop(&mut self) {
+        let mut state = self.refresh.reasons();
+        if self.blocks_worker_retry {
+            state.blocking_worker_claims -= 1;
+        }
         if !self.published {
-            let mut pending = self
-                .refresh
+            state.pending.append(&mut self.reasons);
+            state
                 .pending
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            pending.append(&mut self.reasons);
-            pending.insert(McpRefreshReason::PreviousRefreshUnpublished);
+                .insert(McpRefreshReason::PreviousRefreshUnpublished);
         }
     }
 }

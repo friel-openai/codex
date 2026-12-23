@@ -129,9 +129,18 @@ impl Session {
         owner: Option<&AuthOwner>,
         interrupted: bool,
     ) {
-        let retry = self.mcp_refresh.permits_worker_retry(interrupted)
-            && owner.is_some_and(AuthOwner::is_current);
-        let block_recheck = self.mcp_refresh.blocks_workspace_recheck();
+        // Prewarm can be publishing the same inventory the foreground step
+        // just rejected. Retire the whole publication, not the right to
+        // reverify its workers. Each admission is checked independently.
+        let current_owner = owner.is_some_and(AuthOwner::is_current);
+        let inventory_retry = current_owner
+            && recoveries
+                .iter()
+                .any(|recovery| recovery.retired_for_retry())
+            && self.mcp_refresh.permits_inventory_retry();
+        let retry = inventory_retry
+            || (current_owner && self.mcp_refresh.permits_worker_retry(interrupted));
+        let block_recheck = !inventory_retry && self.mcp_refresh.blocks_workspace_recheck();
         for recovery in recoveries {
             if block_recheck {
                 recovery.revoke_authority();
@@ -255,7 +264,7 @@ impl Session {
         self.services.mcp_runtime.validate_required_servers().await
     }
 
-    fn revoke_executor_discovery(
+    pub(super) fn revoke_executor_discovery(
         &self,
         recovery: &Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>,
         owner: &AuthOwner,
