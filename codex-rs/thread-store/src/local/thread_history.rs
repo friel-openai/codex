@@ -43,9 +43,8 @@ pub(super) use read::list_items;
 pub(super) use read::list_segmented_legacy_items;
 pub(super) use read::list_segmented_legacy_turns;
 pub(super) use read::list_turns;
-pub(super) use read::read_history_head;
 pub(super) use read::list_turns_with_options;
-pub(super) use read::resume_backwards_cursors;
+pub(super) use read::read_history_head;
 pub(super) use read::try_list_source_backed_turns;
 pub(super) use read::try_source_backed_full_turn_items;
 pub(super) use read::try_source_resume_backwards_cursors;
@@ -1106,6 +1105,8 @@ ON CONFLICT(thread_id, item_id) DO NOTHING
         }
     }
 
+    // Compare with the committed offset, not the negative marker installed by
+    // the integrity triggers while this transaction updated the turn rows.
     sqlx::query(
         r#"
 INSERT INTO thread_history_projection_state (
@@ -1117,7 +1118,7 @@ INSERT INTO thread_history_projection_state (
 ) VALUES (?1, ?2, ?3, hex(randomblob(16)), ?2)
 ON CONFLICT(thread_id) DO UPDATE SET
     items_revision = CASE
-        WHEN ?4 OR items_revision_byte_offset IS NOT next_rollout_byte_offset
+        WHEN ?4 OR items_revision_byte_offset IS NOT ?5 OR items_revision IS NULL
         THEN excluded.items_revision
         ELSE items_revision
     END,
@@ -1133,6 +1134,7 @@ ON CONFLICT(thread_id) DO UPDATE SET
     })
     .bind(next_ordinal)
     .bind(items_changed)
+    .bind(projection_state.map(|(offset, _)| offset))
     .execute(&mut *transaction)
     .await
     .map_err(thread_history_error)?;

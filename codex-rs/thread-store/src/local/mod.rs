@@ -1697,8 +1697,8 @@ impl LocalThreadStore {
         &self,
         thread_id: ThreadId,
     ) -> ThreadStoreResult<(Option<String>, Option<String>)> {
-        self.await_automatic_rollout_migration(thread_id).await?;
-        thread_history::resume_backwards_cursors(self, thread_id).await
+        let head = self.read_history_head(thread_id).await?;
+        Ok((head.turns_backwards_cursor, head.items_backwards_cursor))
     }
 
     /// The app-server checks the history mode before listing turns. Let this first
@@ -2278,7 +2278,10 @@ impl ThreadStore for LocalThreadStore {
     }
 
     fn read_history_head(&self, thread_id: ThreadId) -> ThreadStoreFuture<'_, ThreadHistoryHead> {
-        Box::pin(thread_history::read_history_head(self, thread_id))
+        Box::pin(async move {
+            self.await_automatic_rollout_migration(thread_id).await?;
+            thread_history::read_history_head(self, thread_id).await
+        })
     }
 
     fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreFuture<'_, TurnPage> {

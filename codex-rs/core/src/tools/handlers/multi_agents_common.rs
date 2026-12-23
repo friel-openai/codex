@@ -49,16 +49,27 @@ struct AgentToolOutput<T> {
     tool_name: &'static str,
     result: T,
     success: Option<bool>,
+    /// A completed supervisor check-in must not start another model step.
+    terminal_no_response: bool,
 }
 
 pub(super) fn agent_tool_output(
     tool_name: &'static str,
     result: impl Serialize + Send + 'static,
 ) -> Box<dyn ToolOutput> {
+    agent_tool_output_with_terminal(tool_name, result, /*terminal_no_response*/ false)
+}
+
+pub(super) fn agent_tool_output_with_terminal(
+    tool_name: &'static str,
+    result: impl Serialize + Send + 'static,
+    terminal_no_response: bool,
+) -> Box<dyn ToolOutput> {
     Box::new(AgentToolOutput {
         tool_name,
         result,
         success: Some(true),
+        terminal_no_response,
     })
 }
 
@@ -68,6 +79,7 @@ pub(super) fn wait_agent_output(result: impl Serialize + Send + 'static) -> Box<
         tool_name: "wait_agent",
         result,
         success: None,
+        terminal_no_response: false,
     })
 }
 
@@ -92,6 +104,10 @@ impl<T: Serialize + Send> ToolOutput for AgentToolOutput<T> {
 
     fn success_for_logging(&self) -> bool {
         true
+    }
+
+    fn terminal_no_response(&self) -> bool {
+        self.terminal_no_response
     }
 
     fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {

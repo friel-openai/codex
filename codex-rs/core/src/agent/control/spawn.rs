@@ -542,7 +542,11 @@ impl LocalAgentControl {
                     && matches!(parent.agent_status().await, AgentStatus::PendingInit)
                     && matches!(
                         state
-                            .try_evict_v2_thread(Arc::clone(parent), &membership)
+                            .try_evict_v2_thread(
+                                Arc::clone(parent),
+                                &membership,
+                                ThreadEvictionPolicy::Standard,
+                            )
                             .await,
                         Ok(ThreadEvictionOutcome::Evicted | ThreadEvictionOutcome::NotCurrent)
                     )

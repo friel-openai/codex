@@ -1,6 +1,5 @@
 use super::ThreadEvictionOutcome;
 use super::ThreadEvictionPolicy;
-use super::V2ResidencySlot;
 use super::is_resident_session_source;
 use crate::StartThreadOptions;
 use crate::ThreadManager;
@@ -306,8 +305,12 @@ async fn assert_residency_slot_unloads_oldest_idle_agent(multi_agent_version: Mu
                 .await
                 .expect("dispatch the accepted prefix");
             assert_eq!(
-                    .try_evict_v2_thread(Arc::clone(&first.thread), &membership, ThreadEvictionPolicy::Standard)
-                    .try_evict_v2_thread(Arc::clone(&first.thread), &membership)
+                state
+                    .try_evict_v2_thread(
+                        Arc::clone(&first.thread),
+                        &membership,
+                        ThreadEvictionPolicy::Standard,
+                    )
                     .await
                     .unwrap(),
                 ThreadEvictionOutcome::Busy,

@@ -27,7 +27,8 @@ use super::TurnReadOptions;
 use super::segment_paging::LazyPage;
 use super::segment_paging::SegmentPage;
 use super::segment_paging::certified_full_turn_items;
-use super::segment_paging::certified_resume_backwards_cursors;
+use super::segment_paging::certified_history_head;
+use super::segment_paging::history_head_from_lineage;
 use super::segment_paging::page_certified_ascending_item_rows;
 use super::segment_paging::page_certified_item_rows;
 use super::segment_paging::page_certified_single_owner_turn_rows;
@@ -37,7 +38,6 @@ use super::segment_paging::page_item_rows;
 use super::segment_paging::page_lazy_item_rows;
 use super::segment_paging::page_lazy_turn_rows;
 use super::segment_paging::page_turn_rows;
-use super::segment_paging::read_history_head_from_segments;
 use super::segment_paging::validate_page_size;
 use super::sqlite_integer;
 use super::turn_lookup::find_source_turn;
@@ -174,23 +174,6 @@ struct StoredSummaryItemColumns {
 pub(super) struct StoredThreadItemRow {
     pub position: PhysicalHistoryPosition,
     pub item: StoredThreadItem,
-}
-
-pub(in crate::local) async fn read_history_head(
-    store: &LocalThreadStore,
-    thread_id: ThreadId,
-) -> ThreadStoreResult<ThreadHistoryHead> {
-    prepare_paginated_read(
-        store,
-        thread_id,
-        /*include_archived*/ true,
-        "read_history_head",
-        /*project_unindexed*/ true,
-    )
-    .await?;
-    let pool = store.thread_history_db().await?;
-    let mut lineage = LineageWalk::for_history_page(store, thread_id);
-    read_history_head_from_segments(pool, &mut lineage, thread_id).await
 }
 
 #[derive(Deserialize, Serialize)]
@@ -802,6 +785,7 @@ async fn turns_from_sources(
     }
     Ok(Some(TurnPage {
         turns: output,
+        items_revision: None,
         next_cursor,
         backwards_cursor,
     }))
@@ -822,11 +806,18 @@ pub(in crate::local) async fn try_list_source_backed_turns(
     source_backed_turns(store, params, TurnReadOptions::default()).await
 }
 
-pub(in crate::local) async fn resume_backwards_cursors(
+pub(in crate::local) async fn read_history_head(
     store: &LocalThreadStore,
     thread_id: ThreadId,
-) -> ThreadStoreResult<(Option<String>, Option<String>)> {
-    validate_thread_for_paginated_reads(store, thread_id, true, "list_turns").await?;
+) -> ThreadStoreResult<ThreadHistoryHead> {
+    prepare_paginated_read(
+        store,
+        thread_id,
+        /*include_archived*/ true,
+        "read_history_head",
+        /*project_unindexed*/ true,
+    )
+    .await?;
     let item_params = ListItemsParams {
         item_ids: None,
         thread_id,
@@ -839,11 +830,17 @@ pub(in crate::local) async fn resume_backwards_cursors(
         after_updated_at_ordinal: None,
         before_updated_at_ordinal: None,
     };
-    if let Some(cursors) = certified_resume_backwards_cursors(store, &item_params).await? {
-        return Ok(cursors);
+    if let Some(head) = certified_history_head(store, &item_params).await? {
+        return Ok(head);
     }
-    if let Some(cursors) = source_resume_cursors(store, thread_id).await? {
-        return Ok(cursors);
+    if let Some((turns_backwards_cursor, items_backwards_cursor)) =
+        source_resume_cursors(store, thread_id).await?
+    {
+        return Ok(ThreadHistoryHead {
+            turns_backwards_cursor,
+            items_backwards_cursor,
+            items_revision: None,
+        });
     }
     let pool = store.thread_history_db().await?;
     let lineage = if let Some(lineage) = indexed_same_thread_lineage(store, thread_id).await? {
@@ -891,22 +888,13 @@ pub(in crate::local) async fn resume_backwards_cursors(
             }
         }
     };
-    let turns = page_turn_rows(
-        pool,
-        &lineage,
-        &ListTurnsParams {
-            thread_id,
-            include_archived: true,
-            cursor: None,
-            page_size: 1,
-            sort_direction: crate::SortDirection::Desc,
-            items_view: StoredTurnItemsView::NotLoaded,
-        },
-        TurnReadOptions::default(),
-    )
-    .await?;
-    let items = page_item_rows(pool, &lineage, &item_params).await?;
-    Ok((turns.backwards_cursor, items.backwards_cursor))
+    let mut transaction = pool.begin().await.map_err(super::thread_history_error)?;
+    let head = history_head_from_lineage(&mut transaction, &lineage, &item_params).await?;
+    transaction
+        .commit()
+        .await
+        .map_err(super::thread_history_error)?;
+    Ok(head)
 }
 
 /// Derives both resume cursors from the same verified source lineage.
@@ -1096,7 +1084,7 @@ async fn turns_from_page(
 
     Ok(TurnPage {
         turns: turns.into_iter().map(|(_, turn)| turn).collect(),
-        items_revision: None,
+        items_revision: page.items_revision,
         next_cursor: page.next_cursor,
         backwards_cursor: page.backwards_cursor,
     })
@@ -2167,6 +2155,7 @@ async fn list_segmented_legacy_turns_with_lookup(
     }
     Ok(Some(TurnPage {
         turns,
+        items_revision: None,
         next_cursor: indexed_turn_cursor_to_legacy(pool, rollout_id, page.next_cursor.as_deref())
             .await?,
         backwards_cursor: indexed_turn_cursor_to_legacy(

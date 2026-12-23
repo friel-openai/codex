@@ -568,6 +568,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
             .request(|request_id| ClientRequest::ThreadItemsList {
                 request_id,
                 params: ThreadItemsListParams {
+                    defer_images: false,
                     thread_id: child_id.clone(),
                     defer_output: None,
                     turn_id: None,
