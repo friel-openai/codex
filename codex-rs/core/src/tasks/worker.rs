@@ -1,14 +1,12 @@
 //! Runs one installed task. After each regular response, the worker either
 //! claims finalization or samples the input that arrived before admission closed.
 
-use super::RegularTask;
 use super::SessionTask;
 use super::SessionTaskResult;
+use super::TaskFinishAction;
 use super::admission;
-use crate::session::SamplingInterrupt;
 use crate::session::TurnInput;
 use crate::session::session::Session;
-use crate::session::turn::RunTurnProviderStartup;
 use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
 use codex_protocol::protocol::EventMsg;
@@ -27,7 +25,7 @@ impl Session {
 
     pub(super) async fn run_task<T: SessionTask>(
         self: &Arc<Self>,
-        ctx: Arc<TurnContext>,
+        mut ctx: Arc<TurnContext>,
         task: T,
         task_input: Vec<TurnInput>,
         task_cancellation_token: CancellationToken,
@@ -77,53 +75,35 @@ impl Session {
         }
         .await;
         loop {
-            // Already queued input needs no terminal flush. If the queue looks
-            // empty, on_task_finished checks for a late steer under the slot lock.
-            let requirements = match task_result {
-                Ok(Some(output))
-                    if !task_cancellation_token.is_cancelled()
-                        && self.may_continue_sampling(&ctx).await
-                        && !SamplingInterrupt::is_requested_for(self, &ctx).await
-                        && self.input_queue.has_pending_input(&self.active_turn).await =>
-                {
-                    output.mcp_startup_requirements
-                }
-                result => {
-                    // Private reviewers save their transcript together with the terminal event.
-                    // Errors and cancellation retain their existing save path.
-                    if (!self.is_private_guardian_reviewer().await
-                        || task_cancellation_token.is_cancelled()
-                        || result.is_err())
-                        && let Err(err) = self.flush_rollout().await
-                    {
-                        warn!("failed to flush rollout before completing turn: {err}");
-                        let message = format!(
-                            "Failed to save the conversation transcript; \
-                             Codex will continue retrying. Error: {err}"
-                        );
-                        self.send_event(&ctx, EventMsg::Warning(WarningEvent { message }))
-                            .await;
-                    }
-                    if task_cancellation_token.is_cancelled() {
-                        break;
-                    }
-                    let Some(requirements) = self.on_task_finished(Arc::clone(&ctx), result).await
-                    else {
-                        break;
-                    };
-                    requirements
-                }
+            // Private reviewers save their transcript together with the terminal event.
+            // Errors and cancellation retain their existing save path.
+            if (!self.is_private_guardian_reviewer().await
+                || task_cancellation_token.is_cancelled()
+                || task_result.is_err())
+                && let Err(err) = self.flush_rollout().await
+            {
+                warn!("failed to flush rollout before completing turn: {err}");
+                let message = format!(
+                    "Failed to save the conversation transcript; \
+                     Codex will continue retrying. Error: {err}"
+                );
+                self.send_event(&ctx, EventMsg::Warning(WarningEvent { message }))
+                    .await;
+            }
+            if task_cancellation_token.is_cancelled() {
+                break;
+            }
+            // A steer may have replaced the context. Claim input and context under one lock.
+            let TaskFinishAction::Continue(current, requirements) =
+                self.on_task_finished(Arc::clone(&ctx), task_result).await
+            else {
+                break;
             };
-            task_result = RegularTask::sample(
+            ctx = current;
+            task_result = T::run_pending_input_continuation(
                 Arc::clone(self),
                 Arc::clone(&ctx),
-                Vec::new(),
                 requirements,
-                if ctx.model_routing_retry_at.is_some() {
-                    RunTurnProviderStartup::DeferredForRoutingCooldown
-                } else {
-                    RunTurnProviderStartup::Ready(None)
-                },
                 task_cancellation_token.child_token(),
             )
             .await;
