@@ -21,6 +21,61 @@ use pretty_assertions::assert_eq;
 use std::sync::Arc;
 use tracing_subscriber::prelude::*;
 
+#[test]
+fn rejected_model_matches_only_the_requested_model_and_reason() {
+    let slug = "retired-test-model";
+    let detail =
+        format!("The '{slug}' model is not supported when using Codex with a ChatGPT account.");
+    let error = CodexErrorDetails::InvalidRequest(serde_json::json!({"detail":detail}).to_string());
+    assert_eq!(rejected_model_reason(&error, slug), Some(detail));
+    assert_eq!(rejected_model_reason(&error, "other-model"), None);
+
+    let message = format!("Model not found {slug}");
+    let missing = CodexErrorDetails::ModelNotFound {
+        message: message.clone(),
+        status: None,
+    };
+    assert_eq!(rejected_model_reason(&missing, slug), Some(message));
+    for other in [
+        CodexErrorDetails::ModelUnavailable("Unsupported service tier".to_string()),
+        CodexErrorDetails::ModelUnavailable("Reasoning effort is not supported".to_string()),
+        CodexErrorDetails::InvalidRequest("Not a model error".to_string()),
+        CodexErrorDetails::InferenceHookDenied {
+            message: format!("Model not found {slug}"),
+        },
+    ] {
+        assert_eq!(rejected_model_reason(&other, slug), None);
+    }
+}
+
+#[tokio::test]
+async fn rejected_model_suggests_only_a_different_visible_default() {
+    let (session, _) = make_session_and_context().await;
+    let presets = session.services.models_manager.try_list_models().unwrap();
+    let mut default = presets
+        .into_iter()
+        .find(|p| p.is_default && p.show_in_picker)
+        .unwrap();
+    let reason = "Model not found retired-test-model";
+    let hint = |model: &str| model_selection_hint(reason, model, std::slice::from_ref(&default));
+    let guidance = model_selection_hint(reason, "retired-test-model", &[]);
+    assert!(guidance.starts_with("Model not found retired-test-model\n"));
+    assert!(guidance.contains("next turn on this thread"));
+    assert_eq!(hint(&default.model), guidance);
+    assert_eq!(
+        hint("retired-test-model"),
+        format!(
+            "{guidance} The model picker default is '{}'.",
+            default.model
+        )
+    );
+    default.show_in_picker = false;
+    assert_eq!(
+        model_selection_hint(reason, "retired-test-model", &[default]),
+        guidance
+    );
+}
+
 fn reserve_realtime_handoff(session: &mut Session) -> PreparedRealtimeInput {
     let mut history = RealtimeHistoryState::default();
     history.frame_enrollment = Some(true);

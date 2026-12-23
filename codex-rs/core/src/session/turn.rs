@@ -1574,7 +1574,18 @@ pub(crate) async fn run_turn(
                     .await;
                 sess.track_turn_codex_error(turn_context.as_ref(), &e);
                 let mut error_event = terminal_error_event(&e, /*message_prefix*/ None);
-                if crate::compact_audio::combined_limit(e.details()) {
+                let model = &step_context.settings.model_info;
+                if turn_context.model_profile.is_none()
+                    && model.slug == model.request_model_slug()
+                    && let Some(reason) = rejected_model_reason(e.details(), &model.slug)
+                {
+                    let presets = sess.services.models_manager.try_list_models().ok();
+                    error_event.message = model_selection_hint(
+                        &reason,
+                        &model.slug,
+                        presets.as_deref().unwrap_or_default(),
+                    );
+                } else if crate::compact_audio::combined_limit(e.details()) {
                     error_event.message.push_str(
                         " Please shorten the recordings or send fewer recordings together.",
                     );
@@ -1629,6 +1640,44 @@ async fn wait_for_retained_prompt(
         }
     }
     Ok(resume)
+}
+
+// ModelUnavailable can also mean the provider rejected a service tier or reasoning effort.
+// Catalog absence alone is not a rejection: providers may support unlisted models.
+fn rejected_model_reason(error: &CodexErrorDetails, model: &str) -> Option<String> {
+    let message = match error {
+        CodexErrorDetails::InvalidRequest(body) => {
+            let value = serde_json::from_str::<serde_json::Value>(body).ok()?;
+            value.get("detail")?.as_str()?.to_owned()
+        }
+        CodexErrorDetails::ModelUnavailable(message)
+        | CodexErrorDetails::ModelNotFound { message, .. } => message.clone(),
+        _ => return None,
+    };
+    (message
+        == format!("The '{model}' model is not supported when using Codex with a ChatGPT account.")
+        || message == format!("Model not found {model}"))
+    .then_some(message)
+}
+
+fn model_selection_hint(
+    reason: &str,
+    model: &str,
+    presets: &[codex_protocol::openai_models::ModelPreset],
+) -> String {
+    let mut message = format!(
+        "{reason}\nThe provider rejected the model request, not a worker command. Select a different model for the next turn on this thread."
+    );
+    if let Some(default) = presets
+        .iter()
+        .find(|preset| preset.is_default && preset.show_in_picker && preset.model != model)
+    {
+        message.push_str(&format!(
+            " The model picker default is '{}'.",
+            default.model
+        ));
+    }
+    message
 }
 
 /// Both completion hooks observe the same accepted response, even if the root
