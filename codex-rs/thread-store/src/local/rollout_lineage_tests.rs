@@ -362,7 +362,10 @@ async fn copied_fork_reads_compressed_ordinal_only_ancestor_at_selected_cutoff()
                 .iter()
                 .filter(|item| matches!(
                     item,
-                    RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::ShutdownComplete)
+                    RolloutItem::EventMsg {
+                        event: codex_protocol::protocol::EventMsg::ShutdownComplete,
+                        ..
+                    }
                 ))
                 .count(),
             expected_count
@@ -405,7 +408,10 @@ async fn copied_fork_keeps_leading_unordinaled_records_in_nonzero_segment() {
             .iter()
             .filter(|item| matches!(
                 item,
-                RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::ShutdownComplete)
+                RolloutItem::EventMsg {
+                    event: codex_protocol::protocol::EventMsg::ShutdownComplete,
+                    ..
+                }
             ))
             .count(),
         5
@@ -459,7 +465,10 @@ async fn copied_fork_respects_trimmed_start_and_unordinaled_byte_cutoff() {
                 .iter()
                 .filter(|item| matches!(
                     item,
-                    RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::ShutdownComplete)
+                    RolloutItem::EventMsg {
+                        event: codex_protocol::protocol::EventMsg::ShutdownComplete,
+                        ..
+                    }
                 ))
                 .count(),
             expected_count

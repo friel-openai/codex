@@ -101,10 +101,9 @@ impl SidePaneFixture {
             .expect("create parent rollout"),
         )?;
         let mut app_server = Box::pin(crate::start_embedded_app_server_for_picker(&config)).await?;
-        let local_settings = crate::local_settings::LocalSettings::from(&config);
         let started = app_server
             .resume_thread(
-                &local_settings,
+                &app.local_settings,
                 config,
                 parent,
                 ResumeModelSettings::RestoreFromThread,
@@ -265,12 +264,12 @@ async fn failed_side_handoff_preparation_falls_back() -> Result<()> {
     for _ in 0..2 {
         fixture
             .app_server
-            .prepare_fork_handoff(config.clone(), fixture.parent)
+            .prepare_fork_handoff(&fixture.app.local_settings, config.clone(), fixture.parent)
             .await?;
     }
     let error = fixture
         .app_server
-        .prepare_fork_handoff(config, fixture.parent)
+        .prepare_fork_handoff(&fixture.app.local_settings, config, fixture.parent)
         .await
         .unwrap_err();
     assert!(

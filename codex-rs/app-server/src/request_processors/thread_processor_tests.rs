@@ -168,6 +168,7 @@ mod persisted_resume_approval_policy_tests {
             ThreadSettingsAppliedEvent {
                 thread_id: None,
                 thread_settings: ThreadSettingsSnapshot {
+                    spawn_service_tier_override: None,
                     guardian_retention: None,
                     model: "gpt-5".to_string(),
                     model_provider_id: "openai".to_string(),
