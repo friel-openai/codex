@@ -82,6 +82,10 @@ async fn handle_spawn_agent(
             "Agent depth limit reached. Solve the task yourself.".to_string(),
         ));
     }
+    step_context
+        .environments
+        .to_spawn_selections()
+        .map_err(collab_spawn_error)?;
     let mut resolved_items = Vec::with_capacity(input_items.len());
     for item in input_items {
         let resolved = ResolvedUserInput::resolve_in_executor(item, || {

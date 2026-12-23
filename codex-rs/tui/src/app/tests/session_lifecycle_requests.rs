@@ -5075,6 +5075,12 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
     realtime_behavior: RealtimeRequestBehavior,
     loader_overrides: LoaderOverrides,
 ) -> Result<RecordingAppServer> {
+    let mut config = config.clone();
+    if matches!(history_capabilities, HistoryCapabilities::LegacyOnly) {
+        config
+            .features
+            .disable(Feature::BackgroundPaginatedRolloutMigration)?;
+    }
     let mut embedded = crate::start_embedded_app_server(
         codex_arg0::Arg0DispatchPaths::default(),
         config.clone(),
@@ -5536,7 +5542,7 @@ pub(super) async fn start_recording_app_server_with_realtime_speech(
             app_server,
             thread_params_mode,
         )
-        .with_local_codex_home(&config.codex_home),
+        .with_startup_config(&config),
         requests,
         proxy,
     ))
