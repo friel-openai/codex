@@ -660,6 +660,8 @@ WHERE thread_id = ?
                 ..
             }
             | ThreadItemPayload::HookPrompt { .. }
+            | ThreadItemPayload::InterAgentCommunication { .. }
+            | ThreadItemPayload::RawResponseItem { .. }
             | ThreadItemPayload::Plan { .. }
             | ThreadItemPayload::Reasoning { .. }
             | ThreadItemPayload::CommandExecution { .. }
