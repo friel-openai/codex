@@ -2110,6 +2110,7 @@ impl ThreadRequestProcessor {
             }
         }
 
+        let implicit_environment_selection = environment_requests.is_none();
         let environment_requests = environment_requests.unwrap_or_else(|| {
             listener_task_context
                 .thread_manager
@@ -2149,6 +2150,7 @@ impl ThreadRequestProcessor {
                 .thread_extension_init
                 .insert(selected_capability_roots);
         }
+        start_options.bound_startup_environment_discovery(implicit_environment_selection);
         let reserved_thread_id = if start_options.config.ephemeral {
             None
         } else {
