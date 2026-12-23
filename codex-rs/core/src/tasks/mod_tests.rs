@@ -1,6 +1,7 @@
 use super::SessionTask;
 use super::SessionTaskResult;
 use super::TASK_COMPACT_METRIC;
+use super::allow_triggered_child_default_recovery;
 use super::emit_compact_metric;
 use super::emit_turn_memory_metric;
 use super::emit_turn_network_proxy_metric;
@@ -28,6 +29,7 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::SessionSource;
+use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::TokenUsage;
 use codex_protocol::user_input::UserInput;
 use opentelemetry::KeyValue;
@@ -40,6 +42,27 @@ use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+
+#[test]
+fn only_triggered_native_child_wakes_can_reverify_default_secondaries() {
+    let child = SessionSource::SubAgent(SubAgentSource::ThreadSpawn {
+        parent_thread_id: ThreadId::new(),
+        depth: 1,
+        agent_path: None,
+        agent_nickname: None,
+        agent_role: None,
+    });
+    assert!(allow_triggered_child_default_recovery(true, &child));
+    assert!(!allow_triggered_child_default_recovery(false, &child));
+    assert!(!allow_triggered_child_default_recovery(
+        true,
+        &SessionSource::VSCode
+    ));
+    assert!(!allow_triggered_child_default_recovery(
+        true,
+        &SessionSource::SubAgent(SubAgentSource::Review),
+    ));
+}
 
 struct PendingTask;
 
