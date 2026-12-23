@@ -1723,6 +1723,36 @@ async fn check_projected_settings_after_zeros(start: usize, end: usize) {
 }
 
 #[tokio::test]
+async fn overflow_root_padding_rechecks_a_later_checkpoint() {
+    let (_home, store, id, _, root, _) = missing_predecessor_item_fixture().await;
+    assert!(store.rebuild_history_projection(id).await.unwrap());
+    let (bytes, _) = padded_predecessor(&root, &[0; 915]);
+    fs::write(&root, &bytes).unwrap();
+    let params = turn_params(
+        id,
+        None,
+        1,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let read = || super::source_backed_turns(&store, &params, super::TurnReadOptions::default());
+    let spill = &uncertified_items::TEST_CACHED_ANCHORS;
+    let page = spill.scope(0, read()).await.unwrap().unwrap();
+    assert_eq!(page.turns[0].turn_id, "turn");
+    assert!(store.overflow_history.lock().await.is_none());
+    sqlx::query("UPDATE thread_history_projection_state SET next_rollout_byte_offset = ? WHERE thread_id = ?")
+        .bind(bytes.len() as i64 + 1)
+        .bind(id.to_string())
+        .execute(history_db(&store).await)
+        .await.unwrap();
+    assert!(matches!(
+        spill.scope(0, read()).await,
+        Err(ThreadStoreError::Conflict { .. })
+    ));
+    assert_eq!(fs::read(root).unwrap(), bytes);
+}
+
+#[tokio::test]
 async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
     let (_home, store, id, _predecessor, root, _) = missing_predecessor_item_fixture().await;
     assert!(store.rebuild_history_projection(id).await.unwrap());
@@ -1885,6 +1915,16 @@ async fn unaligned_root_padding_requires_an_existing_exact_projection_checkpoint
         SortDirection::Desc,
         StoredTurnItemsView::Summary,
     );
+    let forced = uncertified_items::TEST_CACHED_ANCHORS
+        .scope(
+            0,
+            super::source_backed_turns(&store, &params, super::TurnReadOptions::default()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(forced.turns[0].turn_id, "new");
+    assert!(store.overflow_history.lock().await.is_none());
     let first = store
         .try_list_projected_source_turns(&params)
         .await
@@ -3557,6 +3597,74 @@ async fn compressed_fork_fixture(
         ancestors,
         ancestor_id,
     )
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn overflow_fork_pages_preserve_order_owners_and_cursors() {
+    let (_home, store, id, _, _, ancestors, _) = compressed_fork_fixture(4).await;
+    let pages = || async {
+        let mut values = Vec::new();
+        for direction in [SortDirection::Asc, SortDirection::Desc] {
+            let items = item_params(id, None, None, 2, direction);
+            for view in [StoredTurnItemsView::Summary, StoredTurnItemsView::NotLoaded] {
+                let turns = turn_params(id, None, 3, direction, view);
+                let both = try_source_backed_fork_pages(&store, &turns, &items)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(!both.1.items.is_empty());
+                let item = &both.1.items[0];
+                let mut request = item_params(id, Some(&item.turn_id), None, 2, direction);
+                request.position = Some(ListItemsPosition::ItemAnchor {
+                    item_id: item.item_id.clone(),
+                });
+                let anchored = store.list_items(request).await.unwrap();
+                let head = super::source_resume_cursors(&store, id).await.unwrap();
+                values.push(serde_json::to_value((both, anchored, head)).unwrap());
+            }
+        }
+        values
+    };
+    let spill = &super::uncertified_items::TEST_CACHED_ANCHORS;
+    let actual = spill.scope(0, pages()).await;
+    assert!(
+        store
+            .uncertified_item_scans
+            .lock()
+            .await
+            .get(&id)
+            .unwrap()
+            .lock()
+            .await
+            .is_none()
+    );
+    assert!(store.overflow_history.lock().await.take().is_some());
+    assert_eq!(actual, pages().await);
+    store.uncertified_item_scans.lock().await.clear();
+    sqlx::query("DELETE FROM frodex_source_scan_cache")
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+    assert_eq!(actual, spill.scope(0, pages()).await);
+    assert!(store.overflow_history.lock().await.is_some());
+    let path = &ancestors[0];
+    let bytes = fs::read(path).unwrap();
+    fs::write(path, &bytes[..bytes.len() / 2]).unwrap();
+    let turns = turn_params(
+        id,
+        None,
+        1,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let items = item_params(id, None, None, 2, SortDirection::Desc);
+    assert!(!matches!(
+        spill
+            .scope(0, try_source_backed_fork_pages(&store, &turns, &items))
+            .await,
+        Ok(Some(_))
+    ));
 }
 
 #[cfg(target_os = "linux")]

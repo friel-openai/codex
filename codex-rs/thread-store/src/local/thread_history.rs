@@ -62,6 +62,7 @@ pub(super) use turn_lookup::find_visible_turn;
 pub(super) use turn_lookup::first_message_preview;
 pub(super) use uncertified_items::PreparedNativeLineageScan;
 pub(super) use uncertified_items::UncertifiedItemScan;
+pub(super) use uncertified_items::OverflowHistory;
 pub(super) use uncertified_items::has_current_cached_native_lineage;
 pub(super) use uncertified_items::native_replay_lineage;
 pub(super) use uncertified_items::prepare_native_lineage_scan;

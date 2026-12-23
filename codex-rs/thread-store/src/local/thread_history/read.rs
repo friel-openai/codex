@@ -49,6 +49,7 @@ use super::uncertified_items::SourceItemAnchor;
 use super::uncertified_items::SourceScan;
 use super::uncertified_items::SourceTurnEvent;
 use super::uncertified_items::UncertifiedItemScan;
+use super::uncertified_items::overflow::AnchorQuery;
 use crate::ItemPage;
 use crate::ListItemsParams;
 use crate::ListItemsPosition;
@@ -266,7 +267,7 @@ struct AggregateTurn {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SummaryKind {
+pub(super) enum SummaryKind {
     User,
     FinalAgent,
     LegacyAgent,
@@ -280,7 +281,7 @@ struct AggregateItem {
     kind: SummaryKind,
 }
 
-fn summary_kind(item: &ThreadItem) -> SummaryKind {
+pub(super) fn summary_kind(item: &ThreadItem) -> SummaryKind {
     match &item.payload {
         ThreadItemPayload::UserMessage { .. } => SummaryKind::User,
         ThreadItemPayload::AgentMessage {
@@ -438,35 +439,47 @@ async fn read_event_windows(
     payloads: ItemPayloads,
     metadata: Vec<SourceTurnEvent>,
 ) -> ThreadStoreResult<(HashMap<String, AggregateTurn>, SourceItems)> {
-    let mut anchors: Vec<_> = scan
-        .anchors
-        .iter()
-        .chain(&root.anchors)
-        .filter(|anchor| {
-            selected_turns.contains(&anchor.turn_id) && payloads.includes_anchor(anchor)
-        })
-        .collect();
-    anchors.sort_unstable_by_key(|anchor| anchor.ordinal);
-    let payloads = Arc::new(payloads);
     let limit = uncertified_items::summary_source_limit();
+    let mut windows = Vec::new();
+    let mut ids = HashSet::new();
+    let mut bytes = 0usize;
+    let mut charge = |a: &SourceItemAnchor| {
+        if selected_turns.contains(&a.turn_id) && payloads.includes_anchor(a) {
+            if bytes != 0 && bytes.saturating_add(a.payload_bytes) > limit {
+                windows.push((std::mem::take(&mut ids), Some(a.ordinal)));
+                bytes = 0;
+            }
+            ids.insert(a.turn_id.clone());
+            bytes = bytes.saturating_add(a.payload_bytes);
+        }
+    };
+    if let Some(index) = &root.overflow {
+        let page = if let ItemPayloads::Page(ids) = &payloads {
+            Some(ids)
+        } else {
+            None
+        };
+        index
+            .visit(AnchorQuery::Events(page), |a| {
+                charge(&a);
+                true
+            })
+            .await?;
+    } else {
+        let mut anchors: Vec<_> = scan.anchors.iter().chain(&root.anchors).collect();
+        anchors.sort_unstable_by_key(|anchor| anchor.ordinal);
+        anchors.into_iter().for_each(charge);
+    }
+    if ids.is_empty() {
+        ids.clone_from(selected_turns);
+    }
+    windows.push((ids, None));
+    let payloads = Arc::new(payloads);
     let mut metadata = metadata.into_iter().peekable();
     let mut turns = HashMap::new();
     let mut items = HashMap::new();
-    let mut anchors = anchors.into_iter().peekable();
     let mut start = 0;
-    loop {
-        let mut bytes = 0usize;
-        let mut ids = HashSet::new();
-        while let Some(anchor) = anchors
-            .next_if(|anchor| bytes == 0 || bytes.saturating_add(anchor.payload_bytes) <= limit)
-        {
-            ids.insert(anchor.turn_id.clone());
-            bytes = bytes.saturating_add(anchor.payload_bytes);
-        }
-        if ids.is_empty() {
-            ids.clone_from(selected_turns);
-        }
-        let next = anchors.peek().map(|a| a.ordinal);
+    for (ids, next) in windows {
         let end = next.map_or(u64::MAX, |ordinal| ordinal.saturating_sub(1));
         let Some(mut window) = uncertified_items::scan_selected_items(
             graph,
@@ -718,34 +731,37 @@ async fn turns_from_sources(
     let (turns, items) = if params.items_view == StoredTurnItemsView::Summary
         && !selected.is_empty()
     {
-        for (id, _) in &selected {
-            let owner = initial.get(id).expect("selected turn exists").owner;
-            if scan
-                .anchors
-                .iter()
-                .chain(root.anchors.iter())
-                .any(|anchor| anchor.turn_id == *id && anchor.owner != owner)
-            {
+        let ids: HashSet<_> = selected.iter().map(|(id, _)| id.clone()).collect();
+        let matches_owner = |a: &SourceItemAnchor| {
+            !ids.contains(&a.turn_id) || initial.get(&a.turn_id).is_some_and(|t| t.owner == a.owner)
+        };
+        let payloads = if let Some(index) = &root.overflow {
+            let mut valid = true;
+            index
+                .visit(AnchorQuery::Owners, |a| {
+                    valid = matches_owner(&a);
+                    valid
+                })
+                .await?;
+            if !valid {
                 return Ok(None);
             }
-        }
-        let ids: HashSet<_> = selected.iter().map(|(id, _)| id.clone()).collect();
-        let mut seen = HashSet::new();
-        let mut repeated = HashSet::new();
-        for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
-            if ids.contains(&anchor.turn_id) && !seen.insert((&anchor.turn_id, &anchor.item_id)) {
-                repeated.insert(anchor.item_id.clone());
+            ItemPayloads::Page(index.summary_ids(&ids, &events).await?)
+        } else {
+            let mut seen = HashSet::new();
+            let mut repeated = HashSet::new();
+            for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
+                if !matches_owner(anchor) {
+                    return Ok(None);
+                }
+                if ids.contains(&anchor.turn_id) && !seen.insert((&anchor.turn_id, &anchor.item_id))
+                {
+                    repeated.insert(anchor.item_id.clone());
+                }
             }
-        }
-        read_event_windows(
-            graph,
-            scan,
-            root,
-            &ids,
-            ItemPayloads::Summary(repeated),
-            events,
-        )
-        .await?
+            ItemPayloads::Summary(repeated)
+        };
+        read_event_windows(graph, scan, root, &ids, payloads, events).await?
     } else {
         (initial, HashMap::new())
     };
@@ -959,7 +975,11 @@ async fn source_resume_cursors(
             .and_modify(|ordinal| *ordinal = (*ordinal).min(anchor.ordinal))
             .or_insert(anchor.ordinal);
     }
-    let newest_item = creations.values().copied().max();
+    let newest_item = if let Some(index) = &root.overflow {
+        index.newest().await?
+    } else {
+        creations.values().copied().max()
+    };
     if newest_turn.is_none() && newest_item.is_none() && !scan.attached && !scan.subagent {
         return Ok(None);
     }
@@ -1309,10 +1329,10 @@ async fn try_source_backed_fork_pages(
         return Ok(None);
     }
     validate_thread_for_paginated_reads(store, id, turns.include_archived, "list_turns").await?;
-    let Some((graph, scan, root)) = uncertified_items::indexed_sources_with_root(store, id).await?
-    else {
+    let Some(PageIndex::Sources(index)) = uncertified_items::page_index(store, id).await? else {
         return Ok(None);
     };
+    let (graph, scan, root) = *index;
     if graph.lineage.root_rollout_id() != resolved.rollout_id
         || graph.lineage.leaf_path() != resolved.path
     {
@@ -1539,6 +1559,15 @@ async fn items_from_sources(
         turns.clone()
     } else if let Some(turn) = turn_id.filter(|_| update_query) {
         [turn.to_string()].into_iter().collect()
+    } else if update_query && let Some(index) = &root.overflow {
+        let mut ids = HashSet::new();
+        index
+            .visit(AnchorQuery::Owners, |a| {
+                ids.insert(a.turn_id);
+                true
+            })
+            .await?;
+        ids
     } else if update_query {
         scan.anchors
             .iter()
@@ -1546,8 +1575,76 @@ async fn items_from_sources(
             .map(|anchor| anchor.turn_id.clone())
             .collect()
     } else {
+        let mut page = Vec::new();
+        if let Some(index) = &root.overflow {
+            let descending = params.sort_direction == crate::SortDirection::Desc;
+            let mut boundary = None;
+            if let Some(ListItemsPosition::ItemAnchor { item_id }) = &params.position {
+                index
+                    .visit(
+                        AnchorQuery::Creations {
+                            turn: turn_id,
+                            item: Some(item_id),
+                            descending,
+                        },
+                        |a| {
+                            boundary = Some(a.ordinal);
+                            page.push(a);
+                            false
+                        },
+                    )
+                    .await?;
+            }
+            let requested = params
+                .item_ids
+                .as_ref()
+                .map(|ids| ids.iter().collect::<HashSet<_>>());
+            let mut remaining = params.page_size.saturating_add(1);
+            index
+                .visit(
+                    AnchorQuery::Creations {
+                        turn: turn_id,
+                        item: None,
+                        descending,
+                    },
+                    |a| {
+                        if requested
+                            .as_ref()
+                            .is_some_and(|ids| !ids.contains(&a.item_id))
+                        {
+                            return true;
+                        }
+                        let after = |pos: u64| {
+                            if descending {
+                                a.ordinal < pos
+                            } else {
+                                a.ordinal > pos
+                            }
+                        };
+                        let include = if let Some(pos) = boundary {
+                            after(pos)
+                        } else {
+                            cursor.as_ref().is_none_or(|c| {
+                                after(c.rollout_ordinal)
+                                    || (c.include_anchor && c.rollout_ordinal == a.ordinal)
+                            })
+                        };
+                        if include {
+                            page.push(a);
+                            remaining -= 1;
+                        }
+                        remaining != 0
+                    },
+                )
+                .await?;
+        }
         let mut first = HashMap::new();
-        for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
+        let available = if root.overflow.is_some() {
+            &page
+        } else {
+            &root.anchors
+        };
+        for anchor in scan.anchors.iter().chain(available) {
             if turn_id.is_some_and(|id| id != anchor.turn_id) {
                 continue;
             }
@@ -1666,14 +1763,25 @@ async fn items_from_sources(
         }));
     }
     let mut owner_by_turn = HashMap::new();
-    for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
-        if selected_turns.contains(&anchor.turn_id)
-            && owner_by_turn
-                .insert(anchor.turn_id.as_str(), anchor.owner)
-                .is_some_and(|owner| owner != anchor.owner)
-        {
+    let mut accept_owner = |anchor: &SourceItemAnchor| {
+        !selected_turns.contains(&anchor.turn_id)
+            || owner_by_turn
+                .insert(anchor.turn_id.clone(), anchor.owner)
+                .is_none_or(|owner| owner == anchor.owner)
+    };
+    if let Some(index) = &root.overflow {
+        let mut valid = true;
+        index
+            .visit(AnchorQuery::Owners, |a| {
+                valid = accept_owner(&a);
+                valid
+            })
+            .await?;
+        if !valid {
             return Ok(None);
         }
+    } else if !scan.anchors.iter().chain(&root.anchors).all(accept_owner) {
+        return Ok(None);
     }
     let (_, items) =
         read_event_windows(&graph, &scan, &root, &selected_turns, payloads, Vec::new()).await?;
