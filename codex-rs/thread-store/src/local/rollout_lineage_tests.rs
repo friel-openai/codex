@@ -1765,16 +1765,20 @@ async fn normalizes_rollout_references_and_same_thread_rotations() {
     assert_eq!(
         lineage.segments,
         vec![
-            expected_segment(
-                parent,
-                fs::canonicalize(&parent_path).expect("canonical parent rollout path"),
-                /*start_ordinal*/ 1,
-                Some(history_position(
-                    parent_path.as_path(),
+            RolloutLineageSegment {
+                // The reference records a user-message boundary, not a JSONL byte offset.
+                byte_boundary_recorded: false,
+                ..expected_segment(
                     parent,
-                    /*end_ordinal_exclusive*/ 3,
-                )),
-            ),
+                    fs::canonicalize(&parent_path).expect("canonical parent rollout path"),
+                    /*start_ordinal*/ 1,
+                    Some(history_position(
+                        parent_path.as_path(),
+                        parent,
+                        /*end_ordinal_exclusive*/ 3,
+                    )),
+                )
+            },
             expected_segment_with_provenance(
                 child, child_path, /*start_ordinal*/ 4, /*end*/ None,
                 /*uses_history_base*/ false, /*uses_fork_boundary*/ true,
