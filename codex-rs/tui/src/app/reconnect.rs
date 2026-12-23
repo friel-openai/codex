@@ -179,6 +179,15 @@ pub(super) async fn reconnect(
                 }
                 return Ok(connected);
             }
+            Ok(Err(error))
+                if error
+                    .downcast_ref::<crate::app_server_connection::LocalDaemonVersionMismatch>()
+                    .is_some() =>
+            {
+                // A different release cannot safely resume this session. Keep the TUI offline;
+                // only a fresh launch may choose an embedded server instead.
+                return Err(error);
+            }
             Ok(Err(_)) => {}
             Err(_) => break,
         }
@@ -670,8 +679,12 @@ impl App {
                 .overview
                 .requested_permission_profiles
                 .remove(&id);
-            if pending.is_some() || requested.is_some() {
-                self.clear_runtime_permission_overrides();
+            if let Some(selection) = pending.or(requested) {
+                self.runtime_approval_policy_override = None;
+                if selection.approvals_reviewer.is_some() {
+                    self.runtime_approvals_reviewer_override = None;
+                }
+                self.runtime_permission_profile_override = None;
             }
         }
         let registry = &self.backend_registry;

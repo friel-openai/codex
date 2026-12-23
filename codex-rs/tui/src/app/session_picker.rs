@@ -146,7 +146,7 @@ impl App {
                     tracing::warn!(%err, "failed to reload preferences after closing the session picker")
                 }
             },
-            SessionSelection::Fork(_) => {}
+            SessionSelection::Fork(_) | SessionSelection::Side(_) => {}
         }
 
         self.chat_widget.maybe_send_next_queued_input();
