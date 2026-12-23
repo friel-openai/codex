@@ -598,6 +598,7 @@ impl Session {
             prompt_cache_ttl: start_options.prompt_cache_ttl,
             cyber_access_program: start_options.cyber_access_program,
             daybreak_admission: triggered.then_some(daybreak_admission).flatten(),
+            allow_initial_default_recovery: false,
         };
         let turn_context = self
             .new_turn_with_configuration(sub_id, configuration, options)
@@ -1118,6 +1119,7 @@ impl Session {
         };
         let private_guardian_completion =
             matches!(event, EventMsg::TurnComplete(_)) && self.is_private_guardian_reviewer().await;
+        self.revoke_turn_initial_recovery(turn_context.as_ref());
         self.finish_turn_diff(&turn_context, &event).await;
         if !private_guardian_completion {
             self.send_event(turn_context.as_ref(), event.clone()).await;
@@ -1283,6 +1285,7 @@ impl Session {
             .clone()
             .map(CancellationToken::drop_guard);
         let sub_id = task.turn_context.sub_id.clone();
+        self.revoke_turn_initial_recovery(task.turn_context.as_ref());
         if task.cancellation_token.is_cancelled() {
             drop(finish_recording);
             publication.await;
