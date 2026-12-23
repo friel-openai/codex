@@ -899,6 +899,7 @@ fn routed_custom_models_preserve_candidates_and_context_overrides() -> std::io::
             }),
             model_context_window: Some(123_456),
             model_auto_compact_token_limit: Some(100_000),
+            trust_candidate_constraints: false,
         })
     );
     Ok(())
