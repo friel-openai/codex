@@ -229,6 +229,9 @@ pub struct LocalThreadStore {
         Arc<Mutex<HashMap<ThreadId, Arc<Mutex<Option<Arc<thread_history::UncertifiedItemScan>>>>>>>,
     /// Keep at most one temporary item database for overlapping history pages.
     overflow_history: Arc<Mutex<Option<Arc<thread_history::OverflowHistory>>>>,
+    /// Readers of one thread share overflow verification even after its
+    /// in-memory predecessor scan has been discarded.
+    page_index_builds: Arc<Mutex<HashMap<ThreadId, std::sync::Weak<Mutex<()>>>>>,
     /// Coordinates first-request rollout conversion with thread-specific reads.
     rollout_migration_coordinator: Arc<rollout_migration::StartupMigrationCoordinator>,
 }
@@ -502,6 +505,7 @@ impl LocalThreadStore {
             projection_rebuild_gate: Arc::new(Mutex::new(())),
             uncertified_item_scans: Arc::new(Mutex::new(HashMap::new())),
             overflow_history: Arc::new(Mutex::new(None)),
+            page_index_builds: Arc::default(),
             rollout_migration_coordinator: Arc::new(
                 rollout_migration::StartupMigrationCoordinator::default(),
             ),

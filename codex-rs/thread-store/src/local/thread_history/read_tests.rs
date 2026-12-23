@@ -3789,6 +3789,123 @@ async fn same_owner_history_page_leaves_visible_prefix_validation_to_migration()
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn concurrent_overflow_pages_share_verified_sources() {
+    use crate::local::thread_history::test_observation;
+
+    for inherited in [0, 2] {
+        let (home, store, id, _, paths) = source_scan_fixture(4, inherited, None, None).await;
+        // Start without a projection. A native chain can install one; a fork
+        // must use a private index and must not certify the other owner's rows.
+        sqlx::query("DELETE FROM thread_history_projection_state WHERE thread_id = ?")
+            .bind(id.to_string())
+            .execute(history_db(&store).await)
+            .await
+            .unwrap();
+        let params = turn_params(
+            id,
+            None,
+            3,
+            SortDirection::Desc,
+            StoredTurnItemsView::NotLoaded,
+        );
+        let spill = &uncertified_items::TEST_CACHED_ANCHORS;
+        let read = || spill.scope(0, store.list_turns(params.clone()));
+        let scans = &uncertified_items::TEST_PREDECESSOR_SCANS;
+        let ((first, second, third), count) = scans
+            .scope(std::cell::Cell::new(0), async {
+                let pages = tokio::join!(read(), read(), read());
+                (pages, scans.with(std::cell::Cell::get))
+            })
+            .await;
+        for page in [first, second, third] {
+            let page = page.unwrap();
+            let ids = page
+                .turns
+                .iter()
+                .map(|t| t.turn_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(ids, ["local", "turn-3", "turn-2"]);
+        }
+        let native = inherited == 0;
+        assert_eq!(
+            store.has_current_history_certificate(id).await.unwrap(),
+            native
+        );
+        // scan_predecessors runs once to detect overflow, and once more for
+        // the private fork index, irrespective of the number of readers.
+        assert_eq!(count, if native { 1 } else { 2 });
+        if native {
+            drop(store);
+            let reopened = reopen_history_store(home.path()).await;
+            test_observation::watch(id, &paths);
+            let page = reopened.list_turns(params.clone()).await.unwrap();
+            assert_eq!(page.turns.len(), 3);
+            assert_eq!(test_observation::take(id, &paths).1, vec![0; paths.len()]);
+            let items = item_params(id, Some("turn-3"), None, 1, SortDirection::Desc);
+            test_observation::watch(id, &paths);
+            spill
+                .scope(0, async {
+                    let turns = reopened
+                        .try_list_projected_source_turns(&params)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(turns.turns[1].turn_id, "turn-3");
+                    let page = reopened
+                        .try_list_projected_source_items(&items)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(page.items[0].item_id, "item-3");
+                    let cursors = reopened
+                        .try_projected_source_resume_backwards_cursors(id)
+                        .await
+                        .unwrap();
+                    assert!(cursors.is_some());
+                })
+                .await;
+            let batch = ["turn-3".to_string()];
+            let full = reopened
+                .try_source_backed_full_turn_items(id, &batch)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(full["turn-3"][0].item_id, "item-3");
+            assert_eq!(test_observation::take(id, &paths).1, vec![0; paths.len()]);
+
+            // Even a current certificate must not bypass migration admission.
+            let directory = home.path().join("rollout-migrations");
+            fs::create_dir_all(&directory).unwrap();
+            let journal = directory.join(format!("{id}.pending"));
+            fs::write(&journal, b"invalid journal").unwrap();
+            reopened.start_automatic_rollout_migration();
+            let (turns, items, cursors, full) = tokio::join!(
+                reopened.try_list_projected_source_turns(&params),
+                reopened.try_list_projected_source_items(&items),
+                reopened.try_projected_source_resume_backwards_cursors(id),
+                reopened.try_source_backed_full_turn_items(id, &batch),
+            );
+            assert_eq!(
+                [
+                    turns.is_err(),
+                    items.is_err(),
+                    cursors.is_err(),
+                    full.is_err()
+                ],
+                [true; 4],
+            );
+
+            // The migration coordinator itself must still be able to recover
+            // a valid marker for a certified root before admitting readers.
+            fs::write(&journal, b"").unwrap();
+            reopened.prepare_paginated_resume_history(id).await.unwrap();
+            assert!(!journal.exists());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn same_owner_history_page_shares_one_cold_scan_and_preserves_warm_rows() {
     use crate::local::thread_history::test_observation;
 

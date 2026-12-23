@@ -13,6 +13,7 @@ use sqlx::Transaction;
 use tokio::io::AsyncReadExt;
 
 use super::super::LocalThreadStore;
+use super::super::rollout_lineage::HistoryPageWalk;
 use super::super::rollout_lineage::RetrySourceStamp;
 use super::super::rollout_lineage::RolloutLineage;
 use super::thread_history_error;
@@ -627,11 +628,20 @@ async fn compare_existing(
 
 /// A skipped or unordered source record cannot support an absence certificate.
 async fn strict_source_records(path: &Path, end: Option<u64>) -> ThreadStoreResult<bool> {
-    let mut reader = codex_rollout::open_rollout_line_reader_exact(path)
+    // A certificate can cover gigabytes. Keep decoding on the same blocking
+    // worker as the file reader instead of scheduling each buffer separately.
+    codex_rollout::read_rollout_lines_exact(path, move |lines| validate_records(lines, end))
         .await
-        .map_err(thread_history_error)?;
+        .map_err(thread_history_error)
+}
+
+fn validate_records(
+    lines: &mut dyn Iterator<Item = std::io::Result<String>>,
+    end: Option<u64>,
+) -> std::io::Result<bool> {
     let mut previous = None;
-    while let Some(line) = reader.next_line().await.map_err(thread_history_error)? {
+    for line in lines {
+        let line = line?;
         if line.trim().is_empty() {
             continue;
         }
@@ -1070,6 +1080,25 @@ pub(super) struct CertifiedItemBound {
 }
 
 impl CertifiedItemBound {
+    /// A migration journal can appear after certification. Check the paths
+    /// from the page's own SQLite snapshot, not a prior admission decision.
+    pub(super) async fn page_is_current(
+        &self,
+        store: &LocalThreadStore,
+        owner: codex_protocol::ThreadId,
+        walk: &HistoryPageWalk<'_>,
+    ) -> ThreadStoreResult<bool> {
+        let paths = self
+            .certificate
+            .sources
+            .iter()
+            .map(|source| source.path.clone())
+            .collect::<Vec<_>>();
+        crate::local::rollout_migration::ensure_no_pending_history_migration(store, owner, &paths)
+            .await?;
+        Ok(self.files_unchanged().await && walk.selected_is_current().await?)
+    }
+
     pub(super) async fn files_unchanged(&self) -> bool {
         self.certificate.files_unchanged().await
     }
@@ -1291,6 +1320,39 @@ mod tests {
         assert_eq!(proof.source_for_ordinal(3), Some((first, first)));
         assert_eq!(proof.source_for_ordinal(4), None);
         assert_eq!(proof.source_for_ordinal(5), Some((second, second)));
+    }
+
+    #[tokio::test]
+    async fn certificate_scan_validates_exact_file_and_cutoff() {
+        let home = tempfile::tempdir().unwrap();
+        let plain = home.path().join("source.jsonl");
+        let compressed = plain.with_extension("jsonl.zst");
+        let line = |ordinal| {
+            serde_json::to_string(&RolloutLine {
+                timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+                ordinal: Some(ordinal),
+                item: RolloutItem::SessionMeta(Box::new(SessionMetaLine {
+                    meta: SessionMeta::default(),
+                    git: None,
+                })),
+            })
+            .unwrap()
+        };
+        let valid = format!("{}\r\n\n{}\n", line(0), line(1));
+        let invalid = format!("{valid}{}\n", line(3));
+        std::fs::write(&plain, &valid).unwrap();
+        std::fs::write(
+            &compressed,
+            zstd::encode_all(invalid.as_bytes(), 0).unwrap(),
+        )
+        .unwrap();
+        assert!(strict_source_records(&plain, None).await.unwrap());
+        assert!(!strict_source_records(&compressed, None).await.unwrap());
+        assert!(strict_source_records(&compressed, Some(1)).await.unwrap());
+        std::fs::write(&plain, format!("{valid}not JSON\n")).unwrap();
+        assert!(!strict_source_records(&plain, None).await.unwrap());
+        std::fs::remove_file(&plain).unwrap();
+        assert!(strict_source_records(&plain, None).await.is_err());
     }
 
     #[tokio::test]

@@ -163,6 +163,15 @@ where
 {
     compression::read_rollout_lines(path, /*exact*/ false, /*byte_limit*/ None, read).await
 }
+
+/// Streams the selected physical file on one worker without substituting a sibling.
+pub async fn read_rollout_lines_exact<T, F>(path: &std::path::Path, read: F) -> std::io::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut dyn Iterator<Item = std::io::Result<String>>) -> std::io::Result<T> + Send + 'static,
+{
+    compression::read_rollout_lines(path, /*exact*/ true, /*byte_limit*/ None, read).await
+}
 pub use compression::spawn_rollout_compression_worker;
 pub use seekable_reader::open_rollout_seekable_reader;
 pub use seekable_reader::open_rollout_seekable_reader_with_exact_path;
