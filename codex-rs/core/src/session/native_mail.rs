@@ -178,6 +178,38 @@ pub(crate) async fn accept(
 }
 
 impl Session {
+    /// Imported or inherited history can predate the receipt table. Its IDs
+    /// cannot be used as evidence that a different message was delivered.
+    async fn check_existing_mail_ids(
+        &self,
+        messages: &[InterAgentCommunication],
+    ) -> CodexResult<()> {
+        let assigned: std::collections::HashMap<_, _> = messages
+            .iter()
+            .filter_map(|message| message.id.as_deref().map(|id| (id, message)))
+            .collect();
+        if assigned.is_empty() {
+            return Ok(());
+        }
+        let owner = self.session_id();
+        let state = self.state.lock().await;
+        for item in state.history.raw_items() {
+            if let Some(&message) = item.id().and_then(|id| assigned.get(id.as_str())) {
+                let saved = Envelope::Agent {
+                    owner,
+                    sender: None,
+                    communication: message.clone(),
+                };
+                if !saved.matches_item(owner, item) {
+                    return Err(CodexErr::InvalidRequest(
+                        "agent message ID conflicts with existing history".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Preserve the client's retention and idle-wake behavior. A live turn can
     /// acknowledge a batch before any of its response items reach the writer.
     pub(crate) async fn accept_client_mail(
@@ -193,6 +225,7 @@ impl Session {
         self.try_ensure_rollout_materialized(PersistContext::Standard)
             .await
             .map_err(storage_error)?;
+        self.check_existing_mail_ids(messages).await?;
         let batch = messages
             .iter_mut()
             .map(|communication| {
@@ -300,6 +333,8 @@ impl Session {
         if self.persistence_restart_required() {
             return Err(storage_error("recipient history requires restart"));
         }
+        self.check_existing_mail_ids(std::slice::from_ref(communication))
+            .await?;
         // A durable inbox without a durable recipient cannot be reopened.
         self.try_ensure_rollout_materialized(PersistContext::Standard)
             .await
@@ -398,7 +433,10 @@ impl Session {
             }
             if let Some(existing) = recorded(&id) {
                 if !saved.matches_item(self.session_id(), existing) {
-                    return Err(storage_error("conflicting native mail ID"));
+                    // An older coordinator may have written this ID after
+                    // admission. Keep the receipt and both bodies for review.
+                    warn!("native mail retained without delivery: conflicting history ID");
+                    continue;
                 }
                 // The rollout reached disk but the process died before cleanup.
                 queue
