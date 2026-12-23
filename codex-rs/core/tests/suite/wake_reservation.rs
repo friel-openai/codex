@@ -326,6 +326,7 @@ async fn guardian_policy_refresh_blocks_turns_and_resumes_queued_work() -> anyho
         .set_app_server_client_info(
             Some("test-app-server".to_owned()),
             /*app_server_client_version*/ None,
+            /*mcp_elicitations_auto_deny*/ false,
         )
         .await?;
     let error = test
