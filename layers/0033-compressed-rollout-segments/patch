@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/compression.rs b/codex-rs/rollout/src/compression.rs
-index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a373185125e9fbd6c 100644
+index b5c2901cd61ac74a247d52717ff16313c6661b4a..b74191b98cfdeedb52586cd12a415329f2713117 100644
 --- a/codex-rs/rollout/src/compression.rs
 +++ b/codex-rs/rollout/src/compression.rs
-@@ -373,8 +373,6 @@ mod worker {
+@@ -390,8 +390,6 @@ mod worker {
      use std::fs::Permissions;
      use std::io;
      use std::io::Write;
@@ -11,7 +11,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
      use std::path::Path;
      use std::path::PathBuf;
      use std::sync::Arc;
-@@ -389,6 +387,8 @@ mod worker {
+@@ -406,6 +404,8 @@ mod worker {
      use tokio::task::JoinSet;
 
      use crate::ARCHIVED_SESSIONS_SUBDIR;
@@ -20,7 +20,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
      use crate::SESSIONS_SUBDIR;
 
      use super::RolloutCompressionTrigger;
-@@ -558,6 +558,7 @@ mod worker {
+@@ -575,6 +575,7 @@ mod worker {
              for root in [
                  codex_home.join(ARCHIVED_SESSIONS_SUBDIR),
                  codex_home.join(SESSIONS_SUBDIR),
@@ -28,7 +28,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
              ] {
                  if started_at.elapsed() >= WORKER_MAX_RUNTIME {
                      stats.time_budget_exhausted = true;
-@@ -688,6 +689,13 @@ mod worker {
+@@ -705,6 +706,13 @@ mod worker {
          let mut stack = vec![root.to_path_buf()];
          let mut jobs = JoinSet::new();
          while let Some(dir) = stack.pop() {
@@ -42,7 +42,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
              if started_at.elapsed() >= WORKER_MAX_RUNTIME {
                  stats.time_budget_exhausted = true;
                  break;
-@@ -756,27 +764,39 @@ mod worker {
+@@ -773,27 +781,39 @@ mod worker {
                      metrics::file(trigger, "skipped_unreadable_meta");
                      continue;
                  };
@@ -101,7 +101,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
                      Err(err) => {
                          stats.scan_errors = true;
                          let reason = err
-@@ -832,7 +852,8 @@ mod worker {
+@@ -849,7 +869,8 @@ mod worker {
                      // Blocking work retains maintenance ownership even if the async worker exits.
                      let result = compress_rollout_if_cold_blocking(
                          path.as_path(),
@@ -111,7 +111,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
                          thread_id,
                          &maintenance,
                          trigger,
-@@ -848,6 +869,31 @@ mod worker {
+@@ -865,6 +886,31 @@ mod worker {
 
      type CompressionJobResult = (PathBuf, Duration, io::Result<CompressionMeasurement>);
 
@@ -143,7 +143,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
      #[derive(Debug, Clone, Copy, PartialEq, Eq)]
      enum CompressionOutcome {
          Compressed,
-@@ -934,7 +980,8 @@ mod worker {
+@@ -951,7 +997,8 @@ mod worker {
 
      fn compress_rollout_if_cold_blocking(
          path: &Path,
@@ -153,7 +153,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
          thread_id: codex_protocol::ThreadId,
          maintenance: &crate::maintenance::RolloutCompressionMaintenanceGuard,
          trigger: RolloutCompressionTrigger,
-@@ -946,21 +993,18 @@ mod worker {
+@@ -963,21 +1010,18 @@ mod worker {
                  /*compressed_bytes*/ None,
              ));
          }
@@ -184,7 +184,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
              return Ok(CompressionMeasurement::new(
                  CompressionOutcome::SkippedAlreadyCompressed,
                  source_bytes,
-@@ -992,7 +1036,7 @@ mod worker {
+@@ -1009,7 +1053,7 @@ mod worker {
                  let _ = resume.recv();
              }
          }
@@ -193,7 +193,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
              .inspect_err(|err| FailureMetric::File(trigger).record("encode_and_write", err))?
          {
              return Ok(CompressionMeasurement::new(
-@@ -1038,9 +1082,10 @@ mod worker {
+@@ -1055,9 +1099,10 @@ mod worker {
              .len();
 
          // Encoding and verification do not block writers. Coordination prevents writer
@@ -207,7 +207,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
              .try_acquire_for_publication(thread_id)
              .inspect_err(|err| FailureMetric::File(trigger).record("writer_lock", err))?
          else {
-@@ -1091,8 +1136,14 @@ mod worker {
+@@ -1108,8 +1153,14 @@ mod worker {
                  /*compressed_bytes*/ None,
              ));
          }
@@ -222,7 +222,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
          Ok(CompressionMeasurement::new(
              CompressionOutcome::Compressed,
              source_bytes,
-@@ -1100,16 +1151,18 @@ mod worker {
+@@ -1117,16 +1168,18 @@ mod worker {
          ))
      }
 
@@ -243,7 +243,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
              Ok(metadata) => metadata,
              Err(err) if err.kind() == io::ErrorKind::NotFound => {
                  return Ok(ColdFileState::NotCold(None));
-@@ -1119,13 +1172,21 @@ mod worker {
+@@ -1136,13 +1189,21 @@ mod worker {
          if !metadata.is_file() {
              return Ok(ColdFileState::NotCold(None));
          }
@@ -266,7 +266,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
          };
          if !is_cold(modified) {
              return Ok(ColdFileState::NotCold(Some(state)));
-@@ -1138,29 +1199,58 @@ mod worker {
+@@ -1155,29 +1216,58 @@ mod worker {
      }
 
      fn same_file_state(path: &Path, expected: &FileState) -> io::Result<bool> {
@@ -337,7 +337,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
          // Preserve fast byte-bound checks for paginated history without decoding the whole file.
          encoder.set_pledged_src_size(Some(input.metadata()?.len()))?;
          if !copy_until_foreground(&mut input, &mut encoder, maintenance)? {
-@@ -1207,6 +1297,7 @@ mod worker {
+@@ -1224,6 +1314,7 @@ mod worker {
          for root in [
              codex_home.join(SESSIONS_SUBDIR),
              codex_home.join(ARCHIVED_SESSIONS_SUBDIR),
@@ -345,7 +345,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
          ] {
              if maintenance.should_yield()? {
                  break;
-@@ -1234,6 +1325,12 @@ mod worker {
+@@ -1251,6 +1342,12 @@ mod worker {
          }
          let mut stack = vec![root.to_path_buf()];
          while let Some(dir) = stack.pop() {
@@ -358,7 +358,7 @@ index 689a28aa37590c5f0622c773a786c9d6f4cf55d4..c363aaa81431f53a6182ff6a37318512
              if maintenance.should_yield()? {
                  return Ok(errors);
              }
-@@ -1271,8 +1368,15 @@ mod worker {
+@@ -1288,8 +1385,15 @@ mod worker {
                      continue;
                  }
                  if file_type.is_file()
@@ -775,7 +775,7 @@ index 0000000000000000000000000000000000000000..553346d9b969605db647d39d95f4b3e3
 +    Ok(())
 +}
 diff --git a/codex-rs/rollout/src/compression_tests.rs b/codex-rs/rollout/src/compression_tests.rs
-index 8ddf76a2d9e8bcfc50565d82da07003e2369526f..045486ce0fa1b65de55a933ebdcf0d3b65397cf0 100644
+index 9481357044635b49dff175b12dbd654f72aa1632..db932fc4d52c72c9dc51190f0ef29bb17138f010 100644
 --- a/codex-rs/rollout/src/compression_tests.rs
 +++ b/codex-rs/rollout/src/compression_tests.rs
 @@ -32,6 +32,9 @@ use crate::append_rollout_item_to_path;
@@ -789,10 +789,10 @@ index 8ddf76a2d9e8bcfc50565d82da07003e2369526f..045486ce0fa1b65de55a933ebdcf0d3b
  async fn full_scan_capacity_preserves_plain_and_compressed_records() -> anyhow::Result<()> {
      let home = TempDir::new()?;
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index 1ae18949849c194e19f37511091681239924b5b1..b33ce3cdc8abcd9a2889df5c4cf1843189ff6230 100644
+index 56e2961436ef526a3630d7564987d0f24b9ee21d..04f68712f9d59764d059e777fb0994cb5f70e9a0 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -248,6 +248,7 @@ pub use reference::materialize_model_context_rollout_items_from;
+@@ -280,6 +280,7 @@ pub use reference::materialize_model_context_rollout_items_from;
  pub use reference::materialize_recent_rollout_items;
  pub use reference::materialize_recent_rollout_lines;
  pub use reference::materialize_recent_rollout_lines_from;
@@ -1678,7 +1678,7 @@ index ccc655eb655a85c8d32ed7be062801968bc5e601..4f67063e34599388ea54c9cff818b97f
          reference_policy,
          needs_repair: false,
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index 8afd963ad4ad09f0c660ae5fd48396599019e9c5..a10808f8820b73598e5681ddaeacea2c43ec19ea 100644
+index 3e86e6877d584bf10d8561ab9234dc6d692dab74..37e3569fecb807fdc0c826e80f45bc91f0478d0a 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
 @@ -1,4 +1,6 @@
@@ -1794,10 +1794,10 @@ index 8afd963ad4ad09f0c660ae5fd48396599019e9c5..a10808f8820b73598e5681ddaeacea2c
                  continue;
              }
 diff --git a/codex-rs/thread-store/src/local/model_context.rs b/codex-rs/thread-store/src/local/model_context.rs
-index e833c6bb9835abaa2cd84af150b3b243b3fbe0f3..004e7cb666bb02af8e455d0c914b7dcd56c3cdd4 100644
+index bbb0c1cb45bda955a7487ab4136bd4c3914727cf..1d90b1a8781946badffa275cff4b15b3d5fd6f54 100644
 --- a/codex-rs/thread-store/src/local/model_context.rs
 +++ b/codex-rs/thread-store/src/local/model_context.rs
-@@ -275,6 +275,8 @@ pub(super) async fn scan_projected_active_model_context(
+@@ -332,6 +332,8 @@ pub(super) async fn hydrate_checkpoint(
  }
 
  pub(super) struct ActiveModelContextScan {
@@ -1806,7 +1806,7 @@ index e833c6bb9835abaa2cd84af150b3b243b3fbe0f3..004e7cb666bb02af8e455d0c914b7dcd
      pub(super) items: Vec<RolloutItem>,
      pub(super) suffix_lines: Vec<RolloutLine>,
      pub(super) segment_checkpoint: bool,
-@@ -306,6 +308,7 @@ fn scan_loaded_active_model_context(
+@@ -363,6 +365,7 @@ fn scan_loaded_active_model_context(
              items.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
              suffix_lines.reverse();
              return Some(ActiveModelContextScan {
@@ -1814,7 +1814,7 @@ index e833c6bb9835abaa2cd84af150b3b243b3fbe0f3..004e7cb666bb02af8e455d0c914b7dcd
                  items,
                  suffix_lines,
                  segment_checkpoint,
-@@ -334,6 +337,7 @@ fn scan_projected_active_model_context_blocking_with_limit(
+@@ -391,6 +394,7 @@ fn scan_projected_active_model_context_blocking_with_limit(
      max_scan_bytes: u64,
  ) -> io::Result<Option<ActiveModelContextScan>> {
      let file = File::open(path)?;
@@ -1822,7 +1822,7 @@ index e833c6bb9835abaa2cd84af150b3b243b3fbe0f3..004e7cb666bb02af8e455d0c914b7dcd
      let mut scanner = ReverseJsonlScanner::new(file)?
          .with_max_record_bytes(MAX_INTERACTIVE_MODEL_CONTEXT_RECORD_BYTES);
      let mut scan = ModelContextScan::default();
-@@ -378,6 +382,7 @@ fn scan_projected_active_model_context_blocking_with_limit(
+@@ -435,6 +439,7 @@ fn scan_projected_active_model_context_blocking_with_limit(
              items.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
              suffix_lines.reverse();
              return Ok(Some(ActiveModelContextScan {
@@ -1830,7 +1830,7 @@ index e833c6bb9835abaa2cd84af150b3b243b3fbe0f3..004e7cb666bb02af8e455d0c914b7dcd
                  items,
                  suffix_lines,
                  segment_checkpoint,
-@@ -439,7 +444,12 @@ fn scan_compressed_active_model_context_blocking_with_limit(
+@@ -496,7 +501,12 @@ fn scan_compressed_active_model_context_blocking_with_limit(
              lines.push(line);
          }
      }
@@ -1844,7 +1844,7 @@ index e833c6bb9835abaa2cd84af150b3b243b3fbe0f3..004e7cb666bb02af8e455d0c914b7dcd
  }
 
  fn interactive_model_context_too_large() -> io::Error {
-@@ -511,6 +521,27 @@ pub(super) async fn scan_plain_active_model_context_snapshot(
+@@ -568,6 +578,27 @@ pub(super) async fn scan_plain_active_model_context_snapshot(
      active_model_context_scan_or_fallback(result)
  }
 
@@ -1873,10 +1873,10 @@ index e833c6bb9835abaa2cd84af150b3b243b3fbe0f3..004e7cb666bb02af8e455d0c914b7dcd
      if before.len() != after.len() || before.modified()? != after.modified()? {
          return Ok(false);
 diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
-index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb527210ba6c 100644
+index b36664c51d44d73f49e50124c020ae670095cabb..149accc67e1c45949d81486ac4be7efb38075dec 100644
 --- a/codex-rs/thread-store/src/local/model_context_tests.rs
 +++ b/codex-rs/thread-store/src/local/model_context_tests.rs
-@@ -311,6 +311,15 @@ async fn active_scan_limit_yields_to_unmarked_paginated_compatibility_reader() {
+@@ -317,6 +317,15 @@ async fn active_scan_limit_yields_to_unmarked_paginated_compatibility_reader() {
 
  #[tokio::test]
  async fn certified_active_checkpoint_does_not_open_missing_predecessor() {
@@ -1892,7 +1892,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
      let home = TempDir::new().expect("temp dir");
      let uuid = Uuid::from_u128(/*v*/ 2040);
      let thread_id = ThreadId::from_string(&uuid.to_string()).expect("thread id");
-@@ -333,8 +342,20 @@ async fn certified_active_checkpoint_does_not_open_missing_predecessor() {
+@@ -339,8 +348,20 @@ async fn certified_active_checkpoint_does_not_open_missing_predecessor() {
      })];
      items.extend(certified_cleared_checkpoint("active checkpoint").into_items());
      append_items(path.as_path(), items);
@@ -1913,7 +1913,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
      let context = store
          .load_latest_model_context(LoadThreadHistoryParams {
              thread_id,
-@@ -352,6 +373,59 @@ async fn certified_active_checkpoint_does_not_open_missing_predecessor() {
+@@ -358,6 +379,59 @@ async fn certified_active_checkpoint_does_not_open_missing_predecessor() {
      read_thread::load_history_items(home.path(), path.as_path())
          .await
          .expect_err("complete history still requires the predecessor");
@@ -1973,7 +1973,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
  }
 
  #[tokio::test]
-@@ -418,6 +492,22 @@ async fn certified_active_checkpoint_accepts_literal_decimal_rate_limits() {
+@@ -424,6 +498,22 @@ async fn certified_active_checkpoint_accepts_literal_decimal_rate_limits() {
 
  #[tokio::test]
  async fn invalid_active_checkpoint_does_not_hide_missing_predecessor() {
@@ -1996,7 +1996,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
      let home = TempDir::new().expect("temp dir");
      let uuid = Uuid::from_u128(/*v*/ 2041);
      let thread_id = ThreadId::from_string(&uuid.to_string()).expect("thread id");
-@@ -432,11 +522,13 @@ async fn invalid_active_checkpoint_does_not_hide_missing_predecessor() {
+@@ -438,11 +528,13 @@ async fn invalid_active_checkpoint_does_not_hide_missing_predecessor() {
      let Some(RolloutItem::Compacted(compacted)) = checkpoint.first_mut() else {
          panic!("checkpoint must start with compaction");
      };
@@ -2015,7 +2015,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
      let mut items = vec![RolloutItem::RolloutReference(RolloutReferenceItem {
          rollout_id: Some(thread_id),
          rollout_path: home.path().join("missing-predecessor.jsonl"),
-@@ -448,7 +540,15 @@ async fn invalid_active_checkpoint_does_not_hide_missing_predecessor() {
+@@ -454,7 +546,15 @@ async fn invalid_active_checkpoint_does_not_hide_missing_predecessor() {
          compacted_replacement_history_filter_texts: None,
      })];
      items.extend(checkpoint);
@@ -2031,7 +2031,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
      let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
 
      store
-@@ -457,7 +557,7 @@ async fn invalid_active_checkpoint_does_not_hide_missing_predecessor() {
+@@ -463,7 +563,7 @@ async fn invalid_active_checkpoint_does_not_hide_missing_predecessor() {
              include_archived: false,
          })
          .await
@@ -2040,7 +2040,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
  }
 
  #[tokio::test]
-@@ -848,6 +948,15 @@ async fn empty_wake_requires_surviving_full_world_state_and_matching_context() {
+@@ -854,6 +954,15 @@ async fn empty_wake_requires_surviving_full_world_state_and_matching_context() {
 
  #[tokio::test]
  async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
@@ -2056,7 +2056,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
      const SEGMENT_COUNT: usize = 514;
      let home = TempDir::new().expect("temp dir");
      let uuid = Uuid::from_u128(/*v*/ 2015);
-@@ -928,6 +1037,11 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
+@@ -934,6 +1043,11 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
      let active_len = std::fs::metadata(active_path.as_path())
          .expect("active metadata")
          .len();
@@ -2068,7 +2068,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
      let store = projected_thread_store(
          home.path(),
          thread_id,
-@@ -935,7 +1049,12 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
+@@ -941,7 +1055,12 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
          u64::try_from(SEGMENT_COUNT * 16).expect("ordinal"),
      )
      .await;
@@ -2082,7 +2082,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
          .expect("remove predecessor that a bounded checkpoint must not open");
 
      let context = store
-@@ -949,6 +1068,12 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
+@@ -955,6 +1074,12 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
      assert!(context.items.iter().any(|item| {
          matches!(item, RolloutItem::Compacted(item) if item.message == "latest checkpoint")
      }));
@@ -2096,7 +2096,7 @@ index 159e227bbdd25272997d35a17f4debda958b633e..8df59f4a407d399150a6604d3b3dcb52
 
  #[tokio::test]
 diff --git a/codex-rs/thread-store/src/local/read_thread.rs b/codex-rs/thread-store/src/local/read_thread.rs
-index 1ce9c2137b652ef7684a3de918582c9655965609..2fd4ca50f7e2901ab4f8845cb917cd8c9bb0f9ae 100644
+index cafbe91c70d8152ce63efe9ab5b834e961be1b90..033d6dd4a89ce6dadcb33bc4ee95213f23d69ea6 100644
 --- a/codex-rs/thread-store/src/local/read_thread.rs
 +++ b/codex-rs/thread-store/src/local/read_thread.rs
 @@ -532,15 +532,17 @@ pub(super) async fn load_history_items(
@@ -2336,10 +2336,10 @@ index 498316084f3f0a2234b68a2932ea5b5fc35ddf23..ff07073e6e2ed0f1745d629db02d9d30
      })
      .collect::<Vec<_>>();
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index c1d81762a4575554d71f3aa14df583381cebee3f..f516e1ebf2b86e404285794a6bb75ae43480d79d 100644
+index fca7cfb615ae1d0bd109b69b690562ae3cab2988..152c71f33ae3d7afccb101670a5ff26930bd1352 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -582,10 +582,11 @@ async fn existing_legacy_projection(
+@@ -613,10 +613,11 @@ async fn existing_legacy_projection(
          break;
      }
 
@@ -2356,10 +2356,10 @@ index c1d81762a4575554d71f3aa14df583381cebee3f..f516e1ebf2b86e404285794a6bb75ae4
      let db_path = store.config.sqlite.thread_history_db_path();
      let db_exists = tokio::fs::try_exists(db_path)
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index b6f0255323cac80f3e7612719c3f1ab291591070..a74dfdc7cb5a22bdb74568578c6479f0094eaa92 100644
+index 90b4e7f23fce49b5f393de98e0c4a65c7f081883..811b3eb16a478b717fc11cbc4066b762dd931ffa 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -664,6 +664,11 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
+@@ -693,6 +693,11 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
          )
          .await;
      }
@@ -2371,7 +2371,7 @@ index b6f0255323cac80f3e7612719c3f1ab291591070..a74dfdc7cb5a22bdb74568578c6479f0
      sqlx::query(
          "INSERT INTO thread_history_projection_state (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, ?, ?)",
      )
-@@ -711,6 +716,12 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
+@@ -740,6 +745,12 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
      )
      .await;
      assert_eq!(turn_ids(&first_turn_page), vec!["turn-5", "turn-4"]);
@@ -2384,7 +2384,7 @@ index b6f0255323cac80f3e7612719c3f1ab291591070..a74dfdc7cb5a22bdb74568578c6479f0
      assert_eq!(
          first_turn_page.turns[0].items,
          vec![
-@@ -732,6 +743,12 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
+@@ -761,6 +772,12 @@ async fn assert_indexed_cursor_pages_ignore_missing_predecessors(history_mode: T
      )
      .await;
      assert_eq!(turn_ids(&older_turn_page), vec!["turn-3", "turn-2"]);
@@ -2397,7 +2397,7 @@ index b6f0255323cac80f3e7612719c3f1ab291591070..a74dfdc7cb5a22bdb74568578c6479f0
      assert!(older_turn_page.turns[0].items.is_empty());
 
      let oldest_turn_page = indexed_projected_turn_page(
-@@ -4676,23 +4693,58 @@ async fn assert_native_lineage_pagination(
+@@ -4705,23 +4722,58 @@ async fn assert_native_lineage_pagination(
          matches!(store.list_items(anchored).await, Err(ThreadStoreError::InvalidRequest { message }) if message == "cursor.itemId does not identify an item in the requested history scope")
      );
 
@@ -2474,10 +2474,10 @@ index b6f0255323cac80f3e7612719c3f1ab291591070..a74dfdc7cb5a22bdb74568578c6479f0
      let mut creation_order_params =
          updated_item_params(child_id, /*after_updated_at_ordinal*/ 0);
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index ee18a62f4eb74097abe7be097c1fc0f875645fd5..4e5b72d55c28ff2739ece3165e6c8534158c0d26 100644
+index eca5b31cbaca4ea6556310088bf7688502e72d19..a857253e2bea3c10cd6a35bebd7d99629bd28c9b 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -361,6 +361,7 @@ pub(super) async fn page_indexed_turn_rows(
+@@ -359,6 +359,7 @@ pub(super) async fn page_indexed_turn_rows(
          r#"
  SELECT
      turn_id,

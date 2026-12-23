@@ -1,5 +1,5 @@
 diff --git a/codex-rs/state/src/migrations.rs b/codex-rs/state/src/migrations.rs
-index 2786d31fb1c6807b66415a9a20f155e785a956b7..18564375aebcdc4cb2824d6ba074040279c3065e 100644
+index 2e6f2ddd18db5558276072d5054ebd900114992d..96cbd35077748b3c05b62e09b361406b002eb803 100644
 --- a/codex-rs/state/src/migrations.rs
 +++ b/codex-rs/state/src/migrations.rs
 @@ -1,11 +1,8 @@
@@ -41,7 +41,7 @@ index 2786d31fb1c6807b66415a9a20f155e785a956b7..18564375aebcdc4cb2824d6ba0740402
  const FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION: &str = "thread goal supervisor state";
  const FRODEX_GOAL_SUPERVISOR_MIGRATION_CHECKSUM: [u8; 48] = [
      0xa3, 0x76, 0x8f, 0x53, 0x74, 0x09, 0x87, 0xd9, 0xb5, 0xf6, 0xa6, 0xdc, 0xee, 0x57, 0xab, 0x73,
-@@ -85,12 +93,12 @@ pub(crate) fn runtime_thread_history_migrator() -> Migrator {
+@@ -89,12 +97,12 @@ pub(crate) fn runtime_thread_history_migrator() -> Migrator {
  /// migrator can apply those versions. The legacy table remains until its rows are durably copied
  /// to the goals database.
  pub(crate) async fn repair_frodex_goal_supervisor_state_migration(
@@ -56,7 +56,7 @@ index 2786d31fb1c6807b66415a9a20f155e785a956b7..18564375aebcdc4cb2824d6ba0740402
      .await?
          != 0;
      if !migrations_table_exists {
-@@ -100,25 +108,13 @@ pub(crate) async fn repair_frodex_goal_supervisor_state_migration(
+@@ -104,25 +112,13 @@ pub(crate) async fn repair_frodex_goal_supervisor_state_migration(
          "SELECT COUNT(*) FROM _sqlx_migrations WHERE version IN (33, 34) AND description = ?",
      )
      .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
@@ -83,7 +83,7 @@ index 2786d31fb1c6807b66415a9a20f155e785a956b7..18564375aebcdc4cb2824d6ba0740402
      let candidate_rows = sqlx::query(
          r#"
  SELECT version, description, success, checksum
-@@ -129,10 +125,9 @@ ORDER BY version
+@@ -133,10 +129,9 @@ ORDER BY version
          "#,
      )
      .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
@@ -95,7 +95,7 @@ index 2786d31fb1c6807b66415a9a20f155e785a956b7..18564375aebcdc4cb2824d6ba0740402
          return Ok(());
      }
      if candidate_rows.len() != 1 {
-@@ -149,8 +144,8 @@ ORDER BY version
+@@ -153,8 +148,8 @@ ORDER BY version
          );
      }
 
@@ -106,7 +106,7 @@ index 2786d31fb1c6807b66415a9a20f155e785a956b7..18564375aebcdc4cb2824d6ba0740402
 
      let result = sqlx::query(
          r#"
-@@ -164,13 +159,232 @@ WHERE version = ?
+@@ -168,13 +163,232 @@ WHERE version = ?
      .bind(version)
      .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_DESCRIPTION)
      .bind(FRODEX_GOAL_SUPERVISOR_MIGRATION_CHECKSUM.as_slice())
@@ -341,7 +341,7 @@ index 2786d31fb1c6807b66415a9a20f155e785a956b7..18564375aebcdc4cb2824d6ba0740402
      Ok(())
  }
 
-@@ -324,12 +538,48 @@ WHERE tbl_name = 'thread_goal_supervisor_state'
+@@ -328,12 +542,48 @@ WHERE tbl_name = 'thread_goal_supervisor_state'
      Ok(())
  }
 
@@ -391,7 +391,7 @@ index 2786d31fb1c6807b66415a9a20f155e785a956b7..18564375aebcdc4cb2824d6ba0740402
  ) -> Result<(), MigrateError> {
      match migrator
          .run_direct(/*target*/ None, conn, /*skip*/ false)
-@@ -346,22 +596,6 @@ pub(crate) async fn run_migrations(
+@@ -350,22 +600,6 @@ pub(crate) async fn run_migrations(
          .map(|row| (row.version, row.checksum))
          .collect();
 
@@ -1664,10 +1664,10 @@ index 72b16a17123104b8a0b7d5892a29a63f3860c841..af7543b75088918fc736b3a884f312f2
  async fn guardian_metadata_cleanup_preserves_custom_names_and_titles() {
      let sqlite_home = crate::runtime::test_support::unique_temp_dir();
 diff --git a/codex-rs/state/src/sqlite.rs b/codex-rs/state/src/sqlite.rs
-index 550af446bcfee2cfd28b4b7c3152ceed14713c93..e8cb6ee366a2dd130135e4fdccea73b1f601c5f5 100644
+index daa0ad7d29c6073e3f2ddeb8b66b299f380d5abc..66c76262681b6da1e2de8a73be10d6a0a620f2ba 100644
 --- a/codex-rs/state/src/sqlite.rs
 +++ b/codex-rs/state/src/sqlite.rs
-@@ -11,7 +11,9 @@
+@@ -12,7 +12,9 @@
  )]
 
  use crate::DbTelemetry;
@@ -1677,7 +1677,7 @@ index 550af446bcfee2cfd28b4b7c3152ceed14713c93..e8cb6ee366a2dd130135e4fdccea73b1
  use crate::migrations::run_migrations;
  use crate::runtime::recovery::RuntimeDbInitError;
  use crate::telemetry;
-@@ -22,13 +24,13 @@ use codex_utils_absolute_path::AbsolutePathBuf;
+@@ -23,13 +25,13 @@ use codex_utils_absolute_path::AbsolutePathBuf;
  use log::LevelFilter;
  use sqlx::ConnectOptions;
  use sqlx::Error;
@@ -1693,7 +1693,7 @@ index 550af446bcfee2cfd28b4b7c3152ceed14713c93..e8cb6ee366a2dd130135e4fdccea73b1
  use std::path::Path;
  use std::path::PathBuf;
  use std::pin::Pin;
-@@ -36,6 +38,7 @@ use std::sync::Arc;
+@@ -37,6 +39,7 @@ use std::sync::Arc;
  use std::time::Duration;
  use std::time::Instant;
  use tokio::sync::OnceCell;
@@ -1701,7 +1701,7 @@ index 550af446bcfee2cfd28b4b7c3152ceed14713c93..e8cb6ee366a2dd130135e4fdccea73b1
 
  mod busy_retry;
  mod connection;
-@@ -57,35 +60,137 @@ const MEMORIES_DB_FILENAME: &str = "memories_1.sqlite";
+@@ -61,35 +64,137 @@ const MEMORIES_DB_FILENAME: &str = "memories_1.sqlite";
  const QUEUE_DB_FILENAME: &str = "queue_1.sqlite";
  const STATE_DB_FILENAME: &str = "state_5.sqlite";
  const THREAD_HISTORY_DB_FILENAME: &str = "thread_history_1.sqlite";
@@ -1859,7 +1859,24 @@ index 550af446bcfee2cfd28b4b7c3152ceed14713c93..e8cb6ee366a2dd130135e4fdccea73b1
  }
 
  #[derive(Clone, Copy, Eq, PartialEq)]
-@@ -455,9 +560,22 @@ impl SqliteConfig {
+@@ -208,12 +313,15 @@ pub struct RuntimeDbPath {
+ }
+
+ async fn migrate(pool: &SqlitePool, migrator: &Migrator, kind: DbKind) -> anyhow::Result<()> {
++    if matches!(kind, DbKind::State) {
++        return migrate_state_database(pool, migrator).await;
++    }
+     // SQLx's SQLite migration lock is a no-op. Keep version checks and changes in
+     // one transaction, retrying from a fresh snapshot after a concurrent migration.
+     // A current schema needs only a read lock, including when opened on NFS.
+     retry_on_busy(|| async {
+         let mut transaction = pool.begin().await?;
+-        if let Err(error) = run_migrations(&mut transaction, migrator, kind).await {
++        if let Err(error) = run_migrations(&mut transaction, migrator).await {
+             transaction.rollback().await?;
+             return Err(error.into());
+         }
+@@ -521,9 +629,22 @@ impl SqliteConfig {
      ) -> anyhow::Result<SqlitePool> {
          let path = spec.path(self);
          let started = Instant::now();
@@ -1885,7 +1902,7 @@ index 550af446bcfee2cfd28b4b7c3152ceed14713c93..e8cb6ee366a2dd130135e4fdccea73b1
          telemetry::record_init_result(
              telemetry_override,
              spec.kind,
-@@ -469,24 +587,22 @@ impl SqliteConfig {
+@@ -535,13 +656,6 @@ impl SqliteConfig {
              RuntimeDbInitError::new(spec.label, "open", path.as_path(), source)
          })?;
          let started = Instant::now();
@@ -1896,32 +1913,6 @@ index 550af446bcfee2cfd28b4b7c3152ceed14713c93..e8cb6ee366a2dd130135e4fdccea73b1
 -        } else {
 -            None
 -        };
--        // SQLx's SQLite migration lock is a no-op. Keep version checks and changes in
--        // one transaction, retrying from a fresh snapshot after a concurrent migration.
--        // A current schema needs only a read lock, including when opened on NFS.
--        let migrate_result = retry_on_busy(|| async {
--            let mut transaction = pool.begin().await?;
--            if let Err(error) = run_migrations(&mut transaction, migrator, spec.kind).await {
--                transaction.rollback().await?;
--                return Err(error.into());
-+        let migrate_result = async {
-+            if matches!(spec.kind, DbKind::State) {
-+                migrate_state_database(&pool, migrator).await
-+            } else {
-+                // SQLx's SQLite migration lock is a no-op; retry from a fresh transaction.
-+                retry_on_busy(|| async {
-+                    let mut transaction = pool.begin().await?;
-+                    if let Err(error) = run_migrations(&mut transaction, migrator).await {
-+                        transaction.rollback().await?;
-+                        return Err(error.into());
-+                    }
-+                    transaction.commit().await.map_err(anyhow::Error::from)
-+                })
-+                .await
-             }
--            transaction.commit().await.map_err(anyhow::Error::from)
--        })
-+        }
-         .await;
+         let migrate_result = migrate(&pool, migrator, spec.kind).await;
          telemetry::record_init_result(
              telemetry_override,

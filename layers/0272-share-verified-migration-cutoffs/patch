@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index d82ed0c3d67c10efff8de68831ff0116fa5f73bc..883b02939a9fc2d910fe2dcd49c6126481b28f43 100644
+index 18e089f645bc360afae14ba0b8175c268b87f817..4198bc2ed0c0aa6980968950dc3cc0424518d6d8 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -180,6 +180,10 @@ pub use rollout_migration::RolloutMigrationReferenceDependency;
+@@ -185,6 +185,10 @@ pub use rollout_migration::RolloutMigrationReferenceDependency;
  pub use rollout_migration::RolloutMigrationReport;
  pub use rollout_migration::RolloutMigrationStatus;
 
@@ -13,7 +13,7 @@ index d82ed0c3d67c10efff8de68831ff0116fa5f73bc..883b02939a9fc2d910fe2dcd49c61264
  /// Local filesystem/SQLite-backed implementation of [`ThreadStore`].
  ///
  /// Local storage has two compatibility surfaces. Rollout JSONL files are the
-@@ -224,9 +228,12 @@ pub struct LocalThreadStore {
+@@ -229,9 +233,12 @@ pub struct LocalThreadStore {
          Arc<Mutex<HashMap<ThreadId, Arc<Mutex<Option<Arc<thread_history::UncertifiedItemScan>>>>>>>,
      /// Keep at most one temporary item database for overlapping history pages.
      overflow_history: Arc<Mutex<Option<Arc<thread_history::OverflowHistory>>>>,
@@ -27,7 +27,7 @@ index d82ed0c3d67c10efff8de68831ff0116fa5f73bc..883b02939a9fc2d910fe2dcd49c61264
      /// Coordinates first-request rollout conversion with thread-specific reads.
      rollout_migration_coordinator: Arc<rollout_migration::StartupMigrationCoordinator>,
  }
-@@ -500,6 +507,7 @@ impl LocalThreadStore {
+@@ -505,6 +512,7 @@ impl LocalThreadStore {
              projection_rebuild_gate: Arc::new(Mutex::new(())),
              uncertified_item_scans: Arc::new(Mutex::new(HashMap::new())),
              overflow_history: Arc::new(Mutex::new(None)),
@@ -35,7 +35,7 @@ index d82ed0c3d67c10efff8de68831ff0116fa5f73bc..883b02939a9fc2d910fe2dcd49c61264
              page_index_builds: Arc::default(),
              rollout_migration_coordinator: Arc::new(
                  rollout_migration::StartupMigrationCoordinator::default(),
-@@ -567,6 +575,25 @@ impl LocalThreadStore {
+@@ -572,6 +580,25 @@ impl LocalThreadStore {
          Ok(existing)
      }
 
@@ -61,7 +61,7 @@ index d82ed0c3d67c10efff8de68831ff0116fa5f73bc..883b02939a9fc2d910fe2dcd49c61264
      /// Returns whether the projected visible history can satisfy paginated reads.
      pub async fn has_history_projection(&self, thread_id: ThreadId) -> ThreadStoreResult<bool> {
          self.has_history_projection_with_verified_native_lineage(thread_id, None)
-@@ -1380,8 +1407,8 @@ impl LocalThreadStore {
+@@ -1394,8 +1421,8 @@ impl LocalThreadStore {
          git_info: Option<GitInfo>,
      ) -> ThreadStoreResult<(Option<chrono::DateTime<chrono::Utc>>, LocalWriterId)> {
          let thread_id = params.thread_id;
@@ -72,7 +72,7 @@ index d82ed0c3d67c10efff8de68831ff0116fa5f73bc..883b02939a9fc2d910fe2dcd49c61264
          let created_at = self
              .live_creation_timestamp(thread_id)
              .await
-@@ -1757,8 +1784,11 @@ impl LocalThreadStore {
+@@ -1788,8 +1815,11 @@ impl LocalThreadStore {
          &self,
          thread_id: ThreadId,
      ) -> ThreadStoreResult<()> {
@@ -159,13 +159,13 @@ index d5d09f0066a97a25fba23bfb8d6c1dc24307ee20..5de24ee6e16ee265d08b090401d0f627
              })
              .await
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index f10069fd267bbef6ffe7acae443a5ec99a10daef..647f7b4dbc594554a42d6ca25bc3c573e0985e06 100644
+index abc13e4638258620a01bfce1e8b823a3e70e14b4..e95a671ba48e64db9b3f39809817416e121dbcb7 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -58,9 +58,10 @@ pub(super) use turn_lookup::find_projected_turn;
+@@ -60,9 +60,10 @@ pub(super) use turn_lookup::find_projected_turn;
  pub(super) use turn_lookup::find_source_turn;
  pub(super) use turn_lookup::find_visible_turn;
- pub(super) use turn_lookup::first_user_preview;
+ pub(super) use turn_lookup::first_message_preview;
 +pub(super) use uncertified_items::OverflowHistory;
  pub(super) use uncertified_items::PreparedNativeLineageScan;
  pub(super) use uncertified_items::UncertifiedItemScan;
@@ -174,7 +174,7 @@ index f10069fd267bbef6ffe7acae443a5ec99a10daef..647f7b4dbc594554a42d6ca25bc3c573
  pub(super) use uncertified_items::has_current_cached_native_lineage;
  pub(super) use uncertified_items::native_replay_lineage;
  pub(super) use uncertified_items::prepare_native_lineage_scan;
-@@ -68,6 +69,7 @@ pub(super) use uncertified_items::prepared_native_lineage_is_current;
+@@ -70,6 +71,7 @@ pub(super) use uncertified_items::prepared_native_lineage_is_current;
  pub(super) use uncertified_items::publish_native_lineage_scan;
  pub(super) use uncertified_items::try_list_uncertified_turn_items;
  pub(super) use uncertified_items::verify_active_rollout_padding;
@@ -183,10 +183,10 @@ index f10069fd267bbef6ffe7acae443a5ec99a10daef..647f7b4dbc594554a42d6ca25bc3c573
 
  /// Request-scoped counters for source opens and migration decisions in history tests.
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index a6dd0949275ce6a47d5aaa8675c06c48baf28758..34780e17954d36f8f625365b1f60f3c2ac68c25c 100644
+index ab37e7e0f33a40d712c4390d09a5f0a90476802a..5bc75f4d930a04b650e002d503c1d91622448c7b 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -3780,6 +3780,216 @@ async fn same_owner_history_page_leaves_visible_prefix_validation_to_migration()
+@@ -3787,6 +3787,216 @@ async fn same_owner_history_page_leaves_visible_prefix_validation_to_migration()
      assert_eq!(item_ids(&items), ["item-0"]);
  }
 

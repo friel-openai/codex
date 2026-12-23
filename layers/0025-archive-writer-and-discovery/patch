@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 58268edb93698b5a359656ac06a3b93175154bd6..c6547ffd517b3e879ecba6e2ea2d103c7771895b 100644
+index 0ac2cf5ace341b7020b72343f03003b28cbc632a..21d2972703724c2958a1bec92c0af9ba1278ee04 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -2510,7 +2510,7 @@ impl ThreadRequestProcessor {
+@@ -2515,7 +2515,7 @@ impl ThreadRequestProcessor {
                          "archive failed for thread {thread_id}; prior archived identities were retired, but runtime shutdown reported an error: {cleanup_err}"
                      );
                  }
@@ -11,7 +11,7 @@ index 58268edb93698b5a359656ac06a3b93175154bd6..c6547ffd517b3e879ecba6e2ea2d103c
              }
          };
          let mut current_agent_ids_to_evict = already_archived_thread_ids;
-@@ -7392,6 +7392,28 @@ impl ThreadRequestProcessor {
+@@ -7420,6 +7420,28 @@ impl ThreadRequestProcessor {
          &self,
          stored_thread: &StoredThread,
      ) -> Result<(), JSONRPCErrorError> {
@@ -349,10 +349,10 @@ index b54365b2dd62c9a1ecc7fc9864d8140b00feaecc..bd9230d956217062583a97ed72d18ad0
      Ok(())
  }
 diff --git a/codex-rs/rollout/src/compression_tests.rs b/codex-rs/rollout/src/compression_tests.rs
-index e53ac994244cee8a31359134572e571419ce94b0..8ddf76a2d9e8bcfc50565d82da07003e2369526f 100644
+index 534a8a0e0c64e55ce5c7e4dc06e2e3c8187c8cc3..9481357044635b49dff175b12dbd654f72aa1632 100644
 --- a/codex-rs/rollout/src/compression_tests.rs
 +++ b/codex-rs/rollout/src/compression_tests.rs
-@@ -826,6 +826,7 @@ async fn worker_preserves_inherited_acl_through_append() -> anyhow::Result<()> {
+@@ -846,6 +846,7 @@ async fn worker_preserves_inherited_acl_through_append() -> anyhow::Result<()> {
  #[cfg(unix)]
  #[tokio::test]
  async fn worker_preserves_alternate_group_through_materialization() -> anyhow::Result<()> {
@@ -360,7 +360,7 @@ index e53ac994244cee8a31359134572e571419ce94b0..8ddf76a2d9e8bcfc50565d82da07003e
      use std::os::unix::fs::MetadataExt;
      use std::process::Command;
 
-@@ -844,34 +845,39 @@ async fn worker_preserves_alternate_group_through_materialization() -> anyhow::R
+@@ -864,34 +865,39 @@ async fn worker_preserves_alternate_group_through_materialization() -> anyhow::R
          .collect::<Result<Vec<_>, _>>()?;
      #[cfg(target_os = "linux")]
      let groups = {
@@ -411,7 +411,7 @@ index e53ac994244cee8a31359134572e571419ce94b0..8ddf76a2d9e8bcfc50565d82da07003e
      assert_eq!(fs::metadata(&path)?.gid(), group);
 
      worker::run(home.path().to_path_buf(), Startup).await?;
-@@ -1070,6 +1076,33 @@ async fn compression_preserves_read_only_rollout_permissions() -> anyhow::Result
+@@ -1090,6 +1096,33 @@ async fn compression_preserves_read_only_rollout_permissions() -> anyhow::Result
      Ok(())
  }
 
@@ -446,7 +446,7 @@ index e53ac994244cee8a31359134572e571419ce94b0..8ddf76a2d9e8bcfc50565d82da07003e
  async fn worker_skips_existing_compressed_archived_rollouts() -> anyhow::Result<()> {
      let home = TempDir::new()?;
 diff --git a/codex-rs/rollout/src/list.rs b/codex-rs/rollout/src/list.rs
-index 9486463dbb7638448928536e685cbf9ba56be179..5fdba437aa1b90e932d5ebd044c8cd4526d4718f 100644
+index b82c58f363c7654340049d5107519a3080f9eef3..214cfb2ff6e2ad1e040ecbb81d537283e8b0f78d 100644
 --- a/codex-rs/rollout/src/list.rs
 +++ b/codex-rs/rollout/src/list.rs
 @@ -1261,12 +1261,12 @@ async fn select_thread_candidates(
@@ -976,10 +976,10 @@ index 06c5330733b15d575fc99641ebe1006844e8b1ba..247c9cf657466ffa76d41075fbacd6e2
  mod tests {
      use std::time::Duration;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index c12394056227ae12f86b808a23d1537b5197c421..144b73fd37065b1cf5af25bbbe98cfdd9eac2f18 100644
+index 4d16f919f0c3eda98b986351328787a0edd4291d..ab6975bf67cf81087a60ca87d877c73dd3e55552 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1878,8 +1878,6 @@ impl ThreadStore for LocalThreadStore {
+@@ -1927,8 +1927,6 @@ impl ThreadStore for LocalThreadStore {
 
      fn archive_thread(&self, params: ArchiveThreadParams) -> ThreadStoreFuture<'_, ()> {
          Box::pin(async move {
@@ -988,7 +988,7 @@ index c12394056227ae12f86b808a23d1537b5197c421..144b73fd37065b1cf5af25bbbe98cfdd
              archive_thread::archive_threads(
                  self,
                  ArchiveThreadsParams {
-@@ -1896,12 +1894,7 @@ impl ThreadStore for LocalThreadStore {
+@@ -1945,12 +1943,7 @@ impl ThreadStore for LocalThreadStore {
          &self,
          params: ArchiveThreadsParams,
      ) -> ThreadStoreFuture<'_, Vec<ThreadId>> {

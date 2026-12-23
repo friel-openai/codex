@@ -27,7 +27,7 @@ index f71c6eca40875d49d5ff03b4f8da666d003a838f..3c513cb93849f665b4edc8a792ae6bb4
          session_registration(resolved)?;
          if resolved.mcp_servers.get().get(Self::SERVER)
 diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
-index ad299e0b56d0dc5ba1dbd7056f4b5d48fdb7214b..6c41296b17b04da5d14f6899c5eaabdb540a1962 100644
+index b30e4b674134c98c74a82f798a3b1390c09a4349..0a6a15a376b7432b2596f0d4dc3de0c719e7d654 100644
 --- a/codex-rs/core/src/session/config_refresh.rs
 +++ b/codex-rs/core/src/session/config_refresh.rs
 @@ -211,8 +211,11 @@ impl Session {
@@ -288,10 +288,10 @@ index c01475fa897b2ce1f94739baabcf1cff916032a3..1493b09e11d3af7e56050587ac1a1049
      assert_eq!(
          refreshed
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 52a498de9471b5bf7ff72dbeff85c8c23efa5b54..799273d5431587638eafc6dc8f1e9fd123ef5622 100644
+index 446ad9c41ddc72dfcf83979a392f8261af6ce39d..51e09b4769eddbf1606f5d46e7dbe6f957fd09ca 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
-@@ -558,6 +558,10 @@ impl Session {
+@@ -575,6 +575,10 @@ impl Session {
          use codex_protocol::mcp::McpServerConnectionStatus;
 
          const STALE: &str = "thread or policy changed during Desktop MCP attach; retry resume";
@@ -302,7 +302,7 @@ index 52a498de9471b5bf7ff72dbeff85c8c23efa5b54..799273d5431587638eafc6dc8f1e9fd1
          const UNAVAILABLE: &str =
              "Desktop MCP server could not be attached; check the local endpoint and retry resume";
          update.validate_reload(resolved)?;
-@@ -580,48 +584,87 @@ impl Session {
+@@ -597,48 +601,87 @@ impl Session {
          }) {
              return Err("Desktop MCP name is owned by another registration");
          }
@@ -417,7 +417,7 @@ index 52a498de9471b5bf7ff72dbeff85c8c23efa5b54..799273d5431587638eafc6dc8f1e9fd1
              update.validate_reload(&refreshed_owner)?;
              &refreshed_owner
          } else {
-@@ -629,16 +672,7 @@ impl Session {
+@@ -646,16 +689,7 @@ impl Session {
          };
          {
              let mut state = self.state.lock().await;
@@ -435,7 +435,7 @@ index 52a498de9471b5bf7ff72dbeff85c8c23efa5b54..799273d5431587638eafc6dc8f1e9fd1
              let active_policy = owner.config_layer_stack.cloud_config_binding();
              // The two bindings can share a lock. Hold only the fresh policy through publication.
              if active_policy.is_some_and(|policy| {
-@@ -658,8 +692,13 @@ impl Session {
+@@ -675,8 +709,13 @@ impl Session {
              }
              if !unchanged {
                  // Do not restore an older, more permissive registration if startup fails.
@@ -451,7 +451,7 @@ index 52a498de9471b5bf7ff72dbeff85c8c23efa5b54..799273d5431587638eafc6dc8f1e9fd1
                  runtime.invalidate_resource_caches();
              }
              // Reuse healthy connections. A failed ordinary HTTP startup is not reusable,
-@@ -692,9 +731,13 @@ impl Session {
+@@ -709,9 +748,13 @@ impl Session {
          } else if registration.is_some_and(|server| server.config().enabled) {
              return Err(UNAVAILABLE);
          }

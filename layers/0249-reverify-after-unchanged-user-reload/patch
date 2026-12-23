@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
-index e4ed37fedadf8cf5d0b2a7c8e1c9179b05343944..ad299e0b56d0dc5ba1dbd7056f4b5d48fdb7214b 100644
+index 00f4f88dc69571ecfe8f27c47024a00a1165f30a..b30e4b674134c98c74a82f798a3b1390c09a4349 100644
 --- a/codex-rs/core/src/session/config_refresh.rs
 +++ b/codex-rs/core/src/session/config_refresh.rs
 @@ -448,11 +448,17 @@ impl Session {
@@ -339,7 +339,7 @@ index bdadb9e01556bc4808005ece96b810d4e8ab566b..44271a51601a5edaf6bf0800f52186af
          | Interruption::ReplacedRegistration => {
              assert!(retry.is_err(), "a revoked selection cannot be reverified");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 1fbbc5ad4eadbcd5caf89793e69fbfafde197d7c..5537102fc62a46b9adea8850f4eb281569059962 100644
+index 5ccc1b58eebf5d730cbe551a58237c737be82c4b..05a21c783e892f2171078232a3085ab0c60c18a6 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -545,6 +545,8 @@ pub enum McpRefreshReason {

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index 162eb196b9dc3cdc6cd211838969b669e45acd67..db3672e935d756dac30479737ee4506e62372f13 100644
+index d53931a983329459ad4052727fc67101fe11527d..e140791696f8ca114ee97fc6fbddec9ecc429512 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -157,6 +157,15 @@ where
+@@ -163,6 +163,15 @@ where
  {
      compression::read_rollout_lines(path, /*exact*/ false, /*byte_limit*/ None, read).await
  }
@@ -19,10 +19,10 @@ index 162eb196b9dc3cdc6cd211838969b669e45acd67..db3672e935d756dac30479737ee4506e
  pub use seekable_reader::open_rollout_seekable_reader;
  pub use seekable_reader::open_rollout_seekable_reader_with_exact_path;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index b7562f0ba2057130c645a9268ba38449e67244e3..d82ed0c3d67c10efff8de68831ff0116fa5f73bc 100644
+index 5d0aa239f67f9f1a77d0ce37763767a0b28a021d..18e089f645bc360afae14ba0b8175c268b87f817 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -224,6 +224,9 @@ pub struct LocalThreadStore {
+@@ -229,6 +229,9 @@ pub struct LocalThreadStore {
          Arc<Mutex<HashMap<ThreadId, Arc<Mutex<Option<Arc<thread_history::UncertifiedItemScan>>>>>>>,
      /// Keep at most one temporary item database for overlapping history pages.
      overflow_history: Arc<Mutex<Option<Arc<thread_history::OverflowHistory>>>>,
@@ -32,7 +32,7 @@ index b7562f0ba2057130c645a9268ba38449e67244e3..d82ed0c3d67c10efff8de68831ff0116
      /// Coordinates first-request rollout conversion with thread-specific reads.
      rollout_migration_coordinator: Arc<rollout_migration::StartupMigrationCoordinator>,
  }
-@@ -497,6 +500,7 @@ impl LocalThreadStore {
+@@ -502,6 +505,7 @@ impl LocalThreadStore {
              projection_rebuild_gate: Arc::new(Mutex::new(())),
              uncertified_item_scans: Arc::new(Mutex::new(HashMap::new())),
              overflow_history: Arc::new(Mutex::new(None)),
@@ -41,7 +41,7 @@ index b7562f0ba2057130c645a9268ba38449e67244e3..d82ed0c3d67c10efff8de68831ff0116
                  rollout_migration::StartupMigrationCoordinator::default(),
              ),
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index c95cee1acb757b6138f9efe51e29ebdcb2b408d9..0c7d30542aaf69af3b3206cd38f35412fa01f31d 100644
+index 7d69cd6d1c64c6d4ad3dcda03bb58b9a4db0b3e6..b66c292c61857e74b2e1fa4a9b6ead7e597320f6 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
 @@ -131,19 +131,35 @@ impl RetrySourceStamp {
@@ -95,7 +95,7 @@ index c95cee1acb757b6138f9efe51e29ebdcb2b408d9..0c7d30542aaf69af3b3206cd38f35412
          let stamp = Self {
              len: metadata.len(),
              modified: metadata.modified().map_err(lineage_io_error)?,
-@@ -1618,11 +1634,21 @@ impl RolloutLineage {
+@@ -1641,11 +1657,21 @@ impl RolloutLineage {
      pub(super) async fn projection_source_stamps(
          &self,
      ) -> ThreadStoreResult<Vec<RetrySourceStamp>> {
@@ -225,10 +225,10 @@ index 5cb1e90b022db04ee1324c6ae8c93f4f390fb1c7..44dec78f3c72391b127651a5c622eac9
      async fn reference_and_subagent_history_do_not_get_coverage_certificates() {
          let home = tempfile::tempdir().unwrap();
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 0f7c5b3aa2bd7971b65e5245bdc95a8adfbe5b5a..a6dd0949275ce6a47d5aaa8675c06c48baf28758 100644
+index f11a9617329cb25b3549ed7a79456bd5d29d94fe..ab37e7e0f33a40d712c4390d09a5f0a90476802a 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -3780,6 +3780,123 @@ async fn same_owner_history_page_leaves_visible_prefix_validation_to_migration()
+@@ -3787,6 +3787,123 @@ async fn same_owner_history_page_leaves_visible_prefix_validation_to_migration()
      assert_eq!(item_ids(&items), ["item-0"]);
  }
 
@@ -353,10 +353,10 @@ index 0f7c5b3aa2bd7971b65e5245bdc95a8adfbe5b5a..a6dd0949275ce6a47d5aaa8675c06c48
  #[tokio::test]
  async fn same_owner_history_page_shares_one_cold_scan_and_preserves_warm_rows() {
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index f70f58dfbf906ae210a3526794a3024cea50be97..60df4952fdf842e6da64e7fe8f60d0663b2a5979 100644
+index a03cb39021028595b048a81419b50d82920cd3c6..217e7b05d250138e4ee6c596597f38de9e7aa179 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -101,7 +101,10 @@ pub(super) async fn certified_history_head(
+@@ -103,7 +103,10 @@ pub(super) async fn certified_history_head(
      }
      let lineage = certified_root_lineage(&walk, params.thread_id);
      let head = history_head_from_lineage(&mut transaction, &lineage, params).await?;
@@ -368,7 +368,7 @@ index f70f58dfbf906ae210a3526794a3024cea50be97..60df4952fdf842e6da64e7fe8f60d066
          return Ok(None);
      }
      transaction.commit().await.map_err(thread_history_error)?;
-@@ -148,7 +151,10 @@ pub(super) async fn page_certified_single_owner_turn_rows(
+@@ -150,7 +153,10 @@ pub(super) async fn page_certified_single_owner_turn_rows(
      let page = page_turn_rows_with_connection(&mut transaction, &lineage, params, options).await?;
      // An interrupted turn can have no prompt. The single-owner proof above
      // excludes fork boundaries with a summary inherited from a different owner.
@@ -380,7 +380,7 @@ index f70f58dfbf906ae210a3526794a3024cea50be97..60df4952fdf842e6da64e7fe8f60d066
          drop(transaction);
          return Ok(Some(LazyPage::Full(walk.resolve_full().await?)));
      }
-@@ -197,7 +203,10 @@ pub(super) async fn certified_full_turn_items(
+@@ -199,7 +205,10 @@ pub(super) async fn certified_full_turn_items(
              page.rows.into_iter().map(|row| row.item).collect(),
          );
      }
@@ -392,7 +392,7 @@ index f70f58dfbf906ae210a3526794a3024cea50be97..60df4952fdf842e6da64e7fe8f60d066
          return Ok(None);
      }
      transaction.commit().await.map_err(thread_history_error)?;
-@@ -296,7 +305,10 @@ pub(super) async fn page_certified_item_rows(
+@@ -298,7 +307,10 @@ pub(super) async fn page_certified_item_rows(
              }
          }
      }
@@ -404,7 +404,7 @@ index f70f58dfbf906ae210a3526794a3024cea50be97..60df4952fdf842e6da64e7fe8f60d066
          drop(transaction);
          return Ok(Some(LazyPage::Full(walk.resolve_full().await?)));
      }
-@@ -484,7 +496,9 @@ pub(super) async fn page_lazy_item_rows(
+@@ -486,7 +498,9 @@ pub(super) async fn page_lazy_item_rows(
          return Err(invalid_cursor("position outside thread lineage"));
      }
      if let Some(proof) = &certificate
@@ -415,7 +415,7 @@ index f70f58dfbf906ae210a3526794a3024cea50be97..60df4952fdf842e6da64e7fe8f60d066
      {
          drop(transaction);
          return Ok(LazyPage::Full(walk.resolve_full().await?));
-@@ -554,7 +568,10 @@ pub(super) async fn page_certified_ascending_item_rows(
+@@ -556,7 +570,10 @@ pub(super) async fn page_certified_ascending_item_rows(
      }
      let lineage = walk.snapshot();
      let page = page_item_rows_with_connection(&mut transaction, &lineage, params).await?;

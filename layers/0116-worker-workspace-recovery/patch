@@ -628,13 +628,13 @@ index 3f27af10aee55ef27bd3dc4bca7a56c215cd7926..d9fba8aeced0c8510fdbbb968e4fedc9
                  requests
                      .process_commands
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412cc5790159 100644
+index dc1924eccc26e95d19003f1067da75ed9c29b776..25154fff95326b77028bbc48fe7d50c5e2f757dc 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -27,8 +27,10 @@ use codex_protocol::capabilities::EnvironmentCapabilityRoots;
- use codex_protocol::capabilities::SelectedCapabilityRoot;
+@@ -28,8 +28,10 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
  use codex_protocol::error::CodexErr;
  use codex_protocol::error::Result as CodexResult;
+ use codex_protocol::items::MessageFileEnvironment;
 +use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
  use codex_protocol::models::PermissionProfile;
  use codex_protocol::models::PermissionProfileSnapshot;
@@ -642,7 +642,7 @@ index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412c
  use codex_protocol::protocol::AskForApproval;
  use codex_protocol::protocol::EnvironmentConfig;
  use codex_protocol::protocol::EnvironmentConfigState;
-@@ -514,6 +516,8 @@ pub(crate) struct InitialDefaultSecondary {
+@@ -545,6 +547,8 @@ pub(crate) struct InitialDefaultSecondary {
      // A reloaded session owns the authority transferred from its evicted predecessor.
      eviction_owner: Option<Arc<EvictionAuthorityOwner>>,
      inherited_config: Option<EnvironmentConfig>,
@@ -651,7 +651,7 @@ index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412c
      owns_registration_capture: bool,
  }
 
-@@ -546,6 +550,7 @@ impl InitialDefaultSecondary {
+@@ -577,6 +581,7 @@ impl InitialDefaultSecondary {
              eviction_transfers: AtomicUsize::new(0),
              eviction_owner: None,
              inherited_config,
@@ -659,7 +659,7 @@ index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412c
              owns_registration_capture: true,
          }
      }
-@@ -2875,6 +2880,8 @@ pub(crate) struct InheritedDefaultSecondary {
+@@ -3091,6 +3096,8 @@ pub(crate) struct InheritedDefaultSecondary {
      selection: TurnEnvironmentSelection,
      authority: CancellationToken,
      eviction_transfer: Option<Arc<EvictionAuthorityTransfer>>,
@@ -668,7 +668,7 @@ index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412c
  }
 
  /// Keeps a policy authority alive only while an eviction snapshot owns it.
-@@ -2927,6 +2934,7 @@ impl InheritedDefaultSecondary {
+@@ -3143,6 +3150,7 @@ impl InheritedDefaultSecondary {
              .unwrap_or_else(PoisonError::into_inner)
              .clone();
          Self {
@@ -676,7 +676,7 @@ index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412c
              original,
              selection,
              authority,
-@@ -2955,6 +2963,7 @@ impl InheritedDefaultSecondary {
+@@ -3171,6 +3179,7 @@ impl InheritedDefaultSecondary {
              owner,
          });
          Some(Self {
@@ -684,8 +684,8 @@ index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412c
              original,
              selection,
              authority,
-@@ -2963,6 +2972,77 @@ impl InheritedDefaultSecondary {
-     }
+@@ -3185,6 +3194,77 @@ fn message_file_path(path: &PathUri) -> Option<LegacyAppPathString> {
+     (native.to_inferred_path_uri().as_ref() == Some(path)).then_some(native)
  }
 
 +/// Restricts a built-in workspace profile to the grants present in both snapshots.
@@ -762,7 +762,7 @@ index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412c
  impl TurnEnvironmentSnapshot {
      pub(crate) fn registered_ids(&self) -> impl Iterator<Item = RegisteredEnvironmentId> + '_ {
          self.environments
-@@ -3011,10 +3091,11 @@ impl TurnEnvironmentSnapshot {
+@@ -3233,10 +3313,11 @@ impl TurnEnvironmentSnapshot {
          retained: &PermissionProfileSnapshot,
      ) {
          self.inherited_default_secondaries.retain_mut(|inherited| {
@@ -776,7 +776,7 @@ index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412c
                      .permission_profile()
                      .clone()
                      .materialize_project_roots_with_path_uris(&inherited.selection.workspace_roots)
-@@ -3023,8 +3104,24 @@ impl TurnEnvironmentSnapshot {
+@@ -3245,8 +3326,24 @@ impl TurnEnvironmentSnapshot {
                          .clone()
                          .materialize_project_roots_with_path_uris(
                              &inherited.selection.workspace_roots,
@@ -803,7 +803,7 @@ index e2c5194cbd338e69809424dde024b7308959d3f2..e8f686ae54eaa04b277c0650bf04412c
                  config.permission_profile = retained.clone();
                  true
              } else {
-@@ -3110,6 +3207,7 @@ impl TurnEnvironmentSnapshot {
+@@ -3332,6 +3429,7 @@ impl TurnEnvironmentSnapshot {
                      }),
                      Some(config.clone()),
                  );
@@ -839,10 +839,10 @@ index a6833214a2cc9753ca4d535b13196df5cfc510e5..8127a4ff5e25f0ef8b7dddf215b6c6b7
              .pending
              .lock()
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 962a630a275f4c686688c8d8d732636838706031..768f9149c962451b6876ce415596c0c409bd5c36 100644
+index 82476df696bb8d943205704805061827e1ff4c3f..b33a09612412cc4d6599233afe9d9c51a4761558 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -669,6 +669,132 @@ async fn deferred_secondary_retries_after_worker_root_mismatch() {
+@@ -696,6 +696,132 @@ async fn deferred_secondary_retries_after_worker_root_mismatch() {
      assert_eq!(existing.len(), 1);
  }
 
@@ -975,7 +975,7 @@ index 962a630a275f4c686688c8d8d732636838706031..768f9149c962451b6876ce415596c0c4
  #[tokio::test]
  async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
      let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
-@@ -812,13 +938,34 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+@@ -839,13 +965,34 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
      let environments =
          resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
      environments.update_configured_selections(&[local.clone(), rejection.clone()]);
@@ -1012,7 +1012,7 @@ index 962a630a275f4c686688c8d8d732636838706031..768f9149c962451b6876ce415596c0c4
      let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
          Arc::clone(&original),
      )];
-@@ -839,6 +986,10 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+@@ -866,6 +1013,10 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
          panic!("child must inherit verification eligibility");
      };
      assert!(!Arc::ptr_eq(child, &original));
@@ -1023,7 +1023,7 @@ index 962a630a275f4c686688c8d8d732636838706031..768f9149c962451b6876ce415596c0c4
      assert_eq!(
          child.inherited_config.as_ref(),
          match &admission.selection.config {
-@@ -881,6 +1032,10 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+@@ -908,6 +1059,10 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
      else {
          panic!("grandchild must inherit eligibility");
      };
@@ -1034,7 +1034,7 @@ index 962a630a275f4c686688c8d8d732636838706031..768f9149c962451b6876ce415596c0c4
      child_environments.update_selections(&[local.clone()]);
      let evicted = child_environments.snapshot_for_eviction(&child_defaults);
      assert_eq!(evicted.all_selections(), [local.clone(), rejection.clone()]);
-@@ -903,6 +1058,10 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+@@ -930,6 +1085,10 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
      else {
          panic!("eviction must retain eligibility after the turn grant ends");
      };
@@ -1045,7 +1045,7 @@ index 962a630a275f4c686688c8d8d732636838706031..768f9149c962451b6876ce415596c0c4
      assert!(
          !retained.revoked.is_cancelled(),
          "the resumed verifier must have fresh authority"
-@@ -1059,6 +1218,117 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
+@@ -1086,6 +1245,117 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
      assert_eq!(environments.snapshot_now().all_selections(), [local]);
  }
 

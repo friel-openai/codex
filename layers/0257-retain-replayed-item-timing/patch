@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server-protocol/src/protocol/thread_history.rs b/codex-rs/app-server-protocol/src/protocol/thread_history.rs
-index f5ec3833f5418814871ca8ef7f70a8a16de7caed..fdc6132c83064129934086915cbd868c1ec59e72 100644
+index 5220af7c06eda4d07cd68ac0b0020d4a88a5672f..6f9f3aa7d0f43d8d82db8c6c6bbf1e8b8d1c7681 100644
 --- a/codex-rs/app-server-protocol/src/protocol/thread_history.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/thread_history.rs
-@@ -498,12 +498,18 @@ impl ThreadHistoryBuilder {
+@@ -499,12 +499,18 @@ impl ThreadHistoryBuilder {
              } else {
                  self.upsert_item_in_turn_id(&payload.turn_id, item);
              }
@@ -28,10 +28,10 @@ index f5ec3833f5418814871ca8ef7f70a8a16de7caed..fdc6132c83064129934086915cbd868c
              event:
                  event @ (EventMsg::TurnStarted(_)
 diff --git a/codex-rs/app-server-protocol/src/protocol/thread_history_tests.rs b/codex-rs/app-server-protocol/src/protocol/thread_history_tests.rs
-index ea898193eb6f6a1624b2332d3530bc1d7636b10c..078df5c8b4f7a27ace8468b23fa2a27546dc2144 100644
+index ae55d3726f09841abf900e70ef6a0a5e42e5a36c..e88fdb32805d0825cd5dee0b5d12815b4013e10f 100644
 --- a/codex-rs/app-server-protocol/src/protocol/thread_history_tests.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/thread_history_tests.rs
-@@ -531,6 +531,42 @@ fn ignores_user_message_item_lifecycle_events() {
+@@ -565,6 +565,42 @@ fn ignores_user_message_item_lifecycle_events() {
      );
  }
 

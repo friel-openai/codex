@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 9611429398227214d371c1d2b2ff57421d7724ce..c9c359212520747eb7090964d198e860e37f71ff 100644
+index a044fe4f2c5950e60d924052a35a8a63243b8d5e..9233a1e85e448256bbaa90d5b102b76aac0de9c7 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4847,6 +4847,18 @@ impl ThreadRequestProcessor {
+@@ -4856,6 +4856,18 @@ impl ThreadRequestProcessor {
              .await
              .map_err(thread_read_view_error)?
          };
@@ -21,7 +21,7 @@ index 9611429398227214d371c1d2b2ff57421d7724ce..c9c359212520747eb7090964d198e860
          let has_live_running_thread = match loaded_thread.as_ref() {
              Some(thread) => matches!(thread.agent_status().await, AgentStatus::Running),
              None => false,
-@@ -5773,6 +5785,11 @@ impl ThreadRequestProcessor {
+@@ -5801,6 +5813,11 @@ impl ThreadRequestProcessor {
          // Reference expansion still validates ancestors; publication readers remain strict.
          let (active_lines, _, _) =
              codex_rollout::RolloutRecorder::load_rollout_lines(rollout_path).await?;
@@ -33,7 +33,7 @@ index 9611429398227214d371c1d2b2ff57421d7724ce..c9c359212520747eb7090964d198e860
          if matches!(sort_direction, SortDirection::Asc) && cursor.is_none() {
              return Ok(LegacyHistoryWindow {
                  items: codex_rollout::materialize_recent_rollout_lines_from(
-@@ -5948,7 +5965,7 @@ impl ThreadRequestProcessor {
+@@ -5976,7 +5993,7 @@ impl ThreadRequestProcessor {
              {
                  return Ok(LegacyHistoryWindow {
                      items,
@@ -927,28 +927,29 @@ index 0984e4a781dd2d1faee377376c4a73658f16473c..aa49b4e9d6d724ffe583f49fd9dad7c4
 
  #[tokio::test]
 diff --git a/codex-rs/thread-store/src/local/model_context.rs b/codex-rs/thread-store/src/local/model_context.rs
-index ef6c1b3b541561802328bb21622f3cda00b30c70..efe0715903001f51cfa52094e175b6c9469d8be4 100644
+index 62c61aab7258f4c276aad43bc856bf63f52dff6b..6800014bd6e582c4c2b697faef1f45ed4c393407 100644
 --- a/codex-rs/thread-store/src/local/model_context.rs
 +++ b/codex-rs/thread-store/src/local/model_context.rs
-@@ -184,7 +184,7 @@ pub(super) async fn load_from_rollout_path(
+@@ -182,7 +182,7 @@ pub(super) async fn load_from_rollout_path(
                  .await?;
              let mut items = lineage
                  .read_with_fallback(store, |lineage| {
--                    scan_model_context_from_lineage(lineage, session_meta.clone())
-+                    scan_model_context_with_source_validation(lineage, session_meta.clone())
+-                    scan_model_context_from_lineage(store.config.codex_home.as_path(), lineage, &session_meta)
++                    scan_model_context_with_source_validation(store.config.codex_home.as_path(), lineage, &session_meta)
                  })
                  .await?;
              items.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
-@@ -792,6 +792,48 @@ async fn scan_model_context_from_lineage(
-     }
+@@ -888,6 +888,49 @@ async fn scan_lineage<T: Send + 'static>(
+     })
  }
 
 +async fn scan_model_context_with_source_validation(
++    codex_home: &Path,
 +    lineage: RolloutLineage,
-+    session_meta: SessionMetaLine,
++    session_meta: &SessionMetaLine,
 +) -> ThreadStoreResult<Vec<RolloutItem>> {
 +    if session_meta.meta.history_base.is_none() && session_meta.meta.forked_from_id.is_none() {
-+        return scan_model_context_from_lineage(lineage, session_meta).await;
++        return scan_model_context_from_lineage(codex_home, lineage, session_meta).await;
 +    }
 +    let mut revisions = Vec::new();
 +    for segment in lineage.segments() {
@@ -963,7 +964,7 @@ index ef6c1b3b541561802328bb21622f3cda00b30c70..efe0715903001f51cfa52094e175b6c9
 +        revisions.push((segment.rollout_path.clone(), revision));
 +    }
 +    let reads = lineage.reads.clone();
-+    let items = scan_model_context_from_lineage(lineage, session_meta).await?;
++    let items = scan_model_context_from_lineage(codex_home, lineage, session_meta).await?;
 +    #[cfg(test)]
 +    if let Ok(pause) = TEST_INHERITED_SCAN_PAUSE.try_with(std::sync::Arc::clone) {
 +        pause.0.notify_one();
@@ -985,14 +986,14 @@ index ef6c1b3b541561802328bb21622f3cda00b30c70..efe0715903001f51cfa52094e175b6c9
 +    static TEST_INHERITED_SCAN_PAUSE: std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>;
 +}
 +
- fn scan_model_context_from_lineage_blocking(
+ #[allow(dead_code)]
+ async fn scan_loaded_model_context_from_lineage(
      lineage: &RolloutLineage,
-     session_meta: &SessionMetaLine,
 diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
-index 19fb723a3604a966bfbbecb6964cfdd7029ff99a..726f4d74a49d630df09d8f7b125abe94696c0c44 100644
+index 4d598295800d949172624b9038a814b6d905848b..ed17b2cf69649a763fc7a962db6c34e020b4717e 100644
 --- a/codex-rs/thread-store/src/local/model_context_tests.rs
 +++ b/codex-rs/thread-store/src/local/model_context_tests.rs
-@@ -1925,6 +1925,40 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
+@@ -2074,6 +2074,40 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
      }
  }
 
@@ -1034,10 +1035,10 @@ index 19fb723a3604a966bfbbecb6964cfdd7029ff99a..726f4d74a49d630df09d8f7b125abe94
      home: &Path,
  ) -> (ThreadId, PathBuf, PathBuf, HistoryPosition) {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 47973a00bb48342ffdcf8c70b44eb6753d55ee91..bdacd41a045031b414ba67d0e0a77673c53e55a0 100644
+index f7263840b07cbe7fe8cbb608300af45a90270f8a..b06bddc8a3400bd933d87fc86b1b46c567e53c23 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -13795,12 +13795,218 @@ async fn non_attached_rotated_pages_reject_missing_inherited_source() {
+@@ -13824,12 +13824,218 @@ async fn non_attached_rotated_pages_reject_missing_inherited_source() {
          ["last-turn", "first-turn", "older-turn", "parent-turn"]
      );
      fs::remove_file(hidden).unwrap();

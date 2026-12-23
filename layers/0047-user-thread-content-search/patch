@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/README.md b/codex-rs/app-server/README.md
-index 65e5ce82f618cf8dd38cf9e212bab0d2a4f1d32f..f09f6bbfd79d239af2b37a0119ea51c6200c9fc7 100644
+index fea4aa2c8dcee06456eae73a8aeb34080754dbff..48a79ff758340aa001c6381e5bfd3912a57599e1 100644
 --- a/codex-rs/app-server/README.md
 +++ b/codex-rs/app-server/README.md
-@@ -123,6 +123,10 @@ A single record can be large, so the response size in bytes varies.
+@@ -151,6 +151,10 @@ A single record can be large, so the response size in bytes varies.
  Pass `currentAccountOnly: true` on `thread/list` or `thread/search` to scope local
  discovery to the current ChatGPT login. Newly created threads record that discovery
  is account-scoped, and each recorded creator user or account ID must match.
@@ -38,7 +38,7 @@ index cf46f8b623cddadbcf5fb966cc1ae157215da299..1e1b9ff8558fbe573022e495139bea1a
          let patterns = Arc::clone(self.compiled_patterns()?);
          lines
 diff --git a/codex-rs/state/src/runtime/threads.rs b/codex-rs/state/src/runtime/threads.rs
-index 444dae69318b3fc623cea8332d90f3774c7269ab..30cba2a489aad0830052512d04176fffac6a0f6d 100644
+index bc3d11c0dc18f1403dbc14d0ee288565e9f0cdca..2093551a26faa5f7793dd05ae4abe8434d633a00 100644
 --- a/codex-rs/state/src/runtime/threads.rs
 +++ b/codex-rs/state/src/runtime/threads.rs
 @@ -819,7 +819,20 @@ ON CONFLICT(child_thread_id) DO NOTHING
@@ -92,7 +92,7 @@ index 444dae69318b3fc623cea8332d90f3774c7269ab..30cba2a489aad0830052512d04176fff
 
          let rows = builder.build().fetch_all(self.pool.as_ref()).await?;
          let mut items = Vec::with_capacity(rows.len());
-@@ -1803,11 +1823,28 @@ fn one_thread_id_from_rows(
+@@ -1814,11 +1834,28 @@ fn one_thread_id_from_rows(
      }
  }
 

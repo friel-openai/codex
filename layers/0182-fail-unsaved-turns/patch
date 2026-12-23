@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 333d8c3935b4645e93005a23425c9f7d10b333f9..bf2e0fb3114d012c0efe9aa457648662f4c78a09 100644
+index 2ae2b8d16ce40e53b2d5276ba3a4de79faf87d3c..139f49bcf7358603bff3897c8f6e5cee2b189231 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -4110,6 +4110,25 @@ impl Session {
+@@ -4136,6 +4136,25 @@ impl Session {
              ))
              .await;
          }
@@ -28,7 +28,7 @@ index 333d8c3935b4645e93005a23425c9f7d10b333f9..bf2e0fb3114d012c0efe9aa457648662
          self.maybe_publish_terminal_agent_result(turn_context, &legacy_source)
              .await;
          self.maybe_mirror_event_text_to_realtime(&legacy_source)
-@@ -4320,9 +4339,9 @@ impl Session {
+@@ -4354,9 +4373,9 @@ impl Session {
              .await;
      }
 
@@ -40,7 +40,7 @@ index 333d8c3935b4645e93005a23425c9f7d10b333f9..bf2e0fb3114d012c0efe9aa457648662
          persist: bool,
          metadata: Option<RolloutEventMetadata>,
          at_publication: impl FnOnce() -> T,
-@@ -4419,6 +4438,31 @@ impl Session {
+@@ -4453,6 +4472,31 @@ impl Session {
                  );
              }
          }
@@ -72,7 +72,7 @@ index 333d8c3935b4645e93005a23425c9f7d10b333f9..bf2e0fb3114d012c0efe9aa457648662
          // Freeze timing after awaited preparation. Host predicates and observers
          // run in the caller, outside both the history and timing locks.
          let captured = at_publication();
-@@ -6878,6 +6922,14 @@ impl Session {
+@@ -6913,6 +6957,14 @@ impl Session {
          Ok(true)
      }
 
@@ -102,10 +102,10 @@ index 127ae038c4228c3dca43a6d75b2fc7c035039033..d0cafc40bb0d003258fa708567f3e1d6
              Ok(()) => Ok(None),
              Err(error) => match error.details() {
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 2077bce8a81a71165e1ac5353026d43bdc03f985..c4aa30d248fab5f6e6a197cfeae748cc6df5c36d 100644
+index e4f3a3e0a45958d16fdf3cd888dc2f295c4bf61f..d71c2cb1140c52fee07b9a23dbc77a699578b23d 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -7150,6 +7150,19 @@ async fn open_thread_persistence(session: &mut Session) -> PathBuf {
+@@ -7155,6 +7155,19 @@ async fn open_thread_persistence(session: &mut Session) -> PathBuf {
  async fn open_thread_persistence_with_mode(
      session: &mut Session,
      persistence_mode: ThreadPersistenceMode,
@@ -125,7 +125,7 @@ index 2077bce8a81a71165e1ac5353026d43bdc03f985..c4aa30d248fab5f6e6a197cfeae748cc
  ) -> PathBuf {
      let config = session.get_config().await;
      let history_mode = session
-@@ -7206,6 +7219,73 @@ async fn open_thread_persistence_with_mode(
+@@ -7212,6 +7225,73 @@ async fn open_thread_persistence_with_mode(
          .expect("thread should have rollout path")
  }
 
@@ -200,12 +200,12 @@ index 2077bce8a81a71165e1ac5353026d43bdc03f985..c4aa30d248fab5f6e6a197cfeae748cc
      let rollout_path = open_thread_persistence(session).await;
      session
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 68260e5013a86d6b82393c0c3d13f8b073b46c40..c5917d75c9e688418318374163460911e293a6c0 100644
+index 13d611e27c51eb44016ce59b24bd86808e980d81..cc573456ccd61ec7f90acbcf9b13b8b79c2eb9ad 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
-@@ -541,7 +541,9 @@ impl Session {
+@@ -449,7 +449,9 @@ impl Session {
+         let session = Arc::clone(self);
          let ctx = Arc::clone(&turn_context);
-         let task_for_run = Arc::clone(&task);
          let task_cancellation_token = cancellation_token.child_token();
 -        self.bind_input_transcription(&turn_context, &task_cancellation_token);
 +        // Stop work on a failed history write without cancelling terminal error delivery.
@@ -214,49 +214,19 @@ index 68260e5013a86d6b82393c0c3d13f8b073b46c40..c5917d75c9e688418318374163460911
          // Task-owned turn spans keep a core-owned span open for the
          // full task lifecycle after the submission dispatch span ends.
          let reasoning_effort = turn_context.effective_reasoning_effort_for_tracing();
-@@ -567,13 +569,16 @@ impl Session {
-             let mut ctx_for_finish = Arc::clone(&ctx);
-             let mut _tool_result_capture = None;
-             let mut task_result = async {
-+                if let Some(error) = session.history_write_error() {
-+                    return Err(error);
-+                }
-                 let input = match host_admission {
-                     Some(provider) => admission::admit(
-                         &session,
-                         &ctx,
-                         task_kind,
-                         provider.as_ref(),
--                        &task_cancellation_token,
-+                        &execution,
-                     ).await?,
-                     None => task_input,
-                 };
-@@ -589,7 +594,7 @@ impl Session {
-                         Arc::clone(&session),
-                         ctx,
-                         input,
--                        task_cancellation_token.child_token(),
-+                        execution.child_token(),
-                     )
-                     .instrument(trace_span!("session_task.run"))
-                     .await
-@@ -628,9 +633,9 @@ impl Session {
-                     } else {
-                         RunTurnProviderStartup::Ready(None)
-                     };
--                    RegularTask::run_turns(Arc::clone(&session), Arc::clone(&ctx_for_finish), Vec::new(), requirements, provider_startup, task_cancellation_token.child_token()).await
-+                    RegularTask::run_turns(Arc::clone(&session), Arc::clone(&ctx_for_finish), Vec::new(), requirements, provider_startup, execution.child_token()).await
-                 } else {
--                    Arc::clone(&task_for_run).run_pending_input_continuation(Arc::clone(&session), Arc::clone(&ctx_for_finish), task_cancellation_token.child_token()).await
-+                    Arc::clone(&task_for_run).run_pending_input_continuation(Arc::clone(&session), Arc::clone(&ctx_for_finish), execution.child_token()).await
-                 };
-             }
+@@ -473,7 +475,7 @@ impl Session {
+         let span_link = codex_otel::SpanLink::capture(&task_span);
+         let task_future = async move {
+             session
+-                .run_task(ctx, task, task_input, task_cancellation_token)
++                .run_task(ctx, task, task_input, task_cancellation_token, execution)
+                 .await;
              done_clone.notify_waiters();
-@@ -642,7 +647,12 @@ impl Session {
-                 &turn_context,
-             );
          }
+@@ -488,7 +490,12 @@ impl Session {
+         self.services
+             .thread_extension_data
+             .insert_arc(turn_context.capture_current_model_info());
 -        let handle = tokio::spawn(storage_originator.scope(task_future));
 +        let session = Arc::clone(self);
 +        let handle = tokio::spawn(storage_originator.scope(async move {
@@ -267,7 +237,7 @@ index 68260e5013a86d6b82393c0c3d13f8b073b46c40..c5917d75c9e688418318374163460911
          let timer = turn_context
              .session_telemetry
              .start_timer(TURN_E2E_DURATION_METRIC, &[])
-@@ -733,7 +743,7 @@ impl Session {
+@@ -578,7 +585,7 @@ impl Session {
          self: &Arc<Self>,
          sub_id: String,
      ) {
@@ -276,7 +246,7 @@ index 68260e5013a86d6b82393c0c3d13f8b073b46c40..c5917d75c9e688418318374163460911
              return;
          }
 
-@@ -954,6 +964,26 @@ impl Session {
+@@ -799,6 +806,26 @@ impl Session {
          }
      }
 
@@ -303,7 +273,7 @@ index 68260e5013a86d6b82393c0c3d13f8b073b46c40..c5917d75c9e688418318374163460911
      /// Closes admission, or returns the regular turn's sampling state if a steer won the race.
      #[expect(
          clippy::await_holding_invalid_type,
-@@ -964,6 +994,10 @@ impl Session {
+@@ -809,6 +836,10 @@ impl Session {
          turn_context: Arc<TurnContext>,
          task_result: SessionTaskResult,
      ) -> TaskFinishAction {
@@ -311,10 +281,10 @@ index 68260e5013a86d6b82393c0c3d13f8b073b46c40..c5917d75c9e688418318374163460911
 +            Some(error) => Err(error),
 +            None => task_result,
 +        };
-         let successful = task_result.is_ok();
          let (regular_output, abort, task_error) = match task_result {
              Ok(output) => (output, None, None),
-@@ -1300,6 +1334,11 @@ impl Session {
+             Err(err) if ends_turn_as_interrupted(&err) => {
+@@ -1148,6 +1179,11 @@ impl Session {
          drop(outcome_handoff);
          // A parent interrupt must not let an idle contributor restart the child.
          if cleared_active_turn && !sampling_interrupted {
@@ -326,6 +296,52 @@ index 68260e5013a86d6b82393c0c3d13f8b073b46c40..c5917d75c9e688418318374163460911
              self.emit_thread_idle_lifecycle_if_idle(idle_cause).await;
          }
          // Private reviewers already queued or flushed the save before delivering the terminal event.
+diff --git a/codex-rs/core/src/tasks/worker.rs b/codex-rs/core/src/tasks/worker.rs
+index 0d560a9583767c593258194d7594703e07deae00..9928ed48331f707dc491877e079ccc12d8237919 100644
+--- a/codex-rs/core/src/tasks/worker.rs
++++ b/codex-rs/core/src/tasks/worker.rs
+@@ -29,10 +29,14 @@ impl Session {
+         task: T,
+         task_input: Vec<TurnInput>,
+         task_cancellation_token: CancellationToken,
++        execution: CancellationToken,
+     ) {
+         let task_kind = task.kind();
+         let mut _tool_result_capture = None;
+         let mut task_result = async {
++            if let Some(error) = self.history_write_error() {
++                return Err(error);
++            }
+             let mut on_admitted = || {
+                 if task_kind == TaskKind::Regular
+                     && self.services.executed_tool_calls.captures_result_bodies()
+@@ -55,7 +59,7 @@ impl Session {
+                 Some(provider) => {
+                     announce.await;
+                     let input =
+-                        admission::admit(self, &ctx, provider, &task_cancellation_token).await?;
++                        admission::admit(self, &ctx, provider, &execution).await?;
+                     on_admitted();
+                     input
+                 }
+@@ -69,7 +73,7 @@ impl Session {
+                 Arc::clone(self),
+                 Arc::clone(&ctx),
+                 input,
+-                task_cancellation_token.child_token(),
++                execution.child_token(),
+             ));
+             run.instrument(trace_span!("session_task.run")).await
+         }
+@@ -104,7 +108,7 @@ impl Session {
+                 Arc::clone(self),
+                 Arc::clone(&ctx),
+                 requirements,
+-                task_cancellation_token.child_token(),
++                execution.child_token(),
+             )
+             .await;
+         }
 diff --git a/codex-rs/thread-store/src/live_thread.rs b/codex-rs/thread-store/src/live_thread.rs
 index 9c02da76aae967890de4a42d5e2c9aa9bcb5d9da..b4a619e93faeafb1be08b27a6fe266846e2eb394 100644
 --- a/codex-rs/thread-store/src/live_thread.rs
@@ -390,10 +406,10 @@ index 9c02da76aae967890de4a42d5e2c9aa9bcb5d9da..b4a619e93faeafb1be08b27a6fe26684
 
      pub async fn load_history(
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index bc4ff8914d664144ede9d24db63186a5a20c55d7..663af226194f57392797b4a888188c45fda29075 100644
+index 469aaf619e32b9ad3d674c8b4e0a6d2be1e0289e..ec68f8dbefaa8d2acc3981669b301d8eb4a4048d 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
-@@ -101,8 +101,7 @@ pub(super) async fn create_thread(
+@@ -100,8 +100,7 @@ pub(super) async fn create_thread(
              return Err(error);
          }
      }
@@ -467,10 +483,10 @@ index bc4ff8914d664144ede9d24db63186a5a20c55d7..663af226194f57392797b4a888188c45
      recorder: &RolloutRecorder,
      write: RolloutWriteOp,
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 1b9a966040e478fc4e423db76cd775f7bea3dcf3..681ff9c6701e357a06a833c054db9e2aac295e5e 100644
+index 83c8e4f9e5b7509044830e74c331d2b1e57d54d2..d9df5b1a823b28c5f68816ecfb129b7a0cded4ea 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -231,7 +231,12 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
+@@ -236,7 +236,12 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
  type WriterLockGuard = Arc<codex_rollout::WriterLockGuard>;
 
  /// Identifies one local writer across segment rotations without keeping it open.
@@ -484,7 +500,7 @@ index 1b9a966040e478fc4e423db76cd775f7bea3dcf3..681ff9c6701e357a06a833c054db9e2a
 
  fn writer_lock_error(error: std::io::Error) -> ThreadStoreError {
      if error.kind() == std::io::ErrorKind::WouldBlock {
-@@ -252,8 +257,8 @@ struct LiveRecorderEntry {
+@@ -257,8 +262,8 @@ struct LiveRecorderEntry {
      /// Segment rotation installs this before shutting down the previous recorder so cancellation
      /// or a transient post-commit reopen failure cannot reuse a recorder whose task has exited.
      recovery: Option<LiveRecorderRecovery>,
@@ -495,7 +511,7 @@ index 1b9a966040e478fc4e423db76cd775f7bea3dcf3..681ff9c6701e357a06a833c054db9e2a
      // Rollout projection rows are keyed by immutable rollout ID, not the stable thread ID used
      // to find this live writer.
      rollout_id: ThreadId,
-@@ -279,13 +284,18 @@ struct LiveRecorderEntry {
+@@ -284,13 +289,18 @@ struct LiveRecorderEntry {
 
  impl LiveRecorderEntry {
      fn check_writer_failure(&self) -> ThreadStoreResult<()> {
@@ -515,7 +531,7 @@ index 1b9a966040e478fc4e423db76cd775f7bea3dcf3..681ff9c6701e357a06a833c054db9e2a
              .map_err(|error| ThreadStoreError::Internal {
                  message: error.to_string(),
              })
-@@ -1547,16 +1557,20 @@ impl LocalThreadStore {
+@@ -1561,16 +1571,20 @@ impl LocalThreadStore {
          history_mode: ThreadHistoryMode,
          writer_lock: WriterLockGuard,
          persistence_mode: ThreadPersistenceMode,
@@ -538,7 +554,7 @@ index 1b9a966040e478fc4e423db76cd775f7bea3dcf3..681ff9c6701e357a06a833c054db9e2a
                      rollout_id,
                      history_mode,
                      writer_lock,
-@@ -1566,7 +1580,7 @@ impl LocalThreadStore {
+@@ -1580,7 +1594,7 @@ impl LocalThreadStore {
                      legacy_history_projection_enabled: true,
                      legacy_history_builder_needs_rebuild: false,
                  });
@@ -548,10 +564,10 @@ index 1b9a966040e478fc4e423db76cd775f7bea3dcf3..681ff9c6701e357a06a833c054db9e2a
          }
      }
 diff --git a/codex-rs/thread-store/src/local/pending_thread_metadata_tests.rs b/codex-rs/thread-store/src/local/pending_thread_metadata_tests.rs
-index 3818d26ab319d2e5df953ff83636b61a06f9d1fb..ae9197e73c41d293df1a08cf9d8e76b3c87c0cb9 100644
+index 919df7364d6abde321a1b3721481d8823031f5b9..190dd332955e9eacada4adbb159b18bd756a3688 100644
 --- a/codex-rs/thread-store/src/local/pending_thread_metadata_tests.rs
 +++ b/codex-rs/thread-store/src/local/pending_thread_metadata_tests.rs
-@@ -94,6 +94,7 @@ async fn paginated_metadata_write_failure_stays_pending_until_retry() {
+@@ -95,6 +95,7 @@ async fn paginated_metadata_write_failure_stays_pending_until_retry() {
          .await
          .expect_err("failed index writes must remain pending");
      assert!(error.to_string().contains("metadata write rejected"));

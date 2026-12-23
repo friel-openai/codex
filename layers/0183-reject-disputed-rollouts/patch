@@ -19,10 +19,10 @@ index 384e268f7917b9dff37798dfcf70b22837ce72c5..4b5d13bd4e5a29ea745aef1066059fcd
          return Err(io::Error::new(
              io::ErrorKind::InvalidData,
 diff --git a/codex-rs/rollout/src/recorder_tests.rs b/codex-rs/rollout/src/recorder_tests.rs
-index 6c193540cb9f1c0a3ffae9ea88a22a5646b7843f..5cad1a7b898996aa1b451eb9672806f5cb85b2c7 100644
+index c7ed834a40ecf7724d18ec9fe1e478aa266d495c..de48177902b4f65573f9cb510ad497efe06a35e8 100644
 --- a/codex-rs/rollout/src/recorder_tests.rs
 +++ b/codex-rs/rollout/src/recorder_tests.rs
-@@ -1846,7 +1846,7 @@ async fn ahead_checkpoint_preserves_plain_and_compressed_rollouts() -> std::io::
+@@ -2036,7 +2036,7 @@ async fn ahead_checkpoint_preserves_plain_and_compressed_rollouts() -> std::io::
              fs::write(source, &compressed)?;
          }
          let before = fs::read(source)?;
@@ -32,10 +32,10 @@ index 6c193540cb9f1c0a3ffae9ea88a22a5646b7843f..5cad1a7b898996aa1b451eb9672806f5
                  thread_id,
                  end_byte_offset,
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index 663af226194f57392797b4a888188c45fda29075..448a2d5f76e267746c5bb525fdb3c239a886ba30 100644
+index ec68f8dbefaa8d2acc3981669b301d8eb4a4048d..d533bc2316727f24fecad0f4da41a9e2c2982de7 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
-@@ -307,13 +307,7 @@ pub(super) async fn resume_thread(
+@@ -306,13 +306,7 @@ pub(super) async fn resume_thread(
      let checkpoint = if matches!(history_mode, ThreadHistoryMode::Paginated) {
          let rollout_id =
              codex_rollout::rollout_id_from_path(&rollout_path).unwrap_or(params.thread_id);
@@ -72,10 +72,10 @@ index 663af226194f57392797b4a888188c45fda29075..448a2d5f76e267746c5bb525fdb3c239
  /// The caller must retain writer ownership while consuming the checked selection.
  pub(super) async fn require_selected_rollout_path(
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index 10507573ae79cda9260b1cfd069d93570557302a..c95cee1acb757b6138f9efe51e29ebdcb2b408d9 100644
+index 7b91bc1805cea3c2f7d491b43fdc049d7764bf9a..7d69cd6d1c64c6d4ad3dcda03bb58b9a4db0b3e6 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
-@@ -2925,7 +2925,7 @@ pub(super) async fn exact_byte_offset_for_ordinal(
+@@ -2948,7 +2948,7 @@ pub(super) async fn exact_byte_offset_for_ordinal(
      result
  }
 
@@ -361,10 +361,10 @@ index cc9b6bb53c499c00efd40b88b68717ef71ea6d7a..71f05d9a6ba7f0e97d0836eb8eaa82d8
 +    assert_eq!(std::fs::read(&path).unwrap(), b"prefix");
 +}
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index b5417db00934b25d2cf5e5d48711ea69d194a703..7a9cd96a220da7b17c0db9ab9775900ba425f43a 100644
+index c0d4385ca81c562f109e2aa68c6f3e90efe9d8a0..4387e86595bc1d90f3045f071cc4a4d9f0a1a373 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -2925,13 +2925,7 @@ async fn latest_fork_reads_frozen_ancestor_cutoff_owned_by_another_store() {
+@@ -2937,13 +2937,7 @@ async fn latest_fork_reads_frozen_ancestor_cutoff_owned_by_another_store() {
      };
      // Older forks recorded this boundary only in the leading RolloutReference.
      meta.meta.history_base = None;
@@ -379,7 +379,7 @@ index b5417db00934b25d2cf5e5d48711ea69d194a703..7a9cd96a220da7b17c0db9ab9775900b
      let middle = parent_store
          .freeze_thread_segment(middle_id, FreezeRolloutSegmentParams::snapshot())
          .await
-@@ -4705,12 +4699,19 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
+@@ -4719,12 +4713,19 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
              store.rebuild_history_projection(thread_id).await,
              Err(crate::ThreadStoreError::Conflict { .. })
          ));
@@ -404,7 +404,7 @@ index b5417db00934b25d2cf5e5d48711ea69d194a703..7a9cd96a220da7b17c0db9ab9775900b
      assert_eq!(
          store
              .rebuild_history_projection(thread_id)
-@@ -7843,6 +7844,20 @@ SELECT
+@@ -7937,6 +7938,20 @@ SELECT
      assert_eq!(counts, (0, 0, 0));
  }
 
@@ -425,7 +425,7 @@ index b5417db00934b25d2cf5e5d48711ea69d194a703..7a9cd96a220da7b17c0db9ab9775900b
  async fn projection_store(codex_home: &Path) -> LocalThreadStore {
      let config = test_config(codex_home);
      let state_db = codex_state::StateRuntime::init(
-@@ -8375,12 +8390,7 @@ async fn paginated_fork_reads_compressed_legacy_reference_without_materializing(
+@@ -8478,12 +8493,7 @@ async fn paginated_fork_reads_compressed_legacy_reference_without_materializing(
          panic!("source must start with metadata");
      };
      meta.meta.history_base = None;

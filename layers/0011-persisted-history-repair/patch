@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index e3bc5644a167b1e9356c72f4cd3efb7245d1a908..c59a094588e3117d030537a35e8323a237540844 100644
+index 962b6b73d925dc83219adcbc4399562a39512f65..603d0087594f6ce3bb56520a5e37f5caa208574b 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -5436,6 +5436,7 @@ dependencies = [
+@@ -5446,6 +5446,7 @@ dependencies = [
  name = "codex-thread-store"
  version = "0.0.0"
  dependencies = [
@@ -649,7 +649,7 @@ index ab5f95cb63a781674ebe23ca21e72f44a9f6b326..46f94e6fa996fc45ce2bf9a171264216
      Ok(())
  }
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 8f5f3b6b0cc74303ca564a8ed372a45dc6a5b2c3..949e6bc1c50ca11b34ee543c0da8e3f334cca0d0 100644
+index 766581e438706ae54985b3a6ddda20fd92b54515..7e9dc8bd2078f06eaf277d842840d44646d30233 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -502,6 +502,7 @@ async fn goal_supervisor_helper_uses_full_history_fork_without_spawn_call_id() {
@@ -750,7 +750,7 @@ index 8f5f3b6b0cc74303ca564a8ed372a45dc6a5b2c3..949e6bc1c50ca11b34ee543c0da8e3f3
          "role prompt should not be duplicated in the user assignment"
      );
 
-@@ -8687,18 +8656,70 @@ async fn resume_agent_from_rollout_reads_archived_rollout_path() {
+@@ -8690,18 +8659,70 @@ async fn resume_agent_from_rollout_reads_archived_rollout_path() {
          .await
          .expect("child thread should archive");
 
@@ -822,7 +822,7 @@ index 8f5f3b6b0cc74303ca564a8ed372a45dc6a5b2c3..949e6bc1c50ca11b34ee543c0da8e3f3
  }
 
  #[test_case::test_case(vec!["child-plugin".to_string()]; "saved disabled plugin")]
-@@ -11221,18 +11242,52 @@ while True:
+@@ -11224,18 +11245,52 @@ while True:
      );
      let parent_tool_signatures = request_tool_signatures(&parent_body);
      let child_tool_signatures = request_tool_signatures(&child_body);
@@ -877,7 +877,7 @@ index 8f5f3b6b0cc74303ca564a8ed372a45dc6a5b2c3..949e6bc1c50ca11b34ee543c0da8e3f3
      );
      assert!(
          parent_tool_signatures.is_disjoint(&supervisor_tool_signatures),
-@@ -11243,13 +11298,8 @@ while True:
+@@ -11246,13 +11301,8 @@ while True:
          "the exact goal supervisor helper must expose the supervisor tools: tools={child_tool_signatures:#?}"
      );
      for expected_tool in [
@@ -925,72 +925,10 @@ index 30535da3956906f0df0abbe813fb30903f34652e..67d90019bfdb04158431fa46dfb9694c
  tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
  uuid = { workspace = true }
 diff --git a/codex-rs/thread-store/src/local/delete_thread.rs b/codex-rs/thread-store/src/local/delete_thread.rs
-index 2f4c352da56bff77a218fef2a32aec7b38ccab24..65d30548e07cd467f3de649e40ebd6c6e48652ca 100644
+index 9df84774178f80eda18f7882ab8b9308fe4061c0..7c8fff4e307c7a9fd4a0f3b909019625fbbe8446 100644
 --- a/codex-rs/thread-store/src/local/delete_thread.rs
 +++ b/codex-rs/thread-store/src/local/delete_thread.rs
-@@ -101,13 +101,22 @@ pub(super) async fn delete_thread(
-     let owned_rollouts = owned_rollouts_for_thread(store, thread_id).await?;
-     let reference_index = scan_reference_index(store).await?;
-     check_attached_children(&reference_index, &[thread_id])?;
--    if owned_rollouts
-+    let targeted_rollout_ids = owned_rollouts
-         .iter()
-         .map(|rollout| rollout.rollout_id)
--        .collect::<HashSet<_>>()
--        .into_iter()
--        .any(|rollout_id| reference_index.reference_count(rollout_id) > 0)
--    {
-+        .collect::<HashSet<_>>();
-+    let internal_reference_counts = internal_reference_counts(
-+        &reference_index,
-+        &targeted_rollout_ids,
-+        targeted_rollout_ids.iter().copied(),
-+    );
-+    if targeted_rollout_ids.into_iter().any(|rollout_id| {
-+        reference_index.reference_count(rollout_id)
-+            > internal_reference_counts
-+                .get(&rollout_id)
-+                .copied()
-+                .unwrap_or_default()
-+    }) {
-         return Err(referenced_thread_error(thread_id));
-     }
-     if let Some(cleanup) = &store.thread_data_cleanup {
-@@ -191,26 +200,13 @@ where
-     check_attached_children(&reference_index, &lock_thread_ids)?;
-     // References from children in this delete set are removed by the same request, so only
-     // references from children outside the set should block it.
--    let mut internal_reference_counts = HashMap::new();
--    for child_rollouts in owned_rollouts_by_thread.values() {
--        let child_rollout_ids = child_rollouts
--            .iter()
--            .map(|rollout| rollout.rollout_id)
--            .collect::<HashSet<_>>();
--        for child_rollout_id in child_rollout_ids {
--            if let Some(direct_references) = reference_index.direct_references(child_rollout_id) {
--                for referenced_rollout_id in direct_references {
--                    if *referenced_rollout_id != child_rollout_id
--                        && targeted_rollout_ids.contains(referenced_rollout_id)
--                    {
--                        *internal_reference_counts
--                            .entry(*referenced_rollout_id)
--                            .or_default() += 1;
--                    }
--                }
--            }
--        }
--    }
-+    let child_rollout_ids = owned_rollouts_by_thread
-+        .values()
-+        .flatten()
-+        .map(|rollout| rollout.rollout_id)
-+        .collect::<HashSet<_>>();
-+    let internal_reference_counts =
-+        internal_reference_counts(&reference_index, &targeted_rollout_ids, child_rollout_ids);
-     for thread_id in &thread_ids {
-         let rollout_ids = owned_rollouts_by_thread
-             .get(thread_id)
-@@ -301,6 +297,27 @@ pub(super) async fn delete_state_rows(
+@@ -352,6 +352,27 @@ pub(super) async fn delete_state_rows(
          })
  }
 
@@ -1018,26 +956,6 @@ index 2f4c352da56bff77a218fef2a32aec7b38ccab24..65d30548e07cd467f3de649e40ebd6c6
  async fn scan_reference_index(
      store: &LocalThreadStore,
  ) -> ThreadStoreResult<RolloutReferenceIndex> {
-@@ -1392,9 +1409,16 @@ mod tests {
-         let sibling_link = imported_path.with_extension("jsonl.zst");
-         symlink(&outside_sibling, &sibling_link).expect("link outside sibling");
-         let store = LocalThreadStore::new(config, Some(state_db));
--        super::super::thread_history::apply_projection(&store, thread_id, 0, 0, 0, Vec::new())
--            .await
--            .expect("seed projection");
-+        super::super::thread_history::apply_projection(
-+            &store,
-+            thread_id,
-+            /*start_offset*/ 0,
-+            /*next_offset*/ 0,
-+            /*initial_ordinal*/ 0,
-+            Vec::new(),
-+        )
-+        .await
-+        .expect("seed projection");
-
-         let error = store
-             .delete_thread(DeleteThreadParams { thread_id })
 diff --git a/codex-rs/thread-store/src/local/goal_supervisor_history_repair.rs b/codex-rs/thread-store/src/local/goal_supervisor_history_repair.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..af1b45cefab963dcbed25c24ff20b3f1b654f991
@@ -5461,10 +5379,10 @@ index aa2b822fc97baa2df34e0fb806a91b86904c4d55..3cbce91918546639a5ae1e59427efeba
          codex_rollout::SESSIONS_SUBDIR,
          codex_rollout::ARCHIVED_SESSIONS_SUBDIR,
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index 511f6cbbb2315d30ae1f9044043543a1a8796f3f..cf6a26c2c46814577755a14d4d202b1c2f463321 100644
+index 315cccd0ff1e327f813e8011a0e1ffd62f72c200..388ba42651079dde128aa1c4f4b8d0759fc56d59 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
-@@ -120,9 +120,11 @@ pub(super) async fn resume_thread(
+@@ -119,9 +119,11 @@ pub(super) async fn resume_thread(
      store: &LocalThreadStore,
      params: ResumeThreadParams,
  ) -> ThreadStoreResult<Arc<Vec<RolloutItem>>> {
@@ -5478,7 +5396,7 @@ index 511f6cbbb2315d30ae1f9044043543a1a8796f3f..cf6a26c2c46814577755a14d4d202b1c
      let has_requested_path = params.rollout_path.is_some();
      let has_supplied_history = params.history.is_some();
      let rollout_path = match params.rollout_path {
-@@ -173,6 +175,53 @@ pub(super) async fn resume_thread(
+@@ -172,6 +174,53 @@ pub(super) async fn resume_thread(
              });
          }
      }
@@ -5559,7 +5477,7 @@ index 511f6cbbb2315d30ae1f9044043543a1a8796f3f..cf6a26c2c46814577755a14d4d202b1c
          && let Some(entry) = store.live_recorders.lock().await.get_mut(&params.thread_id)
      {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index e61329143e7a183a01011793398d2af0729de234..d15a838ecec5e56229d01ee720f3706999c5e0b5 100644
+index 8d3b5f89981a9dd09c608e72b9522191da55be9a..d6d1423a3df45085e5cfa60a85158325c1e4b162 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -1,6 +1,10 @@
@@ -5573,7 +5491,7 @@ index e61329143e7a183a01011793398d2af0729de234..d15a838ecec5e56229d01ee720f37069
  mod helpers;
  mod history_revision;
  mod list_threads;
-@@ -237,19 +241,39 @@ struct LiveRecorderRecovery {
+@@ -242,19 +246,39 @@ struct LiveRecorderRecovery {
  /// stable thread-ID order. A same-store live recorder already owns its cross-process lock, so its
  /// entry supplies that half of the reservation until the in-process mutex is released.
  struct RolloutWriterReservation {
@@ -5617,7 +5535,7 @@ index e61329143e7a183a01011793398d2af0729de234..d15a838ecec5e56229d01ee720f37069
      }
  }
 
-@@ -536,13 +560,59 @@ impl LocalThreadStore {
+@@ -550,13 +574,59 @@ impl LocalThreadStore {
          Ok(Some(recorder.rollout_path().to_path_buf()))
      }
 
@@ -5678,7 +5596,7 @@ index e61329143e7a183a01011793398d2af0729de234..d15a838ecec5e56229d01ee720f37069
      }
 
      /// Freezes a thread only while the expected physical rollout remains selected.
-@@ -552,13 +622,50 @@ impl LocalThreadStore {
+@@ -566,13 +636,50 @@ impl LocalThreadStore {
          expected_rollout_id: codex_protocol::RolloutId,
          params: FreezeRolloutSegmentParams,
      ) -> ThreadStoreResult<FrozenRolloutSegment> {
@@ -5733,7 +5651,7 @@ index e61329143e7a183a01011793398d2af0729de234..d15a838ecec5e56229d01ee720f37069
      }
 
      /// Freezes a paginated fork without reading history excluded from its response.
-@@ -779,18 +886,20 @@ impl LocalThreadStore {
+@@ -793,18 +900,20 @@ impl LocalThreadStore {
          thread_ids.dedup();
          let mut in_process_guards = Vec::with_capacity(thread_ids.len());
          for &thread_id in &thread_ids {
@@ -5759,7 +5677,7 @@ index e61329143e7a183a01011793398d2af0729de234..d15a838ecec5e56229d01ee720f37069
          })
      }
 
-@@ -1666,7 +1775,7 @@ mod tests {
+@@ -1701,7 +1810,7 @@ mod tests {
              .expect("recover recorder");
          drop(store);
 
@@ -5768,7 +5686,7 @@ index e61329143e7a183a01011793398d2af0729de234..d15a838ecec5e56229d01ee720f37069
          assert!(
              matches!(locks.acquire(thread_id), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
          );
-@@ -2687,7 +2796,7 @@ mod tests {
+@@ -2726,7 +2835,7 @@ mod tests {
              drop(recorder);
 
              // Reacquire before yielding: shutdown must await the task, not merely drop its entry.
@@ -5778,10 +5696,10 @@ index e61329143e7a183a01011793398d2af0729de234..d15a838ecec5e56229d01ee720f37069
                  .acquire(thread_id)
                  .expect("writer lock must be released");
 diff --git a/codex-rs/thread-store/src/local/model_context.rs b/codex-rs/thread-store/src/local/model_context.rs
-index 50d48b3a97a5704adf95495bfa093d5d72652cb9..eafe7f0689536c3fd77f01833f8c5c023dd0f778 100644
+index f09abcc97f29536e161d583d2f95705450a62bd3..a90354ab8934afbf9470ed59007517e65172345b 100644
 --- a/codex-rs/thread-store/src/local/model_context.rs
 +++ b/codex-rs/thread-store/src/local/model_context.rs
-@@ -54,11 +54,98 @@ pub(super) async fn load_latest_model_context(
+@@ -58,11 +58,98 @@ pub(super) async fn load_latest_model_context(
      .ok_or_else(|| ThreadStoreError::InvalidRequest {
          message: format!("no rollout found for thread id {}", params.thread_id),
      })?;
@@ -5881,7 +5799,7 @@ index 50d48b3a97a5704adf95495bfa093d5d72652cb9..eafe7f0689536c3fd77f01833f8c5c02
 +/// Reads the exact selected rollout while the caller retains writer or repair ownership.
  pub(super) async fn load_from_rollout_path(
      store: &LocalThreadStore,
-     thread_id: codex_protocol::ThreadId,
+     thread_id: ThreadId,
 @@ -80,7 +167,6 @@ pub(super) async fn load_from_rollout_path(
              ),
          });
@@ -5897,27 +5815,18 @@ index 50d48b3a97a5704adf95495bfa093d5d72652cb9..eafe7f0689536c3fd77f01833f8c5c02
 -                .resolve_rollout_lineage_from_path(thread_id, path.to_path_buf())
 +                .resolve_rollout_lineage_from_path(thread_id, path)
                  .await?;
-             let mut items = lineage.read_with_fallback(store, scan_model_context_from_lineage).await?;
-             items.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
-@@ -278,7 +364,7 @@ pub(super) async fn load_for_fork(
-                 let file = source_lineage
-                     .reads
-                     .open(&segment.rollout_path, || stop.is_closed())?;
--                let mut scanner = match segment.end_byte_offset {
-+                let mut scanner = match segment.jsonl_end_byte_offset {
-                     Some(end_byte_offset) => ReverseJsonlScanner::new_at(file, end_byte_offset)?,
-                     None => ReverseJsonlScanner::new(file)?,
-                 };
-@@ -312,7 +398,7 @@ pub(super) async fn load_for_fork(
-     let mut items = match history_base {
-         Some(history_base) => {
-             let lineage = lineage.truncate_at(history_base).await?;
--            scan_model_context_from_lineage(lineage).await?
-+            scan_model_context_from_lineage(lineage, session_meta.clone()).await?
-         }
-         None => Vec::new(),
-     };
-@@ -347,7 +433,7 @@ pub(super) async fn load_full_for_fork(
+             let mut items = lineage
+                 .read_with_fallback(store, |lineage| {
+@@ -129,7 +215,7 @@ pub(super) async fn load_latest_fork_settings(
+     let lineage = store.resolve_rollout_lineage(thread_id).await?;
+     let mut meta = fork_source_meta(&lineage).await?;
+     let (mut items, _) = lineage
+-        .read_with_fallback(store, scan_stored_context)
++        .read_with_fallback(store, |lineage| scan_stored_context(lineage, &meta))
+         .await?;
+     // A compaction can carry the version even when there is no later TurnContext.
+     meta.meta.multi_agent_version = meta.meta.multi_agent_version.or_else(|| {
+@@ -373,7 +459,7 @@ pub(super) async fn load_full_for_fork(
      let lineage = lineage.truncate_at(history_base).await?;
      let mut items = vec![RolloutItem::SessionMeta(Box::new(session_meta))];
      for segment in lineage.segments() {
@@ -5926,38 +5835,17 @@ index 50d48b3a97a5704adf95495bfa093d5d72652cb9..eafe7f0689536c3fd77f01833f8c5c02
              end
          } else if let Some(ordinal) = segment.end_ordinal_exclusive {
              super::rollout_lineage::exact_byte_offset_for_ordinal(&segment.rollout_path, ordinal).await.map_err(|error| {
-@@ -400,10 +486,11 @@ pub(super) async fn load_full_for_fork(
-
- async fn scan_model_context_from_lineage(
-     lineage: RolloutLineage,
-+    session_meta: SessionMetaLine,
- ) -> ThreadStoreResult<Vec<RolloutItem>> {
-     let (stop, keep_running) = tokio::sync::oneshot::channel::<()>();
-     let scan = tokio::task::spawn_blocking(move || {
--        scan_model_context_from_lineage_blocking(&lineage, || stop.is_closed())
-+        scan_model_context_from_lineage_blocking(&lineage, &session_meta, || stop.is_closed())
-     })
-     .await
-     .map_err(|err| ThreadStoreError::Internal {
-@@ -420,6 +507,7 @@ async fn scan_model_context_from_lineage(
-
- fn scan_model_context_from_lineage_blocking(
-     lineage: &RolloutLineage,
-+    session_meta: &SessionMetaLine,
-     is_cancelled: impl Fn() -> bool,
- ) -> io::Result<Vec<RolloutItem>> {
-     let mut scan = ModelContextScan::default();
-@@ -427,7 +515,7 @@ fn scan_model_context_from_lineage_blocking(
-         session_meta.meta.source.get_agent_role().as_deref() == Some("goal_supervisor");
-     'segments: for segment in lineage.segments().iter().rev() {
-         let file = lineage.reads.open(&segment.rollout_path, &is_cancelled)?;
--        let mut scanner = match segment.end_byte_offset {
-+        let mut scanner = match segment.jsonl_end_byte_offset {
-             Some(end_byte_offset) => ReverseJsonlScanner::new_at(file, end_byte_offset)?,
-             None => ReverseJsonlScanner::new(file)?,
-         };
+@@ -479,7 +565,7 @@ async fn scan_lineage<T: Send + 'static>(
+         'segments: for segment in lineage.segments().iter().rev() {
+             let (path, count) = segments.push_mut((segment.rollout_path.clone(), 0));
+             let file = lineage.reads.open(path, || stop.is_closed())?;
+-            let mut scanner = match segment.end_byte_offset {
++            let mut scanner = match segment.jsonl_end_byte_offset {
+                 Some(end) => ReverseJsonlScanner::new_at(file, end)?,
+                 None => ReverseJsonlScanner::new(file)?,
+             };
 diff --git a/codex-rs/thread-store/src/local/original_history.rs b/codex-rs/thread-store/src/local/original_history.rs
-index f77ec5fe7a0f06f27858215a9f2bd166b8ff2e22..a0d266b5dfd55cf4f1afc8fd44951bbfc8c11b01 100644
+index ccd89f50bae8ade6b3fde3270f3b7d1ed1ac5d9b..822d68fddd07ee5f4565baa6115c251ce7878929 100644
 --- a/codex-rs/thread-store/src/local/original_history.rs
 +++ b/codex-rs/thread-store/src/local/original_history.rs
 @@ -14,7 +14,7 @@ use codex_protocol::protocol::ThreadHistoryMode;
@@ -5969,8 +5857,8 @@ index f77ec5fe7a0f06f27858215a9f2bd166b8ff2e22..a0d266b5dfd55cf4f1afc8fd44951bbf
  use codex_rollout::parse_rollout_line_bytes;
 
  use super::LocalThreadStore;
-@@ -44,7 +44,7 @@ pub(super) async fn read(
-     }
+@@ -45,7 +45,7 @@ pub(super) async fn read(
+     let path = source.path.clone();
      let (stop, keep_running) = tokio::sync::oneshot::channel::<()>();
      let result = tokio::task::spawn_blocking(move || {
 -        let mut file = open_rollout_seekable_reader(&source.path, || stop.is_closed())?;
@@ -5979,7 +5867,7 @@ index f77ec5fe7a0f06f27858215a9f2bd166b8ff2e22..a0d266b5dfd55cf4f1afc8fd44951bbf
          BufReader::new(&mut file).read_until(b'\n', &mut header)?;
          let line = parse_rollout_line_bytes(&header).map_err(io::Error::other)?;
 diff --git a/codex-rs/thread-store/src/local/paginated_fork.rs b/codex-rs/thread-store/src/local/paginated_fork.rs
-index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753707abd6b 100644
+index 7665a9916bfdbc9e6ce2976015ef9a5caeca0734..3d217cd7384ac09226a7384521729c87e5a40482 100644
 --- a/codex-rs/thread-store/src/local/paginated_fork.rs
 +++ b/codex-rs/thread-store/src/local/paginated_fork.rs
 @@ -19,6 +19,7 @@ use tokio::sync::Notify;
@@ -6133,10 +6021,10 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
 +            message: "history repair cannot bind an alternate fork lineage to its selected graph".to_string(),
 +        });
 +    }
-     let source_segment = lineage
-         .segments()
-         .last()
-@@ -427,7 +481,7 @@ async fn prepare_with_response_history_once(
+     let source_segment = lineage.fork_source()?;
+     if store.state_db.is_none() {
+         return Err(ThreadStoreError::Unsupported { operation: "prepare_fork" });
+@@ -422,7 +476,7 @@ async fn prepare_with_response_history_once(
          .end_ordinal()
          .is_some_and(|end| position.end_ordinal_exclusive > end)
          || segment
@@ -6145,7 +6033,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
              .is_some_and(|end| position.end_byte_offset > end)
      {
          return Err(ThreadStoreError::InvalidRequest {
-@@ -440,7 +494,7 @@ async fn prepare_with_response_history_once(
+@@ -435,7 +489,7 @@ async fn prepare_with_response_history_once(
              Some(HistoryPosition {
                  thread_id: previous.rollout_id(),
                  end_ordinal_exclusive: previous.end_ordinal()?,
@@ -6154,7 +6042,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
              })
          })
      } else {
-@@ -465,7 +519,7 @@ async fn prepare_with_response_history_once(
+@@ -460,7 +514,7 @@ async fn prepare_with_response_history_once(
      let prefix_rollout_path = prefix_segment.rollout_path.clone();
      let end_byte_offset =
          prefix_segment
@@ -6163,7 +6051,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
              .ok_or_else(|| ThreadStoreError::Internal {
                  message: "prepared fork prefix is missing its byte boundary".to_string(),
              })?;
-@@ -514,7 +568,7 @@ async fn prepare_with_response_history_once(
+@@ -511,7 +565,7 @@ async fn prepare_with_response_history_once(
      };
      if has_fallback && let Some(copied_history) = copied_history.as_ref() {
          // The copied child does not depend on a reference that stabilization might re-resolve.
@@ -6172,7 +6060,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
          let mut prepared = PreparedFork::new_copied(
              thread_id, history_base, model_context, latest_model_context,
              Arc::clone(copied_history), Some(prefix_end.end_ordinal_exclusive),
-@@ -526,25 +580,26 @@ async fn prepare_with_response_history_once(
+@@ -523,25 +577,26 @@ async fn prepare_with_response_history_once(
      // Keep writer reservations through publication even if the caller is cancelled.
      // All fallible history reads precede publication so a retry cannot publish twice.
      let publication_store = store.clone();
@@ -6205,7 +6093,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      let mut prepared = PreparedFork::new(
          thread_id,
          history_base,
-@@ -553,7 +608,14 @@ async fn prepare_with_response_history_once(
+@@ -550,7 +605,14 @@ async fn prepare_with_response_history_once(
          latest_model_context,
          response_history,
          interrupt_if_open,
@@ -6221,7 +6109,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      );
      let crate::PreparedForkHistory::FrozenRollout {
          copied_history: prepared_copy,
-@@ -566,6 +628,33 @@ async fn prepare_with_response_history_once(
+@@ -563,6 +625,33 @@ async fn prepare_with_response_history_once(
      Ok(prepared)
  }
 
@@ -6255,7 +6143,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
  /// Confirms that a completely validated lineage can reuse its source-owned indexed projection.
  async fn indexed_root_fallback_is_current(
      store: &LocalThreadStore,
-@@ -682,15 +771,14 @@ async fn try_prepare_indexed_latest_fork(
+@@ -679,15 +768,14 @@ async fn try_prepare_indexed_latest_fork(
      response_history: ForkResponseHistory,
      supplied_context: Option<(Arc<Vec<ResponseItemEnvelope>>, HistoryPosition)>,
      expected_rollout_id: Option<RolloutId>,
@@ -6275,7 +6163,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      };
      if expected_rollout_id.is_some_and(|expected| expected != resolved.rollout_id) {
          return Err(ThreadStoreError::InvalidRequest {
-@@ -703,14 +791,14 @@ async fn try_prepare_indexed_latest_fork(
+@@ -700,14 +788,14 @@ async fn try_prepare_indexed_latest_fork(
          .await?
          .is_none()
      {
@@ -6292,7 +6180,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      };
      let Some(metadata) =
          state_db
-@@ -720,7 +808,7 @@ async fn try_prepare_indexed_latest_fork(
+@@ -717,7 +805,7 @@ async fn try_prepare_indexed_latest_fork(
                  message: format!("failed to read indexed fork source metadata: {error}"),
              })?
      else {
@@ -6301,7 +6189,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      };
      if metadata.archived_at.is_some()
          || metadata
-@@ -729,21 +817,21 @@ async fn try_prepare_indexed_latest_fork(
+@@ -726,21 +814,21 @@ async fn try_prepare_indexed_latest_fork(
              .and_then(|extension| extension.to_str())
              != Some("jsonl")
      {
@@ -6327,7 +6215,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      }
      if super::helpers::scoped_rollout_path(
          store.config.codex_home.clone(),
-@@ -752,16 +840,16 @@ async fn try_prepare_indexed_latest_fork(
+@@ -749,16 +837,16 @@ async fn try_prepare_indexed_latest_fork(
      )
      .is_err()
      {
@@ -6347,7 +6235,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      }
      if active_lines
          .last()
-@@ -769,11 +857,11 @@ async fn try_prepare_indexed_latest_fork(
+@@ -766,11 +854,11 @@ async fn try_prepare_indexed_latest_fork(
          .and_then(|ordinal| ordinal.checked_add(1))
          != Some(position.end_ordinal_exclusive)
      {
@@ -6361,7 +6249,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      };
      if session_meta.meta.id != thread_id
          || session_meta.meta.history_mode != ThreadHistoryMode::Paginated
-@@ -781,7 +869,7 @@ async fn try_prepare_indexed_latest_fork(
+@@ -778,7 +866,7 @@ async fn try_prepare_indexed_latest_fork(
          || session_meta.meta.history_base.is_some()
          || session_meta.meta.subagent_history_start_ordinal.is_some()
      {
@@ -6370,7 +6258,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      }
 
      let references = active_lines
-@@ -805,13 +893,13 @@ async fn try_prepare_indexed_latest_fork(
+@@ -802,13 +890,13 @@ async fn try_prepare_indexed_latest_fork(
                  )
          })
      {
@@ -6386,7 +6274,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
          }
          if super::helpers::scoped_rollout_path(
              store.config.codex_home.clone(),
-@@ -820,12 +908,12 @@ async fn try_prepare_indexed_latest_fork(
+@@ -817,12 +905,12 @@ async fn try_prepare_indexed_latest_fork(
          )
          .is_err()
          {
@@ -6401,7 +6289,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
          };
          if reference_meta.meta.id != thread_id
              || reference_meta.meta.segment_id != reference.segment_id
-@@ -834,12 +922,12 @@ async fn try_prepare_indexed_latest_fork(
+@@ -831,12 +919,12 @@ async fn try_prepare_indexed_latest_fork(
              || reference_meta.meta.history_base.is_some()
              || reference_meta.meta.subagent_history_start_ordinal.is_some()
          {
@@ -6416,7 +6304,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      }
 
      let (model_context, shared_model_response_items) = if let Some((items, _)) = supplied_context {
-@@ -852,7 +940,7 @@ async fn try_prepare_indexed_latest_fork(
+@@ -849,7 +937,7 @@ async fn try_prepare_indexed_latest_fork(
                      ))
              )
          }) {
@@ -6425,7 +6313,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
          }
          (
              authoritative_model_metadata(session_meta, active_lines.as_slice()),
-@@ -867,7 +955,7 @@ async fn try_prepare_indexed_latest_fork(
+@@ -864,7 +952,7 @@ async fn try_prepare_indexed_latest_fork(
          )
          .await?
          else {
@@ -6434,7 +6322,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
          };
          (Arc::new(items), None)
      };
-@@ -877,7 +965,7 @@ async fn try_prepare_indexed_latest_fork(
+@@ -874,7 +962,7 @@ async fn try_prepare_indexed_latest_fork(
              .last()
              .is_some_and(|turn| matches!(turn.status, StoredTurnStatus::InProgress))
          {
@@ -6443,7 +6331,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
          }
          Some(Arc::new(turns))
      } else {
-@@ -898,26 +986,35 @@ async fn try_prepare_indexed_latest_fork(
+@@ -895,26 +983,35 @@ async fn try_prepare_indexed_latest_fork(
              .first()
              .is_some_and(|turn| matches!(turn.status, StoredTurnStatus::InProgress))
          {
@@ -6486,7 +6374,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      let mut prepared = PreparedFork::new(
          thread_id,
          Some(position),
-@@ -926,7 +1023,7 @@ async fn try_prepare_indexed_latest_fork(
+@@ -923,7 +1020,7 @@ async fn try_prepare_indexed_latest_fork(
          Arc::clone(&model_context),
          Arc::clone(&model_context),
          /*interrupt_if_open*/ true,
@@ -6495,7 +6383,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
      );
      let crate::PreparedForkHistory::FrozenRollout {
          projected_response_turns: prepared_turns,
-@@ -935,7 +1032,7 @@ async fn try_prepare_indexed_latest_fork(
+@@ -932,7 +1029,7 @@ async fn try_prepare_indexed_latest_fork(
      } = &mut prepared.history else { unreachable!("local frozen fork") };
      *prepared_turns = projected_response_turns;
      *prepared_items = shared_model_response_items;
@@ -6504,7 +6392,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
  }
 
  fn canonical_same_thread_reference(
-@@ -1143,7 +1240,7 @@ pub(super) async fn history_base_at_boundary(
+@@ -1135,7 +1232,7 @@ pub(super) async fn history_base_at_boundary(
          .end_ordinal()
          .is_some_and(|end| position.end_ordinal_exclusive > end)
          || segment
@@ -6513,7 +6401,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
              .is_some_and(|end| position.end_byte_offset > end)
      {
          return Err(ThreadStoreError::InvalidRequest {
-@@ -1156,7 +1253,7 @@ pub(super) async fn history_base_at_boundary(
+@@ -1148,7 +1245,7 @@ pub(super) async fn history_base_at_boundary(
              Some(HistoryPosition {
                  thread_id: previous.rollout_id(),
                  end_ordinal_exclusive: previous.end_ordinal()?,
@@ -6523,7 +6411,7 @@ index ac56ca09b51da276a97188b262739223b9a3d57c..c6cab9431ad484d867d705d68d571753
          }))
      } else {
 diff --git a/codex-rs/thread-store/src/local/read_thread.rs b/codex-rs/thread-store/src/local/read_thread.rs
-index 833fa8f181ce64daec0a2d9378a4e3db586a7c56..05a55c0e3c62c28c8fd8411576807ffd974a1f00 100644
+index 9914897a4c92702e74b2e2c6a1db65b81d6ab4cd..9dd1c8ef6e861dd02870b69d766a67f806b6bd11 100644
 --- a/codex-rs/thread-store/src/local/read_thread.rs
 +++ b/codex-rs/thread-store/src/local/read_thread.rs
 @@ -378,15 +378,29 @@ async fn attach_history_if_requested(
@@ -6653,7 +6541,7 @@ index 58dbed2411a9e5ed66e0ef4d54a3fb885b70fee7..08634483789a983e48dd875cde3897ee
              &publication_store, source_meta, rollout_id, history_base,
              forked_from_ordinal_exclusive, writer_lock,
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index 24cb39f677cd96c0c7451b8f690a7814aaa70177..05ef56aef859e22ef21a9659f2139967bf100e28 100644
+index ce0c2ddfbf95b1f420b5cc8fb7f9a354792acdda..5c5f2f77670da8b603cf43d17e0ec9e2a023e350 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
 @@ -48,6 +48,12 @@ pub(super) struct RolloutLineageSegment {
@@ -6891,7 +6779,7 @@ index 24cb39f677cd96c0c7451b8f690a7814aaa70177..05ef56aef859e22ef21a9659f2139967
      pub(super) fn from_segments(requested_thread_id: ThreadId, root_rollout_id: RolloutId, leaf_path: PathBuf, segments: Vec<RolloutLineageSegment>) -> Self {
          Self { root_rollout_id, segments, reads: AncestorReads::default(), requested_thread_id, mode: LineageResolutionMode::ModelContext, leaf_path, leaf_cutoff: None, excluded: Vec::new(), retry_source_stamp: None }
      }
-@@ -639,6 +779,21 @@ impl RolloutLineageSegment {
+@@ -647,6 +787,21 @@ impl RolloutLineageSegment {
          self.rollout_id
      }
 
@@ -7013,7 +6901,7 @@ index b98d3b6b94be717c6ca51b65e05b44e1961d62e9..04b4add1167903371bfbc5b8ec093a29
                                  || original.end_ordinal_exclusive.is_none())
                                  && original.end_byte_offset != current.end_byte_offset)
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage_tests.rs b/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
-index e6f498fac7a14c79db6af9eeb103ffe7b93142ef..b4126d463c3c09872273d958acd7f0a4628409e9 100644
+index b1aebc2e59e93f020a441ee822b22f601c1431d6..6a272e65b6c24bc6423ff420e44b65c1bb08b968 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
 @@ -107,6 +107,7 @@ async fn resolves_nested_lineage_with_empty_intermediate_segments() {
@@ -12316,10 +12204,10 @@ index 0000000000000000000000000000000000000000..9a8fde76ecef070ed3da74fd398e6ab7
 +    assert_eq!(tokio::fs::read(second_path).await.unwrap(), source);
 +}
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 81e773ee8cc81815049d695271893aedd6ebb6c8..30dbace7d19de2bfed2ddfb9d54e67f7cb8f4fb1 100644
+index 7d84c1c61909c3a3f0b533204366782950fb6f3e..12894c68873adf08c924e967500bc238dc8838a3 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -339,6 +339,7 @@ async fn indexed_same_thread_lineage(
+@@ -370,6 +370,7 @@ async fn indexed_same_thread_lineage(
              history_page_visible: true,
              history_page_start: None,
              end_ordinal_exclusive: None,
@@ -12328,10 +12216,10 @@ index 81e773ee8cc81815049d695271893aedd6ebb6c8..30dbace7d19de2bfed2ddfb9d54e67f7
              byte_boundary_recorded: false,
              physical_size: None,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 705da60090a916fe23a0a1fa11a62e26a77bc5f0..124c11942ec76b0e55ef5481523c14444a95109a 100644
+index 813d1a350c7ee73b67a593cfbd214c711025674d..cb6bdaee4bb7dc5033aab05658f88daab3579f79 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -1297,6 +1297,7 @@ async fn item_anchors_reject_developer_messages_hidden_by_fork_filters() {
+@@ -1326,6 +1326,7 @@ async fn item_anchors_reject_developer_messages_hidden_by_fork_filters() {
                  history_page_visible: true,
                  history_page_start: None,
                  end_ordinal_exclusive: Some(5),
@@ -12339,7 +12227,7 @@ index 705da60090a916fe23a0a1fa11a62e26a77bc5f0..124c11942ec76b0e55ef5481523c1444
                  end_byte_offset: None,
                  byte_boundary_recorded: false,
                  physical_size: None,
-@@ -1312,6 +1313,7 @@ async fn item_anchors_reject_developer_messages_hidden_by_fork_filters() {
+@@ -1341,6 +1342,7 @@ async fn item_anchors_reject_developer_messages_hidden_by_fork_filters() {
                  history_page_visible: true,
                  history_page_start: None,
                  end_ordinal_exclusive: None,
@@ -12348,10 +12236,10 @@ index 705da60090a916fe23a0a1fa11a62e26a77bc5f0..124c11942ec76b0e55ef5481523c1444
                  byte_boundary_recorded: false,
                  physical_size: None,
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index 65107029ea569596872b06933bf43241a21a2456..73bb9229409bd0c4bc4f02655c6b6ad81ffb46f9 100644
+index fb709bdcf87e13dd68ab10cd23dffe651e151a46..fa2d562659bcc2d4ded23999c91eb1efba8ac1f3 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -1113,6 +1113,7 @@ mod tests {
+@@ -1128,6 +1128,7 @@ mod tests {
              history_page_visible: true,
              history_page_start: None,
              end_ordinal_exclusive,

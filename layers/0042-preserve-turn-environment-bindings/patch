@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index 7f1532aeb05e7fed92bef38d72f52843efcb5f5b..989d0619665ee645006ddedafe50ae9856435712 100644
+index 87e8aabc5e02e58fb86e41027bc9aec75751dba0..a30e070260dc1d80947d74810cf8c0ec158ee72e 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
-@@ -206,6 +206,42 @@ struct ThreadEnvironmentOverride {
+@@ -225,6 +225,42 @@ struct ThreadEnvironmentOverride {
      runtime_workspace_roots: Option<Vec<AbsolutePathBuf>>,
  }
 
@@ -45,7 +45,7 @@ index 7f1532aeb05e7fed92bef38d72f52843efcb5f5b..989d0619665ee645006ddedafe50ae98
  struct ThreadSettingsBuildParams {
      method: &'static str,
      disabled_plugin_ids: Option<Vec<String>>,
-@@ -981,7 +1017,7 @@ impl TurnRequestProcessor {
+@@ -1012,7 +1048,7 @@ impl TurnRequestProcessor {
              return ThreadEnvironmentOverride::default();
          }
 
@@ -54,7 +54,7 @@ index 7f1532aeb05e7fed92bef38d72f52843efcb5f5b..989d0619665ee645006ddedafe50ae98
          // `runtimeWorkspaceRoots` is only a compatibility input for default environments.
          if let Some(environment_requests) = environment_requests {
              let legacy_fallback_cwd = match cwd {
-@@ -995,11 +1031,31 @@ impl TurnRequestProcessor {
+@@ -1026,11 +1062,31 @@ impl TurnRequestProcessor {
                      None => thread.config_snapshot().await.cwd().clone(),
                  },
              };
@@ -311,7 +311,7 @@ index 93dc7a932d0e6db2c7d7ca50fec0716b3f1a239f..73d3ae04b99f956b921813be0aaa295f
          })
          .await?;
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 583edd13c0f19c314d8d82708348d91f2053e599..9b27e48d6ea90df6cac85c3d02b30d77d15383c2 100644
+index 4f5faefd99c62bb1255a37656f6f5d71fdf4cc52..e093d0021ab6a96963d9911e2d05262142b450e8 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
 @@ -1272,6 +1272,9 @@ impl CodexThread {
@@ -325,7 +325,7 @@ index 583edd13c0f19c314d8d82708348d91f2053e599..9b27e48d6ea90df6cac85c3d02b30d77
                  .map(|requests| requests.select(&self.session.services.selected_capability_roots)),
              runtime_workspace_roots,
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index fe989219f87704bfa548b5600e58242ffb2c9e5c..a5bf1ff13a361f62d0c908ecb1a0fe004f3a5505 100644
+index 3b5d728f5b150bb7deb31d5d597cc46250313344..d401774bc3fc5ed6f1fcaf6162f0a233f91fbbb1 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -19,6 +19,7 @@ use codex_protocol::protocol::AgentStatus;
@@ -401,10 +401,10 @@ index fe989219f87704bfa548b5600e58242ffb2c9e5c..a5bf1ff13a361f62d0c908ecb1a0fe00
              ensure_configs_stay_owner_provided(current_environments, &environments.environments)?;
          }
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 4eae4a3ab4b13dd58a3601b08b22bdc11ebb4f68..5edb15f2ee2a3d5db66c266ffa0787c90395ad49 100644
+index b60eec13e4f2e65e0cc4cbef910f1501c097a59a..de0c99df241b95a327f187c45ec542777f26e359 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -699,6 +699,8 @@ pub(crate) struct SessionSettingsUpdate {
+@@ -701,6 +701,8 @@ pub(crate) struct SessionSettingsUpdate {
      /// Omission preserves the current data; an empty initializer clears it.
      pub(crate) turn_extension_init: Option<ExtensionDataInit>,
      pub(crate) environments: Option<TurnEnvironmentSelections>,

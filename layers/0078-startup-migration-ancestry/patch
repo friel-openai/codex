@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index 0a7257110bca568b204f2b9cda864aa4b6a4030c..c8e36413d6aacad46be7fe53c3cbd122d58ce84c 100644
+index 194475bdfbc2469872c519550e6c43aa5be5469c..f13dd9d62a6dadae987fb569a25152aee86ae607 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -199,6 +199,7 @@ pub use list::read_session_meta_line_exact;
+@@ -228,6 +228,7 @@ pub use list::read_session_meta_line_exact;
  pub use list::read_thread_item_from_rollout;
  pub use list::read_thread_item_from_rollout_with_indexed_preview;
  pub use list::rollout_date_parts;
@@ -11,10 +11,10 @@ index 0a7257110bca568b204f2b9cda864aa4b6a4030c..c8e36413d6aacad46be7fe53c3cbd122
  pub use maintenance::MAX_CONCURRENT_ROLLOUT_MIGRATIONS;
  pub use maintenance::RolloutMaintenanceGuard;
 diff --git a/codex-rs/rollout/src/list.rs b/codex-rs/rollout/src/list.rs
-index ab0dee9c9256ef72dd0823a831c7befb19881976..a1a7dd3a7e9c3b26ed1c3e98e898c249b1c4c90d 100644
+index 1f310292088ce2ba406e59169eef6edce1a468ab..436cc30a5774f48df506e7bc222e0e7a3762b50d 100644
 --- a/codex-rs/rollout/src/list.rs
 +++ b/codex-rs/rollout/src/list.rs
-@@ -2303,8 +2303,27 @@ pub async fn index_rollout_paths_by_rollout_id(
+@@ -2319,8 +2319,27 @@ pub async fn index_rollout_paths_by_rollout_id(
  pub async fn snapshot_rollout_paths_by_rollout_id(
      codex_home: &Path,
      rollout_ids: &HashSet<RolloutId>,
@@ -42,7 +42,7 @@ index ab0dee9c9256ef72dd0823a831c7befb19881976..a1a7dd3a7e9c3b26ed1c3e98e898c249
      let mut directories = DirectorySnapshot {
          directories: Vec::new(),
          valid: true,
-@@ -2313,9 +2332,18 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
+@@ -2329,9 +2348,18 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
          visit_rollout_filenames_recording::<()>(
              codex_home.join(subdir).as_path(),
              /*excluded_path*/ None,
@@ -63,7 +63,7 @@ index ab0dee9c9256ef72dd0823a831c7befb19881976..a1a7dd3a7e9c3b26ed1c3e98e898c249
                  ControlFlow::Continue(())
              },
              Some(&mut directories),
-@@ -2325,6 +2353,9 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
+@@ -2341,6 +2369,9 @@ pub async fn snapshot_rollout_paths_by_rollout_id(
      if !directories.valid {
          return Ok(None);
      }

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index d98bf03b01d970fde8a7174e00a081ab17275141..b7562f0ba2057130c645a9268ba38449e67244e3 100644
+index 0c995d6d83b208981b7799a74c3db825f4903e70..5d0aa239f67f9f1a77d0ce37763767a0b28a021d 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -222,6 +222,8 @@ pub struct LocalThreadStore {
+@@ -227,6 +227,8 @@ pub struct LocalThreadStore {
      /// Shares source-only ancestor scans between concurrent turn-item requests.
      uncertified_item_scans:
          Arc<Mutex<HashMap<ThreadId, Arc<Mutex<Option<Arc<thread_history::UncertifiedItemScan>>>>>>>,
@@ -11,7 +11,7 @@ index d98bf03b01d970fde8a7174e00a081ab17275141..b7562f0ba2057130c645a9268ba38449
      /// Coordinates first-request rollout conversion with thread-specific reads.
      rollout_migration_coordinator: Arc<rollout_migration::StartupMigrationCoordinator>,
  }
-@@ -494,6 +496,7 @@ impl LocalThreadStore {
+@@ -499,6 +501,7 @@ impl LocalThreadStore {
              projection_certificate_attempts: Arc::new(StdMutex::new(HashMap::new())),
              projection_rebuild_gate: Arc::new(Mutex::new(())),
              uncertified_item_scans: Arc::new(Mutex::new(HashMap::new())),
@@ -20,11 +20,11 @@ index d98bf03b01d970fde8a7174e00a081ab17275141..b7562f0ba2057130c645a9268ba38449
                  rollout_migration::StartupMigrationCoordinator::default(),
              ),
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index bd20b29a8f5b5eba68ac495efce105fb8337b3bd..f10069fd267bbef6ffe7acae443a5ec99a10daef 100644
+index 1e37d3602246b4f66c2eea92986e0dc6a49b9b04..abc13e4638258620a01bfce1e8b823a3e70e14b4 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -60,6 +60,7 @@ pub(super) use turn_lookup::find_visible_turn;
- pub(super) use turn_lookup::first_user_preview;
+@@ -62,6 +62,7 @@ pub(super) use turn_lookup::find_visible_turn;
+ pub(super) use turn_lookup::first_message_preview;
  pub(super) use uncertified_items::PreparedNativeLineageScan;
  pub(super) use uncertified_items::UncertifiedItemScan;
 +pub(super) use uncertified_items::OverflowHistory;
@@ -32,10 +32,10 @@ index bd20b29a8f5b5eba68ac495efce105fb8337b3bd..f10069fd267bbef6ffe7acae443a5ec9
  pub(super) use uncertified_items::native_replay_lineage;
  pub(super) use uncertified_items::prepare_native_lineage_scan;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d05e35578d 100644
+index 96a3ffc7ef1e10779d8861b5eb15d0d7da13b9a4..c8f0aa3e034fabc9403b12c57b331c7367423761 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -46,6 +46,7 @@ use super::uncertified_items::SourceItemAnchor;
+@@ -49,6 +49,7 @@ use super::uncertified_items::SourceItemAnchor;
  use super::uncertified_items::SourceScan;
  use super::uncertified_items::SourceTurnEvent;
  use super::uncertified_items::UncertifiedItemScan;
@@ -43,7 +43,7 @@ index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d0
  use crate::ItemPage;
  use crate::ListItemsParams;
  use crate::ListItemsPosition;
-@@ -263,7 +264,7 @@ struct AggregateTurn {
+@@ -266,7 +267,7 @@ struct AggregateTurn {
  }
 
  #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,7 +52,7 @@ index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d0
      User,
      FinalAgent,
      LegacyAgent,
-@@ -277,7 +278,7 @@ struct AggregateItem {
+@@ -280,7 +281,7 @@ struct AggregateItem {
      kind: SummaryKind,
  }
 
@@ -61,7 +61,7 @@ index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d0
      match &item.payload {
          ThreadItemPayload::UserMessage { .. } => SummaryKind::User,
          ThreadItemPayload::AgentMessage {
-@@ -435,35 +436,47 @@ async fn read_event_windows(
+@@ -438,35 +439,47 @@ async fn read_event_windows(
      payloads: ItemPayloads,
      metadata: Vec<SourceTurnEvent>,
  ) -> ThreadStoreResult<(HashMap<String, AggregateTurn>, SourceItems)> {
@@ -133,7 +133,7 @@ index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d0
          let end = next.map_or(u64::MAX, |ordinal| ordinal.saturating_sub(1));
          let Some(mut window) = uncertified_items::scan_selected_items(
              graph,
-@@ -715,34 +728,37 @@ async fn turns_from_sources(
+@@ -718,34 +731,37 @@ async fn turns_from_sources(
      let (turns, items) = if params.items_view == StoredTurnItemsView::Summary
          && !selected.is_empty()
      {
@@ -196,7 +196,7 @@ index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d0
      } else {
          (initial, HashMap::new())
      };
-@@ -956,7 +972,11 @@ async fn source_resume_cursors(
+@@ -959,7 +975,11 @@ async fn source_resume_cursors(
              .and_modify(|ordinal| *ordinal = (*ordinal).min(anchor.ordinal))
              .or_insert(anchor.ordinal);
      }
@@ -209,7 +209,7 @@ index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d0
      if newest_turn.is_none() && newest_item.is_none() && !scan.attached && !scan.subagent {
          return Ok(None);
      }
-@@ -1277,10 +1297,10 @@ async fn try_source_backed_fork_pages(
+@@ -1309,10 +1329,10 @@ async fn try_source_backed_fork_pages(
          return Ok(None);
      }
      validate_thread_for_paginated_reads(store, id, turns.include_archived, "list_turns").await?;
@@ -222,7 +222,7 @@ index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d0
      if graph.lineage.root_rollout_id() != resolved.rollout_id
          || graph.lineage.leaf_path() != resolved.path
      {
-@@ -1507,6 +1527,15 @@ async fn items_from_sources(
+@@ -1539,6 +1559,15 @@ async fn items_from_sources(
          turns.clone()
      } else if let Some(turn) = turn_id.filter(|_| update_query) {
          [turn.to_string()].into_iter().collect()
@@ -238,7 +238,7 @@ index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d0
      } else if update_query {
          scan.anchors
              .iter()
-@@ -1514,8 +1543,76 @@ async fn items_from_sources(
+@@ -1546,8 +1575,76 @@ async fn items_from_sources(
              .map(|anchor| anchor.turn_id.clone())
              .collect()
      } else {
@@ -316,7 +316,7 @@ index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d0
              if turn_id.is_some_and(|id| id != anchor.turn_id) {
                  continue;
              }
-@@ -1634,14 +1731,25 @@ async fn items_from_sources(
+@@ -1666,14 +1763,25 @@ async fn items_from_sources(
          }));
      }
      let mut owner_by_turn = HashMap::new();
@@ -349,10 +349,10 @@ index f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136..6cd934e2ce60e0b0ae35c78e5f4741d0
      let (_, items) =
          read_event_windows(&graph, &scan, &root, &selected_turns, payloads, Vec::new()).await?;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index a5e31ddff150204a490d96c7a4f562ba3c011bf9..0f7c5b3aa2bd7971b65e5245bdc95a8adfbe5b5a 100644
+index 6b6ca55aa8729fe23e9d289bbb823b746fddd118..f11a9617329cb25b3549ed7a79456bd5d29d94fe 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -1715,6 +1715,36 @@ async fn check_projected_settings_after_zeros(start: usize, end: usize) {
+@@ -1722,6 +1722,36 @@ async fn check_projected_settings_after_zeros(start: usize, end: usize) {
      assert_eq!(fs::read(&root).unwrap(), before);
  }
 
@@ -389,7 +389,7 @@ index a5e31ddff150204a490d96c7a4f562ba3c011bf9..0f7c5b3aa2bd7971b65e5245bdc95a8a
  #[tokio::test]
  async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
      let (_home, store, id, _predecessor, root, _) = missing_predecessor_item_fixture().await;
-@@ -1878,6 +1908,16 @@ async fn unaligned_root_padding_requires_an_existing_exact_projection_checkpoint
+@@ -1885,6 +1915,16 @@ async fn unaligned_root_padding_requires_an_existing_exact_projection_checkpoint
          SortDirection::Desc,
          StoredTurnItemsView::Summary,
      );
@@ -406,7 +406,7 @@ index a5e31ddff150204a490d96c7a4f562ba3c011bf9..0f7c5b3aa2bd7971b65e5245bdc95a8a
      let first = store
          .try_list_projected_source_turns(&params)
          .await
-@@ -3552,6 +3592,74 @@ async fn compressed_fork_fixture(
+@@ -3559,6 +3599,74 @@ async fn compressed_fork_fixture(
      )
  }
 

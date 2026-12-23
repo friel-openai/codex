@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 3bb8b5e5a37a1261e7b6b579335092adcd8a38c2..bd20b29a8f5b5eba68ac495efce105fb8337b3bd 100644
+index f12329b70a8290f9a4c2fc71199445030d41ff24..1e37d3602246b4f66c2eea92986e0dc6a49b9b04 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -1014,6 +1014,7 @@ WHERE thread_id = ?
+@@ -1017,6 +1017,7 @@ WHERE thread_id = ?
          .unwrap_or(None);
      }
 
@@ -10,7 +10,7 @@ index 3bb8b5e5a37a1261e7b6b579335092adcd8a38c2..bd20b29a8f5b5eba68ac495efce105fb
      for projection in projections {
          match projection {
              RolloutProjectionStep::Line(projection) => {
-@@ -1036,18 +1037,19 @@ WHERE thread_id = ?
+@@ -1039,18 +1040,19 @@ WHERE thread_id = ?
                  items_changed |= !projection.changes.changed_items.is_empty();
                  apply_change_set(
                      &mut transaction,
@@ -32,7 +32,7 @@ index 3bb8b5e5a37a1261e7b6b579335092adcd8a38c2..bd20b29a8f5b5eba68ac495efce105fb
                      let item_json = serde_json::to_string(&item).map_err(thread_history_error)?;
                      sqlx::query(
                          r#"
-@@ -1114,6 +1116,8 @@ ON CONFLICT(thread_id, item_id) DO NOTHING
+@@ -1117,6 +1119,8 @@ ON CONFLICT(thread_id, item_id) DO NOTHING
          }
      }
 
@@ -41,7 +41,7 @@ index 3bb8b5e5a37a1261e7b6b579335092adcd8a38c2..bd20b29a8f5b5eba68ac495efce105fb
      // Compare with the committed offset, not the negative marker installed by
      // the integrity triggers while this transaction updated the turn rows.
      sqlx::query(
-@@ -1248,21 +1252,45 @@ pub(super) async fn delete_threads(
+@@ -1251,21 +1255,45 @@ pub(super) async fn delete_threads(
      Ok(())
  }
 
@@ -90,7 +90,7 @@ index 3bb8b5e5a37a1261e7b6b579335092adcd8a38c2..bd20b29a8f5b5eba68ac495efce105fb
      for turn_id in removed_turn_ids {
          sqlx::query("DELETE FROM thread_items WHERE thread_id = ? AND turn_id = ?")
              .bind(thread_id)
-@@ -1420,31 +1448,105 @@ WHERE thread_id = ?
+@@ -1423,31 +1451,105 @@ WHERE thread_id = ?
          let item = &change.item;
          let created_at_ms =
              item.started_at_ms
@@ -215,7 +215,7 @@ index 3bb8b5e5a37a1261e7b6b579335092adcd8a38c2..bd20b29a8f5b5eba68ac495efce105fb
  ON CONFLICT(thread_id, turn_id, item_id) DO UPDATE SET
      updated_at_ordinal = excluded.updated_at_ordinal,
      started_at_ms = COALESCE(thread_items.started_at_ms, excluded.started_at_ms),
-@@ -1453,31 +1555,21 @@ ON CONFLICT(thread_id, turn_id, item_id) DO UPDATE SET
+@@ -1456,31 +1558,21 @@ ON CONFLICT(thread_id, turn_id, item_id) DO UPDATE SET
      item_json = excluded.item_json
              "#,
          )
@@ -258,7 +258,7 @@ index 3bb8b5e5a37a1261e7b6b579335092adcd8a38c2..bd20b29a8f5b5eba68ac495efce105fb
  UPDATE thread_turns
  SET first_user_item_id = ?1
  WHERE thread_id = ?2
-@@ -1492,23 +1584,23 @@ WHERE thread_id = ?2
+@@ -1495,23 +1587,23 @@ WHERE thread_id = ?2
      WHERE thread_id = ?2 AND turn_id = ?3 AND rollout_ordinal < ?5
        AND item_type <> 'contextCompaction'
    ))
@@ -299,7 +299,7 @@ index 3bb8b5e5a37a1261e7b6b579335092adcd8a38c2..bd20b29a8f5b5eba68ac495efce105fb
  UPDATE thread_turns
  SET final_agent_item_id = ?
  WHERE thread_id = ?
-@@ -1517,39 +1609,16 @@ WHERE thread_id = ?
+@@ -1520,39 +1612,16 @@ WHERE thread_id = ?
      (rollout_end_ordinal IS NULL AND status = 'inProgress')
      OR (rollout_end_ordinal = rollout_ordinal AND status = 'completed')
    )

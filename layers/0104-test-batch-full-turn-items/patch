@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 962c870bfb66825b02522eee656c2a85e9edfabf..643e41bec90e15e52963754f0bceb03126f13b75 100644
+index 310eec054d9c067ae94e9d4f03080f25b9da48a6..5403169eb7d61ddb1c10ebacf11a9dffb747264f 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-@@ -3325,7 +3325,105 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
+@@ -3490,7 +3490,105 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                  cursor = page.next_cursor;
              }
              assert_eq!(turns, source_response.thread.turns);
@@ -109,7 +109,7 @@ index 962c870bfb66825b02522eee656c2a85e9edfabf..643e41bec90e15e52963754f0bceb031
                  .request(|request_id| ClientRequest::ThreadResume {
                      request_id,
                      params: ThreadResumeParams {
-@@ -3335,6 +3433,41 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
+@@ -3500,6 +3598,41 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                      },
                  })
                  .await?;
@@ -152,10 +152,10 @@ index 962c870bfb66825b02522eee656c2a85e9edfabf..643e41bec90e15e52963754f0bceb031
          mcp.start_turn_and_wait_for_completion(TurnStartParams {
              thread_id: forked_thread.id,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index bc791772cc3240035f278243c052da91b87d47d7..c4eba070170143ca3ab199714c5cfe708e3d9f28 100644
+index f9d24df3e4e80d2add69d0316dd4d989d2eda696..2322531dd99a1a5fed891ff10f02d62734d40820 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -191,6 +191,112 @@ async fn read_history_head_includes_inherited_history() {
+@@ -198,6 +198,112 @@ async fn read_history_head_includes_inherited_history() {
      assert_eq!(split.items_revision, None);
  }
 
@@ -268,7 +268,7 @@ index bc791772cc3240035f278243c052da91b87d47d7..c4eba070170143ca3ab199714c5cfe70
  async fn source_item_race_fixture() -> (
      TempDir,
      LocalThreadStore,
-@@ -250,6 +356,340 @@ async fn source_item_race_fixture() -> (
+@@ -257,6 +363,340 @@ async fn source_item_race_fixture() -> (
      )
  }
 

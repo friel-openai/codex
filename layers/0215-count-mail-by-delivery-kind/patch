@@ -32,7 +32,7 @@ index 14f9e0166a383cbef1a1b46a5a1e5772068c084a..2c0978c45e89295adc7c918c520ffcbf
          if id.is_some() {
              mailbox.pending.extend(mail);
 diff --git a/codex-rs/core/src/agent_communication.rs b/codex-rs/core/src/agent_communication.rs
-index 17ac5f6fe18d3316de9c2bc6079d561a8c461b63..84cba2bcea1ccc0a820773d6d7661736de12e2f3 100644
+index d364f95c54d8cc6d5ba2d19398b3e6307e350822..4f415336dbb7763bb73d190bfc3cedfb474433cc 100644
 --- a/codex-rs/core/src/agent_communication.rs
 +++ b/codex-rs/core/src/agent_communication.rs
 @@ -1,6 +1,8 @@
@@ -95,7 +95,7 @@ index 17ac5f6fe18d3316de9c2bc6079d561a8c461b63..84cba2bcea1ccc0a820773d6d7661736
  impl AgentCommunicationKind {
      fn as_str(self) -> &'static str {
          match self {
-@@ -302,3 +335,38 @@ impl fmt::Debug for MessageDelivery {
+@@ -313,3 +346,38 @@ impl fmt::Debug for MessageDelivery {
          f.debug_struct("MessageDelivery").finish_non_exhaustive()
      }
  }
@@ -135,7 +135,7 @@ index 17ac5f6fe18d3316de9c2bc6079d561a8c461b63..84cba2bcea1ccc0a820773d6d7661736
 +    }
 +}
 diff --git a/codex-rs/core/src/session/input_queue.rs b/codex-rs/core/src/session/input_queue.rs
-index abeb1c5603ef8cc58d51fe69b1d9a1a4b3c9fef0..469858168bfd03d9fd9131f41654f684f2ba799f 100644
+index 37859b36b608754f4f42ca40440d5975053a8c6d..d2d66c8271b1240ce44a2233ec33782b3681172e 100644
 --- a/codex-rs/core/src/session/input_queue.rs
 +++ b/codex-rs/core/src/session/input_queue.rs
 @@ -1,9 +1,8 @@
@@ -148,8 +148,8 @@ index abeb1c5603ef8cc58d51fe69b1d9a1a4b3c9fef0..469858168bfd03d9fd9131f41654f684
 -use codex_diagnostics::GaugeGuard;
  use codex_history::ResponseItemEnvelope;
  use codex_protocol::ThreadId;
- use codex_protocol::models::ResponseItem;
-@@ -178,16 +177,16 @@ pub(crate) struct PendingMailboxCommunication {
+ use codex_protocol::items::FunctionCallOutputKind;
+@@ -189,16 +188,16 @@ pub(crate) struct PendingMailboxCommunication {
      pub(crate) communication: crate::PendingAgentMessage,
      start_options: TurnStartOptions,
      injected_after: Vec<ResponseItemEnvelope>,

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/config/src/cloud_config_bundle.rs b/codex-rs/config/src/cloud_config_bundle.rs
-index a9e2d316a2171e6088f5b519fdad779da439cc18..6fdfd4304fb228e19a1f1dc2a0d8d906e5e302a5 100644
+index 1f8bae2ef8a8aac87946d812066b457a80486c1e..62d0c072d8ac1dfd8924e138a9af4faab3328f8c 100644
 --- a/codex-rs/config/src/cloud_config_bundle.rs
 +++ b/codex-rs/config/src/cloud_config_bundle.rs
-@@ -361,6 +361,13 @@ pub enum CloudConfigBundleBindingStatus {
+@@ -368,6 +368,13 @@ pub enum CloudConfigBundleBindingStatus {
  }
 
  impl CloudConfigBundleBinding {
@@ -17,7 +17,7 @@ index a9e2d316a2171e6088f5b519fdad779da439cc18..6fdfd4304fb228e19a1f1dc2a0d8d906
      pub async fn invalidated(&self) {
          let mut changes = self.policy.0.subscribe();
 diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
-index 7c1096ce8b627b919c857685feb2707175a77592..d5b6c2933d3c3a0ef1269735052cad14c499ef70 100644
+index d746de4e36cc9f0b42601bdcb26e967db2ba1f4d..ce65daad53b3c30c510e818677e753ce16cded59 100644
 --- a/codex-rs/core/src/session/config_refresh.rs
 +++ b/codex-rs/core/src/session/config_refresh.rs
 @@ -155,13 +155,13 @@ impl Session {
@@ -289,10 +289,10 @@ index a3c9b1f17a79fb5e97fec2168d5a74bba6a98882..c1015c44fd62698872f40fc825c85726
  async fn guardian_refresh_reports_a_suspended_live_update() -> anyhow::Result<()> {
      struct TestPolicyLoader {
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index d0baf9b0d44480fd0af610786fbfa678bbc2d9f8..0189763fcb495f849ea114919dd11b635ac4e3e6 100644
+index 6c13e05013b99dfe21c83a43a1253b146f689d5f..f37920b4157fef389d32e5c93eb068ed0249ede1 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
-@@ -550,6 +550,7 @@ impl Session {
+@@ -567,6 +567,7 @@ impl Session {
          resolved: &Config,
      ) -> Result<(), &'static str> {
          use crate::config::DesktopMcpUpdate;
@@ -300,7 +300,7 @@ index d0baf9b0d44480fd0af610786fbfa678bbc2d9f8..0189763fcb495f849ea114919dd11b63
          use codex_protocol::mcp::McpServerConnectionStatus;
 
          const STALE: &str = "thread or policy changed during Desktop MCP attach; retry resume";
-@@ -586,33 +587,66 @@ impl Session {
+@@ -603,33 +604,66 @@ impl Session {
          } else {
              !enabled && unchanged && previous.is_none_or(|server| !server.config().enabled)
          };
@@ -377,7 +377,7 @@ index d0baf9b0d44480fd0af610786fbfa678bbc2d9f8..0189763fcb495f849ea114919dd11b63
                  return Err(STALE);
              }
              if ready && !self.mcp_refresh.is_pending() {
-@@ -654,11 +688,7 @@ impl Session {
+@@ -671,11 +705,7 @@ impl Session {
          } else if registration.is_some_and(|server| server.config().enabled) {
              return Err(UNAVAILABLE);
          }

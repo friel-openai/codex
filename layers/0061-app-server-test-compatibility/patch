@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index e7e7197e35ce8eee2969601c92f4f801668a73b4..da2741615ab6973918a71271fb588f70d61387e8 100644
+index c3b218f457d75a1e8459763fc2bea9dc08a371bd..2a7c03f723bd55993a705ec2824dcefc6b2b9db0 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -4220,6 +4220,7 @@ mod tests {
+@@ -4223,6 +4223,7 @@ mod tests {
                      id,
                      text,
                      phase,
@@ -10,7 +10,7 @@ index e7e7197e35ce8eee2969601c92f4f801668a73b4..da2741615ab6973918a71271fb588f70
                      delivery,
                      questions,
                      memory_citation,
-@@ -4233,6 +4234,7 @@ mod tests {
+@@ -4236,6 +4237,7 @@ mod tests {
                      "Agent message: ready for review from /root/goal_supervisor"
                  );
                  assert_eq!(phase, Some(MessagePhase::Commentary));
@@ -50,7 +50,7 @@ index 91c490021b1b73afd48c2f06a04c85d99e4e5193..d702636cfd496bd906f26f4516ad0a0a
          preview: "source".to_string(),
          name: None,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-index ff614c5ffdd0ed530bae5bdb062c6624b2b9df9a..05b293b7be69a0fe7ec13be1b850a8557e155595 100644
+index 8865a73177925971e3ec4c1f42fdecc98b0921ac..3c9729f5b93294fede1248c2402f9376ec8448fe 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 @@ -150,7 +150,6 @@ mod persisted_resume_approval_policy_tests {

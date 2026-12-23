@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/context_manager/history.rs b/codex-rs/core/src/context_manager/history.rs
-index 454165d9855bda0c489e04c89c0482c0c4892365..a00e5101484fa3660f8514869307e82aead892e6 100644
+index 9af207fdcc5fb3f835ebd1d78e24a2b2869f8661..5368e3a83476b1a49c228e478ce251c4cf07a540 100644
 --- a/codex-rs/core/src/context_manager/history.rs
 +++ b/codex-rs/core/src/context_manager/history.rs
 @@ -572,6 +572,22 @@ impl ContextManager {
@@ -274,7 +274,7 @@ index a2ec05159c2536e7c2addc4fef440f1c152b3dd7..44a2b98f1a734ea74a6635c3938c1ffe
          } else {
              codex_history::GuardianHistoryCheckpoint(Vec::new())
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 15c18f18219c4880e94a9623458e32bf914f75e4..64f1b92ddef7155fed60c7fae031d10b4c9665fc 100644
+index 8baa1e9acdb7d57447b5a9ea8d04953694c63e7b..0d627a65f8381dd5a1d1a36fa9d745a09687bcf0 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -5598,6 +5598,7 @@ async fn indexed_paginated_fork_appends_interrupted_suffix_after_capturing_paren

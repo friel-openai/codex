@@ -1704,10 +1704,10 @@ index 80c67513dbd6a9ecfd320151eba3c133a9e00817..3f27af10aee55ef27bd3dc4bca7a56c2
                      InstructionDiscoveryExecutor::ReadyWithAnyProcess { instructions, .. } => {
                          instructions.lock().unwrap().len()
 diff --git a/codex-rs/core/src/agent/control/completion.rs b/codex-rs/core/src/agent/control/completion.rs
-index a3614ecf8732735699f1bd947c977249e1ba58c3..a9601bc3f7f673a577f9ed777f0f94688ffa7bcc 100644
+index 56671c54197ac5106997f8dc3252c746855d971e..3cb88b0a6b6f4ae122be345d0a508d922e2bd6a4 100644
 --- a/codex-rs/core/src/agent/control/completion.rs
 +++ b/codex-rs/core/src/agent/control/completion.rs
-@@ -296,9 +296,32 @@ impl LocalAgentControl {
+@@ -301,9 +301,32 @@ impl LocalAgentControl {
                      .await;
              }
 
@@ -2329,7 +2329,7 @@ index 49d16f484f642f56caa2e54d7d2c01a441376c21..96ef74483003daacd66d6a0dd9a0fcbd
 +    }
 +}
 diff --git a/codex-rs/core/src/agent/control/spawn.rs b/codex-rs/core/src/agent/control/spawn.rs
-index 232b2be3b0f7f61b01be5c5d9d8ff2b605f7f1a8..c0f64b96077492020da8414149388b44f26834c0 100644
+index 396b463bfffae2804d01f3b85b931419ad1adb69..986821074954cd6110410fb600020e4926abd44e 100644
 --- a/codex-rs/core/src/agent/control/spawn.rs
 +++ b/codex-rs/core/src/agent/control/spawn.rs
 @@ -135,7 +135,7 @@ impl LocalAgentControl {
@@ -2448,18 +2448,18 @@ index 5dcb3947138176e4615ebcbefe601f4ab04d68f5..c8385c51e8ffb5161a1a899dd960f6bb
  async fn completion_watcher_finish_wakes_all_waiters() {
      let lifecycle = Arc::new(AgentLifecycle::default());
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index cc3978f3ead0a0ca2126a498a882aa36a0bfe988..e2c5194cbd338e69809424dde024b7308959d3f2 100644
+index 45c0c3c4d2d4359f54d26e291551946f2dcef211..dc1924eccc26e95d19003f1067da75ed9c29b776 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -28,6 +28,7 @@ use codex_protocol::capabilities::SelectedCapabilityRoot;
- use codex_protocol::error::CodexErr;
+@@ -29,6 +29,7 @@ use codex_protocol::error::CodexErr;
  use codex_protocol::error::Result as CodexResult;
+ use codex_protocol::items::MessageFileEnvironment;
  use codex_protocol::models::PermissionProfile;
 +use codex_protocol::models::PermissionProfileSnapshot;
  use codex_protocol::protocol::AskForApproval;
  use codex_protocol::protocol::EnvironmentConfig;
  use codex_protocol::protocol::EnvironmentConfigState;
-@@ -446,6 +447,55 @@ impl DefaultSecondaryEnvironment {
+@@ -477,6 +478,55 @@ impl DefaultSecondaryEnvironment {
              Self::InitiallyUnavailable(original) => original.rejection == *current,
          }
      }
@@ -2515,7 +2515,7 @@ index cc3978f3ead0a0ca2126a498a882aa36a0bfe988..e2c5194cbd338e69809424dde024b730
  }
 
  /// The rejected selection and the single registration eligible for later verification.
-@@ -2935,6 +2985,54 @@ impl TurnEnvironmentSnapshot {
+@@ -3157,6 +3207,54 @@ impl TurnEnvironmentSnapshot {
          Ok(ids)
      }
 
@@ -2571,10 +2571,10 @@ index cc3978f3ead0a0ca2126a498a882aa36a0bfe988..e2c5194cbd338e69809424dde024b730
          self.inherited_default_secondaries.len()
      }
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index a611c21e80b5d464715f190a2d0f86de0fa51a3a..962a630a275f4c686688c8d8d732636838706031 100644
+index 5b2b6690a3e0ac491eb1c678b68465930ecb0483..82476df696bb8d943205704805061827e1ff4c3f 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -444,6 +444,231 @@ async fn serve_environment_info(listener: TcpListener) -> WebSocketStream<TcpStr
+@@ -471,6 +471,231 @@ async fn serve_environment_info(listener: TcpListener) -> WebSocketStream<TcpStr
      websocket
  }
 
@@ -2807,7 +2807,7 @@ index a611c21e80b5d464715f190a2d0f86de0fa51a3a..962a630a275f4c686688c8d8d7326368
  async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
      let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index e33abff6fb075874338edad177d9809f2dc3aa04..aafd6d2f0b59c9a1ac02504615fb2684efdaddf7 100644
+index 572ef71cc8d00cf8d80f5b6ede935a7f8caa2e1d..5e4d2b84919501c9f751a7091401a5cb4e44a475 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -18,6 +18,7 @@ use codex_protocol::permissions::NetworkSandboxPolicy;
@@ -2859,10 +2859,10 @@ index e33abff6fb075874338edad177d9809f2dc3aa04..aafd6d2f0b59c9a1ac02504615fb2684
      pub(crate) async fn verify_requested_default_secondary(
          &self,
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 1072de9fdd681317715ec469858352f978100cec..eef4380ae7015a356feb56b79a5c5c29b7e7e7bf 100644
+index 3e1d3d4bd92c3d9212bea05a4479552fbcf76ed3..60b3003447fadfbd7acd5a0c6ea8ade525a90e3a 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3570,6 +3570,26 @@ impl Session {
+@@ -3589,6 +3589,26 @@ impl Session {
          snapshot.await.without_initial_recovery()
      }
 

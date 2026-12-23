@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index a46d29ed6abf186af20ba80bb2e4c1598cc35554..1f1bad27086049381ef9823fc632ba797f63c667 100644
+index c4020e868d56667a503dd6a48e6588dbb422ecf3..2c29d357e357a75ee47ec19ef43f4d4e8dbd4f03 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -446,6 +446,47 @@ pub(crate) enum DefaultSecondaryEnvironment {
+@@ -477,6 +477,47 @@ pub(crate) enum DefaultSecondaryEnvironment {
  }
 
  impl DefaultSecondaryEnvironment {
@@ -51,7 +51,7 @@ index a46d29ed6abf186af20ba80bb2e4c1598cc35554..1f1bad27086049381ef9823fc632ba79
          match self {
              Self::Ready(original) => {
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 7dd8083b8397694a097a74679b634a70af1a4c11..7bb8fb26edf2848dc57f5e52e7df7cfe01e9fe41 100644
+index 0fee7bd3e7c8704643e43e2447b4882c9374c344..5206b78b8114466d778a80f75503fddab461af24 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -174,6 +174,75 @@ pub(super) fn ensure_configs_stay_owner_provided(
@@ -141,10 +141,10 @@ index 7dd8083b8397694a097a74679b634a70af1a4c11..7bb8fb26edf2848dc57f5e52e7df7cfe
          }
 
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index c4aa30d248fab5f6e6a197cfeae748cc6df5c36d..9f89df8417234f46cd2e6d28be2a036191ddcf35 100644
+index d71c2cb1140c52fee07b9a23dbc77a699578b23d..6b49cb5ca10f82f9ab63bbb180519190239ad382 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -8633,6 +8633,101 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
+@@ -8639,6 +8639,101 @@ async fn session_configuration_apply_preserves_profile_file_system_policy_on_cwd
      );
  }
 

@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 77afc7710e79a5511b1af5005d9cd2240dcc0da1..bd005ece2685629bef2f4842147aa30538e478b6 100644
+index a3c81ad18301e865247e4fa6bd335fa02dbb045e..c2da17bc3fc04d690800869b71c0f3c54556a3de 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -57,11 +57,42 @@ fn secondary_instruction_failure_message(kind: std::io::ErrorKind) -> &'static s

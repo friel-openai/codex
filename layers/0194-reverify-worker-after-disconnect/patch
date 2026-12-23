@@ -90,10 +90,10 @@ index e9b650501652a6356388fb3fbce6884bbae847bd..a184220309ca77be3efe145896f4b067
              return false;
          }
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index a8bebda0f462fe5a5b6aeee6076404249c10c63b..25a75182629f51b59dd7c4cb7bb3cea55144f509 100644
+index 2ce79118af4dc5e33e7cd21ae6e7da365e02815c..827620479bdaa12d34bc139142a66d99269a6e8f 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -3071,6 +3071,22 @@ impl TurnEnvironmentState {
+@@ -3287,6 +3287,22 @@ impl TurnEnvironmentState {
              .map(|recovery| &recovery.rejection)
      }
 
@@ -117,10 +117,10 @@ index a8bebda0f462fe5a5b6aeee6076404249c10c63b..25a75182629f51b59dd7c4cb7bb3cea5
          match self {
              Self::Failed { selection, .. }
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 42982b944ac694d0e4c53fbf03e5b8dc4f3e500b..11f405c984287ffc7a8db363c3d84136500cdbe4 100644
+index 627f33f3619709715299c576a6d8be75884a0f65..62c95612c1dafdf241fdfd34e0b7526610b5bb87 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -286,6 +286,53 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
+@@ -313,6 +313,53 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
      );
  }
 
@@ -175,7 +175,7 @@ index 42982b944ac694d0e4c53fbf03e5b8dc4f3e500b..11f405c984287ffc7a8db363c3d84136
  async fn pending_initial_verification_remains_eligible_until_registration_changes() {
      let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 7bb8fb26edf2848dc57f5e52e7df7cfe01e9fe41..77afc7710e79a5511b1af5005d9cd2240dcc0da1 100644
+index 5206b78b8114466d778a80f75503fddab461af24..a3c81ad18301e865247e4fa6bd335fa02dbb045e 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -441,11 +441,19 @@ impl Session {

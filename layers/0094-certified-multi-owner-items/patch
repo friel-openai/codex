@@ -80,10 +80,10 @@ index f479fc031480318151a4cb37e629fef939281894..ea199115c46b9fe87e4ff6c97fdc3d02
      async fn reference_and_subagent_history_do_not_get_coverage_certificates() {
          let home = tempfile::tempdir().unwrap();
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 8ac7b4f11f9c524f6229a4118f2d5dc660238768..c071845afd5f43d9462402984b0b8601884bbc64 100644
+index f2e364cc45d5a068903d50a0a26ee5f300e54a93..1b9ae308928f4c846547526885b36b182d8ef320 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -21,7 +21,7 @@ use super::segment_paging::LazyPage;
+@@ -24,7 +24,7 @@ use super::segment_paging::LazyPage;
  use super::segment_paging::SegmentPage;
  use super::segment_paging::certified_resume_backwards_cursors;
  use super::segment_paging::page_certified_ascending_item_rows;
@@ -92,7 +92,7 @@ index 8ac7b4f11f9c524f6229a4118f2d5dc660238768..c071845afd5f43d9462402984b0b8601
  use super::segment_paging::page_certified_single_owner_turn_rows;
  use super::segment_paging::page_indexed_item_rows;
  use super::segment_paging::page_indexed_turn_rows;
-@@ -894,7 +894,7 @@ pub(in crate::local) async fn list_items(
+@@ -916,7 +916,7 @@ pub(in crate::local) async fn list_items(
          params.sort_direction = crate::SortDirection::Asc;
      }
      validate_page_size(params.page_size)?;
@@ -102,10 +102,10 @@ index 8ac7b4f11f9c524f6229a4118f2d5dc660238768..c071845afd5f43d9462402984b0b8601
              LazyPage::Page(page, _) => Ok(ItemPage {
                  items: page.rows.into_iter().map(|row| row.item).collect(),
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 8eb385f1568a57005434e769b911cbd6449649b9..b4b8770fcdbc90554fa1a7571a87605a793bc8e6 100644
+index 1801a997082bc4a4699278463cc1dc140811d6c8..e07b8eefc5db9f8d000dc55e478c6a06bfd13495 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -4241,6 +4241,25 @@ async fn certified_split_fixture(
+@@ -4248,6 +4248,25 @@ async fn certified_split_fixture(
      ThreadId,
      ThreadId,
      std::path::PathBuf,
@@ -131,7 +131,7 @@ index 8eb385f1568a57005434e769b911cbd6449649b9..b4b8770fcdbc90554fa1a7571a87605a
  ) {
      let (home, store, child_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
      let grandparent = ThreadId::new();
-@@ -4268,6 +4287,9 @@ async fn certified_split_fixture(
+@@ -4275,6 +4294,9 @@ async fn certified_split_fixture(
      if include_parent_in_staging {
          insert_item(db, staging, "split", "parent-item", 5).await;
      }
@@ -141,7 +141,7 @@ index 8eb385f1568a57005434e769b911cbd6449649b9..b4b8770fcdbc90554fa1a7571a87605a
      insert_item(db, staging, "split", "child-item", 9).await;
      for (id, path) in [
          (grandparent, &grandparent_path),
-@@ -4302,6 +4324,19 @@ async fn certified_split_fixture(
+@@ -4309,6 +4331,19 @@ async fn certified_split_fixture(
      (home, store, child_id, parent, grandparent_path)
  }
 
@@ -162,10 +162,10 @@ index 8eb385f1568a57005434e769b911cbd6449649b9..b4b8770fcdbc90554fa1a7571a87605a
  async fn append_with_leaf_proof(
      store: &LocalThreadStore,
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index 88e22cdd62f390c10817eaf0ef009cff7fa0ca66..4c89266a95c87422b81ff5d4667f2263e06aa071 100644
+index 3a434e781d4eb9164e1aa7a093e2725f1029d845..89c535b0427b00fc94eab94f06bbbf12cda0672b 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -175,7 +175,8 @@ pub(super) async fn page_certified_single_owner_turn_rows(
+@@ -177,7 +177,8 @@ pub(super) async fn page_certified_single_owner_turn_rows(
      Ok(Some(LazyPage::Page(page, lineage)))
  }
 
@@ -175,7 +175,7 @@ index 88e22cdd62f390c10817eaf0ef009cff7fa0ca66..4c89266a95c87422b81ff5d4667f2263
      store: &super::super::LocalThreadStore,
      params: &ListItemsParams,
  ) -> ThreadStoreResult<Option<LazyPage<StoredThreadItemRow>>> {
-@@ -192,7 +193,19 @@ pub(super) async fn page_certified_single_owner_item_rows(
+@@ -194,7 +195,19 @@ pub(super) async fn page_certified_single_owner_item_rows(
      else {
          return Ok(None);
      };
@@ -196,7 +196,7 @@ index 88e22cdd62f390c10817eaf0ef009cff7fa0ca66..4c89266a95c87422b81ff5d4667f2263
          return Ok(None);
      }
      let scope = match params.sort_key {
-@@ -214,6 +227,46 @@ pub(super) async fn page_certified_single_owner_item_rows(
+@@ -216,6 +229,46 @@ pub(super) async fn page_certified_single_owner_item_rows(
      }
      let lineage = certified_root_lineage(&walk, params.thread_id);
      let page = page_item_rows_with_connection(&mut transaction, &lineage, params).await?;

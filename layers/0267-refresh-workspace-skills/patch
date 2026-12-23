@@ -39,10 +39,10 @@ index 1619be414ae11571ed4a5f0b2fccbbb3171e4186..680b39dc2e1154ce7234c9d02b16dd8f
          assert_worker_refusal(output.as_deref(), "late", reasons);
      }
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index f7d3a89c73ab20cd808a412dab6520297e55f134..eb6863f3e99f259513b04e37ae7933dd29466538 100644
+index 0dabf18f5e06b66f369fa88c9be200c2c21cc700..7bf8c0febaa39fe650366662c6f6a309f2099489 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
-@@ -1719,7 +1719,9 @@ impl Session {
+@@ -1726,7 +1726,9 @@ impl Session {
              &plugin_outcome,
              per_turn_config.codex_home.as_path(),
          );

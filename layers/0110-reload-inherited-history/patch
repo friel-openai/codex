@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index bd8978f69ab394b6e94abca1b13b30e41a14cc56..987816173916778d70f2c316cb6734101e583aee 100644
+index eb0e28753ef61d63e369dc30f3491214b21bd961..75672e6cf29a918d2872b467ffef067f15b15255 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
-@@ -243,6 +243,22 @@ pub(super) async fn resume_thread(
+@@ -242,6 +242,22 @@ pub(super) async fn resume_thread(
      };
      // Repair may have waited for a concurrent rotation. Validate selection again while owned.
      require_selected_rollout_path(store, params.thread_id, rollout_path.as_path()).await?;
@@ -25,7 +25,7 @@ index bd8978f69ab394b6e94abca1b13b30e41a14cc56..987816173916778d70f2c316cb673410
      let history = match params.history {
          Some(history)
              if !matches!(
-@@ -253,7 +269,8 @@ pub(super) async fn resume_thread(
+@@ -252,7 +268,8 @@ pub(super) async fn resume_thread(
              history
          }
          Some(history)
@@ -36,10 +36,10 @@ index bd8978f69ab394b6e94abca1b13b30e41a14cc56..987816173916778d70f2c316cb673410
                      == super::history_revision::read(&rollout_path).await =>
          {
 diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
-index 726f4d74a49d630df09d8f7b125abe94696c0c44..e1b7d58b7196f8d644cda738f3c0de2125ab2a18 100644
+index ed17b2cf69649a763fc7a962db6c34e020b4717e..169795deb5fb6f6eb854118adb57e2aa3808ae74 100644
 --- a/codex-rs/thread-store/src/local/model_context_tests.rs
 +++ b/codex-rs/thread-store/src/local/model_context_tests.rs
-@@ -1959,6 +1959,89 @@ async fn inherited_source_replacement_after_scan_is_rejected() {
+@@ -2108,6 +2108,89 @@ async fn inherited_source_replacement_after_scan_is_rejected() {
      );
  }
 

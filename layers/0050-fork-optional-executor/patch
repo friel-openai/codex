@@ -689,7 +689,7 @@ index c53febfbcec5252ce58a29a9f431f88f6e84dda1..004f7eacf91aab4a9adbc254bf463172
                  let error = json!({"code": -32601, "message": "not supported by test executor"});
                  let response = json!({"id": id, "error": error});
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index affdce40e25658bb2f1dea5959ee85deb2b5e188..d078751d0a73502ccf338aa79f17b01405b88904 100644
+index 8b0e89dd6047b78509595b51c30772b749274d74..c328fc165bafb0ebfdb4fdf8d7e7f5c015701f0b 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -17,6 +17,7 @@ use codex_exec_server::EnvironmentInfo;
@@ -700,7 +700,7 @@ index affdce40e25658bb2f1dea5959ee85deb2b5e188..d078751d0a73502ccf338aa79f17b014
  use codex_exec_server::SelectedCapabilityRootsStatus;
  use codex_protocol::capabilities::CapabilityRootLocation;
  use codex_protocol::capabilities::EnvironmentCapabilityRoots;
-@@ -436,14 +437,29 @@ impl DefaultSecondaryEnvironment {
+@@ -467,14 +468,29 @@ impl DefaultSecondaryEnvironment {
      }
  }
 
@@ -732,7 +732,7 @@ index affdce40e25658bb2f1dea5959ee85deb2b5e188..d078751d0a73502ccf338aa79f17b014
  /// Optional read-only verification can prepare a later turn, but cannot change an active turn.
  struct BackgroundSecondaryVerification {
      limit: Arc<Semaphore>,
-@@ -750,7 +766,14 @@ impl ThreadEnvironments {
+@@ -875,7 +891,14 @@ impl ThreadEnvironments {
                  if selection.config != EnvironmentConfigState::FromThread {
                      continue;
                  }
@@ -748,7 +748,7 @@ index affdce40e25658bb2f1dea5959ee85deb2b5e188..d078751d0a73502ccf338aa79f17b014
                  if current
                      .as_ref()
                      .is_some_and(|environment| !environment.is_remote())
-@@ -769,17 +792,26 @@ impl ThreadEnvironments {
+@@ -894,17 +917,26 @@ impl ThreadEnvironments {
                  if startup.cold_resume {
                      deferred_on_resume.insert(selection.environment_id.clone());
                  }
@@ -778,7 +778,7 @@ index affdce40e25658bb2f1dea5959ee85deb2b5e188..d078751d0a73502ccf338aa79f17b014
                      initially_unavailable
                          .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
                  }
-@@ -902,7 +934,7 @@ impl ThreadEnvironments {
+@@ -1027,7 +1059,7 @@ impl ThreadEnvironments {
                  initially_unavailable.push(DefaultSecondaryEnvironment::InitiallyUnavailable(
                      Arc::new(InitialDefaultSecondary {
                          rejection: selection.clone(),
@@ -787,7 +787,7 @@ index affdce40e25658bb2f1dea5959ee85deb2b5e188..d078751d0a73502ccf338aa79f17b014
                          revoked: CancellationToken::new(),
                          background: None,
                      }),
-@@ -1837,7 +1869,10 @@ impl ThreadEnvironments {
+@@ -2046,7 +2078,10 @@ impl ThreadEnvironments {
                  let DefaultSecondaryEnvironment::InitiallyUnavailable(original) = default else {
                      return None;
                  };
@@ -800,10 +800,10 @@ index affdce40e25658bb2f1dea5959ee85deb2b5e188..d078751d0a73502ccf338aa79f17b014
                  input.config = EnvironmentConfigState::FromThread;
                  let (selection, _) = resolve_selection_config(input, &state.thread_defaults);
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 9dcfe77386ec28ece66a58964accc06740d678f1..c757db9187f0d82378556e7527a660e61e579ab3 100644
+index cec47f5d444cd575a86dedf180732243e492cbe9..2dc6b4af60ee1ff78c98e87196d2a878f42279ce 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -328,7 +328,7 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+@@ -355,7 +355,7 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
          resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
      let original = Arc::new(InitialDefaultSecondary {
          rejection: rejection.clone(),
@@ -812,7 +812,7 @@ index 9dcfe77386ec28ece66a58964accc06740d678f1..c757db9187f0d82378556e7527a660e6
          revoked: CancellationToken::new(),
          background: None,
      });
-@@ -382,6 +382,99 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+@@ -409,6 +409,99 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
      );
  }
 
@@ -913,10 +913,10 @@ index 9dcfe77386ec28ece66a58964accc06740d678f1..c757db9187f0d82378556e7527a660e6
  async fn default_thread_environment_requests_use_manager_default_id() {
      let cwd = AbsolutePathBuf::current_dir().expect("cwd");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 899d212d9e49d8a2186b8c6bd32fcf5e29d330de..e9f621eda7bcafffea8e1bd38e8bb824e3221867 100644
+index 640067683b811b3b1607a932155a077d89ab90d8..973b91942fe5b5a5ae0998c15c9abdf285272fa0 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -684,6 +684,8 @@ pub(crate) struct StartupEnvironmentDiscovery {
+@@ -682,6 +682,8 @@ pub(crate) struct StartupEnvironmentDiscovery {
      pub(crate) cold_resume: bool,
      /// Ordinary local conversation does not await registry secondaries.
      pub(crate) defer_registry_secondaries: bool,
@@ -925,7 +925,7 @@ index 899d212d9e49d8a2186b8c6bd32fcf5e29d330de..e9f621eda7bcafffea8e1bd38e8bb824
      /// Explicit exceptions for one cold resume, never part of saved settings.
      pub(crate) optional_on_resume: Arc<HashSet<String>>,
      /// Present only for the actual local-primary registry selection at a new app-server start.
-@@ -773,6 +775,7 @@ impl StartThreadOptions {
+@@ -771,6 +773,7 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: false,
                  defer_registry_secondaries: implicit_selection,
@@ -933,7 +933,7 @@ index 899d212d9e49d8a2186b8c6bd32fcf5e29d330de..e9f621eda7bcafffea8e1bd38e8bb824
                  optional_on_resume: Arc::default(),
                  default_registrations,
              });
-@@ -883,6 +886,7 @@ impl StartThreadOptions {
+@@ -881,6 +884,7 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: true,
                  defer_registry_secondaries,
@@ -941,7 +941,7 @@ index 899d212d9e49d8a2186b8c6bd32fcf5e29d330de..e9f621eda7bcafffea8e1bd38e8bb824
                  optional_on_resume: Arc::new(optional_on_resume),
                  default_registrations: HashMap::new(),
              });
-@@ -3123,13 +3127,25 @@ impl ThreadManager {
+@@ -3120,13 +3124,25 @@ impl ThreadManager {
          {
              meta.meta.multi_agent_version = Some(multi_agent_version);
          }
@@ -973,7 +973,7 @@ index 899d212d9e49d8a2186b8c6bd32fcf5e29d330de..e9f621eda7bcafffea8e1bd38e8bb824
          if options.config.workspace_roots_explicit
              && let Some(environments) = environments.as_mut()
          {
-@@ -3156,7 +3172,42 @@ impl ThreadManager {
+@@ -3153,7 +3169,42 @@ impl ThreadManager {
          }
          let agent_control = self.agent_control_for_config(&options.config);
          options.initial_history = history;

@@ -51,10 +51,10 @@ index aff0f062414699d197c2d79f7254ddc6d5737df8..c65eeae5146a94e1056f945296121a15
              .state_db_for_materialized_thread(thread_id, GoalAccess::Mutate)
              .await?;
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index baf0210ca3f57904e341e9bd6e82595d39d88124..ecdb4e4a7cb8a7dc51dc9a790b2d82484c7c8bff 100644
+index b11f0297af742ee90cbf11eaedb3baf8b8855f30..892a362fb92bcd8287db33b65b40ff64bca13ac3 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -99,6 +99,7 @@ pub(super) const THREAD_LIST_MAX_LIMIT: usize = 100;
+@@ -102,6 +102,7 @@ pub(super) const THREAD_LIST_MAX_LIMIT: usize = 100;
  const THREAD_LIST_MAX_FILTER_IDS: usize = 100;
  const PAGINATED_FULL_HISTORY_DEPRECATION_SUMMARY: &str = "Full-history hydration is deprecated for paginated threads; use `excludeTurns: true`, then page with `thread/turns/list` and `thread/items/list`.";
  const PAGINATED_THREAD_READ_DEPRECATION_SUMMARY: &str = "Full-history hydration is deprecated for paginated threads; omit `includeTurns` or set it to `false`, then page with `thread/turns/list` and `thread/items/list`.";
@@ -62,7 +62,7 @@ index baf0210ca3f57904e341e9bd6e82595d39d88124..ecdb4e4a7cb8a7dc51dc9a790b2d8248
  const MAX_LEGACY_PAGE_DEPTH_HINTS: usize = 256;
  const MAX_LEGACY_PAGE_DEPTH_HINT_BYTES: usize = 512 * 1024;
  const MAX_LEGACY_DISPLAYED_TURNS: usize = 256;
-@@ -2938,7 +2939,7 @@ impl ThreadRequestProcessor {
+@@ -2943,7 +2944,7 @@ impl ThreadRequestProcessor {
              }
          }
          tokio::time::timeout(
@@ -71,7 +71,7 @@ index baf0210ca3f57904e341e9bd6e82595d39d88124..ecdb4e4a7cb8a7dc51dc9a790b2d8248
              shutdown_drain.wait_for(|drained| *drained),
          )
          .await
-@@ -5996,9 +5997,9 @@ impl ThreadRequestProcessor {
+@@ -6024,9 +6025,9 @@ impl ThreadRequestProcessor {
                  .thread_state(resumed.conversation_id)
                  .await;
              let drain = state.lock().await.pending_shutdown_drain();

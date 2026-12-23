@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 0337acb6a4432723d014a49075f7cd399bcdcf71..e66174ded0a37950ab6de0a178e890c79a8feae0 100644
+index 7636f2ca4277b4fcdb7d5d204dafd2c6ab085175..4bc679f21b68389befbebed370f730fad0e2af96 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -236,6 +236,11 @@ async fn test_config_with_cli_overrides(
@@ -14,7 +14,7 @@ index 0337acb6a4432723d014a49075f7cd399bcdcf71..e66174ded0a37950ab6de0a178e890c7
      let config = ConfigBuilder::without_managed_config_for_tests()
          .codex_home(home.path().to_path_buf())
          .cli_overrides(cli_overrides)
-@@ -5108,20 +5113,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5111,20 +5116,21 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
              &[spawn_agent_call(&parent_spawn_call_id)],
          )
          .await;
@@ -47,7 +47,7 @@ index 0337acb6a4432723d014a49075f7cd399bcdcf71..e66174ded0a37950ab6de0a178e890c7
              RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
                  content_token_count: None,
                  thread_id: parent_thread_id,
-@@ -5241,11 +5247,26 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5244,11 +5250,26 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
          copied_idless_context.id().is_some_and(|id| !id.is_empty()),
          "copied model context should receive response item ids before persistence"
      );
@@ -77,7 +77,7 @@ index 0337acb6a4432723d014a49075f7cd399bcdcf71..e66174ded0a37950ab6de0a178e890c7
      );
      let copied_parent_context_count = lines
          .iter()
-@@ -5287,13 +5308,18 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -5290,13 +5311,18 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
          .get_thread(resumed_thread_id)
          .await
          .expect("resumed copied-prefix child should be registered");
@@ -100,7 +100,7 @@ index 0337acb6a4432723d014a49075f7cd399bcdcf71..e66174ded0a37950ab6de0a178e890c7
 
      let _ = harness
          .control
-@@ -6035,6 +6061,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
+@@ -6038,6 +6064,11 @@ async fn full_history_fork_persists_metadata_only_sanitization(compacted: bool)
          .cloned()
          .collect::<Vec<_>>();
      assert_eq!(recorded_parent_items.len(), items.len());
@@ -178,10 +178,10 @@ index aad9a88f354038e449dfba79807a390fa3f977dc..b6cc661bbae7b048f7f737708ff26f17
      let manager = ThreadManager::with_models_provider_and_home_for_tests(
          CodexAuth::from_api_key("dummy"),
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 9c20d8ca49839d2bac1c594b4e7b55aaf11151c7..4a1e5087c803009c9e73a8a4be66e22a462d06d4 100644
+index b2ddecd3f23c43a8c5b4f8e5d33a2f2cf2bec458..b9e91c82233be09caf36ac8c4f2fefd1b0feb6af 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -2147,6 +2147,17 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
+@@ -2174,6 +2174,17 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
      let attempt = admission.initial_recovery.as_ref().expect("attempt");
      environments.update_selections(std::slice::from_ref(&local));
      assert!(attempt.revoked.is_cancelled());
@@ -813,10 +813,10 @@ index b9eb689dd72f3835462bc69884527bf31556dd27..042bb9335694886d9064a73fd5f31b65
          "parameters": {
            "additionalProperties": false,
 diff --git a/codex-rs/core/tests/suite/compact.rs b/codex-rs/core/tests/suite/compact.rs
-index 0b5def14aaa80ee578e275b5c93cbda95d050236..9420dbcc931c14a9fc811824644debe18e1ebe6b 100644
+index 2576b16c98b1e7e44f9484a5be8d667e43e2acbe..cb715952bffcc5c08010d4b8fefa06fecf74dcf2 100644
 --- a/codex-rs/core/tests/suite/compact.rs
 +++ b/codex-rs/core/tests/suite/compact.rs
-@@ -5389,7 +5389,8 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5408,7 +5408,8 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
          config.model_provider = model_provider;
          set_test_compact_prompt(config);
      });
@@ -826,7 +826,7 @@ index 0b5def14aaa80ee578e275b5c93cbda95d050236..9420dbcc931c14a9fc811824644debe1
 
      codex
          .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-@@ -5405,8 +5406,10 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5424,8 +5425,10 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
          "author": "/root/worker", "recipient": "/root",
          "content": [{"type": "input_text", "text": "Message Type: FINAL_ANSWER\nThe worker found a release blocker."}],
      });
@@ -838,7 +838,7 @@ index 0b5def14aaa80ee578e275b5c93cbda95d050236..9420dbcc931c14a9fc811824644debe1
          .await
          .unwrap();
 
-@@ -5435,16 +5438,18 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
+@@ -5454,16 +5457,18 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
      wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
      let requests = responses_mock.requests();
@@ -1187,10 +1187,10 @@ index a1489cb15378961184b51a900770f6cde8e1c56b..0cae17b8b09b8fe4d9bcdf552e271a3e
              config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
              config
 diff --git a/codex-rs/core/tests/suite/rmcp_client.rs b/codex-rs/core/tests/suite/rmcp_client.rs
-index 435325bc505542a2cbd29a41cde0592e34ad7b81..7fa6cbceac0287d9c31ba2cc8a584f717f71d34d 100644
+index bc15f55c7a4f5ac66216ba5896db3ba78c86559a..c8cf0eb7d388f0d50cf4fefe6d89344523ee3ea6 100644
 --- a/codex-rs/core/tests/suite/rmcp_client.rs
 +++ b/codex-rs/core/tests/suite/rmcp_client.rs
-@@ -116,6 +116,7 @@ use core_test_support::skip_if_wine_exec;
+@@ -118,6 +118,7 @@ use core_test_support::skip_if_wine_exec;
  use core_test_support::stdio_server_bin;
  use core_test_support::submit_thread_settings;
  use core_test_support::test_codex::TestCodex;
@@ -1198,7 +1198,7 @@ index 435325bc505542a2cbd29a41cde0592e34ad7b81..7fa6cbceac0287d9c31ba2cc8a584f71
  use core_test_support::test_codex::test_codex;
  use core_test_support::test_codex::test_env;
  use core_test_support::test_codex::turn_permission_fields;
-@@ -231,6 +232,18 @@ enum McpCallEvent {
+@@ -233,6 +234,18 @@ enum McpCallEvent {
 
  const REMOTE_MCP_ENVIRONMENT: &str = "remote";
 
@@ -1786,7 +1786,7 @@ index dce9a4744d489619298d72772d882fec7d837c70..a5e1cfb7c2dddcfbd4da23d51f0acccd
      - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
      - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap
-index 32e22dc589d46f21a3353bf85554610e058c84ef..9a08c1c9825467f6614341f8c5b5317c15ed0ba6 100644
+index 9c662a90a8f833667b668e9cc9b9209a7b6de9ec..1ced5dc1cdaed54defc9ce93a2a0095164af0d3e 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap
 @@ -6,8 +6,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
@@ -1837,9 +1837,9 @@ index 32e22dc589d46f21a3353bf85554610e058c84ef..9a08c1c9825467f6614341f8c5b5317c
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -48,8 +65,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -47,8 +64,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
 
- ## Window 2 (after request 3: input diverged at item 11)
+ ## Window 2 (after request 3: input diverged at item 10)
  -- request 4 (compaction) --
 -00:additional_tools/developer (3; hash=201f29b5f1f92e3f):
 -        - namespace/functions; hash=7611e06869d676cc
@@ -1848,7 +1848,7 @@ index 32e22dc589d46f21a3353bf85554610e058c84ef..9a08c1c9825467f6614341f8c5b5317c
            - custom/exec
            - function/wait
            - function/request_user_input_async
-@@ -63,14 +80,31 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -62,14 +79,31 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
            - function/send_message
            - function/spawn_agent
            - function/wait_agent
@@ -1885,7 +1885,7 @@ index 32e22dc589d46f21a3353bf85554610e058c84ef..9a08c1c9825467f6614341f8c5b5317c
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -90,8 +124,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -88,8 +122,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
 
  ## Window 3 (after request 4: input diverged at item 06)
  -- request 5 (turn) --
@@ -1896,7 +1896,7 @@ index 32e22dc589d46f21a3353bf85554610e058c84ef..9a08c1c9825467f6614341f8c5b5317c
            - custom/exec
            - function/wait
            - function/request_user_input_async
-@@ -105,14 +139,31 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -103,14 +137,31 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
            - function/send_message
            - function/spawn_agent
            - function/wait_agent
@@ -1933,7 +1933,7 @@ index 32e22dc589d46f21a3353bf85554610e058c84ef..9a08c1c9825467f6614341f8c5b5317c
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -121,7 +172,5 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -119,7 +170,5 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
      <ENVIRONMENT_CONTEXT>
  06:compaction:encrypted=true; chars=31; hash=dc1cfb1784ca88e3
  07:message/user:
@@ -1943,7 +1943,7 @@ index 32e22dc589d46f21a3353bf85554610e058c84ef..9a08c1c9825467f6614341f8c5b5317c
 -09:configuration_update:reasoning={"effort":"low"}
 +08:configuration_update:reasoning={"effort":"low"}
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap
-index 20d70d7628c323a0618699f49fc5c4154cd7d8a6..eb92c4d2e6f02d33e5c7621b8dc964e5ec44f85a 100644
+index d23fe6abf3aeb3355fb75a53a101d15f962ce38e..e59949b3928751117646f4b7572ac116d89115f2 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap
 @@ -6,8 +6,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
@@ -1994,7 +1994,7 @@ index 20d70d7628c323a0618699f49fc5c4154cd7d8a6..eb92c4d2e6f02d33e5c7621b8dc964e5
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -51,8 +68,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
+@@ -50,8 +67,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
 
  ## Window 2 (after request 4: input diverged at item 06)
  -- request 5 (turn) --
@@ -2005,7 +2005,7 @@ index 20d70d7628c323a0618699f49fc5c4154cd7d8a6..eb92c4d2e6f02d33e5c7621b8dc964e5
            - custom/exec
            - function/wait
            - function/request_user_input_async
-@@ -66,14 +83,31 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
+@@ -65,14 +82,31 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
            - function/send_message
            - function/spawn_agent
            - function/wait_agent
@@ -2042,7 +2042,7 @@ index 20d70d7628c323a0618699f49fc5c4154cd7d8a6..eb92c4d2e6f02d33e5c7621b8dc964e5
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -83,7 +117,5 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
+@@ -82,7 +116,5 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
  06:function_call_output/codex_app.send_message_to_thread:Report your findings without changing files.
  07:compaction:encrypted=true; chars=31; hash=dc1cfb1784ca88e3
  08:message/user:

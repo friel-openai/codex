@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 8b811351ee35eb05added4d9093082553ddfc36d..33654e1cf67290b3a87a20dad145f1dcc355fdfc 100644
+index c1f1ed7e07b51b553441fe52b614018bb7fd75cc..877e83bf81f72ed5a322a29f8d1e4ed42e3d8825 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -4365,18 +4365,19 @@ async fn resume_reports_active_permissions_and_next_turn_applies_requested_profi
+@@ -4382,18 +4382,19 @@ async fn resume_reports_active_permissions_and_next_turn_applies_requested_profi
              ..Default::default()
          })
          .await?;

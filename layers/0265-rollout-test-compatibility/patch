@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/recorder_tests.rs b/codex-rs/rollout/src/recorder_tests.rs
-index 12451996a9b2042a0c676ee787fd6fbd20039831..daca94f509b3ec9e7180ba3f95d009c681251488 100644
+index 260301778a7fb52d4ae23a04c74c013c62a3af01..1ec530a51164fa1cd4d88f5d5c3ab05841cc85db 100644
 --- a/codex-rs/rollout/src/recorder_tests.rs
 +++ b/codex-rs/rollout/src/recorder_tests.rs
-@@ -3414,7 +3414,6 @@ async fn paginated_writer_does_not_acknowledge_an_unsyncable_batch() -> std::io:
+@@ -3673,7 +3673,6 @@ async fn paginated_writer_does_not_acknowledge_an_unsyncable_batch() -> std::io:
          directories_to_sync: Vec::new(),
          pending_items: Vec::new(),
          meta: None,
@@ -10,7 +10,7 @@ index 12451996a9b2042a0c676ee787fd6fbd20039831..daca94f509b3ec9e7180ba3f95d009c6
          rollout_path: home.path().join("rollout.jsonl"),
          ordinal_state: RolloutOrdinalState::Paginated { next: Some(1) },
          last_logged_error: None,
-@@ -3464,7 +3463,6 @@ async fn paginated_writer_stops_after_a_full_disk_without_reopening() -> std::io
+@@ -3723,7 +3722,6 @@ async fn paginated_writer_stops_after_a_full_disk_without_reopening() -> std::io
          directories_to_sync: Vec::new(),
          pending_items: Vec::new(),
          meta: None,

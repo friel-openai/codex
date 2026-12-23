@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 94bc80a5aed0c269d591f95b510e752ef5b96a30..bb6faba409b9e431f1a80db56294287fdb0920b0 100644
+index fe0c6c8c67d3616b5b9957d289a051bc84ac242f..d13009efaf01ed21eb0e746577785c8807290a61 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4889,17 +4889,25 @@ impl ThreadRequestProcessor {
+@@ -4898,17 +4898,25 @@ impl ThreadRequestProcessor {
              }
              turns.push(ThreadTurnsListTurn { turn, metadata });
          }
@@ -39,7 +39,7 @@ index 94bc80a5aed0c269d591f95b510e752ef5b96a30..bb6faba409b9e431f1a80db56294287f
          Ok(ThreadTurnsListResponse {
              data: turns,
              items_revision: page
-@@ -10153,8 +10161,12 @@ pub(super) fn normalize_thread_turns_status<'a>(
+@@ -10177,8 +10185,12 @@ pub(super) fn normalize_thread_turns_status<'a>(
      if matches!(status, ThreadStatus::Active { .. }) {
          return;
      }
@@ -54,7 +54,7 @@ index 94bc80a5aed0c269d591f95b510e752ef5b96a30..bb6faba409b9e431f1a80db56294287f
          }
      }
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-index 10c8597b883001d2abb66489b39c2108a74c02c4..825ebd0ef49feea554d973c8b33f841db0753908 100644
+index 0e159c442c67ed349bad23d683d6d48b8abb48f8..42553a116f96d1385c94192118cfe92ca76a6b1c 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 @@ -2,12 +2,39 @@ use codex_app_server_protocol::JSONRPCErrorError;

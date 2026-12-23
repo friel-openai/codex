@@ -1,8 +1,8 @@
 diff --git a/codex-rs/model-provider/src/provider.rs b/codex-rs/model-provider/src/provider.rs
-index d63aaf948475484b270874d9a2280076902a7b21..dc0fd8ff29aa80e4b154e9882d4c57abcade5aaa 100644
+index a138224103b38087893db38fee08dfe590995d90..e3b6e7e71f0d43aad872e993f12eaa3630df40a8 100644
 --- a/codex-rs/model-provider/src/provider.rs
 +++ b/codex-rs/model-provider/src/provider.rs
-@@ -832,1075 +832,6 @@ impl ModelProvider for ConfiguredModelProvider {
+@@ -828,1075 +828,6 @@ impl ModelProvider for ConfiguredModelProvider {
      }
  }
 

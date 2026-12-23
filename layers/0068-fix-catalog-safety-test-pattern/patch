@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index 393fd67857c5999dbd96101dde32c26d3d820553..7502e62350fed655be25ab169d5667a582bbbb2b 100644
+index 2a4d1a9954164d462b9331c56595cb801512b05e..939cefca45ca61f4a1f7508f0e4ea14a5d226cc4 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
 @@ -23,7 +23,6 @@ use codex_config::NetworkDomainPermissionToml;
@@ -11,7 +11,7 @@ index 393fd67857c5999dbd96101dde32c26d3d820553..7502e62350fed655be25ab169d5667a5
  use codex_config::types::McpServerConfig;
  use codex_exec_server::LOCAL_FS;
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 7edab2b0a9bd909c7b26f8efd6b732f1e2c45806..2b849bd4035bc025c8c44a52b470fd8f7fbeecd5 100644
+index d040d5046980960846a9c7aeb0d48648be12cd55..c327e60a1533f2db2b9e46d0ba36da2b8465b62f 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
 @@ -5481,7 +5481,7 @@ async fn prepared_fork_preserves_parent_cached_model_state_without_copying_histo
@@ -33,7 +33,7 @@ index 7edab2b0a9bd909c7b26f8efd6b732f1e2c45806..2b849bd4035bc025c8c44a52b470fd8f
              child_state.reference_context_item(),
              Some(reference_context_item)
 diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
-index 618314050cd5fff245190a7f3d6833cf8121ba01..4ccb20b191535376a1bc603f159e73daefebb23d 100644
+index 921d7f158c111a17ac8b02c1af62a09defe04aba..7e938c6f00c5bc4807df556758321b7f2f10f7b2 100644
 --- a/codex-rs/core/src/tools/spec_plan_tests.rs
 +++ b/codex-rs/core/src/tools/spec_plan_tests.rs
 @@ -754,10 +754,14 @@ async fn catalog_safety_failed_first_party_catalog_cannot_expose_fallback_tools(

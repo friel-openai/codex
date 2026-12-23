@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index 8bc6b601432c6b379fb3c7a3042ac7833c2697fe..c6371766b8629fc004e289e8ac88cd877a00011c 100644
+index d932c880eed736976263c235eb83ba3124ef0fc0..6d09c30c356bab133fde0ba58c733c5e5ba18414 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
-@@ -2387,7 +2387,10 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
+@@ -2390,7 +2390,10 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
      )
      .await;
 
@@ -14,7 +14,7 @@ index 8bc6b601432c6b379fb3c7a3042ac7833c2697fe..c6371766b8629fc004e289e8ac88cd87
      let mut reviewer_model = session
          .services
          .models_manager
-@@ -4597,10 +4600,7 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
+@@ -4600,10 +4603,7 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
      .expect("guardian config");
 
      assert_eq!(guardian_config.developer_instructions, None);
@@ -26,7 +26,7 @@ index 8bc6b601432c6b379fb3c7a3042ac7833c2697fe..c6371766b8629fc004e289e8ac88cd87
      assert_eq!(
          guardian_config.base_instructions,
          Some(
-@@ -4619,6 +4619,51 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
+@@ -4622,6 +4622,51 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
              .expect_text()
          )
      );

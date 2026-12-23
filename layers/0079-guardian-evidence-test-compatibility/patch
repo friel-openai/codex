@@ -1,5 +1,5 @@
 diff --git a/codex-rs/ext/guardian-v3/tests/evidence.rs b/codex-rs/ext/guardian-v3/tests/evidence.rs
-index 2aeeba4faa0c8e141288f5fbe61cab47282369c4..7f8498b8f44c5b79fa116e0826cac7a9fd78d79a 100644
+index 3f8b9e5ba798fde3803ec1c722f8aaf77f0f0216..54982517af344480554d84d70260bb92d3c7a5a6 100644
 --- a/codex-rs/ext/guardian-v3/tests/evidence.rs
 +++ b/codex-rs/ext/guardian-v3/tests/evidence.rs
 @@ -31,6 +31,7 @@ use codex_thread_store::LocalThreadStore;

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/linux-sandbox/src/bwrap_tests.rs b/codex-rs/linux-sandbox/src/bwrap_tests.rs
-index e3f4eed6b845ee61f28dfe33c11988093f3239d6..3cd6194d59da01dccd77b5063c6066b98a165249 100644
+index 151116379c1b176a14fafa89ae740ac3ba7091e4..a745ed818e79936ec5809ffddea53e6f2447f639 100644
 --- a/codex-rs/linux-sandbox/src/bwrap_tests.rs
 +++ b/codex-rs/linux-sandbox/src/bwrap_tests.rs
-@@ -586,6 +586,7 @@ fn inspection_errors_do_not_register_removable_mount_targets() {
+@@ -594,6 +594,7 @@ fn inspection_errors_do_not_register_removable_mount_targets() {
      let writable = [root.clone()];
      let mut args = BwrapArgs {
          args: Vec::new(),
@@ -10,7 +10,7 @@ index e3f4eed6b845ee61f28dfe33c11988093f3239d6..3cd6194d59da01dccd77b5063c6066b9
          proc_self_fd_access: ProcAccess::Inherited,
          preserved_files: Vec::new(),
          synthetic_mount_targets: Vec::new(),
-@@ -615,6 +616,7 @@ fn inspection_errors_do_not_register_removable_mount_targets() {
+@@ -623,6 +624,7 @@ fn inspection_errors_do_not_register_removable_mount_targets() {
          Some(libc::EIO)
      );
      assert!(args.synthetic_mount_targets.is_empty());

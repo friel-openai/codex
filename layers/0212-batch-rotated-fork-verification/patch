@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cfafae9205 100644
+index de710c20dd15f746c0c70e4a66dc52ca86a70787..f289b37144684b494516fd77f43ed50940baa78b 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
 @@ -11,6 +11,7 @@ use codex_protocol::ThreadId;
@@ -10,14 +10,15 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
  use serde::Deserialize;
  use serde::Serialize;
  use sqlx::Row;
-@@ -1013,8 +1014,25 @@ async fn turns_from_page(
+@@ -1031,9 +1032,27 @@ async fn turns_from_page(
  }
 
  pub(in crate::local) async fn list_items(
 +    store: &LocalThreadStore,
 +    params: ListItemsParams,
++    images: ImageHydration,
 +) -> ThreadStoreResult<ItemPage> {
-+    list_items_with_request(store, params, SourceItemRequest::Page).await
++    list_items_with_request(store, params, images, SourceItemRequest::Page).await
 +}
 +
 +/// Only ordinary pages have a caller that follows a continuation cursor.
@@ -32,11 +33,12 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
 +async fn list_items_with_request(
      store: &LocalThreadStore,
      mut params: ListItemsParams,
+     images: ImageHydration,
 +    request: SourceItemRequest<'_>,
  ) -> ThreadStoreResult<ItemPage> {
      prepare_paginated_read(
          store,
-@@ -1059,7 +1077,7 @@ pub(in crate::local) async fn list_items(
+@@ -1078,7 +1097,7 @@ pub(in crate::local) async fn list_items(
              }
          };
      }
@@ -45,7 +47,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
          return Ok(page);
      }
      let lineage = if let Some(lineage) =
-@@ -1108,7 +1126,7 @@ pub(super) async fn source_backed_items(
+@@ -1139,7 +1158,7 @@ pub(super) async fn source_backed_items(
      store: &LocalThreadStore,
      params: &ListItemsParams,
  ) -> ThreadStoreResult<Option<ItemPage>> {
@@ -54,16 +56,16 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
  }
 
  pub(in crate::local) async fn fork_pages(
-@@ -1143,7 +1161,7 @@ pub(in crate::local) async fn fork_pages(
+@@ -1174,7 +1193,7 @@ pub(in crate::local) async fn fork_pages(
      }
      Ok((
          list_turns(store, turns).await?,
 -        list_items(store, items).await?,
-+        list_items_with_request(store, items, SourceItemRequest::FullFork).await?,
++        list_items_with_request(store, items, ImageHydration::Eager, SourceItemRequest::FullFork).await?,
      ))
  }
 
-@@ -1195,7 +1213,13 @@ async fn try_source_backed_fork_pages(
+@@ -1226,7 +1245,13 @@ async fn try_source_backed_fork_pages(
          return Ok(None);
      };
      let Some(items) = items_from_sources(
@@ -78,7 +80,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
      )
      .await?
      else {
-@@ -1233,7 +1257,8 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
+@@ -1264,7 +1289,8 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
      if store.has_current_history_certificate(thread_id).await? {
          return certified_full_turn_items(store, params, turn_ids).await;
      }
@@ -88,7 +90,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
          Ok(Some(page)) if page.next_cursor.is_none() => page,
          Ok(_) => return Ok(None),
          Err(ThreadStoreError::Internal { message })
-@@ -1263,10 +1288,10 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
+@@ -1294,10 +1320,10 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
      Ok(Some(items))
  }
 
@@ -101,7 +103,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
  ) -> ThreadStoreResult<Option<ItemPage>> {
      if params.turn_id.as_deref() == Some("") {
          return Ok(None);
-@@ -1321,27 +1346,22 @@ async fn source_backed_items_for_turns(
+@@ -1352,27 +1378,22 @@ async fn source_backed_items_for_turns(
      else {
          return Ok(None);
      };
@@ -135,7 +137,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
      let turn_id = params.turn_id.as_deref();
      if update_query && !graph.subagent {
          return Err(ThreadStoreError::Conflict {
-@@ -1376,7 +1396,9 @@ async fn items_from_sources(
+@@ -1407,7 +1428,9 @@ async fn items_from_sources(
              "position outside or ambiguous in thread lineage",
          ));
      }
@@ -146,7 +148,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
      let selected_turns: HashSet<String> = if let Some(turns) = requested_turns {
          turns.clone()
      } else if let Some(turn) = turn_id.filter(|_| update_query) {
-@@ -1388,21 +1410,25 @@ async fn items_from_sources(
+@@ -1419,21 +1442,25 @@ async fn items_from_sources(
              .map(|anchor| anchor.turn_id.clone())
              .collect()
      } else {
@@ -179,7 +181,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
              })
          } else {
              None
-@@ -1413,14 +1439,14 @@ async fn items_from_sources(
+@@ -1444,14 +1471,14 @@ async fn items_from_sources(
              .map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
          let mut candidates = first
              .into_iter()
@@ -196,7 +198,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
                      return match params.sort_direction {
                          crate::SortDirection::Asc => *ordinal > boundary,
                          crate::SortDirection::Desc => *ordinal < boundary,
-@@ -1436,29 +1462,57 @@ async fn items_from_sources(
+@@ -1467,29 +1494,57 @@ async fn items_from_sources(
                  })
              })
              .collect::<Vec<_>>();
@@ -259,7 +261,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
      if selected_turns.is_empty() {
          if scan.anchors.is_empty() && root.anchors.is_empty() && !scan.attached && !scan.subagent {
              return Ok(None);
-@@ -1492,28 +1546,30 @@ async fn items_from_sources(
+@@ -1523,28 +1578,30 @@ async fn items_from_sources(
              return Ok(None);
          }
      }
@@ -312,7 +314,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
      if expected_items.is_some_and(|count| all.len() != count) {
          return Err(ThreadStoreError::Conflict {
              message: "selected item page disagrees with source identities".to_string(),
-@@ -1630,40 +1686,24 @@ async fn items_from_sources(
+@@ -1661,40 +1718,24 @@ async fn items_from_sources(
              message: "ambiguous source item positions".to_string(),
          });
      }
@@ -365,7 +367,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
      if expected_items.is_some() {
          // Only these original positions can match a canonical item below.
          // Don't read an oversized turn's entire SQLite payload for one page.
-@@ -1677,21 +1717,10 @@ async fn items_from_sources(
+@@ -1708,21 +1749,10 @@ async fn items_from_sources(
              query.push(" AND 0");
          }
      }
@@ -391,7 +393,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
          let row = stored_thread_item_row(row)?;
          let Some(expected) = u64::try_from(row.position.rollout_ordinal)
              .ok()
-@@ -1720,6 +1749,7 @@ async fn items_from_sources(
+@@ -1751,6 +1781,7 @@ async fn items_from_sources(
              }
          }
      }
@@ -399,7 +401,7 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
      drop(by_ordinal);
      let mut selected = all
          .into_iter()
-@@ -1780,7 +1810,7 @@ async fn items_from_sources(
+@@ -1811,7 +1842,7 @@ async fn items_from_sources(
      if params.sort_direction == crate::SortDirection::Desc {
          selected.reverse();
      }
@@ -409,10 +411,10 @@ index 3f644d1e702283dca3b053bf7c7759d4525878ba..240703588773ef1405bad8cc15ab50cf
      let backwards_cursor = selected
          .first()
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 19692bcdf871160d6c2b58745aa2454de94b8b49..0c0cfffbdaf1ea79e9eaaf1940befa541dc21306 100644
+index 2417af51962b059aa1a50e37bf48864fb62df4e6..e062241f22ba322d3679fef384dbb43e1d22a1fd 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -274,6 +274,7 @@ fn source_turns_preserve_inherited_abort_and_distinct_reused_turn() {
+@@ -281,6 +281,7 @@ fn source_turns_preserve_inherited_abort_and_distinct_reused_turn() {
          owner: child,
          turn_id: "shared".to_string(),
          item_id: "item".to_string(),
@@ -420,7 +422,7 @@ index 19692bcdf871160d6c2b58745aa2454de94b8b49..0c0cfffbdaf1ea79e9eaaf1940befa54
      };
      assert!(!normalize_inherited_fork_interruptions(
          &mut [start(), abort()],
-@@ -570,18 +571,300 @@ async fn oversized_source_turn_can_page_updates_and_display_a_summary() {
+@@ -577,18 +578,300 @@ async fn oversized_source_turn_can_page_updates_and_display_a_summary() {
              assert_eq!(summary.turns[0].items[0], first.items[0]);
              params.turn_id = Some("turn".to_string());
              params.page_size = 100;

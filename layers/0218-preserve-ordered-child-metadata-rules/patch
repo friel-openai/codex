@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index ed80fbc67065aa8cca9bb2f1d1f9bdc2a2fc1227..b65499d1d76711da6a1f3fabc705340ffa020111 100644
+index cb6475899a0cb87aff85cdbd363335fd217e8819..46e261cba2b4c2c4b5248cc9f81fc7fdfb9eba94 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -3385,15 +3385,32 @@ pub(crate) fn repeats_concrete_permissions(
+@@ -3607,15 +3607,32 @@ pub(crate) fn repeats_concrete_permissions(
      }) {
          return false;
      }
@@ -45,10 +45,10 @@ index ed80fbc67065aa8cca9bb2f1d1f9bdc2a2fc1227..b65499d1d76711da6a1f3fabc705340f
 
  /// Restricts a built-in workspace profile to the grants present in both snapshots.
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 642ba0392496c3399aacf7edad503e91c0571015..4a6002af38d1db77f2ca75ee756da6e1f35aff3b 100644
+index fa311dcbe75347e32ca0042636adf5f3d70800dc..8684606a12734fc9a743c9197b3b66a1f281fcb8 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -790,6 +790,26 @@ fn repeated_entries_must_be_unambiguous_concrete_grants() {
+@@ -816,6 +816,26 @@ fn repeated_entries_must_be_unambiguous_concrete_grants() {
          child.clone(),
          &profile(&extra)
      ));

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 09a7f6aed34a019e7c25056bea5f1d44c0e58a46..3c3ca6c0928af08bd731ece134fbb911ce28e808 100644
+index c7cd8a85eb16944390e23d6d65a63f703705c0f2..e3595b7bc556cb380329b8592798f0922bc0eddb 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -440,6 +440,20 @@ async fn persistent_source_scan_fixture(
+@@ -447,6 +447,20 @@ async fn persistent_source_scan_fixture(
      ThreadId,
      std::path::PathBuf,
      Vec<std::path::PathBuf>,
@@ -23,7 +23,7 @@ index 09a7f6aed34a019e7c25056bea5f1d44c0e58a46..3c3ca6c0928af08bd731ece134fbb911
  ) {
      let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
      let inherited_owner = ThreadId::new();
-@@ -466,6 +480,9 @@ async fn persistent_source_scan_fixture(
+@@ -473,6 +487,9 @@ async fn persistent_source_scan_fixture(
          let path = selected_rollout_path(home.path(), owner, rollout_id);
          let ordinal = base.map_or(0, |position| position.end_ordinal_exclusive);
          write_rollout(&path, owner, base);
@@ -33,7 +33,7 @@ index 09a7f6aed34a019e7c25056bea5f1d44c0e58a46..3c3ca6c0928af08bd731ece134fbb911
          let turn = format!("turn-{index}");
          append_timeline_record(&path, ordinal + 1, started(turn.clone()));
          append_timeline_record(
-@@ -479,6 +496,9 @@ async fn persistent_source_scan_fixture(
+@@ -486,6 +503,9 @@ async fn persistent_source_scan_fixture(
      let root = rollout_path(home.path(), thread_id);
      let ordinal = base.map_or(0, |position| position.end_ordinal_exclusive);
      write_rollout(&root, thread_id, base);
@@ -43,7 +43,7 @@ index 09a7f6aed34a019e7c25056bea5f1d44c0e58a46..3c3ca6c0928af08bd731ece134fbb911
      append_timeline_record(&root, ordinal + 1, started("local".to_string()));
      append_timeline_record(
          &root,
-@@ -1187,6 +1207,433 @@ async fn rotated_source_index_after_restart_falls_back_to_full_scan() {
+@@ -1194,6 +1214,433 @@ async fn rotated_source_index_after_restart_falls_back_to_full_scan() {
      );
  }
 

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/tests/suite/agent_control_tests.rs b/codex-rs/core/tests/suite/agent_control_tests.rs
-index c0dbab8994aed2c7c67c667a56da7000497ebcc9..c2fbfb732049b5516a1c7cbe94df42c46a672b44 100644
+index 2ad4387224d769e0786ab9210944d2dde1dfafb3..ede763a1c89465cafaa255d800ff77c7e7a3fd27 100644
 --- a/codex-rs/core/tests/suite/agent_control_tests.rs
 +++ b/codex-rs/core/tests/suite/agent_control_tests.rs
-@@ -828,6 +828,7 @@ async fn hosted_child_persists_inherited_session_id(
+@@ -829,6 +829,7 @@ async fn hosted_child_persists_inherited_session_id(
                      codex_thread_store::InheritedHistoryVisibility::Full,
                  )
                  .await?
@@ -249,10 +249,10 @@ index 764404b37524bbe31e7fdef0e547d9c7b0933655..8502e8afebde3c3d7ef4e35dfe34e189
          .fork_prepared_thread(
              StartThreadOptions {
 diff --git a/codex-rs/core/tests/suite/scenarios.rs b/codex-rs/core/tests/suite/scenarios.rs
-index eb09fc25b011b8fd2859918b670ed1446920a42e..fc98c3c905462c3ac7534a542152d6cbddc5691a 100644
+index 68b7a8644bc75e2e77898ecdc611fbf7eca74e89..d5bd9a57e4c13b35ee84f8faf5eb0600722c6cda 100644
 --- a/codex-rs/core/tests/suite/scenarios.rs
 +++ b/codex-rs/core/tests/suite/scenarios.rs
-@@ -4089,7 +4089,7 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
+@@ -4285,7 +4285,7 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
      );
      let mut resume_options = StartThreadOptions::new(options.config.clone());
      resume_options.environments = options.environments.clone();

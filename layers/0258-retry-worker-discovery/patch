@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cbdfe87843 100644
+index e467684219e9fb4bd14b9f884f408689cb71dc70..b7ec4e7799ccf0f467476ecf8486615206499b55 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -443,6 +443,46 @@ pub(crate) struct DefaultSecondaryAdmissions {
+@@ -474,6 +474,46 @@ pub(crate) struct DefaultSecondaryAdmissions {
      pending: Vec<InheritedDefaultSecondary>,
  }
 
@@ -49,7 +49,7 @@ index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cb
  /// Server-owned eligibility for a secondary selected by ordinary local conversation.
  #[derive(Clone)]
  pub(crate) enum DefaultSecondaryEnvironment {
-@@ -804,7 +844,7 @@ enum SecondaryVerificationFailure {
+@@ -835,7 +875,7 @@ enum SecondaryVerificationFailure {
  /// Reason the requested worker was not verified. Never retain backend error text.
  #[derive(Debug)]
  pub(crate) enum OnDemandFailure {
@@ -58,7 +58,7 @@ index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cb
      RegistrationChanged,
      InstructionIo(std::io::ErrorKind),
      Incomplete,
-@@ -869,6 +909,8 @@ pub(crate) struct InitialTurnEnvironmentRecovery {
+@@ -900,6 +940,8 @@ pub(crate) struct InitialTurnEnvironmentRecovery {
      rejection: TurnEnvironmentSelection,
      revoked: CancellationToken,
      requires_empty_mcp: bool,
@@ -67,7 +67,7 @@ index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cb
      // Only the first successful publication may reuse unrelated workers' empty-config evidence.
      reuse_unrelated_mcp_pending: AtomicBool,
  }
-@@ -885,6 +927,7 @@ impl InitialTurnEnvironmentRecovery {
+@@ -916,6 +958,7 @@ impl InitialTurnEnvironmentRecovery {
              rejection,
              revoked,
              requires_empty_mcp: true,
@@ -75,7 +75,7 @@ index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cb
              reuse_unrelated_mcp_pending: AtomicBool::new(true),
          })
      }
-@@ -898,6 +941,10 @@ impl InitialTurnEnvironmentRecovery {
+@@ -929,6 +972,10 @@ impl InitialTurnEnvironmentRecovery {
          self.revoke();
      }
 
@@ -86,7 +86,7 @@ index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cb
      pub(crate) fn revoke(&self) {
          self.revoked.cancel();
      }
-@@ -2583,6 +2630,9 @@ impl ThreadEnvironments {
+@@ -2792,6 +2839,9 @@ impl ThreadEnvironments {
                          && self.can_retry_worker_discovery(&state, &admissions.turn, admission)
                  })
              });
@@ -96,7 +96,7 @@ index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cb
          recovery.revoke();
          if let Some(index) = eligible {
              let admission = &mut state
-@@ -2639,40 +2689,19 @@ impl ThreadEnvironments {
+@@ -2848,40 +2898,19 @@ impl ThreadEnvironments {
          cancelled: &CancellationToken,
      ) -> Result<OnDemandGrantGuard, OnDemandFailure> {
          let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
@@ -150,7 +150,7 @@ index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cb
          // Never follow a second upsert while queued behind another verification.
          let requested_registration = original.verified_worker.get().and_then(|_| {
              self.environment_manager
-@@ -2930,6 +2959,7 @@ impl ThreadEnvironments {
+@@ -3139,6 +3168,7 @@ impl ThreadEnvironments {
              rejection: original.rejection.clone(),
              revoked: revoked.clone(),
              requires_empty_mcp: !original.permits_execution(),
@@ -158,7 +158,7 @@ index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cb
              reuse_unrelated_mcp_pending: AtomicBool::new(true),
          }));
          if original.permits_execution() {
-@@ -3055,6 +3085,7 @@ impl ThreadEnvironments {
+@@ -3264,6 +3294,7 @@ impl ThreadEnvironments {
                                  rejection: attempt.original.rejection.clone(),
                                  revoked: attempt.revoked.clone(),
                                  requires_empty_mcp: false,
@@ -167,10 +167,10 @@ index fdd86f4cffd0f46e2950ffee89df3c3c311c5c09..a80c7a039aeacfea7f3b84113d7536cb
                              }));
                          environment
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index d3105b9744d739ce27044dfdc42c77e9db207257..3ee485c310a0543f59eea48e0b687789691e271a 100644
+index 376482fdbd7234fc9a709eb3a61623d8bf4d4ebe..c7adc991b4d899c84f1399991de71b066ea0328a 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -2201,7 +2201,7 @@ async fn check_appended_root(sign_out: bool) {
+@@ -2227,7 +2227,7 @@ async fn check_appended_root(sign_out: bool) {
                      &CancellationToken::new(),
                  )
                  .await,
@@ -179,7 +179,7 @@ index d3105b9744d739ce27044dfdc42c77e9db207257..3ee485c310a0543f59eea48e0b687789
          ));
          return;
      }
-@@ -2583,6 +2583,7 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+@@ -2609,6 +2609,7 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
          rejection: rejection.clone(),
          revoked: attempt.revoked.clone(),
          requires_empty_mcp: false,
@@ -188,7 +188,7 @@ index d3105b9744d739ce27044dfdc42c77e9db207257..3ee485c310a0543f59eea48e0b687789
      }));
      let inherited = TurnEnvironmentSnapshot {
 diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
-index 6c41296b17b04da5d14f6899c5eaabdb540a1962..52acdc42b1f512cc8c5c6f0030816bac2bcc9f0b 100644
+index 0a6a15a376b7432b2596f0d4dc3de0c719e7d654..9421fa61df9e5beb1cb8364666a6f138e7f7194e 100644
 --- a/codex-rs/core/src/session/config_refresh.rs
 +++ b/codex-rs/core/src/session/config_refresh.rs
 @@ -466,6 +466,7 @@ impl Session {
@@ -241,7 +241,7 @@ index 6c41296b17b04da5d14f6899c5eaabdb540a1962..52acdc42b1f512cc8c5c6f0030816bac
 +    config
  }
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 938b3907003855ea4163e241027d3861b4d80392..e4c2d85c0e4516e14cc9ec46bf11e3a4e7aecac7 100644
+index 5bcdac570045f6b9b851b3e3ca5cfcb46bad0a88..756d372d039933f814b99ffa767a43d7768085c9 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -463,14 +463,18 @@ impl Session {

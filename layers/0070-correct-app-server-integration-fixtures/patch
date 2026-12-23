@@ -11,10 +11,10 @@ index c0a2d6dace5b55541d9db88c82119d0b2f888c3c..d0b76d03f8d91702ab5bed081dfb3db4
              cursor: None,
              limit: Some(10),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index 86becc4d5c44a5ddac25c2858f6d081dbea207eb..e4a36776adb087731afdf8ea7808bba73acba654 100644
+index 285ea8b4f471ed1d221a5f6986337b72140cc7ad..b0ddea85e01e7064985d4672f9427296c8592fb2 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-@@ -4332,6 +4332,7 @@ async fn thread_fork_system_ephemeral_stays_unpersisted_with_debug_materializati
+@@ -4497,6 +4497,7 @@ async fn thread_fork_system_ephemeral_stays_unpersisted_with_debug_materializati
              .send_thread_list_request(ThreadListParams {
                  include_attached_threads: false,
                  current_account_only: false,
@@ -23,10 +23,10 @@ index 86becc4d5c44a5ddac25c2858f6d081dbea207eb..e4a36776adb087731afdf8ea7808bba7
                  cursor: None,
                  limit: Some(50),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_list.rs b/codex-rs/app-server/tests/suite/v2/thread_list.rs
-index c78482de4c1088984b35b6de3d2b01b65a6257ee..4be868009844a6ca7854a61a28752c081358451c 100644
+index d01996d2e6a224c4843cd3b143fa647dc6a0bd5c..a989bcc18a1686e89cd8cbd5469076b076600fe0 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_list.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_list.rs
-@@ -2125,6 +2125,7 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
+@@ -2132,6 +2132,7 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
              params: codex_app_server_protocol::ThreadListParams {
                  include_attached_threads: false,
                  current_account_only: false,
@@ -119,10 +119,10 @@ index 8e703715a8c41b6704128b6cbca6a18f09f58dae..96060fe2c01c6d3b0861787851f40f37
                      cursor: None,
                      limit: Some(200),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_start.rs b/codex-rs/app-server/tests/suite/v2/thread_start.rs
-index 181f70b7b0697bedbf9cacfdc2206ef4061cf61d..3fac7d4a353b47977d27da9c60732e46a3a670db 100644
+index 8ce8a5aa2c7c8681189e6b2c6857c572c17c54f2..30691f75acc2f2d92be2bb22ed955a9bcb9854c1 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_start.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_start.rs
-@@ -1442,6 +1442,7 @@ async fn thread_start_system_ephemeral_stays_unpersisted_with_debug_materializat
+@@ -1479,6 +1479,7 @@ async fn thread_start_system_ephemeral_stays_unpersisted_with_debug_materializat
              .send_thread_list_request(ThreadListParams {
                  include_attached_threads: false,
                  current_account_only: false,
@@ -131,10 +131,10 @@ index 181f70b7b0697bedbf9cacfdc2206ef4061cf61d..3fac7d4a353b47977d27da9c60732e46
                  cursor: None,
                  limit: Some(50),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-index d4ff5be3ec8ce671ca98e66042420058bddee78a..e9180261e1d3266731fd57549a5c3cc3a65b43fa 100644
+index 8082911b3d501b121b26c9769d70ac09c3b2c635..5a220845e9c1a8a088f3722e5d11c936a5d403fd 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_timeline.rs
-@@ -451,7 +451,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -453,7 +453,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
              TurnItem::AgentMessage(AgentMessageItem {
                  moderation: None,
                  id: format!("agent-{index}"),
@@ -142,7 +142,7 @@ index d4ff5be3ec8ce671ca98e66042420058bddee78a..e9180261e1d3266731fd57549a5c3cc3
                  questions: None,
                  content: vec![AgentMessageContent::Text {
                      text: format!("recent answer {index}"),
-@@ -571,7 +570,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
+@@ -573,7 +572,6 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
                      cursor: None,
                      limit: Some(10),
                      sort_direction: Some(SortDirection::Asc),

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 13dcad5421fb3cb0cf4188b7d83e4eef059fc25c..49ff1ae1ddf8353213b90f1a0c61bba68b654853 100644
+index 7ea1b5939e629799646ccbd06787f970287c0732..277852b9ff38a885ae71f94734ab880ef3f0d70b 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -3080,6 +3080,7 @@ dependencies = [
+@@ -3083,6 +3083,7 @@ dependencies = [
   "assert_matches",
   "async-channel",
   "base64 0.22.1",
@@ -126,10 +126,10 @@ index 4abfe33179d77dc88645e3e459757dc5557746af..344731dca82e4778d3fd9f8cd32647f5
          )
          .await;
 diff --git a/codex-rs/core/src/agent/control/completion.rs b/codex-rs/core/src/agent/control/completion.rs
-index af5df0740ae8f617a6ce893e53ab0b7d6bb08b2d..a42d0d20b015d1af65f4b5d470cc4eb865d74c68 100644
+index 2e6a97bbe76f78e08d0f331619211c850ad0e29c..2d7fbea0304e9ee03116e8ea8db6712a44454b8a 100644
 --- a/codex-rs/core/src/agent/control/completion.rs
 +++ b/codex-rs/core/src/agent/control/completion.rs
-@@ -134,7 +134,15 @@ impl LocalAgentControl {
+@@ -136,7 +136,15 @@ impl LocalAgentControl {
              message,
              /*trigger_turn*/ false,
          );
@@ -143,11 +143,11 @@ index af5df0740ae8f617a6ce893e53ab0b7d6bb08b2d..a42d0d20b015d1af65f4b5d470cc4eb8
 +            "amsg_result",
 +            &blake3::hash(key.as_bytes()).to_hex()[..40],
 +        ));
-         let delivery = self
-             .send_inter_agent_communication(
-                 parent_thread_id,
+         let mut context =
+             AgentCommunicationContext::new(AgentCommunicationKind::Result, outcome.thread_id);
+         context.predecessor = Some(SamplingPredecessor(completed_response_id));
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 1a9bcaa7935413ac14fc8a9a70f50c2cd6606212..576c72078b1cd04125106fd47cf0830006283646 100644
+index c92361ae0eb37385f1e97f604d4513c96b601a83..c7a1110ff5dc3b40f8de12ec9b9479c1af59a4c7 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -230,9 +230,17 @@ mod continuity_restoration_tests;
@@ -495,7 +495,7 @@ index 1a9bcaa7935413ac14fc8a9a70f50c2cd6606212..576c72078b1cd04125106fd47cf08300
  async fn queue_only_send_keeps_source_tool_call_id_in_evicted_mailbox() {
      let (harness, control, parent_id, child) = evicted_v2_child().await;
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 295d45904b8d5dde39ccde09f9713f45fd9668b8..797472beefe6bed07ea7f2d718b41a61f2abf1dc 100644
+index 33ee26068b101e459f6a62a70af63130794fc405..f063973b4ece6cce9e0a39c3e10cccab045d9b37 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
 @@ -708,7 +708,7 @@ impl CodexThread {
@@ -924,10 +924,10 @@ index 44f2445f46db937668a84a979618a0a3e1f9cc75..d32588781dde9ad4a6db2ea3814e4fe3
  fn unloaded_foreign_and_subagent_destinations_are_rejected() -> anyhow::Result<()> {
      run_test_with_large_stack("independent message boundaries", || async {
 diff --git a/codex-rs/core/src/session/inject.rs b/codex-rs/core/src/session/inject.rs
-index 2483a1ee81d706189350c1bd15e2a8369f3d09a7..5fd2e8bb6604756475bdd02f7ad4049bc5ed85e8 100644
+index d694db7519c98c670586e4a800eca18dda5d3f60..9d84b46704bc5dcc2165a493b84f001bc030fa90 100644
 --- a/codex-rs/core/src/session/inject.rs
 +++ b/codex-rs/core/src/session/inject.rs
-@@ -309,14 +309,15 @@ impl Session {
+@@ -343,14 +343,15 @@ impl Session {
          let (items, images) = self
              .prepare_input_items(turn_context, turn_context.model_info(), items)
              .await?;
@@ -952,10 +952,10 @@ index 2483a1ee81d706189350c1bd15e2a8369f3d09a7..5fd2e8bb6604756475bdd02f7ad4049b
 
      pub(crate) fn annotate_client_response_item(
 diff --git a/codex-rs/core/src/session/input_queue.rs b/codex-rs/core/src/session/input_queue.rs
-index 469858168bfd03d9fd9131f41654f684f2ba799f..19490d80c198c0949e5d4ed2ca1813f963a85dcf 100644
+index d2d66c8271b1240ce44a2233ec33782b3681172e..6077da7e9fa1d89121c0a1129a4f43d0864485ae 100644
 --- a/codex-rs/core/src/session/input_queue.rs
 +++ b/codex-rs/core/src/session/input_queue.rs
-@@ -256,6 +256,41 @@ impl InputQueue {
+@@ -267,6 +267,41 @@ impl InputQueue {
          (activity_rx, pending_activity)
      }
 
@@ -998,7 +998,7 @@ index 469858168bfd03d9fd9131f41654f684f2ba799f..19490d80c198c0949e5d4ed2ca1813f9
          &self,
          communication: crate::PendingAgentMessage,
 diff --git a/codex-rs/core/src/session/mail_publication_tests.rs b/codex-rs/core/src/session/mail_publication_tests.rs
-index 3db44468c6b53997ab7d143712b9929636f99b43..bca3b0501d7954acfbe1b2b439a2393408cacb75 100644
+index 08aa87b6b9fbf2b32f16285915eb0f1507e5a0ef..72f3dd6bdaa921c2aafb5a4413daa5ee3fec1893 100644
 --- a/codex-rs/core/src/session/mail_publication_tests.rs
 +++ b/codex-rs/core/src/session/mail_publication_tests.rs
 @@ -83,7 +83,8 @@ async fn record_inter_agent_communication_sets_turn_id_in_rollout_and_resume() {
@@ -1012,10 +1012,10 @@ index 3db44468c6b53997ab7d143712b9929636f99b43..bca3b0501d7954acfbe1b2b439a23934
          strip_response_item_ids(&raw_history_items(&resumed_session.clone_history().await)),
          strip_response_item_ids(std::slice::from_ref(&expected_item))
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 9e9d1a9a90e5648a28e85ee976bd991d9cd520c6..292c4588d4a2c583139dc4894f0beb68a94292c8 100644
+index a8f6585a09ae2d22c9ec06da661ad7261156aa5b..30b032d2e86d9287e7068984bd4a5fd24292406e 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -313,6 +313,7 @@ mod model_catalog_settings;
+@@ -314,6 +314,7 @@ mod model_catalog_settings;
  mod model_id_mapping;
  mod model_routing;
  pub(crate) mod multi_agents;
@@ -1023,7 +1023,7 @@ index 9e9d1a9a90e5648a28e85ee976bd991d9cd520c6..292c4588d4a2c583139dc4894f0beb68
  mod persistence_repair;
  mod plugin_selection;
  pub(crate) mod prompts;
-@@ -1869,10 +1870,14 @@ impl SessionIo {
+@@ -1872,10 +1873,14 @@ impl SessionIo {
          trace: Option<W3cTraceContext>,
          parent_turn_id: Option<String>,
          root_turn_id: Option<String>,
@@ -1041,7 +1041,7 @@ index 9e9d1a9a90e5648a28e85ee976bd991d9cd520c6..292c4588d4a2c583139dc4894f0beb68
          let WithTurnExtensionData {
              request: op,
              turn_extension_init,
-@@ -1887,7 +1892,14 @@ impl SessionIo {
+@@ -1890,7 +1895,14 @@ impl SessionIo {
              residency_guard,
              message_delivery,
          };
@@ -1057,7 +1057,7 @@ index 9e9d1a9a90e5648a28e85ee976bd991d9cd520c6..292c4588d4a2c583139dc4894f0beb68
          Ok(id)
      }
 
-@@ -2582,6 +2594,8 @@ impl Session {
+@@ -2592,6 +2604,8 @@ impl Session {
                  let previous_turn_settings = self
                      .apply_rollout_reconstruction(&turn_context, &logical_rollout_items)
                      .await;
@@ -1066,7 +1066,7 @@ index 9e9d1a9a90e5648a28e85ee976bd991d9cd520c6..292c4588d4a2c583139dc4894f0beb68
 
                  // If resuming, warn when the last recorded model differs from the current one.
                  let curr: &str = turn_context.model_info().slug.as_str();
-@@ -5821,15 +5835,27 @@ impl Session {
+@@ -5848,15 +5862,27 @@ impl Session {
                  .map(RolloutItem::EventMsg)
                  .chain(items.into_iter().map(RolloutItem::ResponseItem))
                  .collect::<Vec<_>>();
@@ -1099,7 +1099,7 @@ index 9e9d1a9a90e5648a28e85ee976bd991d9cd520c6..292c4588d4a2c583139dc4894f0beb68
              }
          }
          drop(early_guard);
-@@ -6621,11 +6647,11 @@ impl Session {
+@@ -6656,11 +6682,11 @@ impl Session {
                  RolloutItem::ResponseItem(response_item),
              ])
              .await;
@@ -1746,18 +1746,18 @@ index 99146e022d57a6939f51d14f1eff99b24a2206b7..2e8a589f99dc18b22ce8b2ed6fd865fb
      pub message_delivery: Option<crate::agent_communication::MessageDelivery>,
  }
 diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
-index fef4d2b40c92b82edb8213537447e5284fefdd58..e1ec169d8029f97ad0ea0af64b3a2af191f51f2e 100644
+index 132cbb477439f3e8e884ed75b3af454bfbc61df6..c50823ecaaa13db83c3a648d2cd2f9d6d4030fba 100644
 --- a/codex-rs/core/src/session/turn_input.rs
 +++ b/codex-rs/core/src/session/turn_input.rs
-@@ -599,7 +599,6 @@ async fn start_or_steer(
-             else {
-                 unreachable!("explicit user input can enter Plan mode");
-             };
+@@ -613,7 +613,6 @@ async fn start_or_steer(
+                 // V1 delegates via user input, without a source response ID.
+                 turn_context.turn_metadata_state.sampling.mark_unknown();
+             }
 -            crate::goal_supervisor::invalidate_snooze_for_new_user_turn(session).await;
              turn_context
                  .turn_metadata_state
                  .apply_start_responsesapi_client_metadata(responsesapi_client_metadata);
-@@ -624,9 +623,27 @@ async fn start_or_steer(
+@@ -638,9 +637,27 @@ async fn start_or_steer(
                      .await,
                  );
              }
@@ -1787,8 +1787,8 @@ index fef4d2b40c92b82edb8213537447e5284fefdd58..e1ec169d8029f97ad0ea0af64b3a2af1
          }
          outcome => Ok(outcome),
      }
-@@ -1286,6 +1303,11 @@ impl Session {
-         };
+@@ -1316,6 +1333,11 @@ impl Session {
+         }
          self.save_text_steer_receipt(&active_task.turn_context, &input)
              .await?;
 +        if let Some(receipt) = self.accept_independent_mail(&input, active_turn_id).await?
@@ -1800,7 +1800,7 @@ index fef4d2b40c92b82edb8213537447e5284fefdd58..e1ec169d8029f97ad0ea0af64b3a2af1
              .turn_context
              .turn_metadata_state
 diff --git a/codex-rs/core/src/session/turn_input_agent.rs b/codex-rs/core/src/session/turn_input_agent.rs
-index ad871395687a5a0d577ff978ceb5e8ce06b3c75b..a26a60b8cf238e51c24d513c4223b008761d59f2 100644
+index e5c63779d0ab8b980d41629d0bdb95cc09b15bab..7829e66fee4ae919d60c6451f0716b0ecac90a47 100644
 --- a/codex-rs/core/src/session/turn_input_agent.rs
 +++ b/codex-rs/core/src/session/turn_input_agent.rs
 @@ -49,6 +49,13 @@ pub(super) async fn submit(
@@ -1814,14 +1814,14 @@ index ad871395687a5a0d577ff978ceb5e8ce06b3c75b..a26a60b8cf238e51c24d513c4223b008
 +    {
 +        return Ok(TurnInputSubmission::Accepted);
 +    }
-     let pending = PendingAgentMessage::from(communication);
-     // Bound the future layout depth of this additional native-delivery path.
-     Box::pin(handlers::inter_agent_communication(
+     // A hosted dispatch has no native receipt with the issuing response ID.
+     let mut pending = PendingAgentMessage::from(communication);
+     pending.predecessor = Some(crate::agent_communication::SamplingPredecessor(None));
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index dbcf45b629c30396a0d3d7e9da9658386b250136..0b8e1263cc06c409ca11ab5c300c7fdf8d9eab20 100644
+index 018cb2b41f033d9745a83916978fc572276c053d..b9ed707deee74594165c013ef8d23b887349d5ad 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -4257,7 +4257,7 @@ impl ThreadManagerState {
+@@ -4254,7 +4254,7 @@ impl ThreadManagerState {
          parent_turn_id: Option<String>,
          root_turn_id: Option<String>,
          residency_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
@@ -1830,7 +1830,7 @@ index dbcf45b629c30396a0d3d7e9da9658386b250136..0b8e1263cc06c409ca11ab5c300c7fdf
      ) -> CodexResult<String> {
          if let Some(ops_log) = &self.ops_log
              && let Ok(mut log) = ops_log.lock()
-@@ -4272,8 +4272,8 @@ impl ThreadManagerState {
+@@ -4269,8 +4269,8 @@ impl ThreadManagerState {
                  /*trace*/ None,
                  parent_turn_id,
                  root_turn_id,
@@ -1902,10 +1902,10 @@ index 0000000000000000000000000000000000000000..8cd52f3cf0869aadbf9f37db2741b8d4
 +CREATE INDEX frodex_native_mail_unread
 +    ON frodex_native_mail(thread_id, sequence) WHERE payload IS NOT NULL;
 diff --git a/codex-rs/state/src/lib.rs b/codex-rs/state/src/lib.rs
-index 6df458004b7c69ace8392e76e4aaa68473bc6bd4..4988b2ce4b81d829a15aeb5990694d2e69ab01b4 100644
+index abd36fd5275a725d0ecf8ab9c2f1759aabb5ee35..e547d5c61090bd9da687435fdf5fc0b2c453432d 100644
 --- a/codex-rs/state/src/lib.rs
 +++ b/codex-rs/state/src/lib.rs
-@@ -102,6 +102,7 @@ pub use runtime::GoalStore;
+@@ -105,6 +105,7 @@ pub use runtime::GoalStore;
  pub use runtime::GoalUpdate;
  pub use runtime::ListActiveGoalSupervisorSchedulesParams;
  pub use runtime::MemoryStore;

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index ad3e23093619a49c21af9bc8c27980e68d50ddbf..e49b0316d5917c9f31f592351a0474e114490803 100644
+index 234365cd14e715eca99fa0b7a4fc7740ed333a60..85fca16e0dbf7ea3178e2b8761fbe287ad4d69c1 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -38,6 +38,7 @@ use super::sqlite_integer;
+@@ -41,6 +41,7 @@ use super::sqlite_integer;
  use super::turn_lookup::find_source_turn;
  use super::uncertified_items;
  use super::uncertified_items::DiscoveredLineage;
@@ -10,7 +10,7 @@ index ad3e23093619a49c21af9bc8c27980e68d50ddbf..e49b0316d5917c9f31f592351a0474e1
  use super::uncertified_items::SourceItemAnchor;
  use super::uncertified_items::SourceScan;
  use super::uncertified_items::SourceTurnEvent;
-@@ -626,10 +627,22 @@ async fn turns_from_sources(
+@@ -629,10 +630,22 @@ async fn turns_from_sources(
                  return Ok(None);
              }
          }
@@ -37,7 +37,7 @@ index ad3e23093619a49c21af9bc8c27980e68d50ddbf..e49b0316d5917c9f31f592351a0474e1
          else {
              return Err(ThreadStoreError::Conflict {
                  message: "could not read selected turn items".to_string(),
-@@ -1315,9 +1328,10 @@ async fn items_from_sources(
+@@ -1349,9 +1362,10 @@ async fn items_from_sources(
              "position outside or ambiguous in thread lineage",
          ));
      }
@@ -49,7 +49,7 @@ index ad3e23093619a49c21af9bc8c27980e68d50ddbf..e49b0316d5917c9f31f592351a0474e1
          [turn.to_string()].into_iter().collect()
      } else if update_query {
          scan.anchors
-@@ -1328,14 +1342,42 @@ async fn items_from_sources(
+@@ -1362,14 +1376,42 @@ async fn items_from_sources(
      } else {
          let mut first: HashMap<(ThreadId, &str, &str), u64> = HashMap::new();
          for anchor in scan.anchors.iter().chain(root.anchors.iter()) {
@@ -93,7 +93,7 @@ index ad3e23093619a49c21af9bc8c27980e68d50ddbf..e49b0316d5917c9f31f592351a0474e1
                  cursor.as_ref().is_none_or(|cursor| {
                      match (params.sort_direction, cursor.include_anchor) {
                          (crate::SortDirection::Asc, true) => *ordinal >= cursor.rollout_ordinal,
-@@ -1350,11 +1392,24 @@ async fn items_from_sources(
+@@ -1384,11 +1426,24 @@ async fn items_from_sources(
          if params.sort_direction == crate::SortDirection::Desc {
              candidates.reverse();
          }
@@ -121,7 +121,7 @@ index ad3e23093619a49c21af9bc8c27980e68d50ddbf..e49b0316d5917c9f31f592351a0474e1
      };
      if selected_turns.is_empty() {
          if scan.anchors.is_empty() && root.anchors.is_empty() && !scan.attached && !scan.subagent {
-@@ -1389,10 +1444,15 @@ async fn items_from_sources(
+@@ -1423,10 +1478,15 @@ async fn items_from_sources(
              return Ok(None);
          }
      }
@@ -137,7 +137,7 @@ index ad3e23093619a49c21af9bc8c27980e68d50ddbf..e49b0316d5917c9f31f592351a0474e1
          root.root_snapshot.as_ref(),
      )
      .await?
-@@ -1406,6 +1466,11 @@ async fn items_from_sources(
+@@ -1440,6 +1500,11 @@ async fn items_from_sources(
          .into_iter()
          .flat_map(|(_, items)| items.into_values())
          .collect::<Vec<_>>();
@@ -149,7 +149,7 @@ index ad3e23093619a49c21af9bc8c27980e68d50ddbf..e49b0316d5917c9f31f592351a0474e1
      if let Some(requested_turns) = requested_turns {
          let present: HashSet<&str> = all.iter().map(|item| item.item.turn_id.as_str()).collect();
          if all.len() > params.page_size
-@@ -1416,7 +1481,7 @@ async fn items_from_sources(
+@@ -1450,7 +1515,7 @@ async fn items_from_sources(
              return Ok(None);
          }
      }
@@ -158,7 +158,7 @@ index ad3e23093619a49c21af9bc8c27980e68d50ddbf..e49b0316d5917c9f31f592351a0474e1
          // Only an active root-only turn with no SQLite items can be answered
          // from an empty source scan; other empty scans may hide legacy rows.
          if let Some(turn_id) = turn_id
-@@ -1550,7 +1615,21 @@ async fn items_from_sources(
+@@ -1584,7 +1649,21 @@ async fn items_from_sources(
      for segment in graph.lineage.segments() {
          ids.push_bind(segment.rollout_id().to_string());
      }
@@ -182,10 +182,10 @@ index ad3e23093619a49c21af9bc8c27980e68d50ddbf..e49b0316d5917c9f31f592351a0474e1
          .build()
          .fetch_all(&mut *transaction)
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index c888aae83708ccd68c8548bb6216f1261f06b2a6..6b127f3554848c37a68a7c1a708dcbdf4b6f2b1c 100644
+index b0785d9aafbbdf4c2d016e0e398e14d4a59b94e5..4a533936ace199667f230a654c861698e374cd5b 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -480,6 +480,88 @@ async fn source_full_turn_batch_rejects_missing_predecessor() {
+@@ -487,6 +487,88 @@ async fn source_full_turn_batch_rejects_missing_predecessor() {
      );
  }
 
@@ -274,7 +274,7 @@ index c888aae83708ccd68c8548bb6216f1261f06b2a6..6b127f3554848c37a68a7c1a708dcbdf
  #[tokio::test]
  async fn source_full_turn_batch_falls_back_when_combined_sources_exceed_limit() {
      let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
-@@ -7198,6 +7280,7 @@ async fn source_index_survives_append_during_revalidation() {
+@@ -7205,6 +7287,7 @@ async fn source_index_survives_append_during_revalidation() {
          &graph,
          &scan,
          ["turn".to_string()].into_iter().collect(),
@@ -282,7 +282,7 @@ index c888aae83708ccd68c8548bb6216f1261f06b2a6..6b127f3554848c37a68a7c1a708dcbdf
          root_scan.root_snapshot.as_ref(),
      )
      .await
-@@ -8580,6 +8663,7 @@ async fn source_item_scans_share_the_same_root_prefix_during_append() {
+@@ -8587,6 +8670,7 @@ async fn source_item_scans_share_the_same_root_prefix_during_append() {
          &graph,
          &scan,
          ["turn".to_string()].into_iter().collect(),

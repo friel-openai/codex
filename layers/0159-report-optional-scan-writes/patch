@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index af5e52d3e82761de8109c7d65dab881a6c36fb46..014b44ee72f4455c9f24defacc123e42ce4ab338 100644
+index 668425a98514dd463283258f17497fd983a98436..63b0f749a111f032c7e2b498f1aae4da6325e508 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -4230,6 +4230,68 @@ async fn independent_store_rejects_stale_scan_after_publisher_process_death() {
+@@ -4237,6 +4237,68 @@ async fn independent_store_rejects_stale_scan_after_publisher_process_death() {
      assert!(!turn_ids(&page).contains(&"turn-0"));
  }
 

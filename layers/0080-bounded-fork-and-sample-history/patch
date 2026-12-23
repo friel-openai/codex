@@ -487,10 +487,10 @@ index 22cf8e98c6aa8fba3616e71b516379fc1a714009..48c0ec5622a8a4f38b21dd3ffa2faad5
  }
 
 diff --git a/codex-rs/core/src/agent/history.rs b/codex-rs/core/src/agent/history.rs
-index dc12529a68b43757b2e3f61467f68e7fe3f2aaab..710b8ac8741ce380cd03168bb71ad4493d1dd194 100644
+index 556228a9659981214604a641c1dca0293e616974..5b59e5223bf5f0bae7144f3363a444bb69c08594 100644
 --- a/codex-rs/core/src/agent/history.rs
 +++ b/codex-rs/core/src/agent/history.rs
-@@ -475,14 +475,7 @@ pub(super) async fn prepare_forked_history(
+@@ -477,14 +477,7 @@ pub(super) async fn prepare_forked_history(
              // Ephemeral helpers never publish a child reference. Freezing their source
              // would retain a full snapshot after every check-in, including failed spawns.
              let prepared = store
@@ -507,10 +507,10 @@ index dc12529a68b43757b2e3f61467f68e7fe3f2aaab..710b8ac8741ce380cd03168bb71ad449
                  .map_err(|err| CodexErr::Fatal(err.to_string()))?;
              let mut cursor = None;
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 17f314321b671bf4ee89e7fe7c86d326bd3c5f72..39a95df92061a356069e9b2e4f527d19d9762590 100644
+index ad8dd1e870ff7b9b6c4a5e62f8c97a254966b58d..928dd06f0d9d631803d048b477e8d755aa6c2165 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1041,6 +1041,27 @@ impl LocalThreadStore {
+@@ -1055,6 +1055,27 @@ impl LocalThreadStore {
          .await
      }
 
@@ -539,10 +539,10 @@ index 17f314321b671bf4ee89e7fe7c86d326bd3c5f72..39a95df92061a356069e9b2e4f527d19
      pub async fn prepare_fork_with_model_context(
          &self,
 diff --git a/codex-rs/thread-store/src/local/model_context.rs b/codex-rs/thread-store/src/local/model_context.rs
-index 994f5f0dbb76d1787c9d166b809ba7220fff421d..ef6c1b3b541561802328bb21622f3cda00b30c70 100644
+index 1d90b1a8781946badffa275cff4b15b3d5fd6f54..62c61aab7258f4c276aad43bc856bf63f52dff6b 100644
 --- a/codex-rs/thread-store/src/local/model_context.rs
 +++ b/codex-rs/thread-store/src/local/model_context.rs
-@@ -544,7 +544,7 @@ pub(super) async fn scan_active_model_context_snapshot(
+@@ -599,7 +599,7 @@ pub(super) async fn scan_active_model_context_snapshot(
      active_model_context_scan_or_fallback(result)
  }
 
@@ -552,7 +552,7 @@ index 994f5f0dbb76d1787c9d166b809ba7220fff421d..ef6c1b3b541561802328bb21622f3cda
          return Ok(false);
      }
 diff --git a/codex-rs/thread-store/src/local/paginated_fork.rs b/codex-rs/thread-store/src/local/paginated_fork.rs
-index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf21ec9f493 100644
+index af82015006da3523427ca0fe9d0efff6cb15ae99..bb34a241a44f87187a4e261ca89fde6ac6f7f563 100644
 --- a/codex-rs/thread-store/src/local/paginated_fork.rs
 +++ b/codex-rs/thread-store/src/local/paginated_fork.rs
 @@ -48,6 +48,8 @@ use crate::ThreadStoreResult;
@@ -658,7 +658,7 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
                      )
                      .await?
                      {
-@@ -627,7 +688,10 @@ async fn prepare_with_response_history_once(
+@@ -628,7 +689,10 @@ async fn prepare_with_response_history_once(
          .await?;
      }
      if matches!(boundary, ForkBoundary::Latest)
@@ -671,7 +671,7 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
          && let Some(context) = prepared_clean_model_context.as_ref()
      {
 @@ -886,7 +950,9 @@ async fn prepare_with_response_history_once(
-             }),
+             ),
              None,
          ),
 -        (ForkResponseHistory::ModelContext, _, _) => (Arc::clone(&model_context), None),
@@ -681,7 +681,7 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
      };
      if has_fallback && let Some(copied_history) = copied_history.as_ref() {
          // The copied child does not depend on a reference that stabilization might re-resolve.
-@@ -1618,7 +1684,40 @@ async fn try_prepare_indexed_latest_fork(
+@@ -1619,7 +1685,40 @@ async fn try_prepare_indexed_latest_fork(
          }
      }
 
@@ -723,7 +723,7 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
          fallback!("complete_history_projection_unavailable");
      }
 
-@@ -1661,18 +1760,10 @@ async fn try_prepare_indexed_latest_fork(
+@@ -1663,18 +1762,10 @@ async fn try_prepare_indexed_latest_fork(
              )
          })
      } else {
@@ -746,7 +746,7 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
          latest.turns.first().map(|turn| {
              (
                  turn.status,
-@@ -1682,6 +1773,23 @@ async fn try_prepare_indexed_latest_fork(
+@@ -1684,6 +1775,23 @@ async fn try_prepare_indexed_latest_fork(
              )
          })
      };
@@ -770,7 +770,7 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
      let fork_response_history = if let Some((
          StoredTurnStatus::InProgress,
          turn_id,
-@@ -1732,6 +1840,18 @@ async fn try_prepare_indexed_latest_fork(
+@@ -1734,6 +1842,18 @@ async fn try_prepare_indexed_latest_fork(
      } else {
          None
      };
@@ -789,7 +789,7 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
      let ForkHistoryReservation {
          _lifecycle: source_reservation,
          history_access,
-@@ -1765,6 +1885,7 @@ async fn try_prepare_certified_latest_model_context_fork(
+@@ -1767,6 +1887,7 @@ async fn try_prepare_certified_latest_model_context_fork(
      expected_rollout_id: Option<RolloutId>,
      repair_reservation: ForkHistoryReservation,
      persistence: ForkPersistence,
@@ -797,7 +797,7 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
  ) -> ThreadStoreResult<IndexedForkAttempt> {
      macro_rules! fallback {
          ($reason:literal) => {{
-@@ -1801,8 +1922,68 @@ async fn try_prepare_certified_latest_model_context_fork(
+@@ -1803,8 +1924,68 @@ async fn try_prepare_certified_latest_model_context_fork(
      if path.extension().and_then(|extension| extension.to_str()) != Some("jsonl") {
          fallback!("active_rollout_not_plain");
      }
@@ -868,7 +868,7 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
      };
      let same_thread_history_base =
          history_base_belongs_to_thread(store, &session_meta, thread_id).await?;
-@@ -1823,18 +2004,51 @@ async fn try_prepare_certified_latest_model_context_fork(
+@@ -1825,18 +2006,51 @@ async fn try_prepare_certified_latest_model_context_fork(
      if !active_scan.segment_checkpoint {
          fallback!("active_checkpoint_missing");
      }
@@ -927,10 +927,10 @@ index c8ad1d52e31d42139d3552208895b4bed81fb3a7..5fb44c23da0fe9374604cbff2a03fbf2
          thread_id: resolved.rollout_id,
          end_ordinal_exclusive,
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index c904232dabc2ea918718343b9f34aab7f3a75641..3a7961d1bc7dead899ebd806ef58bd66a02a009c 100644
+index 520dff9c9635596ca945376e0c771b454b0e86a8..0effa3d729482b79f58ca275a93b200b962379a2 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -80,6 +80,7 @@ use tempfile::TempDir;
+@@ -85,6 +85,7 @@ use tempfile::TempDir;
 
  use super::super::LocalThreadStore;
  use super::super::LocalThreadStoreConfig;
@@ -938,7 +938,7 @@ index c904232dabc2ea918718343b9f34aab7f3a75641..3a7961d1bc7dead899ebd806ef58bd66
  use super::super::paginated_fork::inject_lineage_persistence_pause;
  use super::super::test_support::test_config;
  use crate::AppendThreadItemsParams;
-@@ -89,6 +90,7 @@ use crate::ForkBoundary;
+@@ -94,6 +95,7 @@ use crate::ForkBoundary;
  use crate::FreezeRolloutSegmentParams;
  use crate::ListThreadsParams;
  use crate::ListTurnsParams;
@@ -946,7 +946,7 @@ index c904232dabc2ea918718343b9f34aab7f3a75641..3a7961d1bc7dead899ebd806ef58bd66
  use crate::PersistContext;
  use crate::PrepareForkParams;
  use crate::PreparedFork;
-@@ -3890,6 +3892,459 @@ async fn ephemeral_latest_side_uses_certified_active_context_without_freezing_so
+@@ -3904,6 +3906,459 @@ async fn ephemeral_latest_side_uses_certified_active_context_without_freezing_so
      );
  }
 

@@ -4582,10 +4582,10 @@ index 597c67d05ec468113976e7cb6da311c3d9d71098..171a629694ecb762f5e9132f59ccfce6
      /// allocate an arbitrarily large formatted copy before selecting its output.
      pub(crate) fn push_error(&mut self, error: &str) {
 diff --git a/codex-rs/code-mode-runtime/src/runtime/mod.rs b/codex-rs/code-mode-runtime/src/runtime/mod.rs
-index 48332c06b3e40c0fddcff0f1e4b1251d6b6f6b8b..5e43f273c80f98fe3e3fa7c4c9ad65c4e6c7d2fc 100644
+index 375fbf075b835f09e2e6494b3940bfec719ab58e..ecddd7e0d30734a8cca700d25779100b5e134230 100644
 --- a/codex-rs/code-mode-runtime/src/runtime/mod.rs
 +++ b/codex-rs/code-mode-runtime/src/runtime/mod.rs
-@@ -28,6 +28,7 @@ pub(crate) use event_channel::RuntimeEventReceiver;
+@@ -27,6 +27,7 @@ pub(crate) use event_channel::RuntimeEventReceiver;
  pub(crate) use event_channel::RuntimeEventSender;
  pub(crate) use event_channel::runtime_event_channel;
  use serde_json::Value as JsonValue;
@@ -4593,7 +4593,7 @@ index 48332c06b3e40c0fddcff0f1e4b1251d6b6f6b8b..5e43f273c80f98fe3e3fa7c4c9ad65c4
 
  #[derive(Debug)]
  pub(crate) enum RuntimeCommand {
-@@ -94,6 +95,7 @@ pub(crate) fn spawn_runtime(
+@@ -93,6 +94,7 @@ pub(crate) fn spawn_runtime(
          std_mpsc::Sender<RuntimeCommand>,
          std_mpsc::Sender<RuntimeControlCommand>,
          v8::IsolateHandle,
@@ -4601,7 +4601,7 @@ index 48332c06b3e40c0fddcff0f1e4b1251d6b6f6b8b..5e43f273c80f98fe3e3fa7c4c9ad65c4
      ),
      String,
  > {
-@@ -113,31 +115,33 @@ pub(crate) fn spawn_runtime(
+@@ -112,31 +114,33 @@ pub(crate) fn spawn_runtime(
      };
 
      let runtime_handle = tokio::runtime::Handle::current();
@@ -4649,7 +4649,7 @@ index 48332c06b3e40c0fddcff0f1e4b1251d6b6f6b8b..5e43f273c80f98fe3e3fa7c4c9ad65c4
      thread::spawn(move || {
          if catch_unwind(AssertUnwindSafe(runtime)).is_err() {
              if let Some(task_failure_handler) = task_failure_handler {
-@@ -145,7 +149,9 @@ fn spawn_supervised_runtime_thread(
+@@ -144,7 +148,9 @@ fn spawn_supervised_runtime_thread(
              }
              let _ = event_tx.blocking_send(RuntimeEvent::ThreadPanicked);
          }
@@ -4659,7 +4659,7 @@ index 48332c06b3e40c0fddcff0f1e4b1251d6b6f6b8b..5e43f273c80f98fe3e3fa7c4c9ad65c4
  }
 
  #[derive(Clone)]
-@@ -374,6 +380,24 @@ mod tests {
+@@ -373,6 +379,24 @@ mod tests {
          );
      }
 
@@ -4684,7 +4684,7 @@ index 48332c06b3e40c0fddcff0f1e4b1251d6b6f6b8b..5e43f273c80f98fe3e3fa7c4c9ad65c4
      #[tokio::test]
      async fn runtime_thread_panic_before_initialization_is_reported_directly() {
          let (event_tx, event_rx) = mpsc::unbounded_channel();
-@@ -427,14 +451,15 @@ text("continued after cancellation");
+@@ -426,14 +450,15 @@ text("continued after cancellation");
  "#,
          ] {
              let (event_tx, mut event_rx) = mpsc::unbounded_channel();
@@ -4708,7 +4708,7 @@ index 48332c06b3e40c0fddcff0f1e4b1251d6b6f6b8b..5e43f273c80f98fe3e3fa7c4c9ad65c4
 
              let started_event = tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
                  .await
-@@ -472,20 +497,21 @@ text("continued after cancellation");
+@@ -471,20 +496,21 @@ text("continued after cancellation");
      #[tokio::test]
      async fn pending_mode_freezes_runtime_commands_until_resume() {
          let (event_tx, mut event_rx) = mpsc::unbounded_channel();
@@ -4740,7 +4740,7 @@ index 48332c06b3e40c0fddcff0f1e4b1251d6b6f6b8b..5e43f273c80f98fe3e3fa7c4c9ad65c4
 
          assert!(matches!(
              tokio::time::timeout(Duration::from_secs(1), event_rx.recv())
-@@ -539,21 +565,22 @@ await new Promise(() => {});
+@@ -538,21 +564,22 @@ await new Promise(() => {});
      #[tokio::test]
      async fn timers_release_tasks_when_cleared_or_the_cell_finishes() {
          let (event_tx, mut event_rx) = mpsc::unbounded_channel();

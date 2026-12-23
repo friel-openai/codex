@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 74f5a485c6fb93ed9ffb17d319b2fe73921c0d94..25ea35f9815366c7afdce7fdb4fcf2cfc204556d 100644
+index d2eaaf73e7ccd5a0e821e51f1b5f90365d2e6696..4c8aa3b5f13e12cbdf1dea6486b3e746e326e3d2 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4429,15 +4429,22 @@ impl ThreadRequestProcessor {
+@@ -4434,15 +4434,22 @@ impl ThreadRequestProcessor {
              .map_err(|err| invalid_request(format!("invalid thread id: {err}")))?;
          let loaded_thread =
              get_loaded_thread_for_persistence(&self.thread_manager, thread_uuid).await?;
@@ -30,13 +30,13 @@ index 74f5a485c6fb93ed9ffb17d319b2fe73921c0d94..25ea35f9815366c7afdce7fdb4fcf2cf
 +        };
 +        let legacy_rollout_path = match metadata {
              Ok(thread) if thread.history_mode == ThreadHistoryMode::Paginated => {
-                 let page = self
-                     .paginated_thread_turns_list_response(
+                 let summary_images =
+                     if experimental_api_enabled && items_view == TurnItemsView::Summary {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index a77dab110be1063cb67952eac7c0b3c5fd43a7bc..0796eb8e26dbb4ad3237a4956878b38afe5b9f99 100644
+index ead8c568cf69588f4e5d28bb61a8af154e0203ef..474d1050b65e8fb74acd7593ec2ed969d5707c3d 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1650,6 +1650,27 @@ impl LocalThreadStore {
+@@ -1664,6 +1664,27 @@ impl LocalThreadStore {
          thread_history::resume_backwards_cursors(self, thread_id).await
      }
 
@@ -193,10 +193,10 @@ index 1fd5f4955f25517b490ac829ed7811d1a633d044..d5d09f0066a97a25fba23bfb8d6c1dc2
          };
          #[cfg(test)]
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 014b44ee72f4455c9f24defacc123e42ce4ab338..8ffb8b2a685bdb64d45f4cc73b2890969bb4decf 100644
+index 63b0f749a111f032c7e2b498f1aae4da6325e508..a66dbe42d577ba07d5efafc9f16b3823538b4a1e 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -1263,22 +1263,27 @@ async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
+@@ -1270,22 +1270,27 @@ async fn projected_root_pages_verify_padding_and_the_captured_prefix() {
      ));
  }
 
@@ -235,7 +235,7 @@ index 014b44ee72f4455c9f24defacc123e42ce4ab338..8ffb8b2a685bdb64d45f4cc73b289096
          fs::write(&predecessor, &bytes).unwrap();
          base.end_byte_offset = bytes.len() as u64;
          write_rollout(&root, id, Some(base));
-@@ -1608,6 +1613,21 @@ async fn persistent_source_scan_fixture_with_segments(
+@@ -1615,6 +1620,21 @@ async fn persistent_source_scan_fixture_with_segments(
      ThreadId,
      std::path::PathBuf,
      Vec<std::path::PathBuf>,
@@ -257,7 +257,7 @@ index 014b44ee72f4455c9f24defacc123e42ce4ab338..8ffb8b2a685bdb64d45f4cc73b289096
  ) {
      let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
      let inherited_owner = ThreadId::new();
-@@ -1625,7 +1645,7 @@ async fn persistent_source_scan_fixture_with_segments(
+@@ -1632,7 +1652,7 @@ async fn persistent_source_scan_fixture_with_segments(
      let mut base: Option<HistoryPosition> = None;
      let mut ancestors = Vec::new();
      for index in 0..count {
@@ -266,7 +266,7 @@ index 014b44ee72f4455c9f24defacc123e42ce4ab338..8ffb8b2a685bdb64d45f4cc73b289096
              inherited_owner
          } else {
              thread_id
-@@ -2838,6 +2858,171 @@ async fn full_fork_pages_match_independent_reads_and_reject_replaced_ancestor()
+@@ -2845,6 +2865,171 @@ async fn full_fork_pages_match_independent_reads_and_reject_replaced_ancestor()
      ));
  }
 
@@ -438,7 +438,7 @@ index 014b44ee72f4455c9f24defacc123e42ce4ab338..8ffb8b2a685bdb64d45f4cc73b289096
  #[cfg(target_os = "linux")]
  #[tokio::test]
  async fn first_fork_history_page_reuses_its_scan_for_migration_and_restart() {
-@@ -3017,10 +3202,15 @@ async fn prepared_fork_scan_remains_unpublished_until_native_decision() {
+@@ -3024,10 +3209,15 @@ async fn prepared_fork_scan_remains_unpublished_until_native_decision() {
  async fn prepared_fork_scan_revalidates_the_complete_dependency_ids() {
      let (_home, store, thread_id, physical_root_id, root, ancestors, _) =
          compressed_fork_fixture(4).await;
@@ -458,7 +458,7 @@ index 014b44ee72f4455c9f24defacc123e42ce4ab338..8ffb8b2a685bdb64d45f4cc73b289096
      assert!(
          super::super::prepared_native_lineage_is_current(
              &store,
-@@ -10143,6 +10333,11 @@ async fn certified_same_thread_rotations_use_complete_root_projection() {
+@@ -10150,6 +10340,11 @@ async fn certified_same_thread_rotations_use_complete_root_projection() {
          store.resume_backwards_cursors(thread_id).await.unwrap(),
          (last_turn.backwards_cursor, last_item.backwards_cursor)
      );

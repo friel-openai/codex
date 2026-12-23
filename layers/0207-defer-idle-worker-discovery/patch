@@ -86,10 +86,10 @@ index 19f13864a3db525928142a2748fd8e10ded9094e..a19b8e63eb58c9b9791f3a2650b1acfe
  fn cold_daemon_resume_shares_list_permit_with_an_unrelated_resume() -> Result<()> {
      run_cold_daemon_test(cold_daemon_resume_shares_list_permit_with_an_unrelated_resume_inner)
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 7ef165b2144f4053368b4e5038432af634d765ea..d68bb9c94a6b8f0a47e8844f02998305d807ed05 100644
+index e19d059a85bc9fe6d66e8216c385c9c321b84616..b2a37dfc89679f45eb3ffcbe14459c937aefad84 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -6959,8 +6959,13 @@ impl ThreadRequestProcessor {
+@@ -6987,8 +6987,13 @@ impl ThreadRequestProcessor {
                  override_local_cwd,
                  override_local_roots,
                  optional_environment_ids,
@@ -106,10 +106,10 @@ index 7ef165b2144f4053368b4e5038432af634d765ea..d68bb9c94a6b8f0a47e8844f02998305
              )
              .map_err(|err| invalid_request(err.to_string()))?;
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 718083dd8478f06f30d943507e2c183218bed917..5cd7afeeacab1351aa8bb427e083aad615a481ee 100644
+index c2f17187845fab2b217256cc808e963ab4319f2e..9d2890b80dbcd2cf10630acf3c7ed2805cefab56 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -858,15 +858,15 @@ impl StartThreadOptions {
+@@ -856,15 +856,15 @@ impl StartThreadOptions {
              });
      }
 
@@ -128,7 +128,7 @@ index 718083dd8478f06f30d943507e2c183218bed917..5cd7afeeacab1351aa8bb427e083aad6
      ) -> CodexResult<()> {
          let selection = saved.and_then(|settings| settings.environments.as_ref());
          let implicit_selection = selection.is_none_or(|saved| saved.implicit_selection);
-@@ -927,7 +927,7 @@ impl StartThreadOptions {
+@@ -925,7 +925,7 @@ impl StartThreadOptions {
              );
          }
          let defer_registry_secondaries =

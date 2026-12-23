@@ -772,7 +772,7 @@ index ca4d37f6f8fbc774a5b9d1b29f6cac6534444084..ceea24abea67549dcd33e71ec128fc64
  mod fs;
  #[path = "gateway_oauth_tests.rs"]
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index 84ca1a82aed9c24d342d450ee855f737c7d719c0..5cd3383ea394baac76d18e0c478a5a94e23e6f6a 100644
+index 534c83f2b660250d22c3a1ef616eaf78593120aa..d8bcd6cc37b330e7cd489a3e662cbb30a955e055 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
 @@ -1,3 +1,6 @@

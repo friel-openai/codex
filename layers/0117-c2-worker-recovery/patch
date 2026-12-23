@@ -1,5 +1,5 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 6e71719efe1cd0cca03b3b40c3100924b38fd2bf..bb455fd19f7893e3feffc5aac6a4a743bf34af38 100644
+index 49edd9cd6e9b7cd42e350e0f6cba49bd195c5dfb..3ee207fd9b4efd45551bc5de66bb3bdb08272f63 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
 @@ -2038,6 +2038,7 @@ dependencies = [
@@ -11,10 +11,10 @@ index 6e71719efe1cd0cca03b3b40c3100924b38fd2bf..bb455fd19f7893e3feffc5aac6a4a743
   "codex-message-board-mcp",
   "codex-protocol",
 diff --git a/codex-rs/codex-mcp/src/binding.rs b/codex-rs/codex-mcp/src/binding.rs
-index 018a9edbb447afda3df205969eb1efca31163548..4fed5d1d0a14e80885785f7b1691f88f561af1dc 100644
+index 8ef35d4a7122e73ccf62ae08cf8fb347732f4360..8b78a92fb6e5a48dae5f24f849449a14d700bf16 100644
 --- a/codex-rs/codex-mcp/src/binding.rs
 +++ b/codex-rs/codex-mcp/src/binding.rs
-@@ -93,6 +93,114 @@ impl McpBinding {
+@@ -96,6 +96,114 @@ impl McpBinding {
          &self.config
      }
 
@@ -130,7 +130,7 @@ index 018a9edbb447afda3df205969eb1efca31163548..4fed5d1d0a14e80885785f7b1691f88f
          self.plugins_available
      }
 diff --git a/codex-rs/codex-mcp/src/binding_tests.rs b/codex-rs/codex-mcp/src/binding_tests.rs
-index 1a1b398eefeda519e293ce1d1ee5b1fd167aa72e..29fa239ba06bdfb3b4f586767c643995aa5e1933 100644
+index 33b40bff7770e260ccc97adc2c3d04d5c2eb2eed..7fb1a818786d6e249e1625d4be1326bed80da428 100644
 --- a/codex-rs/codex-mcp/src/binding_tests.rs
 +++ b/codex-rs/codex-mcp/src/binding_tests.rs
 @@ -40,6 +40,56 @@ use crate::tools::ToolInfo;
@@ -333,10 +333,10 @@ index f1184d4e12fbaa1d492ee7d1bc40c8bff82a24e2..1ea88ddec2d3f85b38e7782d0fcc510b
      assert_eq!(rebuilt.exposure().environment_id(&key), None);
      let mut restored = legacy.to_builder();
 diff --git a/codex-rs/codex-mcp/src/connection_manager.rs b/codex-rs/codex-mcp/src/connection_manager.rs
-index 19b15912a6e0916f3a942df211239b938fb4f554..948655ec4fc45e60fc7e3e3ddfaa2f6de15a1991 100644
+index 7e2db8d7de07e62d9bbc85c03bc20e8d18798354..9240aa0bfae6b2bd38082d4a2e1216f3a04c143d 100644
 --- a/codex-rs/codex-mcp/src/connection_manager.rs
 +++ b/codex-rs/codex-mcp/src/connection_manager.rs
-@@ -512,6 +512,8 @@ impl McpConnectionSet {
+@@ -513,6 +513,8 @@ impl McpConnectionSet {
                  MAX_MCP_CATALOG_ITEMS
              };
              let metadata = McpServerMetadata::new(server_key.clone(), &server);
@@ -345,7 +345,7 @@ index 19b15912a6e0916f3a942df211239b938fb4f554..948655ec4fc45e60fc7e3e3ddfaa2f6d
              let configured_config = server.config().clone();
              // Capture the session policy before server overrides or local stdio discovery.
              let session_tags = discovery_tags(default_protocol_mode, &configured_config);
-@@ -1221,6 +1223,7 @@ impl McpConnectionSet {
+@@ -1222,6 +1224,7 @@ impl McpConnectionSet {
                      let auth_state = match &outcome {
                          Err(error)
                              if error.is_authentication_required()
@@ -369,11 +369,11 @@ index 3a39c1de8ed912a9df3d41f0f36dc6e9b2dffab1..055ed237b0625494f8121feee29ce5d0
      ///
      /// The manager must already be reachable through [`crate::McpRuntime`] so
 diff --git a/codex-rs/codex-mcp/src/lib.rs b/codex-rs/codex-mcp/src/lib.rs
-index 6dcf628362dea8fb33c81845509b3eef046b4f34..cbdcce0e6d9accc2748784a88dd1cf468506407b 100644
+index ec97188befd7f5669e376ed883cb741403b7b925..65a336934c68c3c496eee3580ea2ef50fdc70594 100644
 --- a/codex-rs/codex-mcp/src/lib.rs
 +++ b/codex-rs/codex-mcp/src/lib.rs
-@@ -34,6 +34,7 @@ pub use resource_client::McpResourceReadResult;
- pub use resource_client::McpResourceServerCacheKey;
+@@ -35,6 +35,7 @@ pub use resource_client::McpResourceServerCacheKey;
+ pub use resource_origin::set_resource_target;
  pub use rmcp::model::ReadResourceRequestParams;
  pub use rmcp_client::MCP_NETWORK_POLICY_META_CAPABILITY;
 +pub use runtime::McpPublicationReservation;
@@ -612,7 +612,7 @@ index 09f922eeaf6e94baddb05f5d6de225e69e8479c1..9d06ff565a03839c7ab8800c8c5e714a
  fn executor_credentials_reject_host_fallback_for_arbitrary_environment_names() {
      for env_var in ["PATH", "MCP_UNPROTECTED_TEST_TOKEN"] {
 diff --git a/codex-rs/codex-mcp/src/runtime.rs b/codex-rs/codex-mcp/src/runtime.rs
-index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16256e5e3a 100644
+index 3e8c3c1eae15be3b3c0b98b50d24e85ee8925897..a683b34bb52bdebf102f1d0ad8ea126273c2accf 100644
 --- a/codex-rs/codex-mcp/src/runtime.rs
 +++ b/codex-rs/codex-mcp/src/runtime.rs
 @@ -59,6 +59,7 @@ use tracing::warn;
@@ -623,7 +623,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
  use crate::binding::McpBinding;
  use crate::binding::McpBindingCatalog;
  use crate::binding::PreparedMcpCall;
-@@ -156,6 +157,8 @@ pub struct McpRuntime {
+@@ -157,6 +158,8 @@ pub struct McpRuntime {
      current: ArcSwap<PublishedMcpRuntime>,
      // This mutex is held only through synchronous publication, never network I/O or call drain.
      catalog_publication: Mutex<u64>,
@@ -632,7 +632,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
      // Old bindings keep leases alive after publication; cancellation alone does not release them.
      superseded_connections: Mutex<Vec<Weak<McpConnectionSet>>>,
      event_stream_cancellation: Mutex<EventStreamCancellation>,
-@@ -167,6 +170,8 @@ pub struct McpRuntime {
+@@ -168,6 +171,8 @@ pub struct McpRuntime {
      session_routes: Mutex<McpRuntimeRouteRegistry>,
      #[cfg(test)]
      publication_pauses: Mutex<HashMap<String, Arc<RuntimePublicationPause>>>,
@@ -641,7 +641,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
  }
 
  /// Holds a test publication after candidate construction and before its atomic commit.
-@@ -236,6 +241,9 @@ struct PublishedMcpRuntime {
+@@ -237,6 +242,9 @@ struct PublishedMcpRuntime {
      ready_selected_capability_roots: Vec<SelectedCapabilityRoot>,
      environment_selections: Arc<[TurnEnvironmentSelection]>,
      ready_environments: HashMap<String, Arc<Environment>>,
@@ -651,7 +651,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
      /// Prevents shutdown from racing with runtime-owned binding cache updates.
      shutting_down: AtomicBool,
      cached_binding: Mutex<Option<CachedMcpBinding>>,
-@@ -333,6 +341,23 @@ impl Drop for McpReconnectGuard<'_> {
+@@ -334,6 +342,23 @@ impl Drop for McpReconnectGuard<'_> {
  #[derive(Clone)]
  pub(crate) struct McpPublicationGate {
      published: Option<watch::Receiver<bool>>,
@@ -675,7 +675,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
  }
 
  impl McpPublicationGate {
-@@ -342,12 +367,18 @@ impl McpPublicationGate {
+@@ -343,12 +368,18 @@ impl McpPublicationGate {
              publish,
              Self {
                  published: Some(published),
@@ -695,7 +695,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
      }
 
      pub(crate) async fn wait(mut self) -> bool {
-@@ -356,23 +387,92 @@ impl McpPublicationGate {
+@@ -357,23 +388,92 @@ impl McpPublicationGate {
          };
          loop {
              if *published.borrow() {
@@ -789,7 +789,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
      }
 
      /// Creates a runtime with no configured servers.
-@@ -396,10 +496,15 @@ impl McpRuntime {
+@@ -397,10 +497,15 @@ impl McpRuntime {
                  ready_selected_capability_roots: Vec::new(),
                  environment_selections: Arc::default(),
                  ready_environments: HashMap::new(),
@@ -805,7 +805,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
              superseded_connections: Mutex::default(),
              event_stream_cancellation: Mutex::new(EventStreamCancellation {
                  event_server_available: false,
-@@ -413,6 +518,8 @@ impl McpRuntime {
+@@ -414,6 +519,8 @@ impl McpRuntime {
              ema_auth: Arc::new(OnceLock::new()),
              #[cfg(test)]
              publication_pauses: Mutex::default(),
@@ -814,7 +814,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
              session_routes: Mutex::new(McpRuntimeRouteRegistry::new(&session_route)),
          }
      }
-@@ -477,7 +584,25 @@ impl McpRuntime {
+@@ -478,7 +585,25 @@ impl McpRuntime {
      }
 
      /// Reconciles configured servers and publishes their immutable runtime snapshot.
@@ -841,7 +841,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
          let mut reconnect = McpReconnectGuard {
              pending: &self.reconnect_pending,
              claimed: self.reconnect_pending.swap(false, Ordering::AcqRel),
-@@ -485,12 +610,17 @@ impl McpRuntime {
+@@ -486,12 +611,17 @@ impl McpRuntime {
          if reconnect.claimed {
              input.connection_pool_mode = McpConnectionPoolMode::Replace;
          }
@@ -863,7 +863,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
      }
 
      /// Starts fresh connections and returns their complete, refreshed Apps catalog.
-@@ -531,15 +661,23 @@ impl McpRuntime {
+@@ -532,15 +662,23 @@ impl McpRuntime {
      }
 
      async fn publish(&self, input: McpRuntimeInput, reuse_previous: bool) -> bool {
@@ -896,7 +896,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
          loop {
              if input.startup_cancellation_token.is_cancelled() {
                  return false;
-@@ -598,6 +736,13 @@ impl McpRuntime {
+@@ -599,6 +737,13 @@ impl McpRuntime {
              });
          }
          let (publish, publication_gate) = McpPublicationGate::pending();
@@ -910,7 +910,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
          let startup_cancellation_token = input.startup_cancellation_token.clone();
          #[cfg(test)]
          let test_submit_id = input.submit_id.clone();
-@@ -633,6 +778,12 @@ impl McpRuntime {
+@@ -634,6 +779,12 @@ impl McpRuntime {
          } else {
              Some(Arc::new(input.clone()))
          };
@@ -923,7 +923,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
          // Keep MCP startup state out of the caller's nested session-initialization future.
          let connections = Arc::new(
              Box::pin(McpConnectionSet::new(
-@@ -670,6 +821,9 @@ impl McpRuntime {
+@@ -671,6 +822,9 @@ impl McpRuntime {
              ready_selected_capability_roots,
              environment_selections,
              ready_environments,
@@ -933,7 +933,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
              shutting_down: AtomicBool::new(false),
              cached_binding: Mutex::new(None),
          });
-@@ -925,6 +1079,13 @@ impl McpRuntime {
+@@ -926,6 +1080,13 @@ impl McpRuntime {
          current.auth_matches(auth) && !current.connections.needs_request_auth_refresh()
      }
 
@@ -947,7 +947,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
      pub(crate) fn auth_cache_key_for_server(
          &self,
          server: &str,
-@@ -1032,6 +1193,64 @@ impl McpRuntime {
+@@ -1033,6 +1194,64 @@ impl McpRuntime {
          self.current.load().config.clone()
      }
 
@@ -1012,7 +1012,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
      pub fn current_ready_selected_capability_roots(&self) -> Vec<SelectedCapabilityRoot> {
          self.current.load().ready_selected_capability_roots.clone()
      }
-@@ -1441,6 +1660,7 @@ impl McpRuntime {
+@@ -1442,6 +1661,7 @@ impl McpRuntime {
      }
 
      pub async fn shutdown(&self) {
@@ -1020,7 +1020,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
          let (current, session_routes, superseded) = {
              let mut registry = self
                  .session_routes
-@@ -1496,6 +1716,11 @@ pub struct McpRuntimeContext {
+@@ -1497,6 +1717,11 @@ pub struct McpRuntimeContext {
      environment_manager: Arc<EnvironmentManager>,
      environment_selections: Arc<[TurnEnvironmentSelection]>,
      ready_environments: HashMap<String, Arc<Environment>>,
@@ -1032,7 +1032,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
      local_process_cwd: PathBuf,
      local_http_client: Arc<dyn HttpClient>,
  }
-@@ -1555,6 +1780,11 @@ impl McpRuntimeContext {
+@@ -1556,6 +1781,11 @@ impl McpRuntimeContext {
              environment_manager,
              environment_selections: Arc::default(),
              ready_environments: HashMap::new(),
@@ -1044,7 +1044,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
              local_process_cwd,
              local_http_client,
          }
-@@ -1577,6 +1807,41 @@ impl McpRuntimeContext {
+@@ -1578,6 +1808,41 @@ impl McpRuntimeContext {
          self
      }
 
@@ -1086,7 +1086,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
      pub(crate) fn local_process_cwd(&self) -> PathBuf {
          self.local_process_cwd.clone()
      }
-@@ -1628,10 +1893,25 @@ impl McpRuntimeContext {
+@@ -1629,10 +1894,25 @@ impl McpRuntimeContext {
              ));
          }
 
@@ -1113,7 +1113,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
              .or_else(|| {
                  self.environment_manager
                      .get_environment(&config.environment_id)
-@@ -1840,6 +2120,9 @@ mod tests {
+@@ -1841,6 +2121,9 @@ mod tests {
              ready_selected_capability_roots: Vec::new(),
              environment_selections: Arc::default(),
              ready_environments: HashMap::new(),
@@ -1123,7 +1123,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
              shutting_down: AtomicBool::new(false),
              cached_binding: Mutex::new(None),
          });
-@@ -1973,6 +2256,9 @@ mod tests {
+@@ -1974,6 +2257,9 @@ mod tests {
              ready_selected_capability_roots: Vec::new(),
              environment_selections: Arc::default(),
              ready_environments: HashMap::new(),
@@ -1133,7 +1133,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
              shutting_down: AtomicBool::new(false),
              cached_binding: Mutex::new(None),
          });
-@@ -2027,6 +2313,9 @@ mod tests {
+@@ -2028,6 +2314,9 @@ mod tests {
              ready_selected_capability_roots: Vec::new(),
              environment_selections: Arc::default(),
              ready_environments: HashMap::new(),
@@ -1143,7 +1143,7 @@ index 81f19ce5df66a35b2fe0330250b6e2b1258ffac1..458a22afe1aaf6885e2c5334cfd06c16
              shutting_down: AtomicBool::new(false),
              cached_binding: Mutex::new(None),
          });
-@@ -2079,6 +2368,9 @@ mod tests {
+@@ -2080,6 +2369,9 @@ mod tests {
              ready_selected_capability_roots: Vec::new(),
              environment_selections: Arc::default(),
              ready_environments: HashMap::new(),
@@ -1167,10 +1167,10 @@ index 81f9e0e52715c6cc0011eed57e21b4293bc1a0a4..e5ae9041d04bd9724d24bd41c4f016e4
          cached_binding: Mutex::new(None),
      }));
 diff --git a/codex-rs/codex-mcp/src/runtime_shared_connection_tests.rs b/codex-rs/codex-mcp/src/runtime_shared_connection_tests.rs
-index a08caf6abdb8504d778756b888816d15d0926284..ba9aaf502bd87a10329a40d1a521a66e98818811 100644
+index 0cd8e3439cd0e3e5a468e1a2d2134ea5183de6f7..c9d74b17b4d0feeb3bc8c5a5bffe4d7bcad62679 100644
 --- a/codex-rs/codex-mcp/src/runtime_shared_connection_tests.rs
 +++ b/codex-rs/codex-mcp/src/runtime_shared_connection_tests.rs
-@@ -10,6 +10,102 @@ use pretty_assertions::assert_eq;
+@@ -11,6 +11,102 @@ use pretty_assertions::assert_eq;
  use std::sync::atomic::AtomicUsize;
  use tokio::sync::Notify;
 
@@ -1273,7 +1273,7 @@ index a08caf6abdb8504d778756b888816d15d0926284..ba9aaf502bd87a10329a40d1a521a66e
  fn publication_pause(runtime: &McpRuntime, submit_id: &str) -> Arc<RuntimePublicationPause> {
      let pause = Arc::new(RuntimePublicationPause {
          arrived: Notify::new(),
-@@ -40,6 +136,16 @@ fn runtime_input(
+@@ -41,6 +137,16 @@ fn runtime_input(
          "startup_timeout_sec": 30,
      }))
      .unwrap();
@@ -1290,7 +1290,7 @@ index a08caf6abdb8504d778756b888816d15d0926284..ba9aaf502bd87a10329a40d1a521a66e
      let mut catalog = crate::ResolvedMcpCatalog::builder();
      catalog.register(crate::McpServerRegistration::from_config(
          "test_server".to_owned(),
-@@ -198,6 +304,187 @@ async fn concurrent_first_publications_converge_within_root_and_isolate_other_ro
+@@ -199,6 +305,187 @@ async fn concurrent_first_publications_converge_within_root_and_isolate_other_ro
      shutdown_bounded(&other).await;
  }
 
@@ -1478,7 +1478,7 @@ index a08caf6abdb8504d778756b888816d15d0926284..ba9aaf502bd87a10329a40d1a521a66e
  #[tokio::test]
  async fn superseded_and_cancelled_publications_never_replace_the_current_runtime() {
      let home = tempfile::tempdir().unwrap();
-@@ -399,6 +686,8 @@ async fn forced_refresh_replaces_pending_connection_without_interrupting_other_c
+@@ -400,6 +687,8 @@ async fn forced_refresh_replaces_pending_connection_without_interrupting_other_c
          ready_selected_capability_roots: Vec::new(),
          environment_selections: Arc::default(),
          ready_environments: HashMap::new(),
@@ -1596,7 +1596,7 @@ index 96ef74483003daacd66d6a0dd9a0fcbde34d0ed1..a5e7e93f3d6a35315ecaec8d5ebd37e7
      async fn owner_resume_rejects_disabled_override() {
          use codex_features::Feature;
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfea1307aeb 100644
+index 25154fff95326b77028bbc48fe7d50c5e2f757dc..911dc904c776fe96f17e1120841454053e548acb 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -6,6 +6,7 @@ use std::sync::Arc;
@@ -1616,7 +1616,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
  use codex_protocol::capabilities::CapabilityRootLocation;
  use codex_protocol::capabilities::EnvironmentCapabilityRoots;
  use codex_protocol::capabilities::SelectedCapabilityRoot;
-@@ -31,6 +34,7 @@ use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
+@@ -32,6 +35,7 @@ use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
  use codex_protocol::models::PermissionProfile;
  use codex_protocol::models::PermissionProfileSnapshot;
  use codex_protocol::permissions::FileSystemAccessMode;
@@ -1624,7 +1624,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
  use codex_protocol::protocol::AskForApproval;
  use codex_protocol::protocol::EnvironmentConfig;
  use codex_protocol::protocol::EnvironmentConfigState;
-@@ -74,6 +78,7 @@ mod attachment;
+@@ -76,6 +80,7 @@ mod attachment;
  mod secondary_verifier;
  pub(crate) use attachment::EnvironmentAttachment;
  use secondary_verifier::BackgroundSecondaryVerification;
@@ -1632,7 +1632,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
 
  // Reject pathological selected cwd values at the environment-selection boundary.
  const MAX_TURN_ENVIRONMENT_CWD_BYTES: usize = 8 * 1024;
-@@ -428,6 +433,8 @@ struct ThreadEnvironmentsState {
+@@ -459,6 +464,8 @@ struct ThreadEnvironmentsState {
  #[derive(Clone)]
  pub(crate) struct DefaultSecondaryAdmissions {
      turn: Arc<()>,
@@ -1641,7 +1641,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
      secondaries: Vec<DefaultSecondaryAdmission>,
      pending: Vec<InheritedDefaultSecondary>,
  }
-@@ -518,6 +525,8 @@ pub(crate) struct InitialDefaultSecondary {
+@@ -549,6 +556,8 @@ pub(crate) struct InitialDefaultSecondary {
      inherited_config: Option<EnvironmentConfig>,
      // Applied only to this worker after its inherited configuration is rechecked.
      worker_permission_profile: Option<PermissionProfileSnapshot>,
@@ -1650,7 +1650,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
      owns_registration_capture: bool,
  }
 
-@@ -551,10 +560,15 @@ impl InitialDefaultSecondary {
+@@ -582,10 +591,15 @@ impl InitialDefaultSecondary {
              eviction_owner: None,
              inherited_config,
              worker_permission_profile: None,
@@ -1666,7 +1666,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
      /// Existing children must not keep a more permissive inherited configuration.
      pub(crate) fn revoke_inherited_authority(&self) {
          let mut authority = self
-@@ -568,6 +582,15 @@ impl InitialDefaultSecondary {
+@@ -599,6 +613,15 @@ impl InitialDefaultSecondary {
              .unwrap_or(&self.revoked)
              .child_token();
      }
@@ -1682,7 +1682,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
  }
 
  /// The registration present at startup, or the first registration captured while it was absent.
-@@ -641,6 +664,45 @@ impl InitialDefaultSecondaryAttempt {
+@@ -672,6 +695,45 @@ impl InitialDefaultSecondaryAttempt {
  pub(crate) struct InitialTurnEnvironmentRecovery {
      rejection: TurnEnvironmentSelection,
      revoked: CancellationToken,
@@ -1728,7 +1728,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
  }
 
  pub(crate) struct StartupEnvironmentAdmission {
-@@ -664,6 +726,7 @@ struct DefaultSecondaryAdmission {
+@@ -695,6 +757,7 @@ struct DefaultSecondaryAdmission {
  /// A verified worker remains quarantined unless at least one requester completes context validation.
  struct OnDemandGrant {
      revoked: CancellationToken,
@@ -1736,7 +1736,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
      state: Mutex<OnDemandGrantState>,
  }
 
-@@ -671,6 +734,7 @@ struct OnDemandGrant {
+@@ -702,6 +765,7 @@ struct OnDemandGrant {
  struct OnDemandGrantState {
      requesters: usize,
      committed: bool,
@@ -1744,7 +1744,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
  }
 
  /// Rolls back an installed grant if all requesters leave before validating model instructions.
-@@ -700,6 +764,23 @@ impl OnDemandGrant {
+@@ -731,6 +795,23 @@ impl OnDemandGrant {
  }
 
  impl OnDemandGrantGuard {
@@ -1768,7 +1768,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
      pub(crate) fn commit(self, cancelled: &CancellationToken) -> bool {
          let committed = {
              let mut state = self
-@@ -707,7 +788,10 @@ impl OnDemandGrantGuard {
+@@ -738,7 +819,10 @@ impl OnDemandGrantGuard {
                  .state
                  .lock()
                  .unwrap_or_else(PoisonError::into_inner);
@@ -1780,7 +1780,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
                  false
              } else {
                  state.committed = true;
-@@ -897,6 +981,17 @@ impl ThreadEnvironments {
+@@ -1022,6 +1106,17 @@ impl ThreadEnvironments {
                      environment_manager
                          .capture_first_environment_registration(&selection.environment_id)
                  });
@@ -1798,7 +1798,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
                  let current = match &first_capture {
                      Some(capture) => capture.get(),
                      None => environment_manager.get_environment(&selection.environment_id),
-@@ -919,15 +1014,17 @@ impl ThreadEnvironments {
+@@ -1044,15 +1139,17 @@ impl ThreadEnvironments {
                  if startup.cold_resume {
                      deferred_on_resume.insert(selection.environment_id.clone());
                  }
@@ -1820,7 +1820,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
                          selection.clone(),
                          recovery_registration,
                          CancellationToken::new(),
-@@ -937,8 +1034,18 @@ impl ThreadEnvironments {
+@@ -1062,8 +1159,18 @@ impl ThreadEnvironments {
                              pending: Mutex::new(None),
                          }),
                          None,
@@ -1841,7 +1841,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
                      initially_unavailable
                          .push(DefaultSecondaryEnvironment::InitiallyUnavailable(original));
                  }
-@@ -1954,6 +2061,44 @@ impl ThreadEnvironments {
+@@ -2163,6 +2270,44 @@ impl ThreadEnvironments {
          .refresh_readiness()
      }
 
@@ -1886,7 +1886,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
      /// Captures configured bindings without resolving readiness or losing config ownership.
      /// Inheritance and eviction retain these bindings; execution and validation resolve a view.
      pub(crate) fn configured_snapshot_now(&self) -> TurnEnvironmentSnapshot {
-@@ -2082,6 +2227,7 @@ impl ThreadEnvironments {
+@@ -2291,6 +2436,7 @@ impl ThreadEnvironments {
          let admissions =
              (!secondaries.is_empty() || !pending.is_empty()).then(|| DefaultSecondaryAdmissions {
                  turn: Arc::new(()),
@@ -1894,7 +1894,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
                  secondaries,
                  pending,
              });
-@@ -2274,27 +2420,32 @@ impl ThreadEnvironments {
+@@ -2483,27 +2629,32 @@ impl ThreadEnvironments {
                  .initial_recovery
                  .as_ref()
                  .expect("initial recovery");
@@ -1941,7 +1941,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
          };
          let Some((mut environment, revoked)) = verified else {
              return None;
-@@ -2324,14 +2475,18 @@ impl ThreadEnvironments {
+@@ -2533,14 +2684,18 @@ impl ThreadEnvironments {
          environment.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
              rejection: original.rejection.clone(),
              revoked: revoked.clone(),
@@ -1967,7 +1967,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
          environment.shell_snapshot_cache = Arc::default();
          let admission = &mut state
              .default_secondary_admissions
-@@ -2352,6 +2507,7 @@ impl ThreadEnvironments {
+@@ -2561,6 +2716,7 @@ impl ThreadEnvironments {
                  .expect("matched recovery")
                  .revoked
                  .clone(),
@@ -1975,7 +1975,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
              state: Mutex::new(OnDemandGrantState::default()),
          });
          let guard = OnDemandGrant::acquire(&grant)?;
-@@ -2410,11 +2566,19 @@ impl ThreadEnvironments {
+@@ -2619,11 +2775,19 @@ impl ThreadEnvironments {
              })
              .then(|| Arc::new(config.clone()));
          let deadline = Instant::now() + REMOTE_AGENTS_MD_DISCOVERY_BUDGET;
@@ -1995,7 +1995,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
                      if admission.initial_recovery.is_some()
                          && !self.is_current_registration(admission)
                      {
-@@ -2424,14 +2588,20 @@ impl ThreadEnvironments {
+@@ -2633,14 +2797,20 @@ impl ThreadEnvironments {
                          if attempt.original.background.is_some() {
                              let original = Arc::clone(&attempt.original);
                              if let Some(config) = background_config
@@ -2018,7 +2018,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
                                      }));
                                  admission.verified = Some(environment);
                              }
-@@ -2453,6 +2623,8 @@ impl ThreadEnvironments {
+@@ -2662,6 +2832,8 @@ impl ThreadEnvironments {
                              Some(Arc::new(InitialTurnEnvironmentRecovery {
                                  rejection: attempt.original.rejection.clone(),
                                  revoked: attempt.revoked.clone(),
@@ -2027,7 +2027,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
                              }));
                          environment
                      } else {
-@@ -2606,7 +2778,18 @@ impl ThreadEnvironments {
+@@ -2815,7 +2987,18 @@ impl ThreadEnvironments {
                              return false;
                          }
                          if admission.initial_recovery.is_some() {
@@ -2047,7 +2047,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
                                  && admission.matches_initial_rejection(state)
                                  && verified.environment().check_connected_view().is_ok();
                          }
-@@ -2978,24 +3161,42 @@ fn restricted_workspace_worker_profile(
+@@ -3200,24 +3383,42 @@ fn restricted_workspace_worker_profile(
      retained: &PermissionProfileSnapshot,
      roots: &[PathUri],
  ) -> Option<PermissionProfileSnapshot> {
@@ -2102,7 +2102,7 @@ index e8f686ae54eaa04b277c0650bf04412cc5790159..44373f5df72f78ade1d114d15ebd7dfe
          })
      }) {
          return None;
-@@ -3207,7 +3408,39 @@ impl TurnEnvironmentSnapshot {
+@@ -3429,7 +3630,39 @@ impl TurnEnvironmentSnapshot {
                      }),
                      Some(config.clone()),
                  );
@@ -2531,12 +2531,12 @@ index 8127a4ff5e25f0ef8b7dddf215b6c6b75b6c0081..be93a7136f631a4d79ae094b06f88b82
      async fn fallback_verification_releases_its_permit_only_after_cancelled_work_stops() {
          let limit = Arc::new(Semaphore::new(1));
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c35148568c6d 100644
+index b33a09612412cc4d6599233afe9d9c51a4761558..34cd88ddbb85964b150b16fac1c2a7e7c5646213 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -41,11 +41,47 @@ use tracing_test::internal::MockWriter;
-
- use super::*;
+@@ -68,11 +68,47 @@ impl ThreadEnvironments {
+     }
+ }
 
 +#[test]
 +fn late_grant_requires_empty_mcp_and_rejects_cancelled_validation() {
@@ -2582,7 +2582,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
          state: Mutex::new(OnDemandGrantState::default()),
      });
      let first = OnDemandGrant::acquire(&grant).expect("first requester");
-@@ -71,6 +107,7 @@ async fn on_demand_grant_rolls_back_cancelled_request_without_revoking_a_success
+@@ -98,6 +134,7 @@ async fn on_demand_grant_rolls_back_cancelled_request_without_revoking_a_success
      let revoked = CancellationToken::new();
      let grant = Arc::new(OnDemandGrant {
          revoked: revoked.clone(),
@@ -2590,7 +2590,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
          state: Mutex::new(OnDemandGrantState::default()),
      });
      let guard = OnDemandGrant::acquire(&grant).expect("requester");
-@@ -91,6 +128,7 @@ async fn on_demand_grant_rolls_back_cancelled_request_without_revoking_a_success
+@@ -118,6 +155,7 @@ async fn on_demand_grant_rolls_back_cancelled_request_without_revoking_a_success
      let revoked = CancellationToken::new();
      let grant = Arc::new(OnDemandGrant {
          revoked: revoked.clone(),
@@ -2598,7 +2598,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
          state: Mutex::new(OnDemandGrantState::default()),
      });
      let guard = OnDemandGrant::acquire(&grant).expect("requester");
-@@ -148,6 +186,7 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
+@@ -175,6 +213,7 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
      let attempt = admission.initial_recovery.as_ref().expect("attempt");
      let grant = Arc::new(OnDemandGrant {
          revoked: attempt.revoked.clone(),
@@ -2606,7 +2606,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
          state: Mutex::new(OnDemandGrantState::default()),
      });
      let guard = OnDemandGrant::acquire(&grant).expect("grant");
-@@ -168,6 +207,7 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
+@@ -195,6 +234,7 @@ async fn rolled_back_grant_can_retry_without_restoring_revoked_authority() {
 
      let grant = Arc::new(OnDemandGrant {
          revoked: attempt.revoked.clone(),
@@ -2614,7 +2614,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
          state: Mutex::new(OnDemandGrantState::default()),
      });
      let guard = OnDemandGrant::acquire(&grant).expect("grant");
-@@ -795,6 +835,351 @@ fn recovered_workspace_worker_is_bounded_by_both_profiles() {
+@@ -822,6 +862,351 @@ fn recovered_workspace_worker_is_bounded_by_both_profiles() {
      }
  }
 
@@ -2966,7 +2966,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
  #[tokio::test]
  async fn verified_default_secondary_cannot_be_reused_after_owner_configuration() {
      let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
-@@ -851,6 +1236,7 @@ async fn verified_default_secondary_cannot_be_reused_after_owner_configuration()
+@@ -878,6 +1263,7 @@ async fn verified_default_secondary_cannot_be_reused_after_owner_configuration()
          .expect("default secondary admission");
      let grant = Arc::new(OnDemandGrant {
          revoked: CancellationToken::new(),
@@ -2974,7 +2974,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
          state: Mutex::new(OnDemandGrantState::default()),
      });
      let guard = OnDemandGrant::acquire(&grant).expect("pending grant");
-@@ -916,6 +1302,147 @@ async fn verified_default_secondary_cannot_be_reused_after_owner_configuration()
+@@ -943,6 +1329,147 @@ async fn verified_default_secondary_cannot_be_reused_after_owner_configuration()
      assert_eq!(environments.snapshot().await.to_selections(), selections);
  }
 
@@ -3122,7 +3122,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
  #[tokio::test]
  async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active_reselection() {
      let manager = Arc::new(EnvironmentManager::default_for_tests());
-@@ -939,9 +1466,11 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+@@ -966,9 +1493,11 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
          resolve_turn_environments(manager, &[local.clone(), rejection.clone()]).await;
      environments.update_configured_selections(&[local.clone(), rejection.clone()]);
      let root = local.cwd.clone();
@@ -3137,7 +3137,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
      );
      let retained_profile = PermissionProfileSnapshot::legacy(
          live.permission_profile()
-@@ -1129,6 +1658,8 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
+@@ -1156,6 +1685,8 @@ async fn initially_unavailable_default_keeps_its_child_denial_and_revokes_active
      verified.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
          rejection: rejection.clone(),
          revoked: attempt.revoked.clone(),
@@ -3146,7 +3146,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
      }));
      let inherited = TurnEnvironmentSnapshot {
          environments: vec![TurnEnvironmentState::Ready(verified)],
-@@ -1218,6 +1749,235 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
+@@ -1245,6 +1776,235 @@ async fn captured_first_registration_stays_bound_and_cancellation_revokes_attemp
      assert_eq!(environments.snapshot_now().all_selections(), [local]);
  }
 
@@ -3382,7 +3382,7 @@ index 768f9149c962451b6876ce415596c0c409bd5c36..7e80f99c99e917331a1e724b0e27c351
  #[tokio::test]
  async fn restricted_worker_profile_cannot_use_replaced_registration() {
      let manager = Arc::new(EnvironmentManager::default_for_tests());
-@@ -1252,9 +2012,11 @@ async fn restricted_worker_profile_cannot_use_replaced_registration() {
+@@ -1279,9 +2039,11 @@ async fn restricted_worker_profile_cannot_use_replaced_registration() {
          config: EnvironmentConfigState::StartupUnavailable,
          ..local.clone()
      };
@@ -3457,7 +3457,7 @@ index b36f0764dcfe72ac2c746287172f97f60acfbba7..b7b1bd4530f0d3a20940663ff937573e
                  plugins: selected_plugins,
                  hosted_plugin_display_names,
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index aafd6d2f0b59c9a1ac02504615fb2684efdaddf7..2318149fcb3b03edc0a0c256bd13a4f6c678a631 100644
+index 5e4d2b84919501c9f751a7091401a5cb4e44a475..c9e8929bad56579855f907169fdce3c53bca55e8 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -284,8 +284,7 @@ impl Session {
@@ -3612,7 +3612,7 @@ index aafd6d2f0b59c9a1ac02504615fb2684efdaddf7..2318149fcb3b03edc0a0c256bd13a4f6
          }
          self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db10dcf141 100644
+index 3d55faf7603294e4f23d8de521dee867de5f62e2..b1cab0549f7feacc9d86f860ece5ae66671b22a4 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
 @@ -1,6 +1,7 @@
@@ -3623,7 +3623,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
  use super::*;
  use crate::McpRefreshReason;
  use crate::environment_selection::TurnEnvironmentSnapshot;
-@@ -92,8 +93,10 @@ impl Session {
+@@ -109,8 +110,10 @@ impl Session {
          config: &Config,
      ) -> (McpConfig, McpRuntimeContext) {
          let environments = self.services.turn_environments.snapshot().await;
@@ -3636,7 +3636,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
      }
 
      /// Compares status requests against the permission and environment inputs used at publication.
-@@ -102,7 +105,7 @@ impl Session {
+@@ -119,7 +122,7 @@ impl Session {
          config: &Config,
      ) -> (McpConfig, McpRuntimeContext) {
          let environments = self.services.turn_environments.snapshot().await;
@@ -3645,7 +3645,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
              .project_mcp_config_and_context(config, &environments)
              .await;
          // Runtime publication uses the per-turn config, whose cwd follows the local selection.
-@@ -122,7 +125,7 @@ impl Session {
+@@ -139,7 +142,7 @@ impl Session {
          &self,
          config: &Config,
          environments: &TurnEnvironmentSnapshot,
@@ -3654,7 +3654,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
          let originator = self.originator().await;
          let (session_source, host_fallback_cwd, disabled_plugin_ids) = {
              let state = self.state.lock().await;
-@@ -181,16 +184,21 @@ impl Session {
+@@ -198,16 +201,21 @@ impl Session {
                      executor_capability_discovery_v2.as_deref(),
                  )
                  .await;
@@ -3679,7 +3679,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
      }
 
      pub(crate) async fn current_mcp_runtime_context(&self) -> McpRuntimeContext {
-@@ -222,6 +230,18 @@ impl Session {
+@@ -239,6 +247,18 @@ impl Session {
              environments.all_selections().into(),
              environments.ready_environment_handles(),
          )
@@ -3698,7 +3698,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
      }
 
      pub(crate) async fn runtime_mcp_servers(
-@@ -297,7 +317,7 @@ impl Session {
+@@ -314,7 +334,7 @@ impl Session {
              // Keep current MCP authority even when reusing the step's executor inventory.
              let environments = self.services.turn_environments.snapshot().await;
              let desired = self.latest_mcp_desired_state(auth, environments).await;
@@ -3707,7 +3707,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
                  &desired,
                  self.host_mcp_projection(&desired, captured_executor_discovery_v2)
                      .boxed(),
-@@ -305,7 +325,11 @@ impl Session {
+@@ -322,7 +342,11 @@ impl Session {
                  codex_mcp::McpConnectionPoolMode::Reuse,
              )
              .await;
@@ -3720,7 +3720,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
          }
      }
 
-@@ -454,7 +478,24 @@ impl Session {
+@@ -471,7 +495,24 @@ impl Session {
                  self.host_mcp_projection(&desired, /*captured_executor_discovery_v2*/ None)
                      .boxed(),
              )
@@ -3746,7 +3746,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
          let selected_plugins = mcp_projection.selected_plugins.clone();
          let input = self.build_mcp_runtime_input(
              &desired,
-@@ -485,8 +526,9 @@ impl Session {
+@@ -502,8 +543,9 @@ impl Session {
          if reason == McpRefreshReason::McpConfigReloaded {
              self.services.turn_environments.invalidate_mcp_inputs();
          }
@@ -3758,7 +3758,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
      }
 
      fn finish_mcp_refresh(&self, mut refresh: McpRefreshInvalidationGuard<'_>) {
-@@ -1001,6 +1043,7 @@ impl Session {
+@@ -1018,6 +1060,7 @@ impl Session {
              }
              state.session_configuration.original_config_do_not_use = Arc::new(config);
          }
@@ -3766,7 +3766,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
          // Claim after config mutation, before capturing the state this forced refresh handles.
          let refresh_invalidation = self
              .mcp_refresh
-@@ -1030,7 +1073,7 @@ impl Session {
+@@ -1047,7 +1090,7 @@ impl Session {
              )
              .await;
          let desired = self.latest_mcp_desired_state(auth, environments).await;
@@ -3775,7 +3775,7 @@ index 61e1d389c673c7c9006dd33a902f71a5916d00e0..3a2a8a25326c975de3f1b7ace707e3db
              &desired,
              self.host_mcp_projection_with_roots(
                  &desired,
-@@ -1039,12 +1082,20 @@ impl Session {
+@@ -1056,12 +1099,20 @@ impl Session {
                  /*captured_executor_discovery_v2*/ None,
              )
              .boxed(),
@@ -4670,10 +4670,10 @@ index ea4e7b6ffcab42e5e5129e0c9e0d0eef285f9e73..3a8b3eb970490faa1e594993465f698a
              runtime_context.apps_discovery_model = Some(desired.model.clone());
          }
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index eef4380ae7015a356feb56b79a5c5c29b7e7e7bf..2c7a91013fe10a603f1855fcc0c4bed40aae6fd8 100644
+index 60b3003447fadfbd7acd5a0c6ea8ade525a90e3a..87faca3ccb8b54265a753690fd3c2ba3f2442f73 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3396,6 +3396,11 @@ impl Session {
+@@ -3415,6 +3415,11 @@ impl Session {
                  &updated.default_secondary_environments,
              );
              let updated_defaults = updated.inferred_environment_config();
@@ -4685,7 +4685,7 @@ index eef4380ae7015a356feb56b79a5c5c29b7e7e7bf..2c7a91013fe10a603f1855fcc0c4bed4
              if state
                  .session_configuration
                  .default_secondary_environments
-@@ -3406,14 +3411,19 @@ impl Session {
+@@ -3425,14 +3430,19 @@ impl Session {
                          DefaultSecondaryEnvironment::InitiallyUnavailable(_)
                      )
                  })
@@ -4707,7 +4707,7 @@ index eef4380ae7015a356feb56b79a5c5c29b7e7e7bf..2c7a91013fe10a603f1855fcc0c4bed4
                      }
                  }
              }
-@@ -6390,6 +6400,7 @@ impl Session {
+@@ -6419,6 +6429,7 @@ impl Session {
              executor_hook_sources,
              mcp,
              required_mcp_servers: required_servers.to_vec(),
@@ -4716,7 +4716,7 @@ index eef4380ae7015a356feb56b79a5c5c29b7e7e7bf..2c7a91013fe10a603f1855fcc0c4bed4
              tool_router,
              loaded_agents_md,
 diff --git a/codex-rs/core/src/session/step_context.rs b/codex-rs/core/src/session/step_context.rs
-index 71f651a088fe7e1bc667f0b18545d42a39fa215b..3f750f08115f33b82d596e8b06667b1e2112d55a 100644
+index 89982da20e0cb8214eecb38cf0ad17e9081b5a0c..9f1b0c9166fd98ce132ece6d33f6acaa930e2800 100644
 --- a/codex-rs/core/src/session/step_context.rs
 +++ b/codex-rs/core/src/session/step_context.rs
 @@ -1,5 +1,6 @@
@@ -4726,7 +4726,7 @@ index 71f651a088fe7e1bc667f0b18545d42a39fa215b..3f750f08115f33b82d596e8b06667b1e
  use std::sync::Arc;
  use std::sync::OnceLock;
  use std::sync::atomic::AtomicBool;
-@@ -80,6 +81,8 @@ pub(crate) struct StepContext {
+@@ -82,6 +83,8 @@ pub(crate) struct StepContext {
      /// A model reroute preserves these names when it rebuilds the step so steering input does not
      /// lose a server that was not required by the original turn input.
      pub(crate) required_mcp_servers: Vec<String>,
@@ -4736,10 +4736,10 @@ index 71f651a088fe7e1bc667f0b18545d42a39fa215b..3f750f08115f33b82d596e8b06667b1e
      pub(crate) dynamic_tools: Arc<[DynamicToolSpec]>,
      /// The finalized tool plan advertised and executed for this exact sampling request.
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 113bbc7427c917666454e37b48e6a7b1ed1fe7a0..891089e06e7aa3e437cca88c60fff5d0ec001fca 100644
+index e21b87413aece1ce3931726e12727bb22d66beca..711d01d0f002c68e1f1f5a26bb8f56339d16cc00 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -13,6 +13,9 @@ mod compaction_replay_tests;
+@@ -16,6 +16,9 @@ mod host_admission_tests;
  #[path = "mailbox_prewarm_tests.rs"]
  mod mailbox_prewarm_tests;
 
@@ -4749,7 +4749,7 @@ index 113bbc7427c917666454e37b48e6a7b1ed1fe7a0..891089e06e7aa3e437cca88c60fff5d0
  #[path = "network_policy_tests.rs"]
  mod network_policy_tests;
 
-@@ -347,6 +350,7 @@ impl StepContext {
+@@ -352,6 +355,7 @@ impl StepContext {
                  &turn.config,
              ))),
              required_mcp_servers: Vec::new(),
@@ -4757,7 +4757,7 @@ index 113bbc7427c917666454e37b48e6a7b1ed1fe7a0..891089e06e7aa3e437cca88c60fff5d0
              dynamic_tools: Arc::default(),
              tool_router: Arc::new(ToolRouter::from_parts(
                  ToolRegistry::empty_for_test(),
-@@ -9838,6 +9842,8 @@ async fn mcp_runtime_keeps_local_backend_without_a_selected_local_environment()
+@@ -9844,6 +9848,8 @@ async fn mcp_runtime_keeps_local_backend_without_a_selected_local_environment()
              ready_selected_capability_roots: Vec::new(),
              plugins_available: false,
              selected_plugins: Default::default(),
@@ -4766,7 +4766,7 @@ index 113bbc7427c917666454e37b48e6a7b1ed1fe7a0..891089e06e7aa3e437cca88c60fff5d0
          },
          /*elicitation_reviewer*/ None,
          codex_mcp::McpConnectionPoolMode::Reuse,
-@@ -10129,6 +10135,26 @@ pub(crate) async fn make_session_and_context_with_post_tool_use_hook(
+@@ -10135,6 +10141,26 @@ pub(crate) async fn make_session_and_context_with_post_tool_use_hook(
  }
 
  // todo: use online model info
@@ -4794,10 +4794,10 @@ index 113bbc7427c917666454e37b48e6a7b1ed1fe7a0..891089e06e7aa3e437cca88c60fff5d0
      let (tx_event, _rx_event) = async_channel::unbounded();
      let codex_home = tempfile::tempdir().expect("create temp dir");
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 03650430b7fa89941ac81205134c88b68da1ef14..a3e60407a0da384580a449ada681d98a9f1a847e 100644
+index e1943c8e06a1d4b77a21076c96a4f39bb410e07b..a0a5a3bd0475074ed8e5a0eaf0b38cf8c99c4e4c 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -737,18 +737,29 @@ struct RootStartupPause {
+@@ -735,18 +735,29 @@ struct RootStartupPause {
      release: tokio::sync::Notify,
  }
 
@@ -4828,7 +4828,7 @@ index 03650430b7fa89941ac81205134c88b68da1ef14..a3e60407a0da384580a449ada681d98a
  }
 
  /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
-@@ -835,8 +846,11 @@ impl StartThreadOptions {
+@@ -833,8 +844,11 @@ impl StartThreadOptions {
                  cold_resume: false,
                  defer_registry_secondaries: implicit_selection,
                  capture_missing_secondaries: false,
@@ -4840,7 +4840,7 @@ index 03650430b7fa89941ac81205134c88b68da1ef14..a3e60407a0da384580a449ada681d98a
              });
      }
 
-@@ -945,9 +959,12 @@ impl StartThreadOptions {
+@@ -943,9 +957,12 @@ impl StartThreadOptions {
                  implicit_selection,
                  cold_resume: true,
                  defer_registry_secondaries,
@@ -4854,7 +4854,7 @@ index 03650430b7fa89941ac81205134c88b68da1ef14..a3e60407a0da384580a449ada681d98a
              });
          Ok(())
      }
-@@ -3271,8 +3288,11 @@ impl ThreadManager {
+@@ -3268,8 +3285,11 @@ impl ThreadManager {
                      cold_resume: true,
                      defer_registry_secondaries: defer_implicit_secondaries,
                      capture_missing_secondaries: defer_implicit_secondaries,
@@ -7929,10 +7929,10 @@ index 663d1ad26a9438d1af869df0a81b1c395fed246c..b8b55a803f4249a114007c2470bbf2d6
          })
      }
 diff --git a/codex-rs/ext/extension-api/src/contributors.rs b/codex-rs/ext/extension-api/src/contributors.rs
-index eedb3cd2c63ea05a9ff72723e7d8e2d5dbc33005..9c92c3d5e972fbbb38437eb72fb0e8fe49892c15 100644
+index 4806918126cdf730cb70c57ef720ca8ae35b3c29..88c7280655511c3becc194425b79590d1272671b 100644
 --- a/codex-rs/ext/extension-api/src/contributors.rs
 +++ b/codex-rs/ext/extension-api/src/contributors.rs
-@@ -95,6 +95,17 @@ pub trait McpServerContributor<C: Sync>: Send + Sync {
+@@ -96,6 +96,17 @@ pub trait McpServerContributor<C: Sync>: Send + Sync {
      /// Stable identity used for registration provenance and conflict diagnostics.
      fn id(&self) -> &'static str;
 
@@ -8006,10 +8006,10 @@ index 9d39c881a796f0117b52df7306e0ff8912151caa..d6a6e9afe00491d8fd2cd299edb0d5e0
      pub fn auth_change_state_for(&self, expected: &CodexAuth) -> Option<AuthChangeState> {
          let cached = self.inner.read().ok()?;
 diff --git a/codex-rs/rmcp-client/src/rmcp_client.rs b/codex-rs/rmcp-client/src/rmcp_client.rs
-index 5403e07d61521880f97844af906b05af26f489fb..fa2e9e8dc766877c3f8839ce5cc63e980e5595e1 100644
+index 7894c0260c0ece63506f434404a2235826ce9d24..e705f68cb723b6203645cd5159ebca2d59f37a61 100644
 --- a/codex-rs/rmcp-client/src/rmcp_client.rs
 +++ b/codex-rs/rmcp-client/src/rmcp_client.rs
-@@ -217,6 +217,8 @@ pub enum StreamableHttpBearerToken {
+@@ -219,6 +219,8 @@ pub enum StreamableHttpBearerToken {
      Resolved(String),
      /// The HTTP client attaches credentials when it sends each request.
      ProvidedByHttpClient,

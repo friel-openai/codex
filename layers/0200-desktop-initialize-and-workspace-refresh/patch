@@ -11,10 +11,10 @@ index cabe29b3b45cc74fb42c6294076aceb2178be27e..a6b795321eac84fe043e2946ef14b1b1
          (200, -32020, "Server not initialized", true),
          (403, -32020, "Server not initialized", false),
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 7d7baf4f5e22f945064202161c281f3904c4af1d..1a9bcaa7935413ac14fc8a9a70f50c2cd6606212 100644
+index 421f463939e3f3991833324de4a0063b4060dc61..c92361ae0eb37385f1e97f604d4513c96b601a83 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -2789,6 +2789,21 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
+@@ -2790,6 +2790,21 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
                  .input_queue
                  .drain_mailbox_input_items()
                  .await;
@@ -36,7 +36,7 @@ index 7d7baf4f5e22f945064202161c281f3904c4af1d..1a9bcaa7935413ac14fc8a9a70f50c2c
              let residency_pin = match route {
                  V2ReloadRoute::NestedParent => {
                      harness
-@@ -13076,7 +13091,7 @@ while True:
+@@ -13079,7 +13094,7 @@ while True:
              .filter(|tool| {
                  !matches!(
                      tool.get("name").and_then(serde_json::Value::as_str),
@@ -45,7 +45,7 @@ index 7d7baf4f5e22f945064202161c281f3904c4af1d..1a9bcaa7935413ac14fc8a9a70f50c2c
                  )
              })
              .cloned()
-@@ -13094,6 +13109,7 @@ while True:
+@@ -13097,6 +13112,7 @@ while True:
          "supervisor.followup_parent".to_string(),
      ]);
      let replaced_collaboration_tool_signatures = std::collections::BTreeSet::from([
@@ -163,10 +163,10 @@ index 5d900a793350e2f32214a275119a45ea786997eb..5e60d6948df294a438178b62e164cb61
      let opaque = ResponseItem::Compaction {
          id: Some(codex_protocol::ResponseItemId::with_suffix("cmp", "opaque")),
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 102191f562ecada792af44ca5358fe36a3cae4c1..00bde01d53f7b93685f7441c507ce6b83e581896 100644
+index 61dd5aa8e53bedee8b84576be8d47650f3fedd0a..b374968e5bc3158a3dfe0db7a1f62a336202ae3b 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -7435,7 +7435,7 @@ async fn assert_compacted_history_freezes_the_previous_rollout_segment(
+@@ -7441,7 +7441,7 @@ async fn assert_compacted_history_freezes_the_previous_rollout_segment(
      let (mut session, turn_context, _) = make_session_and_context_with_auth_and_config_and_rx(
          CodexAuth::from_api_key("Test API Key"),
          Vec::new(),
@@ -175,7 +175,7 @@ index 102191f562ecada792af44ca5358fe36a3cae4c1..00bde01d53f7b93685f7441c507ce6b8
      )
      .await;
      let world_state = Arc::new(build_world_state_from_turn_context(&session, &turn_context).await);
-@@ -10280,9 +10280,16 @@ pub(crate) async fn install_initial_secondary_for_test(
+@@ -10286,9 +10286,16 @@ pub(crate) async fn install_initial_secondary_for_test(
  }
 
  pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
@@ -194,7 +194,7 @@ index 102191f562ecada792af44ca5358fe36a3cae4c1..00bde01d53f7b93685f7441c507ce6b8
      let thread_id = ThreadId::default();
      let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("Test API Key"));
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index c014faf4b3902ec32c114f3064a8d256a9ace2fc..f7d3a89c73ab20cd808a412dab6520297e55f134 100644
+index f9ddc4e0686c2250258000ae37a93f9329a09bda..0dabf18f5e06b66f369fa88c9be200c2c21cc700 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
 @@ -490,6 +490,10 @@ enum TurnContextBuildMode {
@@ -208,7 +208,7 @@ index c014faf4b3902ec32c114f3064a8d256a9ace2fc..f7d3a89c73ab20cd808a412dab652029
      /// Captures recording settings without updating shared model/multi-agent metadata
      /// or discovering skills. Must not initialize context or capture an execution step.
      InjectItems,
-@@ -2029,7 +2033,7 @@ impl Session {
+@@ -2044,7 +2048,7 @@ impl Session {
                      cyber_access_program: current.cyber_access_program,
                      ..Default::default()
                  },
@@ -1264,7 +1264,7 @@ index a5e1cfb7c2dddcfbd4da23d51f0acccd1ee66dab..2804229925b1b138ba7d15d054d2ea58
        - function/set_cwd
      - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap
-index 9a08c1c9825467f6614341f8c5b5317c15ed0ba6..9b1429864325b2570a6cad3bb36bdc2149f26adf 100644
+index 1ced5dc1cdaed54defc9ce93a2a0095164af0d3e..b4d03f83ec8f43a86ff64f40874d71855cb393b3 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_retention_disabled.snap
 @@ -1,13 +1,14 @@
@@ -1304,9 +1304,9 @@ index 9a08c1c9825467f6614341f8c5b5317c15ed0ba6..9b1429864325b2570a6cad3bb36bdc21
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -65,8 +70,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -64,8 +69,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
 
- ## Window 2 (after request 3: input diverged at item 11)
+ ## Window 2 (after request 3: input diverged at item 10)
  -- request 4 (compaction) --
 -00:additional_tools/developer (4; hash=e543d68ee01c511d):
 -        - namespace/functions; hash=0c29d7be36cf5f78
@@ -1315,7 +1315,7 @@ index 9a08c1c9825467f6614341f8c5b5317c15ed0ba6..9b1429864325b2570a6cad3bb36bdc21
            - custom/exec
            - function/wait
            - function/request_user_input_async
-@@ -86,7 +91,7 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -85,7 +90,7 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
            - function/promote_agent
  01:message/developer:
      <MODEL_INSTRUCTIONS>
@@ -1324,7 +1324,7 @@ index 9a08c1c9825467f6614341f8c5b5317c15ed0ba6..9b1429864325b2570a6cad3bb36bdc21
      [01] # You are the Root Agent
 
          You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
-@@ -105,6 +110,10 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -104,6 +109,10 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
          Treat messages from the supervisor as task instructions.
 
      [02] <PERMISSIONS_INSTRUCTIONS>
@@ -1335,7 +1335,7 @@ index 9a08c1c9825467f6614341f8c5b5317c15ed0ba6..9b1429864325b2570a6cad3bb36bdc21
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -124,8 +133,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -122,8 +131,8 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
 
  ## Window 3 (after request 4: input diverged at item 06)
  -- request 5 (turn) --
@@ -1346,7 +1346,7 @@ index 9a08c1c9825467f6614341f8c5b5317c15ed0ba6..9b1429864325b2570a6cad3bb36bdc21
            - custom/exec
            - function/wait
            - function/request_user_input_async
-@@ -145,7 +154,7 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -143,7 +152,7 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
            - function/promote_agent
  01:message/developer:
      <MODEL_INSTRUCTIONS>
@@ -1355,7 +1355,7 @@ index 9a08c1c9825467f6614341f8c5b5317c15ed0ba6..9b1429864325b2570a6cad3bb36bdc21
      [01] # You are the Root Agent
 
          You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
-@@ -164,6 +173,10 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
+@@ -162,6 +171,10 @@ Scenario: With retention disabled, the client can still send retain=true. Tool o
          Treat messages from the supervisor as task instructions.
 
      [02] <PERMISSIONS_INSTRUCTIONS>
@@ -1367,7 +1367,7 @@ index 9a08c1c9825467f6614341f8c5b5317c15ed0ba6..9b1429864325b2570a6cad3bb36bdc21
      <MULTI_AGENT_ROLE>
  04:message/developer:
 diff --git a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap
-index eb92c4d2e6f02d33e5c7621b8dc964e5ec44f85a..6ad058a556e5f47165f7b9eee6811925fcdba9f3 100644
+index e59949b3928751117646f4b7572ac116d89115f2..45052066a3a1b096572b68263da77b144153aab2 100644
 --- a/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap
 +++ b/codex-rs/core/tests/suite/snapshots/all__suite__scenarios__retained_tool_outputs__retained_tool_output_survives_compaction_and_resume.snap
 @@ -1,13 +1,14 @@
@@ -1407,7 +1407,7 @@ index eb92c4d2e6f02d33e5c7621b8dc964e5ec44f85a..6ad058a556e5f47165f7b9eee6811925
  03:message/developer:
      <MULTI_AGENT_ROLE>
  04:message/developer:
-@@ -68,8 +73,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
+@@ -67,8 +72,8 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
 
  ## Window 2 (after request 4: input diverged at item 06)
  -- request 5 (turn) --
@@ -1418,7 +1418,7 @@ index eb92c4d2e6f02d33e5c7621b8dc964e5ec44f85a..6ad058a556e5f47165f7b9eee6811925
            - custom/exec
            - function/wait
            - function/request_user_input_async
-@@ -89,7 +94,7 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
+@@ -88,7 +93,7 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
            - function/promote_agent
  01:message/developer:
      <MODEL_INSTRUCTIONS>
@@ -1427,7 +1427,7 @@ index eb92c4d2e6f02d33e5c7621b8dc964e5ec44f85a..6ad058a556e5f47165f7b9eee6811925
      [01] # You are the Root Agent
 
          You are the **root agent** in a multi-agent Codex session. Until you see `# You are a Subagent`, these i...es not authorize a child to subdivide its assignment. [hash=cb88b9e8dc0e07e4]
-@@ -108,6 +113,10 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
+@@ -107,6 +112,10 @@ Scenario: Retained thread instructions stop emergency tool-output trimming. Comp
          Treat messages from the supervisor as task instructions.
 
      [02] <PERMISSIONS_INSTRUCTIONS>
@@ -1470,10 +1470,10 @@ index a4dbfbde12e54df66df1b66c499ae2d4e451c275..107b9a7a8c64f1727cc935a67cc6f82a
      [01] <context_window>
      [02]
 diff --git a/codex-rs/core/tests/suite/subagent_notifications.rs b/codex-rs/core/tests/suite/subagent_notifications.rs
-index de6f7c2e66c7b32806a0d8abdc5063f3fff6a5f6..f4b4a628a8dcf19548a2b87f48f5bcd68ba04238 100644
+index 0fbf5f29377c559f6239d8ae4e1ac0f7f81744ba..5a78b29bf60c1451d5e651cf91eeff8b34ea6d41 100644
 --- a/codex-rs/core/tests/suite/subagent_notifications.rs
 +++ b/codex-rs/core/tests/suite/subagent_notifications.rs
-@@ -2283,7 +2283,16 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() ->
+@@ -2284,7 +2284,16 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() ->
              }
          })
          .with_config(move |config| {
@@ -1491,7 +1491,7 @@ index de6f7c2e66c7b32806a0d8abdc5063f3fff6a5f6..f4b4a628a8dcf19548a2b87f48f5bcd6
                  if let Err(err) = config.features.enable(feature) {
                      panic!("test config should allow enabling {feature:?}: {err}");
                  }
-@@ -2304,13 +2313,17 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() ->
+@@ -2305,13 +2314,17 @@ async fn spawned_child_inherits_parent_app_server_client_tool_filters_impl() ->
          .await?;
 
      test.submit_turn(TURN_1_PROMPT).await?;
@@ -1549,10 +1549,10 @@ index 9f62f05dd59b2b22986f1733de4d04562e9cfe31..2a1bb6b393cf4a2df9121a1800b75624
              assert_eq!(
                  alias.origin,
 diff --git a/codex-rs/rmcp-client/src/http_client_adapter.rs b/codex-rs/rmcp-client/src/http_client_adapter.rs
-index 8d61f366e89f0efa179797bbb53f08d979757bad..6bd55ebbdf2f608be4ac2e93a50cd8bcb726b8e6 100644
+index 50f580a42725f0c316168a82b01feace870f19a5..04763bb5b58b8b383d9a0faca6336bc6d5f9911c 100644
 --- a/codex-rs/rmcp-client/src/http_client_adapter.rs
 +++ b/codex-rs/rmcp-client/src/http_client_adapter.rs
-@@ -604,6 +604,16 @@ impl StreamableHttpClientAdapter {
+@@ -609,6 +609,16 @@ impl StreamableHttpClientAdapter {
              )?;
              remember_version_offer(&reply);
              if is_discovery_request && let JsonRpcMessage::Error(error) = &reply {
@@ -1569,7 +1569,7 @@ index 8d61f366e89f0efa179797bbb53f08d979757bad..6bd55ebbdf2f608be4ac2e93a50cd8bc
                  // A version offer already established that the server speaks modern MCP.
                  if is_reoffer && !is_modern_discovery_error(error.error.code) {
                      return Err(StreamableHttpError::UnexpectedServerResponse(
-@@ -810,9 +820,8 @@ impl StreamableHttpClientAdapter {
+@@ -851,9 +861,8 @@ impl StreamableHttpClientAdapter {
                  let body = collect_body(&mut body_stream, maximum_response_bytes).await?;
                  let mut response_message: ServerJsonRpcMessage =
                      serde_json::from_slice(&body).map_err(StreamableHttpError::Deserialize)?;

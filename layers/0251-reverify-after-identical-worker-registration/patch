@@ -1,5 +1,5 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb4183d893881 100644
+index f2d77d013cea1e804a8aca6c604301e2c02b6ec9..5852b0ef08d20be625a5438d317adea26380430c 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
 @@ -4,6 +4,7 @@ use std::fmt;
@@ -18,7 +18,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
  use codex_exec_server::require_selected_worker_admission;
  use codex_login::AuthOwner;
  use codex_protocol::capabilities::CapabilityRootLocation;
-@@ -592,10 +594,20 @@ pub(crate) fn merge_deferred_default_secondaries(
+@@ -623,10 +625,20 @@ pub(crate) fn merge_deferred_default_secondaries(
          })
  }
 
@@ -40,7 +40,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
      pub(crate) revoked: CancellationToken,
      background: Option<BackgroundSecondaryVerification>,
      on_demand: tokio::sync::Mutex<()>,
-@@ -638,6 +650,7 @@ impl InitialDefaultSecondary {
+@@ -669,6 +681,7 @@ impl InitialDefaultSecondary {
          Self {
              rejection,
              registration,
@@ -48,7 +48,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
              revoked,
              background,
              on_demand: tokio::sync::Mutex::new(()),
-@@ -657,6 +670,64 @@ impl InitialDefaultSecondary {
+@@ -688,6 +701,64 @@ impl InitialDefaultSecondary {
          self.selected_worker_admission.is_none()
      }
 
@@ -113,7 +113,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
      fn registration_is_current_or_pending(&self) -> bool {
          let Some(manager) = self
              .background
-@@ -2264,23 +2335,27 @@ impl ThreadEnvironments {
+@@ -2473,23 +2544,27 @@ impl ThreadEnvironments {
          cancelled: &CancellationToken,
      ) -> bool {
          let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -154,7 +154,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
              })
          else {
              return false;
-@@ -2289,7 +2364,17 @@ impl ThreadEnvironments {
+@@ -2498,7 +2573,17 @@ impl ThreadEnvironments {
              .with_current_registration(
                  &admission.selection.environment_id,
                  &admission.registration,
@@ -173,7 +173,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
              )
              .unwrap_or(false)
      }
-@@ -2400,7 +2485,16 @@ impl ThreadEnvironments {
+@@ -2609,7 +2694,16 @@ impl ThreadEnvironments {
                  if !matches_initial_rejection(&state, &selection, original) {
                      continue;
                  }
@@ -191,7 +191,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
                      pending.push(InheritedDefaultSecondary::capture(
                          Arc::clone(original),
                          selection,
-@@ -2550,6 +2644,11 @@ impl ThreadEnvironments {
+@@ -2759,6 +2853,11 @@ impl ThreadEnvironments {
                  })
          };
          let (turn, original) = candidate.ok_or(OnDemandFailure::Ineligible)?;
@@ -203,7 +203,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
          // Concurrent requests for the same selection share one verification and installation.
          let _guard = tokio::select! {
              _ = cancelled.cancelled() => return Err(OnDemandFailure::Incomplete),
-@@ -2559,23 +2658,58 @@ impl ThreadEnvironments {
+@@ -2768,23 +2867,58 @@ impl ThreadEnvironments {
          let mut admission = {
              let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
              self.retry_rolled_back_grant(&mut state, rejection, turn_id);
@@ -273,7 +273,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
          };
          if admission.is_none() {
              let registration = tokio::select! {
-@@ -2644,24 +2778,55 @@ impl ThreadEnvironments {
+@@ -2853,24 +2987,55 @@ impl ThreadEnvironments {
              .initial_recovery
              .as_ref()
              .expect("initial recovery");
@@ -336,7 +336,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
                      let mut environment = TurnEnvironment::new(
                          admission.selection.clone(),
                          EnvironmentConfigOrigin::Thread,
-@@ -2678,7 +2843,7 @@ impl ThreadEnvironments {
+@@ -2887,7 +3052,7 @@ impl ThreadEnvironments {
              .await
              .flatten();
              match verified {
@@ -345,7 +345,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
                  Some(Err(error))
                      if !cancelled.is_cancelled()
                          && self.is_current_registration(&admission)
-@@ -2710,6 +2875,14 @@ impl ThreadEnvironments {
+@@ -2919,6 +3084,14 @@ impl ThreadEnvironments {
                      current.initial_recovery.as_ref().is_some_and(|attempt| {
                          Arc::ptr_eq(&attempt.original, &original)
                              && current.matches_initial_rejection(&state)
@@ -361,7 +361,7 @@ index abde6f00e860239c08080ee9fab742f4db8ec030..4845b23200ced1624551618bd24eb418
                      })
                  })
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 359dc0ee8e587cd34aa42fb2acdc46813c89a32e..938b3907003855ea4163e241027d3861b4d80392 100644
+index 781e8bccc3eb2bf8c5741d41b5bf97c87584798a..5bcdac570045f6b9b851b3e3ca5cfcb46bad0a88 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -547,19 +547,26 @@ impl Session {

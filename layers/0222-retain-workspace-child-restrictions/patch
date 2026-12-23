@@ -189,10 +189,10 @@ index a5a518b3d3799db6372a6ae51081d36cd1fca060..d27c0610f1f1ffbc9370537874af8dd0
          different.runtime_workspace_roots = None;
          assert!(check(&different).is_none());
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index b54213bd9b6e1ce1627eb2c9e7e98ea4ca42e8dd..4f79134fc3748c968f997f1f2d5e32f28dfa8ff3 100644
+index 3987eac7fba584813ea22a154b9315b5e6adb892..1a85d58dc55d9e1a9a205c0645eed2aa65f7e5c4 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -3482,6 +3482,87 @@ pub(crate) fn repeats_concrete_permissions(
+@@ -3704,6 +3704,87 @@ pub(crate) fn repeats_concrete_permissions(
      parent == *child
  }
 
@@ -280,7 +280,7 @@ index b54213bd9b6e1ce1627eb2c9e7e98ea4ca42e8dd..4f79134fc3748c968f997f1f2d5e32f2
  /// Restricts a built-in workspace profile to the grants present in both snapshots.
  fn restricted_workspace_worker_profile(
      live: &PermissionProfileSnapshot,
-@@ -3633,6 +3714,21 @@ impl TurnEnvironmentSnapshot {
+@@ -3855,6 +3936,21 @@ impl TurnEnvironmentSnapshot {
                  && (config.permission_profile == *live || config.permission_profile == *retained)
              {
                  let roots = &inherited.selection.workspace_roots;
@@ -303,10 +303,10 @@ index b54213bd9b6e1ce1627eb2c9e7e98ea4ca42e8dd..4f79134fc3748c968f997f1f2d5e32f2
                      .permission_profile()
                      .clone()
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index a90babc9d5e5fe87b1e6d63167c21682cc5a4fa0..3c1429a88c0b51d6f6e72084759090df72aa6006 100644
+index 9be0c4cfc3905260ba96269eccbfaa046465e5e4..a3ba21f6cacce7afe1daa64948036bff56ab20b4 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -1212,6 +1212,80 @@ fn legacy_workspace_template_rebind_preserves_worker_restrictions() {
+@@ -1238,6 +1238,80 @@ fn legacy_workspace_template_rebind_preserves_worker_restrictions() {
      }
  }
 

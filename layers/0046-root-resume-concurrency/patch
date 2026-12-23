@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/src/request_processors.rs b/codex-rs/app-server/src/request_processors.rs
-index 5d6cbde24476fa720d6bbe741acdd592d65d4c73..06c40bfb4385f55f19bb7f72fce263f3d101b145 100644
+index c20328231e44e34279fb0024bd9d0182eabadeb2..6f68ac7ebbef3a3974304b20f4eb426b246ea6c9 100644
 --- a/codex-rs/app-server/src/request_processors.rs
 +++ b/codex-rs/app-server/src/request_processors.rs
 @@ -510,6 +510,7 @@ use std::sync::Arc;
@@ -94,10 +94,10 @@ index e591f8d36e9b9f45da3efa97fba5b65210087c7a..e6ddef75507cbc9e8b396dfd9c782bd2
  async fn cancelled_command_approval_reaches_the_current_subscriber() -> Result<()> {
      use codex_app_server_protocol::ServerRequest;
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 0e5b6a580b3a8f1fc9b0b0f58a97231d5bed2764..fd1a30155d9db11f7ed0c0b70963daab83c735c4 100644
+index 3a678eee782e4e7f57f40ee298b90d5b8d651513..d6ff740180f39d78ae6f3b3d125614eb0053601b 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -6844,6 +6844,10 @@ impl ThreadRequestProcessor {
+@@ -6872,6 +6872,10 @@ impl ThreadRequestProcessor {
          clippy::await_holding_invalid_type,
          reason = "listener state creation must be serialized against terminal listener cleanup"
      )]
@@ -108,7 +108,7 @@ index 0e5b6a580b3a8f1fc9b0b0f58a97231d5bed2764..fd1a30155d9db11f7ed0c0b70963daab
      #[tracing::instrument(level = "trace", skip_all)]
      async fn resume_running_thread(
          &self,
-@@ -6876,6 +6880,7 @@ impl ThreadRequestProcessor {
+@@ -6904,6 +6908,7 @@ impl ThreadRequestProcessor {
              )
              .await?
          {
@@ -116,7 +116,7 @@ index 0e5b6a580b3a8f1fc9b0b0f58a97231d5bed2764..fd1a30155d9db11f7ed0c0b70963daab
              let source_thread = crate::thread_state::ThreadResumeTimings::measure(
                  &mut timings.lookup,
                  self.read_stored_thread_for_resume(
-@@ -6897,6 +6902,7 @@ impl ThreadRequestProcessor {
+@@ -6925,6 +6930,7 @@ impl ThreadRequestProcessor {
              )
              .await?;
              let existing_thread_id = source_thread.thread_id;

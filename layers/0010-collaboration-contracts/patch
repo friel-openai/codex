@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server-protocol/schema/json/ServerNotification.json b/codex-rs/app-server-protocol/schema/json/ServerNotification.json
-index ee9e2fef5f6fa9ab5102e4a027390bd913cc9684..e04b9ec04e0c1f7760327435154fd420e523ea27 100644
+index 735f53b83b4bb7509653a23836d947c095c86e2b..2a32a7a26e11414f5570dd8f5c7896dfb2206f29 100644
 --- a/codex-rs/app-server-protocol/schema/json/ServerNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/ServerNotification.json
-@@ -2890,6 +2890,70 @@
+@@ -2899,6 +2899,70 @@
        ],
        "type": "object"
      },
@@ -73,7 +73,7 @@ index ee9e2fef5f6fa9ab5102e4a027390bd913cc9684..e04b9ec04e0c1f7760327435154fd420
      "ItemCompletedNotification": {
        "properties": {
          "completedAtMs": {
-@@ -5177,6 +5241,30 @@
+@@ -5245,6 +5309,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -105,10 +105,10 @@ index ee9e2fef5f6fa9ab5102e4a027390bd913cc9684..e04b9ec04e0c1f7760327435154fd420
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
-index 913e3bf2e2ff7c191c339d8837daa15d2027bfeb..6990e1c1be030d68da077d1c32c980efbe8b0d99 100644
+index 46e0698944f221df560bfb2555e58675a2e704e2..892f7be051ae92c52a583085ed6cd7d3f3634178 100644
 --- a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
 +++ b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
-@@ -15275,6 +15275,58 @@
+@@ -15419,6 +15419,58 @@
          ],
          "type": "object"
        },
@@ -167,7 +167,7 @@ index 913e3bf2e2ff7c191c339d8837daa15d2027bfeb..6990e1c1be030d68da077d1c32c980ef
        "InternalChatMessageMetadataPassthrough": {
          "description": "Internal Responses API passthrough metadata copied into underlying chat messages.\n\nResponses API strongly types this payload. Do not modify it without first getting API approval and making the corresponding Responses API change.",
          "properties": {
-@@ -24902,6 +24954,30 @@
+@@ -25114,6 +25166,30 @@
              "title": "FunctionCallOutputThreadItem",
              "type": "object"
            },
@@ -199,10 +199,10 @@ index 913e3bf2e2ff7c191c339d8837daa15d2027bfeb..6990e1c1be030d68da077d1c32c980ef
              "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
              "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
-index a73a75689f15c964bfaa70c7a7dbf2fe8744f53b..2ee3578661d659a71f233f22e11be96a2a61d4b0 100644
+index 6d9605b0e8acf0471b674303ff5932434e796a93..17394e94db6e3cfd8bb3a0edfad125f6d5df75ce 100644
 --- a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
 +++ b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
-@@ -11118,6 +11118,58 @@
+@@ -11262,6 +11262,58 @@
        ],
        "type": "object"
      },
@@ -261,7 +261,7 @@ index a73a75689f15c964bfaa70c7a7dbf2fe8744f53b..2ee3578661d659a71f233f22e11be96a
      "InternalChatMessageMetadataPassthrough": {
        "description": "Internal Responses API passthrough metadata copied into underlying chat messages.\n\nResponses API strongly types this payload. Do not modify it without first getting API approval and making the corresponding Responses API change.",
        "properties": {
-@@ -22527,6 +22579,30 @@
+@@ -22739,6 +22791,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -293,10 +293,10 @@ index a73a75689f15c964bfaa70c7a7dbf2fe8744f53b..2ee3578661d659a71f233f22e11be96a
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
-index d4e844c1b821f3b350b345be8f1cf3b8a950b314..61ba035c58eb784cc648ee202dcf6313b76429e0 100644
+index be9f4d3bca32fa7d91dfea960e7ff92f4c04b45c..a8b3dde40f640485535ec0c4fa5522f1f1d49c39 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
-@@ -1031,6 +1031,70 @@
+@@ -1040,6 +1040,70 @@
        ],
        "type": "object"
      },
@@ -367,7 +367,7 @@ index d4e844c1b821f3b350b345be8f1cf3b8a950b314..61ba035c58eb784cc648ee202dcf6313
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -2070,6 +2134,30 @@
+@@ -2138,6 +2202,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -399,10 +399,10 @@ index d4e844c1b821f3b350b345be8f1cf3b8a950b314..61ba035c58eb784cc648ee202dcf6313
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
-index bbb52f68879bf936a40891019dd5deb782c3aa74..d06e5985b93c9be686d9f4aecc0695382236de7c 100644
+index 638c92d74823b1c5ef330ba11272323c3fe72549..dd9cf444dfec3f213c76a2388efe060d340e2f17 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
-@@ -953,6 +953,70 @@
+@@ -962,6 +962,70 @@
        ],
        "type": "object"
      },
@@ -473,7 +473,7 @@ index bbb52f68879bf936a40891019dd5deb782c3aa74..d06e5985b93c9be686d9f4aecc069538
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1861,6 +1925,30 @@
+@@ -1929,6 +1993,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -505,10 +505,10 @@ index bbb52f68879bf936a40891019dd5deb782c3aa74..d06e5985b93c9be686d9f4aecc069538
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
-index 4f3c6e70bae26865944e1aaa0d5530880ad21a53..91a9377e28de4d63b2e0805e7b9a88683cc310b4 100644
+index 2355dfb27b16f80b0b43ee8e2481aef9ab9ea761..68985816642ce3ba5d83bb61c08467d700afc742 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
-@@ -953,6 +953,70 @@
+@@ -962,6 +962,70 @@
        ],
        "type": "object"
      },
@@ -579,7 +579,7 @@ index 4f3c6e70bae26865944e1aaa0d5530880ad21a53..91a9377e28de4d63b2e0805e7b9a8868
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1861,6 +1925,30 @@
+@@ -1929,6 +1993,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -611,10 +611,10 @@ index 4f3c6e70bae26865944e1aaa0d5530880ad21a53..91a9377e28de4d63b2e0805e7b9a8868
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
-index 5cc4c2863fdc610c89a9d93d48514bbbed72f76a..0c56e14830474ca4f25b55d0cfae342c4e8fdd36 100644
+index 0492fc5c7546ca6e0e5d0444e44b50a5788c31d8..8f55cebb06f44623523d034bf7229392028a05e7 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
-@@ -953,6 +953,70 @@
+@@ -962,6 +962,70 @@
        ],
        "type": "object"
      },
@@ -685,7 +685,7 @@ index 5cc4c2863fdc610c89a9d93d48514bbbed72f76a..0c56e14830474ca4f25b55d0cfae342c
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1861,6 +1925,30 @@
+@@ -1929,6 +1993,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -717,10 +717,10 @@ index 5cc4c2863fdc610c89a9d93d48514bbbed72f76a..0c56e14830474ca4f25b55d0cfae342c
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
-index 30ff919c566ea0044f8d1d52ceb716dfd552e448..e50df41d9f33c84312d44c04760d9e30d69ca718 100644
+index b8d5070ca1b9c4c2dddee543e8f4e0b492db95fe..090c37e1934db5d0bcfdba5ca926dc13f64a4112 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
-@@ -1047,6 +1047,70 @@
+@@ -1056,6 +1056,70 @@
        ],
        "type": "object"
      },
@@ -791,7 +791,7 @@ index 30ff919c566ea0044f8d1d52ceb716dfd552e448..e50df41d9f33c84312d44c04760d9e30
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -2122,6 +2186,30 @@
+@@ -2190,6 +2254,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -823,10 +823,10 @@ index 30ff919c566ea0044f8d1d52ceb716dfd552e448..e50df41d9f33c84312d44c04760d9e30
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadRevertResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadRevertResponse.json
-index 9d41a0cb0bc6879cf0bbfe2eee4ed1c39d3560c2..8d0761b6f78b6e7cae335885b09b3ebd420b8e82 100644
+index 1083458cb2a4702a79ed3a363a1e33485aaf0523..d74f464b7cca74c968567d57d79a4d431930c4a7 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadRevertResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadRevertResponse.json
-@@ -953,6 +953,70 @@
+@@ -962,6 +962,70 @@
        ],
        "type": "object"
      },
@@ -897,7 +897,7 @@ index 9d41a0cb0bc6879cf0bbfe2eee4ed1c39d3560c2..8d0761b6f78b6e7cae335885b09b3ebd
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1517,7 +1581,7 @@
+@@ -1558,7 +1622,7 @@
            ]
          },
          "parentThreadId": {
@@ -906,7 +906,7 @@ index 9d41a0cb0bc6879cf0bbfe2eee4ed1c39d3560c2..8d0761b6f78b6e7cae335885b09b3ebd
            "type": [
              "string",
              "null"
-@@ -1861,6 +1925,30 @@
+@@ -1929,6 +1993,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -937,7 +937,7 @@ index 9d41a0cb0bc6879cf0bbfe2eee4ed1c39d3560c2..8d0761b6f78b6e7cae335885b09b3ebd
          {
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
-@@ -2257,6 +2345,20 @@
+@@ -2325,6 +2413,20 @@
                ],
                "description": "Reasoning effort requested for the spawned agent, when applicable."
              },
@@ -959,10 +959,10 @@ index 9d41a0cb0bc6879cf0bbfe2eee4ed1c39d3560c2..8d0761b6f78b6e7cae335885b09b3ebd
                "description": "Thread ID of the receiving agent, when applicable. In case of spawn operation, this corresponds to the newly spawned agent.",
                "items": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
-index 47d518e8ba83d1a116c16019cb44c90daa12b8dc..0025e15bac93b412e58702a39efb41eca60b4ada 100644
+index 3c021f49cb0fd2b57e771fdc1412e7cfd2b47aff..ee3f76e1baec1146fdda01716d15232fae08b602 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
-@@ -1031,6 +1031,70 @@
+@@ -1040,6 +1040,70 @@
        ],
        "type": "object"
      },
@@ -1033,7 +1033,7 @@ index 47d518e8ba83d1a116c16019cb44c90daa12b8dc..0025e15bac93b412e58702a39efb41ec
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -2070,6 +2134,30 @@
+@@ -2138,6 +2202,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -1065,10 +1065,10 @@ index 47d518e8ba83d1a116c16019cb44c90daa12b8dc..0025e15bac93b412e58702a39efb41ec
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
-index 7055eaa3b4c990c5683c1d3509fba324cb892ae8..d48987c7f6e3d8be04f24f4c4e055bb5e51ab15e 100644
+index 3fa5e01a50a8cee3a36b900c92f628767ed156ce..07a78a8f8fc25947acc1bc9c29d2cf99f68b12ef 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
-@@ -953,6 +953,70 @@
+@@ -962,6 +962,70 @@
        ],
        "type": "object"
      },
@@ -1139,7 +1139,7 @@ index 7055eaa3b4c990c5683c1d3509fba324cb892ae8..d48987c7f6e3d8be04f24f4c4e055bb5
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1861,6 +1925,30 @@
+@@ -1929,6 +1993,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -1171,10 +1171,10 @@ index 7055eaa3b4c990c5683c1d3509fba324cb892ae8..d48987c7f6e3d8be04f24f4c4e055bb5
            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
            "properties": {
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
-index b16cd5ee4707c4b1518bb0714a2c3130a38a9c42..e5ac708c2a60999006e6219fa18e70d755fe9947 100644
+index b19df724d8dfe484d6acb8789c5bbf00714794b7..031193629136205c6b6d4e553a4a185367c44b28 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
-@@ -953,6 +953,70 @@
+@@ -962,6 +962,70 @@
        ],
        "type": "object"
      },
@@ -1245,7 +1245,7 @@ index b16cd5ee4707c4b1518bb0714a2c3130a38a9c42..e5ac708c2a60999006e6219fa18e70d7
      "LegacyAppPathString": {
        "type": "string"
      },
-@@ -1861,6 +1925,30 @@
+@@ -1929,6 +1993,30 @@
            "title": "FunctionCallOutputThreadItem",
            "type": "object"
          },
@@ -1303,10 +1303,10 @@ index 3135f430e9c08aeb265034da85e1913bb81b282d..74c4409093ca93451f7244fae424fd5a
  export type { InternalSessionSource } from "./InternalSessionSource";
  export type { LegacyAppPathString } from "./LegacyAppPathString";
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index 506142c312bbeaa81ea86527eab4eba72f3ddd53..1ff53628e84b4c0328dd19fb167f5ac2b86bb8dd 100644
+index 958caf7f50cb0483b494e7fe8df5d5443e221c8d..3c3ffa6290782177d4be62c3e642c0022f69deb6 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -1231,14 +1231,15 @@ pub(crate) async fn apply_bespoke_event_handling(
+@@ -1232,14 +1232,15 @@ pub(crate) async fn apply_bespoke_event_handling(
          EventMsg::RawResponseItem(mut raw_response_item_event) => {
              // Keep warehouse metadata out of app-server notifications.
              raw_response_item_event.item.clear_executed_tool_calls();
@@ -1327,7 +1327,7 @@ index 506142c312bbeaa81ea86527eab4eba72f3ddd53..1ff53628e84b4c0328dd19fb167f5ac2
          }
          EventMsg::RawResponseCompleted(raw_response_completed_event) => {
              let notification = RawResponseCompletedNotification {
-@@ -1607,31 +1608,27 @@ async fn complete_command_execution_item(
+@@ -1608,31 +1609,27 @@ async fn complete_command_execution_item(
      .await;
  }
 
@@ -1372,7 +1372,7 @@ index 506142c312bbeaa81ea86527eab4eba72f3ddd53..1ff53628e84b4c0328dd19fb167f5ac2
  }
 
  pub(crate) fn is_inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> bool {
-@@ -4202,14 +4199,12 @@ mod tests {
+@@ -4205,14 +4202,12 @@ mod tests {
          );
          let item = communication.to_model_input_item();
 
@@ -1393,7 +1393,7 @@ index 506142c312bbeaa81ea86527eab4eba72f3ddd53..1ff53628e84b4c0328dd19fb167f5ac2
 
          let msg = recv_broadcast_notification(&mut rx).await?;
          match msg {
-@@ -4269,14 +4264,12 @@ mod tests {
+@@ -4272,14 +4267,12 @@ mod tests {
          );
          let item = communication.to_model_input_item();
 
@@ -1512,7 +1512,7 @@ index b3facb560f18c05f086c7a0763b993e2cffe0e85..3537e5696b13c533a4d50ceb8f72a6b1
      test_shard_counts = {
          "core-all-test": 16,
 diff --git a/codex-rs/core/src/agent/api.rs b/codex-rs/core/src/agent/api.rs
-index 60d4b9c66c2579245b563ce5b1d6651f23cc65bd..5fcf0a93960e9558ce1829fb0ef0b78c7352b5c9 100644
+index 19bc38cc165af1b17f0eb97c68866439efdd6753..35cc0edabc0431fe356fa1a982aea5807a91171c 100644
 --- a/codex-rs/core/src/agent/api.rs
 +++ b/codex-rs/core/src/agent/api.rs
 @@ -5,9 +5,7 @@
@@ -1552,7 +1552,7 @@ index 60d4b9c66c2579245b563ce5b1d6651f23cc65bd..5fcf0a93960e9558ce1829fb0ef0b78c
          })
      }
 
-@@ -193,11 +189,7 @@ pub trait AgentControl: Send + Sync {
+@@ -194,11 +190,7 @@ pub trait AgentControl: Send + Sync {
      ) -> BoxFuture<'a, ()>;
  }
 
@@ -1565,7 +1565,7 @@ index 60d4b9c66c2579245b563ce5b1d6651f23cc65bd..5fcf0a93960e9558ce1829fb0ef0b78c
      let mut agents = agents
          .into_iter()
          .map(|agent| ListedAgent {
-@@ -222,7 +214,7 @@ fn paginate_live_agents(
+@@ -223,7 +215,7 @@ fn paginate_live_agents(
              .cmp(&right.agent_name)
              .then_with(|| left.agent_id.to_string().cmp(&right.agent_id.to_string()))
      });
@@ -1764,7 +1764,7 @@ index d26223d4a4492f15ffc9ebbac9cea3a4e953679e..2183495f980dd89c00e70a0d54d7fd1e
          &self,
          current_session_source: &SessionSource,
 diff --git a/codex-rs/core/src/agent/control/api.rs b/codex-rs/core/src/agent/control/api.rs
-index 179ae92d356bde29b4cd2ea35c6be7c0dba3c294..cdd83c09e7dc12c3d7de13eef29912f86fa5ce3b 100644
+index 00cfdf5006521b65e3f10322fe618b919fed644b..edd673cd4ef39612b1d9a55da0f5272bf4eb7903 100644
 --- a/codex-rs/core/src/agent/control/api.rs
 +++ b/codex-rs/core/src/agent/control/api.rs
 @@ -1,7 +1,7 @@
@@ -1776,7 +1776,7 @@ index 179ae92d356bde29b4cd2ea35c6be7c0dba3c294..cdd83c09e7dc12c3d7de13eef29912f8
  use super::LocalAgentControl;
  use super::agent_matches_prefix;
  use super::spawn::SpawnInitialInput;
-@@ -209,7 +209,7 @@ impl AgentControl for LocalAgentControl {
+@@ -212,7 +212,7 @@ impl AgentControl for LocalAgentControl {
                  }) {
                      continue;
                  }
@@ -1785,7 +1785,7 @@ index 179ae92d356bde29b4cd2ea35c6be7c0dba3c294..cdd83c09e7dc12c3d7de13eef29912f8
                  let thread = match state.get_thread(thread_id).await {
                      Ok(thread) => thread,
                      Err(err) if matches!(err.details(), CodexErrorDetails::ThreadNotFound(_)) => {
-@@ -227,19 +227,16 @@ impl AgentControl for LocalAgentControl {
+@@ -230,19 +230,16 @@ impl AgentControl for LocalAgentControl {
          })
      }
 
@@ -1832,7 +1832,7 @@ index 625533bb685af686a50a6a8d58f782307e800478..690fa7a6af3525794124811549a36d0d
                  (receiver, submission_id)
              }
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 04b8c21e41cb47a4fb45ad411f705bf58bb67beb..8f5f3b6b0cc74303ca564a8ed372a45dc6a5b2c3 100644
+index 071df00c4e35662d72f0bdb044d8ae17d2c11f02..766581e438706ae54985b3a6ddda20fd92b54515 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -1447,15 +1447,31 @@ async fn list_agents_pages_are_byte_bounded_and_complete() {
@@ -1885,10 +1885,10 @@ index 7664cf302fbc586697738863718ff428ecc7debf..a28e534251bf0f921dec7fc2dedfe2d8
 
      fn role(&self) -> &'static str {
 diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
-index 34dc19af787aed4b15209031adeac48eabdad9c3..4e2cbb14b5c1b1fbc4517a226b864cee838e774a 100644
+index 146033e4f57926987cc8bd1c6896af424a3fa227..449f1272e7130426e8a2cd2e87e072451c079900 100644
 --- a/codex-rs/core/src/lib.rs
 +++ b/codex-rs/core/src/lib.rs
-@@ -89,7 +89,6 @@ pub use agent::api::DeliveryReceipt;
+@@ -90,7 +90,6 @@ pub use agent::api::DeliveryReceipt;
  pub use agent::api::SendRequest;
  pub use agent::api::SpawnRequest;
  pub use agent::control::ListedAgent;
@@ -1898,10 +1898,10 @@ index 34dc19af787aed4b15209031adeac48eabdad9c3..4e2cbb14b5c1b1fbc4517a226b864cee
  pub use agent::types::AgentMetadata;
 diff --git a/codex-rs/core/src/session/late_steer_tests.rs b/codex-rs/core/src/session/late_steer_tests.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f92f91d26222e500c2f20a8d79d75ce4fb4d000
+index 0000000000000000000000000000000000000000..6965be45009373e5dce69a82259f47bee5d3cc01
 --- /dev/null
 +++ b/codex-rs/core/src/session/late_steer_tests.rs
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,283 @@
 +//! Accepted steering must finish before the idle lifecycle can schedule a supervisor.
 +
 +use super::*;
@@ -1925,7 +1925,7 @@ index 0000000000000000000000000000000000000000..4f92f91d26222e500c2f20a8d79d75ce
 +    }
 +
 +    async fn run(
-+        self: Arc<Self>,
++        self,
 +        session: Arc<Session>,
 +        _ctx: Arc<TurnContext>,
 +        _input: Vec<TurnInput>,
@@ -1939,17 +1939,14 @@ index 0000000000000000000000000000000000000000..4f92f91d26222e500c2f20a8d79d75ce
 +        );
 +        self.final_check.notify_one();
 +        self.finish_initial.notified().await;
-+        Ok(None)
-+    }
-+
-+    fn supports_pending_input_continuation(&self) -> bool {
-+        true
++        session.services.thread_extension_data.insert(self);
++        Ok(Some(Default::default()))
 +    }
 +
 +    async fn run_pending_input_continuation(
-+        self: Arc<Self>,
 +        session: Arc<Session>,
 +        ctx: Arc<TurnContext>,
++        _requirements: crate::session::turn::McpStartupRequirements,
 +        _cancellation_token: CancellationToken,
 +    ) -> SessionTaskResult {
 +        let (input, _) = session
@@ -1972,8 +1969,9 @@ index 0000000000000000000000000000000000000000..4f92f91d26222e500c2f20a8d79d75ce
 +                "continuation must use the current task context"
 +            );
 +        }
-+        self.continuation_started.notify_one();
-+        self.finish_continuation.notified().await;
++        let task = session.services.thread_extension_data.get::<Self>().unwrap();
++        task.continuation_started.notify_one();
++        task.finish_continuation.notified().await;
 +        Ok(None)
 +    }
 +}
@@ -2188,10 +2186,10 @@ index 0000000000000000000000000000000000000000..4f92f91d26222e500c2f20a8d79d75ce
 +    assert!(session.active_turn.lock().await.is_none());
 +}
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index a965c7a88e14fa74e85b0dc983783172bd8fa49f..3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5 100644
+index ff90017e10fad82635798eea2f5d1b147f33e737..bbadb8baec590c60eb937e05f584e21e9aac1946 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -1389,7 +1389,9 @@ impl Session {
+@@ -1392,7 +1392,9 @@ impl Session {
              resolve_multi_agent_version(&conversation_history, inherited_multi_agent_version);
          // The feature selects the shared runtime. A fresh root's first turn selects
          // its tool version, which may differ from the startup model's preference.
@@ -2203,10 +2201,10 @@ index a965c7a88e14fa74e85b0dc983783172bd8fa49f..3afe8e68d6dd63df42ed0a9e44ba3cfe
          } else if inherited.is_none()
              && !session_source.is_non_root_agent()
 diff --git a/codex-rs/core/src/session/review.rs b/codex-rs/core/src/session/review.rs
-index 09f5f7f0d19e5b26841f6824e0c7fe35cda8282a..1879eaf2db97eea2ea51838a1bc1feeb9161ff5c 100644
+index 08b413587671f8ca78fe948aa072c6a8d383665c..628e83e7e1a2f454985dbd11c0b6520f65e1a219 100644
 --- a/codex-rs/core/src/session/review.rs
 +++ b/codex-rs/core/src/session/review.rs
-@@ -14,7 +14,7 @@ pub(super) async fn spawn_review_thread(
+@@ -15,7 +15,7 @@ pub(super) async fn spawn_review_thread(
          .review_model
          .clone()
          .unwrap_or_else(|| parent_turn_context.model_info().slug.clone());
@@ -2215,7 +2213,7 @@ index 09f5f7f0d19e5b26841f6824e0c7fe35cda8282a..1879eaf2db97eea2ea51838a1bc1feeb
          .services
          .models_manager
          .list_models(
-@@ -22,6 +22,11 @@ pub(super) async fn spawn_review_thread(
+@@ -23,6 +23,11 @@ pub(super) async fn spawn_review_thread(
              config.http_client_factory(),
          )
          .await;
@@ -2228,11 +2226,11 @@ index 09f5f7f0d19e5b26841f6824e0c7fe35cda8282a..1879eaf2db97eea2ea51838a1bc1feeb
          .services
          .models_manager
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index c98149430f68c1654297b670764700f7dd5ccdab..010e79ddaa02cd9627edb3c6298366846b32d210 100644
+index a13d290e8f325355586db7a022382e28b9da4597..c95abe52f3a22d92b5d24d7aada0d77130a4326f 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -14125,6 +14125,9 @@ async fn abort_gracefully_emits_marker_before_turn_aborted() {
-     assert!(rx.try_recv().is_err());
+@@ -14146,6 +14146,9 @@ fn gate_host_admission(session: &mut Arc<Session>) -> async_channel::Receiver<on
+     rx
  }
 
 +#[path = "late_steer_tests.rs"]
@@ -2241,7 +2239,7 @@ index c98149430f68c1654297b670764700f7dd5ccdab..010e79ddaa02cd9627edb3c629836684
  pub(super) async fn submit_steer_only(
      sess: &Arc<Session>,
      input: Vec<ResolvedUserInput>,
-@@ -14777,9 +14780,18 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
+@@ -14801,9 +14804,18 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
      );
  }
 
@@ -2259,10 +2257,10 @@ index c98149430f68c1654297b670764700f7dd5ccdab..010e79ddaa02cd9627edb3c629836684
 +    Arc::get_mut(&mut tc)
 +        .expect("unshared test turn")
 +        .multi_agent_version = version;
-     let input = vec![TurnInput::UserInput {
-         metadata: Default::default(),
-         content: vec![ResolvedUserInput::text("start review".to_string())],
-@@ -14838,14 +14850,14 @@ async fn abort_review_task_emits_exited_then_aborted_and_records_history() {
+     sess.spawn_task(
+         Arc::clone(&tc),
+         Vec::new(),
+@@ -14863,14 +14875,14 @@ async fn abort_review_task_emits_exited_then_aborted_and_records_history() {
              let ResponseItem::Message { role, content, .. } = item else {
                  return false;
              };
@@ -2280,7 +2278,7 @@ index c98149430f68c1654297b670764700f7dd5ccdab..010e79ddaa02cd9627edb3c629836684
          }),
          "expected a model-visible turn aborted marker in history after interrupt"
 diff --git a/codex-rs/core/src/session/turn_context.rs b/codex-rs/core/src/session/turn_context.rs
-index 7d0dafe28dd92c497eec3eb0f4f687ba21b4edf9..49ffa7fb3afcd84d9947db0673c1a68dcc985548 100644
+index b3437b54e22323cdebed681d211e09b06a37446b..26b03845fbed49d86b1ddbffcd687edbf1620f62 100644
 --- a/codex-rs/core/src/session/turn_context.rs
 +++ b/codex-rs/core/src/session/turn_context.rs
 @@ -452,6 +452,7 @@ pub struct TurnContext {
@@ -2322,10 +2320,18 @@ index 7d0dafe28dd92c497eec3eb0f4f687ba21b4edf9..49ffa7fb3afcd84d9947db0673c1a68d
          let mut per_turn_config = per_turn_config;
          let use_model_token_budget_defaults = self.isolation != SessionIsolation::Explicit
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index dd1fcaa37d58ac8b471d5df6ab91020dded75e29..cc99a50a5be3a4f02e31138da888a991b5bf95d7 100644
+index dd1150f1a69d5eb87ce344c1e912d423bac99045..786ff6ec6f9859aa6c39c2a7cb650ce6c7e6db19 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
-@@ -97,6 +97,13 @@ pub(crate) fn ends_turn_as_interrupted(error: &CodexErr) -> bool {
+@@ -37,6 +37,7 @@ use crate::session::SamplingInterrupt;
+ use crate::session::TurnInput;
+ use crate::session::session::Session;
+ use crate::session::turn::McpStartupRequirements;
++use crate::session::turn::RunTurnProviderStartup;
+ use crate::session::turn_context::NewTurnContextOptions;
+ use crate::session::turn_context::TurnContext;
+ use crate::session::turn_recording::Recording;
+@@ -95,6 +96,13 @@ pub(crate) fn ends_turn_as_interrupted(error: &CodexErr) -> bool {
      matches!(error.details(), CodexErrorDetails::TurnAborted)
  }
 
@@ -2333,161 +2339,51 @@ index dd1fcaa37d58ac8b471d5df6ab91020dded75e29..cc99a50a5be3a4f02e31138da888a991
 +pub(crate) enum TaskFinishAction {
 +    Finish,
 +    /// Settings and workspace replacements belong to the retained task, not its initial context.
-+    Continue(Arc<TurnContext>, Option<McpStartupRequirements>),
++    Continue(Arc<TurnContext>, McpStartupRequirements),
 +}
 +
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  pub(crate) enum InterruptedTurnHistoryMarker {
      Disabled,
-@@ -234,6 +241,24 @@ pub(crate) trait SessionTask: Send + Sync + 'static {
+@@ -227,6 +235,28 @@ pub(crate) trait SessionTask: Send + Sync + 'static {
+         input: Vec<TurnInput>,
          cancellation_token: CancellationToken,
      ) -> impl std::future::Future<Output = SessionTaskResult> + Send;
-
-+    /// Whether accepted input arriving during finalization can continue this same turn.
-+    fn supports_pending_input_continuation(&self) -> bool {
-+        false
-+    }
 +
-+    /// Processes queued input without repeating turn-start events or startup preparation.
++    /// Continue sampling accepted input without repeating admission or turn-start events.
 +    fn run_pending_input_continuation(
-+        self: Arc<Self>,
 +        session: Arc<Session>,
 +        ctx: Arc<TurnContext>,
++        requirements: McpStartupRequirements,
 +        cancellation_token: CancellationToken,
 +    ) -> impl std::future::Future<Output = SessionTaskResult> + Send {
-+        async move {
-+            let _ = (session, ctx, cancellation_token);
-+            Ok(None)
-+        }
-+    }
-+
-     /// Gives the task a chance to perform cleanup after an abort.
-     ///
-     /// The default implementation is a no-op; override this if additional
-@@ -264,6 +289,15 @@ pub(crate) trait AnySessionTask: Send + Sync + 'static {
-     ) -> BoxFuture<'static, SessionTaskResult>;
-
-     fn abort<'a>(&'a self, session: Arc<Session>, ctx: Arc<TurnContext>) -> BoxFuture<'a, ()>;
-+
-+    fn supports_pending_input_continuation(&self) -> bool;
-+
-+    fn run_pending_input_continuation(
-+        self: Arc<Self>,
-+        session: Arc<Session>,
-+        ctx: Arc<TurnContext>,
-+        cancellation_token: CancellationToken,
-+    ) -> BoxFuture<'static, SessionTaskResult>;
- }
-
- impl<T> AnySessionTask for T
-@@ -297,6 +331,24 @@ where
-     fn abort<'a>(&'a self, session: Arc<Session>, ctx: Arc<TurnContext>) -> BoxFuture<'a, ()> {
-         Box::pin(SessionTask::abort(self, session, ctx))
-     }
-+
-+    fn supports_pending_input_continuation(&self) -> bool {
-+        SessionTask::supports_pending_input_continuation(self)
-+    }
-+
-+    fn run_pending_input_continuation(
-+        self: Arc<Self>,
-+        session: Arc<Session>,
-+        ctx: Arc<TurnContext>,
-+        cancellation_token: CancellationToken,
-+    ) -> BoxFuture<'static, SessionTaskResult> {
-+        Box::pin(SessionTask::run_pending_input_continuation(
-+            self,
++        let provider_startup = if ctx.model_routing_retry_at.is_some() {
++            RunTurnProviderStartup::DeferredForRoutingCooldown
++        } else {
++            RunTurnProviderStartup::Ready(None)
++        };
++        RegularTask::sample(
 +            session,
 +            ctx,
++            Vec::new(),
++            requirements,
++            provider_startup,
 +            cancellation_token,
-+        ))
++        )
 +    }
  }
 
  impl Session {
-@@ -503,8 +555,7 @@ impl Session {
-         let storage_originator = AuthStorageOriginator::from_client_name(&turn_context.originator);
-         let span_link = codex_otel::SpanLink::capture(&task_span);
-         let task_future = async move {
--            let ctx_for_finish = Arc::clone(&ctx);
--            let mut _tool_result_capture = None;
-+            let mut ctx_for_finish = Arc::clone(&ctx);
-             let mut task_result = async {
-                 let input = match host_admission {
-                     Some(provider) => admission::admit(
-@@ -516,14 +567,7 @@ impl Session {
-                     ).await?,
-                     None => task_input,
-                 };
--                if task_kind == TaskKind::Regular
--                    && session.services.executed_tool_calls.captures_result_bodies()
--                    && session.services.analytics_events_client.is_enabled()
--                {
--                    _tool_result_capture = session.services.executed_tool_calls.begin_turn(&ctx);
--                }
--                ctx.turn_metadata_state.admit_git_enrichment();
--                task_for_run
-+                Arc::clone(&task_for_run)
-                     .run(
-                         Arc::clone(&session),
-                         ctx,
-@@ -555,21 +599,22 @@ impl Session {
-                 if task_cancellation_token.is_cancelled() {
-                     break;
-                 }
--                let Some(requirements) = session
--                    .on_task_finished(Arc::clone(&ctx_for_finish), task_result)
--                    .await
--                else {
--                    break;
-+                let (current_context, requirements) = match session
-+                    .on_task_finished(Arc::clone(&ctx_for_finish), task_result).await {
-+                    TaskFinishAction::Finish => break,
-+                    TaskFinishAction::Continue(current_context, requirements) => (current_context, requirements),
-+                };
-+                ctx_for_finish = current_context;
-+                task_result = if let Some(requirements) = requirements {
-+                    let provider_startup = if ctx_for_finish.model_routing_retry_at.is_some() {
-+                        RunTurnProviderStartup::DeferredForRoutingCooldown
-+                    } else {
-+                        RunTurnProviderStartup::Ready(None)
-+                    };
-+                    RegularTask::run_turns(Arc::clone(&session), Arc::clone(&ctx_for_finish), Vec::new(), requirements, provider_startup, task_cancellation_token.child_token()).await
-+                } else {
-+                    Arc::clone(&task_for_run).run_pending_input_continuation(Arc::clone(&session), Arc::clone(&ctx_for_finish), task_cancellation_token.child_token()).await
-                 };
--                task_result = RegularTask::run_turns(
--                    Arc::clone(&session),
--                    Arc::clone(&ctx_for_finish),
--                    Vec::new(),
--                    requirements,
--                    RunTurnProviderStartup::Ready(None),
--                    task_cancellation_token.child_token(),
--                )
--                .await;
-             }
-             done_clone.notify_waiters();
-         }
-@@ -896,7 +941,8 @@ impl Session {
+@@ -763,7 +793,7 @@ impl Session {
          self: &Arc<Self>,
          turn_context: Arc<TurnContext>,
          task_result: SessionTaskResult,
 -    ) -> Option<McpStartupRequirements> {
 +    ) -> TaskFinishAction {
-+        let successful = task_result.is_ok();
          let (regular_output, abort, task_error) = match task_result {
              Ok(output) => (output, None, None),
              Err(err) if ends_turn_as_interrupted(&err) => {
-@@ -909,7 +955,7 @@ impl Session {
-             }
-         };
-         // A late steer cannot reopen the stopped rollout after the turn loop has finished.
--        let can_continue = regular_output.is_some()
-+        let can_continue = successful
-             && turn_context.terminal_error.lock().await.is_none()
-             && !self.work_budget().is_exhausted();
-         let finishing = CancellationToken::new();
-@@ -923,23 +969,38 @@ impl Session {
+@@ -789,23 +819,35 @@ impl Session {
              sampling_interrupted,
          ) = {
              let mut active = self.active_turn.lock().await;
@@ -2508,21 +2404,18 @@ index dd1fcaa37d58ac8b471d5df6ab91020dded75e29..cc99a50a5be3a4f02e31138da888a991
                  .as_ref()
                  .is_some_and(SamplingInterrupt::is_requested);
 -            if can_continue && !sampling_interrupted {
-+            if can_continue
-+                && !sampling_interrupted
-+                && !task.cancellation_token.is_cancelled()
-+                && (regular_output.is_some() || task.task.supports_pending_input_continuation())
-+            {
++            if can_continue && !sampling_interrupted && !task.cancellation_token.is_cancelled() {
                  let state = active_turn.turn_state.lock().await;
                  if state.accepts_mailbox_delivery_for_current_turn()
 -                    && !state.pending_input.is_empty()
 +                    && (!state.pending_input.is_empty()
 +                        || self.input_queue.has_pending_mailbox_items().await)
++                    && let Some(output) = regular_output
                  {
 -                    return regular_output.map(|output| output.mcp_startup_requirements);
 +                    return TaskFinishAction::Continue(
 +                        Arc::clone(&task.turn_context),
-+                        regular_output.map(|output| output.mcp_startup_requirements),
++                        output.mcp_startup_requirements,
 +                    );
                  }
              }
@@ -2533,8 +2426,8 @@ index dd1fcaa37d58ac8b471d5df6ab91020dded75e29..cc99a50a5be3a4f02e31138da888a991
              task.handle.detach();
              active_turn.finishing = Some(finishing);
              let initial_input = turn_context.take_initial_input();
-@@ -1226,7 +1287,7 @@ impl Session {
-         if cleared_active_turn {
+@@ -1100,7 +1142,7 @@ impl Session {
+         if cleared_active_turn || recheck_deferred_mail {
              self.maybe_start_turn_for_pending_work().await;
          }
 -        None
@@ -2543,18 +2436,18 @@ index dd1fcaa37d58ac8b471d5df6ab91020dded75e29..cc99a50a5be3a4f02e31138da888a991
 
      async fn finish_turn_diff(&self, turn: &TurnContext, terminal_event: &EventMsg) {
 diff --git a/codex-rs/core/src/tasks/regular.rs b/codex-rs/core/src/tasks/regular.rs
-index 46263aac4713f3c0275fa1eb70248f6a69bfc409..91ee91e0132cc7f57c3ea89554ad758663a07869 100644
+index bb39e493fc6973d98f9f4a9d1128022f5d8861e7..1dbe3abc8ec339c2507a3d4bdc5014cb4669410f 100644
 --- a/codex-rs/core/src/tasks/regular.rs
 +++ b/codex-rs/core/src/tasks/regular.rs
-@@ -9,7 +9,6 @@ use codex_protocol::protocol::SubAgentSource;
- use futures::future::BoxFuture;
- use tokio_util::sync::CancellationToken;
+@@ -27,6 +27,7 @@ use super::SessionTask;
+ use super::SessionTaskResult;
 
--use crate::session::SamplingInterrupt;
- use crate::session::TurnInput;
- use crate::session::session::Session;
- use crate::session::startup_prewarm::SessionStartupPrewarmResolution;
-@@ -37,7 +36,7 @@ pub(crate) struct RegularTask;
+ /// The last answer and the MCP requirements needed if a steer reopens sampling.
++#[derive(Default)]
+ pub(crate) struct RegularTaskOutput {
+     pub(super) last_agent_message: Option<String>,
+     pub(super) mcp_startup_requirements: McpStartupRequirements,
+@@ -37,7 +38,7 @@ pub(crate) struct RegularTask;
 
  impl RegularTask {
      pub(crate) fn new() -> Self {
@@ -2563,73 +2456,114 @@ index 46263aac4713f3c0275fa1eb70248f6a69bfc409..91ee91e0132cc7f57c3ea89554ad7586
      }
  }
 
-@@ -147,50 +146,32 @@ impl RegularTask {
-     pub(super) fn run_turns(
-         sess: Arc<Session>,
-         ctx: Arc<TurnContext>,
--        mut next_input: Vec<TurnInput>,
-+        next_input: Vec<TurnInput>,
-         mut mcp_startup_requirements: McpStartupRequirements,
-         provider_startup: RunTurnProviderStartup,
-         cancellation_token: CancellationToken,
-     ) -> BoxFuture<'static, SessionTaskResult> {
-         Box::pin(async move {
--            let mut provider_startup = Some(provider_startup);
-             let run_turn_span = trace_span!(
-                 "run_turn",
-                 conversation.id = %sess.thread_id,
-                 turn.id = %ctx.sub_id,
-             );
--            loop {
--                // Leave stack room for nested event persistence while the turn is polled.
--                let last_agent_message = Box::pin(run_turn(
--                    Arc::clone(&sess),
--                    Arc::clone(&ctx),
--                    next_input,
--                    &mut mcp_startup_requirements,
--                    provider_startup.take().unwrap_or_else(|| {
--                        if ctx.model_routing_retry_at.is_some() {
--                            RunTurnProviderStartup::DeferredForRoutingCooldown
--                        } else {
--                            RunTurnProviderStartup::Ready(None)
--                        }
--                    }),
--                    cancellation_token.child_token(),
--                ))
--                .instrument(run_turn_span.clone())
--                .await?;
--                // Preserve pending input for the next turn after an error, exhausted budget,
--                // or interrupt instead of reopening this turn.
--                if ctx.terminal_error.lock().await.is_some()
--                    || sess.work_budget().is_exhausted()
--                    || SamplingInterrupt::is_requested_for(&sess, &ctx).await
--                    || !sess.input_queue.has_pending_input(&sess.active_turn).await
+diff --git a/codex-rs/core/src/tasks/worker.rs b/codex-rs/core/src/tasks/worker.rs
+index 43ea7d90281dfc3ca9d7398c2557929fc2fdcc6a..0d560a9583767c593258194d7594703e07deae00 100644
+--- a/codex-rs/core/src/tasks/worker.rs
++++ b/codex-rs/core/src/tasks/worker.rs
+@@ -1,14 +1,12 @@
+ //! Runs one installed task. After each regular response, the worker either
+ //! claims finalization or samples the input that arrived before admission closed.
+
+-use super::RegularTask;
+ use super::SessionTask;
+ use super::SessionTaskResult;
++use super::TaskFinishAction;
+ use super::admission;
+-use crate::session::SamplingInterrupt;
+ use crate::session::TurnInput;
+ use crate::session::session::Session;
+-use crate::session::turn::RunTurnProviderStartup;
+ use crate::session::turn_context::TurnContext;
+ use crate::state::TaskKind;
+ use codex_protocol::protocol::EventMsg;
+@@ -27,7 +25,7 @@ impl Session {
+
+     pub(super) async fn run_task<T: SessionTask>(
+         self: &Arc<Self>,
+-        ctx: Arc<TurnContext>,
++        mut ctx: Arc<TurnContext>,
+         task: T,
+         task_input: Vec<TurnInput>,
+         task_cancellation_token: CancellationToken,
+@@ -77,53 +75,35 @@ impl Session {
+         }
+         .await;
+         loop {
+-            // Already queued input needs no terminal flush. If the queue looks
+-            // empty, on_task_finished checks for a late steer under the slot lock.
+-            let requirements = match task_result {
+-                Ok(Some(output))
+-                    if !task_cancellation_token.is_cancelled()
+-                        && self.may_continue_sampling(&ctx).await
+-                        && !SamplingInterrupt::is_requested_for(self, &ctx).await
+-                        && self.input_queue.has_pending_input(&self.active_turn).await =>
 -                {
--                    return Ok(Some(RegularTaskOutput {
--                        last_agent_message,
--                        mcp_startup_requirements,
--                    }));
+-                    output.mcp_startup_requirements
 -                }
--                next_input = Vec::new();
--            }
-+            // Leave stack room for nested event persistence while the turn is polled.
-+            let last_agent_message = Box::pin(run_turn(
-+                sess,
-+                ctx,
-+                next_input,
-+                &mut mcp_startup_requirements,
-+                provider_startup,
-+                cancellation_token,
-+            ))
-+            .instrument(run_turn_span)
-+            .await?;
-+            Ok(Some(RegularTaskOutput {
-+                last_agent_message,
-+                mcp_startup_requirements,
-+            }))
-         })
-     }
- }
+-                result => {
+-                    // Private reviewers save their transcript together with the terminal event.
+-                    // Errors and cancellation retain their existing save path.
+-                    if (!self.is_private_guardian_reviewer().await
+-                        || task_cancellation_token.is_cancelled()
+-                        || result.is_err())
+-                        && let Err(err) = self.flush_rollout().await
+-                    {
+-                        warn!("failed to flush rollout before completing turn: {err}");
+-                        let message = format!(
+-                            "Failed to save the conversation transcript; \
+-                             Codex will continue retrying. Error: {err}"
+-                        );
+-                        self.send_event(&ctx, EventMsg::Warning(WarningEvent { message }))
+-                            .await;
+-                    }
+-                    if task_cancellation_token.is_cancelled() {
+-                        break;
+-                    }
+-                    let Some(requirements) = self.on_task_finished(Arc::clone(&ctx), result).await
+-                    else {
+-                        break;
+-                    };
+-                    requirements
+-                }
++            // Private reviewers save their transcript together with the terminal event.
++            // Errors and cancellation retain their existing save path.
++            if (!self.is_private_guardian_reviewer().await
++                || task_cancellation_token.is_cancelled()
++                || task_result.is_err())
++                && let Err(err) = self.flush_rollout().await
++            {
++                warn!("failed to flush rollout before completing turn: {err}");
++                let message = format!(
++                    "Failed to save the conversation transcript; \
++                     Codex will continue retrying. Error: {err}"
++                );
++                self.send_event(&ctx, EventMsg::Warning(WarningEvent { message }))
++                    .await;
++            }
++            if task_cancellation_token.is_cancelled() {
++                break;
++            }
++            // A steer may have replaced the context. Claim input and context under one lock.
++            let TaskFinishAction::Continue(current, requirements) =
++                self.on_task_finished(Arc::clone(&ctx), task_result).await
++            else {
++                break;
+             };
+-            task_result = RegularTask::sample(
++            ctx = current;
++            task_result = T::run_pending_input_continuation(
+                 Arc::clone(self),
+                 Arc::clone(&ctx),
+-                Vec::new(),
+                 requirements,
+-                if ctx.model_routing_retry_at.is_some() {
+-                    RunTurnProviderStartup::DeferredForRoutingCooldown
+-                } else {
+-                    RunTurnProviderStartup::Ready(None)
+-                },
+                 task_cancellation_token.child_token(),
+             )
+             .await;
 diff --git a/codex-rs/core/src/tools/collaboration_contract_tests.rs b/codex-rs/core/src/tools/collaboration_contract_tests.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..7e3253d3e13d69f6236b1a428f0b01acc91a5fc0
@@ -3209,10 +3143,10 @@ index 0000000000000000000000000000000000000000..7e3253d3e13d69f6236b1a428f0b01ac
 +    }
 +}
 diff --git a/codex-rs/core/src/tools/context.rs b/codex-rs/core/src/tools/context.rs
-index ca8daed4e70707a983b62a02dd7ee518bd55997f..167e1777811907e691167c174c427bf5b3478580 100644
+index 58819ca744961954996406e0e3df15ce2d6873a3..46de7ecc819a892811c0da3b3878c37b65c733a9 100644
 --- a/codex-rs/core/src/tools/context.rs
 +++ b/codex-rs/core/src/tools/context.rs
-@@ -361,6 +361,11 @@ impl FunctionToolOutput {
+@@ -381,6 +381,11 @@ impl FunctionToolOutput {
          }
      }
 
@@ -19079,10 +19013,10 @@ index aa693cd49439fe0cc24b9bbf6341547b5d0d9ecc..64d63f88a7cee1691d43b474d8bfb114
 +    agent_status: AgentStatus,
  }
 diff --git a/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs b/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs
-index 51becdc6f851e77cd987580a280423caa092731c..fa41d08b3af4c5f7b950afcf346ebf769bae6ea1 100644
+index cdc294eb241dcdcdc44c6faa9359e075bc0a1ffc..e1a1f7d8ca06585669694829ca6d58c18a126a31 100644
 --- a/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs
 +++ b/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs
-@@ -55,48 +55,25 @@ pub(super) async fn handle_message_string_tool(
+@@ -56,48 +56,25 @@ pub(super) async fn handle_message_string_tool(
          ..
      } = invocation;
      let turn = step_context.turn.clone();
@@ -19141,7 +19075,7 @@ index 51becdc6f851e77cd987580a280423caa092731c..fa41d08b3af4c5f7b950afcf346ebf76
          start_options: TurnStartOptions {
              parent_turn_id: (mode == MessageDeliveryMode::TriggerTurn).then(|| turn.sub_id.clone()),
              root_turn_id: turn.turn_metadata_state.root_turn_id(),
-@@ -105,14 +82,12 @@ pub(super) async fn handle_message_string_tool(
+@@ -106,14 +83,12 @@ pub(super) async fn handle_message_string_tool(
              ..Default::default()
          },
      };
@@ -19162,7 +19096,7 @@ index 51becdc6f851e77cd987580a280423caa092731c..fa41d08b3af4c5f7b950afcf346ebf76
      let receiver_agent_path = receipt.metadata.agent_path.ok_or_else(|| {
          FunctionCallError::RespondToModel("target agent is missing an agent_path".to_string())
      })?;
-@@ -129,18 +104,7 @@ pub(super) async fn handle_message_string_tool(
+@@ -130,18 +105,7 @@ pub(super) async fn handle_message_string_tool(
          },
      )
      .await;
@@ -19540,7 +19474,7 @@ index d5682b23db337f49c6ec284b3e5743c41eed401b..cde696ce204a388ca1d944411126b7a2
 +#[path = "collaboration_contract_tests.rs"]
 +mod collaboration_contract_tests;
 diff --git a/codex-rs/core/src/tools/spec_plan_tests.rs b/codex-rs/core/src/tools/spec_plan_tests.rs
-index a4145efcfed3d3bc185eaa0860b3e1d873fc1ea9..2250a94dd3ac27b972558885f8e13d2f8909620c 100644
+index c496cabcc5046dd073bdbc6a4621066fbf2aa277..2a60e722d3851ba8bfd90e0d637251a67f1715e8 100644
 --- a/codex-rs/core/src/tools/spec_plan_tests.rs
 +++ b/codex-rs/core/src/tools/spec_plan_tests.rs
 @@ -279,8 +279,30 @@ async fn supervisor_tools_are_visible_only_to_goal_supervisor_helpers() {
@@ -19607,7 +19541,7 @@ index a4145efcfed3d3bc185eaa0860b3e1d873fc1ea9..2250a94dd3ac27b972558885f8e13d2f
  }
 
  fn set_feature(turn: &mut TurnContext, feature: Feature, enabled: bool) {
-@@ -3780,7 +3814,7 @@ async fn multi_agent_catalog_code_mode_follows_tool_mode_and_preserves_runtime_f
+@@ -3778,7 +3812,7 @@ async fn multi_agent_catalog_code_mode_follows_tool_mode_and_preserves_runtime_f
  }
 
  #[tokio::test]
@@ -19616,7 +19550,7 @@ index a4145efcfed3d3bc185eaa0860b3e1d873fc1ea9..2250a94dd3ac27b972558885f8e13d2f
      let plan = probe(|turn| {
          set_feature(turn, Feature::MultiAgentV2, /*enabled*/ true);
          update_turn_settings_for_test(turn, |settings| {
-@@ -3799,11 +3833,20 @@ async fn goal_supervisor_keeps_collaboration_tools_when_model_does_not_advertise
+@@ -3797,11 +3831,20 @@ async fn goal_supervisor_keeps_collaboration_tools_when_model_does_not_advertise
      })
      .await;
 
@@ -19639,7 +19573,7 @@ index a4145efcfed3d3bc185eaa0860b3e1d873fc1ea9..2250a94dd3ac27b972558885f8e13d2f
  }
 
  #[tokio::test]
-@@ -3861,300 +3904,43 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
+@@ -3859,300 +3902,43 @@ async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
  }
 
  #[tokio::test]
@@ -20016,10 +19950,10 @@ index 39737be60dadac7f67089b7d7501e5b73affa773..11c4968d1a47ed572b2a6314af25718b
  Use `supervisor.snooze` when useful work is already underway and no parent decision is needed. Do not snooze if an agent is waiting on parent input, has become unblocked, or needs coordination to keep working.
 
 diff --git a/codex-rs/core/tests/common/responses.rs b/codex-rs/core/tests/common/responses.rs
-index 140cb74e1b977a49a771fd3fe90444516b3f148c..91b91363b71c84b2e84b24128c0e9015fc3561e4 100644
+index dc13b119f59f9b943b7007124913b5637f7af4db..356adec314c69ce08dabc594c8bdec86c896f11c 100644
 --- a/codex-rs/core/tests/common/responses.rs
 +++ b/codex-rs/core/tests/common/responses.rs
-@@ -1323,6 +1323,8 @@ pub async fn start_mock_server() -> MockServer {
+@@ -1338,6 +1338,8 @@ pub async fn start_mock_server() -> MockServer {
      // Provide a default `/models` response so tests remain hermetic when the client queries it.
      let _ = mount_models_once(&server, ModelsResponse { models: Vec::new() }).await;
 
@@ -20028,7 +19962,7 @@ index 140cb74e1b977a49a771fd3fe90444516b3f148c..91b91363b71c84b2e84b24128c0e9015
      server
  }
 
-@@ -1339,6 +1341,21 @@ pub async fn start_sse_server() -> MockServer {
+@@ -1354,6 +1356,21 @@ pub async fn start_sse_server() -> MockServer {
      server
  }
 
@@ -20281,10 +20215,10 @@ index 0000000000000000000000000000000000000000..b9eb689dd72f3835462bc69884527bf3
 +  }
 +]
 diff --git a/codex-rs/core/tests/suite/agent_control_tests.rs b/codex-rs/core/tests/suite/agent_control_tests.rs
-index 189c8e8d2e7e8a48bc2c297096a58921d5dd8340..c0dbab8994aed2c7c67c667a56da7000497ebcc9 100644
+index 3b4025345efa8cfc8ed4f3387199ab95dd48acc8..2ad4387224d769e0786ab9210944d2dde1dfafb3 100644
 --- a/codex-rs/core/tests/suite/agent_control_tests.rs
 +++ b/codex-rs/core/tests/suite/agent_control_tests.rs
-@@ -384,20 +384,13 @@ async fn host_roster_can_be_the_only_environment_context(
+@@ -385,20 +385,13 @@ async fn host_roster_can_be_the_only_environment_context(
  }
 
  #[tokio::test]
@@ -20526,10 +20460,10 @@ index abc49dd262783c9d622c2f047aabf9c068102bc3..9a84f524da3413cbcd4ddaa061085468
  mod compact;
  mod compact_remote;
 diff --git a/codex-rs/core/tests/suite/subagent_notifications.rs b/codex-rs/core/tests/suite/subagent_notifications.rs
-index 2fa58cd9d1c1debd6bd5f54f800442969f342a1d..4f11e667a5980500d674fa4ee03f2dc0a07a84f5 100644
+index c52a0b65d8a54403033eb87b27b077e322ceda5e..41a790699d2c4b6bbf2f232733bb6f4e02e4adee 100644
 --- a/codex-rs/core/tests/suite/subagent_notifications.rs
 +++ b/codex-rs/core/tests/suite/subagent_notifications.rs
-@@ -570,6 +570,11 @@ async fn setup_turn_one_with_spawned_child(
+@@ -571,6 +571,11 @@ async fn setup_turn_one_with_spawned_child(
 
      let configured_reasoning_effort = turn_reasoning_effort.clone();
      let mut builder = configure_test(test_codex().with_config(move |config| {
@@ -20541,7 +20475,7 @@ index 2fa58cd9d1c1debd6bd5f54f800442969f342a1d..4f11e667a5980500d674fa4ee03f2dc0
          config
              .features
              .enable(Feature::Collab)
-@@ -1205,6 +1210,10 @@ async fn spawned_child_receives_forked_parent_context(
+@@ -1206,6 +1211,10 @@ async fn spawned_child_receives_forked_parent_context(
          .with_model_info_override(INHERITED_MODEL, |model| model.comp_hash = None)
          .with_history_mode(history_mode)
          .with_config(|config| {
@@ -20552,7 +20486,7 @@ index 2fa58cd9d1c1debd6bd5f54f800442969f342a1d..4f11e667a5980500d674fa4ee03f2dc0
              config
                  .features
                  .enable(Feature::Collab)
-@@ -1495,15 +1504,27 @@ async fn grandchild_full_fork_preserves_context_baseline(
+@@ -1496,15 +1505,27 @@ async fn grandchild_full_fork_preserves_context_baseline(
          ]),
      )
      .await;
@@ -20582,7 +20516,7 @@ index 2fa58cd9d1c1debd6bd5f54f800442969f342a1d..4f11e667a5980500d674fa4ee03f2dc0
          .mount(&server)
          .await;
      let test = test_codex()
-@@ -1539,26 +1560,47 @@ async fn grandchild_full_fork_preserves_context_baseline(
+@@ -1540,26 +1561,47 @@ async fn grandchild_full_fork_preserves_context_baseline(
          (&child_log, "/root/child"),
          (&grandchild_log, "/root/child/grandchild"),
      ] {
@@ -20641,7 +20575,7 @@ index 2fa58cd9d1c1debd6bd5f54f800442969f342a1d..4f11e667a5980500d674fa4ee03f2dc0
          if agent_name == "/root/child/grandchild" {
              assert_eq!(
                  thread.agent_status().await,
-@@ -1911,20 +1953,19 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
+@@ -1912,20 +1954,19 @@ async fn spawned_full_history_v2_child_uses_model_precedence_without_dropping_co
          let proactive_developer_messages = proactive_request.message_input_text_groups("developer");
          assert!(
              proactive_developer_messages.iter().any(|message| {
@@ -20668,7 +20602,7 @@ index 2fa58cd9d1c1debd6bd5f54f800442969f342a1d..4f11e667a5980500d674fa4ee03f2dc0
          );
      }
      test.submit_turn(TURN_1_PROMPT).await?;
-@@ -3922,6 +3963,10 @@ async fn spawn_agent_rejects_reasoning_effort_unsupported_by_role_model() -> Res
+@@ -3966,6 +4007,10 @@ async fn spawn_agent_rejects_reasoning_effort_unsupported_by_role_model() -> Res
                  .features
                  .enable(Feature::Collab)
                  .expect("test config should allow feature update");
@@ -20679,7 +20613,7 @@ index 2fa58cd9d1c1debd6bd5f54f800442969f342a1d..4f11e667a5980500d674fa4ee03f2dc0
              let role_path = config.codex_home.join("model-only-role.toml");
              std::fs::write(&role_path, format!("model = \"{ROLE_MODEL}\"\n"))
                  .expect("write role config");
-@@ -3989,6 +4034,7 @@ async fn spawn_agent_tool_description_mentions_role_locked_settings() -> Result<
+@@ -4033,6 +4078,7 @@ async fn spawn_agent_tool_description_mentions_role_locked_settings() -> Result<
              .enable(Feature::Collab)
              .expect("test config should allow feature update");
          config.multi_agent_v2.hide_spawn_agent_metadata = false;
@@ -20688,10 +20622,10 @@ index 2fa58cd9d1c1debd6bd5f54f800442969f342a1d..4f11e667a5980500d674fa4ee03f2dc0
          std::fs::write(
              &role_path,
 diff --git a/codex-rs/models-manager/src/manager.rs b/codex-rs/models-manager/src/manager.rs
-index 37260516eac0cacbf4675d3916e3e1d00aaee42f..321f90850923f25418ad1ea193cc3647e77d3f0a 100644
+index c35d76a9b5c803f4f19350b852e028b89abb4569..447fd9086d7b2de5bc165c6daf8f88524ecfcf45 100644
 --- a/codex-rs/models-manager/src/manager.rs
 +++ b/codex-rs/models-manager/src/manager.rs
-@@ -323,6 +323,21 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
+@@ -328,6 +328,21 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
          presets
      }
 
@@ -20713,7 +20647,7 @@ index 37260516eac0cacbf4675d3916e3e1d00aaee42f..321f90850923f25418ad1ea193cc3647
      /// List collaboration mode presets.
      ///
      /// Returns a static set of presets seeded with the configured model.
-@@ -336,6 +351,12 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
+@@ -341,6 +356,12 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
          Ok(self.build_available_models(remote_models))
      }
 
@@ -20727,7 +20661,7 @@ index 37260516eac0cacbf4675d3916e3e1d00aaee42f..321f90850923f25418ad1ea193cc3647
      /// Get the model identifier to use, refreshing according to the specified strategy.
      ///
 diff --git a/codex-rs/models-manager/src/manager_tests.rs b/codex-rs/models-manager/src/manager_tests.rs
-index a919d80b6c423c9fcc0874523d6f5f4c2d29f7a5..aa6a075052443b24338867594068c6e15e2a1b27 100644
+index 140e337cfeefa7681f0131c0c83273a0ccd35dee..980441d25892dc4c2871cf8ceae0ada2c9a80968 100644
 --- a/codex-rs/models-manager/src/manager_tests.rs
 +++ b/codex-rs/models-manager/src/manager_tests.rs
 @@ -1197,6 +1197,72 @@ async fn custom_model_overrides_survive_manager_cache_modes() {
@@ -20843,10 +20777,10 @@ index a919d80b6c423c9fcc0874523d6f5f4c2d29f7a5..aa6a075052443b24338867594068c6e1
 
  #[test]
 diff --git a/codex-rs/tools/src/code_mode.rs b/codex-rs/tools/src/code_mode.rs
-index e14085c4492331ebd1609cabf1789c2cda4ed293..881395749c6589e4aaaa6d1f04ceeab9aaa1e481 100644
+index e99b60f7f78d954b265ee09ab7bd2cc8a0efaabe..9ba150f4fa6cdc296a40c25c642b09f1a3ebea0f 100644
 --- a/codex-rs/tools/src/code_mode.rs
 +++ b/codex-rs/tools/src/code_mode.rs
-@@ -205,6 +205,16 @@ fn effective_input_schema_max_bytes(
+@@ -211,6 +211,16 @@ fn effective_input_schema_max_bytes(
  fn code_mode_tool_definitions_for_spec(
      spec: &ToolSpec,
      schema_options: CodeModeSchemaOptions,
@@ -20863,7 +20797,7 @@ index e14085c4492331ebd1609cabf1789c2cda4ed293..881395749c6589e4aaaa6d1f04ceeab9
  ) -> Vec<CodeModeToolDefinition> {
      match spec {
          ToolSpec::Function(tool) => {
-@@ -307,6 +317,27 @@ fn code_mode_tool_definitions_for_spec(
+@@ -313,6 +323,27 @@ fn code_mode_tool_definitions_for_spec(
      }
  }
 
@@ -20892,7 +20826,7 @@ index e14085c4492331ebd1609cabf1789c2cda4ed293..881395749c6589e4aaaa6d1f04ceeab9
      if tool_name.is_default_namespace() {
          return tool_name.name.clone();
 diff --git a/codex-rs/tools/src/code_mode_tests.rs b/codex-rs/tools/src/code_mode_tests.rs
-index 8df8b91424403d29a04baa43f9c386a32e42702b..b3ba1570596e157e556b0b65b40be197eae24fef 100644
+index c2b2c8f74ad1c710b286250139a469844d4eacc7..e7a874b08cd7e07469f7e4953bf18f420aacc4da 100644
 --- a/codex-rs/tools/src/code_mode_tests.rs
 +++ b/codex-rs/tools/src/code_mode_tests.rs
 @@ -1,5 +1,6 @@
@@ -20975,10 +20909,10 @@ index 8df8b91424403d29a04baa43f9c386a32e42702b..b3ba1570596e157e556b0b65b40be197
 +    assert_eq!(augment_tool_spec_for_code_mode(spec.clone()), spec);
 +}
 diff --git a/codex-rs/tui/src/dynamic_tools.rs b/codex-rs/tui/src/dynamic_tools.rs
-index 2593deb37ec657c04108f0fff30bc27aae6952d0..88f9420a87eb9a5acbf825643a40ad61d9dc83b3 100644
+index d83e44f79b6f08c831f2d9c4647eaf6f3c628e11..eca0bba61e35c20471a2a1c042e2ee89aab1a0bc 100644
 --- a/codex-rs/tui/src/dynamic_tools.rs
 +++ b/codex-rs/tui/src/dynamic_tools.rs
-@@ -1461,10 +1461,14 @@ fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usize) -> Valu
+@@ -1496,10 +1496,14 @@ fn turn_summary(turn: &Turn, include_outputs: bool, output_chars: usize) -> Valu
              }),
              ThreadItemPayload::InterAgentCommunication { id, communication } => json!({
                  "type": "interAgentCommunication", "id": id,
@@ -20997,10 +20931,10 @@ index 2593deb37ec657c04108f0fff30bc27aae6952d0..88f9420a87eb9a5acbf825643a40ad61
              ThreadItemPayload::Plan { id, text } => json!({
                  "type": "plan", "id": id, "text": truncate(text, DEFAULT_OUTPUT_CHARS)
 diff --git a/codex-rs/tui/src/dynamic_tools_tests.rs b/codex-rs/tui/src/dynamic_tools_tests.rs
-index ee65d372bc2455392fee6439b9111489ca573b75..414e07ad18f2326b2c461e0334c7edb8e9f90ffa 100644
+index 9170b417eda5dc276aaa22207e6d605a49132cd2..33953f3bd8c354b78495370e2ae9694698e91f7a 100644
 --- a/codex-rs/tui/src/dynamic_tools_tests.rs
 +++ b/codex-rs/tui/src/dynamic_tools_tests.rs
-@@ -494,6 +494,40 @@ fn file_backed_image_generation_is_retained_as_a_reference() -> color_eyre::Resu
+@@ -532,6 +532,40 @@ fn file_backed_image_generation_is_retained_as_a_reference() -> color_eyre::Resu
      Ok(())
  }
 

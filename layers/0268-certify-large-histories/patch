@@ -1,5 +1,5 @@
 diff --git a/codex-rs/.config/nextest.toml b/codex-rs/.config/nextest.toml
-index 2a2582bf66dc15d211317fcbeaad501d9be01bf8..6486e0076bc36b0aec209f0c6551dcb67a4fee58 100644
+index 958b9fab70974e88692a2ba31fa27e1b437d4d0f..d4c14992a28712131097834d8e06fbae871eede7 100644
 --- a/codex-rs/.config/nextest.toml
 +++ b/codex-rs/.config/nextest.toml
 @@ -5,6 +5,11 @@
@@ -15,10 +15,10 @@ index 2a2582bf66dc15d211317fcbeaad501d9be01bf8..6486e0076bc36b0aec209f0c6551dcb6
  # These cases cold-start a daemon before confirming a second launch with new settings.
  filter = 'package(codex-cli) & binary(daemon_startup) & test(requires_confirmation_to_disable_)'
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 3c59d086014a2931b4ad7020b0b46639192996fe..d98bf03b01d970fde8a7174e00a081ab17275141 100644
+index 7296a2962100375ded5827cd1ac9bcb0ab6241bc..0c995d6d83b208981b7799a74c3db825f4903e70 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -571,24 +571,18 @@ impl LocalThreadStore {
+@@ -576,24 +576,18 @@ impl LocalThreadStore {
          thread_id: ThreadId,
          verified_native_lineage: Option<(ThreadId, &Path)>,
      ) -> ThreadStoreResult<bool> {
@@ -48,7 +48,7 @@ index 3c59d086014a2931b4ad7020b0b46639192996fe..d98bf03b01d970fde8a7174e00a081ab
                      .await
                      .map_err(|error| ThreadStoreError::Internal {
                          message: format!(
-@@ -596,13 +590,26 @@ impl LocalThreadStore {
+@@ -601,13 +595,26 @@ impl LocalThreadStore {
                              resolved.path.display()
                          ),
                      })?
@@ -758,10 +758,10 @@ index 14ef8816a94d5f1c1a924ce7b9302411739359da..a124dfeaa5bfac8f247a5235d6c284d9
  #[tokio::test]
  async fn native_rotation_retains_certified_lineage_until_source_changes() {
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index a9adfcd2efe64545824ed4edd9c3648427478cc8..3bb8b5e5a37a1261e7b6b579335092adcd8a38c2 100644
+index bbf2cb1fe12767c1cf17a02ee65890108b543165..f12329b70a8290f9a4c2fc71199445030d41ff24 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -30,6 +30,7 @@ pub(super) use bulk_projection::BulkProjection;
+@@ -32,6 +32,7 @@ pub(super) use bulk_projection::BulkProjection;
  pub(super) use projection_certificate::FileIdentity as ProjectionLeafIdentity;
  pub(super) use projection_certificate::ProjectionCertificate;
  pub(super) use projection_certificate::certificate_is_current;
@@ -769,7 +769,7 @@ index a9adfcd2efe64545824ed4edd9c3648427478cc8..3bb8b5e5a37a1261e7b6b579335092ad
  pub(super) use projection_certificate::leaf_identity as projection_leaf_identity;
 
  pub(super) use read::fork_pages;
-@@ -60,6 +61,7 @@ pub(super) use turn_lookup::first_user_preview;
+@@ -62,6 +63,7 @@ pub(super) use turn_lookup::first_message_preview;
  pub(super) use uncertified_items::PreparedNativeLineageScan;
  pub(super) use uncertified_items::UncertifiedItemScan;
  pub(super) use uncertified_items::has_current_cached_native_lineage;
@@ -777,7 +777,7 @@ index a9adfcd2efe64545824ed4edd9c3648427478cc8..3bb8b5e5a37a1261e7b6b579335092ad
  pub(super) use uncertified_items::prepare_native_lineage_scan;
  pub(super) use uncertified_items::prepared_native_lineage_is_current;
  pub(super) use uncertified_items::publish_native_lineage_scan;
-@@ -724,19 +726,7 @@ pub(super) async fn publish_staged_projection(
+@@ -727,19 +729,7 @@ pub(super) async fn publish_staged_projection(
              .await
              .map_err(thread_history_error)?;
      }
@@ -798,7 +798,7 @@ index a9adfcd2efe64545824ed4edd9c3648427478cc8..3bb8b5e5a37a1261e7b6b579335092ad
      if certify && let Some(certificate) = certificate {
          projection_certificate::publish(&mut transaction, certificate).await?;
      }
-@@ -765,6 +755,28 @@ pub(super) async fn publish_staged_projection(
+@@ -768,6 +758,28 @@ pub(super) async fn publish_staged_projection(
      Ok(())
  }
 
@@ -1022,10 +1022,10 @@ index 73ecd4167865a65bf0ee662b5e1112fc4ee6f586..5cb1e90b022db04ee1324c6ae8c93f4f
                  if meta.meta.attached_thread
                      || meta.meta.subagent_history_start_ordinal.is_some() =>
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 110e01d43423a0b2253f0a7afacc7e5de335c3dd..f5ecd0aa0971bcc4be1ef572070dc4d12e8dd136 100644
+index f19454962edc88951d9bcf4a19af07fcfa9c2250..96a3ffc7ef1e10779d8861b5eb15d0d7da13b9a4 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -41,6 +41,7 @@ use super::turn_lookup::find_source_turn;
+@@ -44,6 +44,7 @@ use super::turn_lookup::find_source_turn;
  use super::uncertified_items;
  use super::uncertified_items::DiscoveredLineage;
  use super::uncertified_items::ItemPayloads;
@@ -1033,7 +1033,7 @@ index 110e01d43423a0b2253f0a7afacc7e5de335c3dd..f5ecd0aa0971bcc4be1ef572070dc4d1
  use super::uncertified_items::SourceItemAnchor;
  use super::uncertified_items::SourceScan;
  use super::uncertified_items::SourceTurnEvent;
-@@ -549,16 +550,31 @@ fn normalize_inherited_fork_interruptions(
+@@ -552,16 +553,31 @@ fn normalize_inherited_fork_interruptions(
      true
  }
 
@@ -1069,7 +1069,7 @@ index 110e01d43423a0b2253f0a7afacc7e5de335c3dd..f5ecd0aa0971bcc4be1ef572070dc4d1
      };
      let Some(page) = turns_from_sources(store, params, options, &graph, &scan, &root).await? else {
          return Ok(None);
-@@ -815,18 +831,7 @@ pub(in crate::local) async fn read_history_head(
+@@ -818,18 +834,7 @@ pub(in crate::local) async fn read_history_head(
          /*project_unindexed*/ true,
      )
      .await?;
@@ -1089,7 +1089,7 @@ index 110e01d43423a0b2253f0a7afacc7e5de335c3dd..f5ecd0aa0971bcc4be1ef572070dc4d1
      if let Some(head) = certified_history_head(store, &item_params).await? {
          return Ok(head);
      }
-@@ -894,15 +899,38 @@ pub(in crate::local) async fn read_history_head(
+@@ -897,15 +902,38 @@ pub(in crate::local) async fn read_history_head(
      Ok(head)
  }
 
@@ -1132,9 +1132,9 @@ index 110e01d43423a0b2253f0a7afacc7e5de335c3dd..f5ecd0aa0971bcc4be1ef572070dc4d1
      };
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
-@@ -1037,7 +1065,8 @@ async fn turns_from_page(
-         let items = match items_view {
-             StoredTurnItemsView::NotLoaded => Vec::new(),
+@@ -1040,7 +1068,8 @@ async fn turns_from_page(
+         let (ordinal, items) = match params.items_view {
+             StoredTurnItemsView::NotLoaded => (None, Vec::new()),
              StoredTurnItemsView::Summary
 -                if matches!(turn.status, StoredTurnStatus::Interrupted)
 +                if lineage.segments().len() > 1
@@ -1142,7 +1142,7 @@ index 110e01d43423a0b2253f0a7afacc7e5de335c3dd..f5ecd0aa0971bcc4be1ef572070dc4d1
                      && turn.first_user_item_id.is_none()
                      && turn.final_agent_item_id.is_none() =>
              {
-@@ -1319,6 +1348,8 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
+@@ -1351,6 +1380,8 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
      let request = SourceItemRequest::FullTurns(&selected_turns);
      let page = match read_source_items(store, &params, request).await {
          Ok(Some(page)) if page.next_cursor.is_none() => page,
@@ -1151,7 +1151,7 @@ index 110e01d43423a0b2253f0a7afacc7e5de335c3dd..f5ecd0aa0971bcc4be1ef572070dc4d1
          Ok(_) => return Ok(None),
          Err(ThreadStoreError::Internal { message })
              if message == uncertified_items::SUMMARY_SOURCE_SIZE_LIMIT_ERROR
-@@ -1400,10 +1431,24 @@ async fn read_source_items(
+@@ -1432,10 +1463,24 @@ async fn read_source_items(
          // Preserve the compatibility reader's request validation for malformed anchors.
          return Ok(None);
      }
@@ -1181,10 +1181,10 @@ index 110e01d43423a0b2253f0a7afacc7e5de335c3dd..f5ecd0aa0971bcc4be1ef572070dc4d1
      items_from_sources(store, params, request, update_query, graph, scan, root).await
  }
 diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-index 4565be619ff1ff23bba7f53a081b0948bd7fd80a..f70f58dfbf906ae210a3526794a3024cea50be97 100644
+index 4a1a6f04664ae1696fe1c783a8a42218ce134422..a03cb39021028595b048a81419b50d82920cd3c6 100644
 --- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
-@@ -146,15 +146,8 @@ pub(super) async fn page_certified_single_owner_turn_rows(
+@@ -148,15 +148,8 @@ pub(super) async fn page_certified_single_owner_turn_rows(
      }
      let lineage = certified_root_lineage(&walk, params.thread_id);
      let page = page_turn_rows_with_connection(&mut transaction, &lineage, params, options).await?;
@@ -1406,10 +1406,10 @@ index 7804808d694d4afb4de9471f7b5282cdf95799cb..128f9d2b9932e0ab0160fff2b38d7c65
      {
          return None;
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 04b3686e624cdf820edc3ae095c173f667a54538..ef136d38ac56176fb113d5cf9aef612a5440f502 100644
+index f6ceefc19b03d71c1ca4b88922165673e1bb07a7..5d825897b92a840da322578882aafba37905bf18 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -4226,9 +4226,29 @@ async fn ephemeral_supervisor_context_does_not_open_older_predecessors() {
+@@ -4240,9 +4240,29 @@ async fn ephemeral_supervisor_context_does_not_open_older_predecessors() {
              .await
              .expect("check complete projection")
      );

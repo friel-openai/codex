@@ -73,10 +73,10 @@ index cbf29badd8f052f2779ff2b40846d73d009760db..a659f3bfc27e3350373771480e0b6806
          outgoing
              .send_server_notification_to_connections(&[connection_id], notification)
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d5bed2764 100644
+index 32531aa9ed698a23ab316af19b9f8e1e92f1e37a..3a678eee782e4e7f57f40ee298b90d5b8d651513 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -968,19 +968,31 @@ impl ThreadRequestProcessor {
+@@ -971,19 +971,31 @@ impl ThreadRequestProcessor {
          client_mcp_extensions: ClientMcpExtensions,
      ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
          let mut retry = ResumeRetryState::default();
@@ -121,7 +121,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
      }
 
      pub(crate) async fn thread_fork(
-@@ -5837,6 +5849,10 @@ impl ThreadRequestProcessor {
+@@ -5865,6 +5877,10 @@ impl ThreadRequestProcessor {
          .await;
      }
 
@@ -132,7 +132,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
      async fn thread_resume_inner<'a>(
          &'a self,
          target: &ThreadResumeTarget,
-@@ -5845,6 +5861,7 @@ impl ThreadRequestProcessor {
+@@ -5873,6 +5889,7 @@ impl ThreadRequestProcessor {
          app_server_client_version: Option<String>,
          client_mcp_extensions: ClientMcpExtensions,
          retry: &mut ResumeRetryState<'a>,
@@ -140,7 +140,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
      ) -> Result<ControlFlow<()>, JSONRPCErrorError> {
          if let Ok(thread_id) = ThreadId::from_string(&params.thread_id)
              && self
-@@ -5873,10 +5890,16 @@ impl ThreadRequestProcessor {
+@@ -5901,10 +5918,16 @@ impl ThreadRequestProcessor {
 
          let exclusive =
              retry.force_exclusive || matches!(target, ThreadResumeTarget::DaemonRecovery(_));
@@ -160,7 +160,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
          if let Ok(thread_id) = ThreadId::from_string(&params.thread_id)
              && self
                  .pending_thread_unloads
-@@ -5895,6 +5918,7 @@ impl ThreadRequestProcessor {
+@@ -5923,6 +5946,7 @@ impl ThreadRequestProcessor {
                      app_server_client_name.clone(),
                      app_server_client_version.clone(),
                      /*cold_resume_history*/ None,
@@ -168,7 +168,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                  )
                  .await?
              {
-@@ -5902,9 +5926,10 @@ impl ThreadRequestProcessor {
+@@ -5930,9 +5954,10 @@ impl ThreadRequestProcessor {
                      // The listener may need this permit to finish the response.
                      drop(permit);
                      // A stopped listener can discard an accepted command before responding.
@@ -182,7 +182,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                      return Ok(ControlFlow::Break(()));
                  }
                  RunningThreadResumeResult::NotRunning(stored_thread) => stored_thread,
-@@ -5964,7 +5989,11 @@ impl ThreadRequestProcessor {
+@@ -5992,7 +6017,11 @@ impl ThreadRequestProcessor {
          let (mut thread_history, resume_source_thread, selected_home_rollout) =
              if let Some(history) = history {
                  (
@@ -195,7 +195,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                      None,
                      false,
                  )
-@@ -5972,10 +6001,13 @@ impl ThreadRequestProcessor {
+@@ -6000,10 +6029,13 @@ impl ThreadRequestProcessor {
                  let stored_thread = match stored_thread_from_running_probe {
                      Some(stored_thread) => *stored_thread,
                      None => {
@@ -213,7 +213,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                          )
                          .await?
                      }
-@@ -5997,13 +6029,15 @@ impl ThreadRequestProcessor {
+@@ -6025,13 +6057,15 @@ impl ThreadRequestProcessor {
                      .and(stored_thread.rollout_path.as_ref())
                      .filter(|path| path.starts_with(self.config.codex_home.as_path()))
                      .cloned();
@@ -233,7 +233,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                  permit.check_id(stored_thread.thread_id)?;
                  if permit.is_shared() && !resume_permit::source_can_share(&stored_thread) {
                      retry.upgrade(permit).await?;
-@@ -6090,6 +6124,10 @@ impl ThreadRequestProcessor {
+@@ -6118,6 +6152,10 @@ impl ThreadRequestProcessor {
              matches!(thread.history_mode, ThreadHistoryMode::Paginated).then_some(thread.thread_id)
          });
          let paginated_resume = paginated_thread_id.is_some();
@@ -244,7 +244,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
          if paginated_resume
              && include_turns
              && retry.prepared_config.is_none()
-@@ -6215,14 +6253,16 @@ impl ThreadRequestProcessor {
+@@ -6243,14 +6281,16 @@ impl ThreadRequestProcessor {
                      app_server_client_name,
                      app_server_client_version,
                      cold_resume_history,
@@ -264,7 +264,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                      Ok(ControlFlow::Break(()))
                  }
                  RunningThreadResumeResult::NotRunning(_) => Err(invalid_request(
-@@ -6362,6 +6402,7 @@ impl ThreadRequestProcessor {
+@@ -6390,6 +6430,7 @@ impl ThreadRequestProcessor {
                  // Config loading can call back into Desktop; release both locks during host work.
                  drop(_goal_resume_guard);
                  drop(permit);
@@ -272,7 +272,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                  let config = self
                      .config_manager
                      .load_for_resume(
-@@ -6390,8 +6431,9 @@ impl ThreadRequestProcessor {
+@@ -6418,8 +6459,9 @@ impl ThreadRequestProcessor {
                          typesafe_overrides,
                          history_cwd,
                      )
@@ -284,7 +284,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                  retry.prepared_config = Some(PreparedResumeConfig {
                      state: config_state,
                      config,
-@@ -6444,7 +6486,10 @@ impl ThreadRequestProcessor {
+@@ -6472,7 +6514,10 @@ impl ThreadRequestProcessor {
              )
              .map_err(|err| invalid_request(err.to_string()))?;
          start_options.initial_history = thread_history;
@@ -296,7 +296,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
              Ok(NewThread {
                  thread_id,
                  thread: codex_thread,
-@@ -6808,12 +6853,16 @@ impl ThreadRequestProcessor {
+@@ -6836,12 +6881,16 @@ impl ThreadRequestProcessor {
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
          cold_resume_history: Option<&[RolloutItem]>,
@@ -316,7 +316,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
              {
                  return Err(invalid_request(format!(
                      "cannot resume thread {existing_thread_id} with history while it is already running"
-@@ -6821,31 +6870,44 @@ impl ThreadRequestProcessor {
+@@ -6849,31 +6898,44 @@ impl ThreadRequestProcessor {
              }
              None
          } else if let Ok(existing_thread_id) = ThreadId::from_string(&params.thread_id)
@@ -373,7 +373,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                      return Ok(RunningThreadResumeResult::NotRunning(Some(Box::new(
                          source_thread,
                      ))));
-@@ -6853,6 +6915,11 @@ impl ThreadRequestProcessor {
+@@ -6881,6 +6943,11 @@ impl ThreadRequestProcessor {
              }
          };
 
@@ -385,7 +385,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
          if let Some((existing_thread_id, existing_thread, mut source_thread)) = running_thread {
              thread_resume_account::check(
                  &self.config.features,
-@@ -6872,6 +6939,8 @@ impl ThreadRequestProcessor {
+@@ -6900,6 +6967,8 @@ impl ThreadRequestProcessor {
              }
              let paginated_resume =
                  matches!(source_thread.history_mode, ThreadHistoryMode::Paginated);
@@ -394,7 +394,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
              let existing_thread_rollout_path = existing_thread.rollout_path();
              let active_path = existing_thread_rollout_path
                  .as_ref()
-@@ -6887,7 +6956,11 @@ impl ThreadRequestProcessor {
+@@ -6915,7 +6984,11 @@ impl ThreadRequestProcessor {
              }
              permit.check_id(existing_thread_id)?;
              let (config_snapshot, selected_service_tier) =
@@ -407,7 +407,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
              if permit.is_shared()
                  && (!resume_permit::source_can_share(&source_thread)
                      || !resume_permit::source_kind_can_share(
-@@ -6954,10 +7027,18 @@ impl ThreadRequestProcessor {
+@@ -6982,10 +7055,18 @@ impl ThreadRequestProcessor {
                  );
              }
              permit.finish_probe();
@@ -430,7 +430,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
              let redact_resume_payloads =
                  should_redact_thread_resume_payloads(app_server_client_name.as_deref());
              let include_turns = !params.exclude_turns;
-@@ -6982,29 +7063,36 @@ impl ThreadRequestProcessor {
+@@ -7010,29 +7091,36 @@ impl ThreadRequestProcessor {
                      .as_any()
                      .downcast_ref::<codex_thread_store::LocalThreadStore>()
              {
@@ -487,7 +487,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                      .map(codex_app_server_protocol::TurnsPage::from)
                      .ok_or_else(|| {
                          internal_error(format!(
-@@ -7030,11 +7118,14 @@ impl ThreadRequestProcessor {
+@@ -7058,11 +7146,14 @@ impl ThreadRequestProcessor {
                  && let Some(rollout_path) = active_path
              {
                  Some(
@@ -507,7 +507,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                      )
                      .await
                      .map_err(|error| {
-@@ -7055,19 +7146,24 @@ impl ThreadRequestProcessor {
+@@ -7083,19 +7174,24 @@ impl ThreadRequestProcessor {
              if needs_history {
                  let source_thread_id = source_thread.thread_id.to_string();
                  let source_rollout_path = source_thread.rollout_path.clone();
@@ -540,7 +540,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
              }
              let (history_items, history_has_older_reference) =
                  if let Some(window) = bounded_legacy_history {
-@@ -7106,16 +7202,22 @@ impl ThreadRequestProcessor {
+@@ -7134,16 +7230,22 @@ impl ThreadRequestProcessor {
                      .thread_state(existing_thread_id)
                      .await
              };
@@ -571,7 +571,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
              )
              .await?;
 
-@@ -7146,15 +7248,24 @@ impl ThreadRequestProcessor {
+@@ -7174,15 +7276,24 @@ impl ThreadRequestProcessor {
                  .pending_resume_goal_state(existing_thread.as_ref())
                  .await;
              let paginated_turns = if paginated_resume && include_turns {
@@ -599,7 +599,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                      ),
                      None => None,
                  }
-@@ -7184,9 +7295,12 @@ impl ThreadRequestProcessor {
+@@ -7212,9 +7323,12 @@ impl ThreadRequestProcessor {
                          ) =>
                      {
                          Some(
@@ -615,7 +615,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                              )
                              .await?,
                          )
-@@ -7217,16 +7331,19 @@ impl ThreadRequestProcessor {
+@@ -7245,16 +7359,19 @@ impl ThreadRequestProcessor {
                      page.data.clear();
                      Some(page)
                  } else {
@@ -645,7 +645,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                      )
                      .await?
                      .map(codex_app_server_protocol::TurnsPage::from)
-@@ -7237,9 +7354,12 @@ impl ThreadRequestProcessor {
+@@ -7265,9 +7382,12 @@ impl ThreadRequestProcessor {
              let resume_cursor_store = paginated_resume.then(|| Arc::clone(&self.thread_store));
 
              let (completion_tx, completion_rx) = tokio::sync::oneshot::channel();
@@ -658,7 +658,7 @@ index e1ee03726c9cfc007446b86d9a139e6557857efd..0e5b6a580b3a8f1fc9b0b0f58a97231d
                      history_items,
                      cold_resume_token_usage_turn_id,
                      history_has_older_reference,
-@@ -7261,6 +7381,7 @@ impl ThreadRequestProcessor {
+@@ -7289,6 +7409,7 @@ impl ThreadRequestProcessor {
              if listener_command_tx.send(command).is_err() {
                  return Err(thread_closing_for_resume(existing_thread_id));
              }

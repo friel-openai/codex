@@ -1,8 +1,8 @@
 diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
-index 5988d92219d1a3c0e0054bcb88067b6e7cf7f391..6e71719efe1cd0cca03b3b40c3100924b38fd2bf 100644
+index 0dafe26f7d0a06eeb8730320c9098cc37cd1318a..49edd9cd6e9b7cd42e350e0f6cba49bd195c5dfb 100644
 --- a/codex-rs/Cargo.lock
 +++ b/codex-rs/Cargo.lock
-@@ -2685,6 +2685,7 @@ dependencies = [
+@@ -2684,6 +2684,7 @@ dependencies = [
   "chrono",
   "clap",
   "clap_complete",
@@ -10,7 +10,7 @@ index 5988d92219d1a3c0e0054bcb88067b6e7cf7f391..6e71719efe1cd0cca03b3b40c3100924
   "codex-api",
   "codex-app-server",
   "codex-app-server-client",
-@@ -2712,6 +2713,7 @@ dependencies = [
+@@ -2711,6 +2712,7 @@ dependencies = [
   "codex-login",
   "codex-mcp",
   "codex-memories-write",
@@ -19,7 +19,7 @@ index 5988d92219d1a3c0e0054bcb88067b6e7cf7f391..6e71719efe1cd0cca03b3b40c3100924
   "codex-models-manager",
   "codex-multi-env-copy-file",
 diff --git a/codex-rs/cli/Cargo.toml b/codex-rs/cli/Cargo.toml
-index 7f208bd133a876092cb653b086c1318d2e03f1fd..765b92a687cc78c5461d2dce5cf6bdc0c6236a33 100644
+index 3e90f9960b40501e76150b08f3d96246b3f2a74a..546683648e4fce072b77f69e73d0d730cfbf9212 100644
 --- a/codex-rs/cli/Cargo.toml
 +++ b/codex-rs/cli/Cargo.toml
 @@ -33,6 +33,7 @@ anyhow = { workspace = true }
@@ -39,10 +39,10 @@ index 7f208bd133a876092cb653b086c1318d2e03f1fd..765b92a687cc78c5461d2dce5cf6bdc0
  codex-model-provider = { workspace = true }
  codex-models-manager = { workspace = true }
 diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
-index 5cd3383ea394baac76d18e0c478a5a94e23e6f6a..402f284dcc33cb6c416d7d848f307f81bc4cc97a 100644
+index d8bcd6cc37b330e7cd489a3e662cbb30a955e055..dde022abe6e770b5e53ba3018e9a059c4ab6737a 100644
 --- a/codex-rs/cli/src/main.rs
 +++ b/codex-rs/cli/src/main.rs
-@@ -72,6 +72,7 @@ mod mcp_login;
+@@ -71,6 +71,7 @@ mod mcp_login;
  mod migrate_nfs_db;
  mod migrate_rollouts;
  mod plugin_cmd;
@@ -50,7 +50,7 @@ index 5cd3383ea394baac76d18e0c478a5a94e23e6f6a..402f284dcc33cb6c416d7d848f307f81
  mod queue_cmd;
  mod remote_control_cmd;
  #[cfg(target_os = "windows")]
-@@ -224,6 +225,9 @@ enum Subcommand {
+@@ -223,6 +224,9 @@ enum Subcommand {
      /// [experimental] Migrate configured SQLite databases to DELETE mode in place.
      MigrateNfsDb(migrate_nfs_db::MigrateNfsDbCommand),
 
@@ -60,7 +60,7 @@ index 5cd3383ea394baac76d18e0c478a5a94e23e6f6a..402f284dcc33cb6c416d7d848f307f81
      /// Unarchive a saved session by id or session name.
      Unarchive(SessionArchiveCommand),
 
-@@ -1771,6 +1775,14 @@ async fn dispatch_cli(
+@@ -1778,6 +1782,14 @@ async fn dispatch_cli(
              )
              .await?;
          }
@@ -75,7 +75,7 @@ index 5cd3383ea394baac76d18e0c478a5a94e23e6f6a..402f284dcc33cb6c416d7d848f307f81
          Some(Subcommand::Unarchive(cmd)) => {
              let output = run_session_archive_cli_command(
                  codex_tui::SessionArchiveAction::Unarchive,
-@@ -2518,6 +2530,7 @@ fn unsupported_subcommand_name_for_strict_config(
+@@ -2534,6 +2546,7 @@ fn unsupported_subcommand_name_for_strict_config(
          Some(Subcommand::Plugin(_)) => Some("plugin"),
          Some(Subcommand::MigrateRollouts(_)) => Some("migrate-rollouts"),
          Some(Subcommand::MigrateNfsDb(_)) => Some("migrate-nfs-db"),
@@ -83,7 +83,7 @@ index 5cd3383ea394baac76d18e0c478a5a94e23e6f6a..402f284dcc33cb6c416d7d848f307f81
          #[cfg(any(target_os = "macos", target_os = "windows"))]
          Some(Subcommand::App(_)) => Some("app"),
          Some(Subcommand::Login(_)) => Some("login"),
-@@ -4535,6 +4548,55 @@ enabled = true
+@@ -4516,6 +4529,55 @@ enabled = true
          );
      }
 
@@ -317,7 +317,7 @@ index 0000000000000000000000000000000000000000..1048e404e595fc4c8f2b62bce2b4d9a1
 +    }
 +}
 diff --git a/codex-rs/thread-store/src/lib.rs b/codex-rs/thread-store/src/lib.rs
-index 66334926de8b94d9ec37fb0fddf0c7aa10acf6c9..f900697a6607a5c227a7706c6a8bbd976517e6bd 100644
+index a849e2e24e4a023d81833912b277b963a99b3d74..ab2983b1b5704cf88cb8eb60b3800acb09865f08 100644
 --- a/codex-rs/thread-store/src/lib.rs
 +++ b/codex-rs/thread-store/src/lib.rs
 @@ -36,6 +36,7 @@ pub use in_memory::InMemoryThreadStore;
@@ -325,14 +325,23 @@ index 66334926de8b94d9ec37fb0fddf0c7aa10acf6c9..f900697a6607a5c227a7706c6a8bbd97
  pub use live_thread::LiveThread;
  pub use live_thread::LiveThreadInitGuard;
 +pub use local::ArchivedRetentionReport;
+ pub use local::ImageHydration;
  pub use local::LocalThreadStore;
  pub use local::LocalThreadStoreConfig;
- pub use local::RolloutMigrationAdditionalFreeSpace;
 diff --git a/codex-rs/thread-store/src/local/delete_thread.rs b/codex-rs/thread-store/src/local/delete_thread.rs
-index 633c0b82ce5d129158c3a2a86884e379fc5281f6..9bda7910d36e4278e9a093e116afd037d3ece4e9 100644
+index 4263e666e5533a3437a4e0e7bc38f462e3a81b51..95aed30d0bde51521e0497ff00fca67b0b0726b2 100644
 --- a/codex-rs/thread-store/src/local/delete_thread.rs
 +++ b/codex-rs/thread-store/src/local/delete_thread.rs
-@@ -82,8 +82,8 @@ fn check_attached_children(
+@@ -47,7 +47,7 @@ impl LocalThreadStore {
+         Ok(())
+     }
+
+-    async fn image_db_for_delete(
++    pub(super) async fn image_db_for_delete(
+         &self,
+         thread_ids: &[ThreadId],
+     ) -> ThreadStoreResult<Option<codex_rollout::RolloutImageDb>> {
+@@ -152,8 +152,8 @@ async fn checked_owned_rollouts(
 
  /// A physical rollout whose ownership has been checked before any deletion-side effects.
  #[derive(Clone)]
@@ -343,7 +352,29 @@ index 633c0b82ce5d129158c3a2a86884e379fc5281f6..9bda7910d36e4278e9a093e116afd037
      rollout_id: RolloutId,
      /// Noncanonical files are authenticated individually and must not authorize sibling deletion.
      authenticated_noncanonical: bool,
-@@ -336,7 +336,7 @@ fn referenced_thread_error(thread_id: codex_protocol::ThreadId) -> ThreadStoreEr
+@@ -288,7 +288,7 @@ where
+
+     // Retain the retry graph until every rollout has been removed. Even if cleanup fails,
+     // the caller needs to know which threads no longer have readable rollouts.
+-    match finish_delete_threads(store, &lock_thread_ids, image_db, found).await {
++    match finish_delete_threads(store, &lock_thread_ids, image_db.as_ref(), found).await {
+         Ok(found) => Ok((outcome, found)),
+         Err(error) => {
+             outcome.failure = Some(DeleteThreadsFailure {
+@@ -300,10 +300,10 @@ where
+     }
+ }
+
+-async fn finish_delete_threads(
++pub(super) async fn finish_delete_threads(
+     store: &LocalThreadStore,
+     thread_ids: &[ThreadId],
+-    image_db: Option<codex_rollout::RolloutImageDb>,
++    image_db: Option<&codex_rollout::RolloutImageDb>,
+     mut found: bool,
+ ) -> ThreadStoreResult<bool> {
+     // Keep saved threads and their incoming spawn edges discoverable until
+@@ -389,7 +389,7 @@ fn referenced_thread_error(thread_id: codex_protocol::ThreadId) -> ThreadStoreEr
      }
  }
 
@@ -352,7 +383,7 @@ index 633c0b82ce5d129158c3a2a86884e379fc5281f6..9bda7910d36e4278e9a093e116afd037
      store: &LocalThreadStore,
      thread_id: ThreadId,
  ) -> ThreadStoreResult<Vec<OwnedRollout>> {
-@@ -481,7 +481,7 @@ async fn owned_rollouts_for_thread(
+@@ -534,7 +534,7 @@ async fn owned_rollouts_for_thread(
      Ok(owned_rollouts)
  }
 
@@ -361,7 +392,7 @@ index 633c0b82ce5d129158c3a2a86884e379fc5281f6..9bda7910d36e4278e9a093e116afd037
      store: &LocalThreadStore,
      thread_id: codex_protocol::ThreadId,
      owned_rollouts: Vec<OwnedRollout>,
-@@ -551,9 +551,9 @@ async fn delete_thread_after_reference_check(
+@@ -576,9 +576,9 @@ async fn delete_thread_after_reference_check(
  }
 
  /// Records whether a failed deletion has already removed the thread's readable rollout data.
@@ -373,9 +404,9 @@ index 633c0b82ce5d129158c3a2a86884e379fc5281f6..9bda7910d36e4278e9a093e116afd037
 +    pub(super) thread_unavailable: bool,
  }
 
- impl DeleteThreadFailure {
+ async fn owned_rollouts_have_readable_representation(owned_rollouts: &[OwnedRollout]) -> bool {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 144b73fd37065b1cf5af25bbbe98cfdd9eac2f18..9d23ccbf01c46dd794a670047da0cfbd5ea5490b 100644
+index ab6975bf67cf81087a60ca87d877c73dd3e55552..0ca6a78912a2ce4655061357b726f2d68999b20c 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
 @@ -18,6 +18,7 @@ mod paginated_fork;
@@ -385,8 +416,8 @@ index 144b73fd37065b1cf5af25bbbe98cfdd9eac2f18..9d23ccbf01c46dd794a670047da0cfbd
 +mod prune_archived;
  mod read_thread;
  mod revert_thread;
- mod rollout_migration;
-@@ -156,6 +157,7 @@ use crate::UpdateProjectParams;
+ mod rollout_image_hydration;
+@@ -161,6 +162,7 @@ use crate::UpdateProjectParams;
  use crate::UpdateThreadMetadataParams;
  use crate::UpdatedProject;
 
@@ -396,10 +427,10 @@ index 144b73fd37065b1cf5af25bbbe98cfdd9eac2f18..9d23ccbf01c46dd794a670047da0cfbd
  pub use rollout_migration::RolloutMigrationHistoryBaseDependency;
 diff --git a/codex-rs/thread-store/src/local/prune_archived.rs b/codex-rs/thread-store/src/local/prune_archived.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..939274941fcab3ebc31510e078755709118d5338
+index 0000000000000000000000000000000000000000..bbb053466ee67276d5b4b0f73945e8e40936c588
 --- /dev/null
 +++ b/codex-rs/thread-store/src/local/prune_archived.rs
-@@ -0,0 +1,753 @@
+@@ -0,0 +1,757 @@
 +//! Explicit offline expiry. Archive timestamps select candidates; complete physical history
 +//! determines which candidates must remain because retained files reference them.
 +
@@ -739,6 +770,10 @@ index 0000000000000000000000000000000000000000..939274941fcab3ebc31510e078755709
 +                .map_err(internal)?,
 +            );
 +        }
++        // Check both stores before unlinking any candidate. The retained writer locks
++        // prevent an archived thread from acquiring new images during this pass.
++        let _ = super::thread_history::history_db_for_delete(&store).await?;
++        let image_db = store.image_db_for_delete(&deletion_order).await?;
 +        for id in deletion_order {
 +            #[cfg(test)]
 +            tests::before_thread_delete(&store, id)?;
@@ -749,7 +784,6 @@ index 0000000000000000000000000000000000000000..939274941fcab3ebc31510e078755709
 +                &store,
 +                id,
 +                owned_by_thread.remove(&id).expect("planned thread"),
-+                &mut writer_guards,
 +            )
 +            .await
 +            {
@@ -758,13 +792,14 @@ index 0000000000000000000000000000000000000000..939274941fcab3ebc31510e078755709
 +                        .await
 +                        .is_none()
 +                {
-+                    delete_thread::delete_state_rows(&store, &[id]).await?;
++                    delete_thread::finish_delete_threads(&store, &[id], image_db.as_ref(), true)
++                        .await?;
 +                }
 +                return Err(failure.error);
 +            }
 +            // Keep completed deletions retryable if the next thread fails. Leaving their state
 +            // selections behind would make the next strict inventory look incomplete.
-+            delete_thread::delete_state_rows(&store, &[id]).await?;
++            delete_thread::finish_delete_threads(&store, &[id], image_db.as_ref(), true).await?;
 +            report.deleted_thread_ids.push(id);
 +        }
 +        Ok(report)

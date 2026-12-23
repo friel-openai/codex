@@ -1,0 +1,3 @@
+Preserve history ownership and tool admission on Codex 0.180.0
+
+Resolve stored images against the source that owns each item, preserve image references when rewriting history, and keep the tool catalog pinned during request admission. Adapt session recovery, fork settings, protocol exports and tests to the updated types.

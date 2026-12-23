@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index e327b1d6d0189cc4db7731af67daee5d3581d94f..120e124765dfdc76f3c0ebecd487d314d6d73975 100644
+index e242ec817c920b2cbf2c7b37cfbca65b6140ef7c..2f1b1b118452670e3c8eaaeeeb3b3629b31d9e05 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -14,6 +14,7 @@ mod maintenance;
+@@ -15,6 +15,7 @@ mod maintenance;
  pub(crate) mod metadata;
  mod model_context;
  mod ordinal;
@@ -124,10 +124,10 @@ index a31e337e4ddca199b597451bba6618262eee399a..93b38b0a17d98812165d52e7ca96ed51
              discard_staging(store, staging_thread_id, staging_guard).await?;
              return Err(error);
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 12c05cfc5ebd0a2ca9185f2c44dd7a6b3f6249d8..c888aae83708ccd68c8548bb6216f1261f06b2a6 100644
+index 03113997f9a7f61b00def31d257d7a3b4ec909cb..b0785d9aafbbdf4c2d016e0e398e14d4a59b94e5 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -941,27 +941,46 @@ async fn explicit_rebuild_preserves_ahead_rows_after_aligned_padding() {
+@@ -948,27 +948,46 @@ async fn explicit_rebuild_preserves_ahead_rows_after_aligned_padding() {
      };
      let original_item = retained().await.unwrap();
 

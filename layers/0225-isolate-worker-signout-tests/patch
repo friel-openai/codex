@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 3c1429a88c0b51d6f6e72084759090df72aa6006..e8ea37b4d3c5caa4883de1df48ded8db1409e020 100644
+index a3ba21f6cacce7afe1daa64948036bff56ab20b4..273874538fb4d1f57dfefdce0929b4449f89ff72 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -2171,7 +2171,8 @@ async fn check_appended_root(sign_out: bool) {
+@@ -2197,7 +2197,8 @@ async fn check_appended_root(sign_out: bool) {
          assert!(worker.on_demand_grant.is_none());
      }
      if sign_out {

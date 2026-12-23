@@ -1,8 +1,8 @@
 diff --git a/codex-rs/linux-sandbox/src/bwrap.rs b/codex-rs/linux-sandbox/src/bwrap.rs
-index c093edadef2ec16e79617db2793069168f9f0770..4ac6e984f50a71ae0f06aaea072efd0e7d859fa1 100644
+index 62f67ac7e2421f85a5cc6c0c078e758756922c4d..91a385714d16a18391d52ca43ac7022a3e9ea100 100644
 --- a/codex-rs/linux-sandbox/src/bwrap.rs
 +++ b/codex-rs/linux-sandbox/src/bwrap.rs
-@@ -753,7 +753,7 @@ pub(crate) fn create_filesystem_plan(
+@@ -860,7 +860,7 @@ pub(crate) fn create_filesystem_plan(
              deferred_by_path.sort_by_key(|path, _| path_depth(path));
              for (subpath, deferred) in deferred_by_path {
                  if let Some(symlink) =
@@ -11,25 +11,25 @@ index c093edadef2ec16e79617db2793069168f9f0770..4ac6e984f50a71ae0f06aaea072efd0e
                  {
                      /*
                       * A read-only carveout under a writable symlink cannot be made reliable
-@@ -1274,7 +1274,7 @@ fn plan_read_only_mount(
-     let mask = if target.try_exists()? {
-         target
-     } else {
--        find_first_non_existent_component(&target).unwrap_or(target)
-+        find_first_non_existent_component(&target)?.unwrap_or(target)
-     };
-     for dir in mask.ancestors().skip(1) {
-         let Ok(suffix) = dir.strip_prefix(mount_root) else {
-@@ -1298,7 +1298,7 @@ fn append_read_only_subpath_args(
+@@ -1613,7 +1613,7 @@ fn plan_read_only_mount(
+     }
+     let mask = match target.try_exists() {
+         Ok(true) => target,
+-        Ok(false) => find_first_non_existent_component(&target).unwrap_or(target),
++        Ok(false) => find_first_non_existent_component(&target)?.unwrap_or(target),
+         // A peer denying the parent may already have created a file there.
+         // Pin only its ancestors. The deny mask shares the registered file.
+         Err(err) if err.kind() == io::ErrorKind::NotADirectory => target
+@@ -1646,7 +1646,7 @@ fn append_read_only_subpath_args(
+     allowed_write_paths: &[PathBuf],
      daemon_directories: &BTreeSet<PathBuf>,
-     masked_missing_files: &mut HashSet<PathBuf>,
  ) -> Result<()> {
 -    if let Some(metadata) = transient_empty_metadata_path(subpath)
 +    if let Some(metadata) = transient_empty_metadata_path(subpath)?
          && is_within_allowed_write_paths(subpath, allowed_write_paths)
      {
          // Another concurrent bwrap setup can leave an empty mount target at
-@@ -1315,9 +1315,9 @@ fn append_read_only_subpath_args(
+@@ -1664,9 +1664,9 @@ fn append_read_only_subpath_args(
          return Ok(());
      }
 
@@ -39,20 +39,9 @@ index c093edadef2ec16e79617db2793069168f9f0770..4ac6e984f50a71ae0f06aaea072efd0e
 -    } else if let Some(missing) = find_first_non_existent_component(subpath) {
 +    } else if let Some(missing) = find_first_non_existent_component(subpath)? {
          if is_within_allowed_write_paths(&missing, allowed_write_paths) {
-             append_missing_read_only_subpath_args(bwrap_args, &missing, masked_missing_files);
-         }
-@@ -1426,8 +1426,8 @@ fn append_unreadable_root_args(
-     masked_missing_files: &mut HashSet<PathBuf>,
- ) -> Result<()> {
-     validate_unreadable_root(unreadable_root, allowed_write_paths)?;
--    if !unreadable_root.exists() {
--        if let Some(first_missing_component) = find_first_non_existent_component(unreadable_root)
-+    if mount_metadata_if_present(fs::metadata(unreadable_root))?.is_none() {
-+        if let Some(first_missing_component) = find_first_non_existent_component(unreadable_root)?
-             && is_within_allowed_write_paths(&first_missing_component, allowed_write_paths)
-         {
-             append_missing_empty_file_bind_data_args(
-@@ -1444,7 +1444,7 @@ fn append_unreadable_root_args(
+             let target = if missing.file_name().is_some_and(is_protected_metadata_name) {
+                 SyntheticMountTarget::missing_empty_directory(&missing)
+@@ -1761,7 +1761,7 @@ fn mask_denial(
 
  fn validate_unreadable_root(unreadable_root: &Path, allowed_write_paths: &[PathBuf]) -> Result<()> {
      if let Some(symlink) =
@@ -61,7 +50,7 @@ index c093edadef2ec16e79617db2793069168f9f0770..4ac6e984f50a71ae0f06aaea072efd0e
      {
          /*
           * Deny-read masks must fail closed when the protected path crosses a
-@@ -1519,21 +1519,35 @@ enum EmptyProtectedMetadataPath {
+@@ -1839,21 +1839,35 @@ enum EmptyProtectedMetadataPath {
      Directory(Metadata),
  }
 
@@ -103,7 +92,7 @@ index c093edadef2ec16e79617db2793069168f9f0770..4ac6e984f50a71ae0f06aaea072efd0e
  }
 
  fn directory_is_empty(path: &Path) -> bool {
-@@ -1546,7 +1560,7 @@ fn directory_is_empty(path: &Path) -> bool {
+@@ -1866,7 +1880,7 @@ fn directory_is_empty(path: &Path) -> bool {
  fn first_writable_symlink_component_in_path(
      target_path: &Path,
      allowed_write_paths: &[PathBuf],
@@ -112,7 +101,7 @@ index c093edadef2ec16e79617db2793069168f9f0770..4ac6e984f50a71ae0f06aaea072efd0e
      /*
       * Walk the logical path and report the first symlink component that lives
       * under a writable root. These symlinks are mutable from inside the sandbox,
-@@ -1571,26 +1585,25 @@ fn first_writable_symlink_component_in_path(
+@@ -1891,26 +1905,25 @@ fn first_writable_symlink_component_in_path(
              Component::Prefix(_) => continue,
          }
 
@@ -144,7 +133,7 @@ index c093edadef2ec16e79617db2793069168f9f0770..4ac6e984f50a71ae0f06aaea072efd0e
      let mut current = PathBuf::new();
 
      for component in target_path.components() {
-@@ -1609,12 +1622,12 @@ fn find_first_non_existent_component(target_path: &Path) -> Option<PathBuf> {
+@@ -1929,12 +1942,12 @@ fn find_first_non_existent_component(target_path: &Path) -> Option<PathBuf> {
              Component::Prefix(_) => continue,
          }
 
@@ -161,10 +150,10 @@ index c093edadef2ec16e79617db2793069168f9f0770..4ac6e984f50a71ae0f06aaea072efd0e
 
  #[cfg(test)]
 diff --git a/codex-rs/linux-sandbox/src/bwrap_tests.rs b/codex-rs/linux-sandbox/src/bwrap_tests.rs
-index 7ed5c8f16ee82b6dbbcaaa2f91e81bb4ac6238b7..e3f4eed6b845ee61f28dfe33c11988093f3239d6 100644
+index 44d6b74a4df6d29a9ba1220baf086abc81254ada..151116379c1b176a14fafa89ae740ac3ba7091e4 100644
 --- a/codex-rs/linux-sandbox/src/bwrap_tests.rs
 +++ b/codex-rs/linux-sandbox/src/bwrap_tests.rs
-@@ -577,6 +577,48 @@ fn registry_protection_precedes_denied_parent_mask() {
+@@ -585,6 +585,48 @@ fn registry_protection_precedes_denied_parent_mask() {
      );
  }
 
@@ -214,7 +203,7 @@ index 7ed5c8f16ee82b6dbbcaaa2f91e81bb4ac6238b7..e3f4eed6b845ee61f28dfe33c1198809
  fn missing_read_only_subpath_uses_empty_file_bind_data() {
      let temp_dir = TempDir::new().expect("temp dir");
 diff --git a/codex-rs/linux-sandbox/src/linux_run_main.rs b/codex-rs/linux-sandbox/src/linux_run_main.rs
-index 8f78cb2f1360efdb0b5d680d61bab2c4366f54ff..83e171dbe2214f3f1e54c2f836fa469e39212587 100644
+index b1e9ea9ed0c07b29e59603421ec004df3e753fc9..23bebac175d9f9ef0669b216e3aa457c72d59b8b 100644
 --- a/codex-rs/linux-sandbox/src/linux_run_main.rs
 +++ b/codex-rs/linux-sandbox/src/linux_run_main.rs
 @@ -4,7 +4,9 @@ use std::fmt;
@@ -227,82 +216,19 @@ index 8f78cb2f1360efdb0b5d680d61bab2c4366f54ff..83e171dbe2214f3f1e54c2f836fa469e
  use std::os::fd::AsRawFd;
  use std::os::fd::FromRawFd;
  use std::os::unix::ffi::OsStrExt;
-@@ -1358,7 +1360,19 @@ fn cleanup_synthetic_mount_targets(targets: &[SyntheticMountTargetRegistration])
-             if synthetic_mount_marker_dir_has_active_process(&target.marker_dir) {
-                 continue;
-             }
--            remove_synthetic_mount_target(&target.target);
-+            // The child was already reaped. Preserve its status even if stderr
-+            // is closed. Paths and OS error messages can contain keywords that
-+            // is_likely_sandbox_denied would mistake for a command denial.
-+            if let Err(err) = remove_synthetic_mount_target(&target.target) {
-+                let reason = match err.raw_os_error() {
-+                    Some(errno) => format!("errno {errno}"),
-+                    None => format!("{:?}", err.kind()),
-+                };
-+                let _ = writeln!(
-+                    io::stderr(),
-+                    "warning: bubblewrap cleanup after child exit failed for a synthetic mount target ({reason})"
-+                );
-+            }
-             match fs::remove_dir(&target.marker_dir) {
-                 Ok(()) => {}
-                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-@@ -1372,37 +1386,24 @@ fn cleanup_synthetic_mount_targets(targets: &[SyntheticMountTargetRegistration])
-     });
- }
-
--fn remove_synthetic_mount_target(target: &crate::bwrap::SyntheticMountTarget) {
-+fn remove_synthetic_mount_target(target: &crate::bwrap::SyntheticMountTarget) -> io::Result<()> {
-     let path = target.path();
-     let metadata = match fs::symlink_metadata(path) {
-         Ok(metadata) => metadata,
--        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
--        Err(err) => panic!(
--            "failed to inspect synthetic bubblewrap mount target {}: {err}",
--            path.display()
--        ),
-+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-+        Err(err) => return Err(err),
-     };
-     if !target.should_remove_after_bwrap(&metadata) {
--        return;
-+        return Ok(());
-     }
--    match target.kind() {
--        crate::bwrap::SyntheticMountTargetKind::EmptyFile => match fs::remove_file(path) {
--            Ok(()) => {}
--            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
--            Err(err) => panic!(
--                "failed to remove synthetic bubblewrap mount target {}: {err}",
--                path.display()
--            ),
--        },
--        crate::bwrap::SyntheticMountTargetKind::EmptyDirectory => match fs::remove_dir(path) {
--            Ok(()) => {}
--            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
--            Err(err) if err.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
--            Err(err) => panic!(
--                "failed to remove synthetic bubblewrap mount target {}: {err}",
--                path.display()
--            ),
--        },
-+    let result = match target.kind() {
-+        crate::bwrap::SyntheticMountTargetKind::EmptyFile => fs::remove_file(path),
-+        crate::bwrap::SyntheticMountTargetKind::EmptyDirectory => fs::remove_dir(path),
-+    };
-+    match result {
-+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-+        Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
-+        other => other,
-     }
- }
-
+@@ -47,7 +49,6 @@ use codex_protocol::protocol::NetworkSandboxPolicy;
+ use codex_sandboxing::linux::CODEX_LINUX_SANDBOX_ARG0;
+ use rustix::fs::Mode;
+ use rustix::fs::OFlags;
+-use std::io;
+ use std::os::unix::fs::DirBuilderExt;
+ use std::os::unix::fs::OpenOptionsExt;
+ use std::sync::Arc;
 diff --git a/codex-rs/linux-sandbox/src/linux_run_main_tests.rs b/codex-rs/linux-sandbox/src/linux_run_main_tests.rs
-index fea26fc9d436a5468c279240eab76ee0e7cf13fd..809c72c160e2d67459b4a7b60bfe3d1237ac84c4 100644
+index 6df3db63c8bcade3307b464200729f0ea17bb99f..bb353a95a8c9f3490588943bf508080c5a0baa39 100644
 --- a/codex-rs/linux-sandbox/src/linux_run_main_tests.rs
 +++ b/codex-rs/linux-sandbox/src/linux_run_main_tests.rs
-@@ -405,6 +405,99 @@ fn cleanup_synthetic_mount_targets_removes_only_empty_mount_targets() {
+@@ -409,6 +409,99 @@ fn cleanup_synthetic_mount_targets_removes_only_empty_mount_targets() {
      assert!(!missing_file.exists());
  }
 

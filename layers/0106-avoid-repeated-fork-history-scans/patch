@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 2f08c0b95c9554b31e233435ad23c3aa08ab68f9..9611429398227214d371c1d2b2ff57421d7724ce 100644
+index 92104a1d2a421aa328ab08e894a2c7325b25070a..a044fe4f2c5950e60d924052a35a8a63243b8d5e 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -6212,6 +6212,7 @@ impl ThreadRequestProcessor {
+@@ -6240,6 +6240,7 @@ impl ThreadRequestProcessor {
                          stored_thread,
                          prepared_model_context,
                          include_turns,
@@ -10,7 +10,7 @@ index 2f08c0b95c9554b31e233435ad23c3aa08ab68f9..9611429398227214d371c1d2b2ff5742
                      ),
                  )
                  .await?;
-@@ -7615,6 +7616,7 @@ impl ThreadRequestProcessor {
+@@ -7643,6 +7644,7 @@ impl ThreadRequestProcessor {
              stored_thread,
              prepared_model_context,
              /*include_turns*/ true,
@@ -18,7 +18,7 @@ index 2f08c0b95c9554b31e233435ad23c3aa08ab68f9..9611429398227214d371c1d2b2ff5742
          )
          .await
      }
-@@ -7624,8 +7626,22 @@ impl ThreadRequestProcessor {
+@@ -7652,8 +7654,22 @@ impl ThreadRequestProcessor {
          stored_thread: StoredThread,
          prepared_model_context: Option<ResumedHistory>,
          include_turns: bool,
@@ -42,10 +42,10 @@ index 2f08c0b95c9554b31e233435ad23c3aa08ab68f9..9611429398227214d371c1d2b2ff5742
              && matches!(stored_thread.history_mode, ThreadHistoryMode::Legacy)
              && if let Some(store) = self
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 2c3073e382ddf084a21aaa45488de5ab21f9be1b..a45f028cd62f511ada0e94787a4a5ef7ae18437e 100644
+index 3c337f7126afca71f91bf6c0ffa54e65bdefe56c..3de0d193ec176801f89d6d0681f9652311bab80a 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -75,6 +75,7 @@ use std::collections::HashMap;
+@@ -80,6 +80,7 @@ use std::collections::HashMap;
  use std::collections::HashSet;
  use std::collections::hash_map::Entry;
  use std::future::Future;
@@ -53,7 +53,7 @@ index 2c3073e382ddf084a21aaa45488de5ab21f9be1b..a45f028cd62f511ada0e94787a4a5ef7
  use std::path::PathBuf;
  use std::pin::Pin;
  use std::sync::Arc;
-@@ -516,6 +517,15 @@ impl LocalThreadStore {
+@@ -521,6 +522,15 @@ impl LocalThreadStore {
 
      /// Returns whether the projected visible history can satisfy paginated reads.
      pub async fn has_history_projection(&self, thread_id: ThreadId) -> ThreadStoreResult<bool> {
@@ -69,7 +69,7 @@ index 2c3073e382ddf084a21aaa45488de5ab21f9be1b..a45f028cd62f511ada0e94787a4a5ef7
          let Some(resolved) =
              thread_rollout_resolver::resolve_current_including_archived(self, thread_id).await?
          else {
-@@ -579,7 +589,22 @@ impl LocalThreadStore {
+@@ -584,7 +594,22 @@ impl LocalThreadStore {
              "has_history_projection",
          )
          .await?;
@@ -93,14 +93,17 @@ index 2c3073e382ddf084a21aaa45488de5ab21f9be1b..a45f028cd62f511ada0e94787a4a5ef7
          // A complete turn can contain only tool or reasoning items, so its display summary
          // may legitimately be empty. Completeness comes from the durable projection boundary.
          Ok(true)
-@@ -1569,11 +1594,20 @@ impl LocalThreadStore {
+@@ -1583,7 +1608,7 @@ impl LocalThreadStore {
 
      /// Lists projection-backed turns without enabling app-server routing yet.
      pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
 -        self.await_automatic_rollout_migration(params.thread_id)
 +        self.await_automatic_rollout_migration_for_history_page(params.thread_id)
              .await?;
-         thread_history::list_turns(self, params).await
+         thread_history::list_turns(self, params, thread_history::TurnReadOptions::default()).await
+     }
+@@ -1605,6 +1630,15 @@ impl LocalThreadStore {
+         thread_history::list_turns(self, params, options).await
      }
 
 +    /// Prepares migration and the history index used by Paginated resume cursors.
@@ -115,7 +118,7 @@ index 2c3073e382ddf084a21aaa45488de5ab21f9be1b..a45f028cd62f511ada0e94787a4a5ef7
      /// Read indexed segmented legacy turns without changing the legacy cursor.
      pub async fn list_segmented_legacy_turns(
          &self,
-@@ -1868,6 +1902,12 @@ impl ThreadStore for LocalThreadStore {
+@@ -1917,6 +1951,12 @@ impl ThreadStore for LocalThreadStore {
 
      fn read_thread(&self, params: ReadThreadParams) -> ThreadStoreFuture<'_, StoredThread> {
          Box::pin(async move {
@@ -129,10 +132,10 @@ index 2c3073e382ddf084a21aaa45488de5ab21f9be1b..a45f028cd62f511ada0e94787a4a5ef7
                  .await?;
              read_thread::read_thread(self, params).await
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index 208a271d11a9c190966bffafe4b249c1d6219f95..33ebca09975be53a5f5686cf406e0b9e6f4f0273 100644
+index 81e50407be38a3aaa8121b9ff2f7a1ed6f7b525c..98d176238994d58537f937bd3dd05c91d78c74b7 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
-@@ -2354,9 +2354,23 @@ async fn resolve_path_iteratively(
+@@ -2377,9 +2377,23 @@ async fn resolve_path_iteratively(
  }
 
  pub(super) async fn read_rollout_head(path: &Path) -> ThreadStoreResult<RolloutHead> {
@@ -156,7 +159,7 @@ index 208a271d11a9c190966bffafe4b249c1d6219f95..33ebca09975be53a5f5686cf406e0b9e
      let first = next_rollout_line(&mut reader)
          .await?
          .ok_or_else(|| malformed_lineage(ThreadId::default(), "source rollout is empty"))?;
-@@ -2396,6 +2410,16 @@ pub(super) async fn read_rollout_head(path: &Path) -> ThreadStoreResult<RolloutH
+@@ -2419,6 +2433,16 @@ pub(super) async fn read_rollout_head(path: &Path) -> ThreadStoreResult<RolloutH
              };
              (Some((ordinal, reference)), ordinal, has_local_history)
          }
@@ -1304,10 +1307,10 @@ index 011db4cb4442f2bfde1b77c8abd021f7844d34ff..c089bf2cef68b56c5b65b00f2181e75f
  #[tokio::test]
  async fn cached_startup_inspection_detects_in_place_edits_and_replacements() {
 diff --git a/codex-rs/thread-store/src/local/rollout_migration_tests.rs b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-index ee676236942927d5210814c10dfc820f7c61657f..8b82f45d33c936553a2c1bc42380d5743096b177 100644
+index c96252caec5532e8d00fac07b36ef3f9974ec7f0..277897740a5306045f035ed2041174bbb55f3152 100644
 --- a/codex-rs/thread-store/src/local/rollout_migration_tests.rs
 +++ b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-@@ -3548,6 +3548,272 @@ async fn automatic_migration_rewrites_reference_behind_native_history_base() {
+@@ -3558,6 +3558,272 @@ async fn automatic_migration_rewrites_reference_behind_native_history_base() {
      );
  }
 
@@ -1581,13 +1584,13 @@ index ee676236942927d5210814c10dfc820f7c61657f..8b82f45d33c936553a2c1bc42380d574
  async fn migration_rewrites_a_legacy_reference_after_a_native_history_base() {
      let home = TempDir::new().expect("create Codex home");
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index a1962dd33f7d4dd324bb028861c273803eac833a..820a8e4d0258be6edb28144aaccd6b90e2d3874a 100644
+index d73f3ebb04fec4c065a318a0f0d25b2f6d06bc2b..d8fb15f797f050251f3a827a995c69f4b37af005 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -55,10 +55,72 @@ pub(super) use turn_lookup::find_projected_turn;
+@@ -57,10 +57,72 @@ pub(super) use turn_lookup::find_projected_turn;
  pub(super) use turn_lookup::find_source_turn;
  pub(super) use turn_lookup::find_visible_turn;
- pub(super) use turn_lookup::first_user_preview;
+ pub(super) use turn_lookup::first_message_preview;
 +pub(super) use uncertified_items::PreparedNativeLineageScan;
  pub(super) use uncertified_items::UncertifiedItemScan;
 +pub(super) use uncertified_items::has_current_cached_native_lineage;
@@ -1658,10 +1661,10 @@ index a1962dd33f7d4dd324bb028861c273803eac833a..820a8e4d0258be6edb28144aaccd6b90
  static LEAF_TRANSACTION_TIMINGS: std::sync::LazyLock<
      std::sync::Mutex<std::collections::HashMap<String, Vec<std::time::Duration>>>,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index c4eba070170143ca3ab199714c5cfe708e3d9f28..13f5b3d3870fc4def44d2f2d8af7f0489170741b 100644
+index 2322531dd99a1a5fed891ff10f02d62734d40820..447ecf144f4aca3817fcc2ef4e3e1b4f851743d9 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -1135,6 +1135,2738 @@ async fn verified_source_scan_survives_store_restart_and_root_append() {
+@@ -1142,6 +1142,2738 @@ async fn verified_source_scan_survives_store_restart_and_root_append() {
      assert_eq!(item_ids(&page), ["late", "item-347"]);
  }
 

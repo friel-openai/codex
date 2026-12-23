@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 67cdbebcf54a483c4aada6802faa77bccb0adce9..68aac24fd35f8ef6489c04e137377b7705dc4eec 100644
+index f63d3f23986f288102206b039a2b772f82032447..eed69bda967bb444b78208d1aaab448cbea5711a 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -14143,7 +14143,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -14146,7 +14146,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
              .contains("pending delivery")
      );
      drop(pending_submission);
@@ -11,7 +11,7 @@ index 67cdbebcf54a483c4aada6802faa77bccb0adce9..68aac24fd35f8ef6489c04e137377b77
          InterAgentCommunication::new(
              AgentPath::root(),
              AgentPath::root(),
-@@ -14152,7 +14152,11 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -14155,7 +14155,11 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
              false,
          )
      });
@@ -24,7 +24,7 @@ index 67cdbebcf54a483c4aada6802faa77bccb0adce9..68aac24fd35f8ef6489c04e137377b77
          original_control
              .send_inter_agent_communication(
                  original.thread_id,
-@@ -14192,6 +14196,18 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -14195,6 +14199,18 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
              .map(|message| crate::session::TurnInput::InterAgentCommunication(message.into()))
              .collect::<Vec<_>>()
      );
@@ -43,7 +43,7 @@ index 67cdbebcf54a483c4aada6802faa77bccb0adce9..68aac24fd35f8ef6489c04e137377b77
      // Ownership transfer must preserve an already-retained instruction snapshot;
      // ordinary residency eviction does not capture applied instructions itself.
      original_control
-@@ -14220,7 +14236,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -14223,7 +14239,7 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
      drop(reserved);
      drop(membership);
      assert_thread_not_loaded(&harness.manager, child.thread_id).await;
@@ -52,7 +52,7 @@ index 67cdbebcf54a483c4aada6802faa77bccb0adce9..68aac24fd35f8ef6489c04e137377b77
          messages[0].clone(),
          messages[1].clone(),
          InterAgentCommunication::new(
-@@ -14239,7 +14255,11 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -14242,7 +14258,11 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
              false,
          ),
      ];
@@ -65,7 +65,7 @@ index 67cdbebcf54a483c4aada6802faa77bccb0adce9..68aac24fd35f8ef6489c04e137377b77
          original_control
              .send_inter_agent_communication(
                  child.thread_id,
-@@ -14278,10 +14298,17 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -14281,10 +14301,17 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
              .mailboxes
              .take(child.thread_id, |_| true),
          retained_messages

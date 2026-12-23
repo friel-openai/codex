@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 11f405c984287ffc7a8db363c3d84136500cdbe4..fb3defda951e6edebad27d41cb264a4cd2f5ecf1 100644
+index 62c95612c1dafdf241fdfd34e0b7526610b5bb87..c67a11e3667f952b496aa1f36541efd5f37c8ca3 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -304,14 +304,12 @@ async fn stale_step_exposes_the_original_rejection_only_for_its_named_worker() {
+@@ -331,14 +331,12 @@ async fn stale_step_exposes_the_original_rejection_only_for_its_named_worker() {
          .await
          .expect("connection timeout")
          .expect("connection");
@@ -21,7 +21,7 @@ index 11f405c984287ffc7a8db363c3d84136500cdbe4..fb3defda951e6edebad27d41cb264a4c
      let mut verified = TurnEnvironment::new(
          selected,
          EnvironmentConfigOrigin::Thread,
-@@ -324,7 +322,7 @@ async fn stale_step_exposes_the_original_rejection_only_for_its_named_worker() {
+@@ -351,7 +349,7 @@ async fn stale_step_exposes_the_original_rejection_only_for_its_named_worker() {
      ));
      let step = TurnEnvironmentState::Ready(verified);
      assert_eq!(step.rejection_for_verification(id), None);

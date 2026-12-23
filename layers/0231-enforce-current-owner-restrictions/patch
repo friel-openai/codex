@@ -135,10 +135,10 @@ index 366bd23df49bbaf8ab01c64fe393374f31fc525c..cb84c014664c2b9d54ef74e934d70cd1
              restricted.spawn_environment_ids = Some(vec!["local".into(), "worker".into()]);
              assert_eq!(resume(&restricted), resume(&child));
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 7ddaaab2e353dcd79b882e134def8b2ae931e430..d3105b9744d739ce27044dfdc42c77e9db207257 100644
+index 550ac07665fd18da5dfa5440bd873d572cdaf0b1..376482fdbd7234fc9a709eb3a61623d8bf4d4ebe 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -2895,16 +2895,7 @@ async fn mixed_cold_resume_tracks_target_registration_at_capture(
+@@ -2921,16 +2921,7 @@ async fn mixed_cold_resume_tracks_target_registration_at_capture(
          ));
      }
      let expected = selections.clone();
@@ -171,10 +171,10 @@ index 1c9efe90517c7a7b4d16f431398c0a2e15a353a5..e3c4293d5a6c566502bcc3e48630900f
                  turn_started("unfinished"),
                  user_message("unfinished-history-marker"),
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 3cc09d724f86543516b1af97cc1e830bfb0278e2..1fbbc5ad4eadbcd5caf89793e69fbfafde197d7c 100644
+index 7b9f82036b385416dde67407a27c697461b50672..5ccc1b58eebf5d730cbe551a58237c737be82c4b 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
-@@ -773,6 +773,26 @@ pub(crate) struct StartupEnvironmentDiscovery {
+@@ -771,6 +771,26 @@ pub(crate) struct StartupEnvironmentDiscovery {
      pub(crate) secondary_capture_pause: Option<Arc<SecondaryCapturePause>>,
  }
 
@@ -201,7 +201,7 @@ index 3cc09d724f86543516b1af97cc1e830bfb0278e2..1fbbc5ad4eadbcd5caf89793e69fbfaf
  /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
  struct InheritedThreadInstructions(Instructions);
 
-@@ -3310,17 +3330,10 @@ impl ThreadManager {
+@@ -3307,17 +3327,10 @@ impl ThreadManager {
              }
              options
                  .thread_extension_init

@@ -262,7 +262,7 @@ index 7bae14c4657a346d6443d3b9ca7b98a606fde133..62d8b4362292127a9cbfe521e1e988ad
          } else {
              reservation.commit(agent_metadata.clone());
 diff --git a/codex-rs/core/src/agent/control/spawn.rs b/codex-rs/core/src/agent/control/spawn.rs
-index 0da230aa8ad6c51253d5a3b44c3fa16b3f5f8733..d38102424e7f9828c35bb11219391ef2026f1c6a 100644
+index 1f04f751091bb749729579a5c167e2ec8094426b..ebb8ecd53e78fc7afeb5432db6ec2f7fa72559d8 100644
 --- a/codex-rs/core/src/agent/control/spawn.rs
 +++ b/codex-rs/core/src/agent/control/spawn.rs
 @@ -6,8 +6,8 @@ use super::spawn_telemetry::record_spawn_success;
@@ -319,7 +319,7 @@ index 0da230aa8ad6c51253d5a3b44c3fa16b3f5f8733..d38102424e7f9828c35bb11219391ef2
                  inherited_thread_state: Default::default(),
              })
              .await
-@@ -1168,6 +1160,22 @@ impl LocalAgentControl {
+@@ -1153,6 +1145,22 @@ impl LocalAgentControl {
          history: &[RolloutItem],
          session_id: SessionId,
      ) -> CodexResult<()> {
@@ -342,7 +342,7 @@ index 0da230aa8ad6c51253d5a3b44c3fa16b3f5f8733..d38102424e7f9828c35bb11219391ef2
          let meta = history
              .iter()
              .find_map(|item| match item {
-@@ -1175,11 +1183,30 @@ impl LocalAgentControl {
+@@ -1160,11 +1168,30 @@ impl LocalAgentControl {
                  _ => None,
              })
              .ok_or(CodexErr::ThreadNotFound(thread_id))?;
@@ -498,10 +498,10 @@ index 7c3e075b54797ff4933153dcd848043110f110a6..bb46db523eb393a8f40aac012e3f6cb1
  }
 
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 939a42ec7ca6d02415438f922fabe7cf8a80ed56..edd9ef9134ee371492508d8bd1d98b2cb6da3feb 100644
+index b5bde51406af24066f3bb6dd66d6e53a584acd4b..4cdab21f92aab1baff88a20cbd5bf3e532e1c42a 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
-@@ -9467,15 +9467,10 @@ async fn resume_thread_subagent_restores_stored_metadata() {
+@@ -9470,15 +9470,10 @@ async fn resume_thread_subagent_restores_stored_metadata() {
  #[tokio::test]
  async fn resume_agent_from_rollout_reads_archived_rollout_path() {
      let harness = AgentControlHarness::new().await;
@@ -745,10 +745,10 @@ index c8385c51e8ffb5161a1a899dd960f6bb984e5eec..6dc760a3d14e6b89e21b95b3dc5c59ba
  fn transferred_lifecycle_preserves_completion_watcher_registration() {
      let original_registry = Arc::new(AgentRegistry::default());
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 52f1b927d5e2f61279eddd8aee1738acc20f515c..20ca1e6d1b89c469c6defeb94951c68da58fec5b 100644
+index b021ff3e40decfed7712cae29cb9477ddfc0dcf5..13d95ab5cad3af61900171db4fd9b78594651353 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -294,9 +294,28 @@ impl SessionConfiguration {
+@@ -296,9 +296,28 @@ impl SessionConfiguration {
              .materialize_project_roots_with_workspace_roots(&workspace_roots)
      }
 
@@ -777,7 +777,7 @@ index 52f1b927d5e2f61279eddd8aee1738acc20f515c..20ca1e6d1b89c469c6defeb94951c68d
      ) -> PermissionProfile {
          ThreadEnvironments::default_config_for(environments)
              .map(|config| {
-@@ -306,7 +325,10 @@ impl SessionConfiguration {
+@@ -308,7 +327,10 @@ impl SessionConfiguration {
                      .clone()
                      .materialize_project_roots_with_path_uris(&config.workspace_roots)
              })
@@ -789,7 +789,7 @@ index 52f1b927d5e2f61279eddd8aee1738acc20f515c..20ca1e6d1b89c469c6defeb94951c68d
      }
 
      pub(super) fn active_permission_profile(&self) -> Option<ActivePermissionProfile> {
-@@ -341,8 +363,7 @@ impl SessionConfiguration {
+@@ -343,8 +365,7 @@ impl SessionConfiguration {
          &self,
          environment_selections: Vec<TurnEnvironmentSelection>,
      ) -> ThreadConfigSnapshot {
@@ -799,7 +799,7 @@ index 52f1b927d5e2f61279eddd8aee1738acc20f515c..20ca1e6d1b89c469c6defeb94951c68d
          // TODO(anp): Render each selected environment's effective permissions in the thread summary.
          let permission_profile = ThreadEnvironments::default_config_for(&environment_selections)
              .map(|config| config.permission_profile.clone())
-@@ -354,7 +375,8 @@ impl SessionConfiguration {
+@@ -356,7 +377,8 @@ impl SessionConfiguration {
              service_tier: self.step_settings.service_tier.clone(),
              approval_policy: self.step_settings.approval_policy.value(),
              approvals_reviewer: self.step_settings.approvals_reviewer,
@@ -809,7 +809,7 @@ index 52f1b927d5e2f61279eddd8aee1738acc20f515c..20ca1e6d1b89c469c6defeb94951c68d
              full_access: codex_protocol::protocol::has_full_access(
                  self.step_settings.approval_policy.value(),
                  &self.permission_profile(),
-@@ -410,6 +432,7 @@ impl SessionConfiguration {
+@@ -412,6 +434,7 @@ impl SessionConfiguration {
              TurnEnvironmentSelections::new(self.legacy_fallback_cwd.clone(), environments),
          );
          environments.implicit_selection = self.implicit_environment_selection;
@@ -817,7 +817,7 @@ index 52f1b927d5e2f61279eddd8aee1738acc20f515c..20ca1e6d1b89c469c6defeb94951c68d
          ThreadSettingsSnapshot {
              spawn_environment_ids: self
                  .original_config_do_not_use
-@@ -424,7 +447,9 @@ impl SessionConfiguration {
+@@ -426,7 +449,9 @@ impl SessionConfiguration {
              requested_approvals_reviewer: self
                  .original_config_do_not_use
                  .requested_approvals_reviewer,
@@ -828,7 +828,7 @@ index 52f1b927d5e2f61279eddd8aee1738acc20f515c..20ca1e6d1b89c469c6defeb94951c68d
              // Resume must re-resolve a named fallback's read restrictions. Built-in
              // fallbacks have no custom rules and can retain their saved policy.
              active_permission_profile: self.active_permission_profile().or_else(|| {
-@@ -442,9 +467,7 @@ impl SessionConfiguration {
+@@ -444,9 +469,7 @@ impl SessionConfiguration {
              disabled_plugin_ids: self.disabled_plugin_ids.clone(),
              guardian_retention: self.guardian_retention,
              environments: Some(environments),
@@ -840,10 +840,10 @@ index 52f1b927d5e2f61279eddd8aee1738acc20f515c..20ca1e6d1b89c469c6defeb94951c68d
                  self.permission_profile_state
                      .profile_workspace_roots()
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 0610b6cfc91432de9c726a91f4566805b47563ea..2077bce8a81a71165e1ac5353026d43bdc03f985 100644
+index ee7af7a21ff8da5d96a21ab88e28b8e7be014563..e4f3a3e0a45958d16fdf3cd888dc2f295c4bf61f 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -8460,6 +8460,39 @@ async fn session_configuration_apply_client_metadata_preserves_permissions() {
+@@ -8466,6 +8466,39 @@ async fn session_configuration_apply_client_metadata_preserves_permissions() {
      );
  }
 

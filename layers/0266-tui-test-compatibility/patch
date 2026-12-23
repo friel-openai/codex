@@ -11,10 +11,10 @@ index ef2a61bf201dca4633c0171abae64a4c98c3490b..532d02dadd60e2f4d5e3cc2dfda66163
          crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
          ReconnectPresentation::Conversation,
 diff --git a/codex-rs/tui/src/app_server_session.rs b/codex-rs/tui/src/app_server_session.rs
-index bd2aa10d00c6f24157100e736cef8236cedc0671..8fd2d36b61c06ca79af64145f7c06af4e0a82e77 100644
+index 589f464aa78e37b3eb66912d284f0e20ff117dec..b4a3289a2e60552cb0485d34cf3736fe8a46baf3 100644
 --- a/codex-rs/tui/src/app_server_session.rs
 +++ b/codex-rs/tui/src/app_server_session.rs
-@@ -4283,12 +4283,12 @@ model = "gpt-5.1-codex"
+@@ -4299,12 +4299,12 @@ model = "gpt-5.1-codex"
              .collect()
      }
 
@@ -29,7 +29,7 @@ index bd2aa10d00c6f24157100e736cef8236cedc0671..8fd2d36b61c06ca79af64145f7c06af4
              /*timeout*/ None,
              AppEventSender::new(tx),
          );
-@@ -4318,19 +4318,22 @@ model = "gpt-5.1-codex"
+@@ -4334,19 +4334,22 @@ model = "gpt-5.1-codex"
          let codex_home = tempfile::tempdir().expect("tempdir");
          write_custom_alias_config(codex_home.path(), FIRST_ALIAS);
          let config = build_config(&codex_home).await;

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/turn.rs b/codex-rs/core/src/session/turn.rs
-index ffdfb90cb1ea480683717c22c1e74a0133841161..5ab8a1fda755967f6f38699e8724a35d9115562a 100644
+index b4f2855b4a28218dad3d01824ddc48ad1311a489..08b4e302a05ca141c8f75035de19248dcfddc7af 100644
 --- a/codex-rs/core/src/session/turn.rs
 +++ b/codex-rs/core/src/session/turn.rs
-@@ -1532,7 +1532,18 @@ pub(crate) async fn run_turn(
+@@ -1574,7 +1574,18 @@ pub(crate) async fn run_turn(
                      .await;
                  sess.track_turn_codex_error(turn_context.as_ref(), &e);
                  let mut error_event = terminal_error_event(&e, /*message_prefix*/ None);
@@ -22,7 +22,7 @@ index ffdfb90cb1ea480683717c22c1e74a0133841161..5ab8a1fda755967f6f38699e8724a35d
                      error_event.message.push_str(
                          " Please shorten the recordings or send fewer recordings together.",
                      );
-@@ -1589,6 +1600,44 @@ async fn wait_for_retained_prompt(
+@@ -1631,6 +1642,44 @@ async fn wait_for_retained_prompt(
      Ok(resume)
  }
 
@@ -68,10 +68,10 @@ index ffdfb90cb1ea480683717c22c1e74a0133841161..5ab8a1fda755967f6f38699e8724a35d
  /// budget stops between them. The turn's returned final answer is chosen separately.
  #[derive(Default)]
 diff --git a/codex-rs/core/src/session/turn_tests.rs b/codex-rs/core/src/session/turn_tests.rs
-index 87f527675a2b2d9c4c1639f4929f0fc1ba187c20..043be495b90411df1e399a325bdb24e56098a69b 100644
+index 0814e57da4196b12c9a1a3b8724bf41aed64b80b..50787b12079a88d950df5a30d95c7e51828f3ed8 100644
 --- a/codex-rs/core/src/session/turn_tests.rs
 +++ b/codex-rs/core/src/session/turn_tests.rs
-@@ -20,6 +20,61 @@ use pretty_assertions::assert_eq;
+@@ -21,6 +21,61 @@ use pretty_assertions::assert_eq;
  use std::sync::Arc;
  use tracing_subscriber::prelude::*;
 

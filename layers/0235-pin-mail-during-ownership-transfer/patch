@@ -112,7 +112,7 @@ index 0000000000000000000000000000000000000000..612bdb5744171a4a4e717d49742c4dba
 +    Ok(())
 +}
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 68aac24fd35f8ef6489c04e137377b7705dc4eec..6cc97c359d6de2b6108ebabb690796d4f9403588 100644
+index eed69bda967bb444b78208d1aaab448cbea5711a..061a093b16e433d4d97726b35c2e555d1420e5de 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -174,6 +174,9 @@ use toml::Value as TomlValue;
@@ -126,7 +126,7 @@ index 68aac24fd35f8ef6489c04e137377b7705dc4eec..6cc97c359d6de2b6108ebabb690796d4
      async fn resume_agent_from_rollout(
          &self,
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index 4fc800dbd3968b1da29dfab247b108b8e77ec86f..39d51c8baead6d662f50c2891e45f8c03da686f3 100644
+index 2646ae75f9d83b9f32509e0547a16848060c4b35..4d975b714c94eef84fe6c22bf1c5fda738a341f7 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
 @@ -1014,6 +1014,26 @@ impl CodexThread {
@@ -175,10 +175,10 @@ index 4fc800dbd3968b1da29dfab247b108b8e77ec86f..39d51c8baead6d662f50c2891e45f8c0
                  let through = self
                      .session
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 32720f763883c03008d9d52e21f05a7fde129c43..d7f61fa795f075f521166c4f8c56d817406317ed 100644
+index 881305060db8e68e1ab2f3426a4bb530e308de4b..f46af4858c30ee2411bc6463b83fc4f287736afb 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -1989,13 +1989,24 @@ impl SessionIo {
+@@ -1992,13 +1992,24 @@ impl SessionIo {
          &self,
          request: impl Into<WithTurnExtensionData<TurnInputRequest<ResolvedUserInput>>>,
          mode: TurnInputMode,
@@ -204,7 +204,7 @@ index 32720f763883c03008d9d52e21f05a7fde129c43..d7f61fa795f075f521166c4f8c56d817
          let trace = request.trace.take();
          self.submit_with_id(Box::new(Submission {
              id,
-@@ -2008,7 +2019,7 @@ impl SessionIo {
+@@ -2011,7 +2022,7 @@ impl SessionIo {
              turn_extension_init,
              parent_turn_id: None,
              root_turn_id: None,

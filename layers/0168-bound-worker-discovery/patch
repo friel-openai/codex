@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 95e5582fe226261e700bd7306fd02a904be5584f..0610b6cfc91432de9c726a91f4566805b47563ea 100644
+index b7811b7e877a8d285fad970ca79db5ae611f0fb8..ee7af7a21ff8da5d96a21ab88e28b8e7be014563 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -965,6 +965,136 @@ async fn interrupting_regular_turn_waiting_on_startup_prewarm_emits_turn_aborted
+@@ -970,6 +970,136 @@ async fn interrupting_regular_turn_waiting_on_startup_prewarm_emits_turn_aborted
      assert!(duration_ms.is_some());
  }
 
@@ -140,10 +140,10 @@ index 95e5582fe226261e700bd7306fd02a904be5584f..0610b6cfc91432de9c726a91f4566805
      let thread_id = ThreadId::try_from("00000000-0000-4000-8000-000000000001")
          .expect("test thread id should be valid");
 diff --git a/codex-rs/core/src/tasks/admission.rs b/codex-rs/core/src/tasks/admission.rs
-index 75cffe6d5781afefddde6b64ae9194a772a47cd8..85fd00675ace79fff988b35355de4c7f3423700f 100644
+index a7b7f3ff5bb1fdd0b28a8350e0d4de4902307e8d..acbf32cd5e7b0cee78f3a1a0e53dcf0658d62a46 100644
 --- a/codex-rs/core/src/tasks/admission.rs
 +++ b/codex-rs/core/src/tasks/admission.rs
-@@ -7,12 +7,15 @@ use codex_async_utils::OrCancelExt;
+@@ -7,6 +7,8 @@ use codex_async_utils::OrCancelExt;
  use codex_protocol::error::CodexErr;
  use codex_protocol::error::CodexErrorDetails;
  use codex_protocol::error::Result;
@@ -152,83 +152,11 @@ index 75cffe6d5781afefddde6b64ae9194a772a47cd8..85fd00675ace79fff988b35355de4c7f
  use tokio_util::sync::CancellationToken;
 
  use crate::agent::host::AgentTurnAdmission;
- use crate::agent::host::AgentTurnAdmissionRequest;
- use crate::hook_environment_executor::with_environment_hooks;
- use crate::hook_runtime::record_pending_input;
-+use crate::session::InputQueueEntry;
- use crate::session::SubmittedAdditionalContext;
- use crate::session::TurnInput;
- use crate::session::session::Session;
-@@ -98,12 +101,11 @@ impl Session {
-             .input_queue
-             .take_pending_input_for_turn_state(turn_state)
-             .await;
--        let model_info = context.capture_current_model_info();
-         if abort_reason != Some(&TurnAbortReason::Interrupted) {
-             run_hooks_and_record_input_entries(
-                 self,
-                 context,
--                &model_info,
-+                &context.capture_current_model_info(),
-                 Some(&input),
-                 &pending_input,
-                 PersistContext::Standard,
-@@ -112,8 +114,21 @@ impl Session {
-             return Ok(());
-         }
-
-+        self.record_interrupted_input(context, Some(&input), &pending_input)
-+            .await
-+    }
-+
-+    /// Preserve accepted messages without starting hooks or bypassing a submit hook.
-+    pub(super) async fn record_interrupted_input(
-+        self: &Arc<Self>,
-+        context: &Arc<TurnContext>,
-+        input: Option<&[TurnInput]>,
-+        pending_input: &[InputQueueEntry],
-+    ) -> Result<()> {
-+        let model_info = context.capture_current_model_info();
-         let mut input_error = None;
--        if input.is_empty() {
-+        let mut warned_about_hook = false;
-+        if matches!(input, Some([])) {
-             run_hooks_and_record_input_entries(
-                 self,
-                 context,
-@@ -130,8 +145,8 @@ impl Session {
-         for item in recordable_inputs(
-             self,
-             &model_info,
--            &input,
--            &pending_input,
-+            input.unwrap_or_default(),
-+            pending_input,
-             initial_context.as_deref(),
-         ) {
-             let (item, additional_context) = item?;
-@@ -145,6 +160,16 @@ impl Session {
-                 .execution_mode_for_event(HookEventName::UserPromptSubmit)
-                 .is_some()
-             {
-+                if !warned_about_hook {
-+                    self.send_event(
-+                        context,
-+                        EventMsg::Warning(WarningEvent {
-+                            message: "Interrupted before UserPromptSubmit could inspect queued input. Resubmit any missing messages.".to_string(),
-+                        }),
-+                    )
-+                    .await;
-+                    warned_about_hook = true;
-+                }
-                 if let TurnInput::UserInput { metadata, .. } = item.as_ref()
-                     && let Some(uuid) = metadata.realtime_handoff_id
-                 {
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 5f6dc1c3e88591b59489cd5a1cbf0b673a98cae0..68260e5013a86d6b82393c0c3d13f8b073b46c40 100644
+index d0f98fdea2b7998bffac3d3b5f9e29d6a9c8315a..13d611e27c51eb44016ce59b24bd86808e980d81 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
-@@ -32,13 +32,11 @@ use crate::codex_thread::BackgroundTerminalInfo;
+@@ -32,7 +32,6 @@ use crate::codex_thread::BackgroundTerminalInfo;
  use crate::config::Config;
  use crate::context::ContextualUserFragment;
  use crate::hook_runtime::run_turn_interrupt_hooks;
@@ -236,14 +164,8 @@ index 5f6dc1c3e88591b59489cd5a1cbf0b673a98cae0..68260e5013a86d6b82393c0c3d13f8b0
  use crate::session::SamplingInterrupt;
  use crate::session::TurnInput;
  use crate::session::session::Session;
- use crate::session::turn::McpStartupRequirements;
- use crate::session::turn::RunTurnProviderStartup;
--use crate::session::turn::record_delivered_additional_context;
- use crate::session::turn::run_hooks_and_record_input_entries;
- use crate::session::turn_context::NewTurnContextOptions;
- use crate::session::turn_context::TurnContext;
-@@ -1526,8 +1524,35 @@ impl Session {
-             .await;
+@@ -1372,8 +1371,35 @@ impl Session {
+         }
 
          if reason == TurnAbortReason::Interrupted {
 -            self.record_pending_agent_mail(&task.turn_context, active_turn)

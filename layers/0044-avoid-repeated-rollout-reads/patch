@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/message_processor.rs b/codex-rs/app-server/src/message_processor.rs
-index 07b69e1baee616423ed27701b68fe84e5be81f09..620bfd3f4163a17f52177b2ebdb11d7a3402f94b 100644
+index 572dc143e372f094a2b91f47f5e88f72850085e7..af8928dc62724461e6dd8736311917f4f2b6bea9 100644
 --- a/codex-rs/app-server/src/message_processor.rs
 +++ b/codex-rs/app-server/src/message_processor.rs
-@@ -1186,6 +1186,7 @@ impl MessageProcessor {
+@@ -1187,6 +1187,7 @@ impl MessageProcessor {
              _ => None,
          };
          let serialization_scope = codex_request.serialization_scope();
@@ -10,7 +10,7 @@ index 07b69e1baee616423ed27701b68fe84e5be81f09..620bfd3f4163a17f52177b2ebdb11d7a
          let error_request_id = connection_request_id.clone();
          let rpc_gate = Arc::clone(&session.rpc_gate);
          let processor = Arc::clone(self);
-@@ -1222,7 +1223,8 @@ impl MessageProcessor {
+@@ -1223,7 +1224,8 @@ impl MessageProcessor {
                  }
              }
              .instrument(span),
@@ -21,10 +21,10 @@ index 07b69e1baee616423ed27701b68fe84e5be81f09..620bfd3f4163a17f52177b2ebdb11d7a
          if let Some(scope) = serialization_scope {
              let (key, access) = RequestSerializationQueueKey::from_scope(connection_id, scope);
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index e9bde8a3d26ad2ddcec5785217c9e25bcbf0c393..e1ee03726c9cfc007446b86d9a139e6557857efd 100644
+index a9324fe6329b71d2b9a2e8357f21372da6203be9..32531aa9ed698a23ab316af19b9f8e1e92f1e37a 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4110,17 +4110,25 @@ impl ThreadRequestProcessor {
+@@ -4115,17 +4115,25 @@ impl ThreadRequestProcessor {
              .load_persisted_thread_for_read(thread_id, /*include_turns*/ false)
              .await?;
          let config_snapshot = loaded_thread.configured_snapshot().await;
@@ -58,7 +58,7 @@ index e9bde8a3d26ad2ddcec5785217c9e25bcbf0c393..e1ee03726c9cfc007446b86d9a139e65
              if !include_turns {
                  if let Some(title) = display_thread_title(
                      thread.history_mode,
-@@ -4133,9 +4141,9 @@ impl ThreadRequestProcessor {
+@@ -4138,9 +4146,9 @@ impl ThreadRequestProcessor {
              }
              thread
          } else {
@@ -143,10 +143,10 @@ index b520927c25671ecb23944416e1cea9671748b7fb..18b61b46a2a708dc88a9828c7770b0f0
                  RequestSerializationQueueKey::Thread { thread_id } => Some(thread_id.as_str()),
                  _ => None,
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 9d23ccbf01c46dd794a670047da0cfbd5ea5490b..949cdb1525da0ed503dd63116a9d8c011141962d 100644
+index 0ca6a78912a2ce4655061357b726f2d68999b20c..255d6e09754e0fc6260bececc6d04c72f14adc90 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -1309,6 +1309,16 @@ impl LocalThreadStore {
+@@ -1323,6 +1323,16 @@ impl LocalThreadStore {
          .await
      }
 
@@ -164,10 +164,10 @@ index 9d23ccbf01c46dd794a670047da0cfbd5ea5490b..949cdb1525da0ed503dd63116a9d8c01
      pub async fn list_turns(&self, params: ListTurnsParams) -> ThreadStoreResult<TurnPage> {
          self.await_automatic_rollout_migration(params.thread_id)
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index ce2aa20e7920c8892c14dbbbc6c0982b9b6c3182..31cc11921dfefd0c7fd211741d5c37929ed5a98a 100644
+index 186e2a69930c95e15fb5043a235b8d1e12e34823..04eba1f62059957dc0aa116d71080c46fb6567a4 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -33,6 +33,7 @@ pub(super) use read::list_segmented_legacy_items;
+@@ -35,6 +35,7 @@ pub(super) use read::list_segmented_legacy_items;
  pub(super) use read::list_segmented_legacy_turns;
  pub(super) use read::list_turns;
  pub(super) use read::read_history_head;
@@ -176,10 +176,10 @@ index ce2aa20e7920c8892c14dbbbc6c0982b9b6c3182..31cc11921dfefd0c7fd211741d5c3792
  pub(super) use realtime::list_timeline;
  pub(super) use realtime_stream::has_canonical_realtime_session;
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index f516e1ebf2b86e404285794a6bb75ae43480d79d..ac56c147907f63876c1359eb16a0f9f324fac904 100644
+index 152c71f33ae3d7afccb101670a5ff26930bd1352..61711c143017ad315a414ccfe52d2c7b82a0239c 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -165,6 +165,49 @@ pub(in crate::local) async fn list_turns(
+@@ -168,6 +168,49 @@ pub(in crate::local) async fn list_turns(
      list_turns_from_lineage(store, params, &lineage).await
  }
 
@@ -230,10 +230,10 @@ index f516e1ebf2b86e404285794a6bb75ae43480d79d..ac56c147907f63876c1359eb16a0f9f3
      store: &LocalThreadStore,
      params: ListTurnsParams,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index a74dfdc7cb5a22bdb74568578c6479f0094eaa92..2ddc5f7904fb172f39f4c868128161315db92f14 100644
+index 811b3eb16a478b717fc11cbc4066b762dd931ffa..e23d45a16f314d774018526e5896c863c82b068c 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -3038,6 +3038,27 @@ async fn list_items_update_ordinals_use_selected_rollout_id() {
+@@ -3067,6 +3067,27 @@ async fn list_items_update_ordinals_use_selected_rollout_id() {
 
  #[tokio::test]
  async fn cursors_are_bound_to_the_selected_rollout_generation() {
@@ -261,7 +261,7 @@ index a74dfdc7cb5a22bdb74568578c6479f0094eaa92..2ddc5f7904fb172f39f4c86812816131
      let (home, store, thread_id) = store_with_mode(ThreadHistoryMode::Paginated).await;
      let first_rollout_id = ThreadId::new();
      let second_rollout_id = ThreadId::new();
-@@ -3046,6 +3067,7 @@ async fn cursors_are_bound_to_the_selected_rollout_generation() {
+@@ -3075,6 +3096,7 @@ async fn cursors_are_bound_to_the_selected_rollout_generation() {
      write_rollout(first_path.as_path(), thread_id, /*history_base*/ None);
      write_rollout(second_path.as_path(), thread_id, /*history_base*/ None);
      select_rollout_path(&store, thread_id, first_path).await;
@@ -269,7 +269,7 @@ index a74dfdc7cb5a22bdb74568578c6479f0094eaa92..2ddc5f7904fb172f39f4c86812816131
 
      let db = history_db(&store).await;
      for (rollout_id, prefix) in [(first_rollout_id, "first"), (second_rollout_id, "second")] {
-@@ -3074,6 +3096,7 @@ async fn cursors_are_bound_to_the_selected_rollout_generation() {
+@@ -3103,6 +3125,7 @@ async fn cursors_are_bound_to_the_selected_rollout_generation() {
          }
      }
 
@@ -277,7 +277,7 @@ index a74dfdc7cb5a22bdb74568578c6479f0094eaa92..2ddc5f7904fb172f39f4c86812816131
      let first_turn_page = store
          .list_turns(turn_params(
              thread_id,
-@@ -3252,6 +3275,7 @@ async fn cursors_are_bound_to_the_selected_rollout_generation() {
+@@ -3281,6 +3304,7 @@ async fn cursors_are_bound_to_the_selected_rollout_generation() {
      assert!(matches!(error, ThreadStoreError::InvalidRequest { .. }));
 
      select_rollout_path(&store, thread_id, second_path).await;

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index f2232327afb2262d1e800d263fe8f4ad5856da44..e327b1d6d0189cc4db7731af67daee5d3581d94f 100644
+index 0240ebdce81067c70885b84fb5f7506f88916ef7..e242ec817c920b2cbf2c7b37cfbca65b6140ef7c 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -227,6 +227,7 @@ pub use model_context::parse_model_context_item;
+@@ -256,6 +256,7 @@ pub use model_context::parse_model_context_item;
  pub use persistence_metrics::RolloutPersistenceBatchMeasurement;
  pub use persistence_metrics::RolloutPersistenceTelemetry;
  pub use persistence_metrics::measure_and_filter_rollout_items;
@@ -283,7 +283,7 @@ index 9d337d94e881d766a597835df9c075f85f9ccda3..6220af60c7c63fd260b300b8509fb6e0
  struct DelayedVisibilityStore {
      inner: InMemoryThreadStore,
 diff --git a/codex-rs/thread-store/src/local/live_writer.rs b/codex-rs/thread-store/src/local/live_writer.rs
-index cfe794a2f13cd2ea7d1ffcaa3a1891b476d20c28..630ce3fbe2e7c0e570d0f11ebb40ea5d267b3401 100644
+index 6413244db88d2e745dd912af6c0dfcd1b6986feb..ec44b58803acce921093f2d854343b5f7fd8e4f9 100644
 --- a/codex-rs/thread-store/src/local/live_writer.rs
 +++ b/codex-rs/thread-store/src/local/live_writer.rs
 @@ -38,7 +38,7 @@ pub(super) async fn create_thread(
@@ -295,7 +295,7 @@ index cfe794a2f13cd2ea7d1ffcaa3a1891b476d20c28..630ce3fbe2e7c0e570d0f11ebb40ea5d
      if params.inherited_history_visibility == InheritedHistoryVisibility::ModelContextOnly {
          return Err(ThreadStoreError::Unsupported {
              operation: "model_context_only_inherited_history",
-@@ -99,6 +99,7 @@ pub(super) async fn create_thread(
+@@ -98,6 +98,7 @@ pub(super) async fn create_thread(
              return Err(error);
          }
      }
@@ -303,7 +303,7 @@ index cfe794a2f13cd2ea7d1ffcaa3a1891b476d20c28..630ce3fbe2e7c0e570d0f11ebb40ea5d
      store
          .insert_live_recorder(
              thread_id,
-@@ -118,13 +119,13 @@ pub(super) async fn create_thread(
+@@ -117,13 +118,13 @@ pub(super) async fn create_thread(
          entry.legacy_history_builder_needs_rebuild = false;
      }
      *cursor = inherited_cursor;
@@ -449,10 +449,10 @@ index cfe794a2f13cd2ea7d1ffcaa3a1891b476d20c28..630ce3fbe2e7c0e570d0f11ebb40ea5d
      let is_flush = matches!(&write_op, RolloutWriteOp::Flush);
      let write_op = match write_op {
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 910c4943ec0b2447f14eaeacd400b908571b0eb5..f782e1b7f93b9cd345a839f642412455ae37a6ea 100644
+index 7395bbedc4a70ffd14f945770ee681794fa42373..3625e1d74cba4983a80ced5e07e83592b82755aa 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -230,6 +230,9 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
+@@ -235,6 +235,9 @@ type ThreadDataCleanup = dyn Fn(Vec<ThreadId>) -> ThreadStoreFuture<'static, ()>
 
  type WriterLockGuard = Arc<codex_rollout::WriterLockGuard>;
 
@@ -462,7 +462,7 @@ index 910c4943ec0b2447f14eaeacd400b908571b0eb5..f782e1b7f93b9cd345a839f642412455
  fn writer_lock_error(error: std::io::Error) -> ThreadStoreError {
      if error.kind() == std::io::ErrorKind::WouldBlock {
          ThreadStoreError::Conflict {
-@@ -1325,6 +1328,39 @@ impl LocalThreadStore {
+@@ -1339,6 +1342,39 @@ impl LocalThreadStore {
          Ok((lifecycle, reader))
      }
 
@@ -502,7 +502,7 @@ index 910c4943ec0b2447f14eaeacd400b908571b0eb5..f782e1b7f93b9cd345a839f642412455
      pub(crate) async fn live_persistence_mode(
          &self,
          thread_id: ThreadId,
-@@ -1739,11 +1775,11 @@ impl ThreadStore for LocalThreadStore {
+@@ -1781,11 +1817,11 @@ impl ThreadStore for LocalThreadStore {
      }
 
      fn create_thread(&self, params: CreateThreadParams) -> ThreadStoreFuture<'_, ()> {
@@ -519,7 +519,7 @@ index 910c4943ec0b2447f14eaeacd400b908571b0eb5..f782e1b7f93b9cd345a839f642412455
      }
 
      fn create_thread_with_git_info(
-@@ -1751,11 +1787,11 @@ impl ThreadStore for LocalThreadStore {
+@@ -1793,11 +1829,11 @@ impl ThreadStore for LocalThreadStore {
          params: CreateThreadParams,
          git_info: Option<GitInfo>,
      ) -> ThreadStoreFuture<'_, ()> {
@@ -536,7 +536,7 @@ index 910c4943ec0b2447f14eaeacd400b908571b0eb5..f782e1b7f93b9cd345a839f642412455
      }
 
      fn create_thread_with_created_at(
-@@ -1764,13 +1800,9 @@ impl ThreadStore for LocalThreadStore {
+@@ -1806,13 +1842,9 @@ impl ThreadStore for LocalThreadStore {
          git_info: Option<GitInfo>,
      ) -> ThreadStoreFuture<'_, Option<chrono::DateTime<chrono::Utc>>> {
          Box::pin(async move {
@@ -552,7 +552,7 @@ index 910c4943ec0b2447f14eaeacd400b908571b0eb5..f782e1b7f93b9cd345a839f642412455
          })
      }
 
-@@ -1819,14 +1851,14 @@ impl ThreadStore for LocalThreadStore {
+@@ -1861,14 +1893,14 @@ impl ThreadStore for LocalThreadStore {
          params: ResumeThreadParams,
      ) -> ThreadStoreFuture<'_, Arc<Vec<RolloutItem>>> {
          Box::pin(async move {

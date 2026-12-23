@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/bespoke_event_handling.rs b/codex-rs/app-server/src/bespoke_event_handling.rs
-index 4a90e8688b4aab2a1633a80bbd0645616a81e904..e7e7197e35ce8eee2969601c92f4f801668a73b4 100644
+index cd3fa6a8d0b30153a0b933c60561d8fe3d0fb6fd..c3b218f457d75a1e8459763fc2bea9dc08a371bd 100644
 --- a/codex-rs/app-server/src/bespoke_event_handling.rs
 +++ b/codex-rs/app-server/src/bespoke_event_handling.rs
-@@ -1618,6 +1618,7 @@ fn raw_response_item_completed_notification(
+@@ -1619,6 +1619,7 @@ fn raw_response_item_completed_notification(
              thread_id: conversation_id.to_string(),
              turn_id: turn_id.to_string(),
              item: thread_item,
@@ -10,7 +10,7 @@ index 4a90e8688b4aab2a1633a80bbd0645616a81e904..e7e7197e35ce8eee2969601c92f4f801
              completed_at_ms: now_unix_timestamp_ms(),
          };
          return ServerNotification::ItemCompleted(notification);
-@@ -1644,6 +1645,7 @@ fn inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> Opti
+@@ -1645,6 +1646,7 @@ fn inter_agent_message_item(item: &codex_protocol::models::ResponseItem) -> Opti
              .unwrap_or_else(|| format!("item-{}", ThreadId::new())),
          text,
          phase: Some(MessagePhase::Commentary),
@@ -19,18 +19,18 @@ index 4a90e8688b4aab2a1633a80bbd0645616a81e904..e7e7197e35ce8eee2969601c92f4f801
          questions: None,
          memory_citation: None,
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 95169c506c960e6334db6857249d06b32df4a8ed..6ee81f617b35194a9df1877c7c56cb72e6f98c57 100644
+index cde0225fa34d33a2af0279085256dd192829b843..239aee7604ddb839f4c4a7c8d2c4e9db902cb80b 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -68,7 +68,6 @@ use codex_protocol::error::CodexErrorDetails;
- use codex_protocol::mcp::ClientMcpExtensions;
+@@ -70,7 +70,6 @@ use codex_protocol::mcp::ClientMcpExtensions;
  use codex_protocol::mcp::plain_output_text;
  use codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH;
+ use codex_protocol::protocol::ItemCompletedEvent;
 -use codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH;
  use codex_protocol::protocol::SubAgentSource;
  use codex_protocol::protocol::ThreadHistoryMode;
  use codex_rollout::ReverseJsonlScanner;
-@@ -4848,6 +4847,7 @@ impl ThreadRequestProcessor {
+@@ -4857,6 +4856,7 @@ impl ThreadRequestProcessor {
                      ThreadItemEntry {
                          turn_id: turn.id.clone(),
                          item,
@@ -38,7 +38,7 @@ index 95169c506c960e6334db6857249d06b32df4a8ed..6ee81f617b35194a9df1877c7c56cb72
                          started_at_ms: timestamps.started_at_ms,
                          completed_at_ms: timestamps.completed_at_ms,
                      }
-@@ -8497,8 +8497,10 @@ impl ThreadRequestProcessor {
+@@ -8521,8 +8521,10 @@ impl ThreadRequestProcessor {
              .and_then(|fork| fork.preview_before_compaction.take())
          {
              preview
@@ -64,10 +64,10 @@ index 82411e239a22e73c6165db7f94437d176e30050e..18ca2da0fd3c2112b635584b15c6fc01
              preview: String::new(),
              ephemeral: true,
 diff --git a/codex-rs/external-agent-migration/src/sessions/append.rs b/codex-rs/external-agent-migration/src/sessions/append.rs
-index 177c6050411a80416c8c591350707706bd3b63e3..2e17a4a326664a2e5cc710b2c6e3dc48bbbdc5e8 100644
+index c7e6d9347923796bd2c66f14488c743c93dca4dc..5066911211591e509b7ba103851c0c7ae69a2c9c 100644
 --- a/codex-rs/external-agent-migration/src/sessions/append.rs
 +++ b/codex-rs/external-agent-migration/src/sessions/append.rs
-@@ -203,7 +203,13 @@ fn native_import_items(thread_id: ThreadId, source: &[RolloutItem]) -> Option<Ve
+@@ -204,7 +204,13 @@ fn native_import_items(thread_id: ThreadId, source: &[RolloutItem]) -> Option<Ve
              }
              RolloutItem::EventMsg(EventMsg::AgentMessage(event)) => {
                  Some(TurnItem::AgentMessage(AgentMessageItem {
@@ -82,7 +82,7 @@ index 177c6050411a80416c8c591350707706bd3b63e3..2e17a4a326664a2e5cc710b2c6e3dc48
                      content: vec![AgentMessageContent::Text {
                          text: event.message.clone(),
                      }],
-@@ -220,6 +226,7 @@ fn native_import_items(thread_id: ThreadId, source: &[RolloutItem]) -> Option<Ve
+@@ -221,6 +227,7 @@ fn native_import_items(thread_id: ThreadId, source: &[RolloutItem]) -> Option<Ve
                  thread_id,
                  turn_id: turn_id.clone()?,
                  item,

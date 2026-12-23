@@ -16,10 +16,10 @@ index 98efe89a1a08b757d5e1bdac6ad1cff02d1fc75d..d39ba44c88e3d4cc380a51768d5eaf16
      # Avoid native x86 assembly tools unavailable when cross-compiling Windows.
      crate = "blake3",
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 9664fd7c166fdb31c6dfcb87cd459a25456e1a08..74a7db612b9a16368d049a7c8fed13a59f275c5a 100644
+index baabb1c0bf31fb475a2c107432be1c7b76f787f6..5bf2d2cbb767e91a20c785b1b7a238444f1a3e7e 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -412,15 +412,11 @@ async fn source_backed_turns(
+@@ -415,15 +415,11 @@ async fn source_backed_turns(
      store: &LocalThreadStore,
      params: &ListTurnsParams,
  ) -> ThreadStoreResult<Option<TurnPage>> {
@@ -37,7 +37,7 @@ index 9664fd7c166fdb31c6dfcb87cd459a25456e1a08..74a7db612b9a16368d049a7c8fed13a5
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);
-@@ -543,6 +539,8 @@ async fn source_backed_turns(
+@@ -546,6 +542,8 @@ async fn source_backed_turns(
      } else {
          (initial, HashMap::new())
      };
@@ -46,7 +46,7 @@ index 9664fd7c166fdb31c6dfcb87cd459a25456e1a08..74a7db612b9a16368d049a7c8fed13a5
      if !uncertified_items::sources_still_current(
          store,
          params.thread_id,
-@@ -707,14 +705,11 @@ async fn source_resume_cursors(
+@@ -710,14 +708,11 @@ async fn source_resume_cursors(
      store: &LocalThreadStore,
      thread_id: ThreadId,
  ) -> ThreadStoreResult<Option<(Option<String>, Option<String>)>> {
@@ -64,7 +64,7 @@ index 9664fd7c166fdb31c6dfcb87cd459a25456e1a08..74a7db612b9a16368d049a7c8fed13a5
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);
-@@ -980,15 +975,11 @@ pub(super) async fn source_backed_items(
+@@ -1014,15 +1009,11 @@ pub(super) async fn source_backed_items(
      {
          return Ok(None);
      }
@@ -82,7 +82,7 @@ index 9664fd7c166fdb31c6dfcb87cd459a25456e1a08..74a7db612b9a16368d049a7c8fed13a5
      let cursor_text = match params.position.as_ref() {
          Some(ListItemsPosition::Cursor(cursor)) => Some(cursor.as_str()),
          _ => None,
-@@ -1096,6 +1087,67 @@ pub(super) async fn source_backed_items(
+@@ -1130,6 +1121,67 @@ pub(super) async fn source_backed_items(
          .flat_map(|(_, items)| items.into_values())
          .collect::<Vec<_>>();
      if all.is_empty() && !scan.attached {
@@ -151,7 +151,7 @@ index 9664fd7c166fdb31c6dfcb87cd459a25456e1a08..74a7db612b9a16368d049a7c8fed13a5
          return Ok(None);
      }
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 7d90313f0c462863f6f0da40e223304a11acc5e3..e1459fb94afd5e9b4e90e7e431344bbe8abb298c 100644
+index 7ce80b6ee84f005c8d970a439490e052fa4e7c50..0ec3b254ea3f91f634a353c87c708cdc2f5b20df 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 @@ -1,4 +1,6 @@
@@ -159,9 +159,9 @@ index 7d90313f0c462863f6f0da40e223304a11acc5e3..e1459fb94afd5e9b4e90e7e431344bbe
 +use std::io::Seek;
 +use std::io::SeekFrom;
  use std::io::Write;
+ use std::sync::Arc;
  use std::time::Duration;
-
-@@ -1231,6 +1233,812 @@ async fn source_index_reuses_ancestors_after_root_validation_fails() {
+@@ -1238,6 +1240,812 @@ async fn source_index_reuses_ancestors_after_root_validation_fails() {
      assert!(std::sync::Arc::ptr_eq(&cached, &reused));
  }
 

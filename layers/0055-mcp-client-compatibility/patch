@@ -1,5 +1,5 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index fd1a30155d9db11f7ed0c0b70963daab83c735c4..0d3b73108980a164700873a2edf0213882adc7a9 100644
+index d6ff740180f39d78ae6f3b3d125614eb0053601b..c3c4372746a4d8440f925effc32cd3f3098c4793 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
 @@ -1656,8 +1656,16 @@ impl ThreadRequestProcessor {
@@ -20,7 +20,7 @@ index fd1a30155d9db11f7ed0c0b70963daab83c735c4..0d3b73108980a164700873a2edf02138
              .await
              .map_err(|err| internal_error(format!("failed to set app server client info: {err}")))
      }
-@@ -9114,7 +9122,7 @@ fn legacy_page_next_turn_id(
+@@ -9138,7 +9146,7 @@ fn legacy_page_next_turn_id(
          .map(|turn| turn.id.clone())
  }
 
@@ -30,10 +30,10 @@ index fd1a30155d9db11f7ed0c0b70963daab83c735c4..0d3b73108980a164700873a2edf02138
      client_version: Option<&str>,
  ) -> bool {
 diff --git a/codex-rs/app-server/src/request_processors/turn_processor.rs b/codex-rs/app-server/src/request_processors/turn_processor.rs
-index 4851bc90440807404ea844cc5515e2176ea8dfa2..0a2c2a27bc8a0a5d669c1330a96bf4e76cf927dc 100644
+index 2841a2d9031af115b3104bcb2cfef7c8c6e1b85c..7fa8d47ce97f7d65777a423c326ce3108a0db3f4 100644
 --- a/codex-rs/app-server/src/request_processors/turn_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/turn_processor.rs
-@@ -1491,8 +1491,17 @@ impl TurnRequestProcessor {
+@@ -1510,8 +1510,17 @@ impl TurnRequestProcessor {
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
      ) -> Result<(), JSONRPCErrorError> {
@@ -153,10 +153,10 @@ index d7e89a2dd6181fb8272e2ef1793ae173753fd9bd..d591281fa6532e84694f7183d33cb103
  async fn user_verification_requires_the_app_even_when_policy_would_approve_or_decline() {
      for approval_policy in [AskForApproval::Never, AskForApproval::OnRequest] {
 diff --git a/codex-rs/codex-mcp/src/runtime.rs b/codex-rs/codex-mcp/src/runtime.rs
-index bf6f3ba77b4b755c6bb3c0c895b1e395b1e4b41b..81f19ce5df66a35b2fe0330250b6e2b1258ffac1 100644
+index cd5bbb587266c9bf67ea9006abaeb4045c6c234b..3e8c3c1eae15be3b3c0b98b50d24e85ee8925897 100644
 --- a/codex-rs/codex-mcp/src/runtime.rs
 +++ b/codex-rs/codex-mcp/src/runtime.rs
-@@ -1047,6 +1047,14 @@ impl McpRuntime {
+@@ -1048,6 +1048,14 @@ impl McpRuntime {
              .environments_match(selections, ready_environments)
      }
 
@@ -189,7 +189,7 @@ index e2b4968587810238ac1979aff1be5483d28a0aa0..242eb4407f874ac49a1325da203af69d
          .expect("set parent client metadata");
 
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index db82f00b39e537b3c1e7fb0525374ba8ec03a549..e1021ccf72aad42218067a07a8344a2dd47a329a 100644
+index 76be76dca62264f9867dc63c50ba7f72a7134f14..7a0e38530b48823f6e7b7727480684dfd4f6c9b9 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
 @@ -1152,9 +1152,14 @@ impl CodexThread {
@@ -209,10 +209,10 @@ index db82f00b39e537b3c1e7fb0525374ba8ec03a549..e1021ccf72aad42218067a07a8344a2d
      }
 
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 0a5c0e476682f7e8ea72e9650b0924bcc81d22ce..61e1d389c673c7c9006dd33a902f71a5916d00e0 100644
+index f8f1dfcde05e69ca7cccfd6a60171719e92794e9..3d55faf7603294e4f23d8de521dee867de5f62e2 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
-@@ -869,6 +869,13 @@ impl Session {
+@@ -886,6 +886,13 @@ impl Session {
          expected_task: Option<&LiveTurn>,
      ) -> Option<ElicitationResponse> {
          let server_name = server_key.name().to_owned();
@@ -227,10 +227,10 @@ index 0a5c0e476682f7e8ea72e9650b0924bcc81d22ce..61e1d389c673c7c9006dd33a902f71a5
          // Do not report its human wait as ordinary tool execution.
          if turn_context
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index e8e85acc1cc680882d439a0909914f955d4f5d61..d4cf2d7bc79b9c15b80843cafb69c305b92a47b8 100644
+index f65352fdddd3b03e0c00f7b313736428144ae5de..9ca76de0a94e00bca8fc8e03bdbb1d3fdb83a775 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -3605,16 +3605,17 @@ impl Session {
+@@ -3624,16 +3624,17 @@ impl Session {
          &self,
          app_server_client_name: Option<String>,
          app_server_client_version: Option<String>,
@@ -258,10 +258,10 @@ index e8e85acc1cc680882d439a0909914f955d4f5d61..d4cf2d7bc79b9c15b80843cafb69c305
      }
 
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index d8e55bca56061599fc38d16d1468471a913efa89..06009c409e7f94c7b104978cdf1fe4925dea5d84 100644
+index 90e44ee6731c1131c0e4047c2a4305a5d9e7f5cc..4aba96d948010fb9ebf05d55082af91ce9c8ad43 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -867,6 +867,37 @@ async fn timed_out_startup_prewarm_keeps_its_span_link() -> anyhow::Result<()> {
+@@ -872,6 +872,37 @@ async fn timed_out_startup_prewarm_keeps_its_span_link() -> anyhow::Result<()> {
      Ok(())
  }
 

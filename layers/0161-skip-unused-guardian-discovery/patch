@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index 090f1c7cf39b147348eb80ab83d2a7b0316ee1e3..8bc6b601432c6b379fb3c7a3042ac7833c2697fe 100644
+index f7dd490bc965b11f3af6fed40f40603fd3a616ca..d932c880eed736976263c235eb83ba3124ef0fc0 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
-@@ -261,6 +261,199 @@ async fn review_returns_assessment_for_prepared_action() -> anyhow::Result<()> {
+@@ -264,6 +264,199 @@ async fn review_returns_assessment_for_prepared_action() -> anyhow::Result<()> {
      Ok(())
  }
 
@@ -225,10 +225,10 @@ index 889e74f69ed12779c2d41c38fd37cb2a5ee6e7d5..c0916bb9be058d248c03663ec443fa12
                  .features
                  .enabled(Feature::ExecutorCapabilityDiscoveryV2)
 diff --git a/codex-rs/core/src/session/mcp.rs b/codex-rs/core/src/session/mcp.rs
-index 01af4d9665ab8c287907a5a612996981f389ed5f..d0baf9b0d44480fd0af610786fbfa678bbc2d9f8 100644
+index 327a4691876c1fb362e864ec41da20001028fed0..6c13e05013b99dfe21c83a43a1253b146f689d5f 100644
 --- a/codex-rs/core/src/session/mcp.rs
 +++ b/codex-rs/core/src/session/mcp.rs
-@@ -821,7 +821,7 @@ impl Session {
+@@ -838,7 +838,7 @@ impl Session {
          v2_snapshots: Option<&[ExecutorCapabilityDiscoveryV2Snapshot]>,
          skill_turn: Option<&TurnContext>,
      ) -> (Option<Arc<ExecutorCapabilityDiscoverySnapshot>>, bool) {
@@ -237,7 +237,7 @@ index 01af4d9665ab8c287907a5a612996981f389ed5f..d0baf9b0d44480fd0af610786fbfa678
              return (None, false);
          }
          // TODO(anp): When rendering permissions, show which environments restrict file reads.
-@@ -901,7 +901,7 @@ impl Session {
+@@ -918,7 +918,7 @@ impl Session {
          &self,
          environments: &TurnEnvironmentSnapshot,
      ) -> Vec<ResolvedSelectedCapabilityRoot> {
@@ -247,10 +247,10 @@ index 01af4d9665ab8c287907a5a612996981f389ed5f..d0baf9b0d44480fd0af610786fbfa678
          }
          let captured_environments = environments.captured_environments();
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index a64a39c9974de2c95100a7e43c4ab3845f1d3ff0..b46b1d4bb6d7d630edb3e4dd4c42d888751aed95 100644
+index 65374fce208b6ebc442ab5bb7f0d7267f81df7ae..b94f88cfe1147b5c7ae1832a8902dfe452fa2068 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -119,7 +119,8 @@ pub(crate) struct Session {
+@@ -121,7 +121,8 @@ pub(crate) struct Session {
      /// session.
      pub(super) features: ManagedFeatures,
      pub(crate) isolation: codex_extension_api::SessionIsolation,
@@ -260,7 +260,7 @@ index a64a39c9974de2c95100a7e43c4ab3845f1d3ff0..b46b1d4bb6d7d630edb3e4dd4c42d888
      pub(crate) tool_policy: Arc<codex_extension_api::ToolPolicy>,
      pub(crate) windows_sandbox_proxy_settings_mode:
          codex_sandboxing::WindowsSandboxProxySettingsMode,
-@@ -1952,9 +1953,17 @@ impl Session {
+@@ -1928,9 +1929,17 @@ impl Session {
                  ShellSnapshot::disabled()
              };
              let inherited_environments = inherited_environments.unwrap_or_default();
@@ -278,21 +278,21 @@ index a64a39c9974de2c95100a7e43c4ab3845f1d3ff0..b46b1d4bb6d7d630edb3e4dd4c42d888
 +                    || config.features.enabled(Feature::CodexHooks));
 +            let prewarm_discovery = discover_executor_capabilities
 +                && config.features.enabled(Feature::ExecutorCapabilityDiscoveryV2);
-             let turn_environments = Arc::new(ThreadEnvironments::new(
+             let turn_environments = Arc::new(ThreadEnvironments::from_selections(
                  environment_manager,
                  default_shell.clone(),
-@@ -1965,7 +1974,9 @@ impl Session {
-                 shell_snapshot,
-                 inherited_environments.clone(),
+@@ -1942,7 +1951,9 @@ impl Session {
+                 environment_selections,
+                 inherited_environments,
                  config.features.enabled(Feature::DeferredExecutor),
 -                executor_discovery,
 +                prewarm_discovery.then(|| {
 +                    thread_extension_data.get_or_init(super::ExecutorDiscovery::default)
 +                }),
              ));
-             turn_environments.update_configured_selections(environment_selections);
              let configured_environments = turn_environments.configured_snapshot_now();
-@@ -2490,7 +2501,7 @@ impl Session {
+             session_configuration.environments = configured_environments.all_selections();
+@@ -2473,7 +2484,7 @@ impl Session {
                  managed_network_proxy_refresh_lock: Semaphore::new(/*permits*/ 1),
                  features: config.features.clone(),
                  isolation,
@@ -302,10 +302,10 @@ index a64a39c9974de2c95100a7e43c4ab3845f1d3ff0..b46b1d4bb6d7d630edb3e4dd4c42d888
                  windows_sandbox_proxy_settings_mode,
                  multi_agent_version,
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index fa5c74c692fff18f2c4d086042b776872bb61d7c..f1c6ab8948d7a011f510f7ac8e6fa8629755a06f 100644
+index cbc522427b4687f3eded716bef2f3e997cd14a39..21909f4612843700d3dad84f252083025aa45f1f 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -10077,7 +10077,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
+@@ -10084,7 +10084,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
          features: config.features.clone(),
 
          isolation: codex_extension_api::SessionIsolation::Inherit,
@@ -314,7 +314,7 @@ index fa5c74c692fff18f2c4d086042b776872bb61d7c..f1c6ab8948d7a011f510f7ac8e6fa862
          tool_policy: Arc::default(),
          windows_sandbox_proxy_settings_mode:
              codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
-@@ -12593,7 +12593,7 @@ where
+@@ -12604,7 +12604,7 @@ where
          features: config.features.clone(),
 
          isolation: codex_extension_api::SessionIsolation::Inherit,

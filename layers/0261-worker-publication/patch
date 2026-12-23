@@ -1,8 +1,8 @@
 diff --git a/codex-rs/codex-mcp/src/binding.rs b/codex-rs/codex-mcp/src/binding.rs
-index 4fed5d1d0a14e80885785f7b1691f88f561af1dc..e354abff13cdf7497ba08dd2d1b2f5f943a3e001 100644
+index 8b78a92fb6e5a48dae5f24f849449a14d700bf16..ff6192b44f9d1ebb0fef35e71de68268b62a4d2b 100644
 --- a/codex-rs/codex-mcp/src/binding.rs
 +++ b/codex-rs/codex-mcp/src/binding.rs
-@@ -141,30 +141,45 @@ impl McpBinding {
+@@ -144,30 +144,45 @@ impl McpBinding {
          required_plugins_present: bool,
          allow_optional_target: bool,
      ) -> Result<()> {
@@ -58,7 +58,7 @@ index 4fed5d1d0a14e80885785f7b1691f88f561af1dc..e354abff13cdf7497ba08dd2d1b2f5f9
              let config = server.config();
              anyhow::ensure!(
                  config.environment_id != target_environment_id || !config.required,
-@@ -175,30 +190,26 @@ impl McpBinding {
+@@ -178,30 +193,26 @@ impl McpBinding {
                  "required MCP server is disabled or targets an executor"
              );
              anyhow::ensure!(
@@ -95,10 +95,10 @@ index 4fed5d1d0a14e80885785f7b1691f88f561af1dc..e354abff13cdf7497ba08dd2d1b2f5f9
 
      pub fn plugins_available(&self) -> bool {
 diff --git a/codex-rs/codex-mcp/src/runtime.rs b/codex-rs/codex-mcp/src/runtime.rs
-index f9ad7df77675aabb1ffd7e58b6f13db4dd8e8dff..1cd732750ff0be5f20aabd3e451a15b84b7ab5b5 100644
+index 9d21a00d8d401bea34e6fd2b9909caf168e4fd01..1d0eb861f83b2b59d5c241e2b1bca147678029eb 100644
 --- a/codex-rs/codex-mcp/src/runtime.rs
 +++ b/codex-rs/codex-mcp/src/runtime.rs
-@@ -464,6 +464,61 @@ impl McpRuntime {
+@@ -465,6 +465,61 @@ impl McpRuntime {
          reservation: &McpPublicationReservation,
          binding: &McpBinding,
          complete: impl FnOnce() -> bool,
@@ -160,7 +160,7 @@ index f9ad7df77675aabb1ffd7e58b6f13db4dd8e8dff..1cd732750ff0be5f20aabd3e451a15b8
      ) -> bool {
          let generation = self
              .catalog_publication
-@@ -471,7 +526,7 @@ impl McpRuntime {
+@@ -472,7 +527,7 @@ impl McpRuntime {
              .unwrap_or_else(std::sync::PoisonError::into_inner);
          Arc::ptr_eq(&self.publication_identity, &reservation.runtime_identity)
              && *generation == reservation.generation

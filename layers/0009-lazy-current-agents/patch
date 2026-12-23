@@ -254,7 +254,7 @@ index ffafa18a7a2edb04f04f961310c282eefd0487f0..d31fda1010f9ee6be4078d08a150430c
          cwd: test_path_buf("/tmp").abs().into(),
          cli_version: "0.0.0".to_string(),
 diff --git a/codex-rs/analytics/src/tests/support.rs b/codex-rs/analytics/src/tests/support.rs
-index df61ea070ae1dc58a3e6701d9a25c35158bed7ab..462c21f8c072d04804bccfdf5e11560fea5a44bc 100644
+index 4642b11f5301ddfff6ab5d4945849cea55f30333..24fd83a36ee636115c6efdf28b4ffbc282bf7449 100644
 --- a/codex-rs/analytics/src/tests/support.rs
 +++ b/codex-rs/analytics/src/tests/support.rs
 @@ -129,6 +129,7 @@ pub(super) fn sample_thread_with_metadata(
@@ -266,10 +266,10 @@ index df61ea070ae1dc58a3e6701d9a25c35158bed7ab..462c21f8c072d04804bccfdf5e11560f
          cwd: test_path_buf("/tmp").abs().into(),
          cli_version: "0.0.0".to_string(),
 diff --git a/codex-rs/app-server-protocol/schema/json/ClientRequest.json b/codex-rs/app-server-protocol/schema/json/ClientRequest.json
-index d3b87a7bc6f41c867e60f97c76b258d5c19a654c..7cee5ad0f58d8aee9de3f6f5e84c9cf5a428026b 100644
+index 4066e7a4df8264b133fe3e8a058c838d23025555..c3653818f99ff360ca93896e4cff061b133dd0dc 100644
 --- a/codex-rs/app-server-protocol/schema/json/ClientRequest.json
 +++ b/codex-rs/app-server-protocol/schema/json/ClientRequest.json
-@@ -5209,7 +5209,7 @@
+@@ -5258,7 +5258,7 @@
      "ThreadListParams": {
        "properties": {
          "archived": {
@@ -278,7 +278,7 @@ index d3b87a7bc6f41c867e60f97c76b258d5c19a654c..7cee5ad0f58d8aee9de3f6f5e84c9cf5
            "type": [
              "boolean",
              "null"
-@@ -5341,6 +5341,13 @@
+@@ -5390,6 +5390,13 @@
      },
      "ThreadLoadedListParams": {
        "properties": {
@@ -293,10 +293,10 @@ index d3b87a7bc6f41c867e60f97c76b258d5c19a654c..7cee5ad0f58d8aee9de3f6f5e84c9cf5
            "description": "Opaque pagination cursor returned by a previous call.",
            "type": [
 diff --git a/codex-rs/app-server-protocol/schema/json/ServerNotification.json b/codex-rs/app-server-protocol/schema/json/ServerNotification.json
-index 1fa0bf5be1bbac2a365b754670ca7e752e31e17b..ee9e2fef5f6fa9ab5102e4a027390bd913cc9684 100644
+index 8d567da26ec6287f66e999a0afc88236ecb10331..735f53b83b4bb7509653a23836d947c095c86e2b 100644
 --- a/codex-rs/app-server-protocol/schema/json/ServerNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/ServerNotification.json
-@@ -4675,7 +4675,7 @@
+@@ -4716,7 +4716,7 @@
            ]
          },
          "parentThreadId": {
@@ -306,10 +306,10 @@ index 1fa0bf5be1bbac2a365b754670ca7e752e31e17b..ee9e2fef5f6fa9ab5102e4a027390bd9
              "string",
              "null"
 diff --git a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
-index 221739f4496055841a9797fae69eba6d442f37ae..913e3bf2e2ff7c191c339d8837daa15d2027bfeb 100644
+index 80b26ebfac4bab81129ad1e73fea80a3a8644884..46e0698944f221df560bfb2555e58675a2e704e2 100644
 --- a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
 +++ b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.schemas.json
-@@ -23725,7 +23725,7 @@
+@@ -23910,7 +23910,7 @@
              ]
            },
            "parentThreadId": {
@@ -318,7 +318,7 @@ index 221739f4496055841a9797fae69eba6d442f37ae..913e3bf2e2ff7c191c339d8837daa15d
              "type": [
                "string",
                "null"
-@@ -25880,7 +25880,7 @@
+@@ -26092,7 +26092,7 @@
          "$schema": "http://json-schema.org/draft-07/schema#",
          "properties": {
            "archived": {
@@ -327,7 +327,7 @@ index 221739f4496055841a9797fae69eba6d442f37ae..913e3bf2e2ff7c191c339d8837daa15d
              "type": [
                "boolean",
                "null"
-@@ -26044,6 +26044,13 @@
+@@ -26256,6 +26256,13 @@
        "ThreadLoadedListParams": {
          "$schema": "http://json-schema.org/draft-07/schema#",
          "properties": {
@@ -342,10 +342,10 @@ index 221739f4496055841a9797fae69eba6d442f37ae..913e3bf2e2ff7c191c339d8837daa15d
              "description": "Opaque pagination cursor returned by a previous call.",
              "type": [
 diff --git a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
-index ff40be130c85488302381ca9e81d1dbdc6462745..a73a75689f15c964bfaa70c7a7dbf2fe8744f53b 100644
+index 078f678c330f8410c12424c398c9cf9a039af62d..6d9605b0e8acf0471b674303ff5932434e796a93 100644
 --- a/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
 +++ b/codex-rs/app-server-protocol/schema/json/codex_app_server_protocol.v2.schemas.json
-@@ -21350,7 +21350,7 @@
+@@ -21535,7 +21535,7 @@
            ]
          },
          "parentThreadId": {
@@ -354,7 +354,7 @@ index ff40be130c85488302381ca9e81d1dbdc6462745..a73a75689f15c964bfaa70c7a7dbf2fe
            "type": [
              "string",
              "null"
-@@ -23505,7 +23505,7 @@
+@@ -23717,7 +23717,7 @@
        "$schema": "http://json-schema.org/draft-07/schema#",
        "properties": {
          "archived": {
@@ -363,7 +363,7 @@ index ff40be130c85488302381ca9e81d1dbdc6462745..a73a75689f15c964bfaa70c7a7dbf2fe
            "type": [
              "boolean",
              "null"
-@@ -23669,6 +23669,13 @@
+@@ -23881,6 +23881,13 @@
      "ThreadLoadedListParams": {
        "$schema": "http://json-schema.org/draft-07/schema#",
        "properties": {
@@ -378,10 +378,10 @@ index ff40be130c85488302381ca9e81d1dbdc6462745..a73a75689f15c964bfaa70c7a7dbf2fe
            "description": "Opaque pagination cursor returned by a previous call.",
            "type": [
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
-index bc23261f83d75d4cd1fa6e7e74db4d4b0abb0f42..d4e844c1b821f3b350b345be8f1cf3b8a950b314 100644
+index 7bcf48ea15f6b64f90e8691af91d03c31751b810..be9f4d3bca32fa7d91dfea960e7ff92f4c04b45c 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadForkResponse.json
-@@ -1726,7 +1726,7 @@
+@@ -1767,7 +1767,7 @@
            ]
          },
          "parentThreadId": {
@@ -404,10 +404,10 @@ index 44e5c75f96f4db2910de431c368ff4583c8e8ad6..7c23ea19c24639d0b5d1f0e0a674af0e
          "boolean",
          "null"
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
-index c171e0785a556ba49acf7df6930cfed3f6d61c64..bbb52f68879bf936a40891019dd5deb782c3aa74 100644
+index a37c287e530ac34c5ae025854711be5a9fa8667d..638c92d74823b1c5ef330ba11272323c3fe72549 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadListResponse.json
-@@ -1517,7 +1517,7 @@
+@@ -1558,7 +1558,7 @@
            ]
          },
          "parentThreadId": {
@@ -435,10 +435,10 @@ index d10ee7ed96cbb8d2ec55843c51fa724571b6ec39..3c2aed5c1b3e3b24fdc2bd3b24dd023d
        "description": "Opaque pagination cursor returned by a previous call.",
        "type": [
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
-index 5aa4fe73cd91f7bceb073c5cb18e0112d88c5075..4f3c6e70bae26865944e1aaa0d5530880ad21a53 100644
+index 39b86183ad330f6b3609a255466139b541855325..2355dfb27b16f80b0b43ee8e2481aef9ab9ea761 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadMetadataUpdateResponse.json
-@@ -1517,7 +1517,7 @@
+@@ -1558,7 +1558,7 @@
            ]
          },
          "parentThreadId": {
@@ -448,10 +448,10 @@ index 5aa4fe73cd91f7bceb073c5cb18e0112d88c5075..4f3c6e70bae26865944e1aaa0d553088
              "string",
              "null"
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
-index bc6b44936ebef709b7cc14abf9645ec75bdf6b5f..5cc4c2863fdc610c89a9d93d48514bbbed72f76a 100644
+index b07e91168c060d568b1d55722e926d91b0f48240..0492fc5c7546ca6e0e5d0444e44b50a5788c31d8 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadReadResponse.json
-@@ -1517,7 +1517,7 @@
+@@ -1558,7 +1558,7 @@
            ]
          },
          "parentThreadId": {
@@ -461,10 +461,10 @@ index bc6b44936ebef709b7cc14abf9645ec75bdf6b5f..5cc4c2863fdc610c89a9d93d48514bbb
              "string",
              "null"
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
-index 62d0fca59cc1c52c1c63fa0ed392942726f4bad5..30ff919c566ea0044f8d1d52ceb716dfd552e448 100644
+index 7dec24d34b1e99ab5738d8a0ce565627cb33b854..b8d5070ca1b9c4c2dddee543e8f4e0b492db95fe 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadResumeResponse.json
-@@ -1778,7 +1778,7 @@
+@@ -1819,7 +1819,7 @@
            ]
          },
          "parentThreadId": {
@@ -474,10 +474,10 @@ index 62d0fca59cc1c52c1c63fa0ed392942726f4bad5..30ff919c566ea0044f8d1d52ceb716df
              "string",
              "null"
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
-index 2e899b17c54acd0a3747369647a2f90af18e149c..47d518e8ba83d1a116c16019cb44c90daa12b8dc 100644
+index d0d6735da2ab453975e1128fec7443ec61adc2d8..3c021f49cb0fd2b57e771fdc1412e7cfd2b47aff 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartResponse.json
-@@ -1726,7 +1726,7 @@
+@@ -1767,7 +1767,7 @@
            ]
          },
          "parentThreadId": {
@@ -487,10 +487,10 @@ index 2e899b17c54acd0a3747369647a2f90af18e149c..47d518e8ba83d1a116c16019cb44c90d
              "string",
              "null"
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
-index a6ab0d701f29144b8ebf8317bad4df6a26fd2db8..7055eaa3b4c990c5683c1d3509fba324cb892ae8 100644
+index ffc7b618d55fb58f921d6872ffb74057e21dedbd..3fa5e01a50a8cee3a36b900c92f628767ed156ce 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadStartedNotification.json
-@@ -1517,7 +1517,7 @@
+@@ -1558,7 +1558,7 @@
            ]
          },
          "parentThreadId": {
@@ -500,10 +500,10 @@ index a6ab0d701f29144b8ebf8317bad4df6a26fd2db8..7055eaa3b4c990c5683c1d3509fba324
              "string",
              "null"
 diff --git a/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json b/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
-index 50b14f8276570fb46304c24378c50da20c75d31b..b16cd5ee4707c4b1518bb0714a2c3130a38a9c42 100644
+index 716ecb43580a2b6a20e2f85dccd790605137ce06..b19df724d8dfe484d6acb8789c5bbf00714794b7 100644
 --- a/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
 +++ b/codex-rs/app-server-protocol/schema/json/v2/ThreadUnarchiveResponse.json
-@@ -1517,7 +1517,7 @@
+@@ -1558,7 +1558,7 @@
            ]
          },
          "parentThreadId": {
@@ -557,10 +557,10 @@ index a7889e4f09a78810d65e0e2648c461e81dddd20d..a9075b405a664a04d57bd25ed4ce6cb4
 + */
 +ancestorThreadId?: string | null, };
 diff --git a/codex-rs/app-server-protocol/src/protocol/common.rs b/codex-rs/app-server-protocol/src/protocol/common.rs
-index c9cd1280ba4e6574e3cc9eccb3853f58a3730071..36634261cf5c46293bab6f80eae0a15493616c8e 100644
+index 6517380f521da69533c1ceda5a01104142129e7c..055e849f0e4f7268bf130d9efe8d37aecdfa2c82 100644
 --- a/codex-rs/app-server-protocol/src/protocol/common.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/common.rs
-@@ -3464,6 +3464,7 @@ mod tests {
+@@ -3472,6 +3472,7 @@ mod tests {
                      updated_at: 2,
                      recency_at: Some(3),
                      status: v2::ThreadStatus::Idle,
@@ -568,7 +568,7 @@ index c9cd1280ba4e6574e3cc9eccb3853f58a3730071..36634261cf5c46293bab6f80eae0a154
                      path: None,
                      cwd: cwd.clone().into(),
                      cli_version: "0.0.0".to_string(),
-@@ -3527,6 +3528,7 @@ mod tests {
+@@ -3535,6 +3536,7 @@ mod tests {
                          "status": {
                              "type": "idle"
                          },
@@ -577,12 +577,12 @@ index c9cd1280ba4e6574e3cc9eccb3853f58a3730071..36634261cf5c46293bab6f80eae0a154
                          "cwd": absolute_path_string("tmp"),
                          "cliVersion": "0.0.0",
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/item.rs b/codex-rs/app-server-protocol/src/protocol/v2/item.rs
-index c37fd545cc70f48eef318d93546e28a14e55bffd..b3b074e745187cf9edeecb55102dcab71865e97b 100644
+index f3e33e9e7f0e72dba91d3fb3b8d4a8e7444edd81..9ab13b786a58a2783c43dd5d1f7f7cc730c1b3f2 100644
 --- a/codex-rs/app-server-protocol/src/protocol/v2/item.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/item.rs
-@@ -66,6 +66,20 @@ use std::collections::HashMap;
- use std::io;
+@@ -69,6 +69,20 @@ use std::io;
  use std::path::PathBuf;
+ use std::sync::Arc;
 
 +impl From<CoreAgentStatus> for CollabAgentStatus {
 +    fn from(value: CoreAgentStatus) -> Self {
@@ -602,10 +602,10 @@ index c37fd545cc70f48eef318d93546e28a14e55bffd..b3b074e745187cf9edeecb55102dcab7
  #[serde(rename_all = "camelCase")]
  #[ts(export_to = "v2/")]
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/tests.rs b/codex-rs/app-server-protocol/src/protocol/v2/tests.rs
-index 150488a91c69e925b36eeb38f7c2ddcec702159d..70598db11f7aae1d0e01911f2a6bb2898510536d 100644
+index 0e24f6f0dc43bfb5272d77f3d7134f87e55b41d0..3a557b68818edb167c98210236aace5d0ad6c47b 100644
 --- a/codex-rs/app-server-protocol/src/protocol/v2/tests.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/tests.rs
-@@ -326,6 +326,7 @@ fn thread_resume_response_round_trips_initial_turns_page() {
+@@ -327,6 +327,7 @@ fn thread_resume_response_round_trips_initial_turns_page() {
              updated_at: 1,
              recency_at: Some(1),
              status: ThreadStatus::Idle,
@@ -613,7 +613,7 @@ index 150488a91c69e925b36eeb38f7c2ddcec702159d..70598db11f7aae1d0e01911f2a6bb289
              path: None,
              cwd: absolute_path("tmp").into(),
              cli_version: "0.0.0".to_string(),
-@@ -380,6 +381,7 @@ fn thread_resume_response_round_trips_initial_turns_page() {
+@@ -381,6 +382,7 @@ fn thread_resume_response_round_trips_initial_turns_page() {
          })
      );
      assert_eq!(value["thread"]["sectionEnteredAt"], json!(1));
@@ -621,7 +621,7 @@ index 150488a91c69e925b36eeb38f7c2ddcec702159d..70598db11f7aae1d0e01911f2a6bb289
 
      let mut legacy_thread = value["thread"].clone();
      let legacy_thread_fields = legacy_thread
-@@ -390,6 +392,7 @@ fn thread_resume_response_round_trips_initial_turns_page() {
+@@ -391,6 +393,7 @@ fn thread_resume_response_round_trips_initial_turns_page() {
      legacy_thread_fields.remove("projectId");
      legacy_thread_fields.remove("environments");
      legacy_thread_fields.remove("originator");
@@ -629,7 +629,7 @@ index 150488a91c69e925b36eeb38f7c2ddcec702159d..70598db11f7aae1d0e01911f2a6bb289
      let legacy_thread =
          serde_json::from_value::<Thread>(legacy_thread).expect("deserialize legacy thread");
      assert_eq!(legacy_thread.section, None);
-@@ -397,6 +400,7 @@ fn thread_resume_response_round_trips_initial_turns_page() {
+@@ -398,6 +401,7 @@ fn thread_resume_response_round_trips_initial_turns_page() {
      assert_eq!(legacy_thread.project_id, None);
      assert_eq!(legacy_thread.environments, None);
      assert_eq!(legacy_thread.originator, None);
@@ -638,7 +638,7 @@ index 150488a91c69e925b36eeb38f7c2ddcec702159d..70598db11f7aae1d0e01911f2a6bb289
      assert_eq!(
          value.get("initialTurnsPage"),
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/thread.rs b/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
-index a4571e2193f6ae352a40075ae9a1882913f5e63d..7f05099aadbdacfdb31ff3260368ae6fe79b4d94 100644
+index 0aada065f34342515d0ff60ffb0d0779b3541629..98d5ba47798f53f0eb7fb9c973f4cb97d08bd739 100644
 --- a/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/thread.rs
 @@ -1570,8 +1570,9 @@ pub struct ThreadListParams {
@@ -684,7 +684,7 @@ index a4571e2193f6ae352a40075ae9a1882913f5e63d..7f05099aadbdacfdb31ff3260368ae6f
 
  #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 diff --git a/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs b/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs
-index 7bbe30b50d5a4eaf4bfc178d8a6347110fe1f080..c345b580d98574196db33ff0bf9f9d92faff9508 100644
+index 319ade4a3f599ca8d8fd6ccddfcf0743b84592ee..7fe6b8435ced9a58255283a42a40620e19172bb8 100644
 --- a/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs
 @@ -1,4 +1,5 @@
@@ -1153,7 +1153,7 @@ index e60eed79be6ef5cc336fbd3159c72095b7bb31f4..ba2a10656f99b7d49d8f8113aafb290a
          if response.id != RequestId::Integer(request_id) {
              continue;
 diff --git a/codex-rs/app-server/src/request_processors.rs b/codex-rs/app-server/src/request_processors.rs
-index 7a1b5ba90a4aba9a6dfe3f3f6864415bc5ea629a..99684928808cb0dccbe4af4197849ecba9695e17 100644
+index c5e6529ed9d9aafa564cec6eb05bc9d3ff498918..d29e198f17cb963870174c576fcec7de24057605 100644
 --- a/codex-rs/app-server/src/request_processors.rs
 +++ b/codex-rs/app-server/src/request_processors.rs
 @@ -484,6 +484,7 @@ use codex_thread_store::LoadThreadHistoryParams as StoreLoadThreadHistoryParams;
@@ -1164,7 +1164,7 @@ index 7a1b5ba90a4aba9a6dfe3f3f6864415bc5ea629a..99684928808cb0dccbe4af4197849ecb
  use codex_thread_store::SearchThreadOccurrencesParams as StoreSearchThreadOccurrencesParams;
  use codex_thread_store::SearchThreadsParams as StoreSearchThreadsParams;
  use codex_thread_store::SortDirection as StoreSortDirection;
-@@ -618,6 +619,28 @@ fn is_chatgpt_mobile_client(name: &str) -> bool {
+@@ -619,6 +620,28 @@ fn is_chatgpt_mobile_client(name: &str) -> bool {
      )
  }
 
@@ -1194,7 +1194,7 @@ index 7a1b5ba90a4aba9a6dfe3f3f6864415bc5ea629a..99684928808cb0dccbe4af4197849ecb
      thread: &mut Thread,
      loaded_thread: &CodexThread,
 diff --git a/codex-rs/app-server/src/request_processors/thread_delete.rs b/codex-rs/app-server/src/request_processors/thread_delete.rs
-index 5df651e5e67a1cdc96b162ec8436b4067b8c6df7..3f0fb155418312f99b0e471c9f07c0da00d840e0 100644
+index 85f70c2beb16665b8c46f8b668ed1b3c0e31a8ed..9e8fc9fc01ae5c58f1f8cb36b1fbfede300f4eb9 100644
 --- a/codex-rs/app-server/src/request_processors/thread_delete.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_delete.rs
 @@ -25,7 +25,11 @@ impl ThreadRequestProcessor {
@@ -1226,9 +1226,9 @@ index 5df651e5e67a1cdc96b162ec8436b4067b8c6df7..3f0fb155418312f99b0e471c9f07c0da
 +            })?;
 +        let mut thread_ids = current_agent_membership.candidate_thread_ids().to_vec();
 
-         self.validate_root_thread_delete(thread_id, thread_ids.len() > 1)
-             .await?;
-@@ -77,37 +90,98 @@ impl ThreadRequestProcessor {
+         let local_store = self.local_store();
+         let includes_saved_side_chats = params
+@@ -72,7 +85,8 @@ impl ThreadRequestProcessor {
                      "Thread {child} is an attachment outside the TUI sidebar for {thread_id}. Remove it before deleting the conversation."
                  )));
              }
@@ -1238,8 +1238,10 @@ index 5df651e5e67a1cdc96b162ec8436b4067b8c6df7..3f0fb155418312f99b0e471c9f07c0da
                  if !thread_ids.contains(&id) {
                      thread_ids.push(id);
                  }
-             }
-         }
+@@ -82,31 +96,91 @@ impl ThreadRequestProcessor {
+         // be a saved side chat. Count it only after verifying its parent and source.
+         self.validate_root_thread_delete(thread_id, thread_ids.len() > 1)
+             .await?;
 +        let captured_thread_ids =
 +            current_agent_membership.current_ids_with_current_only_descendants(&thread_ids);
          if let Some(store) = local_store {
@@ -1338,7 +1340,7 @@ index 5df651e5e67a1cdc96b162ec8436b4067b8c6df7..3f0fb155418312f99b0e471c9f07c0da
      }
 
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d2a62e68f 100644
+index 2b0d21430230909dbc67df13de91b0c6b2f06681..acf3aef23e2a1086fff14a0689e5e9f9690427f4 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
 @@ -30,6 +30,7 @@ use crate::thread_sample::SampleThread;
@@ -1359,15 +1361,15 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
  use codex_extension_api::SessionIsolation;
  use codex_extension_api::ThreadIdleCause;
  use codex_extension_api::ToolPolicy;
-@@ -64,6 +67,7 @@ use codex_protocol::error::CodexErrorDetails;
- use codex_protocol::mcp::ClientMcpExtensions;
+@@ -66,6 +69,7 @@ use codex_protocol::mcp::ClientMcpExtensions;
  use codex_protocol::mcp::plain_output_text;
  use codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH;
+ use codex_protocol::protocol::ItemCompletedEvent;
 +use codex_protocol::protocol::SubAgentSource;
  use codex_protocol::protocol::ThreadHistoryMode;
  use codex_rollout::ReverseJsonlScanner;
  use codex_rollout::ScanOutcome;
-@@ -81,6 +85,9 @@ use std::sync::LazyLock;
+@@ -84,6 +88,9 @@ use std::sync::LazyLock;
  use std::time::SystemTime;
  use tokio::sync::mpsc;
 
@@ -1386,7 +1388,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
          self.outgoing
              .cancel_requests_for_thread(thread_id, /*error*/ None)
              .await;
-@@ -2155,7 +2162,16 @@ impl ThreadRequestProcessor {
+@@ -2160,7 +2167,16 @@ impl ThreadRequestProcessor {
          let thread_id = ThreadId::from_string(&params.thread_id)
              .map_err(|err| invalid_request(format!("invalid session id: {err}")))?;
 
@@ -1404,7 +1406,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
 
          // Fresh threads have no rollout until their first turn. Materialize the
          // loaded persistent thread before looking it up for archival.
-@@ -2169,17 +2185,20 @@ impl ThreadRequestProcessor {
+@@ -2174,17 +2190,20 @@ impl ThreadRequestProcessor {
          }
 
          let mut archive_thread_ids = Vec::new();
@@ -1427,7 +1429,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
                      archive_thread_ids.push(thread_id);
                  }
              }
-@@ -2196,10 +2215,13 @@ impl ThreadRequestProcessor {
+@@ -2201,10 +2220,13 @@ impl ThreadRequestProcessor {
                  .await
              {
                  Ok(thread) => {
@@ -1442,7 +1444,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
                  Err(err) => {
                      warn!(
                          "failed to read spawned descendant thread {descendant_thread_id} while archiving {thread_id}: {err}"
-@@ -2209,45 +2231,86 @@ impl ThreadRequestProcessor {
+@@ -2214,45 +2236,86 @@ impl ThreadRequestProcessor {
          }
 
          if archive_thread_ids.is_empty() {
@@ -1550,7 +1552,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
      async fn thread_increment_elicitation_inner(
          &self,
          params: ThreadIncrementElicitationParams,
-@@ -2504,6 +2567,7 @@ impl ThreadRequestProcessor {
+@@ -2509,6 +2572,7 @@ impl ThreadRequestProcessor {
          )?;
          if let Ok(loaded_thread) = self.thread_manager.get_thread(thread_uuid).await {
              thread.session_id = loaded_thread.startup_metadata().session_id.to_string();
@@ -1558,7 +1560,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
              let config_snapshot = loaded_thread.config_snapshot().await;
              apply_live_thread_settings(&mut thread, &loaded_thread, &config_snapshot);
          }
-@@ -2543,7 +2607,8 @@ impl ThreadRequestProcessor {
+@@ -2548,7 +2612,8 @@ impl ThreadRequestProcessor {
              .map_err(|err| invalid_request(format!("invalid session id: {err}")))?;
 
          let subtree_thread_ids = self
@@ -1568,7 +1570,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
              .await
              .unwrap_or_else(|err| {
                  warn!("failed to list spawned descendants while unarchiving {thread_id}: {err:?}");
-@@ -3155,45 +3220,87 @@ impl ThreadRequestProcessor {
+@@ -3160,45 +3225,87 @@ impl ThreadRequestProcessor {
                  "includeAttachedThreads requires a non-empty searchTerm",
              ));
          }
@@ -1675,7 +1677,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
          };
 
          let requested_page_size = limit
-@@ -3212,6 +3319,26 @@ impl ThreadRequestProcessor {
+@@ -3217,6 +3324,26 @@ impl ThreadRequestProcessor {
              | StoreThreadSortKey::UpdatedAt
              | StoreThreadSortKey::RecencyAt => SortDirection::Desc,
          });
@@ -1702,7 +1704,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
          let (stored_threads, next_cursor) = self
              .list_threads_common(
                  requested_page_size,
-@@ -3493,17 +3620,61 @@ impl ThreadRequestProcessor {
+@@ -3498,17 +3625,61 @@ impl ThreadRequestProcessor {
          &self,
          params: ThreadLoadedListParams,
      ) -> Result<ThreadLoadedListResponse, JSONRPCErrorError> {
@@ -1771,7 +1773,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
          }
 
          if data.is_empty() {
-@@ -3592,6 +3763,15 @@ impl ThreadRequestProcessor {
+@@ -3597,6 +3768,15 @@ impl ThreadRequestProcessor {
          };
 
          thread.daybreak_enabled = pending_preference.resolve(thread.daybreak_enabled);
@@ -1787,7 +1789,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
 
          let has_live_in_progress_turn = if let Some(loaded_thread) = loaded_thread.as_ref() {
              matches!(loaded_thread.agent_status().await, AgentStatus::Running)
-@@ -5265,7 +5445,7 @@ impl ThreadRequestProcessor {
+@@ -5293,7 +5473,7 @@ impl ThreadRequestProcessor {
              .prepared_config
              .as_mut()
              .and_then(|prepared| prepared.model_context.take());
@@ -1796,7 +1798,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
              (
                  self.resume_thread_from_history(history.as_slice()).await?,
                  None,
-@@ -5349,6 +5529,33 @@ impl ThreadRequestProcessor {
+@@ -5377,6 +5557,33 @@ impl ThreadRequestProcessor {
          {
              return Err(thread_closing_for_resume(resumed.conversation_id));
          }
@@ -1830,7 +1832,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
          let paginated_thread_id = resume_source_thread.as_ref().and_then(|thread| {
              matches!(thread.history_mode, ThreadHistoryMode::Paginated).then_some(thread.thread_id)
          });
-@@ -6045,11 +6252,9 @@ impl ThreadRequestProcessor {
+@@ -6073,11 +6280,9 @@ impl ThreadRequestProcessor {
      ) -> Result<RunningThreadResumeResult, JSONRPCErrorError> {
          let running_thread = if params.history.is_some() {
              if let Ok(existing_thread_id) = ThreadId::from_string(&params.thread_id)
@@ -1845,7 +1847,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
              {
                  return Err(invalid_request(format!(
                      "cannot resume thread {existing_thread_id} with history while it is already running"
-@@ -6057,7 +6262,8 @@ impl ThreadRequestProcessor {
+@@ -6085,7 +6290,8 @@ impl ThreadRequestProcessor {
              }
              None
          } else if let Ok(existing_thread_id) = ThreadId::from_string(&params.thread_id)
@@ -1855,7 +1857,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
          {
              let source_thread = self
                  .read_stored_thread_for_resume(
-@@ -6076,9 +6282,11 @@ impl ThreadRequestProcessor {
+@@ -6104,9 +6310,11 @@ impl ThreadRequestProcessor {
                  )
                  .await?;
              let existing_thread_id = source_thread.thread_id;
@@ -1870,7 +1872,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
                      return Ok(RunningThreadResumeResult::NotRunning(Some(Box::new(
                          source_thread,
                      ))));
-@@ -6606,13 +6814,31 @@ impl ThreadRequestProcessor {
+@@ -6634,13 +6842,31 @@ impl ThreadRequestProcessor {
          include_history: bool,
      ) -> Result<StoredThread, JSONRPCErrorError> {
          let result = if let Some(path) = path {
@@ -1904,7 +1906,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
          } else {
              let existing_thread_id = match ThreadId::from_string(thread_id) {
                  Ok(id) => id,
-@@ -6620,6 +6846,7 @@ impl ThreadRequestProcessor {
+@@ -6648,6 +6874,7 @@ impl ThreadRequestProcessor {
                      return Err(invalid_request(format!("invalid session id: {err}")));
                  }
              };
@@ -1912,7 +1914,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
              let params = StoreReadThreadParams {
                  thread_id: existing_thread_id,
                  include_archived: true,
-@@ -8942,6 +9169,7 @@ fn thread_from_stored_thread(
+@@ -8956,6 +9183,7 @@ fn thread_from_stored_thread(
          updated_at: thread.updated_at.timestamp(),
          recency_at: Some(thread.recency_at.timestamp()),
          status: ThreadStatus::NotLoaded,
@@ -1920,7 +1922,7 @@ index 0ee3791b51429104ccf4d96f7cb99a192834ff09..4f0c8dd4b6f396d48dd7d7b1e98f055d
          path,
          cwd: thread_cwd_for_api(&cwd)?,
          cli_version: thread.cli_version,
-@@ -9053,8 +9281,9 @@ fn build_thread_from_loaded_snapshot(
+@@ -9075,8 +9303,9 @@ fn build_thread_from_loaded_snapshot(
          updated_at: now,
          recency_at: Some(now),
          status: ThreadStatus::NotLoaded,
@@ -2760,7 +2762,7 @@ index 0000000000000000000000000000000000000000..c3e88450aee5fd8136a6c40edb518a08
 +    assert_eq!(agent_role.as_deref(), Some("explorer"));
 +}
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-index 9872bb62e70bd1e9c8b1d80306c2f18b8a83e871..e056754b8911e30498fcc520860042f1e328650f 100644
+index 5a7c95853d7401cb356b6cca9e4d342e042e0d4b..d2ffac4438bd089ff80750f2fb4d9a55a5454fab 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 @@ -86,6 +86,22 @@ fn storage_failure_classification_does_not_change_mutation_error_policy() {
@@ -2787,10 +2789,10 @@ index 9872bb62e70bd1e9c8b1d80306c2f18b8a83e871..e056754b8911e30498fcc520860042f1
      use super::super::normalize_thread_list_cwd_filters;
      use codex_app_server_protocol::ThreadListCwdFilter;
 diff --git a/codex-rs/app-server/src/request_processors/thread_resume_redaction.rs b/codex-rs/app-server/src/request_processors/thread_resume_redaction.rs
-index 7b22c26d1f0b000d18a771bfec39de3dd6178625..79a43fb013a4fcb8ad18eb2cda535fad263de33e 100644
+index 4435eabf40a07e66110a0fe9433511c299278b8f..afc0d7afa5c57020d891f3dd6e5c30f2f174bd00 100644
 --- a/codex-rs/app-server/src/request_processors/thread_resume_redaction.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_resume_redaction.rs
-@@ -245,6 +245,7 @@ mod tests {
+@@ -248,6 +248,7 @@ mod tests {
              updated_at: 0,
              recency_at: Some(0),
              status: ThreadStatus::Idle,
@@ -3013,7 +3015,7 @@ index 84df2269789f6cad8e71d08f4d5a790a51fe12b4..3c3e801fc0fb749c48419324af740fab
          .mark_backfill_complete(/*last_watermark*/ None)
          .await?;
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_delete.rs b/codex-rs/app-server/tests/suite/v2/thread_delete.rs
-index 60e86e1becdb1cffd9d5c07d65e40ea10e2d18c8..9bbb4f2e648f56742345b72bf6d471a5625341ab 100644
+index d9fd0cb84afbd30c133d45aa7563f2d4d4d38945..fb9739e54c33a88b5ff52b04fa6e460d68f81ff1 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_delete.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_delete.rs
 @@ -3,6 +3,7 @@ use app_test_support::MockResponsesConfig;
@@ -3038,10 +3040,10 @@ index 60e86e1becdb1cffd9d5c07d65e40ea10e2d18c8..9bbb4f2e648f56742345b72bf6d471a5
  use codex_protocol::protocol::HistoryPosition;
 +use codex_protocol::protocol::SessionSource;
 +use codex_protocol::protocol::SubAgentSource;
+ use codex_protocol::protocol::ThreadSource;
  use codex_state::DirectionalThreadSpawnEdgeStatus;
  use codex_state::SqliteConfig;
- use codex_state::StateRuntime;
-@@ -103,8 +107,11 @@ async fn thread_delete_rejects_paginated_writer_owned_by_another_process() -> Re
+@@ -214,8 +218,11 @@ async fn thread_delete_retries_saved_side_chat_cleanup_only_for_its_parent() ->
      Ok(())
  }
 
@@ -3054,7 +3056,7 @@ index 60e86e1becdb1cffd9d5c07d65e40ea10e2d18c8..9bbb4f2e648f56742345b72bf6d471a5
      let codex_home = TempDir::new()?;
      // Guardian is disabled by default, so even an invalid storage path must be untouched.
      let guardian_database = codex_home.path().join("message_board_guardian_1.sqlite");
-@@ -112,21 +119,66 @@ async fn thread_delete_deletes_spawned_descendants() -> Result<()> {
+@@ -223,20 +230,66 @@ async fn thread_delete_deletes_spawned_descendants() -> Result<()> {
      std::os::unix::fs::symlink(&guardian_database, &guardian_database)?;
      #[cfg(not(unix))]
      std::fs::create_dir(&guardian_database)?;
@@ -3106,7 +3108,7 @@ index 60e86e1becdb1cffd9d5c07d65e40ea10e2d18c8..9bbb4f2e648f56742345b72bf6d471a5
 +    let sqlite = SqliteConfig::new_for_testing(codex_home.path().abs());
 +    let state_db = StateRuntime::init(sqlite.clone(), "mock_provider".into()).await?;
      let grandchild_thread_id = ThreadId::from_string(&grandchild_id)?;
-
++
 +    // A closed child remains owned when its indexed source still names this parent.
 +    for thread_id in [parent_thread_id, child_thread_id, grandchild_thread_id] {
 +        let rollout_path = find_thread_path_by_id_str(
@@ -3130,7 +3132,7 @@ index 60e86e1becdb1cffd9d5c07d65e40ea10e2d18c8..9bbb4f2e648f56742345b72bf6d471a5
      for (parent, child, status) in [
          (
              parent_thread_id,
-@@ -150,6 +202,106 @@ async fn thread_delete_deletes_spawned_descendants() -> Result<()> {
+@@ -260,6 +313,106 @@ async fn thread_delete_deletes_spawned_descendants() -> Result<()> {
          .build_initialized()
          .await?;
 
@@ -3237,7 +3239,7 @@ index 60e86e1becdb1cffd9d5c07d65e40ea10e2d18c8..9bbb4f2e648f56742345b72bf6d471a5
      let _: ThreadDeleteResponse = mcp
          .request(|request_id| ClientRequest::ThreadDelete {
              request_id,
-@@ -365,11 +517,14 @@ async fn thread_delete_handles_live_threads_before_rollout_exists() -> Result<()
+@@ -447,11 +600,14 @@ async fn thread_delete_handles_live_threads_before_rollout_exists() -> Result<()
      Ok(())
  }
 
@@ -3254,7 +3256,7 @@ index 60e86e1becdb1cffd9d5c07d65e40ea10e2d18c8..9bbb4f2e648f56742345b72bf6d471a5
  ) -> Result<()> {
      let server = create_mock_responses_server_sequence(vec![
          responses::sse(vec![
-@@ -484,6 +639,24 @@ async fn thread_delete_removes_persisted_boards_even_with_agent_feature_disabled
+@@ -566,6 +722,24 @@ async fn thread_delete_removes_persisted_boards_even_with_agent_feature_disabled
          .await?;
      app.shutdown_gracefully().await?;
 
@@ -3280,10 +3282,10 @@ index 60e86e1becdb1cffd9d5c07d65e40ea10e2d18c8..9bbb4f2e648f56742345b72bf6d471a5
          .disable_feature(Feature::AgentMessageBoard)
          .with_extra_config(&format!(
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_list.rs b/codex-rs/app-server/tests/suite/v2/thread_list.rs
-index c79e9f3c88a663f6404dd32b3e50e29ec7e548f3..79d01a8e357c36d639ef3d7636cf9522c3a252d0 100644
+index d03348538dd1d0da35a6dbe8226726aa6b8f0737..b22eed3717c4a23b3544e7ea23925f3913a974e9 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_list.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_list.rs
-@@ -1577,7 +1577,8 @@ sqlite = true
+@@ -1584,7 +1584,8 @@ sqlite = true
  }
 
  #[tokio::test]
@@ -3293,7 +3295,7 @@ index c79e9f3c88a663f6404dd32b3e50e29ec7e548f3..79d01a8e357c36d639ef3d7636cf9522
      let codex_home = TempDir::new()?;
      create_minimal_config(codex_home.path())?;
      let mut mcp = init_mcp(codex_home.path()).await?;
-@@ -1674,102 +1675,31 @@ async fn thread_list_relation_filters_read_spawn_graph_from_state_db() -> Result
+@@ -1681,102 +1682,31 @@ async fn thread_list_relation_filters_read_spawn_graph_from_state_db() -> Result
          .mark_backfill_complete(/*last_watermark*/ None)
          .await?;
 
@@ -3419,7 +3421,7 @@ index c79e9f3c88a663f6404dd32b3e50e29ec7e548f3..79d01a8e357c36d639ef3d7636cf9522
      Ok(())
  }
 
-@@ -1962,7 +1892,7 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
+@@ -1969,7 +1899,7 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
              false,
          ),
      ] {
@@ -3428,7 +3430,7 @@ index c79e9f3c88a663f6404dd32b3e50e29ec7e548f3..79d01a8e357c36d639ef3d7636cf9522
              codex_home.path(),
              filename_ts,
              timestamp,
-@@ -1979,7 +1909,27 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
+@@ -1986,7 +1916,27 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
              parent_thread_id.into(),
              parent_thread_id,
          )?;
@@ -3457,7 +3459,7 @@ index c79e9f3c88a663f6404dd32b3e50e29ec7e548f3..79d01a8e357c36d639ef3d7636cf9522
          let mut session_meta = read_session_meta_line(&path).await?;
          let source = SessionSource::from(session_meta.meta.source.clone());
          if let Some(version) = version {
-@@ -2148,22 +2098,56 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
+@@ -2155,22 +2105,56 @@ async fn thread_list_reports_loaded_subagent_direct_input_capability() -> Result
              .iter()
              .all(|thread| thread.parent_thread_id.as_deref() == Some(cli_id.as_str()))
      );
@@ -7924,10 +7926,10 @@ index 0000000000000000000000000000000000000000..fe1911f28521f8c9db3277aa575f2cde
 +    serde_json::from_str(&output).with_context(|| format!("{call} failed: {output}"))
 +}
 diff --git a/codex-rs/app-server/tests/suite/v2/turn_start.rs b/codex-rs/app-server/tests/suite/v2/turn_start.rs
-index 57ae1b931bb6bac2ceaf3c203a167135cf1f5a62..df3601a253e39c3b5c95e2d942ddc5283b840a45 100644
+index f5db72d745c14a27e18af46c26c249c0985d5ab2..9eecc0fc1d1224811d01619fa49dd7d8f0a92b30 100644
 --- a/codex-rs/app-server/tests/suite/v2/turn_start.rs
 +++ b/codex-rs/app-server/tests/suite/v2/turn_start.rs
-@@ -2944,8 +2944,12 @@ async fn turn_start_ignores_deprecated_multi_agent_mode() -> Result<()> {
+@@ -3026,8 +3026,12 @@ async fn turn_start_ignores_deprecated_multi_agent_mode() -> Result<()> {
      let response_mock = responses::mount_sse_once(&server, body).await;
 
      let codex_home = TempDir::new()?;
@@ -7941,7 +7943,7 @@ index 57ae1b931bb6bac2ceaf3c203a167135cf1f5a62..df3601a253e39c3b5c95e2d942ddc528
          .write(codex_home.path())?;
 
      let mut mcp = TestAppServer::builder()
-@@ -3011,8 +3015,12 @@ async fn thread_start_ignores_deprecated_multi_agent_mode() -> Result<()> {
+@@ -3093,8 +3097,12 @@ async fn thread_start_ignores_deprecated_multi_agent_mode() -> Result<()> {
      let response_mock = responses::mount_sse_once(&server, body).await;
 
      let codex_home = TempDir::new()?;
@@ -7955,7 +7957,7 @@ index 57ae1b931bb6bac2ceaf3c203a167135cf1f5a62..df3601a253e39c3b5c95e2d942ddc528
          .write(codex_home.path())?;
 
      let mut mcp = TestAppServer::builder()
-@@ -4634,6 +4642,7 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
+@@ -4716,6 +4724,7 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
              "chatgpt_base_url = \"{}\"\ntools.update_plan.enabled = true",
              server.uri()
          ))
@@ -7963,7 +7965,7 @@ index 57ae1b931bb6bac2ceaf3c203a167135cf1f5a62..df3601a253e39c3b5c95e2d942ddc528
          .write(codex_home.path())?;
      mount_analytics_capture(&server, codex_home.path()).await?;
 
-@@ -5406,6 +5415,7 @@ async fn turn_start_emits_spawn_agent_item_with_effective_role_model_metadata_v2
+@@ -5488,6 +5497,7 @@ async fn turn_start_emits_spawn_agent_item_with_effective_role_model_metadata_v2
      let codex_home = TempDir::new()?;
      MockResponsesConfig::new(&server.uri())
          .enable_feature(Feature::Collab)
@@ -7972,7 +7974,7 @@ index 57ae1b931bb6bac2ceaf3c203a167135cf1f5a62..df3601a253e39c3b5c95e2d942ddc528
      std::fs::write(
          codex_home.path().join("custom-role.toml"),
 diff --git a/codex-rs/core/src/agent/api.rs b/codex-rs/core/src/agent/api.rs
-index e86c83b1e2e43bbab4902aa99d7e65f4be028e71..60d4b9c66c2579245b563ce5b1d6651f23cc65bd 100644
+index d8c07479de6451aed5781ba7b204fe5b5afa5620..19bc38cc165af1b17f0eb97c68866439efdd6753 100644
 --- a/codex-rs/core/src/agent/api.rs
 +++ b/codex-rs/core/src/agent/api.rs
 @@ -4,6 +4,10 @@
@@ -8011,7 +8013,7 @@ index e86c83b1e2e43bbab4902aa99d7e65f4be028e71..60d4b9c66c2579245b563ce5b1d6651f
      /// Known direct children for V2 model context, including unloaded agents. Loaded
      /// children come first, alphabetically within each group; an unknown parent yields none.
      /// This reads existing membership without registering the parent or loading children.
-@@ -171,6 +193,42 @@ pub trait AgentControl: Send + Sync {
+@@ -172,6 +194,42 @@ pub trait AgentControl: Send + Sync {
      ) -> BoxFuture<'a, ()>;
  }
 
@@ -8670,7 +8672,7 @@ index 860799098aa583e6322f1378223db47a239f5ba0..d26223d4a4492f15ffc9ebbac9cea3a4
              }
              .into(),
 diff --git a/codex-rs/core/src/agent/control/api.rs b/codex-rs/core/src/agent/control/api.rs
-index 8da27f1cc150c23fe1f118c9a1f0ef64c02d5640..179ae92d356bde29b4cd2ea35c6be7c0dba3c294 100644
+index c392bbb1bc99e9cad773de4a2fee989b11acd54d..00cfdf5006521b65e3f10322fe618b919fed644b 100644
 --- a/codex-rs/core/src/agent/control/api.rs
 +++ b/codex-rs/core/src/agent/control/api.rs
 @@ -1,7 +1,9 @@
@@ -8691,7 +8693,7 @@ index 8da27f1cc150c23fe1f118c9a1f0ef64c02d5640..179ae92d356bde29b4cd2ea35c6be7c0
  use crate::agent::types::LiveAgent;
  use crate::agent::types::MessageDeliveryMode;
  use crate::agent_communication::AgentCommunicationContext;
-@@ -24,6 +27,7 @@ use codex_protocol::AgentPath;
+@@ -25,6 +28,7 @@ use codex_protocol::AgentPath;
  use codex_protocol::SessionId;
  use codex_protocol::ThreadId;
  use codex_protocol::error::CodexErr;
@@ -8699,7 +8701,7 @@ index 8da27f1cc150c23fe1f118c9a1f0ef64c02d5640..179ae92d356bde29b4cd2ea35c6be7c0
  use codex_protocol::error::Result;
  use codex_protocol::protocol::MultiAgentVersion;
  use codex_protocol::protocol::Op;
-@@ -52,11 +56,11 @@ impl AgentControl for LocalAgentControl {
+@@ -53,11 +57,11 @@ impl AgentControl for LocalAgentControl {
          Box::pin(async move {
              self.runtime.register_session_root(caller, parent);
              if let Ok(thread_id) = ThreadId::from_string(target) {
@@ -8714,7 +8716,7 @@ index 8da27f1cc150c23fe1f118c9a1f0ef64c02d5640..179ae92d356bde29b4cd2ea35c6be7c0
          })
      }
 
-@@ -125,9 +129,14 @@ impl AgentControl for LocalAgentControl {
+@@ -128,9 +132,14 @@ impl AgentControl for LocalAgentControl {
 
      fn ensure_child_loaded(&self, parent: ThreadId, child: ThreadId) -> BoxFuture<'_, Result<()>> {
          Box::pin(async move {
@@ -8732,7 +8734,7 @@ index 8da27f1cc150c23fe1f118c9a1f0ef64c02d5640..179ae92d356bde29b4cd2ea35c6be7c0
                  .await
                  .map(drop)
          })
-@@ -140,7 +149,7 @@ impl AgentControl for LocalAgentControl {
+@@ -143,7 +152,7 @@ impl AgentControl for LocalAgentControl {
          version: MultiAgentVersion,
      ) -> BoxFuture<'_, Result<AgentInfo>> {
          Box::pin(async move {
@@ -8741,7 +8743,7 @@ index 8da27f1cc150c23fe1f118c9a1f0ef64c02d5640..179ae92d356bde29b4cd2ea35c6be7c0
              match version {
                  MultiAgentVersion::Disabled | MultiAgentVersion::V1 => {
                      let snapshot = self.inspect_agent(target).await?;
-@@ -163,32 +172,86 @@ impl AgentControl for LocalAgentControl {
+@@ -166,32 +175,86 @@ impl AgentControl for LocalAgentControl {
      ) -> BoxFuture<'a, Result<Vec<LiveAgent>>> {
          Box::pin(async move {
              self.runtime.register_session_root(caller, parent);
@@ -8847,10 +8849,10 @@ index 8da27f1cc150c23fe1f118c9a1f0ef64c02d5640..179ae92d356bde29b4cd2ea35c6be7c0
              let loaded_paths = self
                  .runtime
 diff --git a/codex-rs/core/src/agent/control/completion.rs b/codex-rs/core/src/agent/control/completion.rs
-index d422abcfd8ce340153c4bcc38c1e2627c5cbc9ba..358388215fa48cb8893b5523554f987ee020dba1 100644
+index 5bcb5c22527f740259f03a29c48dfc3b4bee6b94..a38c91a9dec3d597c99b37fe91fba9bf23997e6e 100644
 --- a/codex-rs/core/src/agent/control/completion.rs
 +++ b/codex-rs/core/src/agent/control/completion.rs
-@@ -69,7 +69,7 @@ impl LocalAgentControl {
+@@ -71,7 +71,7 @@ impl LocalAgentControl {
          {
              let initiating_thread_id = match outcome.initiating_agent_path.as_ref() {
                  Some(initiating_agent_path) if initiating_agent_path != &parent_agent_path => {
@@ -9753,7 +9755,7 @@ index d09b4096054f00f1acfc8bb5f974b95628aafae1..f84cc7db4fd3fd307b7ee3d806151a60
      }
  }
 diff --git a/codex-rs/core/src/agent/control/residency_tests.rs b/codex-rs/core/src/agent/control/residency_tests.rs
-index a72caa7d6c579f27f7b6bab7588d162987e77ee2..a87503404255eb7f53302f6cda0edcb1786e4372 100644
+index bc68740eecb5c87b7d33ec0bc8df45e69a14adb5..4336eda409ee7a23e98cf7e1e02693d9787f2c55 100644
 --- a/codex-rs/core/src/agent/control/residency_tests.rs
 +++ b/codex-rs/core/src/agent/control/residency_tests.rs
 @@ -5,7 +5,7 @@ use super::is_resident_session_source;
@@ -10073,10 +10075,10 @@ index e129285299fd1328371b8523260208c0d22081b1..8a3909d83ca10e31ca486ecabff33beb
              .agent_path
              .as_deref()
 diff --git a/codex-rs/core/src/agent/control/runtime.rs b/codex-rs/core/src/agent/control/runtime.rs
-index 5055997afe1398f6d604b9afe8ee5833f615f9bf..20a6b0de78f393e1adaa66b043e13960cb55f49d 100644
+index 4ccde14409eba2c90be997e4e17a9a3ccc3ea28b..afcba81b735056df12ad52b9e7f99b135a9977f2 100644
 --- a/codex-rs/core/src/agent/control/runtime.rs
 +++ b/codex-rs/core/src/agent/control/runtime.rs
-@@ -235,7 +235,7 @@ pub(crate) struct LocalAgentRuntime {
+@@ -238,7 +238,7 @@ pub(crate) struct LocalAgentRuntime {
      /// Retains the root's opt-in instruction provider even when the root is unloaded.
      pub(super) shared_thread_instructions_provider:
          Arc<OnceLock<Arc<dyn ThreadInstructionsProvider>>>,
@@ -10086,7 +10088,7 @@ index 5055997afe1398f6d604b9afe8ee5833f615f9bf..20a6b0de78f393e1adaa66b043e13960
      pub(super) mailboxes: Arc<super::mailbox::Mailboxes>,
      /// Shared loaded-worker accounting for both multi-agent protocol versions.
 diff --git a/codex-rs/core/src/agent/control/spawn.rs b/codex-rs/core/src/agent/control/spawn.rs
-index 4014c4ab8b645bc9fcd5c43aa4774c062557a9b3..97079b13b34454ff8fef208c51ce4c82d5e211e3 100644
+index a872d18eca8634e0c4f823c4a7f3f903a1963ff9..bd3dd9c038e825e91c13c98fecefc87b3437937c 100644
 --- a/codex-rs/core/src/agent/control/spawn.rs
 +++ b/codex-rs/core/src/agent/control/spawn.rs
 @@ -26,9 +26,6 @@ use codex_protocol::error::AgentErrorContext;
@@ -10385,7 +10387,7 @@ index 4014c4ab8b645bc9fcd5c43aa4774c062557a9b3..97079b13b34454ff8fef208c51ce4c82
                  let (session_source, agent_metadata) = self.prepare_thread_spawn(
                      &mut reservation,
                      &config,
-@@ -1371,11 +1184,16 @@ impl LocalAgentControl {
+@@ -1356,11 +1169,16 @@ impl LocalAgentControl {
              Err(_) => SessionSource::Cli,
          };
          self.register_session_root(owner_thread_id, owner_source.parent_thread_id());
@@ -10830,7 +10832,7 @@ index 0000000000000000000000000000000000000000..9d28928f83342c7b8884d36c32fc351e
 +    );
 +}
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf58bb67beb 100644
+index 940ab5fbaf515b0b9ba58df9f4b2f0b181c1502a..071df00c4e35662d72f0bdb044d8ae17d2c11f02 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -80,6 +80,7 @@ use codex_protocol::items::TurnItem;
@@ -11126,7 +11128,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
  #[tokio::test]
  async fn ensure_v2_child_loaded_preserves_evicted_parent_authority() {
      check_v2_agent_reload(V2ReloadRoute::NestedParent).await;
-@@ -2111,6 +2335,7 @@ async fn ensure_agent_loaded_preserves_evicted_parent_instructions() {
+@@ -2112,6 +2336,7 @@ async fn ensure_agent_loaded_preserves_evicted_parent_instructions() {
  #[derive(Clone, Copy)]
  enum V2ReloadRoute {
      Sender,
@@ -11134,7 +11136,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      NestedParent,
      Generic,
  }
-@@ -2160,6 +2385,8 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
+@@ -2161,6 +2386,8 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
      let harness = AgentControlHarness::new_with_config(home, config).await;
      let client_mcp_extensions =
          ClientMcpExtensions::new([(OPENAI_FORM_EXTENSION_ID.to_string(), serde_json::json!({}))]);
@@ -11143,7 +11145,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      let root = harness
          .manager
          .start_thread(StartThreadOptions {
-@@ -2177,7 +2404,7 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
+@@ -2178,7 +2405,7 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
                  text: "thread instructions survive parent eviction".into(),
                  shared: false,
              })),
@@ -11152,7 +11154,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
          })
          .await
          .expect("start root thread");
-@@ -2189,7 +2416,7 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
+@@ -2190,7 +2417,7 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
          .local_agent_runtime
          .control(root.thread.session.session_id());
      let parent_thread = match route {
@@ -11161,7 +11163,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
          V2ReloadRoute::NestedParent | V2ReloadRoute::Generic => {
              let parent = spawn_v2_reload_test_child(
                  &control,
-@@ -2264,8 +2491,22 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
+@@ -2265,8 +2492,22 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
          },
          Ok(_) => panic!("expected thread to be removed"),
      }
@@ -11184,7 +11186,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      sender_config.model_provider_id = "ollama".to_string();
      sender_config.model_provider = sender_config
          .model_providers
-@@ -2276,9 +2517,24 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
+@@ -2277,9 +2518,24 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
      let mut parent_turn = parent_thread.session.new_default_turn().await;
      let residency_pin = match route {
          V2ReloadRoute::Sender => control
@@ -11210,7 +11212,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
          V2ReloadRoute::NestedParent | V2ReloadRoute::Generic => {
              let environment = parent_turn
                  .initial_environments
-@@ -2321,16 +2577,17 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
+@@ -2322,16 +2578,17 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
                      None
                  }
                  V2ReloadRoute::Generic => control
@@ -11230,7 +11232,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      let reloaded_child = harness
          .manager
          .get_thread(spawned_agent.thread_id)
-@@ -2353,6 +2610,10 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
+@@ -2354,6 +2611,10 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
              crate::ThreadEvictionOutcome::Busy,
          );
      }
@@ -11241,7 +11243,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      let reloaded_instructions = reloaded_child.session.inherited_instructions().await;
      assert_eq!(
          (reloaded_instructions.user, reloaded_instructions.thread),
-@@ -2435,6 +2696,674 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
+@@ -2436,6 +2697,674 @@ async fn check_v2_agent_reload(route: V2ReloadRoute) {
          .into_iter()
          .find(|entry| captured_op_matches(entry, &expected));
      assert!(captured.is_some());
@@ -11916,7 +11918,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
  }
 
  #[test_case::test_case(false; "concrete")]
-@@ -2478,6 +3407,7 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
+@@ -2479,6 +3408,7 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
      let parent = harness
          .manager
          .start_thread(StartThreadOptions {
@@ -11924,7 +11926,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
              thread_instructions_provider: Some(Arc::new(TestThreadInstructionsProvider {
                  text: "preserve these inherited cold-delivery instructions".into(),
                  shared: true,
-@@ -2496,10 +3426,12 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
+@@ -2497,10 +3427,12 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
 
      let parent_turn_id = "parent-turn-v1-cold";
      let root_turn_id = "root-turn-v1-cold";
@@ -11938,7 +11940,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
          resume_config.model = Some("sender-model-must-not-replace-child".to_string());
          resume_config.model_reasoning_effort = Some(ReasoningEffort::Low);
          control
-@@ -2569,7 +3501,7 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
+@@ -2570,7 +3502,7 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
          harness
              .control
              .deliver_input_to_agent(
@@ -11947,7 +11949,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
                  child_thread_id,
                  text_input("cold v1 delivery"),
                  AgentInputDelivery::Queue,
-@@ -2618,12 +3550,73 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
+@@ -2619,12 +3551,73 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
          matches!(status, AgentStatus::Completed(_))
      })
      .await;
@@ -12026,7 +12028,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      Ok(())
  }
 
-@@ -2840,6 +3833,9 @@ async fn resume_agent_from_rollout_does_not_reopen_v2_descendants() {
+@@ -2841,6 +3834,9 @@ async fn resume_agent_from_rollout_does_not_reopen_v2_descendants() {
          .await
          .expect("v2 root resume should succeed");
      assert_eq!(resumed_parent_thread_id, parent_thread_id);
@@ -12036,7 +12038,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      assert_ne!(
          resumed_control.get_status(parent_thread_id).await,
          AgentStatus::NotFound
-@@ -2847,16 +3843,11 @@ async fn resume_agent_from_rollout_does_not_reopen_v2_descendants() {
+@@ -2848,16 +3844,11 @@ async fn resume_agent_from_rollout_does_not_reopen_v2_descendants() {
      assert_thread_not_loaded(&resumed_manager, worker_thread_id).await;
      assert_thread_not_loaded(&resumed_manager, reviewer_thread_id).await;
      assert_thread_not_loaded(&resumed_manager, sibling_thread_id).await;
@@ -12057,7 +12059,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      }
 
      resumed_control
-@@ -3041,6 +4032,10 @@ async fn cold_resume_with_thread_instructions_preserves_lazy_v2_child_inheritanc
+@@ -3042,6 +4033,10 @@ async fn cold_resume_with_thread_instructions_preserves_lazy_v2_child_inheritanc
      if nested {
          let session = &resumed_parent.thread.session;
          let turn = session.new_default_turn().await;
@@ -12068,7 +12070,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
          assert_eq!(turn.request_country(), &admitted_country);
          let mut issuing_step = StepContext::for_test(Arc::clone(&turn));
          let issuing_country = RequestCountry::from_iso_code("US").unwrap();
-@@ -8293,18 +9288,18 @@ async fn goal_supervisor_spawn_reconciles_stale_persisted_state_inner() {
+@@ -8296,18 +9291,18 @@ async fn goal_supervisor_spawn_reconciles_stale_persisted_state_inner() {
      }
      harness
          .control
@@ -12098,7 +12100,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
          assert_eq!(
              harness.control.get_status(stale_helper_thread_id).await,
              AgentStatus::NotFound,
-@@ -10125,10 +11120,28 @@ while True:
+@@ -10128,10 +11123,28 @@ while True:
          child_body["prompt_cache_key"].as_str(),
          Some(expected_prompt_cache_key.as_str())
      );
@@ -12130,7 +12132,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      assert_eq!(
          &child_input[..parent_input.len()],
          parent_input,
-@@ -10242,104 +11255,7 @@ while True:
+@@ -10245,104 +11258,7 @@ while True:
  }
 
  #[tokio::test]
@@ -12236,7 +12238,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      let mut harness = AgentControlHarness::new_with_multi_agent_v1().await;
      let (parent_thread_id, parent_thread) = harness.start_thread().await;
 
-@@ -10428,14 +11344,8 @@ async fn resume_agent_from_rollout_reopens_open_descendants_after_manager_shutdo
+@@ -10431,14 +11347,8 @@ async fn resume_agent_from_rollout_reopens_open_descendants_after_manager_shutdo
          harness.control.get_status(parent_thread_id).await,
          AgentStatus::NotFound
      );
@@ -12253,7 +12255,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
 
      assert_thread_not_loaded(&harness.manager, foreign_thread_id).await;
      let error = harness
-@@ -10544,8 +11454,15 @@ async fn resume_agent_from_rollout_uses_edge_data_when_descendant_metadata_sourc
+@@ -10547,8 +11457,15 @@ async fn resume_agent_from_rollout_uses_edge_data_when_descendant_metadata_sourc
      assert_eq!(report.submit_failed, Vec::<ThreadId>::new());
      assert_eq!(report.timed_out, Vec::<ThreadId>::new());
 
@@ -12271,7 +12273,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
          .resume_agent_from_rollout(
              harness.config.clone(),
              parent_thread_id,
-@@ -10554,21 +11471,80 @@ async fn resume_agent_from_rollout_uses_edge_data_when_descendant_metadata_sourc
+@@ -10557,21 +11474,80 @@ async fn resume_agent_from_rollout_uses_edge_data_when_descendant_metadata_sourc
          .await
          .expect("tree resume should succeed");
      assert_eq!(resumed_parent_thread_id, parent_thread_id);
@@ -12359,7 +12361,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
          .get_thread(grandchild_thread_id)
          .await
          .expect("resumed grandchild thread should exist")
-@@ -10585,8 +11561,7 @@ async fn resume_agent_from_rollout_uses_edge_data_when_descendant_metadata_sourc
+@@ -10588,8 +11564,7 @@ async fn resume_agent_from_rollout_uses_edge_data_when_descendant_metadata_sourc
      assert_eq!(resumed_parent_thread_id, child_thread_id);
      assert_eq!(resumed_depth, 2);
 
@@ -12369,7 +12371,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
          .shutdown_agent_tree(parent_thread_id)
          .await
          .expect("tree shutdown after subtree resume should succeed");
-@@ -10747,13 +11722,67 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -10750,13 +11725,67 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
          matches!(status, AgentStatus::Completed(_))
      })
      .await;
@@ -12440,7 +12442,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      let child_thread = harness.manager.get_thread(child.thread_id).await.unwrap();
      persist_thread_for_tree_resume(&child_thread, "child persisted").await;
      persist_thread_for_tree_resume(&original.thread, "original persisted").await;
-@@ -11041,6 +12070,31 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -11044,6 +12073,31 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
          Some("parent updated thread instructions".to_string()),
      );
      assert_thread_not_loaded(&harness.manager, child.thread_id).await;
@@ -12472,7 +12474,7 @@ index 24b802aba478fdfef406aba23b46ba7250cea7dc..04b8c21e41cb47a4fb45ad411f705bf5
      drop(child_thread);
      destination_control
          .ensure_agent_loaded(harness.config.clone(), child.thread_id)
-@@ -11075,3 +12129,8 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
+@@ -11078,3 +12132,8 @@ async fn ownership_transfer_cold_reload_preserves_applied_instructions() {
                      && start_options.root_turn_id.as_deref() == Some("adoption-root-turn"))
      }));
  }
@@ -13328,10 +13330,10 @@ index b9bf8d2c3491b84f85cedcad33e1ce4a80a9fb5a..c2b7a161eec8cc65a9e91c3a7a22caae
      pub agent_nickname: Option<String>,
      pub agent_role: Option<String>,
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index c3674057e5127d53561a71c38fba48f33f791550..af0265cb5c984d7ac7ca4771203acc7b95fb67fb 100644
+index 34fcd5e8c27de91a13191c3c2f165cebef0a1407..b27e170ba63a0daf5861f883dd55aec6fe9afeb9 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
-@@ -1523,7 +1523,39 @@ impl CodexThread {
+@@ -1527,7 +1527,39 @@ impl CodexThread {
      }
 
      pub fn rollout_path(&self) -> Option<PathBuf> {
@@ -13372,7 +13374,7 @@ index c3674057e5127d53561a71c38fba48f33f791550..af0265cb5c984d7ac7ca4771203acc7b
      }
 
      /// Whether the latest completed sampling request in this live context reported a removal.
-@@ -1573,6 +1605,7 @@ impl CodexThread {
+@@ -1570,6 +1602,7 @@ impl CodexThread {
          &self,
          include_archived: bool,
      ) -> ThreadStoreResult<StoredThreadHistory> {
@@ -13380,7 +13382,7 @@ index c3674057e5127d53561a71c38fba48f33f791550..af0265cb5c984d7ac7ca4771203acc7b
          let live_thread = self
              .session
              .live_thread_for_persistence("load history")
-@@ -1587,6 +1620,7 @@ impl CodexThread {
+@@ -1584,6 +1617,7 @@ impl CodexThread {
          include_archived: bool,
          include_history: bool,
      ) -> ThreadStoreResult<StoredThread> {
@@ -13388,7 +13390,7 @@ index c3674057e5127d53561a71c38fba48f33f791550..af0265cb5c984d7ac7ca4771203acc7b
          let live_thread = self
              .session
              .live_thread_for_persistence("read thread")
-@@ -1603,6 +1637,7 @@ impl CodexThread {
+@@ -1600,6 +1634,7 @@ impl CodexThread {
          patch: ThreadMetadataPatch,
          include_archived: bool,
      ) -> ThreadStoreResult<StoredThread> {
@@ -13396,7 +13398,7 @@ index c3674057e5127d53561a71c38fba48f33f791550..af0265cb5c984d7ac7ca4771203acc7b
          let live_thread = self
              .session
              .live_thread_for_persistence("update thread metadata")
-@@ -1614,6 +1649,7 @@ impl CodexThread {
+@@ -1611,6 +1646,7 @@ impl CodexThread {
 
      /// Appends rollout items through the live thread so derived metadata stays in sync.
      pub async fn append_rollout_items(&self, items: &[RolloutItem]) -> ThreadStoreResult<()> {
@@ -13752,10 +13754,10 @@ index b7e605b8e03fe33ed61344c871cc8f19bde16447..aea20c90833fac1c0bb46225572933e5
  #[test_case::test_case("env007"; "registered name resembles an alias")]
  fn legacy_single_environment_snapshot_preserves_environment_and_refreshes_date(
 diff --git a/codex-rs/core/src/hook_runtime.rs b/codex-rs/core/src/hook_runtime.rs
-index f5ab5d30afc3186c29ee9c35bf6bd401a1a9cb47..f371d748f489ace8c4fc8378cfc46109ea5c8ec1 100644
+index 92162c9d222a55381a2013e9dd462ea55b80b6a8..d16de1737ae66267afcc8c3e68618f4058a38129 100644
 --- a/codex-rs/core/src/hook_runtime.rs
 +++ b/codex-rs/core/src/hook_runtime.rs
-@@ -1054,7 +1054,7 @@ pub(crate) async fn emit_hook_completed_events(
+@@ -997,7 +997,7 @@ pub(crate) async fn emit_hook_completed_events(
          })
      {
          state_db::mark_thread_memory_mode_polluted(
@@ -13765,10 +13767,10 @@ index f5ab5d30afc3186c29ee9c35bf6bd401a1a9cb47..f371d748f489ace8c4fc8378cfc46109
              "mcp_tool_hook",
          )
 diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
-index 3692de878e5630bc372b5c7bf90a99e5019dd408..34dc19af787aed4b15209031adeac48eabdad9c3 100644
+index e2a9dab7158accdd99cdf0487631050335381cc4..146033e4f57926987cc8bd1c6896af424a3fa227 100644
 --- a/codex-rs/core/src/lib.rs
 +++ b/codex-rs/core/src/lib.rs
-@@ -47,6 +47,8 @@ mod compact_remote_v2;
+@@ -48,6 +48,8 @@ mod compact_remote_v2;
  mod compact_retained_tool_outputs;
  mod compact_token_budget;
  mod thread_startup_metadata;
@@ -13777,7 +13779,7 @@ index 3692de878e5630bc372b5c7bf90a99e5019dd408..34dc19af787aed4b15209031adeac48e
  pub use agent::control::GuardianRootEvidence;
  /// Catalog handle installed in each thread's extension data before startup callbacks.
  pub use codex_models_manager::manager::SharedModelsManager;
-@@ -86,6 +88,8 @@ pub use agent::api::AgentTurnOutcome;
+@@ -87,6 +89,8 @@ pub use agent::api::AgentTurnOutcome;
  pub use agent::api::DeliveryReceipt;
  pub use agent::api::SendRequest;
  pub use agent::api::SpawnRequest;
@@ -13786,7 +13788,7 @@ index 3692de878e5630bc372b5c7bf90a99e5019dd408..34dc19af787aed4b15209031adeac48e
  pub use agent::types::AgentExecutionGuard;
  pub use agent::types::AgentMessage;
  pub use agent::types::AgentMetadata;
-@@ -210,6 +214,7 @@ pub use thread_manager::AgentTreeShutdown;
+@@ -212,6 +216,7 @@ pub use thread_manager::AgentTreeShutdown;
  pub use thread_manager::AgentTreeShutdownFailure;
  pub use thread_manager::AgentTreeShutdownFailureReason;
  pub use thread_manager::AgentTreeShutdownReport;
@@ -13795,10 +13797,10 @@ index 3692de878e5630bc372b5c7bf90a99e5019dd408..34dc19af787aed4b15209031adeac48e
  pub use thread_manager::ForkSnapshot;
  pub use thread_manager::GuardianPolicyLoader;
 diff --git a/codex-rs/core/src/mcp_tool_call.rs b/codex-rs/core/src/mcp_tool_call.rs
-index 2ad06f16bff9d6999305b5689fbde03fb563eebc..96a403df248309cafd763ba4e2f1202872e03627 100644
+index d1781431cdf43f022962663262a15af027859824..3fa34bc668b6fb1c6e5c5e7ad313f488a8cdad09 100644
 --- a/codex-rs/core/src/mcp_tool_call.rs
 +++ b/codex-rs/core/src/mcp_tool_call.rs
-@@ -1180,7 +1180,7 @@ async fn maybe_mark_thread_memory_mode_polluted(
+@@ -1212,7 +1212,7 @@ async fn maybe_mark_thread_memory_mode_polluted(
          return;
      }
      state_db::mark_thread_memory_mode_polluted(
@@ -13808,22 +13810,29 @@ index 2ad06f16bff9d6999305b5689fbde03fb563eebc..96a403df248309cafd763ba4e2f12028
          "mcp_tool_call",
      )
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index be83cb8c1480f55e580d274f74cb6b986dc52ee6..abe697fa866f37bd8a3b682a41ce5a5b38fdd505 100644
+index 07790188b7c750bcf3d23448ded4a3631340e856..937d2373aaaede9aedf03295d1bb24c25322ebf9 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
-@@ -472,6 +472,7 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
+@@ -474,7 +474,13 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
      let runtime = &sess.services.local_agent_runtime;
      let wakes_root = runtime.suspension_root() == Some(sess.thread_id)
          && (sess.has_outstanding_durable_sleep() || sess.should_wake_on_agent_messages().await);
+-    let startup_prewarm = sess.state.lock().await.take_session_startup_prewarm();
 +    sess.close_persistence_repair().await;
-     let startup_prewarm = {
-         let mut state = sess.state.lock().await;
-         // Stop admission and take the current warmup together so resume cannot replace it.
++    let startup_prewarm = {
++        let mut state = sess.state.lock().await;
++        // Stop admission and take the current warmup together so resume cannot replace it.
++        state.shutting_down = true;
++        state.take_session_startup_prewarm()
++    };
+     if let Some(startup_prewarm) = startup_prewarm {
+         startup_prewarm.abort().await;
+     }
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172bd8fa49f 100644
+index 37eeb0c5327dd5be6640bb49da100f25bc213be4..ff90017e10fad82635798eea2f5d1b147f33e737 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -307,6 +307,7 @@ mod model_catalog_settings;
+@@ -308,6 +308,7 @@ mod model_catalog_settings;
  mod model_id_mapping;
  mod model_routing;
  pub(crate) mod multi_agents;
@@ -13831,7 +13840,7 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
  mod plugin_selection;
  pub(crate) mod prompts;
  mod realtime_handoff;
-@@ -2169,7 +2170,11 @@ impl Session {
+@@ -2172,7 +2173,11 @@ impl Session {
      }
 
      pub(crate) fn state_db(&self) -> Option<state_db::StateDbHandle> {
@@ -13844,7 +13853,7 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
      }
 
      pub(crate) fn live_thread_for_persistence(
-@@ -2181,7 +2186,11 @@ impl Session {
+@@ -2184,7 +2189,11 @@ impl Session {
      }
 
      pub(crate) fn live_thread(&self) -> Option<&LiveThread> {
@@ -13857,18 +13866,18 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
      }
 
      pub(crate) async fn set_thread_memory_mode(
-@@ -5190,9 +5199,7 @@ impl Session {
+@@ -5208,9 +5217,7 @@ impl Session {
              .any(|envelope| crate::context_manager::is_user_turn_boundary(&envelope.item));
          // Prepare settings before publishing review evidence so there is no await
          // between recording the revision and handing the append to the session.
--        let prepare_before_recording = realtime.is_some() || self.preserve_review_writes;
+-        let prepare_before_recording = durable.is_some() || self.preserve_review_writes;
 -        let mut early_guard = if prepare_before_recording
 -            && has_user_turn_boundary
 +        let mut early_guard = if has_user_turn_boundary
              && self.reference_context_item().await.is_none()
          {
              Some(thread_settings::acquire_owned_persistence_lock(self).await)
-@@ -5213,8 +5220,13 @@ impl Session {
+@@ -5231,8 +5238,13 @@ impl Session {
              .collect::<Vec<_>>();
          let mut review_write = None;
          let mut pending_handoff = None;
@@ -13883,7 +13892,7 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
              let pending_orders = turn_context
                  .extension_data
                  .get::<retained_context::PendingAssistantMessageOrders>();
-@@ -5305,7 +5317,8 @@ impl Session {
+@@ -5332,7 +5344,8 @@ impl Session {
              state
                  .current_time_reminder
                  .note_recorded_items(&response_items);
@@ -13893,10 +13902,10 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
          let recorded_through = items
              .iter()
              .filter_map(|item| item.metadata.as_ref()?.history_sequence)
-@@ -5323,23 +5336,7 @@ impl Session {
+@@ -5350,23 +5363,7 @@ impl Session {
              self.finish_realtime_handoff(prepared, &items[0], guard)
                  .await;
-         } else if !matches!(&realtime, Some(RealtimeRecord::Chunk)) {
+         } else if !matches!(&durable, Some(DurableRecord::RealtimeChunk)) {
 -            let settings_guard = if !prepare_before_recording
 -                && has_user_turn_boundary
 -                && self.reference_context_item().await.is_none()
@@ -13918,7 +13927,7 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
                  .into_iter()
                  .map(RolloutItem::EventMsg)
                  .chain(items.into_iter().map(RolloutItem::ResponseItem))
-@@ -5351,10 +5348,10 @@ impl Session {
+@@ -5378,10 +5375,10 @@ impl Session {
                      let _ = recording.await;
                  }
              } else {
@@ -13931,7 +13940,7 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
          drop(early_guard);
          if turn_context.config.memories.disable_on_external_context
              && let Some(item) = response_items
-@@ -6051,10 +6048,9 @@ impl Session {
+@@ -6080,10 +6077,9 @@ impl Session {
          for mut recording in pending {
              let _ = recording.changed().await;
          }
@@ -13944,7 +13953,7 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
              state.current_time_reminder.note_recorded_items(&items);
              state.history.record_annotated_items(
                  std::slice::from_mut(&mut response_item),
-@@ -6073,12 +6069,14 @@ impl Session {
+@@ -6108,12 +6104,14 @@ impl Session {
                          .as_ref()
                          .and_then(|d| d.source_tool_call_id.as_ref()),
                  );
@@ -13964,7 +13973,7 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
                  RolloutItem::InterAgentCommunicationMetadata {
                      trigger_turn: communication.trigger_turn,
                  },
-@@ -6091,6 +6089,7 @@ impl Session {
+@@ -6126,6 +6124,7 @@ impl Session {
          {
              write.confirm();
          }
@@ -13972,7 +13981,7 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
          drop(boundary);
          let [item] = items;
          self.send_event(
-@@ -6841,6 +6840,11 @@ impl Session {
+@@ -6872,6 +6871,11 @@ impl Session {
      }
 
      pub(crate) async fn persist_rollout_items(&self, items: &[RolloutItem]) -> bool {
@@ -13984,7 +13993,7 @@ index 2fb2bc5f146b9483573fd6088596b675da3bc03b..a965c7a88e14fa74e85b0dc983783172
          if self.persistence_restart_required() {
              error!("failed to record rollout items: thread persistence requires a restart");
              return false;
-@@ -7238,11 +7242,13 @@ impl Session {
+@@ -7269,11 +7273,13 @@ impl Session {
                  thread_settings::applied_event(self).await,
              ));
          }
@@ -14381,10 +14390,10 @@ index 0000000000000000000000000000000000000000..aab594b50727cbd15f683b6a697786ba
 +#[path = "persistence_repair_tests.rs"]
 +mod tests;
 diff --git a/codex-rs/core/src/session/world_state.rs b/codex-rs/core/src/session/world_state.rs
-index 7321020c2be477e6d67fed1f705814e7b657f62b..dba5119e919505b56d8296456adbd763d82f3b26 100644
+index a96b6ddc30c440a3aeb01fd2ed570f01a55abb21..2a5c93e75e803f7fca45afb733d3685e2682ec86 100644
 --- a/codex-rs/core/src/session/world_state.rs
 +++ b/codex-rs/core/src/session/world_state.rs
-@@ -240,7 +240,11 @@ impl Session {
+@@ -239,7 +239,11 @@ impl Session {
                  MultiAgentVersion::Disabled | MultiAgentVersion::V1 => {
                      self.services
                          .local_agent_runtime
@@ -14397,7 +14406,7 @@ index 7321020c2be477e6d67fed1f705814e7b657f62b..dba5119e919505b56d8296456adbd763
                          .await
                  }
              }
-@@ -497,7 +501,7 @@ impl Session {
+@@ -484,7 +488,7 @@ impl Session {
                      mode,
                  )
                  .await?
@@ -14407,10 +14416,10 @@ index 7321020c2be477e6d67fed1f705814e7b657f62b..dba5119e919505b56d8296456adbd763
          }
          world_state.add_section(EnvironmentsInstructionsState::new(
 diff --git a/codex-rs/core/src/stream_events_utils.rs b/codex-rs/core/src/stream_events_utils.rs
-index 419b3def57f01858eae5b36c3d44a7302f19331b..4f902583feca367d687ddca768334c4756b71438 100644
+index 7ce9c934a85ae47288bcf3871127a8330e48be9d..47b89f4f964a51c5e1ea3f79474f634f73ba3988 100644
 --- a/codex-rs/core/src/stream_events_utils.rs
 +++ b/codex-rs/core/src/stream_events_utils.rs
-@@ -149,7 +149,7 @@ pub(crate) async fn record_completed_response_item_with_finalized_facts(
+@@ -151,7 +151,7 @@ pub(crate) async fn record_completed_response_item_with_finalized_facts(
              .await;
      }
      mark_thread_memory_mode_polluted_if_external_context(sess, turn_context, item).await;
@@ -14419,7 +14428,7 @@ index 419b3def57f01858eae5b36c3d44a7302f19331b..4f902583feca367d687ddca768334c47
          Some(db) => db
              .memories_for_version(turn_context.config.memories.version)
              .await
-@@ -191,7 +191,7 @@ pub(crate) async fn mark_thread_memory_mode_polluted_if_external_context(
+@@ -193,7 +193,7 @@ pub(crate) async fn mark_thread_memory_mode_polluted_if_external_context(
          return;
      }
      state_db::mark_thread_memory_mode_polluted(
@@ -14429,7 +14438,7 @@ index 419b3def57f01858eae5b36c3d44a7302f19331b..4f902583feca367d687ddca768334c47
          "record_completed_response_item",
      )
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd8695cc85f7 100644
+index 70857a926ca8b1c2b0ea9c3e22425b45ecd3e1b6..2780b88f785c096e1f9fb721c31a3e4dcc67dc6f 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -16,7 +16,8 @@ pub(crate) use shutdown::thread_store_error_kind;
@@ -14471,7 +14480,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
  /// Test-only override for enabling thread-manager behaviors used by integration
  /// tests.
  ///
-@@ -900,9 +907,16 @@ pub(crate) struct ThreadManagerState {
+@@ -897,9 +904,16 @@ pub(crate) struct ThreadManagerState {
      /// Keep approved changes in order through the optional write to the shared config.
      pub(crate) settings_update: Semaphore,
      // Eviction updates this registry and residency together, locking the registry first.
@@ -14490,7 +14499,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
      thread_created_tx: broadcast::Sender<ThreadId>,
      thread_id_generator: ThreadIdGenerator,
      pub(crate) child_thread_id_generator: Option<ChildThreadIdGenerator>,
-@@ -1007,10 +1021,12 @@ impl ThreadManager {
+@@ -1004,10 +1018,12 @@ impl ThreadManager {
              };
          Self {
              state: Arc::new(ThreadManagerState {
@@ -14506,7 +14515,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
                  thread_created_tx,
                  thread_id_generator: default_thread_id_generator(),
                  child_thread_id_generator: None,
-@@ -1257,9 +1273,12 @@ impl ThreadManager {
+@@ -1254,9 +1270,12 @@ impl ThreadManager {
              state: Arc::new(ThreadManagerState {
                  settings_update: Semaphore::new(/*permits*/ 1),
                  runtime_auth,
@@ -14521,7 +14530,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
                  thread_created_tx,
                  thread_id_generator: default_thread_id_generator(),
                  child_thread_id_generator: None,
-@@ -1627,7 +1646,14 @@ impl ThreadManager {
+@@ -1624,7 +1643,14 @@ impl ThreadManager {
      }
 
      pub async fn get_thread(&self, thread_id: ThreadId) -> CodexResult<Arc<CodexThread>> {
@@ -14537,7 +14546,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
      }
 
      /// Checks the full registry without exposing any replacement runtime.
-@@ -1747,6 +1773,64 @@ impl ThreadManager {
+@@ -1744,6 +1770,64 @@ impl ThreadManager {
          Ok(subtree_thread_ids)
      }
 
@@ -14602,7 +14611,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
      pub async fn start_thread(&self, options: StartThreadOptions) -> CodexResult<NewThread> {
          Box::pin(self.start_thread_inner(
              options,
-@@ -1830,6 +1914,9 @@ impl ThreadManager {
+@@ -1827,6 +1911,9 @@ impl ThreadManager {
          startup: Option<Arc<crate::session::startup::SessionStartup>>,
          fork_startup_items: ForkStartupItems,
      ) -> CodexResult<NewThread> {
@@ -14612,7 +14621,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
          let (session_source, thread_source) = options.effective_sources(&self.state.session_source);
          options.session_source = Some(session_source);
          options.thread_source = thread_source;
-@@ -1851,7 +1938,6 @@ impl ThreadManager {
+@@ -1848,7 +1935,6 @@ impl ThreadManager {
              request.forked_from_thread_id = request.options.initial_history.forked_from_id();
              request
          } else {
@@ -14620,7 +14629,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
              let mut request = ThreadSpawnRequest::new(
                  options,
                  Arc::clone(&self.state.auth_manager),
-@@ -2020,7 +2106,9 @@ impl ThreadManager {
+@@ -2017,7 +2103,9 @@ impl ThreadManager {
          parent_trace: Option<W3cTraceContext>,
          client_mcp_extensions: ClientMcpExtensions,
      ) -> CodexResult<NewThread> {
@@ -14631,7 +14640,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
          let (session_source, thread_source) = initial_history
              .get_resumed_session_sources()
              .unwrap_or_else(|| (self.state.session_source.clone(), None));
-@@ -2066,10 +2154,12 @@ impl ThreadManager {
+@@ -2063,10 +2151,12 @@ impl ThreadManager {
          user_shell_override: crate::shell::Shell,
          client_mcp_extensions: ClientMcpExtensions,
      ) -> CodexResult<NewThread> {
@@ -14645,7 +14654,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
          let (session_source, thread_source) = initial_history
              .get_resumed_session_sources()
              .unwrap_or_else(|| (self.state.session_source.clone(), None));
-@@ -2745,6 +2835,37 @@ impl ThreadManager {
+@@ -2742,6 +2832,37 @@ impl ThreadManager {
          )
      }
 
@@ -14683,7 +14692,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
      #[cfg(test)]
      pub(crate) fn captured_ops(&self) -> Vec<(ThreadId, Op)> {
          self.state
-@@ -2805,6 +2926,14 @@ impl ThreadManagerState {
+@@ -2802,6 +2923,14 @@ impl ThreadManagerState {
          }
      }
 
@@ -14698,7 +14707,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
      pub(crate) fn shared_thread_instructions_provider(
          &self,
          root_thread_id: ThreadId,
-@@ -2814,6 +2943,10 @@ impl ThreadManagerState {
+@@ -2811,6 +2940,10 @@ impl ThreadManagerState {
              .for_root(root_thread_id, provider)
      }
 
@@ -14709,7 +14718,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
      /// Updates metadata without requiring a public `ThreadManager` handle.
      ///
      /// Agent ownership transitions hold only the shared manager state while they move loaded and
-@@ -2868,6 +3001,14 @@ impl ThreadManagerState {
+@@ -2865,6 +2998,14 @@ impl ThreadManagerState {
          self.agent_graph_store.clone()
      }
 
@@ -14724,7 +14733,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
      pub(crate) async fn indexed_thread_metadata(
          &self,
          thread_id: ThreadId,
-@@ -4185,7 +4326,7 @@ impl ThreadManagerState {
+@@ -4178,7 +4319,7 @@ impl ThreadManagerState {
              }
              (_, control) => control,
          };
@@ -14733,7 +14742,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
          if let InitialHistory::Resumed(resumed) = &initial_history
              && initial_history
                  .get_multi_agent_version()
-@@ -4193,10 +4334,16 @@ impl ThreadManagerState {
+@@ -4186,10 +4327,16 @@ impl ThreadManagerState {
              && !session_source.is_non_root_agent()
              && let AgentControlInit::Local(control) = &agent_control
          {
@@ -14753,7 +14762,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
          let mut instructions = match inherited_instructions {
              Some(instructions) => instructions,
              None if isolation != SessionIsolation::Inherit => SessionInstructions::default(),
-@@ -4584,6 +4731,7 @@ impl ThreadManagerState {
+@@ -4577,6 +4724,7 @@ impl ThreadManagerState {
          registered: &AtomicBool,
      ) -> CodexResult<(NewThread, Option<ServiceTierAcceptance>)> {
          let thread_id = session.thread_id();
@@ -14761,7 +14770,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
          let event = io.next_event().await?;
          let mut session_configured = match event {
              Event {
-@@ -4636,29 +4784,13 @@ impl ThreadManagerState {
+@@ -4629,29 +4777,13 @@ impl ThreadManagerState {
              } else {
                  None
              };
@@ -14798,7 +14807,7 @@ index 88aa56aed60d30dc430d15057edb146c21df42bf..e7bca600acaf079ffec1f0029853dd86
                  }
                  mcp_ema_cancellation.publish();
                  // Reload revokes pending snapshots before listing registered threads.
-@@ -4668,6 +4800,12 @@ impl ThreadManagerState {
+@@ -4661,6 +4793,12 @@ impl ThreadManagerState {
                      break "Session policy changed during startup; retry starting the thread"
                          .to_owned();
                  }
@@ -17070,10 +17079,10 @@ index 49891107034b38e4a04788b16f5d166476e18fb5..642fcb2049bc54754a819c1bf8818c25
              "tool_output",
          )
 diff --git a/codex-rs/core/tests/suite/agent_control_tests.rs b/codex-rs/core/tests/suite/agent_control_tests.rs
-index cac40df64d529083500591fe6a7686e8bcf59781..189c8e8d2e7e8a48bc2c297096a58921d5dd8340 100644
+index fc5ece6241145efeb3fc97e83d0da2c683489b18..3b4025345efa8cfc8ed4f3387199ab95dd48acc8 100644
 --- a/codex-rs/core/tests/suite/agent_control_tests.rs
 +++ b/codex-rs/core/tests/suite/agent_control_tests.rs
-@@ -383,6 +383,27 @@ async fn host_roster_can_be_the_only_environment_context(
+@@ -384,6 +384,27 @@ async fn host_roster_can_be_the_only_environment_context(
      Ok(())
  }
 
@@ -17371,10 +17380,10 @@ index 515125a850b8cbe548e94827685138b8290498ee..1f6cc576b7b8725968f9b706831d629a
 
      mount_root_collaboration_call(
 diff --git a/codex-rs/state/src/lib.rs b/codex-rs/state/src/lib.rs
-index f875f2dab509e89cc8f4600a4f5a565ff270c09d..6df458004b7c69ace8392e76e4aaa68473bc6bd4 100644
+index d11c877fea9405344c46e293ee389baf96aa86f8..abd36fd5275a725d0ecf8ab9c2f1759aabb5ee35 100644
 --- a/codex-rs/state/src/lib.rs
 +++ b/codex-rs/state/src/lib.rs
-@@ -65,6 +65,7 @@ pub use model::Anchor;
+@@ -68,6 +68,7 @@ pub use model::Anchor;
  pub use model::BackfillState;
  pub use model::BackfillStats;
  pub use model::BackfillStatus;
@@ -17435,7 +17444,7 @@ index 960a63dfaf113ccd645d39e2295aaa053c2fda5a..4cf156ac5e8356e5c646ea00a74bfef2
      pub source: Option<String>,
      /// Canonical agent path recorded on the persisted thread.
 diff --git a/codex-rs/state/src/runtime/threads.rs b/codex-rs/state/src/runtime/threads.rs
-index 44f768707f1546858f459574e3d3a7ab6393282c..444dae69318b3fc623cea8332d90f3774c7269ab 100644
+index d8cbf6bb1f88ac74c14da6f2368e80ea8bb1c972..bc3d11c0dc18f1403dbc14d0ee288565e9f0cdca 100644
 --- a/codex-rs/state/src/runtime/threads.rs
 +++ b/codex-rs/state/src/runtime/threads.rs
 @@ -103,6 +103,41 @@ WHERE id = ?
@@ -17828,7 +17837,7 @@ index 44f768707f1546858f459574e3d3a7ab6393282c..444dae69318b3fc623cea8332d90f377
          }
          builder.push(
              r#"
-@@ -1478,6 +1769,40 @@ ON CONFLICT(id) DO UPDATE SET
+@@ -1489,6 +1780,40 @@ ON CONFLICT(id) DO UPDATE SET
      }
  }
 
@@ -17869,7 +17878,7 @@ index 44f768707f1546858f459574e3d3a7ab6393282c..444dae69318b3fc623cea8332d90f377
  fn push_list_threads_query(
      builder: &mut QueryBuilder<Sqlite>,
      filters: ThreadFilterOptions<'_>,
-@@ -4638,6 +4963,8 @@ mod tests {
+@@ -4649,6 +4974,8 @@ mod tests {
              .iter()
              .find(|identity| identity.thread_id == open_child_thread_id)
              .expect("open child should be included");
@@ -17878,7 +17887,7 @@ index 44f768707f1546858f459574e3d3a7ab6393282c..444dae69318b3fc623cea8332d90f377
          assert_eq!(open_child.source.as_deref(), Some("cli"));
          assert_eq!(open_child.agent_path.as_deref(), Some("/root/worker"));
          assert_eq!(open_child.agent_role.as_deref(), Some("worker"));
-@@ -4648,6 +4975,8 @@ mod tests {
+@@ -4659,6 +4986,8 @@ mod tests {
              .find(|identity| identity.thread_id == missing_metadata_thread_id)
              .expect("open edge without a metadata row should remain available for fallback");
          assert_eq!(missing_metadata.source, None);
@@ -17887,7 +17896,7 @@ index 44f768707f1546858f459574e3d3a7ab6393282c..444dae69318b3fc623cea8332d90f377
          assert!(
              identities.iter().all(|identity| {
                  identity.thread_id != closed_child_thread_id
-@@ -4658,6 +4987,141 @@ mod tests {
+@@ -4669,6 +4998,141 @@ mod tests {
          );
      }
 
@@ -18030,10 +18039,10 @@ index 44f768707f1546858f459574e3d3a7ab6393282c..444dae69318b3fc623cea8332d90f377
      async fn open_thread_spawn_descendant_identities_ignore_root_self_loop() {
          let codex_home = unique_temp_dir();
 diff --git a/codex-rs/thread-store/src/in_memory.rs b/codex-rs/thread-store/src/in_memory.rs
-index 84ff3a07ebb6ab765c43f21a6513c4ef4dc9b850..e9aa0d4672e1e9e8ef5a353e3302ed2b0102ec39 100644
+index 0f2b8647cb57512f12080aa1f09c7c9119c96058..87e18b2a7e5008c7bed5c760e58dea10dbd80865 100644
 --- a/codex-rs/thread-store/src/in_memory.rs
 +++ b/codex-rs/thread-store/src/in_memory.rs
-@@ -713,6 +713,8 @@ pub struct InMemoryThreadStore {
+@@ -716,6 +716,8 @@ pub struct InMemoryThreadStore {
  struct InMemoryThreadStoreState {
      calls: InMemoryThreadStoreCalls,
      repeated_list_threads_cursor: Option<String>,
@@ -18042,7 +18051,7 @@ index 84ff3a07ebb6ab765c43f21a6513c4ef4dc9b850..e9aa0d4672e1e9e8ef5a353e3302ed2b
      created_threads: HashMap<ThreadId, CreateThreadParams>,
      creation_times: HashMap<ThreadId, DateTime<Utc>>,
      histories: HashMap<ThreadId, Vec<RolloutItem>>,
-@@ -806,6 +808,16 @@ impl InMemoryThreadStore {
+@@ -809,6 +811,16 @@ impl InMemoryThreadStore {
              .store(true, Ordering::Relaxed);
      }
 
@@ -18059,7 +18068,7 @@ index 84ff3a07ebb6ab765c43f21a6513c4ef4dc9b850..e9aa0d4672e1e9e8ef5a353e3302ed2b
      #[cfg(test)]
      pub(crate) async fn queue_root_recency_touch_results(
          &self,
-@@ -1214,7 +1226,15 @@ impl InMemoryThreadStore {
+@@ -1217,7 +1229,15 @@ impl InMemoryThreadStore {
      }
 
      async fn delete_thread(&self, params: DeleteThreadParams) -> ThreadStoreResult<()> {
@@ -18076,7 +18085,7 @@ index 84ff3a07ebb6ab765c43f21a6513c4ef4dc9b850..e9aa0d4672e1e9e8ef5a353e3302ed2b
          let deleted_state_rows = if let Some(state_db) = &self.state_db {
              state_db
                  .delete_threads_strict(&[params.thread_id])
-@@ -1416,9 +1436,15 @@ impl ThreadStore for InMemoryThreadStore {
+@@ -1419,9 +1439,15 @@ impl ThreadStore for InMemoryThreadStore {
          Box::pin(InMemoryThreadStore::move_thread_to_section(self, params))
      }
 
@@ -18095,10 +18104,10 @@ index 84ff3a07ebb6ab765c43f21a6513c4ef4dc9b850..e9aa0d4672e1e9e8ef5a353e3302ed2b
          })
      }
 diff --git a/codex-rs/thread-store/src/lib.rs b/codex-rs/thread-store/src/lib.rs
-index 76d8397c89590122ab41142b806212ca6b0a94b3..d86b3e01640c5d23823384fd52ba22dd52e55f03 100644
+index 81e7f798444c0ebb1d5986cecae0b9cfeb49edab..52e843aaceb708e61ad6cfc6a0e67fba4b8cf8ef 100644
 --- a/codex-rs/thread-store/src/lib.rs
 +++ b/codex-rs/thread-store/src/lib.rs
-@@ -88,6 +88,8 @@ pub use types::ArchiveThreadsParams;
+@@ -89,6 +89,8 @@ pub use types::ArchiveThreadsParams;
  pub use types::ClearableField;
  pub use types::CreateThreadParams;
  pub use types::DeleteThreadParams;
@@ -18107,7 +18116,7 @@ index 76d8397c89590122ab41142b806212ca6b0a94b3..d86b3e01640c5d23823384fd52ba22dd
  pub use types::DeleteThreadsParams;
  pub use types::ExtraConfig;
  pub use types::ForkBoundary;
-@@ -109,6 +111,7 @@ pub use types::PreparedFork;
+@@ -110,6 +112,7 @@ pub use types::PreparedFork;
  pub use types::PreparedForkHistory;
  pub use types::ReadThreadByRolloutPathParams;
  pub use types::ReadThreadParams;
@@ -18116,7 +18125,7 @@ index 76d8397c89590122ab41142b806212ca6b0a94b3..d86b3e01640c5d23823384fd52ba22dd
  pub use types::RevertThreadParams;
  pub use types::SearchTextRange;
 diff --git a/codex-rs/thread-store/src/local/delete_thread.rs b/codex-rs/thread-store/src/local/delete_thread.rs
-index 63c783a4d503c8fb6acc0eca23016ef13fe33593..2f4c352da56bff77a218fef2a32aec7b38ccab24 100644
+index dc0d07f802bc0ddc7d9f8901f946d8238bdb57a7..9df84774178f80eda18f7882ab8b9308fe4061c0 100644
 --- a/codex-rs/thread-store/src/local/delete_thread.rs
 +++ b/codex-rs/thread-store/src/local/delete_thread.rs
 @@ -24,6 +24,8 @@ use super::LocalThreadStore;
@@ -18128,145 +18137,158 @@ index 63c783a4d503c8fb6acc0eca23016ef13fe33593..2f4c352da56bff77a218fef2a32aec7b
  use crate::DeleteThreadsParams;
  use crate::ThreadStoreError;
  use crate::ThreadStoreResult;
-@@ -120,8 +122,8 @@ pub(super) async fn delete_thread(
-     .await
-     {
-         Ok(()) => true,
--        Err(ThreadStoreError::ThreadNotFound { .. }) => false,
--        Err(err) => return Err(err),
-+        Err(failure) if matches!(failure.error, ThreadStoreError::ThreadNotFound { .. }) => false,
-+        Err(failure) => return Err(failure.error),
-     };
-     let deleted_state_rows = delete_state_rows(store, &[thread_id]).await?;
-     if found_rollout || deleted_state_rows > 0 {
-@@ -135,9 +137,34 @@ pub(super) async fn delete_threads(
+@@ -162,7 +164,18 @@ pub(super) async fn delete_thread(
+     params: DeleteThreadParams,
+ ) -> ThreadStoreResult<()> {
+     let thread_id = params.thread_id;
+-    if delete_threads_inner(store, vec![thread_id]).await? {
++    let (outcome, found) = delete_threads_with_pre_delete(
++        store,
++        DeleteThreadsParams {
++            thread_ids: vec![thread_id],
++        },
++        |_| Ok(()),
++    )
++    .await?;
++    if let Some(failure) = outcome.failure {
++        return Err(failure.error);
++    }
++    if found {
+         Ok(())
+     } else {
+         Err(ThreadStoreError::ThreadNotFound { thread_id })
+@@ -173,17 +186,38 @@ pub(super) async fn delete_threads(
      store: &LocalThreadStore,
      params: DeleteThreadsParams,
  ) -> ThreadStoreResult<()> {
+-    delete_threads_inner(store, params.thread_ids).await?;
+-    Ok(())
 +    let outcome = delete_threads_with_outcome(store, params).await?;
 +    match outcome.failure {
 +        Some(failure) => Err(failure.error),
 +        None => Ok(()),
 +    }
-+}
-+
+ }
+
+-/// Returns whether any rollouts, image owners, or thread rows were found.
+-async fn delete_threads_inner(
 +pub(super) async fn delete_threads_with_outcome(
-+    store: &LocalThreadStore,
+     store: &LocalThreadStore,
+-    thread_ids: Vec<ThreadId>,
+-) -> ThreadStoreResult<bool> {
 +    params: DeleteThreadsParams,
 +) -> ThreadStoreResult<DeleteThreadsOutcome> {
-+    delete_threads_with_pre_delete(store, params, |_| Ok(())).await
++    let (outcome, _) = delete_threads_with_pre_delete(store, params, |_| Ok(())).await?;
++    Ok(outcome)
 +}
 +
++/// Also report whether any rollout, image owner or state row existed. A single deletion
++/// distinguishes a missing thread from success, while a batch counts it as already deleted.
 +async fn delete_threads_with_pre_delete<F>(
 +    store: &LocalThreadStore,
 +    params: DeleteThreadsParams,
 +    mut pre_delete: F,
-+) -> ThreadStoreResult<DeleteThreadsOutcome>
++) -> ThreadStoreResult<(DeleteThreadsOutcome, bool)>
 +where
 +    F: FnMut(ThreadId) -> ThreadStoreResult<()>,
 +{
-     let thread_ids = params.thread_ids;
++    let thread_ids = params.thread_ids;
++    let mut outcome = DeleteThreadsOutcome {
++        deleted_thread_ids: Vec::new(),
++        failure: None,
++    };
      if thread_ids.is_empty() {
--        return Ok(());
-+        return Ok(DeleteThreadsOutcome {
-+            deleted_thread_ids: Vec::new(),
-+            failure: None,
-+        });
+-        return Ok(false);
++        return Ok((outcome, false));
      }
 
      ensure_diagnostic_logs_available(store)?;
-@@ -166,11 +193,11 @@ pub(super) async fn delete_threads(
-     // references from children outside the set should block it.
-     let mut internal_reference_counts = HashMap::new();
-     for child_rollouts in owned_rollouts_by_thread.values() {
--        for child_rollout_id in child_rollouts
-+        let child_rollout_ids = child_rollouts
-             .iter()
-             .map(|rollout| rollout.rollout_id)
--            .collect::<HashSet<_>>()
--        {
-+            .collect::<HashSet<_>>();
-+        for child_rollout_id in child_rollout_ids {
-             if let Some(direct_references) = reference_index.direct_references(child_rollout_id) {
-                 for referenced_rollout_id in direct_references {
-                     if *referenced_rollout_id != child_rollout_id
-@@ -185,13 +212,13 @@ pub(super) async fn delete_threads(
-         }
+@@ -227,16 +261,55 @@ async fn delete_threads_inner(
      }
-     for thread_id in &thread_ids {
--        for rollout_id in owned_rollouts_by_thread
-+        let rollout_ids = owned_rollouts_by_thread
-             .get(thread_id)
-             .into_iter()
-             .flatten()
-             .map(|rollout| rollout.rollout_id)
--            .collect::<HashSet<_>>()
--        {
-+            .collect::<HashSet<_>>();
-+        for rollout_id in rollout_ids {
-             let internal_reference_count = internal_reference_counts
-                 .get(&rollout_id)
-                 .copied()
-@@ -205,7 +232,17 @@ pub(super) async fn delete_threads(
-     if let Some(cleanup) = &store.thread_data_cleanup {
-         cleanup(thread_ids.clone()).await?;
-     }
-+    let mut deleted_thread_ids = Vec::new();
+     let mut found = false;
      for &thread_id in &thread_ids {
+-        if let Some(rollouts) = owned_rollouts_by_thread.remove(&thread_id) {
+-            found |= !rollouts.is_empty();
+-            delete_thread_after_reference_check(store, thread_id, rollouts).await?;
 +        if let Err(error) = pre_delete(thread_id) {
-+            return Ok(DeleteThreadsOutcome {
-+                deleted_thread_ids,
-+                failure: Some(DeleteThreadsFailure {
-+                    thread_id: Some(thread_id),
-+                    error,
-+                }),
++            outcome.failure = Some(DeleteThreadsFailure {
++                thread_id: Some(thread_id),
++                error,
 +            });
++            return Ok((outcome, found));
 +        }
-         let owned_rollouts = owned_rollouts_by_thread
-             .remove(&thread_id)
-             .unwrap_or_default();
-@@ -217,13 +254,36 @@ pub(super) async fn delete_threads(
-         )
-         .await
-         {
--            Ok(()) | Err(ThreadStoreError::ThreadNotFound { .. }) => {}
--            Err(err) => return Err(err),
-+            Ok(()) => deleted_thread_ids.push(thread_id),
-+            Err(failure) if matches!(failure.error, ThreadStoreError::ThreadNotFound { .. }) => {
-+                deleted_thread_ids.push(thread_id);
++        let rollouts = owned_rollouts_by_thread
++            .remove(&thread_id)
++            .unwrap_or_default();
++        found |= !rollouts.is_empty();
++        if let Err(failure) = delete_thread_after_reference_check(store, thread_id, rollouts).await
++        {
++            if failure.thread_unavailable {
++                outcome.deleted_thread_ids.push(thread_id);
 +            }
-+            Err(failure) => {
-+                if failure.thread_unavailable {
-+                    deleted_thread_ids.push(thread_id);
-+                }
-+                return Ok(DeleteThreadsOutcome {
-+                    deleted_thread_ids,
-+                    failure: Some(DeleteThreadsFailure {
-+                        thread_id: Some(thread_id),
-+                        error: failure.error,
-+                    }),
-+                });
-+            }
++            outcome.failure = Some(DeleteThreadsFailure {
++                thread_id: Some(thread_id),
++                error: failure.error,
++            });
++            return Ok((outcome, found));
++        }
++        outcome.deleted_thread_ids.push(thread_id);
++    }
++
++    // Retain the retry graph until every rollout has been removed. Even if cleanup fails,
++    // the caller needs to know which threads no longer have readable rollouts.
++    match finish_delete_threads(store, &lock_thread_ids, image_db, found).await {
++        Ok(found) => Ok((outcome, found)),
++        Err(error) => {
++            outcome.failure = Some(DeleteThreadsFailure {
++                thread_id: None,
++                error,
++            });
++            Ok((outcome, found))
          }
      }
-     // Retain the complete retry graph until every rollout has been removed.
--    delete_state_rows(store, &thread_ids).await?;
--    Ok(())
-+    let failure = delete_state_rows(store, &thread_ids)
-+        .await
-+        .err()
-+        .map(|error| DeleteThreadsFailure {
-+            thread_id: None,
-+            error,
-+        });
-+    Ok(DeleteThreadsOutcome {
-+        deleted_thread_ids,
-+        failure,
-+    })
- }
++}
 
- pub(super) async fn delete_state_rows(
-@@ -285,14 +345,36 @@ async fn owned_rollouts_for_thread(
++async fn finish_delete_threads(
++    store: &LocalThreadStore,
++    thread_ids: &[ThreadId],
++    image_db: Option<codex_rollout::RolloutImageDb>,
++    mut found: bool,
++) -> ThreadStoreResult<bool> {
+     // Keep saved threads and their incoming spawn edges discoverable until
+     // their images are gone. Only an unindexed thread needs its last image
+     // owner to survive a failure while cleaning up residual state.
+-    let image_only = match (lock_thread_ids.as_slice(), &store.state_db) {
++    let image_only = match (thread_ids, &store.state_db) {
+         ([id], Some(state)) if !found || image_db.is_some() => {
+             let has_state = state.has_thread_deletion_state(*id).await.map_err(|err| {
+                 ThreadStoreError::Internal {
+@@ -249,18 +322,17 @@ async fn delete_threads_inner(
+         _ => false,
+     };
+     if image_only {
+-        found |= delete_state_rows(store, &thread_ids).await? > 0;
++        found |= delete_state_rows(store, thread_ids).await? > 0;
+     }
+     if let Some(db) = image_db {
+-        found |= db
+-            .delete_thread_images(&lock_thread_ids)
+-            .await
+-            .map_err(|err| ThreadStoreError::Internal {
++        found |= db.delete_thread_images(thread_ids).await.map_err(|err| {
++            ThreadStoreError::Internal {
+                 message: format!("failed to delete thread images: {err}"),
+-            })?;
++            }
++        })?;
+     }
+     if !image_only {
+-        found |= delete_state_rows(store, &thread_ids).await? > 0;
++        found |= delete_state_rows(store, thread_ids).await? > 0;
+     }
+     Ok(found)
+ }
+@@ -324,14 +396,36 @@ async fn owned_rollouts_for_thread(
                  message: format!("failed to read selected rollout for {thread_id}: {err}"),
              })?
      {
@@ -18307,35 +18329,18 @@ index 63c783a4d503c8fb6acc0eca23016ef13fe33593..2f4c352da56bff77a218fef2a32aec7b
          let canonical_path = scoped_rollout_path(
              store.config.codex_home.join(SESSIONS_SUBDIR),
              existing_path.as_path(),
-@@ -385,7 +467,7 @@ async fn delete_thread_after_reference_check(
+@@ -423,28 +517,61 @@ async fn delete_thread_after_reference_check(
+     store: &LocalThreadStore,
      thread_id: codex_protocol::ThreadId,
      owned_rollouts: Vec<OwnedRollout>,
-     writer_guards: &mut Vec<super::WriterLockGuard>,
 -) -> ThreadStoreResult<()> {
 +) -> Result<(), DeleteThreadFailure> {
      let mut rollout_ids = owned_rollouts
          .iter()
          .map(|rollout| rollout.rollout_id)
-@@ -393,7 +475,9 @@ async fn delete_thread_after_reference_check(
+         .collect::<HashSet<_>>();
      // Remove rows created before rollout replacement used the physical rollout ID as its key.
      rollout_ids.insert(thread_id);
-     // An existing history database must be accessible before any rollout is removed.
--    let _ = super::thread_history::history_db_for_delete(store).await?;
-+    let _ = super::thread_history::history_db_for_delete(store)
-+        .await
-+        .map_err(DeleteThreadFailure::before_rollout_removal)?;
-
-     // Stop queued file work before removing files, retaining ownership until cleanup finishes.
-     let live_entry = store.live_recorders.lock().await.remove(&thread_id);
-@@ -405,29 +489,75 @@ async fn delete_thread_after_reference_check(
-             .await
-             .map_err(|err| ThreadStoreError::Internal {
-                 message: format!("failed to stop thread writer before deletion: {err}"),
--            })?;
-+            })
-+            .map_err(DeleteThreadFailure::before_rollout_removal)?;
-     }
-     let found_rollout_path = !owned_rollouts.is_empty();
 -    for rollout in owned_rollouts {
 -        delete_owned_rollout_file(store, &rollout, thread_id)?;
 +    for rollout in &owned_rollouts {
@@ -18368,15 +18373,6 @@ index 63c783a4d503c8fb6acc0eca23016ef13fe33593..2f4c352da56bff77a218fef2a32aec7b
 +            },
 +            thread_unavailable: true,
          })?;
-
-     if !found_rollout_path {
--        return Err(ThreadStoreError::ThreadNotFound { thread_id });
-+        return Err(DeleteThreadFailure {
-+            error: ThreadStoreError::ThreadNotFound { thread_id },
-+            thread_unavailable: true,
-+        });
-     }
-
      Ok(())
  }
 
@@ -18384,15 +18380,6 @@ index 63c783a4d503c8fb6acc0eca23016ef13fe33593..2f4c352da56bff77a218fef2a32aec7b
 +struct DeleteThreadFailure {
 +    error: ThreadStoreError,
 +    thread_unavailable: bool,
-+}
-+
-+impl DeleteThreadFailure {
-+    fn before_rollout_removal(error: ThreadStoreError) -> Self {
-+        Self {
-+            error,
-+            thread_unavailable: false,
-+        }
-+    }
 +}
 +
 +async fn owned_rollouts_have_readable_representation(owned_rollouts: &[OwnedRollout]) -> bool {
@@ -18410,10 +18397,55 @@ index 63c783a4d503c8fb6acc0eca23016ef13fe33593..2f4c352da56bff77a218fef2a32aec7b
  pub(super) fn delete_rollout_file(
      store: &LocalThreadStore,
      rollout_path: &Path,
-@@ -577,6 +707,136 @@ mod tests {
+@@ -596,6 +723,181 @@ mod tests {
          assert!(!compressed_path.exists());
      }
 
++    #[tokio::test]
++    async fn delete_threads_reports_removed_rollouts_when_image_cleanup_needs_retry()
++    -> Result<(), Box<dyn std::error::Error>> {
++        let home = TempDir::new()?;
++        let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
++        let thread_id = ThreadId::from_u128(332);
++        let path = write_session_file(home.path(), "2025-01-03T12-00-00", Uuid::from_u128(332))?;
++        crate::local::test_support::store_image(
++            home.path(),
++            RolloutImageOwner::new(thread_id.into(), thread_id),
++            "data:image/png;base64,YQ==",
++        )
++        .await;
++        let db = store
++            .config
++            .sqlite
++            .open_read_write_pool(&codex_rollout::image_db_path(home.path()))
++            .await?;
++        sqlx::query(
++            "CREATE TRIGGER fail BEFORE DELETE ON image_owners
++             BEGIN SELECT RAISE(ABORT, 'blocked'); END",
++        )
++        .execute(&db)
++        .await?;
++        let thread_ids = vec![thread_id, ThreadId::new()];
++        let outcome = store
++            .delete_threads_with_outcome(DeleteThreadsParams {
++                thread_ids: thread_ids.clone(),
++            })
++            .await?;
++        assert_eq!(outcome.deleted_thread_ids, thread_ids);
++        let failure = outcome.failure.expect("image cleanup failure");
++        assert_eq!(failure.thread_id, None);
++        assert!(failure.error.to_string().contains("blocked"));
++        assert!(!path.exists());
++        assert!(store.has_owned_thread_images(thread_id).await?);
++
++        sqlx::query("DROP TRIGGER fail").execute(&db).await?;
++        store
++            .delete_threads(DeleteThreadsParams { thread_ids })
++            .await?;
++        assert!(!store.has_owned_thread_images(thread_id).await?);
++        Ok(())
++    }
++
 +    #[tokio::test]
 +    async fn delete_threads_reports_exact_prefix_before_member_failure() {
 +        let home = TempDir::new().expect("temp dir");
@@ -18475,7 +18507,7 @@ index 63c783a4d503c8fb6acc0eca23016ef13fe33593..2f4c352da56bff77a218fef2a32aec7b
 +            .expect("read retry graph");
 +        assert_eq!(descendants.len(), 2);
 +
-+        let outcome = delete_threads_with_pre_delete(
++        let (outcome, _) = delete_threads_with_pre_delete(
 +            &store,
 +            DeleteThreadsParams {
 +                thread_ids: thread_ids.clone(),
@@ -18547,7 +18579,7 @@ index 63c783a4d503c8fb6acc0eca23016ef13fe33593..2f4c352da56bff77a218fef2a32aec7b
      #[tokio::test]
      async fn delete_thread_rejects_referenced_paginated_history() {
          let home = TempDir::new().expect("temp dir");
-@@ -1035,7 +1295,7 @@ mod tests {
+@@ -1055,7 +1357,7 @@ mod tests {
              .upsert_thread(&metadata)
              .await
              .expect("select missing rollout");
@@ -18556,7 +18588,7 @@ index 63c783a4d503c8fb6acc0eca23016ef13fe33593..2f4c352da56bff77a218fef2a32aec7b
 
          let error = store
              .delete_thread(DeleteThreadParams { thread_id })
-@@ -1043,6 +1303,53 @@ mod tests {
+@@ -1063,6 +1365,53 @@ mod tests {
              .expect_err("missing selected rollout must fail before deletion");
          assert!(matches!(error, ThreadStoreError::InvalidRequest { .. }));
          assert!(rollout_path.exists());
@@ -18611,10 +18643,10 @@ index 63c783a4d503c8fb6acc0eca23016ef13fe33593..2f4c352da56bff77a218fef2a32aec7b
 
      #[cfg(unix)]
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 7c0f9308e365b5e56997d33fb25d90ebe19612d8..e61329143e7a183a01011793398d2af0729de234 100644
+index f02af2dd4c685d90735193ac386487c8582f1ddb..8d3b5f89981a9dd09c608e72b9522191da55be9a 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -90,6 +90,7 @@ use crate::CreateThreadSectionParams;
+@@ -95,6 +95,7 @@ use crate::CreateThreadSectionParams;
  use crate::CreatedProject;
  use crate::DeleteThreadParams;
  use crate::DeleteThreadSectionParams;
@@ -18622,7 +18654,7 @@ index 7c0f9308e365b5e56997d33fb25d90ebe19612d8..e61329143e7a183a01011793398d2af0
  use crate::DeleteThreadsParams;
  use crate::DeletedProject;
  use crate::FreezeRolloutSegmentParams;
-@@ -112,6 +113,7 @@ use crate::PreparedFork;
+@@ -117,6 +118,7 @@ use crate::PreparedFork;
  use crate::ProjectMoveOutcome;
  use crate::ReadThreadByRolloutPathParams;
  use crate::ReadThreadParams;
@@ -18630,7 +18662,7 @@ index 7c0f9308e365b5e56997d33fb25d90ebe19612d8..e61329143e7a183a01011793398d2af0
  use crate::RemoveThreadAttachmentOutcome;
  use crate::RemoveThreadAttachmentParams;
  use crate::RenameThreadSectionParams;
-@@ -392,6 +394,39 @@ impl LocalThreadStore {
+@@ -397,6 +399,39 @@ impl LocalThreadStore {
          self.state_db.clone()
      }
 
@@ -18670,7 +18702,7 @@ index 7c0f9308e365b5e56997d33fb25d90ebe19612d8..e61329143e7a183a01011793398d2af0
      /// Returns whether the projected visible history can satisfy paginated reads.
      pub async fn has_history_projection(&self, thread_id: ThreadId) -> ThreadStoreResult<bool> {
          let Some(resolved) =
-@@ -1131,6 +1166,10 @@ impl ThreadStore for LocalThreadStore {
+@@ -1165,6 +1200,10 @@ impl ThreadStore for LocalThreadStore {
          Box::pin(async move { read_thread::read_thread(self, params).await })
      }
 
@@ -18681,7 +18713,7 @@ index 7c0f9308e365b5e56997d33fb25d90ebe19612d8..e61329143e7a183a01011793398d2af0
      fn read_thread_by_rollout_path(
          &self,
          params: ReadThreadByRolloutPathParams,
-@@ -1435,6 +1474,13 @@ impl ThreadStore for LocalThreadStore {
+@@ -1469,6 +1508,13 @@ impl ThreadStore for LocalThreadStore {
      fn delete_threads(&self, params: DeleteThreadsParams) -> ThreadStoreFuture<'_, ()> {
          Box::pin(async move { delete_thread::delete_threads(self, params).await })
      }
@@ -18696,7 +18728,7 @@ index 7c0f9308e365b5e56997d33fb25d90ebe19612d8..e61329143e7a183a01011793398d2af0
 
  #[cfg(test)]
 diff --git a/codex-rs/thread-store/src/local/read_thread.rs b/codex-rs/thread-store/src/local/read_thread.rs
-index 0122a6e55bd3676394fba0bbfd35d71a46b82d74..833fa8f181ce64daec0a2d9378a4e3db586a7c56 100644
+index b3c8ae68d3e4bc357a10c6f101a38d0d6c3bfb6b..9914897a4c92702e74b2e2c6a1db65b81d6ab4cd 100644
 --- a/codex-rs/thread-store/src/local/read_thread.rs
 +++ b/codex-rs/thread-store/src/local/read_thread.rs
 @@ -25,6 +25,7 @@ use super::helpers::stored_thread_from_rollout_item;
@@ -18757,7 +18789,7 @@ index 0122a6e55bd3676394fba0bbfd35d71a46b82d74..833fa8f181ce64daec0a2d9378a4e3db
  async fn sqlite_rollout_path_can_load_history_for_thread(
      path: &std::path::Path,
      thread_id: codex_protocol::ThreadId,
-@@ -752,6 +796,96 @@ mod tests {
+@@ -774,6 +818,96 @@ mod tests {
          );
      }
 
@@ -18906,7 +18938,7 @@ index 936447a73d2edd6fcf965b8fd7cb57f21efaabb8..864b3864651cf0821ff5dfaf7892df45
              store
                  .list_thread_attachments(ListThreadAttachmentsParams {
 diff --git a/codex-rs/thread-store/src/store.rs b/codex-rs/thread-store/src/store.rs
-index 9c5dbc308ea113edefe9900b7cfde67eceb959d9..1634e3b4b6c1bb7d5e15fd25e0fe6ef9bf0a28e1 100644
+index a4e5a75756f65ac12e3cf2a5343a55ebd559bce9..dd6417285cd986fc4934981defd1514b9b2b57d4 100644
 --- a/codex-rs/thread-store/src/store.rs
 +++ b/codex-rs/thread-store/src/store.rs
 @@ -24,6 +24,8 @@ use crate::CreateThreadSectionParams;
@@ -18926,7 +18958,7 @@ index 9c5dbc308ea113edefe9900b7cfde67eceb959d9..1634e3b4b6c1bb7d5e15fd25e0fe6ef9
  use crate::RemoveThreadAttachmentOutcome;
  use crate::RemoveThreadAttachmentParams;
  use crate::RenameThreadSectionParams;
-@@ -534,6 +537,28 @@ pub trait ThreadStore: Any + Send + Sync {
+@@ -551,6 +554,28 @@ pub trait ThreadStore: Any + Send + Sync {
      /// Reads a thread summary and optionally its persisted history.
      fn read_thread(&self, params: ReadThreadParams) -> ThreadStoreFuture<'_, StoredThread>;
 
@@ -18955,7 +18987,7 @@ index 9c5dbc308ea113edefe9900b7cfde67eceb959d9..1634e3b4b6c1bb7d5e15fd25e0fe6ef9
      /// Reads a rollout-backed thread by path when the store supports path-addressed lookups.
      ///
      /// Deprecated: new callers should use [`ThreadStore::read_thread`] instead.
-@@ -1000,6 +1025,36 @@ pub trait ThreadStore: Any + Send + Sync {
+@@ -1017,6 +1042,36 @@ pub trait ThreadStore: Any + Send + Sync {
              Ok(())
          })
      }
@@ -18993,10 +19025,10 @@ index 9c5dbc308ea113edefe9900b7cfde67eceb959d9..1634e3b4b6c1bb7d5e15fd25e0fe6ef9
 
  pub(crate) async fn default_read_history_head(
 diff --git a/codex-rs/thread-store/src/types.rs b/codex-rs/thread-store/src/types.rs
-index e76d0431927a891904206eedef2233503f0b3f54..59abf7abff9c2700e330f3768d893f7a160ff0e5 100644
+index c83ce785413fbef2d1765f2e842b6ecb53fa97df..642c430d07643593a3b3bff69785c77d0a39172f 100644
 --- a/codex-rs/thread-store/src/types.rs
 +++ b/codex-rs/thread-store/src/types.rs
-@@ -498,6 +498,15 @@ pub struct ReadThreadParams {
+@@ -503,6 +503,15 @@ pub struct ReadThreadParams {
      pub include_history: bool,
  }
 
@@ -19012,7 +19044,7 @@ index e76d0431927a891904206eedef2233503f0b3f54..59abf7abff9c2700e330f3768d893f7a
  /// Parameters for reading a local rollout-backed thread by path.
  #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
  pub struct ReadThreadByRolloutPathParams {
-@@ -1352,6 +1361,27 @@ pub struct DeleteThreadsParams {
+@@ -1378,6 +1387,27 @@ pub struct DeleteThreadsParams {
      pub thread_ids: Vec<ThreadId>,
  }
 
@@ -19041,10 +19073,10 @@ index e76d0431927a891904206eedef2233503f0b3f54..59abf7abff9c2700e330f3768d893f7a
  mod tests {
      use pretty_assertions::assert_eq;
 diff --git a/codex-rs/tui/src/app/agents_overview_actions.rs b/codex-rs/tui/src/app/agents_overview_actions.rs
-index 5f52537421863d05169cfd2d7494bcc95ebbb510..403c058a365258243dff68142119b716b77a84ba 100644
+index b8208827337ef0ba133b4866d6694ff1f1520cdb..f56e5321b79553df6207ecc907f10c517006dfe2 100644
 --- a/codex-rs/tui/src/app/agents_overview_actions.rs
 +++ b/codex-rs/tui/src/app/agents_overview_actions.rs
-@@ -488,6 +488,7 @@ impl App {
+@@ -491,6 +491,7 @@ impl App {
                      .thread_loaded_list(ThreadLoadedListParams {
                          cursor,
                          limit: None,
@@ -19053,10 +19085,10 @@ index 5f52537421863d05169cfd2d7494bcc95ebbb510..403c058a365258243dff68142119b716
                      .await
                  {
 diff --git a/codex-rs/tui/src/app/agents_overview_tests.rs b/codex-rs/tui/src/app/agents_overview_tests.rs
-index a40088ed2f5ece0fab699906f0c6b107b2a56504..e2cbc8370c481d8135235cc5279d2e312303f6d7 100644
+index d5c2d69d363330da3190e098ddb08dd56b48f6c6..fc8268a5e14d35a52f2c1bbb974c6a728ce9697f 100644
 --- a/codex-rs/tui/src/app/agents_overview_tests.rs
 +++ b/codex-rs/tui/src/app/agents_overview_tests.rs
-@@ -4232,6 +4232,7 @@ async fn command_center_attach_conflict_opens_read_only_and_retries() -> Result<
+@@ -4234,6 +4234,7 @@ async fn command_center_attach_conflict_opens_read_only_and_retries() -> Result<
              .thread_loaded_list(codex_app_server_protocol::ThreadLoadedListParams {
                  cursor: None,
                  limit: None,
@@ -19077,7 +19109,7 @@ index fd816d171c6ae7b09aeb4eb7e8a2083370693d50..6c8b5f46bb4709d6132971c8e099341b
              cwd: test_path_buf("/tmp").abs().into(),
              cli_version: "0.0.0".to_string(),
 diff --git a/codex-rs/tui/src/app/session_lifecycle.rs b/codex-rs/tui/src/app/session_lifecycle.rs
-index 9f2db74c5cafd41a82686e18fdae736b101118b9..613b0e587c8d43924fea5853628a581c4e8a0e0b 100644
+index 2a47e3bb21057412fbe219cdb87041d7e3f4fcd6..c140f3b4c9486073c6e95dc40679d33de6130238 100644
 --- a/codex-rs/tui/src/app/session_lifecycle.rs
 +++ b/codex-rs/tui/src/app/session_lifecycle.rs
 @@ -2035,6 +2035,7 @@ impl App {
@@ -19089,7 +19121,7 @@ index 9f2db74c5cafd41a82686e18fdae736b101118b9..613b0e587c8d43924fea5853628a581c
              .await
          {
 diff --git a/codex-rs/tui/src/app/tests.rs b/codex-rs/tui/src/app/tests.rs
-index 4c3d93ca9c81bcb3f51eaced355887d3fc588b9f..cf32318f4f80ac29edbf7548c1447fa24f56a0e9 100644
+index e1f752e31085e5f66ed40c8ca2e3924212450572..17bee794a5017ddf86e7938a1819ef4203421c49 100644
 --- a/codex-rs/tui/src/app/tests.rs
 +++ b/codex-rs/tui/src/app/tests.rs
 @@ -2582,6 +2582,85 @@ async fn open_agent_picker_preserves_cached_metadata_for_replay_threads() -> Res
@@ -19178,7 +19210,7 @@ index 4c3d93ca9c81bcb3f51eaced355887d3fc588b9f..cf32318f4f80ac29edbf7548c1447fa2
  #[tokio::test]
  async fn open_agent_picker_preserves_running_hints_until_observed_completion() -> Result<()> {
      let (mut app, mut app_event_rx, _op_rx) = make_test_app_with_channels().await;
-@@ -7719,6 +7798,7 @@ async fn inactive_thread_started_notification_initializes_replay_session() -> Re
+@@ -7721,6 +7800,7 @@ async fn inactive_thread_started_notification_initializes_replay_session() -> Re
                  updated_at: 2,
                  recency_at: Some(2),
                  status: codex_app_server_protocol::ThreadStatus::Idle,
@@ -19186,7 +19218,7 @@ index 4c3d93ca9c81bcb3f51eaced355887d3fc588b9f..cf32318f4f80ac29edbf7548c1447fa2
                  path: Some(rollout_path.clone()),
                  cwd: test_path_buf("/tmp/agent").abs().into(),
                  cli_version: "0.0.0".to_string(),
-@@ -7840,6 +7920,7 @@ async fn inactive_thread_started_notification_preserves_primary_model_when_path_
+@@ -7842,6 +7922,7 @@ async fn inactive_thread_started_notification_preserves_primary_model_when_path_
                  updated_at: 2,
                  recency_at: Some(2),
                  status: codex_app_server_protocol::ThreadStatus::Idle,
@@ -19194,7 +19226,7 @@ index 4c3d93ca9c81bcb3f51eaced355887d3fc588b9f..cf32318f4f80ac29edbf7548c1447fa2
                  path: None,
                  cwd: test_path_buf("/tmp/agent").abs().into(),
                  cli_version: "0.0.0".to_string(),
-@@ -7917,6 +7998,7 @@ async fn thread_read_session_state_does_not_reuse_primary_permission_profile() {
+@@ -7919,6 +8000,7 @@ async fn thread_read_session_state_does_not_reuse_primary_permission_profile() {
          updated_at: 2,
          recency_at: Some(2),
          status: codex_app_server_protocol::ThreadStatus::Idle,
@@ -19203,10 +19235,10 @@ index 4c3d93ca9c81bcb3f51eaced355887d3fc588b9f..cf32318f4f80ac29edbf7548c1447fa2
          cwd: test_path_buf("/tmp/read").abs().into(),
          cli_version: "0.0.0".to_string(),
 diff --git a/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs b/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs
-index f8843f6c25675189478407de46ae28004696677c..590dc1f20de1c15fcc2a7aafed02ee73739b6b57 100644
+index bdaa7ba95d909ab5f97cfd55ff8ba3720a0c88de..57c2a5d8772cf89b7021bb660a530f56655b6d41 100644
 --- a/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs
 +++ b/codex-rs/tui/src/app/tests/session_lifecycle_requests.rs
-@@ -10531,6 +10531,7 @@ fn session_lifecycle_avoids_redundant_subagent_metadata_reads() -> Result<()> {
+@@ -10757,6 +10757,7 @@ fn session_lifecycle_avoids_redundant_subagent_metadata_reads() -> Result<()> {
                      .thread_loaded_list(ThreadLoadedListParams {
                          cursor: None,
                          limit: None,
@@ -19239,10 +19271,10 @@ index d955c71a2d932b869dd89a36449f89a07e8fb3a6..6f1bcbb9abec810fa30fd5682b3a397b
              cwd: test_path_buf("/tmp/read").abs().into(),
              cli_version: "0.0.0".to_string(),
 diff --git a/codex-rs/tui/src/app_server_session.rs b/codex-rs/tui/src/app_server_session.rs
-index 5be1c7d40408215cf767afa406354e12134b3f86..8a559fcc3bfaa08dbaa4f66e5a9b9e5d1aee37f2 100644
+index 27912b47dc4567337edc2611f053de246411aede..cbbf59753860b9df31dd2cc987fdc271af9d3fcb 100644
 --- a/codex-rs/tui/src/app_server_session.rs
 +++ b/codex-rs/tui/src/app_server_session.rs
-@@ -6160,6 +6160,7 @@ model = "gpt-5.1-codex"
+@@ -6176,6 +6176,7 @@ model = "gpt-5.1-codex"
                  updated_at: 2,
                  recency_at: Some(2),
                  status: ThreadStatus::Idle,
@@ -19251,7 +19283,7 @@ index 5be1c7d40408215cf767afa406354e12134b3f86..8a559fcc3bfaa08dbaa4f66e5a9b9e5d
                  cwd: test_path_buf("/tmp/project").abs().into(),
                  cli_version: "0.0.0".to_string(),
 diff --git a/codex-rs/tui/src/resume_picker.rs b/codex-rs/tui/src/resume_picker.rs
-index 343a0b702116573da26145d5639e47af3dac7b1d..ee639ff4fff2930fc96357268869d2863338a9b1 100644
+index 968a35f557bf1da1003ab3cad9f750315fed2d67..5c99149f6a9ab9dbf64f3e06a68a82238deb554f 100644
 --- a/codex-rs/tui/src/resume_picker.rs
 +++ b/codex-rs/tui/src/resume_picker.rs
 @@ -7841,6 +7841,7 @@ session_picker_view = "dense"
@@ -19270,7 +19302,7 @@ index 343a0b702116573da26145d5639e47af3dac7b1d..ee639ff4fff2930fc96357268869d286
              path: None,
              cwd: test_path_buf("/tmp").abs().into(),
              cli_version: String::from("0.0.0"),
-@@ -7995,6 +7997,7 @@ session_picker_view = "dense"
+@@ -7996,6 +7998,7 @@ session_picker_view = "dense"
              updated_at: 2,
              recency_at: Some(2),
              status: codex_app_server_protocol::ThreadStatus::Idle,
@@ -19278,7 +19310,7 @@ index 343a0b702116573da26145d5639e47af3dac7b1d..ee639ff4fff2930fc96357268869d286
              path: None,
              cwd: test_path_buf("/tmp").abs().into(),
              cli_version: String::from("0.0.0"),
-@@ -8077,6 +8080,7 @@ session_picker_view = "dense"
+@@ -8078,6 +8081,7 @@ session_picker_view = "dense"
              updated_at: 2,
              recency_at: Some(2),
              status: codex_app_server_protocol::ThreadStatus::Idle,

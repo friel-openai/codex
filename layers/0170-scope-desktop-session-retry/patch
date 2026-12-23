@@ -51,11 +51,11 @@ index 4328f2cada38eac2786d8c8686a31ab06f1ca6a9..cabe29b3b45cc74fb42c6294076aceb2
                  }));
                  if challenge {
 diff --git a/codex-rs/rmcp-client/src/http_client_adapter.rs b/codex-rs/rmcp-client/src/http_client_adapter.rs
-index 19de0bbb1ccdc849d9e88c844f9a5a29fa319010..2a4046b3c8b86cbc9be71dd710f51b0b2fa6bceb 100644
+index a52bcf1d9bbdd20d058922b5653e926dc8c963be..7393a8e5d17392b3a37bb2bfe787361839666d12 100644
 --- a/codex-rs/rmcp-client/src/http_client_adapter.rs
 +++ b/codex-rs/rmcp-client/src/http_client_adapter.rs
-@@ -641,18 +641,28 @@ impl StreamableHttpClientAdapter {
-                     retryable: false,
+@@ -682,18 +682,28 @@ impl StreamableHttpClientAdapter {
+                     retry_after: None,
                  })
              };
 -            let retry = || {
@@ -95,7 +95,7 @@ index 19de0bbb1ccdc849d9e88c844f9a5a29fa319010..2a4046b3c8b86cbc9be71dd710f51b0b
                  }
                  StreamableHttpError::Client(StreamableHttpClientAdapterError::HttpStatus {
                      status,
-@@ -680,9 +690,19 @@ impl StreamableHttpClientAdapter {
+@@ -721,9 +731,19 @@ impl StreamableHttpClientAdapter {
              if !discovery_rejection && !is_json {
                  return Err(http_error());
              }
@@ -118,7 +118,7 @@ index 19de0bbb1ccdc849d9e88c844f9a5a29fa319010..2a4046b3c8b86cbc9be71dd710f51b0b
                  {
                      Some(&request.id)
                  }
-@@ -1183,9 +1203,52 @@ enum HttpRejection {
+@@ -1225,9 +1245,52 @@ enum HttpRejection {
      Http,
  }
 

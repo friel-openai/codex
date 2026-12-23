@@ -1,8 +1,8 @@
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index 33ebca09975be53a5f5686cf406e0b9e6f4f0273..9eeaceff7eb9944641324284c658cdfa3a36f625 100644
+index 98d176238994d58537f937bd3dd05c91d78c74b7..2c10a718fd9d9fcf44360463efc9a60f30d3d4d3 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
-@@ -2048,6 +2048,37 @@ async fn resolve_path_iteratively(
+@@ -2071,6 +2071,37 @@ async fn resolve_path_iteratively(
                          .is_none_or(|reference| reference.nth_user_message.is_none())
                  })
              {
@@ -41,10 +41,10 @@ index 33ebca09975be53a5f5686cf406e0b9e6f4f0273..9eeaceff7eb9944641324284c658cdfa
                      thread_id: expected_thread_id,
                      rollout_id: expected_rollout_id,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 13f5b3d3870fc4def44d2f2d8af7f0489170741b..47973a00bb48342ffdcf8c70b44eb6753d55ee91 100644
+index 447ecf144f4aca3817fcc2ef4e3e1b4f851743d9..f7263840b07cbe7fe8cbb608300af45a90270f8a 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -872,6 +872,234 @@ async fn missing_predecessor_cannot_determine_descending_parent_page() {
+@@ -879,6 +879,234 @@ async fn missing_predecessor_cannot_determine_descending_parent_page() {
      assert_eq!(turn_ids(&second), ["child", "shared"]);
  }
 
@@ -279,7 +279,7 @@ index 13f5b3d3870fc4def44d2f2d8af7f0489170741b..47973a00bb48342ffdcf8c70b44eb675
  async fn persistent_source_scan_fixture(
      count: usize,
  ) -> (
-@@ -13295,6 +13523,425 @@ async fn source_history_preserves_attached_visibility() {
+@@ -13324,6 +13552,425 @@ async fn source_history_preserves_attached_visibility() {
      }
  }
 

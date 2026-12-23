@@ -153,10 +153,10 @@ index 88894a0eb77f266b550cf1f2186d0ddfa122a99c..ea3914a86f6c7ca57c724312de8f25c6
      assert_eq!(first_requests.process_starts.load(Ordering::Relaxed), 0);
      assert_eq!(
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9c67fa2b1 100644
+index 712e5f715e13cf0152d5433174a44cfe9b5d4709..d8a84b80932d09ae0ddf154f581cca1498257581 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -623,6 +623,15 @@ enum SecondaryVerificationFailure {
+@@ -654,6 +654,15 @@ enum SecondaryVerificationFailure {
      Unavailable,
  }
 
@@ -172,7 +172,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
  async fn verify_secondary_instructions(
      config: &Config,
      environment: &mut TurnEnvironment,
-@@ -2305,31 +2314,7 @@ impl ThreadEnvironments {
+@@ -2514,31 +2523,7 @@ impl ThreadEnvironments {
          rejection: &TurnEnvironmentSelection,
          turn_id: &str,
          cancelled: &CancellationToken,
@@ -205,7 +205,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
          let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
          let candidate = {
              let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-@@ -2363,13 +2348,11 @@ impl ThreadEnvironments {
+@@ -2572,13 +2557,11 @@ impl ThreadEnvironments {
                          })
                  })
          };
@@ -222,7 +222,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
              guard = original.on_demand.lock() => guard,
          };
          let mut admission = {
-@@ -2394,15 +2377,17 @@ impl ThreadEnvironments {
+@@ -2603,15 +2586,17 @@ impl ThreadEnvironments {
          };
          if admission.is_none() {
              let registration = tokio::select! {
@@ -247,7 +247,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
              let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
              let pending = state
                  .default_secondary_admissions
-@@ -2416,7 +2401,7 @@ impl ThreadEnvironments {
+@@ -2625,7 +2610,7 @@ impl ThreadEnvironments {
                      })
                  });
              let Some(index) = pending else {
@@ -256,7 +256,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
              };
              let admissions = state
                  .default_secondary_admissions
-@@ -2434,11 +2419,12 @@ impl ThreadEnvironments {
+@@ -2643,11 +2628,12 @@ impl ThreadEnvironments {
              admissions.secondaries.push(new.clone());
              admission = Some(new);
          }
@@ -274,7 +274,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
          }
          if admission
              .verified
-@@ -2448,20 +2434,13 @@ impl ThreadEnvironments {
+@@ -2657,20 +2643,13 @@ impl ThreadEnvironments {
              return admission
                  .on_demand_grant
                  .as_ref()
@@ -298,7 +298,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
          } else {
              let attempt = admission
                  .initial_recovery
-@@ -2496,21 +2475,27 @@ impl ThreadEnvironments {
+@@ -2705,21 +2684,27 @@ impl ThreadEnvironments {
              .await
              .flatten();
              match verified {
@@ -331,7 +331,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
          let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
          let index = state
              .default_secondary_admissions
-@@ -2531,7 +2516,7 @@ impl ThreadEnvironments {
+@@ -2740,7 +2725,7 @@ impl ThreadEnvironments {
                  && environment.environment().check_connected_view().is_ok()
          }) else {
              revoked.cancel();
@@ -340,7 +340,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
          };
          environment.initial_recovery = Some(Arc::new(InitialTurnEnvironmentRecovery {
              rejection: original.rejection.clone(),
-@@ -2571,9 +2556,9 @@ impl ThreadEnvironments {
+@@ -2780,9 +2765,9 @@ impl ThreadEnvironments {
              requires_empty_mcp: !original.permits_execution(),
              state: Mutex::new(OnDemandGrantState::default()),
          });
@@ -352,7 +352,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
      }
 
      /// Revoke grants installed after the turn's initial environment snapshot was captured.
-@@ -3450,6 +3435,9 @@ impl TurnEnvironmentSnapshot {
+@@ -3672,6 +3657,9 @@ impl TurnEnvironmentSnapshot {
          manager: &Arc<EnvironmentManager>,
      ) -> Vec<DefaultSecondaryEnvironment> {
          let limit = Arc::new(Semaphore::new(16));
@@ -362,7 +362,7 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
          self.inherited_default_secondaries
              .iter()
              .filter_map(|inherited| {
-@@ -3485,7 +3473,16 @@ impl TurnEnvironmentSnapshot {
+@@ -3707,7 +3695,16 @@ impl TurnEnvironmentSnapshot {
                  } else {
                      // A late worker may have fewer roots than the child. Retain the
                      // child's read-only carveouts before permitting its first command.
@@ -381,10 +381,10 @@ index b6778e415479d7b95e084d01a43e63f5cda6a0f3..5923e85b190daffa59076a0de9575fe9
                      if config.permission_profile != *live {
                          return None;
 diff --git a/codex-rs/core/src/environment_selection_tests.rs b/codex-rs/core/src/environment_selection_tests.rs
-index 8a8156d294ec0743cdab46c89199dd840bea3fb5..71d19109c4d0dead0675b6843d8c976f1ba5f7cb 100644
+index 180f1bce3eccf480f82ec405eed944a714d8341b..05fffa32ff8de5d9da6d4ad0260011bd5c455594 100644
 --- a/codex-rs/core/src/environment_selection_tests.rs
 +++ b/codex-rs/core/src/environment_selection_tests.rs
-@@ -399,11 +399,19 @@ pub(super) fn test_environment_config() -> EnvironmentConfig {
+@@ -426,11 +426,19 @@ pub(super) fn test_environment_config() -> EnvironmentConfig {
  async fn resolve_turn_environments(
      environment_manager: Arc<EnvironmentManager>,
      selections: &[TurnEnvironmentSelection],
@@ -405,7 +405,7 @@ index 8a8156d294ec0743cdab46c89199dd840bea3fb5..71d19109c4d0dead0675b6843d8c976f
          ShellSnapshot::disabled(),
          TurnEnvironmentSnapshot::default(),
          /*non_blocking_snapshots*/ false,
-@@ -2168,6 +2176,15 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
+@@ -2195,6 +2203,15 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
      for register_during_startup in [true, false] {
          let manager = Arc::new(EnvironmentManager::default_for_tests());
          let config = crate::config::test_config().await;
@@ -421,7 +421,7 @@ index 8a8156d294ec0743cdab46c89199dd840bea3fb5..71d19109c4d0dead0675b6843d8c976f
          let root = PathUri::from_abs_path(&config.cwd);
          let selection = |id: &str| TurnEnvironmentSelection {
              environment_id: id.to_string(),
-@@ -2195,7 +2212,7 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
+@@ -2222,7 +2239,7 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
              let admission = ThreadEnvironments::admit_startup_remotes(
                  Arc::clone(&manager),
                  crate::shell::default_user_shell(),
@@ -430,7 +430,7 @@ index 8a8156d294ec0743cdab46c89199dd840bea3fb5..71d19109c4d0dead0675b6843d8c976f
                  &config,
                  &mut selections,
                  &startup,
-@@ -2236,7 +2253,8 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
+@@ -2263,7 +2280,8 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
          };
          assert!(Arc::ptr_eq(&original.registration.get().unwrap(), &first));
          assert!(!original.permits_execution());
@@ -440,7 +440,7 @@ index 8a8156d294ec0743cdab46c89199dd840bea3fb5..71d19109c4d0dead0675b6843d8c976f
          environments.update_configured_selections(&selections);
          let defaults = [DefaultSecondaryEnvironment::InitiallyUnavailable(
              Arc::clone(original),
-@@ -2252,7 +2270,7 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
+@@ -2279,7 +2297,7 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
                  .turn_environments()
                  .all(|environment| !environment.environment().is_remote())
          );
@@ -449,7 +449,7 @@ index 8a8156d294ec0743cdab46c89199dd840bea3fb5..71d19109c4d0dead0675b6843d8c976f
              environments
                  .verify_requested_default_secondary(
                      &Arc::new(config.clone()),
-@@ -2260,12 +2278,28 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
+@@ -2287,12 +2305,28 @@ async fn cold_resume_captures_registration_during_and_after_startup() {
                      "test-turn",
                      &CancellationToken::new(),
                  )
@@ -482,7 +482,7 @@ index 8a8156d294ec0743cdab46c89199dd840bea3fb5..71d19109c4d0dead0675b6843d8c976f
          let children = inherited.child_default_secondaries(&manager);
          let [DefaultSecondaryEnvironment::InitiallyUnavailable(child)] = children.as_slice()
          else {
-@@ -2495,12 +2529,17 @@ async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant(metadat
+@@ -2522,12 +2556,17 @@ async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant(metadat
      )
      .await
      .expect("verification deadline");
@@ -505,7 +505,7 @@ index 8a8156d294ec0743cdab46c89199dd840bea3fb5..71d19109c4d0dead0675b6843d8c976f
      }
      assert_eq!(process_starts.load(Ordering::SeqCst), 0);
      server.abort();
-@@ -2693,16 +2732,17 @@ async fn restricted_worker_profile_cannot_use_replaced_registration() {
+@@ -2720,16 +2759,17 @@ async fn restricted_worker_profile_cannot_use_replaced_registration() {
              .expect("config"),
      );
      assert!(
@@ -534,7 +534,7 @@ index 8a8156d294ec0743cdab46c89199dd840bea3fb5..71d19109c4d0dead0675b6843d8c976f
      );
      assert!(
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index 4770823bc597137a3981fa7d4d0d5ff7ea751f26..7dd8083b8397694a097a74679b634a70af1a4c11 100644
+index 1f179b10ccec5938985d966f66a4df31ba6f9c20..0fee7bd3e7c8704643e43e2447b4882c9374c344 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -29,6 +29,7 @@ use crate::config::ConstraintResult;

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 4f79134fc3748c968f997f1f2d5e32f28dfa8ff3..5a232b751bc5a4453bd2480f59503db15b1d8496 100644
+index 1a85d58dc55d9e1a9a205c0645eed2aa65f7e5c4..9c6f39ee45b6f1b75ab3b60f67124e9c62034a26 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -2441,13 +2441,14 @@ impl ThreadEnvironments {
+@@ -2650,13 +2650,14 @@ impl ThreadEnvironments {
              .is_some_and(|current| Arc::ptr_eq(&current, &admission.registration))
      }
 
@@ -20,7 +20,7 @@ index 4f79134fc3748c968f997f1f2d5e32f28dfa8ff3..5a232b751bc5a4453bd2480f59503db1
                  admissions.secondaries.iter().position(|admission| {
                      admission.verified.as_ref().is_some_and(|environment| {
 diff --git a/codex-rs/core/src/session/environment.rs b/codex-rs/core/src/session/environment.rs
-index d64dafb0b047b00a1177d5ba99d521684036778a..359dc0ee8e587cd34aa42fb2acdc46813c89a32e 100644
+index 0e392e4189acf5cd6af7ef1e806470dfb408f112..781e8bccc3eb2bf8c5741d41b5bf97c87584798a 100644
 --- a/codex-rs/core/src/session/environment.rs
 +++ b/codex-rs/core/src/session/environment.rs
 @@ -551,7 +551,7 @@ impl Session {
@@ -522,7 +522,7 @@ index 0ea6877f83509d9e9ada586965ba093f2172d246..3eeb1d10a6bb544952d6ed05c83a5ae1
          let _ = server.await;
      }
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 737ef75432834f9b8f4b30dfca42c79911233b98..dbcf45b629c30396a0d3d7e9da9658386b250136 100644
+index 8470655ba4902eb1d86ebc6f5ddb6034f8944eef..018cb2b41f033d9745a83916978fc572276c053d 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -533,6 +533,8 @@ pub enum McpRefreshReason {

@@ -132,10 +132,10 @@ index d32588781dde9ad4a6db2ea3814e4fe3897e5eb9..c7c699a605945654dd8f6722996407f3
          host.source.thread.shutdown_and_wait().await?;
          Ok(())
 diff --git a/codex-rs/core/src/session/input_queue.rs b/codex-rs/core/src/session/input_queue.rs
-index 19490d80c198c0949e5d4ed2ca1813f963a85dcf..98330591601f89ca4189263dd2903435ac3714e9 100644
+index 6077da7e9fa1d89121c0a1129a4f43d0864485ae..9d6eac821f37e64a8bb19eae5f95ed53b464d266 100644
 --- a/codex-rs/core/src/session/input_queue.rs
 +++ b/codex-rs/core/src/session/input_queue.rs
-@@ -175,6 +175,8 @@ pub(crate) struct InputQueue {
+@@ -186,6 +186,8 @@ pub(crate) struct InputQueue {
 
  pub(crate) struct PendingMailboxCommunication {
      pub(crate) communication: crate::PendingAgentMessage,
@@ -144,7 +144,7 @@ index 19490d80c198c0949e5d4ed2ca1813f963a85dcf..98330591601f89ca4189263dd2903435
      start_options: TurnStartOptions,
      injected_after: Vec<ResponseItemEnvelope>,
      _diagnostics_guard: PendingMailGuard,
-@@ -185,6 +187,7 @@ impl PendingMailboxCommunication {
+@@ -196,6 +198,7 @@ impl PendingMailboxCommunication {
          Self {
              _diagnostics_guard: PendingMailGuard::track(communication.kind()),
              communication,
@@ -152,7 +152,7 @@ index 19490d80c198c0949e5d4ed2ca1813f963a85dcf..98330591601f89ca4189263dd2903435
              start_options,
              injected_after: Vec::new(),
          }
-@@ -265,6 +268,7 @@ impl InputQueue {
+@@ -276,6 +279,7 @@ impl InputQueue {
          let mut pending = self.mailbox_pending_mails.lock().await;
          self.read_mailbox(&mut pending);
          let mut by_id = BTreeMap::new();
@@ -160,7 +160,7 @@ index 19490d80c198c0949e5d4ed2ca1813f963a85dcf..98330591601f89ca4189263dd2903435
          let mut ordered = VecDeque::with_capacity(unread.len());
          for message in unread {
              if let Some(id) = &message.id {
-@@ -287,6 +291,10 @@ impl InputQueue {
+@@ -298,6 +302,10 @@ impl InputQueue {
                  ordered.push_back(mail);
              }
          }
@@ -171,7 +171,7 @@ index 19490d80c198c0949e5d4ed2ca1813f963a85dcf..98330591601f89ca4189263dd2903435
          *pending = ordered;
          self.activity_tx.send_replace(InputQueueActivity::Mailbox);
      }
-@@ -444,16 +452,26 @@ impl InputQueue {
+@@ -455,16 +463,26 @@ impl InputQueue {
      }
 
      pub(crate) async fn drain_mailbox_input_items(&self) -> (Vec<TurnInput>, TurnStartOptions) {
@@ -205,7 +205,7 @@ index 19490d80c198c0949e5d4ed2ca1813f963a85dcf..98330591601f89ca4189263dd2903435
          (items, start_options)
      }
 
-@@ -986,6 +1004,69 @@ mod tests {
+@@ -1018,6 +1036,69 @@ mod tests {
          assert!(!input_queue.has_pending_mailbox_items().await);
      }
 
@@ -276,10 +276,10 @@ index 19490d80c198c0949e5d4ed2ca1813f963a85dcf..98330591601f89ca4189263dd2903435
      async fn input_queue_uses_unambiguous_trigger_parent_and_first_root() {
          let (parent, peer, root, root2) = (Some("a"), Some("b"), Some("r"), Some("s"));
 diff --git a/codex-rs/core/src/tasks/mod.rs b/codex-rs/core/src/tasks/mod.rs
-index 71b828920b51ec76d19ebcbe10c1da34f34a037e..7b80680402820aad22e880f554de017cf734210d 100644
+index c188cd6cb8a6252f2e5904468fc5c46c7a0903cc..b35dfbb402f5ea7f5c46a8fdc6d648fb35115398 100644
 --- a/codex-rs/core/src/tasks/mod.rs
 +++ b/codex-rs/core/src/tasks/mod.rs
-@@ -389,7 +389,7 @@ impl Session {
+@@ -298,7 +298,7 @@ impl Session {
      pub(crate) async fn register_task<T: SessionTask>(
          self: &Arc<Self>,
          turn_context: Arc<TurnContext>,
@@ -288,7 +288,7 @@ index 71b828920b51ec76d19ebcbe10c1da34f34a037e..7b80680402820aad22e880f554de017c
          task: T,
          reservation: Option<&Arc<Mutex<TurnState>>>,
      ) -> TurnInputSubmission {
-@@ -492,10 +492,19 @@ impl Session {
+@@ -400,10 +400,19 @@ impl Session {
          };
          debug_assert!(turn.task.is_none());
          // Keep mail in its queue until a task owns it. Suspension can save it if it wins this lock.

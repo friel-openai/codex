@@ -249,7 +249,7 @@ index 0000000000000000000000000000000000000000..de55d8659f0e406ee4d21cb89bdc58d8
 +        && endpoint.fragment().is_none()
 +}
 diff --git a/codex-rs/codex-mcp/src/lib.rs b/codex-rs/codex-mcp/src/lib.rs
-index cbdcce0e6d9accc2748784a88dd1cf468506407b..00a47ecf4522221299c01b57d293d7286a98f7c3 100644
+index 65a336934c68c3c496eee3580ea2ef50fdc70594..cb9fcadcd47e3580a426f4347876b21a08d7d9a0 100644
 --- a/codex-rs/codex-mcp/src/lib.rs
 +++ b/codex-rs/codex-mcp/src/lib.rs
 @@ -13,6 +13,7 @@ pub use connection_manager::tool_is_model_visible;
@@ -260,7 +260,7 @@ index cbdcce0e6d9accc2748784a88dd1cf468506407b..00a47ecf4522221299c01b57d293d728
  pub use elicitation::ElicitationLifecycle;
  pub use elicitation::ElicitationPolicy;
  pub use elicitation::ElicitationReviewRequest;
-@@ -136,6 +137,7 @@ mod client_tool_catalog;
+@@ -137,6 +138,7 @@ mod client_tool_catalog;
  pub(crate) mod codex_apps;
  pub(crate) mod connection_manager;
  mod connection_pool;
@@ -361,10 +361,10 @@ index b2e8872918c135631466fc923d1459fdebe1ffe6..f71c6eca40875d49d5ff03b4f8da666d
  mod tests {
      use super::*;
 diff --git a/codex-rs/rmcp-client/src/http_client_adapter.rs b/codex-rs/rmcp-client/src/http_client_adapter.rs
-index 51ed772209295f4e170432fd98e6e1879cecaa7f..19de0bbb1ccdc849d9e88c844f9a5a29fa319010 100644
+index 3e9ab79a4d52026c40bcb234674de2edc40f7c31..a52bcf1d9bbdd20d058922b5653e926dc8c963be 100644
 --- a/codex-rs/rmcp-client/src/http_client_adapter.rs
 +++ b/codex-rs/rmcp-client/src/http_client_adapter.rs
-@@ -90,6 +90,9 @@ pub enum StreamableHttpRedirectMode {
+@@ -92,6 +92,9 @@ pub enum StreamableHttpRedirectMode {
      Legacy,
      AgentPluginV1,
      Disabled,
@@ -374,7 +374,7 @@ index 51ed772209295f4e170432fd98e6e1879cecaa7f..19de0bbb1ccdc849d9e88c844f9a5a29
  }
 
  /// Shared by the transports for a single handshake, including its retries.
-@@ -795,8 +798,29 @@ impl StreamableHttpClientAdapter {
+@@ -836,8 +839,29 @@ impl StreamableHttpClientAdapter {
              }
              Some(content_type) if content_type.starts_with(JSON_MIME_TYPE) => {
                  let body = collect_body(&mut body_stream, maximum_response_bytes).await?;
@@ -405,7 +405,7 @@ index 51ed772209295f4e170432fd98e6e1879cecaa7f..19de0bbb1ccdc849d9e88c844f9a5a29
                  Ok(StreamableHttpPostResponse::Json(
                      classify(
                          response_message,
-@@ -1216,8 +1240,10 @@ fn mcp_redirect_policy(
+@@ -1258,8 +1282,10 @@ fn mcp_redirect_policy(
      headers: &HeaderMap,
      has_configured_headers: bool,
  ) -> HttpRedirectPolicy {

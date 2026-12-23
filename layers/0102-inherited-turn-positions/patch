@@ -1,5 +1,5 @@
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index 40f61ed82eb9df2391f543bf4548b9bee3cc6411..855cba8df222662324caec7e46748fbfe1e67294 100644
+index f99a948a16d2f0866be61f8725fce73eb82179e5..2bcca6b620eeb8c8ebadd9d30ad45d85c52c96b4 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
 @@ -1,4 +1,5 @@
@@ -8,7 +8,7 @@ index 40f61ed82eb9df2391f543bf4548b9bee3cc6411..855cba8df222662324caec7e46748fbf
 
  use codex_app_server_protocol::ThreadHistoryTurnMetadata;
  use codex_app_server_protocol::ThreadItem;
-@@ -34,6 +35,7 @@ use super::segment_paging::validate_page_size;
+@@ -37,6 +38,7 @@ use super::segment_paging::validate_page_size;
  use super::sqlite_integer;
  use super::turn_lookup::find_source_turn;
  use super::uncertified_items;
@@ -16,7 +16,7 @@ index 40f61ed82eb9df2391f543bf4548b9bee3cc6411..855cba8df222662324caec7e46748fbf
  use super::uncertified_items::SourceTurnEvent;
  use crate::ItemPage;
  use crate::ListItemsParams;
-@@ -407,6 +409,64 @@ fn reduce_aggregate_sources(
+@@ -410,6 +412,64 @@ fn reduce_aggregate_sources(
      Ok((turns, items))
  }
 
@@ -81,7 +81,7 @@ index 40f61ed82eb9df2391f543bf4548b9bee3cc6411..855cba8df222662324caec7e46748fbf
  /// Pages canonical turn records when SQLite projections span multiple physical rollout IDs.
  async fn source_backed_turns(
      store: &LocalThreadStore,
-@@ -420,26 +480,13 @@ async fn source_backed_turns(
+@@ -423,26 +483,13 @@ async fn source_backed_turns(
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);
@@ -115,7 +115,7 @@ index 40f61ed82eb9df2391f543bf4548b9bee3cc6411..855cba8df222662324caec7e46748fbf
      }
      let (initial, _) = reduce_aggregate_sources(events.clone())?;
      if initial.is_empty() && !scan.attached {
-@@ -734,6 +781,14 @@ async fn source_resume_cursors(
+@@ -737,6 +784,14 @@ async fn source_resume_cursors(
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);

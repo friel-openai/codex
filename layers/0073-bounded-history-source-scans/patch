@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index afaeee737e4661fec5c85b1d1f355856d82f4b61..f06ae3f4e78847c481334c3606749d47d3d85c68 100644
+index 24d1ed130268839c514ef875b59d9bafd952a73a..4be7a856f61f9e79cc4e8b0690078660d6294ad0 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -4533,6 +4533,21 @@ impl ThreadRequestProcessor {
+@@ -4544,6 +4544,21 @@ impl ThreadRequestProcessor {
              SortDirection::Asc => StoreSortDirection::Asc,
              SortDirection::Desc => StoreSortDirection::Desc,
          };
@@ -24,7 +24,7 @@ index afaeee737e4661fec5c85b1d1f355856d82f4b61..f06ae3f4e78847c481334c3606749d47
          let use_unprojected_history = match cursor.as_deref() {
              Some(cursor) => parse_thread_turns_cursor(cursor).is_ok(),
              None => {
-@@ -4545,8 +4560,26 @@ impl ThreadRequestProcessor {
+@@ -4556,8 +4571,26 @@ impl ThreadRequestProcessor {
                          || self.has_paginated_history_projection(thread_id).await?)
              }
          };
@@ -53,7 +53,7 @@ index afaeee737e4661fec5c85b1d1f355856d82f4b61..f06ae3f4e78847c481334c3606749d47
                  .unprojected_paginated_thread_turns_list_response(
                      thread_id,
                      cursor.as_deref(),
-@@ -4555,35 +4588,26 @@ impl ThreadRequestProcessor {
+@@ -4566,33 +4599,24 @@ impl ThreadRequestProcessor {
                      items_view,
                  )
                  .await?
@@ -78,18 +78,14 @@ index afaeee737e4661fec5c85b1d1f355856d82f4b61..f06ae3f4e78847c481334c3606749d47
 -            sort_direction,
 -            items_view: stored_items_view,
 -        };
--        let metadata_store = self
+         let metadata_store = summary_images.zip(self.local_store());
+-        let page = if let Some((images, store)) = metadata_store {
 +        let page = if let Some(page) = source_page {
 +            page
-+        } else if let Some(store) = self
-             .local_store()
--            .filter(|_| experimental_api_enabled && items_view == TurnItemsView::Summary);
--        let page = if let Some(store) = metadata_store {
-+            .filter(|_| experimental_api_enabled && items_view == TurnItemsView::Summary)
-+        {
++        } else if let Some((images, store)) = metadata_store {
              store
--                .list_turns_with_sources(params, /*turn_id*/ None)
-+                .list_turns_with_sources(store_params, /*turn_id*/ None)
+-                .list_turns_with_sources(params, /*turn_id*/ None, images)
++                .list_turns_with_sources(store_params, /*turn_id*/ None, images)
                  .await
 +                .map_err(paginated_history_list_error)?
          } else {
@@ -104,7 +100,7 @@ index afaeee737e4661fec5c85b1d1f355856d82f4b61..f06ae3f4e78847c481334c3606749d47
          let mut cache = self.turn_cache.open_reader(&page.turns).await;
          let mut turns = Vec::with_capacity(page.turns.len());
          for turn in page.turns {
-@@ -5279,7 +5303,18 @@ impl ThreadRequestProcessor {
+@@ -5288,7 +5312,18 @@ impl ThreadRequestProcessor {
          &self,
          thread_id: ThreadId,
      ) -> Result<(Option<String>, Option<String>), JSONRPCErrorError> {
@@ -124,7 +120,7 @@ index afaeee737e4661fec5c85b1d1f355856d82f4b61..f06ae3f4e78847c481334c3606749d47
              .unprojected_paginated_thread_turns_list_response(
                  thread_id,
                  /*cursor*/ None,
-@@ -5288,11 +5323,10 @@ impl ThreadRequestProcessor {
+@@ -5297,11 +5332,10 @@ impl ThreadRequestProcessor {
                  TurnItemsView::NotLoaded,
              )
              .await?
@@ -140,7 +136,7 @@ index afaeee737e4661fec5c85b1d1f355856d82f4b61..f06ae3f4e78847c481334c3606749d47
          let items_page = self
              .unprojected_paginated_thread_items_list_response(
                  thread_id,
-@@ -5369,25 +5403,30 @@ impl ThreadRequestProcessor {
+@@ -5378,25 +5412,30 @@ impl ThreadRequestProcessor {
              after_updated_at_ordinal: None,
              before_updated_at_ordinal: None,
          };
@@ -478,10 +474,10 @@ index 124eff3b476839dab40eb634920226f304fae1b8..ec79af6c0542db180a14f44e89628bb0
  #[test_case(Recovery::Missing; "paginated missing database")]
  #[test_case(Recovery::Corrupt; "paginated corrupt database")]
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index 71405f2041431c9fc6d06e52007d1b96d04212bf..21250328081bf650ed543170d227050555408b63 100644
+index 2d6c88314952f75154645461ff0fffe9e193021e..6fa1469be163919a24324ccecb7935406b14b27d 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-@@ -681,6 +681,379 @@ async fn direct_items_page_reads_compressed_leaf_at_recorded_plain_path() -> Res
+@@ -682,6 +682,379 @@ async fn direct_items_page_reads_compressed_leaf_at_recorded_plain_path() -> Res
      Ok(())
  }
 
@@ -862,10 +858,10 @@ index 71405f2041431c9fc6d06e52007d1b96d04212bf..21250328081bf650ed543170d2270505
  async fn paginated_segmented_history_without_index_returns_latest_five_turns() -> Result<()> {
      let server = create_mock_responses_server_repeating_assistant("Done").await;
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index b33ce3cdc8abcd9a2889df5c4cf1843189ff6230..0a7257110bca568b204f2b9cda864aa4b6a4030c 100644
+index 04f68712f9d59764d059e777fb0994cb5f70e9a0..194475bdfbc2469872c519550e6c43aa5be5469c 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -172,6 +172,7 @@ pub use config::RolloutConfigView;
+@@ -199,6 +199,7 @@ pub use images::rollout_image_references;
  pub use legacy_jsonl::RecoveredLegacyJsonlSuffix;
  pub use legacy_jsonl::recover_legacy_jsonl_suffix;
  pub use list::Cursor;
@@ -873,7 +869,7 @@ index b33ce3cdc8abcd9a2889df5c4cf1843189ff6230..0a7257110bca568b204f2b9cda864aa4
  pub use list::SortDirection;
  pub use list::ThreadItem;
  pub use list::ThreadListConfig;
-@@ -198,6 +199,7 @@ pub use list::read_session_meta_line_exact;
+@@ -227,6 +228,7 @@ pub use list::read_session_meta_line_exact;
  pub use list::read_thread_item_from_rollout;
  pub use list::read_thread_item_from_rollout_with_indexed_preview;
  pub use list::rollout_date_parts;
@@ -882,7 +878,7 @@ index b33ce3cdc8abcd9a2889df5c4cf1843189ff6230..0a7257110bca568b204f2b9cda864aa4
  pub use maintenance::RolloutMaintenanceGuard;
  pub use maintenance::RolloutMaintenanceIntentGuard;
 diff --git a/codex-rs/rollout/src/list.rs b/codex-rs/rollout/src/list.rs
-index 5fdba437aa1b90e932d5ebd044c8cd4526d4718f..ab0dee9c9256ef72dd0823a831c7befb19881976 100644
+index 214cfb2ff6e2ad1e040ecbb81d537283e8b0f78d..1f310292088ce2ba406e59169eef6edce1a468ab 100644
 --- a/codex-rs/rollout/src/list.rs
 +++ b/codex-rs/rollout/src/list.rs
 @@ -4,6 +4,7 @@ use codex_utils_path as path_utils;
@@ -893,7 +889,7 @@ index 5fdba437aa1b90e932d5ebd044c8cd4526d4718f..ab0dee9c9256ef72dd0823a831c7befb
  use std::ffi::OsStr;
  use std::fmt;
  use std::io;
-@@ -2046,13 +2047,26 @@ async fn find_thread_path_by_id_from_filenames(
+@@ -2062,13 +2063,26 @@ async fn find_thread_path_by_id_from_filenames(
  }
 
  async fn visit_rollout_filenames<T>(
@@ -920,7 +916,7 @@ index 5fdba437aa1b90e932d5ebd044c8cd4526d4718f..ab0dee9c9256ef72dd0823a831c7befb
          let mut read_dir = match tokio::fs::read_dir(dir.as_path()).await {
              Ok(read_dir) => read_dir,
              Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-@@ -2112,6 +2126,99 @@ async fn visit_rollout_filenames<T>(
+@@ -2128,6 +2142,99 @@ async fn visit_rollout_filenames<T>(
      Ok(None)
  }
 
@@ -1020,7 +1016,7 @@ index 5fdba437aa1b90e932d5ebd044c8cd4526d4718f..ab0dee9c9256ef72dd0823a831c7befb
  /// Returns every canonical active or archived rollout file owned by `thread_id`.
  ///
  /// A reverted thread can retain several physical rollout IDs. This returns every physical file
-@@ -2188,6 +2295,45 @@ pub async fn index_rollout_paths_by_rollout_id(
+@@ -2204,6 +2311,45 @@ pub async fn index_rollout_paths_by_rollout_id(
      Ok(paths)
  }
 
@@ -1082,10 +1078,10 @@ index 63edd0f1b4e3d0d3044801860cade6f7fdacfb2c..83f25055e8bb19a1a5e75b313b07191a
      #[default]
      Untrusted,
 diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
-index 3558b6d942ad2f069ff3046a0ef8abed2466b96c..17f314321b671bf4ee89e7fe7c86d326bd3c5f72 100644
+index 53f0efd4e8fc937999352af7d0620b4b8b70a203..ad8dd1e870ff7b9b6c4a5e62f8c97a254966b58d 100644
 --- a/codex-rs/thread-store/src/local/mod.rs
 +++ b/codex-rs/thread-store/src/local/mod.rs
-@@ -606,14 +606,73 @@ impl LocalThreadStore {
+@@ -611,14 +611,73 @@ impl LocalThreadStore {
          &self,
          thread_id: ThreadId,
      ) -> ThreadStoreResult<bool> {
@@ -1161,7 +1157,7 @@ index 3558b6d942ad2f069ff3046a0ef8abed2466b96c..17f314321b671bf4ee89e7fe7c86d326
          };
          if !projection.lineage_complete
              || resolved
-@@ -622,7 +681,7 @@ impl LocalThreadStore {
+@@ -627,7 +686,7 @@ impl LocalThreadStore {
                  .and_then(|extension| extension.to_str())
                  != Some("jsonl")
          {
@@ -1170,7 +1166,7 @@ index 3558b6d942ad2f069ff3046a0ef8abed2466b96c..17f314321b671bf4ee89e7fe7c86d326
          }
          let session_meta = match resolved.authenticated_session_meta {
              Some(meta) => meta,
-@@ -639,11 +698,12 @@ impl LocalThreadStore {
+@@ -644,11 +703,12 @@ impl LocalThreadStore {
              || session_meta.history_mode != ThreadHistoryMode::Paginated
              || session_meta.attached_thread
          {
@@ -1186,7 +1182,7 @@ index 3558b6d942ad2f069ff3046a0ef8abed2466b96c..17f314321b671bf4ee89e7fe7c86d326
 
      /// Attempts a source-verified, turn-specific page without rebuilding history projections.
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index 06831fc9b001b4250b838c6bdb07a2b897ff5218..208a271d11a9c190966bffafe4b249c1d6219f95 100644
+index 7a9c8675d8cf649d5ced4b376468c0e7c9d6d1c4..81e50407be38a3aaa8121b9ff2f7a1ed6f7b525c 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
 @@ -43,7 +43,7 @@ use crate::ThreadStoreResult;
@@ -1233,18 +1229,18 @@ index 91c06910411ed45975e233cb1d7cdda7a18cc057..c9a5818a25aaddcd30cc588a0c388065
          let meta = &head.session_meta.meta;
          if meta.history_mode != ThreadHistoryMode::Paginated
 diff --git a/codex-rs/thread-store/src/local/thread_history.rs b/codex-rs/thread-store/src/local/thread_history.rs
-index 2dc15c6f9a27a0a0692bdba47aaff7e0727700e6..aa98c9b31f3f53e39f0aede51e8eb3aa763c34a3 100644
+index c8bd7c0132ee2ad29062f6e7c8364d809a2263bd..745fe132fac5b6770e9ef9577d7e54d463545791 100644
 --- a/codex-rs/thread-store/src/local/thread_history.rs
 +++ b/codex-rs/thread-store/src/local/thread_history.rs
-@@ -23,6 +23,7 @@ mod search;
+@@ -24,6 +24,7 @@ mod search;
  mod segment_paging;
  mod turn_lookup;
  mod uncertified_items;
 +mod uncertified_root_head;
 
+ pub use images::ImageHydration;
  pub(super) use bulk_projection::BulkProjection;
- pub(super) use projection_certificate::FileIdentity as ProjectionLeafIdentity;
-@@ -39,6 +40,8 @@ pub(super) use read::list_segmented_legacy_turns;
+@@ -41,6 +42,8 @@ pub(super) use read::list_segmented_legacy_turns;
  pub(super) use read::list_turns;
  pub(super) use read::read_history_head;
  pub(super) use read::resume_backwards_cursors;
@@ -1253,8 +1249,8 @@ index 2dc15c6f9a27a0a0692bdba47aaff7e0727700e6..aa98c9b31f3f53e39f0aede51e8eb3aa
  pub(super) use read::validate_thread_for_paginated_reads;
  pub(super) use realtime::list_timeline;
  pub(super) use realtime_stream::has_canonical_realtime_session;
-@@ -52,6 +55,7 @@ pub(super) use turn_lookup::find_visible_turn;
- pub(super) use turn_lookup::first_user_preview;
+@@ -54,6 +57,7 @@ pub(super) use turn_lookup::find_visible_turn;
+ pub(super) use turn_lookup::first_message_preview;
  pub(super) use uncertified_items::UncertifiedItemScan;
  pub(super) use uncertified_items::try_list_uncertified_turn_items;
 +pub(super) use uncertified_root_head::read_deferred_compacted_head;
@@ -1298,10 +1294,10 @@ index 696d1e172ffc4bb04db38adbcda9c62e969d6e3c..3e0dce02fde3c8ca05e9eed91dd18dcc
  }
 
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25456e1a08 100644
+index 9cbf3105dde0914f7112ad52575a4a5e35153a49..baabb1c0bf31fb475a2c107432be1c7b76f787f6 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -53,6 +53,40 @@ use crate::TurnPage;
+@@ -56,6 +56,40 @@ use crate::TurnPage;
  #[path = "read_tests.rs"]
  mod tests;
 
@@ -1342,7 +1338,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
  #[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
  #[serde(tag = "kind", rename_all = "camelCase")]
  pub(super) enum CursorScope {
-@@ -391,7 +425,7 @@ async fn source_backed_turns(
+@@ -394,7 +428,7 @@ async fn source_backed_turns(
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);
      let (initial, _) = reduce_aggregate_sources(events.clone())?;
@@ -1351,7 +1347,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
          if graph.lineage.segments().len() > 900 {
              return Ok(None);
          }
-@@ -495,7 +529,9 @@ async fn source_backed_turns(
+@@ -498,7 +532,9 @@ async fn source_backed_turns(
              }
          }
          let ids = selected.iter().map(|(id, _)| id.clone()).collect();
@@ -1362,7 +1358,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
          else {
              return Err(ThreadStoreError::Conflict {
                  message: "could not read selected turn items".to_string(),
-@@ -507,7 +543,15 @@ async fn source_backed_turns(
+@@ -510,7 +546,15 @@ async fn source_backed_turns(
      } else {
          (initial, HashMap::new())
      };
@@ -1379,7 +1375,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
          return Err(ThreadStoreError::Conflict {
              message: "rotated thread sources changed while listing turns".to_string(),
          });
-@@ -561,6 +605,21 @@ async fn source_backed_turns(
+@@ -564,6 +608,21 @@ async fn source_backed_turns(
      }))
  }
 
@@ -1401,7 +1397,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
  pub(in crate::local) async fn resume_backwards_cursors(
      store: &LocalThreadStore,
      thread_id: ThreadId,
-@@ -673,7 +732,7 @@ async fn source_resume_cursors(
+@@ -676,7 +735,7 @@ async fn source_resume_cursors(
              .or_insert(anchor.ordinal);
      }
      let newest_item = creations.values().copied().max();
@@ -1410,7 +1406,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
          return Ok(None);
      }
      let turn_cursor = newest_turn
-@@ -698,7 +757,15 @@ async fn source_resume_cursors(
+@@ -701,7 +760,15 @@ async fn source_resume_cursors(
              )
          })
          .transpose()?;
@@ -1427,7 +1423,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
          return Err(ThreadStoreError::Conflict {
              message: "rotated thread sources changed while preparing resume cursors".to_string(),
          });
-@@ -706,6 +773,14 @@ async fn source_resume_cursors(
+@@ -709,6 +776,14 @@ async fn source_resume_cursors(
      Ok(Some((turn_cursor, item_cursor)))
  }
 
@@ -1442,7 +1438,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
  fn same_walked_prefix(left: &RolloutLineage, right: &RolloutLineage) -> bool {
      left.root_rollout_id() == right.root_rollout_id()
          && left.leaf_path() == right.leaf_path()
-@@ -971,10 +1046,17 @@ pub(super) async fn source_backed_items(
+@@ -1005,10 +1080,17 @@ pub(super) async fn source_backed_items(
              .collect()
      };
      if selected_turns.is_empty() {
@@ -1462,7 +1458,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
          {
              return Err(ThreadStoreError::Conflict {
                  message: "rotated thread sources changed while listing items".to_string(),
-@@ -996,8 +1078,13 @@ pub(super) async fn source_backed_items(
+@@ -1030,8 +1112,13 @@ pub(super) async fn source_backed_items(
              return Ok(None);
          }
      }
@@ -1478,7 +1474,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
      else {
          return Err(ThreadStoreError::Conflict {
              message: "could not read selected turn items".to_string(),
-@@ -1008,7 +1095,7 @@ pub(super) async fn source_backed_items(
+@@ -1042,7 +1129,7 @@ pub(super) async fn source_backed_items(
          .into_iter()
          .flat_map(|(_, items)| items.into_values())
          .collect::<Vec<_>>();
@@ -1487,7 +1483,7 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
          // No canonical items were found; the compatibility reader does not certify SQLite.
          return Ok(None);
      }
-@@ -1132,7 +1219,17 @@ pub(super) async fn source_backed_items(
+@@ -1166,7 +1253,17 @@ pub(super) async fn source_backed_items(
      } else {
          None
      };
@@ -1507,10 +1503,10 @@ index cf69ce39c95aed10ef18cc49ce3a2bf2107a9c95..9664fd7c166fdb31c6dfcb87cd459a25
              message: "rotated thread sources changed while listing items".to_string(),
          });
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index d82649a7b1a7cf057b2e5df0855d0f555d6cb68d..e5e7e7e6de30363736ada616875ee1de5da83d10 100644
+index 5a965420444dd62b01b044e08ae878ea87bde936..4feb2b785163d416ba10bba88474e41d18923a47 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -189,6 +189,1562 @@ async fn read_history_head_includes_inherited_history() {
+@@ -196,6 +196,1562 @@ async fn read_history_head_includes_inherited_history() {
      assert_eq!(split.items_revision, None);
  }
 

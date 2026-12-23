@@ -508,10 +508,10 @@ index e6ddef75507cbc9e8b396dfd9c782bd2a97b54cf..fad91770e3e5132efceb923fda1dfd1a
  async fn cancelled_command_approval_reaches_the_current_subscriber() -> Result<()> {
      use codex_app_server_protocol::ServerRequest;
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index f06ae3f4e78847c481334c3606749d47d3d85c68..23594958084c7715fd82ba568be2e204b784cd55 100644
+index 4be7a856f61f9e79cc4e8b0690078660d6294ad0..5db9e33ec0491575e77ea5aada2fe210894f09de 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -854,6 +854,10 @@ pub(crate) struct ThreadRequestProcessor {
+@@ -857,6 +857,10 @@ pub(crate) struct ThreadRequestProcessor {
      pub(super) turn_cost_worker: Option<crate::turn_cost_worker::TurnCostWorkerHandle>,
      pub(super) initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
      legacy_page_depth_hints: Arc<Mutex<LegacyPageDepthHints>>,
@@ -522,7 +522,7 @@ index f06ae3f4e78847c481334c3606749d47d3d85c68..23594958084c7715fd82ba568be2e204
  }
 
  /// Whether resume attaches a client or restores a cold runtime during daemon startup.
-@@ -924,6 +928,10 @@ impl ThreadRequestProcessor {
+@@ -927,6 +931,10 @@ impl ThreadRequestProcessor {
              turn_cost_worker,
              initial_config_warnings: Arc::new(initial_config_warnings),
              legacy_page_depth_hints: Arc::default(),
@@ -533,7 +533,7 @@ index f06ae3f4e78847c481334c3606749d47d3d85c68..23594958084c7715fd82ba568be2e204
          }
      }
 
-@@ -6009,8 +6017,7 @@ impl ThreadRequestProcessor {
+@@ -6037,8 +6045,7 @@ impl ThreadRequestProcessor {
          let redact_resume_payloads =
              should_redact_thread_resume_payloads(app_server_client_name.as_deref());
 
@@ -543,7 +543,7 @@ index f06ae3f4e78847c481334c3606749d47d3d85c68..23594958084c7715fd82ba568be2e204
          let permit_started = Instant::now();
          let permit = match retry.held_permit.take() {
              Some(permit) => Ok(permit),
-@@ -6067,6 +6074,11 @@ impl ThreadRequestProcessor {
+@@ -6095,6 +6102,11 @@ impl ThreadRequestProcessor {
                      .await?
                      .is_some()
                  {
@@ -555,7 +555,7 @@ index f06ae3f4e78847c481334c3606749d47d3d85c68..23594958084c7715fd82ba568be2e204
                      if let Some(saved) = saved {
                          self.continue_daemon_turn(&params.thread_id, saved.clone())
                              .await;
-@@ -6172,14 +6184,25 @@ impl ThreadRequestProcessor {
+@@ -6200,14 +6212,25 @@ impl ThreadRequestProcessor {
                  });
                  (history, Some(stored_thread), selected_home_rollout)
              };

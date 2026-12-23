@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index f68dad98f1169d8895e3a2290f641a1c7c78eaf2..e19b42a819e4bb43f362875e0c203b174f43c9c3 100644
+index 62cac390fe1d3cfe1ee92e6fbbd6785112fc55cd..7988b02682d95a06348437e1722d57afdca11d99 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-@@ -1050,6 +1050,22 @@ async fn paginated_stale_root_checkpoint_keeps_cursorless_turn_pages_complete()
+@@ -1051,6 +1051,22 @@ async fn paginated_stale_root_checkpoint_keeps_cursorless_turn_pages_complete()
      assert_eq!(older_items.data[0].item.id(), "older-user");
      assert!(older_items.next_cursor.is_none());
 

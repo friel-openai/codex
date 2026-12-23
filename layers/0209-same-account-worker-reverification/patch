@@ -1,8 +1,8 @@
 diff --git a/codex-rs/config/src/cloud_config_bundle.rs b/codex-rs/config/src/cloud_config_bundle.rs
-index 6fdfd4304fb228e19a1f1dc2a0d8d906e5e302a5..0f03b9d75b563025b0d6abc14d6d055334193e58 100644
+index 62d0c072d8ac1dfd8924e138a9af4faab3328f8c..4f4af89a5cea7a5a11561b6f8718b34ff107fd76 100644
 --- a/codex-rs/config/src/cloud_config_bundle.rs
 +++ b/codex-rs/config/src/cloud_config_bundle.rs
-@@ -361,6 +361,12 @@ pub enum CloudConfigBundleBindingStatus {
+@@ -368,6 +368,12 @@ pub enum CloudConfigBundleBindingStatus {
  }
 
  impl CloudConfigBundleBinding {
@@ -16,7 +16,7 @@ index 6fdfd4304fb228e19a1f1dc2a0d8d906e5e302a5..0f03b9d75b563025b0d6abc14d6d0553
      /// The caller must still hold a current read guard through publication.
      pub fn supersedes(&self, previous: &Self) -> bool {
 diff --git a/codex-rs/core/src/session/config_refresh.rs b/codex-rs/core/src/session/config_refresh.rs
-index d5b6c2933d3c3a0ef1269735052cad14c499ef70..e4ed37fedadf8cf5d0b2a7c8e1c9179b05343944 100644
+index ce65daad53b3c30c510e818677e753ce16cded59..00f4f88dc69571ecfe8f27c47024a00a1165f30a 100644
 --- a/codex-rs/core/src/session/config_refresh.rs
 +++ b/codex-rs/core/src/session/config_refresh.rs
 @@ -448,11 +448,21 @@ impl Session {
@@ -321,10 +321,10 @@ index 64bfff36e0ff14e43184be5dcdf2a0a99698b2a5..bd4415eb49d9ccb62dfc43247db4390e
              }
              // A recovered worker changes the catalog the fork inherited from its parent.
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 3723bbd0796297a4a908f13723189a3fe754f17d..e5d2c1baed8855c046dbe540d567be244bf46e2f 100644
+index 598ad8aa0b122bf6ab2e05fef5774c2b2d883d16..7ae2e9a990ad1b492981c033af4581b503536edc 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -5904,16 +5904,28 @@ impl Session {
+@@ -5931,16 +5931,28 @@ impl Session {
          required_servers: &[String],
          required_plugins: &HashSet<String>,
      ) -> CodexResult<Arc<StepContext>> {
@@ -359,7 +359,7 @@ index 3723bbd0796297a4a908f13723189a3fe754f17d..e5d2c1baed8855c046dbe540d567be24
              .await;
          Ok(step_context)
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index 5cd7afeeacab1351aa8bb427e083aad615a481ee..472a53106318f06a48f3cb84fdfeed84e69c3f22 100644
+index 9d2890b80dbcd2cf10630acf3c7ed2805cefab56..976aebf1e2357346d5b4f455d0707e08297c1ace 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -522,6 +522,8 @@ pub enum McpRefreshReason {

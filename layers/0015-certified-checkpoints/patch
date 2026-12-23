@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server-protocol/src/protocol/thread_history.rs b/codex-rs/app-server-protocol/src/protocol/thread_history.rs
-index b090032a5971632880240171fd32520ff0fa623f..01e9954004094e2a774dfad9056d2466b71986ec 100644
+index 923d8620e138fdb8c9b3a181f6585dd4e3c94db1..f41f367be950b5dab292f51195fe9940027addc1 100644
 --- a/codex-rs/app-server-protocol/src/protocol/thread_history.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/thread_history.rs
-@@ -1505,7 +1505,13 @@ impl ThreadHistoryBuilder {
+@@ -1507,7 +1507,13 @@ impl ThreadHistoryBuilder {
      /// This keeps compaction-only legacy turns from being dropped by
      /// `finish_current_turn` when they have no renderable items and were not
      /// explicitly opened.
@@ -17,7 +17,7 @@ index b090032a5971632880240171fd32520ff0fa623f..01e9954004094e2a774dfad9056d2466
          self.ensure_turn().saw_compaction = true;
      }
 
-@@ -5039,6 +5045,7 @@ mod tests {
+@@ -5041,6 +5047,7 @@ mod tests {
                  compaction_response_id: None,
                  latest_token_usage_record: None,
                  resume_metadata: None,
@@ -26,10 +26,10 @@ index b090032a5971632880240171fd32520ff0fa623f..01e9954004094e2a774dfad9056d2466
              RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
                  root_turn_id: None,
 diff --git a/codex-rs/app-server-protocol/src/protocol/thread_history_projection_tests.rs b/codex-rs/app-server-protocol/src/protocol/thread_history_projection_tests.rs
-index 7741a056c09ade714c99d3340fb9c44c098b9c93..3f5578ea6d17ebf501d1257509bcbc00b2da9fed 100644
+index 04e5c5d7ef8c291437800b41775d046e9209ffca..bbe2eab6adb112ce22c5a63912c84202abf4a4e5 100644
 --- a/codex-rs/app-server-protocol/src/protocol/thread_history_projection_tests.rs
 +++ b/codex-rs/app-server-protocol/src/protocol/thread_history_projection_tests.rs
-@@ -252,6 +252,7 @@ fn ignores_legacy_abort_without_turn_id_and_context_only_records() {
+@@ -264,6 +264,7 @@ fn ignores_legacy_abort_without_turn_id_and_context_only_records() {
          compaction_response_id: None,
          latest_token_usage_record: None,
          resume_metadata: None,
@@ -110,7 +110,7 @@ index 80b5ce033dfad8ba09f7dee9fb380f8ab1146837..14613c0e3960b0eaaa79402c45f5270e
  fn older_reviewer_is_used_when_latest_turn_context_omits_it() {
      let history = vec![
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
-index e056754b8911e30498fcc520860042f1e328650f..a320c8e5c08d14edc84e70f0048dc81adbcc93ba 100644
+index d2ffac4438bd089ff80750f2fb4d9a55a5454fab..bfb1cae1e6d1dda3140a5e292707578e4980d538 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor_tests.rs
 @@ -178,6 +178,10 @@ mod persisted_resume_approval_policy_tests {
@@ -124,7 +124,7 @@ index e056754b8911e30498fcc520860042f1e328650f..a320c8e5c08d14edc84e70f0048dc81a
                      reasoning_effort: None,
                      reasoning_summary: None,
                      personality: None,
-@@ -1159,6 +1163,7 @@ mod thread_processor_behavior_tests {
+@@ -1160,6 +1164,7 @@ mod thread_processor_behavior_tests {
              environments: TurnEnvironmentSelections::new(cwd, Vec::new()),
              workspace_roots: Vec::new(),
              profile_workspace_roots: Vec::new(),
@@ -133,10 +133,10 @@ index e056754b8911e30498fcc520860042f1e328650f..a320c8e5c08d14edc84e70f0048dc81a
              reasoning_effort: None,
              reasoning_summary: None,
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_fork.rs b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-index de6a35af401a275fa3e9681cbad6a3f5c8c368c5..aedc02eda9d351e80b00e5bd21af82d0d886811d 100644
+index f83bf5be2031f11d5e4a20e1bdb99b697aa446dc..e97dbc965e536d63fd7df7a5e8e607d31b0b5aaf 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_fork.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_fork.rs
-@@ -2726,6 +2726,7 @@ async fn paginated_fork_rollout_file_open_count(
+@@ -2891,6 +2891,7 @@ async fn paginated_fork_rollout_file_open_count(
                      compaction_response_id: None,
                      latest_token_usage_record: None,
                      resume_metadata: None,
@@ -145,10 +145,10 @@ index de6a35af401a275fa3e9681cbad6a3f5c8c368c5..aedc02eda9d351e80b00e5bd21af82d0
                  RolloutItem::TurnContext(TurnContextItem {
                      turn_id: Some(turn_id.clone()),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_read.rs b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-index 693d5a8253fc06aee6b6ceb2d6b9b53d0d69b5d2..88bdac9a7f910d74e7e3d6cbcc03c5e5c565d5af 100644
+index 6fb5e2361ac451422a51eb94603112d96d089087..f0d156cb13469291a320c2d0136d91d4caeffeb0 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_read.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_read.rs
-@@ -1927,6 +1927,7 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
+@@ -1928,6 +1928,7 @@ async fn segmented_legacy_index_preserves_full_items_cursors_and_restart() -> Re
                  compaction_response_id: None,
                  latest_token_usage_record: None,
                  resume_metadata: None,
@@ -157,10 +157,10 @@ index 693d5a8253fc06aee6b6ceb2d6b9b53d0d69b5d2..88bdac9a7f910d74e7e3d6cbcc03c5e5
              items.push(RolloutItem::TurnContext(TurnContextItem {
                  turn_id: Some(turn_id.clone()),
 diff --git a/codex-rs/app-server/tests/suite/v2/thread_resume.rs b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-index 17ba545fd8566753eab8db34beafafe1da8ae0cf..bc49761e8dd8c89ecc963eea23bbe660728767fb 100644
+index 976ba7f0d7b48db7ae9c87f75a35b04f8317a5ac..f6b6c3cdbeb416526fe2ff00c007d0ce33e5e082 100644
 --- a/codex-rs/app-server/tests/suite/v2/thread_resume.rs
 +++ b/codex-rs/app-server/tests/suite/v2/thread_resume.rs
-@@ -497,6 +497,7 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() ->
+@@ -514,6 +514,7 @@ async fn thread_resume_paginated_model_context_preserves_original_metadata() ->
              compaction_response_id: None,
              latest_token_usage_record: None,
              resume_metadata: None,
@@ -169,7 +169,7 @@ index 17ba545fd8566753eab8db34beafafe1da8ae0cf..bc49761e8dd8c89ecc963eea23bbe660
      )
      .await?;
 diff --git a/codex-rs/core/src/agent/control_tests.rs b/codex-rs/core/src/agent/control_tests.rs
-index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b1277245400 100644
+index 7e9dc8bd2078f06eaf277d842840d44646d30233..0c02a06b242b91191ff148d3e4c0c948d5e73ed4 100644
 --- a/codex-rs/core/src/agent/control_tests.rs
 +++ b/codex-rs/core/src/agent/control_tests.rs
 @@ -1150,6 +1150,125 @@ async fn persist_thread_for_tree_resume(thread: &Arc<CodexThread>, message: &str
@@ -298,7 +298,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
  async fn wait_for_live_thread_spawn_children(
      control: &LocalAgentControl,
      parent_thread_id: ThreadId,
-@@ -2783,76 +2902,15 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
+@@ -2784,76 +2903,15 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
          .await
          .expect("persist initial message");
      if matches!(&read, SavedThreadRepairRead::Single) {
@@ -376,7 +376,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
                      mcp_resource_origins: None,
                      window_number: None,
                      first_window_id: None,
-@@ -2862,7 +2920,7 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
+@@ -2863,7 +2921,7 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
                      latest_token_usage_record: None,
                      resume_metadata: None,
                      segment_state_checkpoint: None,
@@ -385,7 +385,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
                  .await,
          );
      }
-@@ -2953,8 +3011,7 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
+@@ -2954,8 +3012,7 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
          assert!(saved_history.items.iter().any(|item| matches!(
              item,
              RolloutItem::Compacted(compacted)
@@ -395,7 +395,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
          )));
      }
      let persisted_markers = saved_history
-@@ -4786,6 +4843,10 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
+@@ -4789,6 +4846,10 @@ async fn spawn_agent_fork_from_paginated_parent_uses_model_context_prefix(
                          active_permission_profile: None,
                          cwd: harness.config.cwd.clone(),
                          runtime_workspace_roots: None,
@@ -406,7 +406,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
                          reasoning_effort: None,
                          reasoning_summary: None,
                          personality: None,
-@@ -5726,6 +5787,7 @@ async fn spawn_agent_fork_sanitizes_inherited_compaction_metadata() {
+@@ -5729,6 +5790,7 @@ async fn spawn_agent_fork_sanitizes_inherited_compaction_metadata() {
                  compaction_response_id: None,
                  latest_token_usage_record: Some(parent_record.clone()),
                  resume_metadata: Some(parent_resume_metadata.clone()),
@@ -414,7 +414,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
              })),
              RolloutItem::TokenUsageRecord(parent_record),
              rollout_response_item(spawn_agent_call(&parent_spawn_call_id)),
-@@ -5838,6 +5900,93 @@ async fn spawn_agent_fork_sanitizes_inherited_compaction_metadata() {
+@@ -5841,6 +5903,93 @@ async fn spawn_agent_fork_sanitizes_inherited_compaction_metadata() {
      );
  }
 
@@ -508,7 +508,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
  #[tokio::test]
  async fn spawn_agent_can_fork_parent_thread_history_with_sanitized_items() {
      let managed_fragment = "<managed_developer_instructions>\nParent developer instructions.\n</managed_developer_instructions>";
-@@ -6816,6 +6965,7 @@ async fn spawn_agent_fork_strips_parent_usage_hints_from_compacted_history() {
+@@ -6819,6 +6968,7 @@ async fn spawn_agent_fork_strips_parent_usage_hints_from_compacted_history() {
                  compaction_response_id: None,
                  latest_token_usage_record: None,
                  resume_metadata: None,
@@ -516,7 +516,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
              })),
              RolloutItem::RetainedContext(answer_event),
              RolloutItem::ResponseItem(delivery),
-@@ -7041,6 +7191,7 @@ async fn spawn_agent_full_fork_restores_instructions_after_compaction_discards_p
+@@ -7044,6 +7194,7 @@ async fn spawn_agent_full_fork_restores_instructions_after_compaction_discards_p
                  compaction_response_id: None,
                  latest_token_usage_record: None,
                  resume_metadata: None,
@@ -524,7 +524,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
              })),
              RolloutItem::TurnContext(turn_context.to_turn_context_item()),
              rollout_response_item(spawn_agent_call(&parent_spawn_call_id)),
-@@ -7253,6 +7404,7 @@ async fn spawn_agent_full_fork_legacy_compaction_rebuilds_child_instructions_onc
+@@ -7256,6 +7407,7 @@ async fn spawn_agent_full_fork_legacy_compaction_rebuilds_child_instructions_onc
                          realtime_active: None,
                      }),
                  }),
@@ -532,7 +532,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
              })),
          ];
          if let Some(instructions) = parent_developer_instructions {
-@@ -8722,6 +8874,90 @@ async fn resume_agent_from_rollout_reads_archived_rollout_path() {
+@@ -8725,6 +8877,90 @@ async fn resume_agent_from_rollout_reads_archived_rollout_path() {
      assert_eq!(persisted_markers, vec![&persisted_marker]);
  }
 
@@ -624,7 +624,7 @@ index 949e6bc1c50ca11b34ee543c0da8e3f334cca0d0..88bc065abe216b109aa67d88d10b0b12
  #[test_case::test_case(Vec::new(); "saved empty selection")]
  #[tokio::test]
 diff --git a/codex-rs/core/src/codex_thread.rs b/codex-rs/core/src/codex_thread.rs
-index af0265cb5c984d7ac7ca4771203acc7b95fb67fb..583edd13c0f19c314d8d82708348d91f2053e599 100644
+index b27e170ba63a0daf5861f883dd55aec6fe9afeb9..4f5faefd99c62bb1255a37656f6f5d71fdf4cc52 100644
 --- a/codex-rs/core/src/codex_thread.rs
 +++ b/codex-rs/core/src/codex_thread.rs
 @@ -154,6 +154,7 @@ pub struct ThreadConfigSnapshot {
@@ -636,7 +636,7 @@ index af0265cb5c984d7ac7ca4771203acc7b95fb67fb..583edd13c0f19c314d8d82708348d91f
      pub reasoning_effort: Option<ReasoningEffort>,
      pub reasoning_summary: Option<ReasoningSummary>,
 diff --git a/codex-rs/core/src/compact.rs b/codex-rs/core/src/compact.rs
-index a7249f21c28d4503a127343105d991f5f2efb2d1..8e18f968727a02251c8bbbcfe4021b6ddfa1e2b8 100644
+index cfe629292584c5f8ff6fc52c71f1a41e60441a31..9dfcc8fa54f909d6c1a830eefacbd3986f366676 100644
 --- a/codex-rs/core/src/compact.rs
 +++ b/codex-rs/core/src/compact.rs
 @@ -35,7 +35,8 @@ use crate::session::session::Session;
@@ -687,7 +687,7 @@ index a7249f21c28d4503a127343105d991f5f2efb2d1..8e18f968727a02251c8bbbcfe4021b6d
      )
  }
 
-@@ -530,19 +536,16 @@ async fn run_compact_task_inner_impl(
+@@ -531,19 +537,16 @@ async fn run_compact_task_inner_impl(
              agent_path,
          );
      }
@@ -715,7 +715,7 @@ index a7249f21c28d4503a127343105d991f5f2efb2d1..8e18f968727a02251c8bbbcfe4021b6d
          new_history,
          replacement_step_context.to_turn_context_item(),
          world_state_baseline,
-@@ -550,17 +553,18 @@ async fn run_compact_task_inner_impl(
+@@ -551,17 +554,18 @@ async fn run_compact_task_inner_impl(
          CompactedHistoryMetadata {
              input_goal_ids,
              message: summary_text,
@@ -739,10 +739,10 @@ index a7249f21c28d4503a127343105d991f5f2efb2d1..8e18f968727a02251c8bbbcfe4021b6d
          .await;
      Ok(summary_suffix)
 diff --git a/codex-rs/core/src/compact_remote_v2_installation.rs b/codex-rs/core/src/compact_remote_v2_installation.rs
-index f650218130e50ec2d1684d1397999d54a0c24f13..82d842a5888af6ce31c188ce08ea2b89a7036c8e 100644
+index 18a09dbf3cf68d440e10a6ab44e3d5e1c5613416..562eb88a26ef08840d33330600a0526784e0fd23 100644
 --- a/codex-rs/core/src/compact_remote_v2_installation.rs
 +++ b/codex-rs/core/src/compact_remote_v2_installation.rs
-@@ -248,8 +248,11 @@ async fn build_and_install_compaction(
+@@ -266,8 +266,11 @@ async fn build_and_install_compaction(
      let reviewer_compaction_hash = reviewer_compaction_hash(sess, turn_context).await;
      let installing_prefix = prefix.is_some();
      let installed = if let Some((prefix, model_info, cutoff_world_state)) = prefix {
@@ -756,7 +756,7 @@ index f650218130e50ec2d1684d1397999d54a0c24f13..82d842a5888af6ce31c188ce08ea2b89
              .await;
          let (prefix_context, initial_context) = split_prefix_updates(initial_context);
          let initial_context = merge_world_state_updates(initial_context)
-@@ -257,6 +260,7 @@ async fn build_and_install_compaction(
+@@ -275,6 +278,7 @@ async fn build_and_install_compaction(
              .map(ResponseItemEnvelope::new)
              .collect();
          sess.replace_compacted_history(
@@ -764,7 +764,7 @@ index f650218130e50ec2d1684d1397999d54a0c24f13..82d842a5888af6ce31c188ce08ea2b89
              compacted_history,
              replacement_step_context.to_turn_context_item(),
              world_state_baseline,
-@@ -276,25 +280,25 @@ async fn build_and_install_compaction(
+@@ -294,25 +298,25 @@ async fn build_and_install_compaction(
                  model_info: &model_info,
                  compaction_response_id,
                  reviewer_compaction_hash,
@@ -800,7 +800,7 @@ index f650218130e50ec2d1684d1397999d54a0c24f13..82d842a5888af6ce31c188ce08ea2b89
              compaction_response_id: Some(compaction_response_id),
              compaction_model_hash: compaction_turn_context.model_info().comp_hash.clone(),
              reviewer_compaction_hash,
-@@ -304,6 +308,7 @@ async fn build_and_install_compaction(
+@@ -322,6 +326,7 @@ async fn build_and_install_compaction(
                  .await;
          }
          sess.replace_compacted_history(
@@ -808,7 +808,7 @@ index f650218130e50ec2d1684d1397999d54a0c24f13..82d842a5888af6ce31c188ce08ea2b89
              new_history,
              replacement_step_context.to_turn_context_item(),
              world_state_baseline,
-@@ -334,8 +339,6 @@ async fn build_and_install_compaction(
+@@ -352,8 +357,6 @@ async fn build_and_install_compaction(
              replacement_history: &replacement_history,
          });
      }
@@ -818,7 +818,7 @@ index f650218130e50ec2d1684d1397999d54a0c24f13..82d842a5888af6ce31c188ce08ea2b89
      // evaluation must likewise stay invisible until foreground installation succeeds.
      if !installing_prefix && needs_start && reporting.defers_lifecycle() {
 diff --git a/codex-rs/core/src/compact_tests.rs b/codex-rs/core/src/compact_tests.rs
-index f5ab9cc173cf0418967742ba4dc26ac3828beacc..cea6385702cf27c097f9c7c70ea785b8449f37d8 100644
+index 0ec0dc2f99825b2ea1288681f2e11e096867bbbe..f1fb12b0227c17304b6be29d6bb0b22f9ad4176a 100644
 --- a/codex-rs/core/src/compact_tests.rs
 +++ b/codex-rs/core/src/compact_tests.rs
 @@ -398,7 +398,7 @@ async fn extension_window_prefix_precedes_retained_turns_and_is_not_repeated() {
@@ -831,7 +831,7 @@ index f5ab9cc173cf0418967742ba4dc26ac3828beacc..cea6385702cf27c097f9c7c70ea785b8
              .await;
      let items = raw(replacement);
 diff --git a/codex-rs/core/src/context_manager/history.rs b/codex-rs/core/src/context_manager/history.rs
-index 8c7aa82c87b6ae7084080580de26675542e942c0..cfe6f96190314e12313c38f502a11f6234602b9a 100644
+index 03661e21fec5c4b25f8f99a43fd31f6f10ed5d06..1497a26bb5dd905f0e30a19a77d2d55bfd35f2ef 100644
 --- a/codex-rs/core/src/context_manager/history.rs
 +++ b/codex-rs/core/src/context_manager/history.rs
 @@ -784,6 +784,10 @@ impl ContextManager {
@@ -862,10 +862,10 @@ index 8c7aa82c87b6ae7084080580de26675542e942c0..cfe6f96190314e12313c38f502a11f62
              && retain_inherited_user_messages == &other.retain_inherited_user_messages
              && history_version == &other.history_version
 diff --git a/codex-rs/core/src/guardian/review_session_tests.rs b/codex-rs/core/src/guardian/review_session_tests.rs
-index 12c72a3581cc6fa45e4df6dc4d044eaf76597e0f..0f3a82d5d936d507902c1c980d63f94ee14a20f6 100644
+index c5b2c770e2c28e315a01c0d13142ee9b6408c09d..005325c206f5761911452e91f6855e0c7fe3b1a7 100644
 --- a/codex-rs/core/src/guardian/review_session_tests.rs
 +++ b/codex-rs/core/src/guardian/review_session_tests.rs
-@@ -106,9 +106,10 @@ async fn run_review_preserves_evidence_during_parent_compaction() {
+@@ -126,9 +126,10 @@ async fn run_review_preserves_evidence_during_parent_compaction() {
          "type": "compaction", "id": "cmp_new", "encrypted_content": "new-checkpoint"
      }))
      .unwrap();
@@ -877,7 +877,7 @@ index 12c72a3581cc6fa45e4df6dc4d044eaf76597e0f..0f3a82d5d936d507902c1c980d63f94e
              vec![checkpoint.into()],
              turn.to_turn_context_item(),
              crate::context::world_state::WorldStateSnapshot::default(),
-@@ -116,11 +117,10 @@ async fn run_review_preserves_evidence_during_parent_compaction() {
+@@ -136,11 +137,10 @@ async fn run_review_preserves_evidence_during_parent_compaction() {
              crate::compact::CompactedHistoryMetadata {
                  input_goal_ids: Default::default(),
                  message: String::new(),
@@ -891,10 +891,10 @@ index 12c72a3581cc6fa45e4df6dc4d044eaf76597e0f..0f3a82d5d936d507902c1c980d63f94e
          )
          .await
 diff --git a/codex-rs/core/src/guardian/tests.rs b/codex-rs/core/src/guardian/tests.rs
-index 36f094153b29af2f73b23939fe1508d67be85beb..2976d06f7ff452213d0b1f9398b0daa28dcd5cba 100644
+index fa7c9ee9d65181432972251951d25caf1bea5c75..bc27fcdaefd70632cd1c62d49e113b703fc24705 100644
 --- a/codex-rs/core/src/guardian/tests.rs
 +++ b/codex-rs/core/src/guardian/tests.rs
-@@ -2089,9 +2089,10 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
+@@ -2092,9 +2092,10 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
          1,
          "follow-up reminder should be persisted for guardian forks"
      );
@@ -906,7 +906,7 @@ index 36f094153b29af2f73b23939fe1508d67be85beb..2976d06f7ff452213d0b1f9398b0daa2
              vec![
                  ResponseItem::Compaction {
                      id: Some(codex_protocol::ResponseItemId::from_server(
-@@ -2134,14 +2135,14 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
+@@ -2137,14 +2138,14 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
              crate::compact::CompactedHistoryMetadata {
                  input_goal_ids: Default::default(),
                  message: String::new(),
@@ -974,10 +974,10 @@ index b681513cbb3fe914a0831384b80d6ea1d7bf9fcc..2a8d794e8ac0cb28fdbcd52c1f4be687
          if let Some(world_state) = history.world_state_checkpoint() {
              items.push(RolloutItem::WorldState(world_state));
 diff --git a/codex-rs/core/src/session/handlers.rs b/codex-rs/core/src/session/handlers.rs
-index abe697fa866f37bd8a3b682a41ce5a5b38fdd505..ffb92a24a56ba72b125f6771d2e66733e840fb55 100644
+index 937d2373aaaede9aedf03295d1bb24c25322ebf9..7500a6d8df2916266efce2df98de67639a261425 100644
 --- a/codex-rs/core/src/session/handlers.rs
 +++ b/codex-rs/core/src/session/handlers.rs
-@@ -974,6 +974,30 @@ pub(super) async fn submission_loop(
+@@ -976,6 +976,30 @@ pub(super) async fn submission_loop(
                      thread_settings,
                      reply,
                  } => {
@@ -1008,7 +1008,7 @@ index abe697fa866f37bd8a3b682a41ce5a5b38fdd505..ffb92a24a56ba72b125f6771d2e66733
                      let settings_guard = thread_settings::acquire_persistence_lock(&sess).await;
                      let thread_settings = WithTurnExtensionData {
                          request: thread_settings,
-@@ -1029,6 +1053,7 @@ pub(super) async fn submission_loop(
+@@ -1031,6 +1055,7 @@ pub(super) async fn submission_loop(
                      };
                      // Helper startup persists settings and cannot retain this permit.
                      drop(settings_guard);
@@ -1017,10 +1017,10 @@ index abe697fa866f37bd8a3b682a41ce5a5b38fdd505..ffb92a24a56ba72b125f6771d2e66733
                          crate::goal_supervisor::restart_active_helper_for_execution_settings_change(&sess).await;
                      }
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3742c9a48 100644
+index bbadb8baec590c60eb937e05f584e21e9aac1946..c0ee892d1fe6849d8c40e609fcda7acb46fe6dea 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -189,6 +189,7 @@ use codex_protocol::request_permissions::RequestPermissionsResponse;
+@@ -190,6 +190,7 @@ use codex_protocol::request_permissions::RequestPermissionsResponse;
  use codex_protocol::request_user_input::RequestUserInputArgs;
  use codex_protocol::request_user_input::RequestUserInputResponse;
  use codex_rmcp_client::ElicitationResponse;
@@ -1028,7 +1028,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
  use codex_rollout::RolloutLine;
  use codex_rollout::RolloutRecorder;
  use codex_rollout::materialize_model_context_rollout_items_from;
-@@ -196,6 +197,7 @@ use codex_rollout::materialize_recent_rollout_lines_from;
+@@ -197,6 +198,7 @@ use codex_rollout::materialize_recent_rollout_lines_from;
  use codex_rollout::resolve_rollout_reference_path;
  use codex_rollout::should_persist_response_item;
  use codex_rollout::state_db;
@@ -1036,7 +1036,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
  use codex_rollout_trace::CompactionTraceContext;
  use codex_rollout_trace::ThreadStartedTraceMetadata;
  use codex_rollout_trace::ThreadTraceContext;
-@@ -230,6 +232,7 @@ use rmcp::model::RequestId;
+@@ -231,6 +233,7 @@ use rmcp::model::RequestId;
  use serde_json::Value;
  use tokio::sync::Mutex;
  use tokio::sync::MutexGuard;
@@ -1044,16 +1044,16 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
  use tokio::sync::RwLock;
  use tokio::sync::oneshot;
  use tokio::sync::watch;
-@@ -491,6 +494,8 @@ use crate::shell;
+@@ -492,6 +495,8 @@ use crate::session::startup_prewarm::SessionStartupPrewarmHandle;
+ use crate::shell;
  use crate::state::AutoCompactWindowIds;
- use crate::state::AutoCompactWindowSnapshot;
  use crate::state::PendingApproval;
 +use crate::state::PendingRequestPermissions;
 +use crate::state::PreparedAutoCompactWindowAdvance;
  use crate::state::ReasoningEffortPin;
  use crate::state::SessionServices;
  use crate::state::SessionState;
-@@ -546,6 +551,8 @@ use codex_protocol::protocol::ApplyPatchApprovalRequestEvent;
+@@ -547,6 +552,8 @@ use codex_protocol::protocol::ApplyPatchApprovalRequestEvent;
  use codex_protocol::protocol::AskForApproval;
  use codex_protocol::protocol::CodexErrorInfo;
  use codex_protocol::protocol::DeprecationNoticeEvent;
@@ -1062,7 +1062,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
  use codex_protocol::protocol::Event;
  use codex_protocol::protocol::EventMsg;
  use codex_protocol::protocol::ExecApprovalRequestEvent;
-@@ -560,6 +567,7 @@ use codex_protocol::protocol::RawResponseCompletedEvent;
+@@ -561,6 +568,7 @@ use codex_protocol::protocol::RawResponseCompletedEvent;
  use codex_protocol::protocol::RequestUserInputEvent;
  use codex_protocol::protocol::ReviewDecision;
  use codex_protocol::protocol::SandboxPolicy;
@@ -1070,7 +1070,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
  use codex_protocol::protocol::SessionConfiguredEvent;
  use codex_protocol::protocol::SessionNetworkProxyRuntime;
  use codex_protocol::protocol::StreamErrorEvent;
-@@ -687,6 +695,12 @@ pub(crate) enum ChildServiceTier {
+@@ -688,6 +696,12 @@ pub(crate) enum ChildServiceTier {
      Reload,
  }
 
@@ -1083,7 +1083,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
  /// Resume keeps its bounded replay, while a new fork needs complete logical model context.
  enum ForkedHistoryMaterialization {
      Recent,
-@@ -708,6 +722,8 @@ pub(crate) struct ForkModelState {
+@@ -709,6 +723,8 @@ pub(crate) struct ForkModelState {
      turn_attribution: Option<codex_history::TurnAttribution>,
      /// Latest usage accounting paired with the captured transcript.
      latest_token_usage_record: Option<TokenUsageRecord>,
@@ -1092,7 +1092,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
      /// Active compaction window identity inherited by the child's model context.
      window_number: u64,
      window_ids: AutoCompactWindowIds,
-@@ -2454,9 +2470,14 @@ impl Session {
+@@ -2464,9 +2480,14 @@ impl Session {
 
                  // Seed usage info from the recorded rollout so UIs can show token counts
                  // immediately on resume/fork.
@@ -1109,7 +1109,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
                  }
                  self.state.lock().await.latest_token_usage_record =
                      Self::last_token_usage_record_from_rollout(&logical_rollout_items);
-@@ -2595,6 +2616,24 @@ impl Session {
+@@ -2605,6 +2626,24 @@ impl Session {
                  for item in &mut startup_response_items {
                      self.assign_missing_response_item_id(item);
                  }
@@ -1134,7 +1134,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
                  if !startup_response_items.is_empty() {
                      let mut state = self.state.lock().await;
                      state.history.record_items(
-@@ -2608,26 +2647,7 @@ impl Session {
+@@ -2618,26 +2657,7 @@ impl Session {
                      .map(RolloutItem::ResponseItem)
                      .collect::<Vec<_>>();
 
@@ -1162,7 +1162,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
                  match &self.fork_persistence {
                      ForkPersistence::Referenced {
                          inherited_item_count,
-@@ -2641,15 +2661,13 @@ impl Session {
+@@ -2651,15 +2671,13 @@ impl Session {
                              .filter(|item| !matches!(item, RolloutItem::SessionMeta(_)))
                              .cloned()
                              .collect();
@@ -1179,7 +1179,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
                      }
                      ForkPersistence::Copied | ForkPersistence::CopiedDeferred => {
                          // A review's usage belongs only to the thread that requested it.
-@@ -2658,9 +2676,14 @@ impl Session {
+@@ -2668,9 +2686,14 @@ impl Session {
                          });
                          // Keep the copied prefix and effective child settings in one append so a
                          // cold resume cannot observe inherited settings as the latest value.
@@ -1195,7 +1195,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
                  persisted_rollout_items.append(&mut startup_rollout_items);
                  self.persist_initial_rollout_items(&persisted_rollout_items)
                      .await?;
-@@ -2799,7 +2822,7 @@ impl Session {
+@@ -2809,7 +2832,7 @@ impl Session {
 
      async fn apply_rollout_reconstruction_with_shared_history(
          &self,
@@ -1204,7 +1204,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
          rollout_items: &[RolloutItem],
          shared_model_response_items: Option<Arc<Vec<ResponseItemEnvelope>>>,
          shared_model_state: Option<ForkModelState>,
-@@ -2809,26 +2832,14 @@ impl Session {
+@@ -2819,26 +2842,14 @@ impl Session {
              history.observation_clock.restore(rollout_items);
              history.restore_handoffs(rollout_items);
          }
@@ -1238,7 +1238,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
              rollout_items
                  .iter()
                  .rev()
-@@ -2843,21 +2854,6 @@ impl Session {
+@@ -2853,21 +2864,6 @@ impl Session {
                  .and_then(|context| context.direct_only_tool_namespaces.clone())
                  .map(|namespaces| (turn.turn_id.clone(), namespaces))
          });
@@ -1260,7 +1260,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
          file_audio::resolve(
              self,
              file_audio::file_ids(
-@@ -2865,7 +2861,7 @@ impl Session {
+@@ -2875,7 +2871,7 @@ impl Session {
                      .as_ref()
                      .map(|state| state.history.annotated_items())
                      .or_else(|| shared_model_response_items.as_deref().map(Vec::as_slice))
@@ -1269,7 +1269,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
              )
              .cloned()
              .collect(),
-@@ -2878,7 +2874,7 @@ impl Session {
+@@ -2888,7 +2884,7 @@ impl Session {
                  shared_model_response_items
                      .as_deref()
                      .map(Vec::as_slice)
@@ -1278,7 +1278,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
              )
              .is_some_and(codex_history::CompactionCheckpoint::is_usable)
              && turn_context.config.guardian_reuses_parent_compaction()
-@@ -2891,62 +2887,18 @@ impl Session {
+@@ -2901,60 +2897,15 @@ impl Session {
          } else {
              None
          };
@@ -1344,6 +1344,12 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
 +                shared_model_state,
 +                reviewer_compaction_hash.as_deref(),
 +            );
+             if !self.services.executed_tool_calls.captures_result_bodies() {
+                 // Partial output advances the history checkpoint even if the sample failed.
+                 let hosted = turn_context.config.multi_agent_v2.disable_native_tools;
+@@ -2965,7 +2916,8 @@ impl Session {
+                 state.pending_reports = pending;
+             }
              state.restored_turn_routing = restored_turn_routing;
 -        }
 +            previous
@@ -1351,7 +1357,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
          let prefix_tokens = if matches!(
              turn_context.config.model_auto_compact_token_limit_scope,
              AutoCompactTokenLimitScope::BodyAfterPrefix
-@@ -2964,6 +2916,113 @@ impl Session {
+@@ -2983,6 +2935,113 @@ impl Session {
          previous_turn_settings
      }
 
@@ -1465,7 +1471,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
      async fn set_auto_compact_window_estimated_prefill_for_scope(
          &self,
          turn_context: &TurnContext,
-@@ -2980,14 +3039,96 @@ impl Session {
+@@ -2999,14 +3058,96 @@ impl Session {
          state.set_auto_compact_window_estimated_prefill(tokens);
      }
 
@@ -1570,7 +1576,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
      }
 
      fn last_token_usage_record_from_rollout(
-@@ -3054,6 +3195,11 @@ impl Session {
+@@ -3073,6 +3214,11 @@ impl Session {
              credential_masking_warning,
          ) = {
              let mut state = self.state.lock().await;
@@ -1582,7 +1588,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
              let mut updated =
                  match self.apply_session_settings(&state.session_configuration, &updates) {
                      Ok(updated) => updated,
-@@ -6172,8 +6318,13 @@ impl Session {
+@@ -6207,8 +6353,13 @@ impl Session {
          state.replace_history(items, reference_context_item);
      }
 
@@ -1596,7 +1602,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
          mut items: Vec<ResponseItemEnvelope>,
          reference_context_item: TurnContextItem,
          world_state_baseline: WorldStateSnapshot,
-@@ -6204,186 +6355,204 @@ impl Session {
+@@ -6239,186 +6390,204 @@ impl Session {
                  .get_or_insert_default()
                  .compaction_model_hash = compaction_model_hash.clone();
          }
@@ -1963,7 +1969,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
                      ))
                      .await,
              )
-@@ -6394,6 +6563,7 @@ impl Session {
+@@ -6429,6 +6598,7 @@ impl Session {
          let persisted = match checkpoint_outcome {
              Some(SegmentCheckpointPersistenceOutcome::Committed) => true,
              Some(SegmentCheckpointPersistenceOutcome::NotCommitted { error }) => {
@@ -1971,7 +1977,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
                  self.persistence_restart_required
                      .store(false, Ordering::Release);
                  warn!(%error, "failed to persist compacted history without changing durable history");
-@@ -6415,26 +6585,31 @@ impl Session {
+@@ -6450,26 +6620,31 @@ impl Session {
                  .executed_tool_calls
                  .mark_mcp_attribution_persisted(revision);
          }
@@ -2018,7 +2024,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
          Ok(true)
      }
 
-@@ -6445,6 +6620,22 @@ impl Session {
+@@ -6480,6 +6655,22 @@ impl Session {
                  .is_some_and(LiveThread::persistence_restart_required)
      }
 
@@ -2041,7 +2047,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
      fn require_restart_after_checkpoint_failure(&self) {
          self.persistence_restart_required
              .store(true, Ordering::Release);
-@@ -6554,30 +6745,85 @@ impl Session {
+@@ -6589,30 +6780,85 @@ impl Session {
          world_state: &WorldState,
      ) -> (Vec<WorldStateUpdate>, WorldStateSnapshot) {
          let rendered = world_state.render_full_with_host_roster().await;
@@ -2131,7 +2137,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
          {
              developer_sections.push(DeveloperInstructions::new(&role_prompt).render_fragment());
          }
-@@ -6952,6 +7198,7 @@ impl Session {
+@@ -6983,6 +7229,7 @@ impl Session {
                  last_started_turn_id: state.last_started_turn_id.clone(),
                  turn_attribution: state.turn_attribution.clone(),
                  latest_token_usage_record: state.latest_token_usage_record.clone(),
@@ -2139,7 +2145,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
                  window_number: state.auto_compact_window_number(),
                  window_ids: state.auto_compact_window_ids(),
              }
-@@ -6968,6 +7215,7 @@ impl Session {
+@@ -6999,6 +7246,7 @@ impl Session {
              || state.last_started_turn_id != source_model_state.last_started_turn_id
              || state.turn_attribution != source_model_state.turn_attribution
              || state.latest_token_usage_record != source_model_state.latest_token_usage_record
@@ -2147,7 +2153,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
              || state.auto_compact_window_number() != source_model_state.window_number
              || state.auto_compact_window_ids() != source_model_state.window_ids
          {
-@@ -6999,6 +7247,14 @@ impl Session {
+@@ -7030,6 +7278,14 @@ impl Session {
          )
      }
 
@@ -2162,7 +2168,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
      pub(crate) async fn advance_auto_compact_window(&self) -> (u64, AutoCompactWindowIds) {
          let mut state = self.state.lock().await;
          state.advance_auto_compact_window()
-@@ -7027,22 +7283,24 @@ impl Session {
+@@ -7058,22 +7314,24 @@ impl Session {
          world_state: Arc<WorldState>,
          trace: &CompactionTraceContext,
      ) -> CodexResult<u64> {
@@ -2195,7 +2201,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
          let context_items =
              crate::context_manager::updates::merge_world_state_updates(context_updates)
                  .into_iter()
-@@ -7051,6 +7309,7 @@ impl Session {
+@@ -7082,6 +7340,7 @@ impl Session {
                  .collect();
          let turn_context_item = step_context.to_turn_context_item();
          self.replace_compacted_history(
@@ -2203,7 +2209,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
              context_items,
              turn_context_item,
              world_state_snapshot,
-@@ -7059,18 +7318,16 @@ impl Session {
+@@ -7090,18 +7349,16 @@ impl Session {
                  CompactedHistoryMetadata {
                      input_goal_ids,
                      message: String::new(),
@@ -2224,7 +2230,7 @@ index 3afe8e68d6dd63df42ed0a9e44ba3cfe11ac95e5..a954668a65fe41e65c8e9c5ce89cf5a3
      }
 
      pub(crate) async fn reference_context_item(&self) -> Option<TurnContextItem> {
-@@ -7478,51 +7735,63 @@ impl Session {
+@@ -7510,51 +7767,63 @@ impl Session {
          budget_result
      }
 
@@ -4137,10 +4143,10 @@ index d7a4caded565cf8eaf3129213f7baca553f13560..9206fd2ee85ad60a75cda81b49e776d8
      );
  }
 diff --git a/codex-rs/core/src/session/session.rs b/codex-rs/core/src/session/session.rs
-index 4e4f770087557ffd319f51eb863965936095181e..7eb3d6878bf298079dd39129769257efdf7c7dd2 100644
+index 823d128b69dc715e20562be98f130fe04e010f60..d67c28a8d9b8f49e0ec85cb27bc9d0fc8c6af056 100644
 --- a/codex-rs/core/src/session/session.rs
 +++ b/codex-rs/core/src/session/session.rs
-@@ -136,6 +136,13 @@ pub(crate) struct Session {
+@@ -138,6 +138,13 @@ pub(crate) struct Session {
      pub(crate) realtime_history: Option<Mutex<crate::realtime_history::RealtimeHistoryState>>,
      pub(crate) active_turn: Mutex<Option<ActiveTurn>>,
      pub(crate) async_hook_results: async_channel::Receiver<HookCompletedEvent>,
@@ -4154,7 +4160,7 @@ index 4e4f770087557ffd319f51eb863965936095181e..7eb3d6878bf298079dd39129769257ef
      pub(crate) input_queue: InputQueue,
      /// Runtime state for the active goal supervisor helper, its retry deadline, and its last
      /// terminal action. The persisted snooze deadline is reconstructed from the goals database;
-@@ -350,6 +357,7 @@ impl SessionConfiguration {
+@@ -352,6 +359,7 @@ impl SessionConfiguration {
              ),
              workspace_roots,
              profile_workspace_roots: permission_profile.profile_workspace_roots().to_vec(),
@@ -4162,7 +4168,7 @@ index 4e4f770087557ffd319f51eb863965936095181e..7eb3d6878bf298079dd39129769257ef
              ephemeral: self.original_config_do_not_use.ephemeral,
              reasoning_effort: self.step_settings.collaboration_mode.reasoning_effort(),
              reasoning_summary: self.step_settings.reasoning_summary,
-@@ -402,7 +410,24 @@ impl SessionConfiguration {
+@@ -404,7 +412,24 @@ impl SessionConfiguration {
              personality: self.step_settings.personality,
              collaboration_mode,
              disabled_plugin_ids: self.disabled_plugin_ids.clone(),
@@ -4188,7 +4194,7 @@ index 4e4f770087557ffd319f51eb863965936095181e..7eb3d6878bf298079dd39129769257ef
          }
      }
 
-@@ -2368,6 +2393,9 @@ impl Session {
+@@ -2351,6 +2376,9 @@ impl Session {
                  .then(|| Mutex::new(crate::realtime_history::RealtimeHistoryState::default())),
                  active_turn: Mutex::new(None),
                  async_hook_results,
@@ -4199,10 +4205,10 @@ index 4e4f770087557ffd319f51eb863965936095181e..7eb3d6878bf298079dd39129769257ef
                      thread_id,
                      Arc::clone(&services.agent_control),
 diff --git a/codex-rs/core/src/session/step_activation_tests.rs b/codex-rs/core/src/session/step_activation_tests.rs
-index 67c86bdb5ea800bd040b912a1a943eccfef95c15..883c5cc28efbc96b78cc58102de02fba162ff9c1 100644
+index 04b367abd4480db8e8d19055a527c743e94c4352..ca38dfeb7bcbf6711cb49cf519dbfa7200559841 100644
 --- a/codex-rs/core/src/session/step_activation_tests.rs
 +++ b/codex-rs/core/src/session/step_activation_tests.rs
-@@ -1125,6 +1125,13 @@ fn settings_submission(
+@@ -1234,6 +1234,13 @@ fn settings_submission(
  async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
      let mut models = activation_models();
      for model in &mut models {
@@ -4216,10 +4222,10 @@ index 67c86bdb5ea800bd040b912a1a943eccfef95c15..883c5cc28efbc96b78cc58102de02fba
          model
              .model_messages
              .as_mut()
-@@ -1288,6 +1295,83 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
-         ]
+@@ -1408,6 +1415,83 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
      );
      assert!(Arc::ptr_eq(&before.turn, &after.turn));
+     assert!(Arc::ptr_eq(&active_model(), &after.settings.model_info));
 +    assert_eq!(turn.reasoning_summary(), ReasoningSummary::Concise);
 +    assert_eq!(
 +        turn.to_turn_context_item().summary,
@@ -4301,10 +4307,10 @@ index 67c86bdb5ea800bd040b912a1a943eccfef95c15..883c5cc28efbc96b78cc58102de02fba
          after.settings.model_info.as_ref(),
          &CatalogModel {
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f88ec66acf 100644
+index d6b25daa9debbef44f20cc4b091e7d6ac23a1fca..de451b28d4ac680cc0109e4c77576107587ddc9a 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -44,6 +44,7 @@ use crate::config::ConfigOverrides;
+@@ -47,6 +47,7 @@ use crate::config::ConfigOverrides;
  use crate::config::RuntimeConfigRefresh;
  use crate::context::ContextualUserFragment;
  use crate::context::DeveloperInstructions;
@@ -4312,7 +4318,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
  use crate::context::TurnAborted;
  use crate::environment_selection::EnvironmentConfigOrigin;
  use crate::environment_selection::ThreadEnvironments;
-@@ -967,6 +968,37 @@ pub(super) fn raw_history_items(history: &ContextManager) -> Vec<ResponseItem> {
+@@ -972,6 +973,37 @@ pub(super) fn raw_history_items(history: &ContextManager) -> Vec<ResponseItem> {
      history.raw_items().cloned().collect()
  }
 
@@ -4350,7 +4356,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
  fn raw_envelopes(items: &[ResponseItemEnvelope]) -> Vec<ResponseItem> {
      items.iter().map(|envelope| envelope.item.clone()).collect()
  }
-@@ -2855,6 +2887,90 @@ fn collect_explicit_app_ids_from_skill_items_skips_plain_mentions_with_skill_con
+@@ -2854,6 +2886,90 @@ fn collect_explicit_app_ids_from_skill_items_skips_plain_mentions_with_skill_con
      assert_eq!(connector_ids, HashSet::<String>::new());
  }
 
@@ -5107,7 +5113,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
      let previous_model = "forked-rollout-model";
      let previous_context_item = TurnContextItem {
          turn_id: Some(turn_context.sub_id.clone()),
-@@ -6195,132 +6715,582 @@ pub(crate) async fn read_review_history(
+@@ -6201,132 +6721,582 @@ pub(crate) async fn read_review_history(
          .expect("read review history")
  }
 
@@ -5807,7 +5813,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
      );
  }
 
-@@ -7382,7 +8352,7 @@ async fn session_configuration_apply_preserves_absolute_cwd_write_root_on_cwd_up
+@@ -7388,7 +8358,7 @@ async fn session_configuration_apply_preserves_absolute_cwd_write_root_on_cwd_up
  }
 
  #[tokio::test]
@@ -5816,7 +5822,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
      let (mut session, turn_context, rx) = make_session_and_context_with_auth_and_config_and_rx(
          CodexAuth::from_api_key("Test API Key"),
          Vec::new(),
-@@ -7396,6 +8366,14 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
+@@ -7402,6 +8372,14 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
      .await;
      let rollout_path =
          attach_thread_persistence(Arc::get_mut(&mut session).expect("unique session")).await;
@@ -5831,7 +5837,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
      let refresh_guard = session
          .managed_network_proxy_refresh_lock
          .acquire()
-@@ -7410,16 +8388,37 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
+@@ -7416,16 +8394,37 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
                  ..Default::default()
              },
              permission_profile: Some(PermissionProfile::read_only()),
@@ -5870,7 +5876,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
              vec![ResponseItemEnvelope::new(user_message("compacted history"))],
              turn_context.to_turn_context_item(),
              WorldStateSnapshot::default(),
-@@ -7427,11 +8426,10 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
+@@ -7433,11 +8432,10 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
              CompactedHistoryMetadata {
                  input_goal_ids: Default::default(),
                  message: "summary".to_string(),
@@ -5883,7 +5889,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
              },
          ),
      ));
-@@ -7474,7 +8472,9 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
+@@ -7480,7 +8478,9 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
          .collect::<Vec<_>>();
      assert_eq!(live_snapshots, vec![committed.clone()]);
 
@@ -5894,7 +5900,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
          .await
          .expect("read persisted settings");
      let snapshots = items
-@@ -7497,6 +8497,107 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
+@@ -7503,6 +8503,107 @@ async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
      );
  }
 
@@ -6002,7 +6008,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
  #[test_case(None; "idle")]
  #[test_case(Some(ActiveTurn::default()); "reserved turn")]
  #[test_case(Some(ActiveTurn {
-@@ -7567,8 +8668,10 @@ async fn standalone_settings_invalidate_continuation_before_delivering_acceptanc
+@@ -7573,8 +8674,10 @@ async fn standalone_settings_invalidate_continuation_before_delivering_acceptanc
      submissions.await;
  }
 
@@ -6014,7 +6020,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
      let (mut session, turn_context) = make_session_and_context().await;
      let rollout_path = attach_thread_persistence(&mut session).await;
      let turn_context = Arc::new(turn_context);
-@@ -7586,14 +8689,14 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
+@@ -7592,14 +8695,14 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
      );
      let turn_context_baseline = turn_context.to_turn_context_item();
      let world_state = Arc::new(build_world_state_from_turn_context(&session, &turn_context).await);
@@ -6032,7 +6038,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
          .await;
 
      session.multi_agent_version = std::sync::OnceLock::from(MultiAgentVersion::V2);
-@@ -7630,7 +8733,7 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
+@@ -7636,7 +8739,7 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
              ),
              root_turn_id: turn_context_baseline.root_turn_id.clone(),
          }),
@@ -6041,7 +6047,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
      };
      let expected_settings = ThreadSettingsAppliedEvent {
          thread_id: Some(session.thread_id()),
-@@ -7683,9 +8786,10 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
+@@ -7689,9 +8792,10 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
          .last()
          .cloned()
          .expect("accepted goal");
@@ -6053,7 +6059,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
              vec![ResponseItemEnvelope::new(user_message("compacted context"))],
              turn_context_baseline.clone(),
              world_state.render_full().0,
-@@ -7694,8 +8798,7 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
+@@ -7700,8 +8804,7 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
                  CompactedHistoryMetadata {
                      input_goal_ids,
                      message: String::new(),
@@ -6063,7 +6069,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
                      compaction_response_id: None,
                      compaction_model_hash: None,
                      reviewer_compaction_hash: None,
-@@ -7703,14 +8806,18 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
+@@ -7709,14 +8812,18 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
                  Some((&trace, &input)),
              ),
          )
@@ -6086,7 +6092,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
      let compaction_items = items
          .into_iter()
          .skip_while(|item| !matches!(item, RolloutItem::Compacted(_)))
-@@ -7723,6 +8830,7 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
+@@ -7729,6 +8836,7 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
              event: EventMsg::ThreadSettingsApplied(saved_settings),
              ..
          },
@@ -6094,7 +6100,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
      ] = compaction_items.as_slice()
      else {
          panic!("unexpected compaction records: {compaction_items:#?}");
-@@ -7781,14 +8889,36 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
+@@ -7787,14 +8895,36 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
      );
      assert_eq!(compacted.replacement_history, Some(live_history));
      assert_eq!(compacted.resume_metadata.as_ref(), Some(&expected));
@@ -6132,7 +6138,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
          if same_turn_input {
              rollback_items.push(RolloutItem::ResponseItem(
                  user_message("steered work").into(),
-@@ -7806,13 +8936,22 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
+@@ -7812,13 +8942,22 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
      // Settings invalidate continuation eligibility; standalone compaction replaces its ID.
      // Neither changes the regular work whose attribution the checkpoint preserves.
      for last_started_turn_id in [None, Some("compact-turn".to_string())] {
@@ -6157,7 +6163,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
          if let Some(turn_id) = last_started_turn_id {
              items.push(RolloutItem::EventMsg(EventMsg::TurnComplete(
                  TurnCompleteEvent {
-@@ -7832,7 +8971,10 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
+@@ -7838,7 +8977,10 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
              .reconstruct_history_from_rollout(&turn_context, &items)
              .await;
          assert_eq!(reconstructed.turn_attribution, expected.turn_attribution);
@@ -6169,7 +6175,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
          items.push(RolloutItem::EventMsg(EventMsg::ThreadRolledBack(
              codex_protocol::protocol::ThreadRolledBackEvent { num_turns: 1 },
          )));
-@@ -8494,6 +9636,9 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
+@@ -8501,6 +9643,9 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
          realtime_history: None,
          active_turn: Mutex::new(None),
          async_hook_results,
@@ -6179,7 +6185,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
          input_queue: super::input_queue::InputQueue::new(),
          goal_supervisor_runtime: crate::goal_supervisor::GoalSupervisorRuntimeState::new(),
          services,
-@@ -9797,6 +10942,82 @@ fn submission_dispatch_span_uses_debug_for_realtime_audio() {
+@@ -9804,6 +10949,82 @@ fn submission_dispatch_span_uses_debug_for_realtime_audio() {
      );
  }
 
@@ -6262,7 +6268,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
  #[tokio::test]
  async fn turn_environments_set_default_environment() {
      let (session, _turn_context, _rx) = make_session_and_context_with_rx().await;
-@@ -10856,6 +12077,9 @@ where
+@@ -10867,6 +12088,9 @@ where
          realtime_history: None,
          active_turn: Mutex::new(None),
          async_hook_results,
@@ -6272,7 +6278,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
          input_queue: super::input_queue::InputQueue::new(),
          goal_supervisor_runtime: crate::goal_supervisor::GoalSupervisorRuntimeState::new(),
          services,
-@@ -13052,13 +14276,14 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
+@@ -13063,13 +14287,14 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
              .await
              .unwrap(),
      );
@@ -6294,7 +6300,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
 
      let mut selected_b = step_a.settings.selected().clone();
      selected_b.collaboration_mode.settings.model = "model-b".to_string();
-@@ -13092,20 +14317,20 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
+@@ -13103,20 +14328,20 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
          .0;
      let initial_b = crate::context_manager::updates::merge_world_state_updates(initial_b);
      let turn_contributions_b = session.build_turn_context_contribution_items(&step_b).await;
@@ -6325,7 +6331,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
      let a_text = developer_input_texts(&initial_a).join("\n");
      let b_text = developer_input_texts(&initial_b).join("\n");
      assert!(a_text.contains("A instructions"));
-@@ -14978,6 +16203,7 @@ async fn sample_rollout(
+@@ -15003,6 +16228,7 @@ async fn sample_rollout(
          compaction_response_id: None,
          latest_token_usage_record: None,
          resume_metadata: None,
@@ -6333,7 +6339,7 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
      })));
 
      let user2 = user_message("second user");
-@@ -15011,6 +16237,7 @@ async fn sample_rollout(
+@@ -15036,6 +16262,7 @@ async fn sample_rollout(
          compaction_response_id: None,
          latest_token_usage_record: None,
          resume_metadata: None,
@@ -6342,10 +6348,10 @@ index 5504d9c5adfeb12e1924d1ef71b9b4b1f01faef3..aa17ea8e7fad73ef276fd00f068f05f8
 
      let user3 = user_message("third user");
 diff --git a/codex-rs/core/src/session/tests/guardian_tests.rs b/codex-rs/core/src/session/tests/guardian_tests.rs
-index e8a8fd55cfdc9243baeaf3f7d99aaa5550f17fd4..038428e9983e8bf00615f4b6255f6d27a1225b27 100644
+index 40f58f4acd166e942d55a575060419fa2fbce635..b870575c13a11ffd93db823fa2728460457ac8f1 100644
 --- a/codex-rs/core/src/session/tests/guardian_tests.rs
 +++ b/codex-rs/core/src/session/tests/guardian_tests.rs
-@@ -1212,7 +1212,7 @@ async fn compaction_initial_context_preserves_separate_guardian_developer_messag
+@@ -1205,7 +1205,7 @@ async fn compaction_initial_context_preserves_separate_guardian_developer_messag
              .await
              .expect("world state should build"),
      );
@@ -6368,10 +6374,10 @@ index 62ae53da0a85b585cb7a13d42bbe85eeb0cca2dd..3777d3c8cc975c2403bc6c732294e3e4
      clippy::await_holding_invalid_type,
      reason = "the active-turn guard makes continuation invalidation atomic with turn admission"
 diff --git a/codex-rs/core/src/session/turn_input.rs b/codex-rs/core/src/session/turn_input.rs
-index e77530e97b497d7d752811a5fbf0af1b63c7ab2a..249c571df46d8bbb6c3ff87a98e3ab9865066c48 100644
+index d0584770ce85d7f878d9ee748bced9799675ede7..bbd9ace51d04cbf28167b27d55dc65413c0c8947 100644
 --- a/codex-rs/core/src/session/turn_input.rs
 +++ b/codex-rs/core/src/session/turn_input.rs
-@@ -333,6 +333,10 @@ pub(super) async fn admit(
+@@ -343,6 +343,10 @@ pub(super) async fn admit(
              .try_for_each(AdditionalContextEntry::validate)
              .map_err(|message| CodexErr::InvalidRequest(message.to_owned()))?;
      }
@@ -6382,7 +6388,7 @@ index e77530e97b497d7d752811a5fbf0af1b63c7ab2a..249c571df46d8bbb6c3ff87a98e3ab98
      let result = match mode {
          TurnInputMode::StartOrSteer => {
              start_or_steer(
-@@ -433,6 +437,10 @@ pub(super) async fn handle_recovery(
+@@ -443,6 +447,10 @@ pub(super) async fn handle_recovery(
          request: thread_settings,
          turn_extension_init,
      } = thread_settings.into();
@@ -6505,12 +6511,12 @@ index 39dba5d455f30e12c539c32e896bd7037138ea42..fcb1858cc002038a5a9df091e3bb026b
      fn tracks_prefill_and_window_boundaries() {
          let mut window = AutoCompactWindow::new_with_ids(AutoCompactWindowIds::new_initial(
 diff --git a/codex-rs/core/src/state/mod.rs b/codex-rs/core/src/state/mod.rs
-index d8493d8bf437f9b54a86f2d10a62e4754cd071b0..8ef391d9cc743f1529f76ab7126d820c80378dfb 100644
+index 78edaa1607a63b618651cd400a63a70bf5c1c069..993adb5b4c6414b80d0b37a28e78c27e0d8fd63c 100644
 --- a/codex-rs/core/src/state/mod.rs
 +++ b/codex-rs/core/src/state/mod.rs
-@@ -7,6 +7,8 @@ mod turn_token_usage;
- pub(crate) use crate::tools::ExecutedToolCalls;
+@@ -8,6 +8,8 @@ pub(crate) use crate::tools::ExecutedToolCalls;
  pub(crate) use auto_compact_window::AutoCompactWindowIds;
+ #[cfg(test)]
  pub(crate) use auto_compact_window::AutoCompactWindowSnapshot;
 +pub(crate) use auto_compact_window::ContextWindowIdGenerator;
 +pub(crate) use auto_compact_window::PreparedAutoCompactWindowAdvance;
@@ -6518,7 +6524,7 @@ index d8493d8bf437f9b54a86f2d10a62e4754cd071b0..8ef391d9cc743f1529f76ab7126d820c
  pub(crate) use service::SessionServices;
  pub(crate) use session::ReasoningEffortPin;
 diff --git a/codex-rs/core/src/state/session.rs b/codex-rs/core/src/state/session.rs
-index f8361de4b746927cf225fcd05b620dfb9ff31efa..cd2f7a59de54b6ad659f64b219bcb39a61db2131 100644
+index b116471f8412afed4fc48d22b360fa93a382dcd1..cf22e8330cbc7f233e17bb2f790123da85789ea2 100644
 --- a/codex-rs/core/src/state/session.rs
 +++ b/codex-rs/core/src/state/session.rs
 @@ -14,6 +14,8 @@ use std::sync::Weak;
@@ -6530,7 +6536,7 @@ index f8361de4b746927cf225fcd05b620dfb9ff31efa..cd2f7a59de54b6ad659f64b219bcb39a
  use crate::TurnStartOptions;
  use crate::agent::host::ServiceTierAcceptance;
  use crate::config::Config;
-@@ -130,6 +132,18 @@ pub(crate) struct SessionState {
+@@ -129,6 +131,18 @@ pub(crate) struct SessionState {
      initial_settings_pending: bool,
  }
 
@@ -6549,7 +6555,7 @@ index f8361de4b746927cf225fcd05b620dfb9ff31efa..cd2f7a59de54b6ad659f64b219bcb39a
  impl SessionState {
      /// Create a new session state mirroring previous `State::default()` semantics.
      #[cfg(test)]
-@@ -217,6 +231,36 @@ impl SessionState {
+@@ -216,6 +230,36 @@ impl SessionState {
          self.history.clone()
      }
 
@@ -6586,7 +6592,7 @@ index f8361de4b746927cf225fcd05b620dfb9ff31efa..cd2f7a59de54b6ad659f64b219bcb39a
      #[cfg(test)]
      pub(crate) fn replace_history(
          &mut self,
-@@ -236,6 +280,21 @@ impl SessionState {
+@@ -235,6 +279,21 @@ impl SessionState {
          reference_context_item: Option<TurnContextItem>,
          replacement: HistoryReplacement,
      ) {
@@ -6606,8 +6612,8 @@ index f8361de4b746927cf225fcd05b620dfb9ff31efa..cd2f7a59de54b6ad659f64b219bcb39a
 +        replacement: HistoryReplacement,
 +    ) -> bool {
          self.last_sampling_cot_removed = None;
+         Arc::make_mut(&mut self.pending_reports).retain(&items);
          let invalidate_reviews = match replacement {
-             HistoryReplacement::Compaction {
 @@ -251,12 +310,10 @@ impl SessionState {
                  true
              }
@@ -6661,7 +6667,7 @@ index f8361de4b746927cf225fcd05b620dfb9ff31efa..cd2f7a59de54b6ad659f64b219bcb39a
          self.history.token_info()
      }
 diff --git a/codex-rs/core/src/thread_manager.rs b/codex-rs/core/src/thread_manager.rs
-index a62f272296b84e9b02a934c6c90e0cb657b5e2bf..d95ba068e91fb6b633e7f48289b09140f7b348eb 100644
+index f640e6fbd29937e1c8bc404e51349dd0b121a828..ca23d76d9e49149048275dc1119ca0985ecc73aa 100644
 --- a/codex-rs/core/src/thread_manager.rs
 +++ b/codex-rs/core/src/thread_manager.rs
 @@ -102,6 +102,7 @@ use codex_protocol::models::BaseInstructionsProvenance;
@@ -6750,7 +6756,7 @@ index a62f272296b84e9b02a934c6c90e0cb657b5e2bf..d95ba068e91fb6b633e7f48289b09140
      shared_model_response_items: Option<Arc<Vec<codex_history::ResponseItemEnvelope>>>,
      shared_model_state: Option<ForkModelState>,
      source_reservation: Option<SharedFullHistorySourceReservation>,
-@@ -1972,10 +2030,13 @@ impl ThreadManager {
+@@ -1969,10 +2027,13 @@ impl ThreadManager {
          mut options: StartThreadOptions,
      ) -> CodexResult<NewThread> {
          let fork_source = self.get_thread(forked_from_thread_id).await?;
@@ -6768,7 +6774,7 @@ index a62f272296b84e9b02a934c6c90e0cb657b5e2bf..d95ba068e91fb6b633e7f48289b09140
          let inherited_multi_agent_version = fork_source
              .multi_agent_version()
              .unwrap_or(MultiAgentVersion::V1);
-@@ -2122,6 +2183,8 @@ impl ThreadManager {
+@@ -2119,6 +2180,8 @@ impl ThreadManager {
          parent_trace: Option<W3cTraceContext>,
          client_mcp_extensions: ClientMcpExtensions,
      ) -> CodexResult<NewThread> {
@@ -6777,7 +6783,7 @@ index a62f272296b84e9b02a934c6c90e0cb657b5e2bf..d95ba068e91fb6b633e7f48289b09140
          let (agent_control, _lifecycle_mutation) = self
              .agent_control_for_initial_history(&config, &initial_history)
              .await?;
-@@ -2134,6 +2197,7 @@ impl ThreadManager {
+@@ -2131,6 +2194,7 @@ impl ThreadManager {
              thread_source,
              parent_trace,
              client_mcp_extensions,
@@ -6785,7 +6791,7 @@ index a62f272296b84e9b02a934c6c90e0cb657b5e2bf..d95ba068e91fb6b633e7f48289b09140
              ..StartThreadOptions::new(config)
          };
          self.state
-@@ -2387,6 +2451,7 @@ impl ThreadManager {
+@@ -2384,6 +2448,7 @@ impl ThreadManager {
                  native_persistence: None,
                  forked_from_ordinal_exclusive: None,
                  model_history_override: None,
@@ -6793,7 +6799,7 @@ index a62f272296b84e9b02a934c6c90e0cb657b5e2bf..d95ba068e91fb6b633e7f48289b09140
                  shared_model_response_items: None,
                  shared_model_state: None,
                  source_reservation: None,
-@@ -2611,6 +2676,7 @@ impl ThreadManager {
+@@ -2608,6 +2673,7 @@ impl ThreadManager {
                      native_persistence: None,
                      forked_from_ordinal_exclusive,
                      model_history_override: Some(model_history_override),
@@ -6801,7 +6807,7 @@ index a62f272296b84e9b02a934c6c90e0cb657b5e2bf..d95ba068e91fb6b633e7f48289b09140
                      shared_model_response_items,
                      shared_model_state,
                      source_reservation: Some(Arc::new(std::sync::Mutex::new(
-@@ -2640,6 +2706,7 @@ impl ThreadManager {
+@@ -2637,6 +2703,7 @@ impl ThreadManager {
              mut native_persistence,
              mut forked_from_ordinal_exclusive,
              model_history_override,
@@ -6809,7 +6815,7 @@ index a62f272296b84e9b02a934c6c90e0cb657b5e2bf..d95ba068e91fb6b633e7f48289b09140
              shared_model_response_items,
              shared_model_state,
              source_reservation: prepared_source_reservation,
-@@ -2797,8 +2864,40 @@ impl ThreadManager {
+@@ -2794,8 +2861,40 @@ impl ThreadManager {
          {
              meta.meta.multi_agent_version = Some(multi_agent_version);
          }
@@ -6850,7 +6856,7 @@ index a62f272296b84e9b02a934c6c90e0cb657b5e2bf..d95ba068e91fb6b633e7f48289b09140
          let mut request =
              ThreadSpawnRequest::new(options, Arc::clone(&self.state.auth_manager), agent_control);
          if let Some(native_persistence) = native_persistence {
-@@ -3962,18 +4061,40 @@ impl ThreadManagerState {
+@@ -3959,18 +4058,40 @@ impl ThreadManagerState {
          let client_mcp_extensions = client_mcp_extensions.unwrap_or(parent_client_mcp_extensions);
          let prompt_cache_key = prompt_cache_key.unwrap_or(inherited_prompt_cache_key);
          let thread_source = initial_history.get_resumed_thread_source();
@@ -7426,10 +7432,10 @@ index 00f0f14282216e5381ebc91cd991f82232965c7c..f953ac1f5c5f6e60a24444220ee0d509
      ]);
 
 diff --git a/codex-rs/core/tests/suite/compact.rs b/codex-rs/core/tests/suite/compact.rs
-index 121f51b887e0ade7916c06c2aab8326d2f775c4f..0b5def14aaa80ee578e275b5c93cbda95d050236 100644
+index b5e96d392fc7e4efbd7017449964a6ee3acb4a57..2576b16c98b1e7e44f9484a5be8d667e43e2acbe 100644
 --- a/codex-rs/core/tests/suite/compact.rs
 +++ b/codex-rs/core/tests/suite/compact.rs
-@@ -1995,7 +1995,6 @@ async fn manual_compact_records_durable_and_local_token_usage() {
+@@ -1991,7 +1991,6 @@ async fn manual_compact_records_durable_and_local_token_usage() {
      });
      let test = builder.build_with_auto_env(&server).await.unwrap();
      test.submit_turn("hello").await.unwrap();
@@ -7437,7 +7443,7 @@ index 121f51b887e0ade7916c06c2aab8326d2f775c4f..0b5def14aaa80ee578e275b5c93cbda9
      let codex = test.codex;
 
      // Trigger manual compact and collect TokenCount events for the compact turn.
-@@ -2036,12 +2035,13 @@ async fn manual_compact_records_durable_and_local_token_usage() {
+@@ -2032,12 +2031,13 @@ async fn manual_compact_records_durable_and_local_token_usage() {
          last > 0,
          "second TokenCount should reflect a non-zero estimated context size after compaction"
      );
@@ -7458,10 +7464,10 @@ index 121f51b887e0ade7916c06c2aab8326d2f775c4f..0b5def14aaa80ee578e275b5c93cbda9
          .iter()
          .filter_map(|item| match item {
 diff --git a/codex-rs/core/tests/suite/scenarios_retained_tool_outputs.rs b/codex-rs/core/tests/suite/scenarios_retained_tool_outputs.rs
-index 0e5baf0b494c3bf53cb7f96bcaad0287e2d82a64..41daaf2aa2a26875a488a3501bc88c9e48ea1024 100644
+index f1e1b70aa450ec60a913dd524372b6898e1f438f..0cf2f137cb9d12170725563da8b68cc954cecaa4 100644
 --- a/codex-rs/core/tests/suite/scenarios_retained_tool_outputs.rs
 +++ b/codex-rs/core/tests/suite/scenarios_retained_tool_outputs.rs
-@@ -8,153 +8,176 @@ use pretty_assertions::assert_eq;
+@@ -8,156 +8,176 @@ use pretty_assertions::assert_eq;
 
  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
  async fn retained_tool_output_survives_compaction_and_resume() -> Result<()> {
@@ -7526,7 +7532,10 @@ index 0e5baf0b494c3bf53cb7f96bcaad0287e2d82a64..41daaf2aa2a26875a488a3501bc88c9e
 -                    item: serde_json::from_value(json!({
 -                        "type": "function_call_output", "name": name, "namespace": "codex_app", "output": output,
 -                    }))?,
--                    annotations: ResponseItemAnnotations { retain: true },
+-                    annotations: ResponseItemAnnotations {
+-                        retain: true,
+-                        kind: None,
+-                    },
 -                },
 -            ));
 -            test.codex.start_or_steer_turn(request).await?;
@@ -7591,7 +7600,7 @@ index 0e5baf0b494c3bf53cb7f96bcaad0287e2d82a64..41daaf2aa2a26875a488a3501bc88c9e
 +                item: serde_json::from_value(json!({
 +                    "type": "function_call_output", "name": name, "namespace": "codex_app", "output": output,
 +                }))?,
-+                annotations: ResponseItemAnnotations { retain: true },
++                annotations: ResponseItemAnnotations { retain: true, kind: None },
 +            },
 +        ));
 +        test.codex.start_or_steer_turn(request).await?;
@@ -7808,7 +7817,7 @@ index 7e7057304bc9611bd7fde507165a3acca3e6479b..eefbf90db3ee34fd29b862cdfe5626cb
          | RolloutItem::EventMsg { .. } => None,
      }
 diff --git a/codex-rs/history/src/lib.rs b/codex-rs/history/src/lib.rs
-index df642b160ce2f93d79680eb506901b807a3e8f72..ab6dea21cff7d22aa1898bec9197b562d5bcf6d7 100644
+index df3f5c687db29891029d2b9f7efabde1ac0ed3f4..bf7e25598b683737218403c2648f8a5b26ee7833 100644
 --- a/codex-rs/history/src/lib.rs
 +++ b/codex-rs/history/src/lib.rs
 @@ -39,6 +39,7 @@ use codex_protocol::protocol::EventMsg;
@@ -8150,10 +8159,10 @@ index fae74472c982989d0469b02da8f38fcf4c6f7e11..97e2f9a07c1278620853aa4499cd1e62
  /// An environment requested by a caller, before attaching the receiving thread's roots.
  ///
 diff --git a/codex-rs/protocol/src/protocol.rs b/codex-rs/protocol/src/protocol.rs
-index a4c9209065c7ba78941bef8a6d68bd0f2e2002e0..0e719accf03b545838695a75e0196472c5053d38 100644
+index 3688a0642f7faf496c0acc85699773b9ea95da44..b428ab815bbc289553b0ecc99859e5a0ab247fb6 100644
 --- a/codex-rs/protocol/src/protocol.rs
 +++ b/codex-rs/protocol/src/protocol.rs
-@@ -109,6 +109,7 @@ pub use crate::environment::EnvironmentConfig;
+@@ -111,6 +111,7 @@ pub use crate::environment::EnvironmentConfig;
  pub use crate::environment::EnvironmentConfigState;
  pub use crate::environment::EnvironmentPluginConfig;
  pub use crate::environment::EnvironmentPluginsConfig;
@@ -8161,7 +8170,7 @@ index a4c9209065c7ba78941bef8a6d68bd0f2e2002e0..0e719accf03b545838695a75e0196472
  pub use crate::environment::TurnEnvironmentRequest;
  pub use crate::environment::TurnEnvironmentRequests;
  pub use crate::environment::TurnEnvironmentSelection;
-@@ -2623,6 +2624,40 @@ pub struct ThreadSettingsSnapshot {
+@@ -2628,6 +2629,40 @@ pub struct ThreadSettingsSnapshot {
      #[serde(default, skip_serializing_if = "Option::is_none")]
      #[ts(optional)]
      pub runtime_workspace_roots: Option<Vec<AbsolutePathBuf>>,
@@ -8202,7 +8211,7 @@ index a4c9209065c7ba78941bef8a6d68bd0f2e2002e0..0e719accf03b545838695a75e0196472
      #[serde(skip_serializing_if = "Option::is_none")]
      pub reasoning_effort: Option<ReasoningEffortConfig>,
      #[serde(skip_serializing_if = "Option::is_none")]
-@@ -2650,6 +2685,70 @@ pub struct GuardianRetentionPolicy {
+@@ -2655,6 +2690,70 @@ pub struct GuardianRetentionPolicy {
      pub user_record_bytes: Option<usize>,
  }
 
@@ -8273,7 +8282,7 @@ index a4c9209065c7ba78941bef8a6d68bd0f2e2002e0..0e719accf03b545838695a75e0196472
  #[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq, Eq, JsonSchema, TS)]
  pub struct TokenUsage {
      #[ts(type = "number")]
-@@ -5218,6 +5317,296 @@ mod tests {
+@@ -5233,6 +5332,296 @@ mod tests {
      use tempfile::NamedTempFile;
      use tempfile::TempDir;
 
@@ -8570,7 +8579,7 @@ index a4c9209065c7ba78941bef8a6d68bd0f2e2002e0..0e719accf03b545838695a75e0196472
      #[test]
      fn old_turn_started_records_have_no_root_attribution() {
          let event: TurnStartedEvent = serde_json::from_value(serde_json::json!({
-@@ -5226,6 +5615,39 @@ mod tests {
+@@ -5241,6 +5630,39 @@ mod tests {
          }))
          .unwrap();
          assert_eq!(event.root_turn_id, None);
@@ -8611,10 +8620,10 @@ index a4c9209065c7ba78941bef8a6d68bd0f2e2002e0..0e719accf03b545838695a75e0196472
 
      #[test]
 diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
-index e8fc08355736060bf2f22ba7974cb6b2f8cde0ea..089efff63ad18573c8d4ba4bf7fec12c3d99ffcd 100644
+index e02ed7db21f6d209ed7022642ab88d10d6073f9f..a26689d0570e2cbeee4d93960262cd8c35a699ba 100644
 --- a/codex-rs/rollout/src/lib.rs
 +++ b/codex-rs/rollout/src/lib.rs
-@@ -22,6 +22,7 @@ mod rollout_file_name;
+@@ -23,6 +23,7 @@ mod rollout_file_name;
  mod rollout_reference_index;
  pub(crate) mod search;
  mod seekable_reader;
@@ -8622,7 +8631,7 @@ index e8fc08355736060bf2f22ba7974cb6b2f8cde0ea..089efff63ad18573c8d4ba4bf7fec12c
  pub(crate) mod session_index;
  mod sqlite_metrics;
  pub mod state_db;
-@@ -212,6 +213,11 @@ pub use search::RolloutSnippetMatcher;
+@@ -244,6 +245,11 @@ pub use search::RolloutSnippetMatcher;
  pub use search::search_rollout_matches;
  pub use search::search_rollout_matches_with_progress;
  pub use search::search_rollout_paths;
@@ -8871,10 +8880,10 @@ index 3461654309ed4e4401179ba4985a34ae2cdbb72b..9f24158c60641dac84368fd5111a317e
  }
 
 diff --git a/codex-rs/rollout/src/recorder.rs b/codex-rs/rollout/src/recorder.rs
-index bd818c176a36adc69e074d5395539bd0efbd0126..a178b83fa0196f9faa66b96e95df138e08bc9e29 100644
+index 4c1f0dd7b2ab8e525a378423823b9648b75adf54..963e422a78a5792467c1d76317006f66dfebcc9a 100644
 --- a/codex-rs/rollout/src/recorder.rs
 +++ b/codex-rs/rollout/src/recorder.rs
-@@ -1247,6 +1247,17 @@ impl RolloutRecorder {
+@@ -1331,6 +1331,17 @@ impl RolloutRecorder {
          ))
      }
 
@@ -8892,7 +8901,7 @@ index bd818c176a36adc69e074d5395539bd0efbd0126..a178b83fa0196f9faa66b96e95df138e
      /// Loads physical rollout records without discarding their lineage ordinals.
      pub async fn load_rollout_lines(
          path: &Path,
-@@ -1286,7 +1297,7 @@ impl RolloutRecorder {
+@@ -1370,7 +1381,7 @@ impl RolloutRecorder {
                      continue;
                  }
                  saw_non_empty_line = true;
@@ -8901,7 +8910,7 @@ index bd818c176a36adc69e074d5395539bd0efbd0126..a178b83fa0196f9faa66b96e95df138e
                      Ok(value) => value,
                      Err(e) => {
                          warn!("failed to parse line as JSON: {line:?}, error: {e}");
-@@ -1294,13 +1305,6 @@ impl RolloutRecorder {
+@@ -1378,13 +1389,6 @@ impl RolloutRecorder {
                          continue;
                      }
                  };
@@ -8915,7 +8924,7 @@ index bd818c176a36adc69e074d5395539bd0efbd0126..a178b83fa0196f9faa66b96e95df138e
                  if thread_id.is_none() {
                      // The first SessionMeta belongs to this rollout. Later SessionMeta lines
                      // can be copied from fork history, so only validate unknown history modes
-@@ -1312,8 +1316,12 @@ impl RolloutRecorder {
+@@ -1396,8 +1400,12 @@ impl RolloutRecorder {
                      value.get("type").and_then(Value::as_str),
                      Some("rollout_reference" | "fork_reference")
                  );
@@ -9933,10 +9942,10 @@ index 0000000000000000000000000000000000000000..b12818b29f28650c7e2b94fc64f72139
 +    assert!(validate_certified_segment_state_checkpoint(&items).is_err());
 +}
 diff --git a/codex-rs/state/src/extract.rs b/codex-rs/state/src/extract.rs
-index ea3ca1ffc2847b6cb8f2f4ee698df3b2f88a30eb..a18e50b3932f9193490bbe76150ce975844931e1 100644
+index b39e28800dea83402b0961f222c2528d923cb132..d8eb853f92a537d62af24050565b6360a47bd042 100644
 --- a/codex-rs/state/src/extract.rs
 +++ b/codex-rs/state/src/extract.rs
-@@ -765,6 +765,10 @@ mod tests {
+@@ -768,6 +768,10 @@ mod tests {
                      active_permission_profile: None,
                      cwd: cwd.clone().try_into().expect("absolute settings cwd"),
                      runtime_workspace_roots: None,
@@ -9961,10 +9970,10 @@ index 67d90019bfdb04158431fa46dfb9694cc60ee747..eca2c900503aee53d3c4bc8c3c50c1b4
  sqlx = { workspace = true }
  sqlx-macros = { workspace = true }
 diff --git a/codex-rs/thread-store/src/local/model_context.rs b/codex-rs/thread-store/src/local/model_context.rs
-index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007bd019a95 100644
+index a90354ab8934afbf9470ed59007517e65172345b..8521554401e8e7e36bce2f51bee568e42ec25101 100644
 --- a/codex-rs/thread-store/src/local/model_context.rs
 +++ b/codex-rs/thread-store/src/local/model_context.rs
-@@ -3,20 +3,19 @@
+@@ -3,8 +3,6 @@
  use std::fs::File;
  use std::fs::Metadata;
  use std::io;
@@ -9973,7 +9982,9 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
  #[cfg(unix)]
  use std::os::unix::fs::MetadataExt;
  use std::path::Path;
-
+@@ -12,13 +10,14 @@ use std::path::Path;
+ use codex_protocol::ThreadId;
+ use codex_protocol::protocol::EventMsg;
  use codex_protocol::protocol::HistoryPosition;
 -use codex_protocol::protocol::RolloutReferenceItem;
  use codex_protocol::protocol::SessionMetaLine;
@@ -9987,7 +9998,7 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
  use codex_rollout::ScanOutcome;
 
  use super::LocalThreadStore;
-@@ -39,8 +38,8 @@ mod tests;
+@@ -43,8 +42,8 @@ mod tests;
  /// scan returns the complete replay it already accumulated.
  ///
  /// Compressed segments are decoded before applying their original JSONL offsets.
@@ -9998,7 +10009,7 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
  pub(super) async fn load_latest_model_context(
      store: &LocalThreadStore,
      params: LoadThreadHistoryParams,
-@@ -173,21 +172,23 @@ pub(super) async fn load_from_rollout_path(
+@@ -173,15 +172,15 @@ pub(super) async fn load_from_rollout_path(
              thread_id,
              session_meta.meta.id,
          )?;
@@ -10020,21 +10031,9 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
              read_thread::load_history_items(store.config.codex_home.as_path(), path).await?
          } else {
              let lineage = store
-                 .resolve_rollout_lineage_from_path(thread_id, path)
-                 .await?;
--            let mut items = lineage.read_with_fallback(store, scan_model_context_from_lineage).await?;
-+            let mut items = lineage
-+                .read_with_fallback(store, scan_model_context_from_lineage)
-+                .await?;
-             items.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
-             items
-         }
-@@ -203,23 +204,23 @@ pub(super) async fn load_from_rollout_path(
-     })
- }
+@@ -250,21 +249,21 @@ pub(super) async fn next_fork_item_ordinal(
 
--/// Uses an indexed active checkpoint without traversing immutable same-thread predecessors.
-+/// Uses a certified active checkpoint without traversing immutable predecessors.
+ /// Uses an indexed active checkpoint without traversing immutable same-thread predecessors.
  ///
 -/// The SQLite projection proves that the active file was fully indexed. A completed
 -/// `ModelContextScan` then proves the active segment contains all checkpoint and turn metadata
@@ -10065,7 +10064,7 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
      {
          return Ok(None);
      }
-@@ -227,43 +228,36 @@ pub(super) async fn scan_projected_active_model_context(
+@@ -272,49 +271,42 @@ pub(super) async fn scan_projected_active_model_context(
      let before = tokio::fs::metadata(path)
          .await
          .map_err(thread_store_io_error)?;
@@ -10111,8 +10110,8 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
 -        message: format!("failed to join indexed model context scan: {err}"),
 -    })?
 -    .map_err(thread_store_io_error)?;
--    let Some(items) = items else {
-+    let Some(active_scan) = active_scan else {
+-    let Some(mut items) = items else {
++    let Some(mut active_scan) = active_scan else {
          return Ok(None);
      };
 -
@@ -10135,8 +10134,15 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
 +        return Ok(None);
      }
 
-     let after = tokio::fs::metadata(path)
-@@ -273,49 +267,91 @@ pub(super) async fn scan_projected_active_model_context(
+     rollout_image_hydration::hydrate_history_images(
+         store.config.codex_home.as_path(),
+         path,
+-        &mut items,
++        &mut active_scan.items,
+         &super::rollout_lineage::AncestorReads::default(),
+     )
+     .await?;
+@@ -325,49 +317,91 @@ pub(super) async fn scan_projected_active_model_context(
          return Ok(None);
      }
 
@@ -10252,42 +10258,7 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
  }
 
  fn unchanged_active_rollout(before: &Metadata, after: &Metadata) -> io::Result<bool> {
-@@ -349,10 +385,12 @@ pub(super) async fn load_for_fork(
-         .await
-         .map_err(|err| {
-             lineage.reads.record_failure(source_path);
--            ThreadStoreError::Internal { message: format!(
--                "failed to read session metadata {}: {err}",
--                source_path.display()
--            ) }
-+            ThreadStoreError::Internal {
-+                message: format!(
-+                    "failed to read session metadata {}: {err}",
-+                    source_path.display()
-+                ),
-+            }
-         })?;
-     if session_meta.meta.multi_agent_version.is_none() {
-         // Recover only the runtime version before applying the fork cutoff. Stop at the
-@@ -375,8 +413,16 @@ pub(super) async fn load_for_fork(
-                     let ScanOutcome::Parsed(line) = outcome else {
-                         continue;
-                     };
-+                    if let Some(ordinal) = line.ordinal
-+                        && (ordinal < segment.start_ordinal
-+                            || segment
-+                                .end_ordinal_exclusive
-+                                .is_some_and(|end| ordinal >= end))
-+                    {
-+                        continue;
-+                    }
-                     if let Some(version) = codex_rollout::resume_multi_agent_version(&line.item) {
--                        return Ok(Some(version));
-+                        return Ok(version);
-                     }
-                     // Ancestor metadata does not describe the immediate source's runtime.
-                     if matches!(line.item, RolloutItem::SessionMeta(_)) {
-@@ -436,16 +482,27 @@ pub(super) async fn load_full_for_fork(
+@@ -462,16 +496,27 @@ pub(super) async fn load_full_for_fork(
          let end = if let Some(end) = segment.jsonl_end_byte_offset {
              end
          } else if let Some(ordinal) = segment.end_ordinal_exclusive {
@@ -10323,7 +10294,7 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
                  lineage.reads.record_failure(&segment.rollout_path);
                  thread_store_io_error(err)
              })?;
-@@ -465,8 +522,12 @@ pub(super) async fn load_full_for_fork(
+@@ -492,8 +537,12 @@ pub(super) async fn load_full_for_fork(
              }
              if let Some(ordinal) = line.ordinal {
                  in_range = ordinal >= segment.start_ordinal
@@ -10338,7 +10309,7 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
              } else if !in_range {
                  continue;
              }
-@@ -570,10 +631,11 @@ async fn scan_loaded_model_context_from_lineage(
+@@ -616,10 +665,11 @@ async fn scan_loaded_model_context_from_lineage(
      let is_goal_supervisor =
          session_meta.meta.source.get_agent_role().as_deref() == Some("goal_supervisor");
      'segments: for segment in lineage.segments().iter().rev() {
@@ -10355,10 +10326,10 @@ index eafe7f0689536c3fd77f01833f8c5c023dd0f778..60c9034f118c21caabe96aa29c5da007
              return Err(ThreadStoreError::Internal {
                  message: format!(
 diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
-index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b881dba0e0 100644
+index f817c709c917e2c40cc29a0e3f15f5e350b5a2b8..b712eb8e363befaa71445697f6298ebe55c9324c 100644
 --- a/codex-rs/thread-store/src/local/model_context_tests.rs
 +++ b/codex-rs/thread-store/src/local/model_context_tests.rs
-@@ -5,27 +5,45 @@ use std::path::PathBuf;
+@@ -6,7 +6,13 @@ use std::sync::Arc;
 
  use codex_protocol::SegmentId;
  use codex_protocol::ThreadId;
@@ -10369,10 +10340,13 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
  use codex_protocol::config_types::ReasoningSummary;
 +use codex_protocol::config_types::Settings;
 +use codex_protocol::config_types::WindowsSandboxLevel;
+ use codex_protocol::items::FunctionCallOutputItem;
+ use codex_protocol::items::FunctionCallOutputKind;
  use codex_protocol::items::TurnItem;
- use codex_protocol::items::UserMessageItem;
+@@ -14,22 +20,34 @@ use codex_protocol::items::UserMessageItem;
  use codex_protocol::models::AgentMessageInputContent;
  use codex_protocol::models::ContentItem;
+ use codex_protocol::models::FunctionCallOutputBody;
 +use codex_protocol::models::PermissionProfile;
  use codex_protocol::models::ResponseItem;
 +use codex_protocol::openai_models::ReasoningEffort;
@@ -10404,7 +10378,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
  use pretty_assertions::assert_eq;
  use tempfile::TempDir;
  use uuid::Uuid;
-@@ -93,7 +111,374 @@ async fn model_context_revision_invalidates_after_append_or_removal() {
+@@ -99,7 +117,374 @@ async fn model_context_revision_invalidates_after_append_or_removal() {
  }
 
  #[tokio::test]
@@ -10780,7 +10754,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
      let home = TempDir::new().expect("temp dir");
      let uuid = Uuid::from_u128(/*v*/ 1001);
      let thread_id = ThreadId::from_string(&uuid.to_string()).expect("thread id");
-@@ -319,9 +704,9 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
+@@ -325,9 +710,9 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
                  user_message("latest user"),
                  completed_user_message("latest-turn", "latest user"),
                  turn_context(home.path(), "latest-turn"),
@@ -10792,7 +10766,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
          }
          let start_ordinal = u64::try_from(index).expect("segment index") * 16;
          let lines = items
-@@ -351,6 +736,8 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
+@@ -357,6 +742,8 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
          u64::try_from(SEGMENT_COUNT * 16).expect("ordinal"),
      )
      .await;
@@ -10801,7 +10775,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
 
      let context = store
          .load_latest_model_context(LoadThreadHistoryParams {
-@@ -363,9 +750,6 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
+@@ -369,9 +756,6 @@ async fn projected_checkpoint_resume_does_not_expand_513_older_segments() {
      assert!(context.items.iter().any(|item| {
          matches!(item, RolloutItem::Compacted(item) if item.message == "latest checkpoint")
      }));
@@ -10811,7 +10785,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
  }
 
  #[tokio::test]
-@@ -433,18 +817,14 @@ async fn projected_forked_legacy_checkpoint_does_not_expand_513_older_segments()
+@@ -439,18 +823,14 @@ async fn projected_forked_legacy_checkpoint_does_not_expand_513_older_segments()
              items.push(historical_checkpoint);
          }
          if index + 1 == SEGMENT_COUNT {
@@ -10832,7 +10806,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
          }
          let lines = items
              .into_iter()
-@@ -478,6 +858,8 @@ async fn projected_forked_legacy_checkpoint_does_not_expand_513_older_segments()
+@@ -484,6 +864,8 @@ async fn projected_forked_legacy_checkpoint_does_not_expand_513_older_segments()
          .filter(|item| matches!(item, RolloutItem::Compacted(_)))
          .count();
      assert_eq!(canonical_compaction_count, 1);
@@ -10841,7 +10815,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
 
      let context = store
          .load_latest_model_context(LoadThreadHistoryParams {
-@@ -491,14 +873,7 @@ async fn projected_forked_legacy_checkpoint_does_not_expand_513_older_segments()
+@@ -497,14 +879,7 @@ async fn projected_forked_legacy_checkpoint_does_not_expand_513_older_segments()
          matches!(
              item,
              RolloutItem::Compacted(item)
@@ -10857,7 +10831,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
          )
      }));
  }
-@@ -582,7 +957,7 @@ async fn projected_legacy_checkpoint_without_window_replays_canonical_history()
+@@ -588,7 +963,7 @@ async fn projected_legacy_checkpoint_without_window_replays_canonical_history()
  }
 
  #[tokio::test]
@@ -10866,7 +10840,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
      let home = TempDir::new().expect("temp dir");
      let uuid = Uuid::from_u128(/*v*/ 2016);
      let thread_id = ThreadId::from_string(&uuid.to_string()).expect("thread id");
-@@ -620,10 +995,20 @@ async fn projected_active_checkpoint_matches_complete_lineage() {
+@@ -626,10 +1001,20 @@ async fn projected_active_checkpoint_matches_complete_lineage() {
      )
      .await
      .expect("scan complete lineage");
@@ -10890,7 +10864,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
 
      assert_eq!(
          serde_json::to_value(actual).expect("serialize indexed context"),
-@@ -632,10 +1017,19 @@ async fn projected_active_checkpoint_matches_complete_lineage() {
+@@ -638,10 +1023,19 @@ async fn projected_active_checkpoint_matches_complete_lineage() {
  }
 
  #[tokio::test]
@@ -10911,7 +10885,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
      let path = write_ordinaled_paginated_rollout(
          home.path(),
          "2025-01-03T13-17-00",
-@@ -645,7 +1039,9 @@ async fn stale_projection_does_not_use_active_checkpoint() {
+@@ -651,7 +1045,9 @@ async fn stale_projection_does_not_use_active_checkpoint() {
              user_message("latest user"),
              completed_user_message("latest-turn", "latest user"),
              turn_context(home.path(), "latest-turn"),
@@ -10922,7 +10896,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
              turn_complete("latest-turn"),
          ],
      );
-@@ -664,8 +1060,8 @@ async fn stale_projection_does_not_use_active_checkpoint() {
+@@ -670,8 +1066,8 @@ async fn stale_projection_does_not_use_active_checkpoint() {
      assert!(
          scan_projected_active_model_context(&store, thread_id, &path, &session_meta)
              .await
@@ -10933,7 +10907,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
      );
  }
 
-@@ -720,7 +1116,15 @@ async fn fork_context_excludes_items_after_frozen_cutoff() {
+@@ -869,7 +1265,15 @@ async fn assert_compacted_fork_preview(
 
  #[tokio::test]
  async fn fork_version_stops_before_older_segments_once_resolved() {
@@ -10950,7 +10924,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
          let home = TempDir::new().expect("temp dir");
          let root_uuid = Uuid::from_u128(/*v*/ 3001);
          let root_id = ThreadId::from_string(&root_uuid.to_string()).expect("root id");
-@@ -765,14 +1169,21 @@ async fn fork_version_stops_before_older_segments_once_resolved() {
+@@ -914,14 +1318,21 @@ async fn fork_version_stops_before_older_segments_once_resolved() {
              spawn_environment_grant: None,
              dynamic_tools: None,
              observation_clock_floor_ms: None,
@@ -10973,7 +10947,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
                  RolloutItem::Compacted(compacted),
                  turn_context(home.path(), "unset-turn"),
              ],
-@@ -782,13 +1193,13 @@ async fn fork_version_stops_before_older_segments_once_resolved() {
+@@ -931,13 +1342,13 @@ async fn fork_version_stops_before_older_segments_once_resolved() {
              .resolve_rollout_lineage(child_id)
              .await
              .expect("resolve source lineage");
@@ -10981,7 +10955,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
 +        // Explicit metadata resolves the runtime, including None, without reading predecessors.
          std::fs::remove_file(root_path).expect("remove older segment after resolving lineage");
 
-         let context = load_for_fork(lineage, /*history_base*/ None)
+         let context = load_for_fork(home.path(), lineage, /*history_base*/ None)
              .await
              .expect("resolve version without reading older segments");
 -        source_meta.meta.multi_agent_version = stored_version.or(Some(MultiAgentVersion::V2));
@@ -10989,7 +10963,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
          assert_eq!(
              serde_json::to_value(context).expect("serialize fork context"),
              serde_json::to_value(vec![RolloutItem::SessionMeta(Box::new(source_meta))])
-@@ -799,6 +1210,15 @@ async fn fork_version_stops_before_older_segments_once_resolved() {
+@@ -948,6 +1359,15 @@ async fn fork_version_stops_before_older_segments_once_resolved() {
 
  #[tokio::test]
  async fn fork_version_respects_inherited_segment_cutoffs() {
@@ -11005,7 +10979,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
      let home = TempDir::new().expect("temp dir");
      let root_uuid = Uuid::from_u128(/*v*/ 3003);
      let root_id = ThreadId::from_string(&root_uuid.to_string()).expect("root id");
-@@ -829,6 +1249,14 @@ async fn fork_version_respects_inherited_segment_cutoffs() {
+@@ -978,6 +1398,14 @@ async fn fork_version_respects_inherited_segment_cutoffs() {
          &child_path,
          history_position(&root_path, root_id, /*end_ordinal_exclusive*/ 2),
      );
@@ -11020,7 +10994,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
      let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
      let lineage = store
          .resolve_rollout_lineage(child_id)
-@@ -1478,6 +1906,7 @@ fn compacted(message: &str, replacement_history: Option<Vec<ResponseItem>>) -> R
+@@ -1656,6 +2084,7 @@ fn compacted(message: &str, replacement_history: Option<Vec<ResponseItem>>) -> R
          compaction_response_id: None,
          latest_token_usage_record: None,
          resume_metadata: None,
@@ -11028,7 +11002,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
      }))
  }
 
-@@ -1487,6 +1916,9 @@ fn modern_compacted(message: &str) -> RolloutItem {
+@@ -1665,6 +2094,9 @@ fn modern_compacted(message: &str) -> RolloutItem {
          unreachable!("compacted helper returns a compaction");
      };
      compacted.resume_metadata = Some(codex_rollout::CompactionResumeMetadata {
@@ -11038,7 +11012,7 @@ index b77df6b2cf6f7131dbd0ab753e900d356efea2ad..cec9af850b9cf2c77c934755a0bdb7b8
          multi_agent_version: None,
          dynamic_tools: None,
          last_started_turn_id: None,
-@@ -1514,5 +1946,99 @@ fn compacted_without_window(
+@@ -1692,5 +2124,99 @@ fn compacted_without_window(
          compaction_response_id: None,
          latest_token_usage_record: None,
          resume_metadata: None,
@@ -11172,10 +11146,10 @@ index 1adce875300ea64f8cf55334561a04254af62688..55a16b962d1c3861a43b486dfa4e9ec7
      })
      .await
 diff --git a/codex-rs/thread-store/src/local/rollout_migration_tests.rs b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-index 9f4fd2271d9300ac916be47d0b42badd53b488b0..0179af11d2a109a31dc674f97abd212f3ce8da12 100644
+index 0070f6c62d08bb3be6c40f5431d1e312f12507f8..a2c4c6b5c5365bf14bece70466347616da9e9108 100644
 --- a/codex-rs/thread-store/src/local/rollout_migration_tests.rs
 +++ b/codex-rs/thread-store/src/local/rollout_migration_tests.rs
-@@ -270,6 +270,7 @@ fn compacted(replacement_history: Vec<ResponseItem>) -> RolloutItem {
+@@ -273,6 +273,7 @@ fn compacted(replacement_history: Vec<ResponseItem>) -> RolloutItem {
          compaction_response_id: None,
          latest_token_usage_record: None,
          resume_metadata: None,
@@ -11183,7 +11157,7 @@ index 9f4fd2271d9300ac916be47d0b42badd53b488b0..0179af11d2a109a31dc674f97abd212f
      }))
  }
 
-@@ -2846,6 +2847,7 @@ async fn migration_compacts_subagent_prefix_and_does_not_project_it() {
+@@ -2856,6 +2857,7 @@ async fn migration_compacts_subagent_prefix_and_does_not_project_it() {
                  compaction_response_id: None,
                  latest_token_usage_record: None,
                  resume_metadata: None,
@@ -11191,7 +11165,7 @@ index 9f4fd2271d9300ac916be47d0b42badd53b488b0..0179af11d2a109a31dc674f97abd212f
              })),
              RolloutItem::Compacted(Box::new(CompactedItem {
                  message: "latest checkpoint".to_string(),
-@@ -2873,6 +2875,7 @@ async fn migration_compacts_subagent_prefix_and_does_not_project_it() {
+@@ -2883,6 +2885,7 @@ async fn migration_compacts_subagent_prefix_and_does_not_project_it() {
                  compaction_response_id: None,
                  latest_token_usage_record: None,
                  resume_metadata: None,
@@ -11572,10 +11546,10 @@ index 5fdea8d7b1c272962cb411d2a00e1faf366506a6..ca404888e8b66ef54fad97c8f8eb1b1b
      let mut file = tokio::fs::OpenOptions::new()
          .append(true)
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 124c11942ec76b0e55ef5481523c14444a95109a..97feb2a2bd185a8df22b22534196c966b0053fce 100644
+index cb6bdaee4bb7dc5033aab05658f88daab3579f79..a9e030c1cc14c57bbf884ef9a54f3836f1fdb16d 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -2855,6 +2855,7 @@ async fn segmented_legacy_index_preserves_implicit_compaction_only_turn() {
+@@ -2884,6 +2884,7 @@ async fn segmented_legacy_index_preserves_implicit_compaction_only_turn() {
          compaction_response_id: None,
          latest_token_usage_record: None,
          resume_metadata: None,
@@ -11584,7 +11558,7 @@ index 124c11942ec76b0e55ef5481523c14444a95109a..97feb2a2bd185a8df22b22534196c966
      let mut file = fs::OpenOptions::new()
          .append(true)
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 99ca2ba6be6dfe43dfc0a373bbafdbb897331e7e..e37f6c18b3fc85b0fca683ebb2fe240451c7b427 100644
+index 2ec3737b99669b0e0b1a85a1f52653210141d2c2..5ce5207142f522431549c84c367362dd5a8289d6 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 @@ -16,6 +16,11 @@ use codex_app_server_protocol::ThreadItemPayload;
@@ -11599,9 +11573,9 @@ index 99ca2ba6be6dfe43dfc0a373bbafdbb897331e7e..e37f6c18b3fc85b0fca683ebb2fe2404
  use codex_protocol::items::AgentMessageContent;
  use codex_protocol::items::AgentMessageItem;
  use codex_protocol::items::CommandExecutionItem;
-@@ -31,9 +36,11 @@ use codex_protocol::models::BaseInstructions;
- use codex_protocol::models::ContentItem;
+@@ -33,9 +38,11 @@ use codex_protocol::models::ContentItem;
  use codex_protocol::models::FunctionCallOutputBody;
+ use codex_protocol::models::ImageReference;
  use codex_protocol::models::MessagePhase;
 +use codex_protocol::models::PermissionProfile;
  use codex_protocol::models::ResponseItem;
@@ -11611,7 +11585,7 @@ index 99ca2ba6be6dfe43dfc0a373bbafdbb897331e7e..e37f6c18b3fc85b0fca683ebb2fe2404
  use codex_protocol::protocol::EventMsg;
  use codex_protocol::protocol::ExecCommandSource;
  use codex_protocol::protocol::HistoryPosition;
-@@ -41,12 +48,16 @@ use codex_protocol::protocol::InterAgentCommunication;
+@@ -43,12 +50,16 @@ use codex_protocol::protocol::InterAgentCommunication;
  use codex_protocol::protocol::ItemCompletedEvent;
  use codex_protocol::protocol::RateLimitSnapshot;
  use codex_protocol::protocol::RateLimitWindow;
@@ -11628,16 +11602,16 @@ index 99ca2ba6be6dfe43dfc0a373bbafdbb897331e7e..e37f6c18b3fc85b0fca683ebb2fe2404
  use codex_protocol::protocol::TurnStartedEvent;
  use codex_protocol::protocol::UserMessageEvent;
  use codex_protocol::realtime::BemItemPresentation;
-@@ -54,13 +65,15 @@ use codex_protocol::realtime::RealtimeItem;
- use codex_protocol::realtime::RealtimeItemContent;
- use codex_protocol::realtime::RealtimeSessionOutcome;
+@@ -58,6 +69,8 @@ use codex_protocol::realtime::RealtimeSessionOutcome;
  use codex_protocol::realtime::RealtimeTranscriptRole;
--use codex_rollout::ResponseItemEnvelope;
+ use codex_protocol::user_input::UserInput;
+ use codex_rollout::ResponseItemEnvelope;
 +use codex_rollout::CertifiedSegmentStateCheckpoint;
 +use codex_rollout::CompactedItem;
  use codex_rollout::RolloutConfig;
+ use codex_rollout::RolloutImageMode;
  use codex_rollout::RolloutItem;
- use codex_rollout::RolloutLine;
+@@ -65,6 +78,7 @@ use codex_rollout::RolloutLine;
  use codex_rollout::RolloutRecorder;
  use codex_rollout::RolloutRecorderParams;
  use codex_rollout::WriterLockCoordinator;
@@ -11645,7 +11619,7 @@ index 99ca2ba6be6dfe43dfc0a373bbafdbb897331e7e..e37f6c18b3fc85b0fca683ebb2fe2404
  use codex_utils_absolute_path::test_support::PathExt;
  use pretty_assertions::assert_eq;
  use tempfile::TempDir;
-@@ -3125,6 +3138,188 @@ async fn indexed_latest_fork_rebuilds_history_when_projection_disappears_before_
+@@ -3137,6 +3151,188 @@ async fn indexed_latest_fork_rebuilds_history_when_projection_disappears_before_
      ));
  }
 
@@ -11835,10 +11809,10 @@ index 99ca2ba6be6dfe43dfc0a373bbafdbb897331e7e..e37f6c18b3fc85b0fca683ebb2fe2404
  async fn indexed_latest_fork_preserves_same_thread_nested_user_cutoff() {
      let home = TempDir::new().expect("temp dir");
 diff --git a/codex-rs/thread-store/src/thread_metadata_sync.rs b/codex-rs/thread-store/src/thread_metadata_sync.rs
-index 081ed1fdc558e196e1a60d949c507bf58b90011a..6c824d06f55463f942bf2984674ae8b70f96444a 100644
+index 9fc9524524a093bb28051571f47c6b3193b15b7f..19ab75592bda90c6d9b39d873a8f77f7366080c9 100644
 --- a/codex-rs/thread-store/src/thread_metadata_sync.rs
 +++ b/codex-rs/thread-store/src/thread_metadata_sync.rs
-@@ -710,6 +710,7 @@ mod tests {
+@@ -712,6 +712,7 @@ mod tests {
              compaction_response_id: None,
              latest_token_usage_record: None,
              resume_metadata: None,
@@ -11846,7 +11820,7 @@ index 081ed1fdc558e196e1a60d949c507bf58b90011a..6c824d06f55463f942bf2984674ae8b7
          }));
 
          let first = sync
-@@ -780,6 +781,10 @@ mod tests {
+@@ -782,6 +783,10 @@ mod tests {
                      active_permission_profile: None,
                      cwd: cwd.clone().try_into().expect("absolute settings cwd"),
                      runtime_workspace_roots: None,
@@ -11858,10 +11832,10 @@ index 081ed1fdc558e196e1a60d949c507bf58b90011a..6c824d06f55463f942bf2984674ae8b7
                      reasoning_summary: Some(ReasoningSummary::Auto),
                      personality: None,
 diff --git a/codex-rs/thread-store/src/types.rs b/codex-rs/thread-store/src/types.rs
-index 59abf7abff9c2700e330f3768d893f7a160ff0e5..83a31287d1e626caa0887af1679584f449413fa3 100644
+index 642c430d07643593a3b3bff69785c77d0a39172f..9f01bbfb067f1840232defc5aa993565f1612f15 100644
 --- a/codex-rs/thread-store/src/types.rs
 +++ b/codex-rs/thread-store/src/types.rs
-@@ -15,6 +15,7 @@ use codex_protocol::models::BaseInstructions;
+@@ -16,6 +16,7 @@ use codex_protocol::models::BaseInstructions;
  use codex_protocol::models::PermissionProfile;
  use codex_protocol::openai_models::ReasoningEffort;
  use codex_protocol::protocol::AskForApproval;
@@ -11869,7 +11843,7 @@ index 59abf7abff9c2700e330f3768d893f7a160ff0e5..83a31287d1e626caa0887af1679584f4
  use codex_protocol::protocol::GitInfo;
  use codex_protocol::protocol::HistoryPosition;
  use codex_protocol::protocol::MultiAgentVersion;
-@@ -24,6 +25,7 @@ use codex_protocol::protocol::SessionSource;
+@@ -25,6 +26,7 @@ use codex_protocol::protocol::SessionSource;
  use codex_protocol::protocol::SubAgentSource;
  use codex_protocol::protocol::ThreadHistoryMode;
  use codex_protocol::protocol::ThreadMemoryMode as MemoryMode;
@@ -11877,7 +11851,7 @@ index 59abf7abff9c2700e330f3768d893f7a160ff0e5..83a31287d1e626caa0887af1679584f4
  use codex_protocol::protocol::ThreadSource;
  use codex_protocol::protocol::TokenUsage;
  use codex_rollout::ResponseItemEnvelope;
-@@ -219,6 +221,7 @@ pub struct AppendThreadItemsParams {
+@@ -224,6 +226,7 @@ pub struct AppendThreadItemsParams {
  pub struct FreezeRolloutSegmentParams {
      mode: FreezeRolloutSegmentMode,
      initial_items: Vec<RolloutItem>,
@@ -11885,7 +11859,7 @@ index 59abf7abff9c2700e330f3768d893f7a160ff0e5..83a31287d1e626caa0887af1679584f4
  }
 
  /// Authoritative result of persisting one segment-state checkpoint.
-@@ -248,6 +251,7 @@ impl FreezeRolloutSegmentParams {
+@@ -253,6 +256,7 @@ impl FreezeRolloutSegmentParams {
          Self {
              mode: FreezeRolloutSegmentMode::Snapshot,
              initial_items: Vec::new(),
@@ -11893,7 +11867,7 @@ index 59abf7abff9c2700e330f3768d893f7a160ff0e5..83a31287d1e626caa0887af1679584f4
          }
      }
 
-@@ -256,6 +260,33 @@ impl FreezeRolloutSegmentParams {
+@@ -261,6 +265,33 @@ impl FreezeRolloutSegmentParams {
          Self {
              mode: FreezeRolloutSegmentMode::Rotate,
              initial_items,
@@ -11927,7 +11901,7 @@ index 59abf7abff9c2700e330f3768d893f7a160ff0e5..83a31287d1e626caa0887af1679584f4
          }
      }
 
-@@ -266,6 +297,17 @@ impl FreezeRolloutSegmentParams {
+@@ -271,6 +302,17 @@ impl FreezeRolloutSegmentParams {
      pub(crate) fn initial_items(&self) -> &[RolloutItem] {
          self.initial_items.as_slice()
      }
@@ -11946,10 +11920,10 @@ index 59abf7abff9c2700e330f3768d893f7a160ff0e5..83a31287d1e626caa0887af1679584f4
 
  /// Immutable rollout prefix produced by [`crate::LocalThreadStore::freeze_thread_segment`].
 diff --git a/codex-rs/tui/src/resume_picker_transcript_preview_tests.rs b/codex-rs/tui/src/resume_picker_transcript_preview_tests.rs
-index f7fb71f403b77590b56033a4a579a0c8fa4bb30c..e09533999c4e65c0d44e012d0ec42666d41117eb 100644
+index e05d64df91e581bfc5e39684d4c73cc821f5d090..eb6fc98f9547edc7d99c63e372d97849b7b932e1 100644
 --- a/codex-rs/tui/src/resume_picker_transcript_preview_tests.rs
 +++ b/codex-rs/tui/src/resume_picker_transcript_preview_tests.rs
-@@ -88,6 +88,7 @@ fn legacy_transcript_preview_scans_tail_across_compaction() {
+@@ -90,6 +90,7 @@ fn legacy_transcript_preview_scans_tail_across_compaction() {
                  compaction_response_id: None,
                  latest_token_usage_record: None,
                  resume_metadata: None,
@@ -11957,7 +11931,7 @@ index f7fb71f403b77590b56033a4a579a0c8fa4bb30c..e09533999c4e65c0d44e012d0ec42666
              })),
              rollout_user_message("recent user"),
              rollout_agent_message("commentary one\ncommentary two"),
-@@ -224,6 +225,7 @@ fn legacy_transcript_preview_falls_back_for_oversized_hidden_record() {
+@@ -226,6 +227,7 @@ fn legacy_transcript_preview_falls_back_for_oversized_hidden_record() {
                  compaction_response_id: None,
                  latest_token_usage_record: None,
                  resume_metadata: None,
@@ -11965,7 +11939,7 @@ index f7fb71f403b77590b56033a4a579a0c8fa4bb30c..e09533999c4e65c0d44e012d0ec42666
              })),
              rollout_agent_message("recent assistant"),
          ],
-@@ -256,6 +258,7 @@ fn legacy_transcript_preview_falls_back_when_scan_budget_is_exhausted() {
+@@ -258,6 +260,7 @@ fn legacy_transcript_preview_falls_back_when_scan_budget_is_exhausted() {
          compaction_response_id: None,
          latest_token_usage_record: None,
          resume_metadata: None,

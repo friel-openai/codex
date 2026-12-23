@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/request_processors/thread_processor.rs b/codex-rs/app-server/src/request_processors/thread_processor.rs
-index 23594958084c7715fd82ba568be2e204b784cd55..e6fcc863a914a55c481b89bca6e0261acbd5bea6 100644
+index 5db9e33ec0491575e77ea5aada2fe210894f09de..e83c781770a277a2be54ca03ff96d70de3b4b5d2 100644
 --- a/codex-rs/app-server/src/request_processors/thread_processor.rs
 +++ b/codex-rs/app-server/src/request_processors/thread_processor.rs
-@@ -8747,10 +8747,8 @@ impl ThreadRequestProcessor {
+@@ -8771,10 +8771,8 @@ impl ThreadRequestProcessor {
          )
          .await?;
          if session_configured.rollout_path.is_some() {
@@ -14,7 +14,7 @@ index 23594958084c7715fd82ba568be2e204b784cd55..e6fcc863a914a55c481b89bca6e0261a
              } else {
                  preview_from_rollout_items(&response_history_items)
              };
-@@ -8861,10 +8859,8 @@ impl ThreadRequestProcessor {
+@@ -8885,10 +8883,8 @@ impl ThreadRequestProcessor {
                  &config_snapshot,
                  /*path*/ None,
              );
@@ -27,44 +27,32 @@ index 23594958084c7715fd82ba568be2e204b784cd55..e6fcc863a914a55c481b89bca6e0261a
                  preview_from_rollout_items(&response_history_items)
              };
 diff --git a/codex-rs/thread-store/src/local/paginated_fork.rs b/codex-rs/thread-store/src/local/paginated_fork.rs
-index 5fb44c23da0fe9374604cbff2a03fbf21ec9f493..5c24c3a6563b64c7c0c4bc07528d4280113bee42 100644
+index bb34a241a44f87187a4e261ca89fde6ac6f7f563..729ac666acd16e3f2c7dd6105e62cc67f036a4d5 100644
 --- a/codex-rs/thread-store/src/local/paginated_fork.rs
 +++ b/codex-rs/thread-store/src/local/paginated_fork.rs
-@@ -899,16 +899,19 @@ async fn prepare_with_response_history_once(
-     } else {
-         Arc::new(model_context::load_for_fork(lineage.clone(), history_base).await?)
+@@ -898,9 +898,14 @@ async fn prepare_with_response_history_once(
+         Arc::new(model_context::load_stored_fork_context(lineage.clone(), latest_position).await?)
      };
--    let preview_before_compaction =
--        if let [RolloutItem::SessionMeta(_), RolloutItem::Compacted(_), ..] =
--            model_context.as_slice()
--            && let Some(end) = history_base
--        {
--            let prefix = lineage.clone().truncate_at(end).await?;
--            super::thread_history::first_user_preview(store, &prefix).await?
--        } else {
--            None
--        };
+     trace_fork_stage("loaded_latest_model_context");
+-    let preview_before_compaction = if let [RolloutItem::SessionMeta(_), RolloutItem::Compacted(_), ..] = model_context.as_slice()
+-        && let Some(end) = history_base
+-    {
 +    let preview_before_compaction = if let Some(end) = history_base
 +        && (!matches!(boundary, ForkBoundary::Latest)
 +            || matches!(
 +                model_context.as_slice(),
 +                [RolloutItem::SessionMeta(_), RolloutItem::Compacted(_), ..]
 +            )) {
-+        // Explicit boundaries must use the first visible user item even when the model
++        // Explicit boundaries must use the first visible message even when the model
 +        // context starts with a later message or no longer contains the opening message.
-+        let prefix = lineage.clone().truncate_at(end).await?;
-+        super::thread_history::first_user_preview(store, &prefix).await?
-+    } else {
-+        None
-+    };
-     let copied_history = if lineage.requires_copied_history().await? {
-         let mut copied = model_context::load_full_for_fork(lineage.clone(), history_base).await?;
-         if let Some(RolloutItem::SessionMeta(meta)) = copied.first_mut() {
+         let prefix = lineage.clone().truncate_at(end).await?;
+         super::thread_history::first_message_preview(store, &prefix).await?
+     } else {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read.rs b/codex-rs/thread-store/src/local/thread_history/read.rs
-index c071845afd5f43d9462402984b0b8601884bbc64..465d09f360ed5c62813514fb1c34d97178c890c3 100644
+index 1b9ae308928f4c846547526885b36b182d8ef320..cf6f936deb92a172809968fc1e2b81d662fa9ca3 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read.rs
-@@ -420,6 +420,25 @@ async fn source_backed_turns(
+@@ -423,6 +423,25 @@ async fn source_backed_turns(
      let mut events = scan.turn_events.clone();
      events.extend(root.turns);
      events.sort_by_key(SourceTurnEvent::ordinal);
@@ -91,10 +79,10 @@ index c071845afd5f43d9462402984b0b8601884bbc64..465d09f360ed5c62813514fb1c34d971
      if initial.is_empty() && !scan.attached {
          if graph.lineage.segments().len() > 900 {
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index b766c2eaa35921e5a20a98855f97851abf2e3d11..bc791772cc3240035f278243c052da91b87d47d7 100644
+index 4d7ece8714587b4e82e2ecb539add6d577cf3bc9..f9d24df3e4e80d2add69d0316dd4d989d2eda696 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -10559,6 +10559,48 @@ async fn complete_root_search_preserves_latest_visible_duplicate_turn() {
+@@ -10588,6 +10588,48 @@ async fn complete_root_search_preserves_latest_visible_duplicate_turn() {
      assert_eq!(cursor.rollout_ordinal, 4);
  }
 
@@ -144,10 +132,10 @@ index b766c2eaa35921e5a20a98855f97851abf2e3d11..bc791772cc3240035f278243c052da91
  async fn lineage_reads_page_across_parent_and_child_segments() {
      assert_native_lineage_pagination(
 diff --git a/codex-rs/thread-store/src/local/thread_history/turn_lookup.rs b/codex-rs/thread-store/src/local/thread_history/turn_lookup.rs
-index 2da91082513d00f5d5f175892ee3ae90e57e529d..ebe3319f012739671ce72a1baba26227706eab50 100644
+index a323652249adf798537f8aecf16d66820101628d..6ead7e92f99d7254f89d1e9fb292c573a758dc7e 100644
 --- a/codex-rs/thread-store/src/local/thread_history/turn_lookup.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/turn_lookup.rs
-@@ -93,6 +93,39 @@ pub(in crate::local) async fn find_visible_turn(
+@@ -125,6 +125,39 @@ pub(in crate::local) async fn find_visible_turn(
          message: format!("failed to inspect projected turn: {err}"),
      })?
      .is_some_and(|encoded_offset| encoded_offset >= 0);
@@ -188,10 +176,10 @@ index 2da91082513d00f5d5f175892ee3ae90e57e529d..ebe3319f012739671ce72a1baba26227
          && lineage.segments().len() == 1
          && !lineage.segments()[0].filters_items()
 diff --git a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-index 3a7961d1bc7dead899ebd806ef58bd66a02a009c..64abc33ffe7ca54a89f07eec34a498edd76ef7b1 100644
+index 0effa3d729482b79f58ca275a93b200b962379a2..ba8a73c507945da4fd7daf7209e4da4ccd23512e 100644
 --- a/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history_materialization_tests.rs
-@@ -3329,6 +3329,76 @@ async fn paginated_fork_without_response_history_reuses_bounded_model_context()
+@@ -3343,6 +3343,76 @@ async fn paginated_fork_without_response_history_reuses_bounded_model_context()
      ));
  }
 
@@ -268,7 +256,7 @@ index 3a7961d1bc7dead899ebd806ef58bd66a02a009c..64abc33ffe7ca54a89f07eec34a498ed
  #[tokio::test]
  async fn segmented_paginated_explicit_fork_fails_closed_without_a_recent_checkpoint() {
      let home = TempDir::new().expect("temp dir");
-@@ -4668,6 +4738,58 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
+@@ -4682,6 +4752,58 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
      }
  }
 

@@ -1,8 +1,8 @@
 diff --git a/codex-rs/app-server/src/extensions.rs b/codex-rs/app-server/src/extensions.rs
-index cd975480ca56adb93cfca1f9bf921bc870a57295..a5e325ccad5dc0a522d2331d3d9ca345bd48f8bb 100644
+index f698a84a2b5523287450a2aab5f0ceeb520ee203..c05b1a68ae63ce2951b19b202d05dcb026d0f912 100644
 --- a/codex-rs/app-server/src/extensions.rs
 +++ b/codex-rs/app-server/src/extensions.rs
-@@ -92,6 +92,7 @@ pub(crate) fn thread_extensions(
+@@ -93,6 +93,7 @@ pub(crate) fn thread_extensions(
      }
      codex_history_notes_extension::install(&mut builder, auth_manager.clone());
      crate::install_agent_message_board(&mut builder, thread_manager.clone());
@@ -11,7 +11,7 @@ index cd975480ca56adb93cfca1f9bf921bc870a57295..a5e325ccad5dc0a522d2331d3d9ca345
          codex_goal_extension::install_with_backend(
              &mut builder,
 diff --git a/codex-rs/core/src/compact.rs b/codex-rs/core/src/compact.rs
-index 8e18f968727a02251c8bbbcfe4021b6ddfa1e2b8..87977e291afe122066a43ae1ec48b98f50f9acc1 100644
+index 9dfcc8fa54f909d6c1a830eefacbd3986f366676..9a47c115197c98063c8a6616d82dd8e59e89dd98 100644
 --- a/codex-rs/core/src/compact.rs
 +++ b/codex-rs/core/src/compact.rs
 @@ -23,6 +23,8 @@ use crate::hook_runtime::PostCompactHookOutcome;
@@ -23,7 +23,7 @@ index 8e18f968727a02251c8bbbcfe4021b6ddfa1e2b8..87977e291afe122066a43ae1ec48b98f
  use crate::responses_metadata::CodexResponsesMetadata;
  use crate::responses_metadata::CompactionTurnMetadata;
  use crate::responses_retry::ResponsesStreamRequest;
-@@ -485,6 +487,7 @@ async fn run_compact_task_inner_impl(
+@@ -486,6 +488,7 @@ async fn run_compact_task_inner_impl(
      let summary_text = format!("{SUMMARY_PREFIX}\n{summary_suffix}");
 
      let mut new_history = build_compacted_history(&history_snapshot, &summary_text);
@@ -82,7 +82,7 @@ index c1dde7d9d67c56b070e28448485c4afe392f849b..21b1bf6aa17c2403f5488872cfe493b4
  fn rewritten_output_preserves_harness_metadata() {
      let envelope = ResponseItemEnvelope {
 diff --git a/codex-rs/core/src/compact_remote_v2.rs b/codex-rs/core/src/compact_remote_v2.rs
-index 586a5cf0ab9af556fd6b511e8d0dfcfcf93876ed..09e7cf5862bb6b2e78a3f0c5dae9e19b2771aaba 100644
+index ab4c461d5e7d8ff842f2fc11454f9f3764c98f6f..310063ba6b9873a303f68c0e8c4c18db4315524e 100644
 --- a/codex-rs/core/src/compact_remote_v2.rs
 +++ b/codex-rs/core/src/compact_remote_v2.rs
 @@ -19,6 +19,7 @@ use crate::compact::CompactionAnalyticsAttempt;
@@ -94,10 +94,10 @@ index 586a5cf0ab9af556fd6b511e8d0dfcfcf93876ed..09e7cf5862bb6b2e78a3f0c5dae9e19b
  use crate::compact_model_fallback::record_model_fallback;
  use crate::compact_model_fallback::should_retry_with_current_model;
 diff --git a/codex-rs/core/src/compact_remote_v2_installation.rs b/codex-rs/core/src/compact_remote_v2_installation.rs
-index 82d842a5888af6ce31c188ce08ea2b89a7036c8e..865400d1ee53f23a9460227647b1e12f2d1585d8 100644
+index 562eb88a26ef08840d33330600a0526784e0fd23..99f5bdcc240d46a71e9c48046a1b6d0008f917a3 100644
 --- a/codex-rs/core/src/compact_remote_v2_installation.rs
 +++ b/codex-rs/core/src/compact_remote_v2_installation.rs
-@@ -227,18 +227,19 @@ async fn build_and_install_compaction(
+@@ -245,18 +245,19 @@ async fn build_and_install_compaction(
          },
          crate::session::file_audio::snapshot(sess).await.as_ref(),
      );
@@ -129,7 +129,7 @@ index 82d842a5888af6ce31c188ce08ea2b89a7036c8e..865400d1ee53f23a9460227647b1e12f
              previous_items,
              &mut compacted_history,
 diff --git a/codex-rs/core/src/context_manager/history.rs b/codex-rs/core/src/context_manager/history.rs
-index ce6cf69a31426ae95c311cb5b8dd3824cc748734..ed4dca5a4844c93f923cb823b022a686c9b0d043 100644
+index 54c0f888b12e133cc2f757b0888178daa0df3d14..f68d3740892686671a2c0d803de4321285726709 100644
 --- a/codex-rs/core/src/context_manager/history.rs
 +++ b/codex-rs/core/src/context_manager/history.rs
 @@ -841,6 +841,11 @@ impl ContextManager {
@@ -1190,10 +1190,10 @@ index 0000000000000000000000000000000000000000..ec21030fe941b331d166492ba9bc1c92
 +    assert!(!is_independent_thread_message(&message.item));
 +}
 diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
-index 4e2cbb14b5c1b1fbc4517a226b864cee838e774a..44702f724b8dbc3811c8fec559e9d42c2107db1b 100644
+index 449f1272e7130426e8a2cd2e87e072451c079900..177c701d338f070053f04a41d0e3bddbdd39a777 100644
 --- a/codex-rs/core/src/lib.rs
 +++ b/codex-rs/core/src/lib.rs
-@@ -102,6 +102,8 @@ pub use rollout_budget::RolloutBudget;
+@@ -103,6 +103,8 @@ pub use rollout_budget::RolloutBudget;
  pub use rollout_budget::RolloutBudgetReminder;
  mod agent_communication;
  pub use agent_communication::PendingAgentMessage;
@@ -1203,10 +1203,10 @@ index 4e2cbb14b5c1b1fbc4517a226b864cee838e774a..44702f724b8dbc3811c8fec559e9d42c
  mod code_mode_host;
  mod codex_delegate;
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index e6bb830f78aca28772bcd65a48ee515b6bf80adb..9e6fd708934212fa7219b386ce28a4c86fbd2604 100644
+index d829dbe7d3d37095df31382d755bf967d43fd08b..91605b2dbf7a5f5f56e8310dd8da1254a5a8a828 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -6159,6 +6159,7 @@ impl Session {
+@@ -6188,6 +6188,7 @@ impl Session {
              executor_hook_sources,
              mcp,
              required_mcp_servers: required_servers.to_vec(),
@@ -1215,7 +1215,7 @@ index e6bb830f78aca28772bcd65a48ee515b6bf80adb..9e6fd708934212fa7219b386ce28a4c8
              loaded_agents_md,
              context_transition: Default::default(),
 diff --git a/codex-rs/core/src/session/step_context.rs b/codex-rs/core/src/session/step_context.rs
-index 8a91805a6d6750490bc7e612ef9e35a6396ac02b..71f651a088fe7e1bc667f0b18545d42a39fa215b 100644
+index 05f9fedd9ad53264144a270a6d369c72c679d551..89982da20e0cb8214eecb38cf0ad17e9081b5a0c 100644
 --- a/codex-rs/core/src/session/step_context.rs
 +++ b/codex-rs/core/src/session/step_context.rs
 @@ -22,8 +22,7 @@ use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
@@ -1228,7 +1228,7 @@ index 8a91805a6d6750490bc7e612ef9e35a6396ac02b..71f651a088fe7e1bc667f0b18545d42a
  use codex_protocol::items::ModelInvocationContext;
  use codex_protocol::openai_models::PersistentTurnBudget;
  use codex_protocol::openai_models::ReasoningEffort;
-@@ -81,6 +80,8 @@ pub(crate) struct StepContext {
+@@ -83,6 +82,8 @@ pub(crate) struct StepContext {
      /// A model reroute preserves these names when it rebuilds the step so steering input does not
      /// lose a server that was not required by the original turn input.
      pub(crate) required_mcp_servers: Vec<String>,
@@ -1238,10 +1238,10 @@ index 8a91805a6d6750490bc7e612ef9e35a6396ac02b..71f651a088fe7e1bc667f0b18545d42a
      pub(crate) tool_router: Arc<ToolRouter>,
      /// The canonical AGENTS.md value observed with this environment snapshot.
 diff --git a/codex-rs/core/src/session/tests.rs b/codex-rs/core/src/session/tests.rs
-index 4197972a6ab55b6a2e29aa8499ea584401a8a813..41615e1ff8666e64a1eb2ee67538c13a6fc7e4a1 100644
+index 93a42fd121cdeb8fb414ddb865b276ae67474940..bd05b627b0fb9f1ea1f10871409b366c18c5ed2e 100644
 --- a/codex-rs/core/src/session/tests.rs
 +++ b/codex-rs/core/src/session/tests.rs
-@@ -347,6 +347,7 @@ impl StepContext {
+@@ -352,6 +352,7 @@ impl StepContext {
                  &turn.config,
              ))),
              required_mcp_servers: Vec::new(),

@@ -233,10 +233,10 @@ index 49eaec1cb59fb59f11d9837ed67f262efc2f9f79..7d07b3bea8f11f72243bbb37e471b634
              environments: vec![TurnEnvironmentState::Ready(primary.clone())],
              ..Default::default()
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 9c4cf5fa4a8366cc9eaad76cc9db9fa28e7d08a3..c855f57382d664dc0fea9147356af76315e5a3cf 100644
+index 9f20787637f2670a09a1e6f540c2d29857710774..29e5f4f23e7757752768eac1e289221a74c983ef 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -757,6 +757,14 @@ impl InitialTurnEnvironmentRecovery {
+@@ -788,6 +788,14 @@ impl InitialTurnEnvironmentRecovery {
          &self.revoked
      }
 

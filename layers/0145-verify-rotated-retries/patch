@@ -58,10 +58,10 @@ index aa49b4e9d6d724ffe583f49fd9dad7c479b71b9d..d0ae698b54aa951994ac61d4f89a45c2
          repair_compatibility_history_before_access(&store, child_thread_id, child_path.as_path())
              .await
 diff --git a/codex-rs/thread-store/src/local/model_context_tests.rs b/codex-rs/thread-store/src/local/model_context_tests.rs
-index 76131e0d3abdae49d780f4875bb6e16d7bb5559c..05209f864d8bb00a76716d297c8dc337799048e2 100644
+index 92b7606b9f912f9833a18f4dedb0fe3ba0576dab..742c0a4da4867f4eae456bc2dc5e3fdf3854e0af 100644
 --- a/codex-rs/thread-store/src/local/model_context_tests.rs
 +++ b/codex-rs/thread-store/src/local/model_context_tests.rs
-@@ -346,15 +346,16 @@ async fn active_scan_limit_yields_to_unmarked_paginated_compatibility_reader() {
+@@ -352,15 +352,16 @@ async fn active_scan_limit_yields_to_unmarked_paginated_compatibility_reader() {
              .expect("yield to compatibility reader")
              .is_none()
      );
@@ -80,7 +80,7 @@ index 76131e0d3abdae49d780f4875bb6e16d7bb5559c..05209f864d8bb00a76716d297c8dc337
      let actual = store
          .load_latest_model_context(LoadThreadHistoryParams {
              thread_id,
-@@ -407,7 +408,17 @@ async fn assert_certified_active_checkpoint_skips_predecessor(compressed: bool)
+@@ -413,7 +414,17 @@ async fn assert_certified_active_checkpoint_skips_predecessor(compressed: bool)
      let compressed_bytes = compressed.then(|| compress_fixture(&path));
      let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
 
@@ -99,7 +99,7 @@ index 76131e0d3abdae49d780f4875bb6e16d7bb5559c..05209f864d8bb00a76716d297c8dc337
          .await
          .expect("repair preflight must also avoid ancestors");
      let snapshot = access
-@@ -431,7 +442,7 @@ async fn assert_certified_active_checkpoint_skips_predecessor(compressed: bool)
+@@ -437,7 +448,7 @@ async fn assert_certified_active_checkpoint_skips_predecessor(compressed: bool)
              if compacted.message == "active checkpoint"
                  && compacted.segment_state_checkpoint.is_some()
      ));
@@ -108,7 +108,7 @@ index 76131e0d3abdae49d780f4875bb6e16d7bb5559c..05209f864d8bb00a76716d297c8dc337
          .await
          .expect_err("complete history still requires the predecessor");
      if let Some(bytes) = compressed_bytes {
-@@ -1375,7 +1386,7 @@ async fn unmarked_active_compaction_uses_compatibility_lineage() {
+@@ -1381,7 +1392,7 @@ async fn unmarked_active_compaction_uses_compatibility_lineage() {
      let session_meta = codex_rollout::read_session_meta_line(&path)
          .await
          .expect("read active metadata");
@@ -117,7 +117,7 @@ index 76131e0d3abdae49d780f4875bb6e16d7bb5559c..05209f864d8bb00a76716d297c8dc337
          store
              .resolve_rollout_lineage(thread_id)
              .await
-@@ -1390,6 +1401,7 @@ async fn unmarked_active_compaction_uses_compatibility_lineage() {
+@@ -1396,6 +1407,7 @@ async fn unmarked_active_compaction_uses_compatibility_lineage() {
              .expect("scan active rollout")
              .is_none()
      );
@@ -125,7 +125,7 @@ index 76131e0d3abdae49d780f4875bb6e16d7bb5559c..05209f864d8bb00a76716d297c8dc337
      let actual = store
          .load_latest_model_context(LoadThreadHistoryParams {
              thread_id,
-@@ -1871,7 +1883,7 @@ async fn same_thread_fork_fast_path_rejects_invalid_native_byte_cutoffs() {
+@@ -2020,7 +2032,7 @@ async fn same_thread_fork_fast_path_rejects_invalid_native_byte_cutoffs() {
  }
 
  #[tokio::test]
@@ -134,7 +134,7 @@ index 76131e0d3abdae49d780f4875bb6e16d7bb5559c..05209f864d8bb00a76716d297c8dc337
      for compressed in [false, true] {
          let home = TempDir::new().expect("temp dir");
          let (thread_id, predecessor, active, history_base) =
-@@ -1902,9 +1914,26 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
+@@ -2051,9 +2063,26 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
                      /*include_full_history*/ true
                  )
                  .await
@@ -162,7 +162,7 @@ index 76131e0d3abdae49d780f4875bb6e16d7bb5559c..05209f864d8bb00a76716d297c8dc337
          let (lineage, _) = store
              .resolve_rollout_lineage_for_reference_reserved(
                  thread_id,
-@@ -1914,7 +1943,7 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
+@@ -2063,7 +2092,7 @@ async fn same_thread_fork_fast_path_defers_stabilized_offsets_to_compatibility()
                  /*original*/ None,
              )
              .await
@@ -172,10 +172,10 @@ index 76131e0d3abdae49d780f4875bb6e16d7bb5559c..05209f864d8bb00a76716d297c8dc337
              lineage.segments()[0].jsonl_end_byte_offset,
              Some(history_base.end_byte_offset)
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
-index d5d06b844ecf8c11c29241b4c4bb77b04217881c..98807187368de21056e0405c4f8333a31a6aa894 100644
+index 5e507b0653b801a4e2634d040cfd0a7ba260226c..42a0a327ae512750f58cd908d62298f010144c76 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
-@@ -886,8 +886,8 @@ impl LocalThreadStore {
+@@ -887,8 +887,8 @@ impl LocalThreadStore {
                  )
              })?;
              if segment.jsonl_end_byte_offset.is_some() && end != 0 && !prefix.ends_with(b"\n") {
@@ -187,7 +187,7 @@ index d5d06b844ecf8c11c29241b4c4bb77b04217881c..98807187368de21056e0405c4f8333a3
              }
              let parsed =
 diff --git a/codex-rs/thread-store/src/local/rollout_lineage_tests.rs b/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
-index 5aea2d83457686fe627135080813024cbdd9457b..48accaaee3e83f21a71e89a48f81ae1c6815a9f1 100644
+index 0e847031521b6d5245d87e6047a7ed2e854131ab..add694cab817c62169fa8bc0e1457d3ed8d7fb01 100644
 --- a/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
 +++ b/codex-rs/thread-store/src/local/rollout_lineage_tests.rs
 @@ -1765,16 +1765,20 @@ async fn normalizes_rollout_references_and_same_thread_rotations() {
@@ -243,10 +243,10 @@ index 78a6a2405e5e3d4f9b58fa83d6d3a1eb754606ff..35b459accfc81775fd76fb9daae45309
                  thread_id,
                  path,
 diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-index 3cb1ba897f7633ceecc4cf74f96d4e672c8e791f..3cdc580fdc6cd519c60ba870486a3593346eb475 100644
+index 8412240b4577c4442d601269af8f5eff36c9e23a..557f05e895ccea6bffbf0cd6acdd813d6f363275 100644
 --- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
 +++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
-@@ -12347,24 +12347,9 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
+@@ -12376,24 +12376,9 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
              time_to_first_token_ms: None,
          })),
      ];
@@ -273,7 +273,7 @@ index 3cb1ba897f7633ceecc4cf74f96d4e672c8e791f..3cdc580fdc6cd519c60ba870486a3593
      let cutoff = history_position(&snapshot, snapshot_id, /*end_ordinal_exclusive*/ 6);
      write_rollout_with_end(
          &rollout_path(home.path(), child_id),
-@@ -12600,17 +12585,48 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
+@@ -12629,17 +12614,48 @@ async fn timeline_reads_unprojected_native_snapshot_and_keeps_first_item_ordinal
          .rebuild_history_projection(child_id)
          .await
          .expect("restore complete realtime projection");
@@ -333,7 +333,7 @@ index 3cb1ba897f7633ceecc4cf74f96d4e672c8e791f..3cdc580fdc6cd519c60ba870486a3593
      assert_eq!(rebuilt.items, page.items);
      assert_eq!(
          rebuilt.active_realtime_session_at_page_start,
-@@ -14838,13 +14854,16 @@ async fn child_source_snapshot_reuses_directory_selection_until_rename_or_replac
+@@ -14867,13 +14883,16 @@ async fn child_source_snapshot_reuses_directory_selection_until_rename_or_replac
      );
      let first = fixture.store.list_turns(turns.clone()).await.unwrap();
      assert_eq!(turn_ids(&first), ["latest", "split"]);

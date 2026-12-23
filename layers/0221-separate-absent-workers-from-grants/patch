@@ -1,8 +1,8 @@
 diff --git a/codex-rs/core/src/environment_selection.rs b/codex-rs/core/src/environment_selection.rs
-index 43bbc7a87885c25a4479806fab0ab70ebdfc468c..b54213bd9b6e1ce1627eb2c9e7e98ea4ca42e8dd 100644
+index 0e31345184495940984168c002144a424b3476e7..3987eac7fba584813ea22a154b9315b5e6adb892 100644
 --- a/codex-rs/core/src/environment_selection.rs
 +++ b/codex-rs/core/src/environment_selection.rs
-@@ -508,6 +508,30 @@ impl DefaultSecondaryEnvironment {
+@@ -539,6 +539,30 @@ impl DefaultSecondaryEnvironment {
              && self.matches_saved_selection(selection)
      }
 
@@ -46,10 +46,10 @@ index ab584175174e130ea644bb714015dae7a8d041af..901f5bbc4abde73215ba43237fa492d1
              history_mode: Some(turn.history_mode),
              session_source: Some(session.session_source().await),
 diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
-index 08c7834dbeffe017e41d6a630865a4b3b24f3c6b..9e9d1a9a90e5648a28e85ee976bd991d9cd520c6 100644
+index e9d02fc2e7e60d37c5d6af48204323117179f4b0..a8f6585a09ae2d22c9ec06da661ad7261156aa5b 100644
 --- a/codex-rs/core/src/session/mod.rs
 +++ b/codex-rs/core/src/session/mod.rs
-@@ -379,6 +379,10 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
+@@ -381,6 +381,10 @@ pub(crate) use thread_settings::applied_event as thread_settings_applied_event;
  #[cfg(test)]
  mod rollout_reconstruction_tests;
 
@@ -60,7 +60,7 @@ index 08c7834dbeffe017e41d6a630865a4b3b24f3c6b..9e9d1a9a90e5648a28e85ee976bd991d
  const ROOT_AGENT_PROMPT_FALLBACK: &str = include_str!("../../root_agent_prompt.md");
  const ROOT_AGENT_SUPERVISOR_PROMPT_FALLBACK: &str =
      include_str!("../../root_agent_supervisor_prompt.md");
-@@ -1230,6 +1234,31 @@ impl Session {
+@@ -1233,6 +1237,31 @@ impl Session {
              .get::<codex_extension_api::SessionIsolation>()
              .map(|policy| *policy)
              .unwrap_or_default();
@@ -92,7 +92,7 @@ index 08c7834dbeffe017e41d6a630865a4b3b24f3c6b..9e9d1a9a90e5648a28e85ee976bd991d
          if let Some(environments) = &mut inherited_environments {
              environments.remove_initial_recovery_for_child(&mut environment_requests);
          }
-@@ -1645,6 +1674,8 @@ impl Session {
+@@ -1648,6 +1677,8 @@ impl Session {
          {
              session_configuration.default_secondary_environments =
                  environments.child_default_secondaries(&environment_manager);
@@ -101,7 +101,7 @@ index 08c7834dbeffe017e41d6a630865a4b3b24f3c6b..9e9d1a9a90e5648a28e85ee976bd991d
          }
          session_configuration
              .validate(&environment_selections)
-@@ -3627,6 +3658,36 @@ impl Session {
+@@ -3646,6 +3677,36 @@ impl Session {
          state.session_configuration.environments.clone()
      }
 
