@@ -12,8 +12,12 @@ use codex_rollout::UNAVAILABLE_IMAGE_TEXT;
 
 use super::super::LocalThreadStore;
 use super::super::rollout_image_hydration::hydrate_source;
+use super::super::rollout_lineage::HistoryPageWalk;
 use super::super::rollout_lineage::RolloutLineage;
+use super::super::rollout_lineage::WalkStep;
 use super::thread_history_error;
+use crate::StoredThreadItem;
+use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 
 /// Controls image loading for a local history read.
@@ -39,6 +43,21 @@ impl ImageHydration {
     }
 }
 
+/// A later update can replace an item's payload after rotation. Its images
+/// belong to the source of that update, not to the turn's opening segment.
+pub(super) async fn hydrate_stored_items<'a>(
+    store: &LocalThreadStore,
+    lineage: &RolloutLineage,
+    items: impl IntoIterator<Item = &'a mut StoredThreadItem>,
+    images: ImageHydration,
+) -> ThreadStoreResult<()> {
+    let payloads = items
+        .into_iter()
+        .map(|item| (Some(item.updated_at_ordinal), &mut item.payload))
+        .collect::<Vec<_>>();
+    hydrate_projected_payloads(store, lineage, payloads, images).await
+}
+
 /// Batches typed references by segment so each distinct blob is read once per source.
 pub(super) async fn hydrate_projected_payloads<'a>(
     store: &LocalThreadStore,
@@ -46,22 +65,62 @@ pub(super) async fn hydrate_projected_payloads<'a>(
     items: impl IntoIterator<Item = (Option<u64>, &'a mut ThreadItemPayload)>,
     images: ImageHydration,
 ) -> ThreadStoreResult<()> {
-    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    let mut references = Vec::new();
     for (ordinal, item) in items {
-        if images == ImageHydration::DeferDisplay
+        let defer = images == ImageHydration::DeferDisplay
             && matches!(
                 item,
                 ThreadItemPayload::UserMessage { .. } | ThreadItemPayload::ImageGeneration(_)
-            )
-        {
+            );
+        let mut fields = Vec::new();
+        visit_projected_images(item, images, &mut RolloutImageFields::Collect(&mut fields));
+        if defer {
             // Reject malformed private references even when the bytes will be read later.
-            let mut fields = Vec::new();
-            visit_projected_images(item, images, &mut RolloutImageFields::Collect(&mut fields));
             for field in fields {
                 field.digest().map_err(thread_history_error)?;
             }
             continue;
         }
+        if fields.iter().any(|field| field.is_reference()) {
+            references.push((ordinal, item));
+        }
+    }
+    if references.is_empty() {
+        return Ok(());
+    }
+
+    // A certified projection represents every physical range by one synthetic
+    // root. Resolve only through the oldest requested image before reading blobs.
+    let resolved;
+    let lineage = if let [root] = lineage.segments()
+        && root.physical_size.is_none()
+        && root.start_ordinal() == 0
+        && let Some(oldest) = references.iter().filter_map(|(ordinal, _)| *ordinal).min()
+    {
+        let mut walk = HistoryPageWalk::new(store, root.thread_id()).await?;
+        if walk.root_rollout_id() != lineage.root_rollout_id()
+            || walk.root_path() != lineage.leaf_path()
+        {
+            return Err(ThreadStoreError::Conflict {
+                message: "selected rollout changed while loading images".to_string(),
+            });
+        }
+        resolved = loop {
+            match walk.next_older().await? {
+                WalkStep::FullResolution => break walk.resolve_full().await?,
+                WalkStep::End => break walk.into_lineage(),
+                WalkStep::Segment if walk.current().start_ordinal() <= oldest => {
+                    break walk.into_lineage();
+                }
+                WalkStep::Segment => {}
+            }
+        };
+        &resolved
+    } else {
+        lineage
+    };
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for (ordinal, item) in references {
         let segment = ordinal.and_then(|ordinal| lineage.segment_index_for_ordinal(ordinal));
         groups.entry(segment).or_default().push(item);
     }

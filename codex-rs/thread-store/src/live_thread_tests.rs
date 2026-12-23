@@ -388,6 +388,7 @@ fn create_thread_params(thread_id: ThreadId) -> CreateThreadParams {
             cwd: None,
             model_provider: "test-provider".to_string(),
             memory_mode: ThreadMemoryMode::Enabled,
+            rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
         },
     }
 }

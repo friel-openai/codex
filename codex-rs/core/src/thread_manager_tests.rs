@@ -5707,6 +5707,7 @@ fn legacy_agent_message_phase_determines_turn_completion() {
                 memory_citation: None,
                 delivery: None,
                 questions: None,
+                file_environment: None,
             })),
         ]);
 

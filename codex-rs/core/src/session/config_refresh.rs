@@ -298,7 +298,7 @@ impl Session {
             let current = &state.session_configuration.original_config_do_not_use;
             if let Some(desktop) = desktop {
                 let session = &state.session_configuration;
-                if state.shutting_down
+                if self.shutting_down.is_cancelled()
                     || session.parent_thread_id.is_some()
                     || !Arc::ptr_eq(current, &desktop.owner)
                     || session.thread_settings_snapshot(&session.environments) != desktop.settings

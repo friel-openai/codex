@@ -504,6 +504,96 @@ async fn source_full_turn_batch_rejects_missing_predecessor() {
 }
 
 #[tokio::test]
+async fn source_pages_only_resolve_images_from_the_rollout_envelope()
+-> Result<(), Box<dyn std::error::Error>> {
+    let image = "data:image/png;base64,c2NyZWVuc2hvdA==";
+    for envelope in [true, false] {
+        let (home, store, id, root, _) = source_item_race_fixture().await;
+        let reference = crate::local::test_support::store_image(
+            home.path(),
+            RolloutImageOwner::new(id.into(), id),
+            image,
+        )
+        .await;
+        let RolloutItem::EventMsg {
+            event: EventMsg::ItemCompleted(mut event),
+            ..
+        } = timeline_user_item(id, "turn", "existing", "")
+        else {
+            unreachable!();
+        };
+        let codex_protocol::items::TurnItem::UserMessage(message) = &mut event.item else {
+            unreachable!();
+        };
+        message.content = vec![
+            UserInput::Image {
+                image: ImageReference::Inline { url: reference },
+                detail: None,
+            }
+            .into_core(),
+        ];
+        let line = RolloutLine {
+            timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+            ordinal: Some(10),
+            item: RolloutItem::EventMsg(EventMsg::ItemCompleted(event)),
+        };
+        let encoded = codex_rollout::encode_rollout_line(&line)?;
+        let expected = if envelope {
+            image.to_string()
+        } else {
+            // The encoder's compatibility image is also the decoder's safe
+            // replacement for a raw token, even when the digest exists.
+            let value: serde_json::Value = serde_json::from_str(&encoded)?;
+            let pointer = value["images"][0]["pointer"].as_str().unwrap();
+            let fallback = value.pointer(pointer).unwrap().as_str().unwrap();
+            assert_ne!(fallback, image);
+            fallback.to_string()
+        };
+        let record = if envelope {
+            encoded
+        } else {
+            serde_json::to_string(&line)?
+        };
+        writeln!(fs::OpenOptions::new().append(true).open(&root)?, "{record}")?;
+        let page = super::source_backed_items(
+            &store,
+            &item_params(id, Some("turn"), None, 1, SortDirection::Asc),
+        )
+        .await?
+        .expect("uncertified item page");
+        let summary = super::source_backed_turns(
+            &store,
+            &turn_params(
+                id,
+                None,
+                1,
+                SortDirection::Desc,
+                StoredTurnItemsView::Summary,
+            ),
+            super::TurnReadOptions::default(),
+        )
+        .await?
+        .expect("uncertified summary");
+        assert_eq!(item_ids(&page), ["existing"]);
+        assert_eq!(page.items[0].updated_at_ordinal, 10);
+        assert_eq!(summary.turns[0].items, page.items);
+        let ThreadItemPayload::UserMessage { content, .. } = &page.items[0].payload else {
+            unreachable!();
+        };
+        assert_eq!(
+            content,
+            &[UserInput::Image {
+                image: ImageReference::Inline {
+                    url: expected.into()
+                },
+                detail: None,
+            }]
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn oversized_source_turn_can_page_updates_and_display_a_summary() {
     let (_home, store, thread_id, root, _) = source_item_race_fixture().await;
     for i in 0..5 {
@@ -705,7 +795,7 @@ async fn complete_fork_reads_a_turn_larger_than_the_production_budget() {
     for (index, item) in items.items.iter().skip(1).enumerate() {
         assert_eq!(item.item_id, format!("large-{index}"));
         assert!(
-            std::str::from_utf8(&item.item_json)
+            serde_json::to_string(&item.payload)
                 .unwrap()
                 .contains(&large)
         );
@@ -7893,7 +7983,7 @@ async fn same_path_rotation_rebuilds_when_former_root_cutoff_changes() {
 async fn same_path_root_rewrite_does_not_masquerade_as_rotation() {
     use std::io::Read;
 
-    let (home, store, thread_id, root, ancestors) =
+    let (_home, store, thread_id, root, ancestors) =
         persistent_source_scan_fixture_with_segments(4, Some(SegmentId::new()), None).await;
     let (_, original) = uncertified_items::indexed_sources(&store, thread_id)
         .await
@@ -9298,7 +9388,7 @@ async fn deferred_compressed_compacted_predecessor_preserves_late_items_and_curs
         .await
         .unwrap();
     assert_eq!(item_ids(&second), ["shared"]);
-    let item: serde_json::Value = serde_json::from_slice(&second.items[0].item_json).unwrap();
+    let item = serde_json::to_value(&second.items[0].payload).unwrap();
     assert_eq!(item["content"][0]["text"], "updated");
     assert_eq!(second.items[0].updated_at_ordinal, 6);
     let (_, cursor) = store.resume_backwards_cursors(thread_id).await.unwrap();
@@ -9642,7 +9732,7 @@ async fn source_item_page_never_serves_stale_data_after_destructive_change() {
             );
         } else if let Ok(page) = outcome {
             assert_eq!(item_ids(&page), ["existing"]);
-            let item: serde_json::Value = serde_json::from_slice(&page.items[0].item_json).unwrap();
+            let item = serde_json::to_value(&page.items[0].payload).unwrap();
             assert_eq!(
                 item["content"][0]["text"], "new",
                 "{change} must not return stale content"
@@ -10561,6 +10651,7 @@ async fn certified_split_fixture(
         include_grandparent_checkpoint,
         include_parent_in_staging,
         false,
+        None,
     )
     .await
 }
@@ -10569,6 +10660,7 @@ async fn certified_split_fixture_with_extra(
     include_grandparent_checkpoint: bool,
     include_parent_in_staging: bool,
     include_extra_in_staging: bool,
+    parent_image: Option<&str>,
 ) -> (
     TempDir,
     LocalThreadStore,
@@ -10606,6 +10698,23 @@ async fn certified_split_fixture_with_extra(
         insert_item(db, staging, "split", "extra-item", 6).await;
     }
     insert_item(db, staging, "split", "child-item", 9).await;
+    if let Some(image) = parent_image {
+        let reference = crate::local::test_support::store_image(
+            home.path(),
+            RolloutImageOwner::new(parent.into(), parent),
+            image,
+        )
+        .await;
+        sqlx::query(
+            "UPDATE thread_items SET item_json = json_insert(item_json, '$.content[#]', json_object('type', 'image', 'url', ?)) WHERE thread_id IN (?, ?) AND item_id = 'parent-item'",
+        )
+        .bind(reference.as_ref())
+        .bind(parent.to_string())
+        .bind(staging.to_string())
+        .execute(db)
+        .await
+        .unwrap();
+    }
     for (id, path) in [
         (grandparent, &grandparent_path),
         (parent, &parent_path),
@@ -10642,7 +10751,7 @@ async fn certified_split_fixture_with_extra(
 #[tokio::test]
 async fn certified_multi_owner_item_page_rejects_unmatched_root_row() {
     let (_home, store, child_id, _parent, _grandparent) =
-        certified_split_fixture_with_extra(true, true, true).await;
+        certified_split_fixture_with_extra(true, true, true, None).await;
     let params = item_params(child_id, Some("split"), None, 10, SortDirection::Desc);
     assert!(
         super::super::segment_paging::page_certified_item_rows(&store, &params)
@@ -10650,6 +10759,27 @@ async fn certified_multi_owner_item_page_rejects_unmatched_root_row() {
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn certified_multi_owner_page_loads_images_from_the_parent() {
+    let image = "data:image/png;base64,c2NyZWVuc2hvdA==";
+    let (_home, store, child, _, _) =
+        certified_split_fixture_with_extra(true, true, false, Some(image)).await;
+    let params = item_params(child, Some("split"), None, 10, SortDirection::Asc);
+    assert!(matches!(
+        page_certified_item_rows(&store, &params).await.unwrap(),
+        Some(LazyPage::Page(_, _))
+    ));
+    let page = store.list_items(params).await.unwrap();
+    assert_eq!(item_ids(&page), ["parent-item", "child-item"]);
+    let ThreadItemPayload::UserMessage { content, .. } = &page.items[0].payload else {
+        panic!("expected a user message");
+    };
+    assert!(matches!(
+        &content[1],
+        UserInput::Image { image: ImageReference::Inline { url }, .. } if url.as_ref() == image
+    ));
 }
 
 #[cfg(target_os = "linux")]
@@ -11674,6 +11804,7 @@ async fn descending_turns_include_uncertified_aggregate_projection_across_rotati
             item: TurnItem::AgentMessage(AgentMessageItem {
                 moderation: None,
                 id: "agent-5".to_string(),
+                file_environment: None,
                 content: vec![AgentMessageContent::Text {
                     text: text.to_string(),
                 }],
@@ -11816,7 +11947,11 @@ async fn descending_turns_include_uncertified_aggregate_projection_across_rotati
             .collect::<Vec<_>>(),
         ["user-5", "agent-5"]
     );
-    assert!(String::from_utf8_lossy(&summary.turns[0].items[1].item_json).contains("late answer"));
+    assert!(
+        serde_json::to_string(&summary.turns[0].items[1].payload)
+            .unwrap()
+            .contains("late answer")
+    );
     assert_eq!(summary.turns[0].items[1].updated_at_ordinal, 3705);
     let summary_older = store
         .list_turns(turn_params(
@@ -18709,7 +18844,12 @@ async fn lineage_reads_nested_forks() -> Result<(), Box<dyn std::error::Error>> 
             SortDirection::Asc,
         ))
         .await?;
-    assert_eq!(inherited.items, [with_image]);
+    assert_eq!(inherited.items, std::slice::from_ref(&with_image));
+    let lookup = item_lookup_params(child_id, "shared", &["before-fork"]);
+    let single = store
+        .list_items_with_images(lookup.clone(), ImageHydration::Single(1))
+        .await?;
+    assert_eq!(single.items, [with_image]);
 
     let image_db = store
         .config
@@ -18719,10 +18859,22 @@ async fn lineage_reads_nested_forks() -> Result<(), Box<dyn std::error::Error>> 
     sqlx::query("DELETE FROM image_owners")
         .execute(&image_db)
         .await?;
+    let deferred = before_fork(UserInput::Image {
+        image: ImageReference::Inline { url: reference },
+        detail: None,
+    });
+    for images in [ImageHydration::DeferDisplay, ImageHydration::Single(0)] {
+        let page = store.list_items_with_images(lookup.clone(), images).await?;
+        assert_eq!(page.items, std::slice::from_ref(&deferred));
+    }
     let missing = before_fork(UserInput::Text {
         text: String::from(UNAVAILABLE_IMAGE_TEXT),
         text_elements: Vec::new(),
     });
+    let eager = store.list_items(lookup.clone()).await?;
+    assert_eq!(eager.items, [missing]);
+    // No checkpoint authenticates these SQL-only fixtures. The canonical
+    // timeline contains only session headers and shutdown records.
     let timeline = store
         .list_timeline(ListTimelineParams {
             thread_id: child_id,
@@ -18730,11 +18882,7 @@ async fn lineage_reads_nested_forks() -> Result<(), Box<dyn std::error::Error>> 
             page_size: 20,
         })
         .await?;
-    assert!(timeline.items.contains(&ThreadTimelineEntry::Item {
-        position: 3,
-        turn_id: "shared".to_string(),
-        item: Box::new(ThreadItem::untimed(missing.payload)),
-    }));
+    assert_eq!(timeline.items, Vec::new());
 
     let ascending_page = store
         .list_turns(turn_params(
@@ -18746,6 +18894,52 @@ async fn lineage_reads_nested_forks() -> Result<(), Box<dyn std::error::Error>> 
         ))
         .await?;
     assert_eq!(turn_ids(&ascending_page), vec!["root", "shared"]);
+
+    // The same digest is available to the middle thread. The parent row
+    // cannot claim an update inside that thread's range after the fork.
+    crate::local::test_support::store_image(
+        home.path(),
+        RolloutImageOwner::new(middle_id.into(), middle_id),
+        image,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE thread_items SET updated_at_ordinal = 5 WHERE thread_id = ? AND item_id = 'before-fork'",
+    )
+    .bind(root_id.to_string())
+    .execute(db)
+    .await?;
+    let assert_outside_owner = |err| {
+        assert!(matches!(
+            err,
+            ThreadStoreError::Conflict { message }
+                if message == "projected item update is outside its owner's selected history"
+        ));
+    };
+    for images in [ImageHydration::Single(1), ImageHydration::DeferDisplay] {
+        let err = store
+            .list_items_with_images(lookup.clone(), images)
+            .await
+            .unwrap_err();
+        assert_outside_owner(err);
+    }
+    let err = store
+        .list_turns(turn_params(
+            child_id,
+            None,
+            2,
+            SortDirection::Asc,
+            StoredTurnItemsView::Summary,
+        ))
+        .await
+        .unwrap_err();
+    assert_outside_owner(err);
+    sqlx::query(
+        "UPDATE thread_items SET updated_at_ordinal = 3 WHERE thread_id = ? AND item_id = 'before-fork'",
+    )
+    .bind(root_id.to_string())
+    .execute(db)
+    .await?;
 
     let mut held_connections = Vec::new();
     for _ in 0..4 {
@@ -18786,6 +18980,128 @@ async fn lineage_reads_nested_forks() -> Result<(), Box<dyn std::error::Error>> 
         .await?;
     let head = store.read_history_head(child_id).await?;
     assert_eq!(head.items_backwards_cursor, inherited.backwards_cursor);
+    Ok(())
+}
+
+#[tokio::test]
+async fn projected_image_can_be_updated_across_same_owner_rotation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (home, store, id, _, _) = source_item_race_fixture().await;
+    let (graph, _) = uncertified_items::indexed_sources(&store, id)
+        .await?
+        .expect("segmented history");
+    let predecessor = &graph.lineage.segments()[0];
+    assert_ne!(predecessor.rollout_id(), id);
+    let image = "data:image/png;base64,c2NyZWVuc2hvdA==";
+    let reference = crate::local::test_support::store_image(
+        home.path(),
+        RolloutImageOwner::new(id.into(), id),
+        image,
+    )
+    .await;
+    let db = history_db(&store).await;
+    insert_item(db, predecessor.rollout_id(), "turn", "rotated", 3).await;
+    sqlx::query(
+        "UPDATE thread_items SET updated_at_ordinal = 8, item_json = json_insert(item_json, '$.content[#]', json_object('type', 'image', 'url', ?)) WHERE thread_id = ? AND item_id = 'rotated'",
+    )
+    .bind(reference.as_ref())
+    .bind(predecessor.rollout_id().to_string())
+    .execute(db)
+    .await?;
+    let params = item_lookup_params(id, "turn", &["rotated"]);
+    let rows = super::page_item_rows(db, &graph.lineage, &params).await?;
+    let page =
+        super::items_from_page(&store, &graph.lineage, rows, ImageHydration::Single(1)).await?;
+    assert_eq!(item_ids(&page), ["rotated"]);
+    let ThreadItemPayload::UserMessage { content, .. } = &page.items[0].payload else {
+        unreachable!();
+    };
+    assert!(matches!(
+        &content[1],
+        UserInput::Image { image: ImageReference::Inline { url }, .. } if url.as_ref() == image
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn inherited_timeline_image_requires_the_parent_owner()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (home, store, child) = store_with_mode(ThreadHistoryMode::Paginated).await;
+    let parent = ThreadId::new();
+    let parent_path = rollout_path(home.path(), parent);
+    let image = "data:image/png;base64,c2NyZWVuc2hvdA==";
+    let reference = crate::local::test_support::store_image(
+        home.path(),
+        RolloutImageOwner::new(parent.into(), parent),
+        image,
+    )
+    .await;
+    let message = |attachment: UserInput| codex_protocol::protocol::ItemCompletedEvent {
+        thread_id: parent,
+        turn_id: "shared".to_string(),
+        content_token_count: None,
+        item: codex_protocol::items::TurnItem::UserMessage(
+            codex_protocol::items::UserMessageItem {
+                id: "before-fork".to_string(),
+                client_id: None,
+                content: vec![attachment.into_core()],
+            },
+        ),
+        started_at_ms: Some(10),
+        completed_at_ms: 11,
+    };
+    let attachment = |url| UserInput::Image {
+        image: ImageReference::Inline { url },
+        detail: None,
+    };
+    write_rollout(&parent_path, parent, None);
+    append_timeline_record(
+        &parent_path,
+        1,
+        RolloutItem::EventMsg(EventMsg::ItemCompleted(message(attachment(reference)))),
+    );
+    write_rollout(
+        &rollout_path(home.path(), child),
+        child,
+        Some(history_position(&parent_path, parent, 2)),
+    );
+    let read = || {
+        store.list_timeline(ListTimelineParams {
+            thread_id: child,
+            cursor: None,
+            page_size: 10,
+        })
+    };
+    let expected = |input| ThreadTimelineEntry::Item {
+        position: 1,
+        turn_id: "shared".to_string(),
+        item: Box::new(ThreadItem::from(&message(input))),
+    };
+    assert_eq!(
+        read().await?.items,
+        [expected(attachment(Arc::from(image)))]
+    );
+
+    // Identical bytes still exist, but only the child owns them now.
+    let db = store
+        .config
+        .sqlite
+        .open_read_write_pool(&codex_rollout::image_db_path(home.path()))
+        .await?;
+    sqlx::query("DELETE FROM image_owners").execute(&db).await?;
+    crate::local::test_support::store_image(
+        home.path(),
+        RolloutImageOwner::new(child.into(), child),
+        image,
+    )
+    .await;
+    assert_eq!(
+        read().await?.items,
+        [expected(UserInput::Text {
+            text: UNAVAILABLE_IMAGE_TEXT.to_string(),
+            text_elements: Vec::new(),
+        })]
+    );
     Ok(())
 }
 
@@ -19114,17 +19430,15 @@ fn append_timeline_record(path: &std::path::Path, ordinal: u64, item: RolloutIte
         .append(true)
         .open(path)
         .expect("open timeline fixture");
-    writeln!(
-        file,
-        "{}",
-        serde_json::to_string(&RolloutLine {
-            timestamp: "2026-07-16T00:00:00.000Z".to_string(),
-            ordinal: Some(ordinal),
-            item,
-        })
-        .expect("encode timeline record")
-    )
-    .expect("append timeline record");
+    let mut line = RolloutLine {
+        timestamp: "2026-07-16T00:00:00.000Z".to_string(),
+        ordinal: Some(ordinal),
+        item,
+    };
+    let bytes =
+        codex_rollout::encode_rollout_line_bytes(&mut line).expect("encode timeline record");
+    file.write_all(&bytes).expect("append timeline record");
+    writeln!(file).expect("terminate timeline record");
 }
 
 fn timeline_user_item(thread_id: ThreadId, turn_id: &str, id: &str, text: &str) -> RolloutItem {

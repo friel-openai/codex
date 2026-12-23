@@ -3012,6 +3012,7 @@ async fn response_continuation_recording_requires_completion_without_bookkeeping
     let mut events = vec![Ok(ResponseEvent::OutputItemDone(item.clone()))];
     if completed {
         events.push(Ok(ResponseEvent::Completed {
+            interrupted: false,
             response_id: "parent-resp".to_string(),
             engine_timing: None,
             token_usage: None,
@@ -3065,6 +3066,7 @@ async fn response_continuation_is_not_recorded_after_delivery_rejection() {
     let events = futures::stream::iter(vec![
         Ok(ResponseEvent::OutputItemDone(user_message_item("output"))),
         Ok(ResponseEvent::Completed {
+            interrupted: false,
             response_id: "rejected-response".to_string(),
             engine_timing: None,
             token_usage: None,
@@ -3109,6 +3111,7 @@ async fn completed_response_publishes_continuation_before_delivery() {
     let mut stream = super::map_response_events(
         /*upstream_request_id*/ None,
         futures::stream::iter(vec![Ok(ResponseEvent::Completed {
+            interrupted: false,
             response_id: "accepted-response".to_string(),
             engine_timing: None,
             token_usage: None,

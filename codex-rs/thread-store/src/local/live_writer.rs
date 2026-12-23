@@ -1224,7 +1224,7 @@ async fn live_writer_parts_for(
     ThreadHistoryMode,
     ThreadPersistenceMode,
 )> {
-    let (recovery, writer_lock) = {
+    let (recovery, writer_lock, image_mode) = {
         let live_recorders = store.live_recorders.lock().await;
         let entry = live_recorders
             .get(&thread_id)
@@ -1242,7 +1242,11 @@ async fn live_writer_parts_for(
         }
         entry.check_writer_failure()?;
         match entry.recovery.clone() {
-            Some(recovery) => (recovery, Arc::clone(&entry.writer_lock)),
+            Some(recovery) => (
+                recovery,
+                Arc::clone(&entry.writer_lock),
+                entry.recorder.image_mode(),
+            ),
             None => {
                 return Ok((
                     entry.recorder.clone(),
@@ -1256,7 +1260,7 @@ async fn live_writer_parts_for(
 
     let recorder = RolloutRecorder::new_with_writer_lock(
         &recovery.config,
-        RolloutRecorderParams::resume(recovery.rollout_path),
+        RolloutRecorderParams::resume(recovery.rollout_path).with_image_mode(image_mode),
         writer_lock,
     )
     .await

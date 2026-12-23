@@ -79,12 +79,7 @@ impl Session {
             include_archived: true,
             metadata: ThreadPersistenceMetadata {
                 cwd: Some(state.session_configuration.cwd().to_path_buf()),
-                model_provider: config.model_provider_id.clone(),
-                memory_mode: if config.memories.generate_memories {
-                    ThreadMemoryMode::Enabled
-                } else {
-                    ThreadMemoryMode::Disabled
-                },
+                ..config.thread_persistence_metadata()
             },
         };
         let mut guard = LiveThreadInitGuard::default();
@@ -374,6 +369,8 @@ fn recovery_turn_item(
         name,
         namespace,
         output,
+        kind: None,
+        is_steer: false,
     }))
 }
 

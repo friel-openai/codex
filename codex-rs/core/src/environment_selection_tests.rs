@@ -65,6 +65,7 @@ impl ThreadEnvironments {
             non_blocking_snapshots,
             executor_discovery,
         )
+    }
 }
 
 pub(super) fn worker_auth_owner() -> AuthOwner {
@@ -2969,6 +2970,19 @@ async fn mixed_cold_resume_tracks_target_registration_at_capture(
             .all(|environment| !environment.environment().is_remote())
     );
     assert_eq!(selections.len(), 39);
+    let environments = ThreadEnvironments::for_test(&manager, &selections, admission.environments);
+    assert_eq!(
+        environments.configured_snapshot_now().all_selections(),
+        selections
+    );
+    environments.activate_configured(async_channel::unbounded().0);
+    environments.activate_selections(&selections);
+    assert_eq!(environments.selections(), selections);
+    {
+        let state = environments.state.lock().expect("active attachments");
+        assert_eq!(state.environments.len(), 1);
+        assert_eq!(state.startup_rejections.len(), 38);
+    }
     for (actual, original) in selections.iter().zip(&expected) {
         assert_eq!(actual.environment_id, original.environment_id);
         assert_eq!(actual.cwd, original.cwd);
@@ -3046,8 +3060,13 @@ async fn responsive_target_with_unreadable_agents_cannot_receive_a_grant(metadat
     .await
     .expect("startup")
     .expect("deferred target");
-    let environments = resolve_turn_environments(Arc::clone(&manager), &selections).await;
-    environments.update_configured_selections(&selections);
+    let environments = ThreadEnvironments::for_test(&manager, &selections, admission.environments);
+    assert_eq!(
+        environments.configured_snapshot_now().all_selections(),
+        selections
+    );
+    environments.activate_configured(async_channel::unbounded().0);
+    environments.activate_selections(&selections);
     environments
         .begin_default_secondary_admissions(&selections, &admission.initially_unavailable)
         .expect("target eligibility");

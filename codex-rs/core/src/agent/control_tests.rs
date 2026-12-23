@@ -18,6 +18,7 @@ use crate::agent::types::SpawnAgentForkMode;
 use crate::agent::types::SpawnAgentOptions;
 use crate::agent_communication::AgentCommunicationContext;
 use crate::agent_communication::AgentCommunicationKind;
+use crate::agent_communication::SamplingPredecessor;
 use crate::config::AgentRoleConfig;
 use crate::config::Config;
 use crate::config::ConfigBuilder;
@@ -2368,6 +2369,7 @@ async fn native_mail_crash_after_ack_restores_paginated_recipient() -> anyhow::R
         kind: AgentCommunicationKind::Message,
         sender_thread_id: sender,
         source_tool_call_id: Some(call.into()),
+        predecessor: None,
     };
     if let Some(dir) = std::env::var_os(CHILD_HOME) {
         let dir = std::path::PathBuf::from(dir);
@@ -2482,6 +2484,9 @@ async fn native_mail_restores_unread_once_after_losing_the_session_queue() -> an
         kind: AgentCommunicationKind::Message,
         sender_thread_id: ThreadId::new(),
         source_tool_call_id: Some("one-call".into()),
+        predecessor: Some(SamplingPredecessor(Some(
+            "resp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        ))),
     };
     let mail = InterAgentCommunication::new(
         AgentPath::root().join("worker").expect("path"),
@@ -2516,7 +2521,10 @@ async fn native_mail_restores_unread_once_after_losing_the_session_queue() -> an
         }
     })
     .await?;
-    assert_eq!(session.input_queue.drain_mailbox().await.len(), 1);
+    let live = session.input_queue.drain_mailbox().await;
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].communication.predecessor, context.predecessor);
+    drop(live);
     root.thread.shutdown_and_wait().await?;
     harness.manager.remove_thread(&id).await;
     let reopened = harness
@@ -2535,6 +2543,7 @@ async fn native_mail_restores_unread_once_after_losing_the_session_queue() -> an
     assert_eq!(restored.len(), 1);
     let restored = restored.pop().unwrap().communication;
     assert_eq!(restored.content, mail.content);
+    assert_eq!(restored.predecessor, Some(SamplingPredecessor(None)));
     assert_eq!(restored.id.as_deref(), Some(pending[0].0.as_str()));
     assert!(!restored.trigger_turn);
     assert!(session.active_turn.lock().await.is_none());
@@ -2692,6 +2701,7 @@ async fn closed_eviction_mailbox_keeps_committed_native_mail_receipt() -> anyhow
             message: AgentMessage::Plaintext("accepted on shutdown".into()),
             mode: MessageDeliveryMode::QueueOnly,
             source_tool_call_id: Some("receipt-test".into()),
+            source_response_id: None,
         },
         start_options: Default::default(),
     };
@@ -2725,6 +2735,7 @@ async fn queue_only_send_keeps_source_tool_call_id_in_evicted_mailbox() {
                 message: AgentMessage::Plaintext("queued".to_string()),
                 mode: MessageDeliveryMode::QueueOnly,
                 source_tool_call_id: Some("sending-call".into()),
+                source_response_id: Some("resp_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into()),
             },
             start_options: Default::default(),
         })
@@ -2735,6 +2746,8 @@ async fn queue_only_send_keeps_source_tool_call_id_in_evicted_mailbox() {
     let messages = control.take_mailbox(child.thread_id);
     assert_eq!(messages.len(), 1);
     assert!(!messages[0].trigger_turn);
+    // A queued note to a child is neither a parent dispatch nor a report to the parent.
+    assert_eq!(messages[0].predecessor, None);
     assert_eq!(
         messages[0]
             .delivery
@@ -3641,6 +3654,7 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
                         } else {
                             ThreadMemoryMode::Disabled
                         },
+                        rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
                     },
                 },
                 /*resume_preparation*/ None,
@@ -3814,7 +3828,7 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
     for item in &recovered_history.items {
         desktop_history.handle_paginated_rollout_item(item);
     }
-    let visible_message = |item: &codex_app_server_protocol::ThreadItem| match &item.payload {
+    let visible_message = |payload: &codex_app_server_protocol::ThreadItemPayload| match payload {
         codex_app_server_protocol::ThreadItemPayload::AgentMessage { id, text, .. }
             if Some(id.as_str()) == live_marker.id().map(std::convert::AsRef::as_ref) =>
         {
@@ -3827,7 +3841,7 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
             .finish()
             .iter()
             .flat_map(|turn| &turn.items)
-            .filter_map(visible_message)
+            .filter_map(|item| visible_message(&item.payload))
             .collect::<Vec<_>>(),
         vec!["accepted only in the accidentally ephemeral runtime".to_owned()],
         "the recovered message must be visible in the full Desktop history",
@@ -3848,18 +3862,10 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
         .await
         .expect("page repaired native history");
     assert!(page.next_cursor.is_none());
-    let visible_items = page
-        .items
-        .iter()
-        .map(|item| {
-            serde_json::from_slice::<codex_app_server_protocol::ThreadItem>(&item.item_json)
-                .expect("stored Desktop item")
-        })
-        .collect::<Vec<_>>();
     assert_eq!(
-        visible_items
+        page.items
             .iter()
-            .filter_map(visible_message)
+            .filter_map(|item| visible_message(&item.payload))
             .collect::<Vec<_>>(),
         vec!["accepted only in the accidentally ephemeral runtime".to_owned()],
         "the same recovered message must be visible through paginated history",
@@ -3876,19 +3882,12 @@ async fn check_saved_thread_read_repair(read: SavedThreadRepairRead) {
         .await
         .expect("page repaired turns");
     assert!(turn_page.next_cursor.is_none());
-    let visible_turn_items = turn_page
-        .turns
-        .iter()
-        .flat_map(|turn| &turn.items)
-        .map(|item| {
-            serde_json::from_slice::<codex_app_server_protocol::ThreadItem>(&item.item_json)
-                .expect("stored turn's Desktop item")
-        })
-        .collect::<Vec<_>>();
     assert_eq!(
-        visible_turn_items
+        turn_page
+            .turns
             .iter()
-            .filter_map(visible_message)
+            .flat_map(|turn| &turn.items)
+            .filter_map(|item| visible_message(&item.payload))
             .collect::<Vec<_>>(),
         vec!["accepted only in the accidentally ephemeral runtime".to_owned()],
         "turn pagination must not drop an item whose original lifecycle event was unsaved",
@@ -4069,6 +4068,7 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
                     message: AgentMessage::Plaintext("queued while cold".to_string()),
                     mode: MessageDeliveryMode::QueueOnly,
                     source_tool_call_id: None,
+                    source_response_id: None,
                 },
                 start_options: TurnStartOptions::default(),
             })
@@ -4117,6 +4117,7 @@ async fn multi_agent_v1_cold_delivery_reloads_and_preserves_turn_ancestry(
                     message: AgentMessage::Plaintext("cold v1 delivery".to_string()),
                     mode: MessageDeliveryMode::TriggerTurn,
                     source_tool_call_id: None,
+                    source_response_id: None,
                 },
                 start_options: TurnStartOptions {
                     parent_turn_id: Some(parent_turn_id.to_string()),
@@ -6015,6 +6016,7 @@ async fn full_history_fork_copies_paginated_history_base_lineage_across_resume()
                 cwd: Some(harness.config.cwd.to_path_buf()),
                 model_provider: harness.config.model_provider_id.clone(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
             },
         };
     let user_item = |text: &str| {
@@ -9340,6 +9342,7 @@ async fn multi_agent_v2_completion_queues_message_for_direct_parent() {
                 error_info: None,
             },
             MultiAgentVersion::V2,
+            Some("resp_cccccccccccccccccccccccccccccccc".into()),
             &codex_rollout_trace::ThreadTraceContext::disabled(),
         )
         .await;

@@ -452,6 +452,7 @@ async fn native_fork_timeline_preserves_recent_inherited_messages_after_restart(
                 }],
             }),
             TurnItem::AgentMessage(AgentMessageItem {
+                file_environment: None,
                 moderation: None,
                 id: format!("agent-{index}"),
                 questions: None,

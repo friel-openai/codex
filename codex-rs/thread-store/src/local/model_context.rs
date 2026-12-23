@@ -216,6 +216,7 @@ pub(super) async fn load_latest_fork_settings(
             .iter()
             .rev()
             .find_map(codex_rollout::resume_multi_agent_version)
+            .flatten()
     });
     items.retain(|item| {
         matches!(
@@ -636,12 +637,17 @@ pub(super) async fn load_for_fork(
     if session_meta.meta.multi_agent_version.is_none() {
         // Recover only the runtime version before applying the fork cutoff. Stop at the
         // newest version-bearing context instead of retaining the source's full replay.
-        let (version, _) = scan_lineage(lineage.clone(), &session_meta, /*state*/ None, |version, item| {
-            *version = codex_rollout::resume_multi_agent_version(&item);
-            version.is_some()
-        })
+        let (version, _) = scan_lineage(
+            lineage.clone(),
+            &session_meta,
+            /*state*/ None,
+            |version, item, _| {
+                *version = codex_rollout::resume_multi_agent_version(&item);
+                version.is_some()
+            },
+        )
         .await?;
-        session_meta.meta.multi_agent_version = version;
+        session_meta.meta.multi_agent_version = version.flatten();
     }
     let mut items = match history_base {
         Some(history_base) => {
@@ -667,6 +673,7 @@ pub(super) async fn load_stored_fork_context(
             .iter()
             .rev()
             .find_map(codex_rollout::resume_multi_agent_version)
+            .flatten()
     });
     items.insert(0, RolloutItem::SessionMeta(Box::new(meta)));
     Ok(items)
@@ -807,13 +814,32 @@ async fn scan_model_context_from_lineage(
 ) -> ThreadStoreResult<Vec<RolloutItem>> {
     let reads = lineage.reads.clone();
     let (mut items, segments) = scan_stored_context(lineage, session_meta).await?;
-    let mut remaining = items.as_mut_slice();
+    hydrate_context_segments(codex_home, &mut items, segments, &reads).await?;
+    Ok(items)
+}
+
+/// Reverse scans visit the newest segment first, but the replay starts at the oldest.
+pub(super) async fn hydrate_context_segments(
+    codex_home: &Path,
+    items: &mut [RolloutItem],
+    segments: ScannedSegments,
+    reads: &super::rollout_lineage::AncestorReads,
+) -> ThreadStoreResult<()> {
+    let retained = segments
+        .iter()
+        .try_fold(0_usize, |total, (_, count)| total.checked_add(*count));
+    if retained != Some(items.len()) {
+        return Err(ThreadStoreError::Internal {
+            message: "retained model context does not match its rollout ranges".to_string(),
+        });
+    }
+    let mut remaining = items;
     for (path, count) in segments.into_iter().rev() {
         let (batch, rest) = remaining.split_at_mut(count);
-        rollout_image_hydration::hydrate_history_images(codex_home, &path, batch, &reads).await?;
+        rollout_image_hydration::hydrate_history_images(codex_home, &path, batch, reads).await?;
         remaining = rest;
     }
-    Ok(items)
+    Ok(())
 }
 
 /// Physical rollout paths and item counts in reverse scan order.
@@ -823,9 +849,17 @@ async fn scan_stored_context(
     lineage: RolloutLineage,
     session_meta: &SessionMetaLine,
 ) -> ThreadStoreResult<(Vec<RolloutItem>, ScannedSegments)> {
-    let (scan, segments) = scan_lineage(lineage, session_meta, ModelContextScan::default(), |scan, item| {
-        scan.push(item) == ModelContextScanProgress::Complete
-    })
+    let (scan, segments) = scan_lineage(
+        lineage,
+        session_meta,
+        ModelContextScan::default(),
+        |scan, item, count| {
+            let before = scan.retained_item_count();
+            let progress = scan.push(item);
+            *count += scan.retained_item_count() - before;
+            progress == ModelContextScanProgress::Complete
+        },
+    )
     .await?;
     Ok((scan.finish(), segments))
 }
@@ -836,7 +870,7 @@ async fn scan_lineage<T: Send + 'static>(
     lineage: RolloutLineage,
     session_meta: &SessionMetaLine,
     mut state: T,
-    mut visit: impl FnMut(&mut T, RolloutItem) -> bool + Send + 'static,
+    mut visit: impl FnMut(&mut T, RolloutItem, &mut usize) -> bool + Send + 'static,
 ) -> ThreadStoreResult<(T, ScannedSegments)> {
     let supervisor = (session_meta.meta.source.get_agent_role().as_deref() == Some("goal_supervisor"))
         .then_some((session_meta.meta.id, session_meta.meta.multi_agent_version));
@@ -870,8 +904,7 @@ async fn scan_lineage<T: Send + 'static>(
                 {
                     continue;
                 }
-                *count += 1;
-                if visit(&mut state, item) {
+                if visit(&mut state, item, count) {
                     break 'segments;
                 }
             }

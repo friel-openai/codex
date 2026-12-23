@@ -6045,6 +6045,7 @@ async fn assert_prepared_paginated_fork_preserves_parent_model_messages(
                 cwd: Some(test.config.cwd.to_path_buf()),
                 model_provider: test.config.model_provider_id.clone(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;
@@ -8061,7 +8062,7 @@ async fn committed_compaction_cancels_legacy_reviews_and_releases_reasoning_effo
     assert!(history_reset.is_cancelled());
     assert!(matches!(
         session.state.lock().await.reasoning_effort_pin,
-        ReasoningEffortPin::Compacted
+        ReasoningEffortPin::UseFirstRequest
     ));
     assert_eq!(
         GuardianContextMode::from_history(

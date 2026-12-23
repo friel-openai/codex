@@ -9,6 +9,7 @@ use codex_history::RolloutItem;
 use codex_history::RolloutLine;
 use codex_protocol::ThreadId;
 use codex_protocol::models::ContentItem;
+use codex_protocol::models::ImageReference;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::AgentMessageEvent;
 use codex_protocol::protocol::EventMsg;
@@ -71,6 +72,7 @@ fn agent_line(message: &str, ordinal: u64) -> RolloutLine {
     line(
         RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
             moderation: None,
+            file_environment: None,
             message: message.to_string(),
             phase: None,
             memory_citation: None,
@@ -812,6 +814,79 @@ async fn legacy_capture_rejects_invalid_native_byte_and_ordinal_cutoffs() -> io:
 
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn paginated_capture_hydrates_images_only_for_the_physical_source_owner() -> io::Result<()> {
+    let home = TempDir::new()?;
+    let parent = ThreadId::new();
+    let child = ThreadId::new();
+    let parent_rollout = ThreadId::new();
+    let parent_path = native_segment_path(home.path(), parent, parent_rollout);
+    let child_path = active_path(home.path(), child);
+    let mut image = message_line("user", "photo", 1);
+    let RolloutItem::ResponseItem(envelope) = &mut image.item else {
+        unreachable!("message fixture");
+    };
+    let ResponseItem::Message { content, .. } = &mut envelope.item else {
+        unreachable!("message fixture");
+    };
+    let url = "data:image/png;base64,aW1hZ2U=";
+    content.push(ContentItem::InputImage {
+        image: ImageReference::Inline {
+            image_url: url.into(),
+        },
+        detail: None,
+    });
+    let expected = image.clone();
+    crate::externalize_rollout_images(
+        home.path(),
+        crate::RolloutImageOwner::new(parent.into(), parent),
+        std::slice::from_mut(&mut image.item),
+    )
+    .await?;
+    let append_image = |path: &Path, image: &RolloutLine| -> io::Result<()> {
+        let mut file = fs::OpenOptions::new().append(true).open(path)?;
+        writeln!(file, "{}", crate::encode_rollout_line(image)?)
+    };
+    write_rollout(
+        &parent_path,
+        &[meta_line(
+            parent,
+            ThreadHistoryMode::Paginated,
+            Some(0),
+            None,
+        )],
+    )?;
+    append_image(&parent_path, &image)?;
+    assert!(!fs::read_to_string(&parent_path)?.contains(url));
+    let base = HistoryPosition {
+        thread_id: parent_rollout,
+        end_ordinal_exclusive: 2,
+        end_byte_offset: fs::metadata(&parent_path)?.len(),
+    };
+    let root = meta_line(child, ThreadHistoryMode::Paginated, Some(2), Some(base));
+    write_rollout(&child_path, std::slice::from_ref(&root))?;
+    // The same digest in the child file has no ownership row for the child.
+    image.ordinal = Some(3);
+    append_image(&child_path, &image)?;
+    let (lines, end) =
+        capture_external_paginated_rollout_lines(home.path(), &child_path, child).await?;
+    assert_eq!(end, 4);
+    assert_eq!(lines.len(), 3);
+    assert_rollout_lines_eq(&lines[..2], &[root, expected]);
+    let unauthorized = serde_json::to_string(&lines[2])?;
+    assert!(!unauthorized.contains(url));
+    assert!(unauthorized.contains(codex_context_fragments::UNAVAILABLE_IMAGE_TEXT));
+
+    // Even a matching header and digest cannot claim another filename's owner.
+    let forged = active_path(home.path(), ThreadId::new());
+    fs::copy(&parent_path, &forged)?;
+    assert!(matches!(
+        capture_external_paginated_rollout_lines(home.path(), &forged, parent).await,
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock
+    ));
     Ok(())
 }
 

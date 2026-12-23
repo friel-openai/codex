@@ -717,12 +717,20 @@ impl PreparedMcpCall {
                     };
                     self.client
                         .run_wire_with_route(active_route, wire, move |client, lease| async move {
+                            let progress = on_progress.map(|callback| move |message| {
+                                callback(message) as futures::future::BoxFuture<'_, ()>
+                            });
                             client
                                 .call_tool_with_admission(
                                     tool_name_for_call.clone(),
                                     arguments,
                                     policy_meta,
-                                    ToolCallOptions { timeout, on_progress: on_progress.as_deref() },
+                                    ToolCallOptions {
+                                        timeout,
+                                        on_progress: progress
+                                            .as_ref()
+                                            .map(|callback| callback as &TaskProgress<'_>),
+                                    },
                                     admit,
                                     lease,
                                 )

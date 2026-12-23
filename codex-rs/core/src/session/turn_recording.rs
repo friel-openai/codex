@@ -21,6 +21,8 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::protocol::AdditionalContextKind;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::WarningEvent;
 use codex_thread_store::PersistContext;
 use codex_user_input::ResolvedUserInput;
 use std::borrow::Cow;
@@ -111,6 +113,7 @@ pub(crate) async fn run_hooks_and_record_input_entries(
     let mut checkpoint_agent_mail = false;
     let mut deferred_mail_sequence = None;
     let mut blocked_input = false;
+    let mut warned_about_hook = false;
     let mut accepted_user_input = false;
     let mut input_error = None;
     for input_item in recordable_inputs(
@@ -128,6 +131,16 @@ pub(crate) async fn run_hooks_and_record_input_entries(
             _ => None,
         };
         if hook_outcome.should_stop {
+            if interrupted && !warned_about_hook {
+                sess.send_event(
+                    turn_context,
+                    EventMsg::Warning(WarningEvent {
+                        message: "Interrupted before UserPromptSubmit could inspect queued input. Resubmit any missing messages.".to_string(),
+                    }),
+                )
+                .await;
+                warned_about_hook = true;
+            }
             if let Some(id) = realtime_handoff_id {
                 sess.reject_realtime_handoff(id).await;
             }

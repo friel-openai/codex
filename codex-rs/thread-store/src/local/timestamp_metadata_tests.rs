@@ -107,6 +107,7 @@ fn creation_params(
             cwd: Some(cwd.to_path_buf()),
             model_provider: "test-provider".to_string(),
             memory_mode: ThreadMemoryMode::Enabled,
+            rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
         },
     }
 }

@@ -1122,7 +1122,7 @@ impl Session {
         let state = self.state.lock().await;
         // Shutdown aborts with Interrupted, which normally checks for queued work.
         // Preserve the queue without starting another turn on the closing session.
-        if state.shutting_down {
+        if self.shutting_down.is_cancelled() {
             return None;
         }
         let active_turn = active_turn.insert(ActiveTurn {

@@ -36,7 +36,7 @@ use codex_protocol::ThreadId;
 use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
-use codex_protocol::protocol::ThreadSource;
+use codex_protocol::protocol::ThreadSource as CoreThreadSource;
 use codex_state::DirectionalThreadSpawnEdgeStatus;
 use codex_state::SqliteConfig;
 use codex_state::StateRuntime;
@@ -73,7 +73,7 @@ async fn thread_delete_unloads_a_saved_side_chat_and_reports_it_before_its_paren
             thread_id: parent.clone(),
             attach_to_source: true,
             thread_source: Some(ThreadSource::Feature(
-                codex_protocol::protocol::ThreadSource::TUI_SIDE_CHAT.to_string(),
+                CoreThreadSource::TUI_SIDE_CHAT.to_string(),
             )),
             ..Default::default()
         })
@@ -211,15 +211,20 @@ async fn thread_delete_retries_saved_side_chat_cleanup_only_for_its_parent() -> 
     let parent = ThreadId::new();
     let child = ThreadId::new();
     let filename = format!("rollout-2026-10-01T12-00-00-{child}.jsonl");
+    // A cleanup retry can retain a missing selection, but only inside the session roots.
+    let sessions = home.join(codex_rollout::SESSIONS_SUBDIR);
+    std::fs::create_dir_all(&sessions)?;
     let mut metadata = codex_state::ThreadMetadataBuilder::new(
         child,
-        home.join(&filename),
+        sessions.join(&filename),
         chrono::Utc::now(),
         codex_protocol::protocol::SessionSource::Cli,
     )
     .build("mock_provider");
     metadata.attached_thread_parent_id = Some(parent);
-    metadata.thread_source = Some(ThreadSource::Feature(ThreadSource::TUI_SIDE_CHAT.into()));
+    metadata.thread_source = Some(CoreThreadSource::Feature(
+        CoreThreadSource::TUI_SIDE_CHAT.into(),
+    ));
     state.upsert_thread(&metadata).await?;
     let item =
         codex_rollout::RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::UserMessage(

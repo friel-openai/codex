@@ -225,6 +225,7 @@ fn native_import_items(thread_id: ThreadId, source: &[RolloutItem]) -> Option<Ve
                     text: event.message.clone(),
                 }],
                 phase: event.phase.clone(),
+                file_environment: event.file_environment.clone(),
                 memory_citation: event.memory_citation.clone(),
                 delivery: event.delivery,
                 questions: event.questions.clone(),

@@ -107,6 +107,8 @@ fn recovery_tool_output_keeps_payload_without_inventing_execution_status() {
         name: "read_file".to_owned(),
         namespace: None,
         output: FunctionCallOutputBody::Text("retained output".to_owned()),
+        kind: None,
+        is_steer: false,
     });
     assert_eq!(
         serde_json::to_value(actual).unwrap(),

@@ -154,6 +154,7 @@ fn saved_thread_read_repairs_live_runtime_and_rejects_stale_fallback() -> Result
                             cwd: Some(config.cwd.to_path_buf()),
                             model_provider: config.model_provider_id.clone(),
                             memory_mode: ThreadMemoryMode::Disabled,
+                            rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
                         },
                     },
                     /*resume_preparation*/ None,

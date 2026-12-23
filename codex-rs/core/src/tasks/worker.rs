@@ -58,8 +58,7 @@ impl Session {
             let input = match self.host_turn_admission() {
                 Some(provider) => {
                     announce.await;
-                    let input =
-                        admission::admit(self, &ctx, provider, &execution).await?;
+                    let input = admission::admit(self, &ctx, provider, &execution).await?;
                     on_admitted();
                     input
                 }

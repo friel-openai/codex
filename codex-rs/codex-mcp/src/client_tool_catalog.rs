@@ -23,10 +23,10 @@ use arc_swap::ArcSwapOption;
 use codex_connectors::ConnectorRuntimeSnapshot;
 use codex_rmcp_client::ToolListRevision;
 use tokio::sync::Mutex;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::RwLock;
 use tokio::sync::RwLockReadGuard;
 use tokio::sync::Semaphore;
-use tokio::sync::SemaphorePermit;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use tracing::Instrument;
@@ -58,7 +58,7 @@ pub(crate) struct ClientToolCatalog {
     pub(crate) search_listing: ArcSwapOption<SearchListing>,
     current: RwLock<CatalogState>,
     /// A hard refresh waits for every admitted call before publishing.
-    calls: Semaphore,
+    calls: Arc<Semaphore>,
     /// Serialize fetches without locking the catalog or cooldown across I/O.
     refresh_slot: Semaphore,
     retry_after: Mutex<Option<Instant>>,
@@ -124,7 +124,7 @@ impl ClientToolCatalog {
             }),
             refresh_slot: Semaphore::new(/*permits*/ 1),
             retry_after: Mutex::new(None),
-            calls: Semaphore::new(CALL_PERMITS as usize),
+            calls: Arc::new(Semaphore::new(CALL_PERMITS as usize)),
             listed_notification_revision: AtomicU64::new(0),
         }
     }
@@ -315,16 +315,18 @@ impl ClientToolCatalog {
     /// Reject stale calls before preparation. Explicit refreshes wait for the permit;
     /// ordinary list-change notifications may publish while an admitted call runs.
     /// The callback may make nested calls after a broadcast, but must not await its own hard refresh.
-    pub(crate) async fn run_with_snapshot<'a, R, F, Fut>(
-        &'a self,
+    pub(crate) async fn run_with_snapshot<R, F, Fut>(
+        &self,
         expected: &ToolCatalogSnapshot,
         run: F,
     ) -> Option<R>
     where
-        F: FnOnce(SemaphorePermit<'a>) -> Fut,
+        F: FnOnce(OwnedSemaphorePermit) -> Fut,
         Fut: Future<Output = R>,
     {
-        let admission = self.calls.acquire().await.ok()?;
+        // A wire request can outlive its caller. Block catalog refresh until
+        // the request has finished admission, including any auth retry.
+        let admission = Arc::clone(&self.calls).acquire_owned().await.ok()?;
         {
             let (current, snapshot) = self.read_current().await;
             if current.last_refresh_revision > expected.revision

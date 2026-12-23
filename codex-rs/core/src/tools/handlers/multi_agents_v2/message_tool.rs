@@ -77,13 +77,14 @@ pub(super) async fn handle_message_string_tool(
         input: AgentInput::Message {
             message,
             mode,
+            source_response_id: step_context.source_response_id.get().cloned(),
             source_tool_call_id: message_source_tool_call_id(&session, &call_id),
         },
         start_options: TurnStartOptions {
             parent_turn_id: (mode == MessageDeliveryMode::TriggerTurn).then(|| turn.sub_id.clone()),
             root_turn_id: turn.turn_metadata_state.root_turn_id(),
             turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
-            cyber_access_program: turn.cyber_access_program,
+            cyber_access_program: explicit_program_for_agent(&turn),
             ..Default::default()
         },
     };

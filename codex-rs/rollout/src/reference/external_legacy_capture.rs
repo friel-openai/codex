@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::ReverseJsonlScanner;
+use crate::RolloutImageFields;
+use crate::RolloutImageOwner;
 use crate::ScanOutcome;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::HistoryPosition;
@@ -67,7 +69,7 @@ async fn capture_external_rollout_lines(
     history_mode: ThreadHistoryMode,
 ) -> io::Result<(Vec<RolloutLine>, Option<u64>)> {
     let mut prefixes = CapturedPrefixes::default();
-    let lines = prefixes.load(path, None, /*strict*/ false).await?;
+    let mut lines = prefixes.load(path, None, /*strict*/ false).await?;
     let metadata = canonical_session_meta(&lines)?;
     if metadata.meta.id != thread_id || metadata.meta.history_mode != history_mode {
         return Err(conflict(
@@ -79,6 +81,9 @@ async fn capture_external_rollout_lines(
     } else {
         None
     };
+    prefixes
+        .hydrate_images(codex_home, path, &mut lines)
+        .await?;
     let mut materialized = vec![lines[0].clone()];
     let mut state = ExpansionState {
         retain_source_metadata: false,
@@ -228,6 +233,41 @@ impl CapturedPrefixes {
             .map_err(io::Error::other)?
     }
 
+    // Expansion drops source headers. Resolve each file's references before its records
+    // can be combined with those of another thread, even if the digests are identical.
+    pub(super) async fn hydrate_images(
+        &self,
+        codex_home: &Path,
+        path: &Path,
+        lines: &mut [RolloutLine],
+    ) -> io::Result<()> {
+        let meta = &canonical_session_meta(lines)?.meta;
+        let owner = RolloutImageOwner::new(meta.session_id, meta.id);
+        let mut fields = Vec::new();
+        RolloutImageFields::Collect(&mut fields)
+            .rollout(lines.iter_mut().map(|line| &mut line.item));
+        fields.retain(crate::RolloutImage::is_reference);
+        if fields.is_empty() {
+            return Ok(());
+        }
+        let (canonical, home) = crate::rollout_image_home(codex_home, path).await?;
+        if self.selected_paths.get(path) != Some(&canonical)
+            || crate::thread_id_from_rollout_path(&compression::plain_rollout_path(&canonical))
+                != Some(owner.thread_id)
+            || crate::rollout_image_owner(&canonical).await? != owner
+        {
+            return Err(conflict(
+                "external fork image source does not match its owner",
+            ));
+        }
+        let missing = crate::hydrate_rollout_image_fields(&home, owner, fields).await?;
+        if !missing.is_empty() {
+            RolloutImageFields::Unavailable(&missing)
+                .rollout(lines.iter_mut().map(|line| &mut line.item));
+        }
+        Ok(())
+    }
+
     pub(super) async fn load_history_base(
         &mut self,
         codex_home: &Path,
@@ -239,7 +279,7 @@ impl CapturedPrefixes {
         let path = compression::existing_rollout_path(&path)
             .await
             .ok_or_else(|| conflict("external fork history_base representation disappeared"))?;
-        let lines = self
+        let mut lines = self
             .load(&path, Some(position.end_byte_offset), /*strict*/ true)
             .await?;
         if lines
@@ -252,6 +292,7 @@ impl CapturedPrefixes {
                 "external fork history_base ordinal cutoff changed",
             ));
         }
+        self.hydrate_images(codex_home, &path, &mut lines).await?;
         Ok(lines)
     }
 

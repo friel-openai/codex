@@ -272,6 +272,7 @@ async fn sample_from_large_certified_history_does_not_materialize_parent_turns()
                 cwd: Some(home.path().to_path_buf()),
                 model_provider: "mock_provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
             },
         })
         .await?;

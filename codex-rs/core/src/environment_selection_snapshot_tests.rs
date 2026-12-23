@@ -184,7 +184,7 @@ async fn retry_preserves_pending_owner_after_child_eviction(remove_registration:
     let child = ThreadEnvironments::for_test(
         &manager,
         &selected,
-        ThreadEnvironments::snapshot_state(&parent.state),
+        ThreadEnvironments::snapshot_state(&parent.state.lock().unwrap()),
     );
     child.activate_configured(async_channel::unbounded().0);
     drop(fail_startup(&child.configured, ExecServerError::Closed));

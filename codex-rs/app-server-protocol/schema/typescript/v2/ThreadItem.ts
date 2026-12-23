@@ -58,7 +58,7 @@ kind?: FunctionCallOutputKind | null,
 /**
  * A delivery to an active turn can be a prompt, but cannot open its summary.
  */
-isSteer?: boolean, output: FunctionCallOutputBody, } | { "type": "plan", id: string, text: string, } | { "type": "reasoning", id: string, summary: Array<string>, content: Array<string>, } | { "type": "commandExecution", id: string,
+isSteer?: boolean, output: FunctionCallOutputBody, } | { "type": "interAgentCommunication", id: string, communication: InterAgentCommunication, } | { "type": "plan", id: string, text: string, } | { "type": "reasoning", id: string, summary: Array<string>, content: Array<string>, } | { "type": "commandExecution", id: string,
 /**
  * Trusted first-party plugin id when this command resolves to one plugin script.
  */

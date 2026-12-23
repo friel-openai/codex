@@ -96,6 +96,8 @@ pub struct RolloutRecorder {
     tx: Sender<RolloutCmd>,
     writer_task: Arc<RolloutWriterTask>,
     pub(crate) rollout_path: PathBuf,
+    // Replacement writers must keep the live thread's image storage policy.
+    image_mode: RolloutImageMode,
     // Retain the creation timestamp after the writer consumes its deferred metadata.
     creation_timestamp: Option<String>,
 }
@@ -113,6 +115,11 @@ impl RolloutImageMode {
     /// Returns whether the writer keeps image bytes in the rollout.
     pub fn is_inline(&self) -> bool {
         *self == Self::Inline
+    }
+
+    fn image_owner(self, meta: &SessionMeta) -> Option<crate::RolloutImageOwner> {
+        (self == Self::BlobReferences && meta.history_mode == ThreadHistoryMode::Paginated)
+            .then_some(crate::RolloutImageOwner::new(meta.session_id, meta.id))
     }
 }
 
@@ -167,6 +174,7 @@ pub enum RolloutRecorderParams {
         base_instructions: BaseInstructions,
         dynamic_tools: Vec<DynamicToolSpec>,
         initial_rollout_ordinal: u64,
+        image_mode: RolloutImageMode,
     },
     Resume {
         path: PathBuf,
@@ -472,9 +480,9 @@ impl RolloutRecorderParams {
     /// Selects how to write images in paginated rollouts.
     pub fn with_image_mode(mut self, mode: RolloutImageMode) -> Self {
         match &mut self {
-            Self::Create { image_mode, .. } | Self::Resume { image_mode, .. } => *image_mode = mode,
-            // Staged replacements are written inline before publication.
-            Self::CreateAtPath { .. } => {}
+            Self::Create { image_mode, .. }
+            | Self::CreateAtPath { image_mode, .. }
+            | Self::Resume { image_mode, .. } => *image_mode = mode,
         }
         self
     }
@@ -1080,9 +1088,7 @@ impl RolloutRecorder {
                     context_window: initial_window_id.map(SessionContextWindow::new),
                 };
 
-                let image_owner = (image_mode == RolloutImageMode::BlobReferences
-                    && history_mode == ThreadHistoryMode::Paginated)
-                    .then_some(crate::RolloutImageOwner::new(session_id, conversation_id));
+                let image_owner = image_mode.image_owner(&session_meta);
                 RolloutWriterState::deferred(
                     path,
                     session_meta,
@@ -1099,6 +1105,7 @@ impl RolloutRecorder {
                 base_instructions,
                 dynamic_tools,
                 initial_rollout_ordinal,
+                image_mode,
             } => {
                 let mut session_meta = *session_meta;
                 let ordinal_state = RolloutOrdinalState::for_new_rollout_at(
@@ -1114,13 +1121,14 @@ impl RolloutRecorder {
                 session_meta.memory_mode =
                     (!config.generate_memories()).then_some("disabled".to_string());
 
+                let image_owner = image_mode.image_owner(&session_meta);
                 RolloutWriterState::deferred(
                     path,
                     session_meta,
                     RolloutGitInfo::CollectOnWrite,
                     writer_lock,
                     config,
-                    /*image_owner*/ None,
+                    image_owner,
                     ordinal_state,
                 )
             }
@@ -1158,6 +1166,11 @@ impl RolloutRecorder {
             }
         };
         let rollout_path = state.rollout_path.clone();
+        let image_mode = if state.image_owner.is_some() {
+            RolloutImageMode::BlobReferences
+        } else {
+            RolloutImageMode::Inline
+        };
         let creation_timestamp = state.meta.as_ref().map(|(meta, _)| meta.timestamp.clone());
 
         // A reasonably-sized bounded channel. If the buffer fills up the send
@@ -1177,6 +1190,7 @@ impl RolloutRecorder {
             tx,
             writer_task,
             rollout_path,
+            image_mode,
             creation_timestamp,
         })
     }
@@ -1188,6 +1202,11 @@ impl RolloutRecorder {
 
     pub fn rollout_path(&self) -> &Path {
         self.rollout_path.as_path()
+    }
+
+    /// Returns the effective image mode for a continuation of this writer.
+    pub fn image_mode(&self) -> RolloutImageMode {
+        self.image_mode
     }
 
     /// Whether this recorder created the rollout and flushed its first metadata line.
@@ -2494,7 +2513,7 @@ async fn rollout_writer(state: &mut RolloutWriterState, mut rx: mpsc::Receiver<R
                 None
             }
             RolloutCmd::BufferedItems { ack } => {
-                let _ = ack.send(state.pending_items.clone());
+                let _ = ack.send(state.pending_items.clone().into());
                 continue;
             }
             RolloutCmd::Persist { ack } => Some((ack, state.persist().await)),

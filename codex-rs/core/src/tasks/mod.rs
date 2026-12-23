@@ -882,7 +882,14 @@ impl Session {
             let Some(task) = active_turn.task.as_ref() else {
                 return TaskFinishAction::Finish;
             };
-            if task.turn_context.sub_id != turn_context.sub_id {
+            // Workspace and model changes replace the context but retain the turn's terminal
+            // error state. A recovered task can reuse the turn ID with fresh state.
+            if task.turn_context.sub_id != turn_context.sub_id
+                || !Arc::ptr_eq(
+                    &task.turn_context.terminal_error,
+                    &turn_context.terminal_error,
+                )
+            {
                 return TaskFinishAction::Finish;
             }
             let sampling_interrupted = active_turn
@@ -1437,9 +1444,15 @@ impl Session {
                 .extend_pending_input_for_turn_state(turn_state, remaining_input)
                 .await;
             if !messages.is_empty()
-                && let Err(error) = self
-                    .record_interrupted_input(&task.turn_context, None, &messages)
-                    .await
+                && let Err(error) = run_hooks_and_record_input_entries(
+                    self,
+                    &task.turn_context,
+                    &task.turn_context.capture_current_model_info(),
+                    /*initial_input*/ None,
+                    &messages,
+                    Recording::Interrupted,
+                )
+                .await
             {
                 self.send_event(
                     &task.turn_context,

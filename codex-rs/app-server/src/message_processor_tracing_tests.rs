@@ -360,8 +360,7 @@ pub(super) async fn build_test_processor_with_sqlite(
 )> {
     let state_db = crate::init_sqlite_state_db_with_fresh_start_on_corruption(&config)
         .await?
-        .state_db
-        .expect("initialized isolated SQLite state");
+        .state_db;
     Ok(build_test_processor_with_state_db(config, auth_manager, Some(state_db)).await)
 }
 

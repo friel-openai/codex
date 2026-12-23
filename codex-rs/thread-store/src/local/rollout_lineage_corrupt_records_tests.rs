@@ -49,6 +49,7 @@ fn message(ordinal: u64, text: &str) -> RolloutLine {
         ordinal: Some(ordinal),
         item: RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
             message: text.to_string(),
+            file_environment: None,
             moderation: None,
             phase: None,
             memory_citation: None,

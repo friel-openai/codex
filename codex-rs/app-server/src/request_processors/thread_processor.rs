@@ -4899,9 +4899,9 @@ impl ThreadRequestProcessor {
                     items
                         .remove(&turn.id)
                         .ok_or_else(|| internal_error("source batch omitted a turn".to_string()))?
-                        .iter()
+                        .into_iter()
                         .map(stored_thread_item_to_api_item)
-                        .collect::<Result<Vec<_>, _>>()?
+                        .collect()
                 } else {
                     self.paginated_turn_full_items(thread_id, turn.id.as_str())
                         .await?
@@ -5427,7 +5427,7 @@ impl ThreadRequestProcessor {
 
         let mut turns = Vec::with_capacity(page.turns.len());
         for turn in page.turns {
-            let mut turn = stored_turn_to_api_turn(turn, items_view)?;
+            let mut turn = stored_turn_to_api_turn(turn, items_view);
             if matches!(items_view, TurnItemsView::Full) {
                 turn.items = self
                     .projected_legacy_turn_full_items(store, thread_id, turn.id.as_str())
@@ -5483,7 +5483,7 @@ impl ThreadRequestProcessor {
                     ))
                 })?;
             for item in page.items {
-                items.push(stored_thread_item_to_api_item(&item)?);
+                items.push(stored_thread_item_to_api_item(item));
             }
             let Some(next_cursor) = page.next_cursor else {
                 return Ok(items);
@@ -5534,7 +5534,7 @@ impl ThreadRequestProcessor {
                 .await
                 .map_err(paginated_history_list_error)?;
             for item in page.items {
-                items.push(stored_thread_item_to_api_item(&item)?);
+                items.push(stored_thread_item_to_api_item(item));
             }
             let Some(next_cursor) = page.next_cursor else {
                 return Ok(items);
@@ -9103,7 +9103,7 @@ impl ThreadRequestProcessor {
                 let source_context = prepared_fork
                     .as_ref()
                     .map(|prepared| &prepared.model_context)
-                    .or(latest_context.as_ref())
+                    .or(latest_settings_history.as_ref())
                     .unwrap_or(&source_history_items);
                 InitialHistory::Resumed(ResumedHistory {
                     history_revision: None,
@@ -9418,7 +9418,7 @@ impl ThreadRequestProcessor {
                     .iter()
                     .cloned()
                     .map(|turn| stored_turn_to_api_turn(turn, TurnItemsView::Full))
-                    .collect::<Result<Vec<_>, _>>()?;
+                    .collect();
                 normalize_thread_turns_status(
                     &mut thread.turns,
                     self.thread_watch_manager

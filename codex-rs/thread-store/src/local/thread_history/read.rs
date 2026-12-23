@@ -19,11 +19,10 @@ use sqlx::Row;
 use super::super::LocalThreadStore;
 use super::super::rollout_lineage::RolloutLineage;
 use super::super::rollout_lineage::RolloutLineageSegment;
+use super::super::thread_rollout_resolver::ResolvedThreadRollout;
 use super::ImageHydration;
 use super::TurnReadOptions;
-use super::images::hydrate_projected_payloads;
-use super::super::thread_rollout_resolver::ResolvedThreadRollout;
-use super::TurnReadOptions;
+use super::images::hydrate_stored_items;
 use super::segment_paging::LazyPage;
 use super::segment_paging::SegmentPage;
 use super::segment_paging::certified_full_turn_items;
@@ -39,6 +38,7 @@ use super::segment_paging::page_lazy_item_rows;
 use super::segment_paging::page_lazy_turn_rows;
 use super::segment_paging::page_turn_rows;
 use super::segment_paging::validate_page_size;
+use super::segment_paging::validate_update_owner;
 use super::sqlite_integer;
 use super::turn_lookup::find_source_turn;
 use super::uncertified_items;
@@ -384,8 +384,6 @@ fn merge_source_events(
             SourceTurnEvent::SummaryItem(ordinal, owner, turn_id, item, timestamp) => {
                 let id = item.id().to_string();
                 let kind = summary_kind(&item);
-                let json =
-                    serde_json::to_vec(&item.payload).map_err(super::thread_history_error)?;
                 let entry = items
                     .entry((owner, turn_id.clone()))
                     .or_default()
@@ -399,14 +397,14 @@ fn merge_source_events(
                             created_at_ms: item.started_at_ms.unwrap_or(timestamp),
                             started_at_ms: item.started_at_ms,
                             completed_at_ms: item.completed_at_ms,
-                            item_json: json.clone(),
+                            payload: item.payload.clone(),
                         },
                         kind,
                     });
                 entry.item.updated_at_ordinal = ordinal;
                 entry.item.started_at_ms = entry.item.started_at_ms.or(item.started_at_ms);
                 entry.item.completed_at_ms = entry.item.completed_at_ms.or(item.completed_at_ms);
-                entry.item.item_json = json;
+                entry.item.payload = item.payload;
                 entry.kind = kind;
                 if let Some(turn) = turns.get_mut(&turn_id)
                     && turn.owner == owner
@@ -815,6 +813,13 @@ async fn turns_from_sources(
             duration_ms: metadata.duration_ms,
         });
     }
+    hydrate_stored_items(
+        store,
+        &graph.lineage,
+        output.iter_mut().flat_map(|turn| &mut turn.items),
+        options.images,
+    )
+    .await?;
     Ok(Some(TurnPage {
         turns: output,
         items_revision: None,
@@ -1085,8 +1090,8 @@ async fn turns_from_page(
     let pool = store.thread_history_db().await?;
     let mut turns = Vec::with_capacity(page.rows.len());
     for turn in page.rows {
-        let (ordinal, items) = match params.items_view {
-            StoredTurnItemsView::NotLoaded => (None, Vec::new()),
+        let items = match items_view {
+            StoredTurnItemsView::NotLoaded => Vec::new(),
             StoredTurnItemsView::Summary
                 if lineage.segments().len() > 1
                     && matches!(turn.status, StoredTurnStatus::Interrupted)
@@ -1097,42 +1102,34 @@ async fn turns_from_page(
                 // Load their summary from the earliest visible source turn.
                 load_inherited_summary_items(pool, lineage, &turn).await?
             }
-            StoredTurnItemsView::Summary => (
-                u64::try_from(turn.position.rollout_ordinal).ok(),
-                turn.summary_items,
-            ),
+            StoredTurnItemsView::Summary => turn.summary_items,
         };
         let cursor = metadata_cursor(params, options, lineage, turn.position.rollout_ordinal)?;
-        turns.push((
-            ordinal,
-            StoredTurn {
-                metadata_position: turn.metadata_position,
-                cursor,
-                turn_id: turn.turn_id,
-                client_turn_id: turn.client_turn_id,
-                root_turn_id: turn.root_turn_id,
-                items,
-                items_view: params.items_view,
-                status: turn.status,
-                error: turn.error,
-                started_at: turn.started_at,
-                completed_at: turn.completed_at,
-                duration_ms: turn.duration_ms,
-            },
-        ));
+        turns.push(StoredTurn {
+            metadata_position: turn.metadata_position,
+            cursor,
+            turn_id: turn.turn_id,
+            client_turn_id: turn.client_turn_id,
+            root_turn_id: turn.root_turn_id,
+            items,
+            items_view,
+            status: turn.status,
+            error: turn.error,
+            started_at: turn.started_at,
+            completed_at: turn.completed_at,
+            duration_ms: turn.duration_ms,
+        });
     }
-    let items = turns
-        .iter_mut()
-        .flat_map(|(ordinal, turn)| {
-            turn.items
-                .iter_mut()
-                .map(move |item| (*ordinal, &mut item.payload))
-        })
-        .collect::<Vec<_>>();
-    hydrate_projected_payloads(store, lineage, items, options.images).await?;
+    hydrate_stored_items(
+        store,
+        lineage,
+        turns.iter_mut().flat_map(|turn| &mut turn.items),
+        options.images,
+    )
+    .await?;
 
     Ok(TurnPage {
-        turns: turns.into_iter().map(|(_, turn)| turn).collect(),
+        turns,
         items_revision: page.items_revision,
         next_cursor: page.next_cursor,
         backwards_cursor: page.backwards_cursor,
@@ -1144,22 +1141,30 @@ pub(in crate::local) async fn list_items(
     params: ListItemsParams,
     images: ImageHydration,
 ) -> ThreadStoreResult<ItemPage> {
-    list_items_with_request(store, params, images, SourceItemRequest::Page).await
+    list_items_with_request(store, params, SourceItemRequest::Page(images)).await
 }
 
 /// Only ordinary pages have a caller that follows a continuation cursor.
 /// A full-turn compatibility request can decline a batch. A fork cannot.
 #[derive(Clone, Copy)]
 enum SourceItemRequest<'a> {
-    Page,
+    Page(ImageHydration),
     FullTurns(&'a HashSet<String>),
     FullFork,
+}
+
+impl SourceItemRequest<'_> {
+    fn images(self) -> ImageHydration {
+        match self {
+            Self::Page(images) => images,
+            Self::FullTurns(_) | Self::FullFork => ImageHydration::Eager,
+        }
+    }
 }
 
 async fn list_items_with_request(
     store: &LocalThreadStore,
     mut params: ListItemsParams,
-    images: ImageHydration,
     request: SourceItemRequest<'_>,
 ) -> ThreadStoreResult<ItemPage> {
     prepare_paginated_read(
@@ -1189,19 +1194,13 @@ async fn list_items_with_request(
     validate_page_size(params.page_size)?;
     if let Some(page) = page_certified_item_rows(store, &params).await? {
         return match page {
-            LazyPage::Page(page, _) => Ok(ItemPage {
-                items: page.rows.into_iter().map(|row| row.item).collect(),
-                next_cursor: page.next_cursor,
-                backwards_cursor: page.backwards_cursor,
-            }),
+            LazyPage::Page(page, lineage) => {
+                items_from_page(store, &lineage, page, request.images()).await
+            }
             LazyPage::Full(lineage) => {
                 let pool = store.thread_history_db().await?;
                 let page = page_item_rows(pool, &lineage, &params).await?;
-                Ok(ItemPage {
-                    items: page.rows.into_iter().map(|row| row.item).collect(),
-                    next_cursor: page.next_cursor,
-                    backwards_cursor: page.backwards_cursor,
-                })
+                items_from_page(store, &lineage, page, request.images()).await
             }
         };
     }
@@ -1225,12 +1224,8 @@ async fn list_items_with_request(
             page_certified_ascending_item_rows(store, &params).await?
         };
         match page {
-            LazyPage::Page(page, _) => {
-                return Ok(ItemPage {
-                    items: page.rows.into_iter().map(|row| row.item).collect(),
-                    next_cursor: page.next_cursor,
-                    backwards_cursor: page.backwards_cursor,
-                });
+            LazyPage::Page(page, lineage) => {
+                return items_from_page(store, &lineage, page, request.images()).await;
             }
             LazyPage::Full(lineage) => lineage,
         }
@@ -1240,16 +1235,20 @@ async fn list_items_with_request(
             .await?
     };
     let pool = store.thread_history_db().await?;
-    let mut page = page_item_rows(pool, &lineage, &params).await?;
-    hydrate_projected_payloads(
+    let page = page_item_rows(pool, &lineage, &params).await?;
+    items_from_page(store, &lineage, page, request.images()).await
+}
+
+async fn items_from_page(
+    store: &LocalThreadStore,
+    lineage: &RolloutLineage,
+    mut page: SegmentPage<StoredThreadItemRow>,
+    images: ImageHydration,
+) -> ThreadStoreResult<ItemPage> {
+    hydrate_stored_items(
         store,
-        &lineage,
-        page.rows.iter_mut().map(|row| {
-            (
-                u64::try_from(row.position.rollout_ordinal).ok(),
-                &mut row.item.payload,
-            )
-        }),
+        lineage,
+        page.rows.iter_mut().map(|row| &mut row.item),
         images,
     )
     .await?;
@@ -1266,7 +1265,12 @@ pub(super) async fn source_backed_items(
     store: &LocalThreadStore,
     params: &ListItemsParams,
 ) -> ThreadStoreResult<Option<ItemPage>> {
-    read_source_items(store, params, SourceItemRequest::Page).await
+    read_source_items(
+        store,
+        params,
+        SourceItemRequest::Page(ImageHydration::Eager),
+    )
+    .await
 }
 
 pub(in crate::local) async fn fork_pages(
@@ -1301,7 +1305,7 @@ pub(in crate::local) async fn fork_pages(
     }
     Ok((
         list_turns(store, turns).await?,
-        list_items_with_request(store, items, ImageHydration::Eager, SourceItemRequest::FullFork).await?,
+        list_items_with_request(store, items, SourceItemRequest::FullFork).await?,
     ))
 }
 
@@ -1491,15 +1495,14 @@ async fn read_source_items(
                 // A full-turn batch needs a scoped query, not an unfiltered page.
                 return Ok(None);
             }
-            let Some(LazyPage::Page(page, _)) = page_certified_item_rows(store, params).await?
+            let Some(LazyPage::Page(page, lineage)) =
+                page_certified_item_rows(store, params).await?
             else {
                 return Err(changed_during_certified_read());
             };
-            return Ok(Some(ItemPage {
-                items: page.rows.into_iter().map(|row| row.item).collect(),
-                next_cursor: page.next_cursor,
-                backwards_cursor: page.backwards_cursor,
-            }));
+            return items_from_page(store, &lineage, page, request.images())
+                .await
+                .map(Some);
         }
     };
     items_from_sources(store, params, request, update_query, graph, scan, root).await
@@ -1721,7 +1724,7 @@ async fn items_from_sources(
             .enumerate()
         {
             if index > 0
-                && matches!(request, SourceItemRequest::Page)
+                && matches!(request, SourceItemRequest::Page(_))
                 && params.item_ids.is_none()
                 && bytes.saturating_add(size) > limit
             {
@@ -1937,20 +1940,20 @@ async fn items_from_sources(
     // without retaining a second copy of the selected items in memory.
     let mut rows = query.build().fetch(&mut *transaction);
     while let Some(row) = rows.try_next().await.map_err(super::thread_history_error)? {
-        let row = stored_thread_item_row(row)?;
-        let Some(expected) = u64::try_from(row.position.rollout_ordinal)
+        let Some(expected) = u64::try_from(row.try_get::<i64, _>("rollout_ordinal")?)
             .ok()
             .and_then(|ordinal| by_ordinal.get(&ordinal))
         else {
             continue;
         };
-        if row.item.turn_id == expected.item.turn_id
-            && row.item.item_id == expected.item.item_id
-            && row.item.updated_at_ordinal == expected.item.updated_at_ordinal
+        if row.try_get::<&str, _>("turn_id")? == expected.item.turn_id
+            && row.try_get::<&str, _>("item_id")? == expected.item.item_id
+            && stored_updated_at_ordinal(row.try_get("updated_at_ordinal")?)?
+                == expected.item.updated_at_ordinal
         {
             match uncertified_items::compare_item_json(
-                &row.item.item_json,
-                &expected.item.item_json,
+                row.try_get::<&str, _>("item_json")?.as_bytes(),
+                &serde_json::to_vec(&expected.item.payload).map_err(super::thread_history_error)?,
             ) {
                 uncertified_items::ItemComparison::Equivalent => {}
                 uncertified_items::ItemComparison::Contradict => {
@@ -2075,6 +2078,13 @@ async fn items_from_sources(
         .commit()
         .await
         .map_err(super::thread_history_error)?;
+    hydrate_stored_items(
+        store,
+        &graph.lineage,
+        selected.iter_mut().map(|item| &mut item.item),
+        request.images(),
+    )
+    .await?;
     Ok(Some(ItemPage {
         items: selected.into_iter().map(|item| item.item).collect(),
         next_cursor,
@@ -2611,7 +2621,7 @@ async fn load_inherited_summary_items(
     pool: &sqlx::SqlitePool,
     lineage: &RolloutLineage,
     turn: &StoredTurnRow,
-) -> ThreadStoreResult<(Option<u64>, Vec<StoredThreadItem>)> {
+) -> ThreadStoreResult<Vec<StoredThreadItem>> {
     let source = find_source_turn(pool, lineage, turn.turn_id.as_str()).await?;
     let segment = lineage.segment_for_position(
         source.rollout_id,
@@ -2649,15 +2659,17 @@ ORDER BY rollout_ordinal ASC
         .into_iter()
         .map(stored_thread_item)
         .collect::<ThreadStoreResult<Vec<_>>>()?;
-    let items = items
+    for item in &items {
+        validate_update_owner(lineage, segment, item.updated_at_ordinal)?;
+    }
+    items
         .into_iter()
         .filter_map(|item| match segment.allows_stored_item(&item) {
             Ok(true) => Some(Ok(item)),
             Ok(false) => None,
             Err(err) => Some(Err(err)),
         })
-        .collect::<ThreadStoreResult<_>>()?;
-    Ok((u64::try_from(source.rollout_ordinal).ok(), items))
+        .collect()
 }
 
 /// Preserve legacy summaries, including commentary-only implicit turns.

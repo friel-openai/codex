@@ -57,6 +57,67 @@ fn candidate(bytes: &[u8], normalize: bool) -> Result<Option<RolloutLine>, Strin
 }
 
 #[test]
+fn migration_preserves_bytes_without_image_references() {
+    let mut line = codex_rollout::decode_rollout_line(json!({
+        "timestamp":"2026-01-01T00:00:00Z", "ordinal": 5, "type": "response_item",
+        "payload": {"type":"message", "role":"user", "content": [
+            {"type":"input_image", "image_url":"data:image/png;base64,aGVsbG8="}
+        ]}
+    }))
+    .unwrap();
+    let expected = serde_json::to_vec(&line).unwrap();
+    assert_eq!(
+        codex_rollout::encode_rollout_line_bytes(&mut line).unwrap(),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn migration_restores_only_enveloped_image_references() -> std::io::Result<()> {
+    let home = tempfile::TempDir::new()?;
+    let thread = codex_protocol::ThreadId::new();
+    let owner = codex_rollout::RolloutImageOwner::new(thread.into(), thread);
+    let mut line = codex_rollout::decode_rollout_line(json!({
+        "timestamp":"2026-01-01T00:00:00Z", "ordinal": 5, "type": "response_item",
+        "payload": {"type":"message", "role":"user", "content": [
+            {"type":"input_image", "image_url":"data:image/png;base64,aGVsbG8="}
+        ]}
+    }))?;
+    let expected = serde_json::to_value(&line)?;
+    codex_rollout::externalize_rollout_images(
+        home.path(),
+        owner,
+        std::slice::from_mut(&mut line.item),
+    )
+    .await?;
+    let raw = serde_json::to_vec(&line)?;
+    let encoded = codex_rollout::encode_rollout_line_bytes(&mut line)?;
+    assert_ne!(raw, encoded);
+    for normalize in [false, true] {
+        let mut decoded = candidate(&encoded, normalize).unwrap().unwrap();
+        let fields =
+            codex_rollout::rollout_image_references(std::slice::from_mut(&mut decoded.item));
+        assert_eq!(fields.len(), 1);
+        assert!(
+            codex_rollout::hydrate_rollout_image_fields(home.path(), owner, fields)
+                .await?
+                .is_empty()
+        );
+        assert_eq!(serde_json::to_value(decoded)?, expected);
+
+        // This raw token names a real blob belonging to this owner. The payload alone
+        // must not turn it into a lookup when migration re-encodes the record.
+        let mut rejected = candidate(&raw, normalize).unwrap().unwrap();
+        assert!(
+            codex_rollout::rollout_image_references(std::slice::from_mut(&mut rejected.item))
+                .is_empty()
+        );
+        assert_ne!(serde_json::to_value(rejected)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn guarded_payload_decoder_preserves_delivered_assistant_context() {
     for complete in [true, false] {
         let expected: RetainedContextEvent = serde_json::from_value(json!({
@@ -74,7 +135,7 @@ fn guarded_payload_decoder_preserves_delivered_assistant_context() {
             item: RolloutItem::RetainedContext(expected.clone()),
         })
         .expect("serialize backward-compatible delivery");
-        assert!(super::has_only_content_safe_numbers(&value));
+        assert!(super::can_decode_content_directly(&value));
         let bytes = serde_json::to_vec(&value).expect("delivery rollout JSON");
         for normalize in [false, true] {
             for decoded in [reference(&bytes, normalize), candidate(&bytes, normalize)] {
@@ -238,7 +299,7 @@ fn guarded_payload_decoder_preserves_decimal_review_outputs() {
                 "timestamp": "2026-09-23T00:00:00Z", "ordinal": 7,
                 "type": "event_msg", "payload": payload,
             });
-            assert!(!super::has_only_content_safe_numbers(&value));
+            assert!(!super::can_decode_content_directly(&value));
             let bytes = serde_json::to_vec(&value).expect("serialize review rollout");
             for normalize in [false, true] {
                 let canonical = reference(&bytes, normalize)
@@ -318,7 +379,7 @@ fn guarded_payload_decoder_preserves_response_metadata_and_file_id_images() {
             value["future"] = json!(0.5);
         }
         assert_eq!(
-            super::has_only_content_safe_numbers(&value),
+            super::can_decode_content_directly(&value),
             !canonical_fallback
         );
         let bytes = serde_json::to_vec(&value).expect("serialize response envelope");

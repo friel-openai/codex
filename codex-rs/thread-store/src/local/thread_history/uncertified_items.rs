@@ -2513,16 +2513,19 @@ pub(in crate::local) async fn try_list_uncertified_turn_items(
     .fetch_all(&mut *transaction)
     .await
     .map_err(thread_history_error)?;
-    let rows = rows
-        .into_iter()
-        .map(stored_thread_item_row)
-        .collect::<ThreadStoreResult<Vec<_>>>()?;
-    if rows.len() != root_items.items.len()
-        || rows.iter().zip(&root_items.items).any(|(row, expected)| {
-            row.position.rollout_ordinal != expected.0 || row.item != expected.1
-        })
-    {
+    if rows.len() != root_items.items.len() {
         return Ok(None);
+    }
+    for (row, (ordinal, expected)) in rows.into_iter().zip(root_items.items) {
+        if sqlx::Row::try_get::<&str, _>(&row, "item_json")?.as_bytes()
+            != serde_json::to_vec(&expected.payload).map_err(thread_history_error)?
+        {
+            return Ok(None);
+        }
+        let row = stored_thread_item_row(row)?;
+        if row.position.rollout_ordinal != ordinal || row.item != expected {
+            return Ok(None);
+        }
     }
     let root_lineage = RolloutLineage::from_segments(
         params.thread_id,
@@ -2530,7 +2533,7 @@ pub(in crate::local) async fn try_list_uncertified_turn_items(
         graph.lineage.leaf_path().to_path_buf(),
         vec![root.clone()],
     );
-    let page = page_item_rows_with_connection(&mut transaction, &root_lineage, params).await?;
+    let mut page = page_item_rows_with_connection(&mut transaction, &root_lineage, params).await?;
     let Some(current) = discover_cached(store, params.thread_id, &cached).await? else {
         return Ok(None);
     };
@@ -2541,6 +2544,13 @@ pub(in crate::local) async fn try_list_uncertified_turn_items(
         return Ok(None);
     }
     transaction.commit().await.map_err(thread_history_error)?;
+    super::images::hydrate_stored_items(
+        store,
+        &graph.lineage,
+        page.rows.iter_mut().map(|row| &mut row.item),
+        super::ImageHydration::Eager,
+    )
+    .await?;
     Ok(Some(ItemPage {
         items: page.rows.into_iter().map(|row| row.item).collect(),
         next_cursor: page.next_cursor,
@@ -3746,6 +3756,20 @@ fn scan_source(
     )
 }
 
+/// Only the JSONL envelope can authorize an image reference. Decoding the event
+/// payload alone would instead trust literal tokens and lose real references.
+fn source_completed_item(bytes: &[u8], ordinal: u64, turn: &str) -> Option<ThreadItem> {
+    let line = codex_rollout::parse_rollout_line_bytes(bytes).ok()?;
+    let codex_rollout::RolloutItem::EventMsg {
+        event: EventMsg::ItemCompleted(event),
+        ..
+    } = line.item
+    else {
+        return None;
+    };
+    (line.ordinal == Some(ordinal) && event.turn_id == turn).then(|| ThreadItem::from(&event))
+}
+
 fn scan_source_into(
     segment: &RolloutLineageSegment,
     requested_turn: Option<&str>,
@@ -4256,15 +4280,12 @@ fn scan_source_into(
                 && let Some(window) = summary_turns
                 && window.turns.contains(turn)
             {
-                let Ok(EventMsg::ItemCompleted(event)) =
-                    serde_json::from_str::<EventMsg>(record.payload.get())
-                else {
+                let Some(item) = source_completed_item(&bytes, record.ordinal, turn) else {
                     return Ok(None);
                 };
                 let Ok(timestamp) = chrono::DateTime::parse_from_rfc3339(&record.timestamp) else {
                     return Ok(None);
                 };
-                let item = ThreadItem::from(&event);
                 if window.ordinals.contains(&record.ordinal) && window.payloads.retain(turn, &item)
                 {
                     result.summary_bytes = result
@@ -4329,13 +4350,8 @@ fn scan_source_into(
                         offset = next;
                         continue;
                     }
-                    let Ok(EventMsg::ItemCompleted(event)) =
-                        serde_json::from_str(record.payload.get())
+                    let Some(item) = source_completed_item(&bytes, record.ordinal, requested)
                     else {
-                        return Ok(None);
-                    };
-                    let item = ThreadItem::from(&event);
-                    let Ok(json) = serde_json::to_vec(&item.payload) else {
                         return Ok(None);
                     };
                     let Ok(ordinal) = i64::try_from(record.ordinal) else {
@@ -4358,14 +4374,14 @@ fn scan_source_into(
                                     .unwrap_or_else(|| timestamp.timestamp_millis()),
                                 started_at_ms: item.started_at_ms,
                                 completed_at_ms: item.completed_at_ms,
-                                item_json: json.clone(),
+                                payload: item.payload.clone(),
                             },
                         )
                     });
                     entry.1.updated_at_ordinal = record.ordinal;
                     entry.1.started_at_ms = entry.1.started_at_ms.or(item.started_at_ms);
                     entry.1.completed_at_ms = entry.1.completed_at_ms.or(item.completed_at_ms);
-                    entry.1.item_json = json;
+                    entry.1.payload = item.payload;
                     if items.len() > MAX_ROOT_ITEMS {
                         return Ok(None);
                     }

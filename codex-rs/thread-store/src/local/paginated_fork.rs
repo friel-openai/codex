@@ -2039,6 +2039,7 @@ async fn try_prepare_certified_latest_model_context_fork(
     else {
         fallback!("active_ordinal_missing");
     };
+    model_context::hydrate_checkpoint(store, &path, &mut active_scan.items).await?;
     let after =
         tokio::fs::metadata(path.as_path())
             .await
@@ -2064,7 +2065,6 @@ async fn try_prepare_certified_latest_model_context_fork(
         end_ordinal_exclusive,
         end_byte_offset,
     };
-    model_context::hydrate_checkpoint(store, &path, &mut active_scan.items).await?;
     let frozen_segment = if persistence == ForkPersistence::ReferenceBacked {
         let writer_reservation = repair_reservation
             .history_access

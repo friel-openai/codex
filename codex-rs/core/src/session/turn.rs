@@ -923,6 +923,7 @@ pub(crate) async fn run_turn(
                     mailbox_preempted,
                     last_agent_message: sampling_request_last_agent_message,
                     refresh_turn_context,
+                    lineage: _,
                 } = sampling_request_output;
                 let AssistantMessages {
                     final_answer,
@@ -3988,6 +3989,7 @@ async fn finalize_interrupted_assistant_item(
     let plan_mode = plan_mode_state.is_some();
     let Some(mut finalized_turn_item) = finalize_non_tool_response_item(
         sess,
+        &step_context.environments,
         TurnItemContributorPolicy::Run(turn_store),
         item,
         plan_mode,
@@ -4046,7 +4048,7 @@ async fn record_interrupted_response(sess: &Session, step_context: &StepContext)
 /// route segment instead.
 async fn finalize_interrupted_client_item(
     sess: &Session,
-    turn_context: &TurnContext,
+    step_context: &StepContext,
     turn_store: &codex_extension_api::ExtensionData,
     item: &ResponseItem,
     previously_streamed_item: Option<&TurnItem>,
@@ -4054,6 +4056,7 @@ async fn finalize_interrupted_client_item(
 ) -> bool {
     let finalized_turn_item = finalize_non_tool_response_item(
         sess,
+        &step_context.environments,
         TurnItemContributorPolicy::Run(turn_store),
         item,
         plan_mode,
@@ -4062,6 +4065,7 @@ async fn finalize_interrupted_client_item(
     let Some(finalized_turn_item) = finalized_turn_item else {
         return previously_streamed_item.is_none();
     };
+    let turn_context = &step_context.turn;
     if previously_streamed_item.is_none() {
         sess.emit_turn_item_started(turn_context, &finalized_turn_item.turn_item)
             .await;
@@ -5299,7 +5303,7 @@ async fn try_run_sampling_request(
             Some(item @ ResponseItem::Reasoning { .. }) => {
                 let finalized = finalize_interrupted_client_item(
                     sess.as_ref(),
-                    turn_context.as_ref(),
+                    step_context.as_ref(),
                     turn_store.as_ref(),
                     &item,
                     previously_streamed_item.as_ref(),
@@ -5328,7 +5332,7 @@ async fn try_run_sampling_request(
             Some(item) => {
                 let finalized = finalize_interrupted_client_item(
                     sess.as_ref(),
-                    turn_context.as_ref(),
+                    step_context.as_ref(),
                     turn_store.as_ref(),
                     &item,
                     previously_streamed_item.as_ref(),

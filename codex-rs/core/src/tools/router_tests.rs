@@ -157,7 +157,7 @@ async fn build_tool_call_rejects_encrypted_supervisor_followup() {
     let step = StepContext::for_test(Arc::new(turn));
     let router = test_tool_router(&step, Vec::new(), Vec::new(), &[]);
     let error = router
-        .build_tool_call(ResponseItem::FunctionCall {
+        .build_tool_call(&ResponseItem::FunctionCall {
             id: None,
             status: None,
             encrypted_content: None,

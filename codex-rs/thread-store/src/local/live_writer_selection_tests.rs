@@ -147,6 +147,7 @@ async fn resume_preserves_ahead_checkpoint_on_the_selected_physical_rollout() {
                     cwd: Some(home.path().to_path_buf()),
                     model_provider: "test-provider".to_string(),
                     memory_mode: ThreadMemoryMode::Enabled,
+                    rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
                 },
             })
             .await
@@ -194,6 +195,7 @@ async fn resume_rejects_legacy_snapshot_for_native_rollout_without_writing() {
                 cwd: Some(home.path().to_path_buf()),
                 model_provider: "test-provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
             },
         })
         .await
@@ -248,6 +250,7 @@ async fn resume_rechecks_format_after_same_path_migration_before_writer_ownershi
             cwd: Some(home.path().to_path_buf()),
             model_provider: "test-provider".to_string(),
             memory_mode: ThreadMemoryMode::Enabled,
+            rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
         },
     };
     let resume = tokio::spawn(async move { resume_store.resume_thread(params).await });
@@ -323,6 +326,7 @@ async fn resume_compressed_selection_materializes_before_appending() {
                     cwd: Some(home.path().to_path_buf()),
                     model_provider: "test-provider".to_string(),
                     memory_mode: ThreadMemoryMode::Enabled,
+                    rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
                 },
             })
             .await
@@ -398,6 +402,7 @@ async fn resume_rejects_selection_changed_while_old_rollout_is_retained() {
         cwd: Some(home.path().to_path_buf()),
         model_provider: "test-provider".to_string(),
         memory_mode: ThreadMemoryMode::Enabled,
+        rollout_image_mode: codex_rollout::RolloutImageMode::Inline,
     };
     let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());

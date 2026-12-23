@@ -1337,7 +1337,7 @@ fn register_mounts(
     };
     if let Err(err) = acquire() {
         drop(rollback_fd);
-        release_targets(&registrations);
+        release_targets(&registrations, "during registration rollback");
         return Err(err);
     }
     Ok(registrations)
@@ -1476,13 +1476,13 @@ fn cleanup_synthetic_mount_targets(targets: &[SyntheticMountTargetRegistration])
             eprintln!("cannot safely clean up sandbox mount points without the registry lock");
             return;
         };
-        release_targets(targets);
+        release_targets(targets, "after child exit");
     }
 }
 
 // Parents sort before their children at registration. Release the last
 // child's mount point before attempting rmdir on a borrowed ancestor.
-fn release_targets(targets: &[SyntheticMountTargetRegistration]) {
+fn release_targets(targets: &[SyntheticMountTargetRegistration], phase: &str) {
     for registration in targets.iter().rev() {
         if let Some(placeholder) = &registration.owned {
             let _ = fs::remove_file(placeholder.marker_dir.join(&registration.pid));
@@ -1509,27 +1509,44 @@ fn release_targets(targets: &[SyntheticMountTargetRegistration]) {
         // directory entry can be removed, never a newly named file.
         let _ = fs::remove_file(marker_dir.join("name"));
         let _ = fs::remove_dir(marker_dir);
-        let name = std::ffi::OsStr::from_bytes(name);
-        if Path::new(name).file_name() != Some(name) {
-            continue;
-        }
-        let Ok(metadata) = leaf.metadata() else {
-            continue;
-        };
-        let flags = if metadata.is_dir() {
-            rustix::fs::AtFlags::REMOVEDIR
-        } else if metadata.is_file() && metadata.len() == 0 && metadata.nlink() == 1 {
-            rustix::fs::AtFlags::empty()
-        } else {
-            continue;
-        };
-        // Never follow the old absolute path through a replaced ancestor.
-        if rustix::fs::statat(parent.as_ref(), name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
-            .is_ok_and(|st| (st.st_dev, st.st_ino) == (metadata.dev(), metadata.ino()))
+        if let Err(err) = remove_synthetic_mount_target(parent, leaf, name)
+            && !matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            )
         {
-            let _ = rustix::fs::unlinkat(parent.as_ref(), name, flags);
+            // Cleanup failure must not replace the child's exit status.
+            let reason = err.raw_os_error().map_or_else(
+                || format!("{:?}", err.kind()),
+                |code| format!("errno {code}"),
+            );
+            let _ = writeln!(
+                io::stderr(),
+                "warning: bubblewrap cleanup {phase} failed for a synthetic mount target ({reason})"
+            );
         }
     }
+}
+
+fn remove_synthetic_mount_target(parent: &File, leaf: &File, name: &[u8]) -> io::Result<()> {
+    let name = std::ffi::OsStr::from_bytes(name);
+    if Path::new(name).file_name() != Some(name) {
+        return Ok(());
+    }
+    let metadata = leaf.metadata()?;
+    let flags = if metadata.is_dir() {
+        rustix::fs::AtFlags::REMOVEDIR
+    } else if metadata.is_file() && metadata.len() == 0 && metadata.nlink() == 1 {
+        rustix::fs::AtFlags::empty()
+    } else {
+        return Ok(());
+    };
+    // Never follow the old absolute path through a replaced ancestor.
+    let st = rustix::fs::statat(parent, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)?;
+    if (st.st_dev, st.st_ino) == (metadata.dev(), metadata.ino()) {
+        rustix::fs::unlinkat(parent, name, flags)?;
+    }
+    Ok(())
 }
 
 fn process_is_active(pid: libc::pid_t) -> bool {

@@ -340,7 +340,7 @@ async fn slash_side_placement_with_images_is_rejected_and_drained() {
     let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.thread_id = Some(ThreadId::new());
     chat.on_task_started();
-    chat.set_remote_image_urls(vec!["https://example.com/side.png".to_string()]);
+    chat.set_remote_image_urls(vec!["https://example.com/side.png".into()]);
     chat.bottom_pane.set_composer_text(
         "/side --right".to_string(),
         Vec::new(),
@@ -359,23 +359,29 @@ async fn slash_side_placement_with_images_is_rejected_and_drained() {
 
 #[tokio::test]
 async fn queued_invalid_side_placement_preserves_current_draft() {
-    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
-    chat.bottom_pane
-        .set_composer_text("/side --float".to_string(), Vec::new(), Vec::new());
-    chat.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    chat.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
+    assert!(chat.queue_user_message_with_options(
+        UserMessage::from("/side --float"),
+        QueuedInputAction::ParseSlash,
+        Vec::new(),
+    ));
+    assert_eq!(chat.input_queue.queued_user_messages.len(), 1);
+    assert!(rx.try_recv().is_err());
+
     let draft = "unrelated current draft";
     chat.bottom_pane
         .set_composer_text(draft.to_string(), Vec::new(), Vec::new());
     chat.thread_id = Some(ThreadId::new());
-
-    while let Ok(event) = rx.try_recv() {
-        assert_matches!(event, AppEvent::FollowTranscript);
-    }
     chat.maybe_send_next_queued_input();
 
-    assert_matches!(rx.try_recv(), Ok(AppEvent::InsertHistoryCell(_)));
+    let Ok(AppEvent::InsertHistoryCell(cell)) = rx.try_recv() else {
+        panic!("expected a usage error for the queued /side command");
+    };
+    let rendered = lines_to_single_string(&cell.display_lines(/*width*/ 80));
+    assert!(rendered.contains("Usage: /side [--left|--right|--up|--down] or /side <question>"));
+    assert!(chat.input_queue.queued_user_messages.is_empty());
+    assert!(rx.try_recv().is_err());
+    assert!(op_rx.try_recv().is_err());
     assert_eq!(chat.bottom_pane.composer_text(), draft);
 }
 

@@ -1,12 +1,14 @@
 use super::*;
 use crate::agent::api::AgentInfo;
 use crate::agent::child_config::build_agent_resume_config;
+use crate::agent::helper_daybreak::turn::explicit_program_for_agent;
 use crate::agent::next_thread_spawn_depth;
 use crate::agent::role::DEFAULT_ROLE_NAME;
 use crate::agent::types::MessageDeliveryMode;
 use crate::agent::types::SpawnAgentForkMode;
 use crate::agent_communication::AgentCommunicationContext;
 use crate::agent_communication::AgentCommunicationKind;
+use crate::agent_communication::SamplingPredecessor;
 use crate::codex_thread::ThreadConfigSnapshot;
 use crate::thread_spawn::ThreadSpawnError;
 use crate::thread_spawn::ThreadSpawnRequest;
@@ -234,6 +236,9 @@ async fn handle_agent_start(
             kind: AgentCommunicationKind::Spawn,
             sender_thread_id: session.thread_id,
             source_tool_call_id: message_source_tool_call_id(&session, &call_id),
+            predecessor: Some(SamplingPredecessor(
+                step_context.source_response_id.get().cloned(),
+            )),
         };
         let spawned_agent = Box::pin(
             session
@@ -250,7 +255,7 @@ async fn handle_agent_start(
                         parent_turn_id: Some(turn.sub_id.clone()),
                         root_turn_id: turn.turn_metadata_state.root_turn_id(),
                         turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
-                        cyber_access_program: turn.cyber_access_program,
+                        cyber_access_program: explicit_program_for_agent(turn),
                         ..Default::default()
                     },
                 ),

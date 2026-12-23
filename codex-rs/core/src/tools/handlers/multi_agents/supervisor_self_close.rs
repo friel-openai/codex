@@ -1,6 +1,8 @@
 use super::*;
+use crate::agent::helper_daybreak::turn::explicit_program_for_agent;
 use crate::agent_communication::AgentCommunicationContext;
 use crate::agent_communication::AgentCommunicationKind;
+use crate::agent_communication::SamplingPredecessor;
 use crate::tools::handlers::multi_agents_spec::create_supervisor_close_self_tool;
 use crate::tools::handlers::multi_agents_spec::create_supervisor_tools_namespace;
 use codex_protocol::AgentPath;
@@ -96,6 +98,9 @@ async fn handle_close_self(
             kind: AgentCommunicationKind::Result,
             sender_thread_id: session.thread_id,
             source_tool_call_id: message_source_tool_call_id(&session, &call_id),
+            predecessor: Some(SamplingPredecessor(
+                step_context.source_response_id.get().cloned(),
+            )),
         };
         local_agent_control
             .send_inter_agent_communication(
@@ -106,7 +111,7 @@ async fn handle_close_self(
                     parent_turn_id: Some(turn.sub_id.clone()),
                     root_turn_id: turn.turn_metadata_state.root_turn_id(),
                     turn_trigger: turn.turn_metadata_state.current_turn_trigger(),
-                    cyber_access_program: turn.cyber_access_program,
+                    cyber_access_program: explicit_program_for_agent(&turn),
                     ..Default::default()
                 },
             )

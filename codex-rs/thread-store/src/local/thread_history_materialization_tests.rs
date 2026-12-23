@@ -69,7 +69,6 @@ use codex_protocol::realtime::RealtimeItemContent;
 use codex_protocol::realtime::RealtimeSessionOutcome;
 use codex_protocol::realtime::RealtimeTranscriptRole;
 use codex_protocol::user_input::UserInput;
-use codex_rollout::ResponseItemEnvelope;
 use codex_rollout::CertifiedSegmentStateCheckpoint;
 use codex_rollout::CompactedItem;
 use codex_rollout::ResponseItemEnvelope;
@@ -892,7 +891,6 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order_origin
             initial_window_id: codex_protocol::ContextWindowId::new_uuid_v7(),
             runtime_workspace_roots: None,
             metadata: ThreadPersistenceMetadata {
-                rollout_image_mode: RolloutImageMode::Inline,
                 cwd: Some(home.path().to_path_buf()),
                 model_provider: "test-provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
@@ -1706,6 +1704,7 @@ async fn legacy_projection_materializes_implicit_commentary_without_a_final_answ
                 /*ordinal*/ None,
                 RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
                     message: "implicit commentary".to_string(),
+                    file_environment: None,
                     moderation: None,
                     phase: Some(MessagePhase::Commentary),
                     memory_citation: None,
@@ -1779,6 +1778,7 @@ async fn legacy_projection_does_not_report_commentary_as_a_final_answer() {
                 /*ordinal*/ None,
                 RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
                     message: "progress update".to_string(),
+                    file_environment: None,
                     moderation: None,
                     phase: Some(MessagePhase::Commentary),
                     memory_citation: None,
@@ -2250,6 +2250,7 @@ async fn paginated_live_append_materializes_turn_items_and_state() {
                     "turn-1",
                     TurnItem::AgentMessage(AgentMessageItem {
                         id: "agent-1".to_string(),
+                        file_environment: None,
                         moderation: None,
                         content: vec![AgentMessageContent::Text {
                             text: "done".to_string(),
@@ -2413,6 +2414,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
                     "turn-1",
                     TurnItem::AgentMessage(AgentMessageItem {
                         id: "agent-1".to_string(),
+                        file_environment: None,
                         moderation: None,
                         content: vec![AgentMessageContent::Text {
                             text: "Result".to_string(),
@@ -2579,6 +2581,7 @@ async fn paginated_realtime_items_materialize_separately_in_rollout_order() {
                 cwd: Some(home.path().to_path_buf()),
                 model_provider: "test-provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await
@@ -2641,6 +2644,7 @@ async fn paginated_projection_streams_across_multiple_byte_batches() {
             "large-turn",
             TurnItem::AgentMessage(AgentMessageItem {
                 id: format!("large-agent-{index:03}"),
+                file_environment: None,
                 moderation: None,
                 content: vec![AgentMessageContent::Text {
                     text: format!("{index:03}:{payload}"),
@@ -2908,6 +2912,7 @@ async fn latest_fork_reads_frozen_ancestor_cutoff_owned_by_another_store() {
         middle_id,
         frozen.history_base,
         /*subagent_history_start_ordinal*/ None,
+        RolloutImageMode::Inline,
     )
     .await;
     let mut reference = frozen.reference;
@@ -2954,6 +2959,7 @@ async fn latest_fork_reads_frozen_ancestor_cutoff_owned_by_another_store() {
         child_id,
         middle.history_base,
         /*subagent_history_start_ordinal*/ None,
+        RolloutImageMode::Inline,
     )
     .await;
     child_store
@@ -4430,7 +4436,7 @@ async fn latest_context_forks_preserve_turn_started_before_checkpoint_and_child_
         .await
         .expect("append after durable fork snapshot");
     let child_id = ThreadId::new();
-    create_paginated_subagent_thread(&store, child_id, frozen_base, None).await;
+    create_paginated_subagent_thread(&store, child_id, frozen_base, None, RolloutImageMode::Inline).await;
     store
         .persist_thread(child_id, PersistContext::Standard)
         .await
@@ -4790,6 +4796,7 @@ async fn check_nested_user_cutoff(filter_text: Option<&str>) {
             child_id,
             Some(frozen_position),
             /*subagent_history_start_ordinal*/ None,
+            RolloutImageMode::Inline,
         )
         .await;
         store
@@ -4938,7 +4945,7 @@ async fn explicit_fork_rejects_concurrent_replaced_inherited_source() {
         .clone();
     drop(snapshot);
     let source = ThreadId::new();
-    create_paginated_subagent_thread(&store, source, Some(base), None).await;
+    create_paginated_subagent_thread(&store, source, Some(base), None, RolloutImageMode::Inline).await;
     store
         .persist_thread(source, PersistContext::Standard)
         .await
@@ -5009,7 +5016,7 @@ async fn explicit_fork_uses_latest_visible_duplicate_from_mixed_owners() {
     let base = snapshot.history_base.expect("ancestor boundary");
     drop(snapshot);
     let source = ThreadId::new();
-    create_paginated_subagent_thread(&store, source, Some(base), None).await;
+    create_paginated_subagent_thread(&store, source, Some(base), None, RolloutImageMode::Inline).await;
     store
         .append_items(AppendThreadItemsParams {
             thread_id: source,
@@ -5375,6 +5382,7 @@ async fn paginated_fork_reads_compressed_shared_lineage_without_materializing()
                 cwd: Some(home.path().to_path_buf()),
                 model_provider: "test-provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await
@@ -8220,6 +8228,7 @@ fn legacy_user_message(message: &str) -> RolloutItem {
 fn legacy_agent_message(message: &str) -> RolloutItem {
     RolloutItem::EventMsg(EventMsg::AgentMessage(AgentMessageEvent {
         message: message.to_string(),
+        file_environment: None,
         moderation: None,
         phase: Some(MessagePhase::FinalAnswer),
         memory_citation: None,
@@ -8713,6 +8722,7 @@ async fn live_paginated_history_is_readable_before_metadata_is_indexed()
                 cwd: Some(home.path().to_path_buf()),
                 model_provider: "test-provider".to_string(),
                 memory_mode: ThreadMemoryMode::Enabled,
+                rollout_image_mode: RolloutImageMode::Inline,
             },
         })
         .await?;

@@ -13,7 +13,7 @@ fn user_message_preserves_mixed_image_order_and_details() -> ThreadStoreResult<(
     let event = UserMessageEvent {
         client_id: Some("client-message".to_string()),
         message: "Compare these images".to_string(),
-        images: Some(vec!["data:image/png;base64,aW1hZ2U=".to_string()]),
+        images: Some(vec!["data:image/png;base64,aW1hZ2U=".into()]),
         image_details: vec![Some(ImageDetail::Original)],
         file_ids: Some(vec!["file-first".to_string(), "file-last".to_string()]),
         file_id_details: vec![Some(ImageDetail::Low), Some(ImageDetail::High)],
@@ -45,7 +45,7 @@ fn user_message_preserves_mixed_image_order_and_details() -> ThreadStoreResult<(
                 },
                 UserInput::Image {
                     image: ImageReference::Inline {
-                        image_url: "data:image/png;base64,aW1hZ2U=".to_string(),
+                        image_url: "data:image/png;base64,aW1hZ2U=".into(),
                     },
                     detail: Some(ImageDetail::Original),
                 },
@@ -66,7 +66,7 @@ fn user_message_preserves_mixed_image_order_and_details() -> ThreadStoreResult<(
 fn user_message_with_incomplete_image_order_preserves_every_image() -> ThreadStoreResult<()> {
     for image_order in [vec![], vec![UserMessageImageKind::File]] {
         let event = UserMessageEvent {
-            images: Some(vec!["inline-image".to_string()]),
+            images: Some(vec!["inline-image".into()]),
             image_details: vec![Some(ImageDetail::Original)],
             file_ids: Some(vec!["file-first".to_string(), "file-last".to_string()]),
             file_id_details: vec![Some(ImageDetail::Low)],
@@ -84,7 +84,7 @@ fn user_message_with_incomplete_image_order_preserves_every_image() -> ThreadSto
                 content: vec![
                     UserInput::Image {
                         image: ImageReference::Inline {
-                            image_url: "inline-image".to_string(),
+                            image_url: "inline-image".into(),
                         },
                         detail: Some(ImageDetail::Original),
                     },

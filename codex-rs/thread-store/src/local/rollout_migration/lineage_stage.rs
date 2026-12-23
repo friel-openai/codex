@@ -961,7 +961,7 @@ async fn write_paginated_item<W>(
 where
     W: AsyncWrite + Unpin,
 {
-    let bytes = serde_json::to_vec(&RolloutLine {
+    let bytes = codex_rollout::encode_rollout_line_bytes(&mut RolloutLine {
         timestamp: timestamp.to_string(),
         ordinal: Some(ordinal),
         item,
