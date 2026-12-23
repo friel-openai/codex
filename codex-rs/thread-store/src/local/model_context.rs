@@ -58,11 +58,98 @@ pub(super) async fn load_latest_model_context(
     .ok_or_else(|| ThreadStoreError::InvalidRequest {
         message: format!("no rollout found for thread id {}", params.thread_id),
     })?;
-    let path = resolved.path;
-
+    let (path, _history_access) =
+        prepare_history_access(store, params.thread_id, resolved.path).await?;
     load_from_rollout_path(store, params.thread_id, &path).await
 }
 
+/// Retains repair ownership until the reader finishes or transfers the writer to a recorder.
+pub(super) async fn prepare_history_access(
+    store: &LocalThreadStore,
+    thread_id: codex_protocol::ThreadId,
+    mut path: std::path::PathBuf,
+) -> ThreadStoreResult<(
+    std::path::PathBuf,
+    super::goal_supervisor_runtime_repair::GoalSupervisorHistoryAccess,
+)> {
+    let mut session_meta = codex_rollout::read_session_meta_line(path.as_path())
+        .await
+        .map_err(|err| ThreadStoreError::Internal {
+            message: format!("failed to read session metadata {}: {err}", path.display()),
+        })?;
+    if session_meta.meta.id != thread_id {
+        return Err(ThreadStoreError::InvalidRequest {
+            message: format!(
+                "rollout at {} belongs to thread {}, not {}",
+                path.display(),
+                session_meta.meta.id,
+                thread_id
+            ),
+        });
+    }
+
+    let rollout_id =
+        super::thread_rollout_resolver::rollout_id_from_path_or_authenticated_thread_id(
+            &path,
+            thread_id,
+            session_meta.meta.id,
+        )?;
+    let projected_active =
+        scan_projected_active_model_context(store, rollout_id, &path, &session_meta).await?;
+    let used_active_checkpoint = projected_active.is_some();
+    let mut history_access = if used_active_checkpoint {
+        super::goal_supervisor_runtime_repair::repair_active_history_before_access(
+            store,
+            thread_id,
+            path.as_path(),
+        )
+        .await?
+    } else {
+        super::goal_supervisor_runtime_repair::repair_compatibility_history_before_access(
+            store,
+            thread_id,
+            path.as_path(),
+        )
+        .await?
+    };
+    path = codex_rollout::existing_rollout_path(path.as_path())
+        .await
+        .ok_or_else(|| ThreadStoreError::Internal {
+            message: format!(
+                "rollout {} disappeared after history repair",
+                path.display()
+            ),
+        })?;
+    session_meta = codex_rollout::read_session_meta_line(path.as_path())
+        .await
+        .map_err(|err| ThreadStoreError::Internal {
+            message: format!("failed to read session metadata {}: {err}", path.display()),
+        })?;
+
+    let projected_after_repair =
+        scan_projected_active_model_context(store, rollout_id, &path, &session_meta).await?;
+    if used_active_checkpoint && projected_after_repair.is_none() {
+        drop(history_access);
+        history_access =
+            super::goal_supervisor_runtime_repair::repair_compatibility_history_before_access(
+                store,
+                thread_id,
+                path.as_path(),
+            )
+            .await?;
+        path = codex_rollout::existing_rollout_path(path.as_path())
+            .await
+            .ok_or_else(|| ThreadStoreError::Internal {
+                message: format!(
+                    "rollout {} disappeared after compatibility repair",
+                    path.display()
+                ),
+            })?;
+    }
+    Ok((path, history_access))
+}
+
+/// Reads the exact selected rollout while the caller retains writer or repair ownership.
 pub(super) async fn load_from_rollout_path(
     store: &LocalThreadStore,
     thread_id: ThreadId,
@@ -80,7 +167,6 @@ pub(super) async fn load_from_rollout_path(
             ),
         });
     }
-
     let rollout_id =
         super::thread_rollout_resolver::rollout_id_from_path_or_authenticated_thread_id(
             path,
@@ -99,7 +185,7 @@ pub(super) async fn load_from_rollout_path(
             read_thread::load_history_items(store.config.codex_home.as_path(), path).await?
         } else {
             let lineage = store
-                .resolve_rollout_lineage_from_path(thread_id, path.to_path_buf())
+                .resolve_rollout_lineage_from_path(thread_id, path)
                 .await?;
             let mut items = lineage
                 .read_with_fallback(store, |lineage| {
@@ -129,7 +215,7 @@ pub(super) async fn load_latest_fork_settings(
     let lineage = store.resolve_rollout_lineage(thread_id).await?;
     let mut meta = fork_source_meta(&lineage).await?;
     let (mut items, _) = lineage
-        .read_with_fallback(store, scan_stored_context)
+        .read_with_fallback(store, |lineage| scan_stored_context(lineage, &meta))
         .await?;
     // A compaction can carry the version even when there is no later TurnContext.
     meta.meta.multi_agent_version = meta.meta.multi_agent_version.or_else(|| {
@@ -373,7 +459,7 @@ pub(super) async fn load_full_for_fork(
     let lineage = lineage.truncate_at(history_base).await?;
     let mut items = vec![RolloutItem::SessionMeta(Box::new(session_meta))];
     for segment in lineage.segments() {
-        let end = if let Some(end) = segment.end_byte_offset {
+        let end = if let Some(end) = segment.jsonl_end_byte_offset {
             end
         } else if let Some(ordinal) = segment.end_ordinal_exclusive {
             super::rollout_lineage::exact_byte_offset_for_ordinal(&segment.rollout_path, ordinal).await.map_err(|error| {
@@ -479,7 +565,7 @@ async fn scan_lineage<T: Send + 'static>(
         'segments: for segment in lineage.segments().iter().rev() {
             let (path, count) = segments.push_mut((segment.rollout_path.clone(), 0));
             let file = lineage.reads.open(path, || stop.is_closed())?;
-            let mut scanner = match segment.end_byte_offset {
+            let mut scanner = match segment.jsonl_end_byte_offset {
                 Some(end) => ReverseJsonlScanner::new_at(file, end)?,
                 None => ReverseJsonlScanner::new(file)?,
             };
