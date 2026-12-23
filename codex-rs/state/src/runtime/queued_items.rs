@@ -99,6 +99,17 @@ impl SqliteQueueStore {
         Ok(receipts)
     }
 
+    /// Ownership transfer must not strand mail addressed to the original session.
+    pub async fn has_pending_native_mail(&self, thread_id: ThreadId) -> anyhow::Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM frodex_native_mail
+             WHERE thread_id = ? AND payload IS NOT NULL)",
+        )
+        .bind(thread_id.to_string())
+        .fetch_one(self.pool.as_ref())
+        .await?)
+    }
+
     /// Reading does not claim delivery: a receiver can crash or be evicted.
     pub async fn pending_native_mail(
         &self,
