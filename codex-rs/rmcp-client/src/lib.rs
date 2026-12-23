@@ -118,6 +118,8 @@ pub use rmcp_client::TaskProgress;
 pub use rmcp_client::ToolCallOptions;
 pub use rmcp_client::ToolCallTimeout;
 pub use rmcp_client::ToolWithConnectorId;
+pub use service_error::is_retryable_transport_error;
+pub use rmcp_client::is_connection_unusable;
 pub use service_error::mcp_error;
 pub use service_error::request_error_code;
 pub use service_error::request_timeout_error;
