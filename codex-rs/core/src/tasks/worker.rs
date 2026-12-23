@@ -29,10 +29,14 @@ impl Session {
         task: T,
         task_input: Vec<TurnInput>,
         task_cancellation_token: CancellationToken,
+        execution: CancellationToken,
     ) {
         let task_kind = task.kind();
         let mut _tool_result_capture = None;
         let mut task_result = async {
+            if let Some(error) = self.history_write_error() {
+                return Err(error);
+            }
             let mut on_admitted = || {
                 if task_kind == TaskKind::Regular
                     && self.services.executed_tool_calls.captures_result_bodies()
@@ -55,7 +59,7 @@ impl Session {
                 Some(provider) => {
                     announce.await;
                     let input =
-                        admission::admit(self, &ctx, provider, &task_cancellation_token).await?;
+                        admission::admit(self, &ctx, provider, &execution).await?;
                     on_admitted();
                     input
                 }
@@ -69,7 +73,7 @@ impl Session {
                 Arc::clone(self),
                 Arc::clone(&ctx),
                 input,
-                task_cancellation_token.child_token(),
+                execution.child_token(),
             ));
             run.instrument(trace_span!("session_task.run")).await
         }
@@ -104,7 +108,7 @@ impl Session {
                 Arc::clone(self),
                 Arc::clone(&ctx),
                 requirements,
-                task_cancellation_token.child_token(),
+                execution.child_token(),
             )
             .await;
         }

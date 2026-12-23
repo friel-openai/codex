@@ -449,7 +449,9 @@ impl Session {
         let session = Arc::clone(self);
         let ctx = Arc::clone(&turn_context);
         let task_cancellation_token = cancellation_token.child_token();
-        self.bind_input_transcription(&turn_context, &task_cancellation_token);
+        // Stop work on a failed history write without cancelling terminal error delivery.
+        let execution = task_cancellation_token.child_token();
+        let failure_cancellation = execution.clone();
         // Task-owned turn spans keep a core-owned span open for the
         // full task lifecycle after the submission dispatch span ends.
         let reasoning_effort = turn_context.effective_reasoning_effort_for_tracing();
@@ -473,7 +475,7 @@ impl Session {
         let span_link = codex_otel::SpanLink::capture(&task_span);
         let task_future = async move {
             session
-                .run_task(ctx, task, task_input, task_cancellation_token)
+                .run_task(ctx, task, task_input, task_cancellation_token, execution)
                 .await;
             done_clone.notify_waiters();
         }
@@ -488,7 +490,12 @@ impl Session {
         self.services
             .thread_extension_data
             .insert_arc(turn_context.capture_current_model_info());
-        let handle = tokio::spawn(storage_originator.scope(task_future));
+        let session = Arc::clone(self);
+        let handle = tokio::spawn(storage_originator.scope(async move {
+            session
+                .cancel_work_on_history_failure(failure_cancellation, task_future)
+                .await;
+        }));
         let timer = turn_context
             .session_telemetry
             .start_timer(TURN_E2E_DURATION_METRIC, &[])
@@ -578,7 +585,7 @@ impl Session {
         self: &Arc<Self>,
         sub_id: String,
     ) {
-        if !self.has_pending_turn_start_work().await {
+        if self.history_write_error().is_some() || !self.has_pending_turn_start_work().await {
             return;
         }
 
@@ -799,6 +806,26 @@ impl Session {
         }
     }
 
+    /// Let in-flight tools unwind and finish the turn even when persistence fails.
+    async fn cancel_work_on_history_failure(
+        &self,
+        execution: CancellationToken,
+        task: impl std::future::Future<Output = ()>,
+    ) {
+        let Some(live_thread) = self.live_thread() else {
+            return task.await;
+        };
+        tokio::pin!(task);
+        tokio::select! {
+            biased;
+            () = live_thread.wait_for_write_failure() => {
+                execution.cancel();
+                task.await;
+            }
+            () = &mut task => {}
+        }
+    }
+
     /// Closes admission, or returns the regular turn's sampling state if a steer won the race.
     #[expect(
         clippy::await_holding_invalid_type,
@@ -809,6 +836,10 @@ impl Session {
         turn_context: Arc<TurnContext>,
         task_result: SessionTaskResult,
     ) -> TaskFinishAction {
+        let task_result = match self.history_write_error() {
+            Some(error) => Err(error),
+            None => task_result,
+        };
         let (regular_output, abort, task_error) = match task_result {
             Ok(output) => (output, None, None),
             Err(err) if ends_turn_as_interrupted(&err) => {
@@ -1148,6 +1179,11 @@ impl Session {
         drop(outcome_handoff);
         // A parent interrupt must not let an idle contributor restart the child.
         if cleared_active_turn && !sampling_interrupted {
+            let idle_cause = if self.history_write_error().is_some() {
+                ThreadIdleCause::Failed
+            } else {
+                idle_cause
+            };
             self.emit_thread_idle_lifecycle_if_idle(idle_cause).await;
         }
         // Private reviewers already queued or flushed the save before delivering the terminal event.
