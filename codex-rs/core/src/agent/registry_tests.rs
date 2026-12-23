@@ -28,6 +28,36 @@ fn goal_supervisor_agent_metadata(thread_id: ThreadId) -> AgentMetadata {
 }
 
 #[tokio::test]
+async fn deferred_owner_secondary_retries_after_cancellation_and_failure() {
+    let lifecycle = Arc::new(AgentLifecycle::default());
+    lifecycle.set_deferred_owner_secondary_eligibility(true);
+    let (started, waiting) = tokio::sync::oneshot::channel();
+    let attempt = tokio::spawn({
+        let lifecycle = Arc::clone(&lifecycle);
+        async move {
+            lifecycle
+                .complete_deferred_owner_secondary_eligibility(async {
+                    let _ = started.send(());
+                    std::future::pending::<bool>().await
+                })
+                .await;
+        }
+    });
+    waiting.await.expect("restore reached cancellation point");
+    attempt.abort();
+    let _ = attempt.await;
+    assert!(lifecycle.has_deferred_owner_secondary_eligibility());
+    lifecycle
+        .complete_deferred_owner_secondary_eligibility(async { false })
+        .await;
+    assert!(lifecycle.has_deferred_owner_secondary_eligibility());
+    lifecycle
+        .complete_deferred_owner_secondary_eligibility(async { true })
+        .await;
+    assert!(!lifecycle.has_deferred_owner_secondary_eligibility());
+}
+
+#[tokio::test]
 async fn completion_watcher_finish_wakes_all_waiters() {
     let lifecycle = Arc::new(AgentLifecycle::default());
     let registration = lifecycle
