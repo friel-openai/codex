@@ -441,11 +441,19 @@ impl Session {
             return Ok(false);
         };
         let empty = crate::agents_md::LoadedAgentsMd::default();
-        if !prior_instructions
-            .map(Arc::as_ref)
-            .unwrap_or(&empty)
-            .can_include_project_entries(&expected, turn.config.project_doc_max_bytes)
-        {
+        let mut prior =
+            std::borrow::Cow::Borrowed(prior_instructions.map(Arc::as_ref).unwrap_or(&empty));
+        if step.environments.environments.iter().any(|slot| {
+            matches!(
+                slot,
+                crate::environment_selection::TurnEnvironmentState::Ready(_)
+            ) && slot.rejection_for_verification(&rejection.environment_id) == Some(rejection)
+        }) {
+            prior
+                .to_mut()
+                .remove_project_entries(&rejection.environment_id);
+        }
+        if !prior.can_include_project_entries(&expected, turn.config.project_doc_max_bytes) {
             return Err(crate::agents_md::VerifiedInstructionBudgetExceeded {
                 environment_id: rejection.environment_id.clone(),
             }
