@@ -3214,7 +3214,17 @@ pub(crate) enum ResolveEnvError {
 }
 
 impl TurnEnvironmentState {
-    pub(crate) fn selection(&self) -> &TurnEnvironmentSelection {
+    /// A recovered executor is usable only on the connection that was verified.
+    fn ready(&self) -> Option<&TurnEnvironment> {
+        let Self::Ready(environment) = self else {
+            return None;
+        };
+        (environment.initial_recovery.is_none()
+            || environment.environment().check_connected_view().is_ok())
+        .then_some(environment)
+    }
+
+    fn selection(&self) -> &TurnEnvironmentSelection {
         match self {
             Self::Ready(environment) => &environment.selection,
             Self::Starting(environment) => &environment.selection,
@@ -3855,14 +3865,9 @@ impl TurnEnvironmentSnapshot {
     }
 
     pub(crate) fn turn_environments(&self) -> impl Iterator<Item = &TurnEnvironment> {
-        self.environments.iter().filter_map(|environment| {
-            let TurnEnvironmentState::Ready(environment) = environment else {
-                return None;
-            };
-            (environment.initial_recovery.is_none()
-                || environment.environment().check_connected_view().is_ok())
-            .then_some(environment)
-        })
+        self.environments
+            .iter()
+            .filter_map(TurnEnvironmentState::ready)
     }
 
     pub(crate) fn starting(&self) -> impl Iterator<Item = &StartingTurnEnvironment> {
@@ -3896,22 +3901,14 @@ impl TurnEnvironmentSnapshot {
         self.environments
             .iter()
             .map(|state| {
-                let handle = match state {
-                    TurnEnvironmentState::Ready(env) => Some(env.environment().clone()),
-                    TurnEnvironmentState::Starting(_) | TurnEnvironmentState::Failed { .. } => None,
-                };
+                let handle = state.ready().map(|env| Arc::clone(env.environment()));
                 (state.selection().environment_id.clone(), handle)
             })
             .collect()
     }
 
     pub(crate) fn primary(&self) -> Option<&TurnEnvironment> {
-        let Some(TurnEnvironmentState::Ready(environment)) = self.environments.first() else {
-            return None;
-        };
-        (environment.initial_recovery.is_none()
-            || environment.environment().check_connected_view().is_ok())
-        .then_some(environment)
+        self.environments.first()?.ready()
     }
 
     pub(crate) fn ensure_registry_primary_ready(&self) -> CodexResult<()> {
@@ -3951,12 +3948,9 @@ impl TurnEnvironmentSnapshot {
             (None, [only]) => only,
             (None, _) => return Err(ResolveEnvError::TargetRequired),
         };
-        match state {
-            TurnEnvironmentState::Ready(environment) => Ok(environment),
-            TurnEnvironmentState::Starting(_) | TurnEnvironmentState::Failed { .. } => Err(
-                ResolveEnvError::Unavailable(state.selection().environment_id.clone()),
-            ),
-        }
+        state
+            .ready()
+            .ok_or_else(|| ResolveEnvError::Unavailable(state.selection().environment_id.clone()))
     }
 
     /// Resolve file links against the environment that produced this message.
