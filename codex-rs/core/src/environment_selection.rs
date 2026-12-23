@@ -4,6 +4,7 @@ use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::sync::PoisonError;
 use std::sync::Weak;
 use std::sync::atomic::AtomicBool;
@@ -24,6 +25,7 @@ use codex_exec_server::ExecutorFileSystem;
 use codex_exec_server::FirstEnvironmentRegistration;
 use codex_exec_server::SelectedCapabilityRootsStatus;
 use codex_exec_server::SelectedWorkerAdmissionError;
+use codex_exec_server::WorkerRegistrationContinuity;
 use codex_exec_server::require_selected_worker_admission;
 use codex_login::AuthOwner;
 use codex_protocol::capabilities::CapabilityRootLocation;
@@ -623,10 +625,20 @@ pub(crate) fn merge_deferred_default_secondaries(
         })
 }
 
-/// The rejected selection and the single registration eligible for later verification.
+/// A successful explicit verification can qualify this selection for a fresh
+/// verification after an identical upsert. No connection or instructions survive.
+struct VerifiedWorkerRegistration {
+    continuity: Arc<WorkerRegistrationContinuity>,
+    owner: AuthOwner,
+    primary: TurnEnvironmentSelection,
+    selection: TurnEnvironmentSelection,
+}
+
+/// The startup registration stays pinned for optional discovery and inheritance.
 pub(crate) struct InitialDefaultSecondary {
     pub(crate) rejection: TurnEnvironmentSelection,
     registration: InitialSecondaryRegistration,
+    verified_worker: OnceLock<VerifiedWorkerRegistration>,
     pub(crate) revoked: CancellationToken,
     background: Option<BackgroundSecondaryVerification>,
     on_demand: tokio::sync::Mutex<()>,
@@ -669,6 +681,7 @@ impl InitialDefaultSecondary {
         Self {
             rejection,
             registration,
+            verified_worker: OnceLock::new(),
             revoked,
             background,
             on_demand: tokio::sync::Mutex::new(()),
@@ -686,6 +699,64 @@ impl InitialDefaultSecondary {
 
     fn permits_execution(&self) -> bool {
         self.selected_worker_admission.is_none()
+    }
+
+    fn remember_verified_worker(
+        &self,
+        state: &ThreadEnvironmentsState,
+        owner: &AuthOwner,
+        admission: &DefaultSecondaryAdmission,
+    ) {
+        let Some(primary) = state.environments.first() else {
+            return;
+        };
+        if primary.attachment.environment.is_remote()
+            || !self.owns_registration_capture
+            || self.background.is_none()
+            || self.inherited_config.is_some()
+            || self.worker_permission_profile.is_some()
+            || self.eviction_authority.is_some()
+            || self.fork_selection
+            || !self.permits_execution()
+            || self.rejection.selected_capability_roots != Default::default()
+            || !matches!(self.registration, InitialSecondaryRegistration::Existing(_))
+            || !self
+                .registration
+                .get()
+                .is_some_and(|original| Arc::ptr_eq(&original, &admission.registration))
+        {
+            return;
+        }
+        if let Some(continuity) = admission.registration.worker_registration_continuity() {
+            self.verified_worker
+                .get_or_init(|| VerifiedWorkerRegistration {
+                    continuity: Arc::clone(continuity),
+                    owner: owner.clone(),
+                    primary: primary.selection.clone(),
+                    selection: admission.selection.clone(),
+                });
+        }
+    }
+
+    fn can_reverify_worker(
+        &self,
+        state: &ThreadEnvironmentsState,
+        owner: &AuthOwner,
+        selection: &TurnEnvironmentSelection,
+        registration: &Environment,
+    ) -> bool {
+        self.verified_worker.get().is_some_and(|verified| {
+            verified.owner == *owner
+                && owner.is_current()
+                && state.environments.first().is_some_and(|primary| {
+                    !primary.attachment.environment.is_remote()
+                        && primary.selection == verified.primary
+                })
+                && *selection == verified.selection
+                && registration
+                    .worker_registration_continuity()
+                    .is_some_and(|current| Arc::ptr_eq(current, &verified.continuity))
+        })
     }
 
     fn registration_is_current_or_pending(&self) -> bool {
@@ -2473,23 +2544,27 @@ impl ThreadEnvironments {
         cancelled: &CancellationToken,
     ) -> bool {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(admission) = state
+        let Some((owner, admission)) = state
             .default_secondary_admissions
             .as_ref()
             .filter(|admissions| admissions.turn.is_current())
             .and_then(|admissions| {
-                admissions.secondaries.iter().find(|admission| {
-                    admission.on_demand_turn_id.as_deref() == Some(turn_id)
-                        && admission
-                            .on_demand_grant
-                            .as_ref()
-                            .is_some_and(|grant| Arc::ptr_eq(grant, &guard.grant))
-                        && admission.matches_initial_rejection(&state)
-                        && admission.verified.as_ref().is_some_and(|verified| {
-                            Arc::ptr_eq(verified.environment(), environment)
-                                && environment.check_connected_view().is_ok()
-                        })
-                })
+                admissions
+                    .secondaries
+                    .iter()
+                    .find(|admission| {
+                        admission.on_demand_turn_id.as_deref() == Some(turn_id)
+                            && admission
+                                .on_demand_grant
+                                .as_ref()
+                                .is_some_and(|grant| Arc::ptr_eq(grant, &guard.grant))
+                            && admission.matches_initial_rejection(&state)
+                            && admission.verified.as_ref().is_some_and(|verified| {
+                                Arc::ptr_eq(verified.environment(), environment)
+                                    && environment.check_connected_view().is_ok()
+                            })
+                    })
+                    .map(|admission| (&admissions.turn, admission))
             })
         else {
             return false;
@@ -2498,7 +2573,17 @@ impl ThreadEnvironments {
             .with_current_registration(
                 &admission.selection.environment_id,
                 &admission.registration,
-                || guard.commit(cancelled),
+                || {
+                    if !owner.is_current() || !guard.commit(cancelled) {
+                        return false;
+                    }
+                    if let Some(attempt) = &admission.initial_recovery {
+                        attempt
+                            .original
+                            .remember_verified_worker(&state, owner, admission);
+                    }
+                    true
+                },
             )
             .unwrap_or(false)
     }
@@ -2609,7 +2694,16 @@ impl ThreadEnvironments {
                 if !matches_initial_rejection(&state, &selection, original) {
                     continue;
                 }
-                let Some(registration) = original.registration.get() else {
+                // The weak startup registration can already be gone. Keep the
+                // replacement unavailable until this turn explicitly requests it.
+                let successor = original.verified_worker.get().and_then(|_| {
+                    self.environment_manager
+                        .get_environment(&selection.environment_id)
+                        .filter(|current| {
+                            original.can_reverify_worker(&state, &owner, &selection, current)
+                        })
+                });
+                let Some(registration) = successor.or_else(|| original.registration.get()) else {
                     pending.push(InheritedDefaultSecondary::capture(
                         Arc::clone(original),
                         selection,
@@ -2759,6 +2853,11 @@ impl ThreadEnvironments {
                 })
         };
         let (turn, original) = candidate.ok_or(OnDemandFailure::Ineligible)?;
+        // Never follow a second upsert while queued behind another verification.
+        let requested_registration = original.verified_worker.get().and_then(|_| {
+            self.environment_manager
+                .get_environment(&rejection.environment_id)
+        });
         // Concurrent requests for the same selection share one verification and installation.
         let _guard = tokio::select! {
             _ = cancelled.cancelled() => return Err(OnDemandFailure::Incomplete),
@@ -2768,23 +2867,58 @@ impl ThreadEnvironments {
         let mut admission = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             self.retry_rolled_back_grant(&mut state, rejection, turn_id);
-            state
+            let index = state
                 .default_secondary_admissions
                 .as_ref()
                 .and_then(|admissions| {
                     (Arc::ptr_eq(&admissions.turn, &turn) && turn.is_current())
                         .then_some(admissions)?;
-                    admissions
-                        .secondaries
-                        .iter()
-                        .find(|admission| {
-                            admission.initial_recovery.as_ref().is_some_and(|attempt| {
-                                Arc::ptr_eq(&attempt.original, &original)
-                                    && admission.matches_initial_rejection(&state)
-                            })
+                    admissions.secondaries.iter().position(|admission| {
+                        admission.initial_recovery.as_ref().is_some_and(|attempt| {
+                            Arc::ptr_eq(&attempt.original, &original)
+                                && admission.matches_initial_rejection(&state)
                         })
-                        .cloned()
-                })
+                    })
+                });
+            if let Some(index) = index
+                && let Some(current) = requested_registration.as_ref()
+            {
+                let admission = &state
+                    .default_secondary_admissions
+                    .as_ref()
+                    .expect("matched admissions")
+                    .secondaries[index];
+                if !Arc::ptr_eq(current, &admission.registration) {
+                    if !original.can_reverify_worker(&state, &turn, &admission.selection, current) {
+                        return Err(OnDemandFailure::RegistrationChanged);
+                    }
+                    let admission = &mut state
+                        .default_secondary_admissions
+                        .as_mut()
+                        .expect("matched admissions")
+                        .secondaries[index];
+                    self.environment_manager
+                        .with_current_registration(&rejection.environment_id, current, || {
+                            admission
+                                .initial_recovery
+                                .as_ref()
+                                .expect("matched recovery")
+                                .revoked
+                                .cancel();
+                            admission.clear_verified_view();
+                            admission.registration = Arc::clone(current);
+                        })
+                        .ok_or(OnDemandFailure::RegistrationChanged)?;
+                }
+            }
+            index.map(|index| {
+                state
+                    .default_secondary_admissions
+                    .as_ref()
+                    .expect("matched admissions")
+                    .secondaries[index]
+                    .clone()
+            })
         };
         if admission.is_none() {
             let registration = tokio::select! {
@@ -2853,24 +2987,55 @@ impl ThreadEnvironments {
             .initial_recovery
             .as_ref()
             .expect("initial recovery");
-        let verified = if original.background.is_some() {
+        let successor = original.background.is_some()
+            && original
+                .registration
+                .get()
+                .is_none_or(|initial| !Arc::ptr_eq(&initial, &admission.registration));
+        if successor
+            && !requested_registration
+                .as_ref()
+                .is_some_and(|requested| Arc::ptr_eq(requested, &admission.registration))
+        {
+            return Err(OnDemandFailure::RegistrationChanged);
+        }
+        let verified = if original.background.is_some() && !successor {
             original
                 .verify_on_demand(config, &admission.selection, cancelled, deadline)
                 .await
         } else {
+            let revoked = if successor {
+                attempt.authority.child_token()
+            } else {
+                attempt.revoked.clone()
+            };
             let verified = secondary_verifier::with_on_demand_permit(
                 cancelled,
                 &attempt.authority,
                 deadline,
                 async {
-                    admission.registration.wait_until_ready().await.ok()?;
-                    if !self.is_current_registration(&admission) {
+                    if successor {
+                        admission
+                            .registration
+                            .prepare_requested_worker()
+                            .await
+                            .ok()?;
+                    } else {
+                        admission.registration.wait_until_ready().await.ok()?;
+                    }
+                    if !turn.is_current() || !self.is_current_registration(&admission) {
                         return None;
                     }
-                    let bound = admission
-                        .registration
-                        .connected_initial_default_recovery_view(attempt.revoked.clone())
-                        .ok()?;
+                    let bound = if successor {
+                        admission
+                            .registration
+                            .connected_requested_worker_view(revoked.clone())
+                    } else {
+                        admission
+                            .registration
+                            .connected_initial_default_recovery_view(revoked.clone())
+                    }
+                    .ok()?;
                     let mut environment = TurnEnvironment::new(
                         admission.selection.clone(),
                         EnvironmentConfigOrigin::Thread,
@@ -2887,7 +3052,7 @@ impl ThreadEnvironments {
             .await
             .flatten();
             match verified {
-                Some(Ok(environment)) => Some(Ok((environment, attempt.revoked.clone()))),
+                Some(Ok(environment)) => Some(Ok((environment, revoked))),
                 Some(Err(error))
                     if !cancelled.is_cancelled()
                         && self.is_current_registration(&admission)
@@ -2919,6 +3084,14 @@ impl ThreadEnvironments {
                     current.initial_recovery.as_ref().is_some_and(|attempt| {
                         Arc::ptr_eq(&attempt.original, &original)
                             && current.matches_initial_rejection(&state)
+                            && Arc::ptr_eq(&current.registration, &admission.registration)
+                            && (!successor
+                                || original.can_reverify_worker(
+                                    &state,
+                                    &turn,
+                                    &current.selection,
+                                    &current.registration,
+                                ))
                             && self.is_current_registration(current)
                     })
                 })
