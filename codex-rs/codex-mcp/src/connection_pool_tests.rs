@@ -1208,6 +1208,7 @@ async fn negotiation_requires_the_stateless_protocol_and_detaches_startup_callba
 
 fn root_pool_config(command: &str) -> McpServerConfig {
     McpServerConfig {
+        upstream_url: None,
         transport: McpServerTransportConfig::Stdio {
             command: command.to_string(),
             args: Vec::new(),
@@ -1446,6 +1447,7 @@ fn ema_connection_identity_preserves_failed_owner_context() {
         Err(StartupOutcomeError::Failed {
             error: "owner account is unavailable".to_string(),
             http_status: None,
+            retryable_since: None,
             is_authentication_required: true,
             is_ema_authentication_required: true,
             shutdown: None,
@@ -2200,6 +2202,7 @@ async fn startup_wait_retries_a_superseded_connection_generation() -> anyhow::Re
                     Err(StartupOutcomeError::Failed {
                         error: "superseded startup".to_string(),
                         http_status: None,
+                        retryable_since: None,
                         is_authentication_required: false,
                         is_ema_authentication_required: false,
                         shutdown: None,
@@ -2227,6 +2230,7 @@ async fn startup_wait_retries_a_superseded_connection_generation() -> anyhow::Re
                     Err(StartupOutcomeError::Failed {
                         error: "current startup".to_string(),
                         http_status: None,
+                        retryable_since: None,
                         is_authentication_required: false,
                         is_ema_authentication_required: false,
                         shutdown: None,
@@ -2321,6 +2325,7 @@ async fn reconnect_elicitation_uses_the_triggering_session_route() -> anyhow::Re
             Err(StartupOutcomeError::Failed {
                 error: "test reconnect completed".to_string(),
                 http_status: None,
+                retryable_since: None,
                 is_authentication_required: false,
                 is_ema_authentication_required: false,
                 shutdown: None,
@@ -2336,6 +2341,7 @@ async fn reconnect_elicitation_uses_the_triggering_session_route() -> anyhow::Re
             Err(StartupOutcomeError::Failed {
                 error: "initial startup failed".to_string(),
                 http_status: None,
+                retryable_since: None,
                 is_authentication_required: false,
                 is_ema_authentication_required: false,
                 shutdown: None,
@@ -2413,6 +2419,7 @@ async fn initial_startup_elicitation_uses_the_starting_session_route() -> anyhow
                     Err(StartupOutcomeError::Failed {
                         error: "test startup completed".to_string(),
                         http_status: None,
+                        retryable_since: None,
                         is_authentication_required: false,
                         is_ema_authentication_required: false,
                         shutdown: None,
@@ -4126,6 +4133,7 @@ async fn adopted_retirement_pair() -> anyhow::Result<AdoptedRetirementPair> {
                                 Err(StartupOutcomeError::Failed {
                                     error: "discovery trial failed".to_owned(),
                                     http_status: None,
+                                    retryable_since: None,
                                     is_authentication_required: false,
                                     is_ema_authentication_required: false,
                                     shutdown: None,
@@ -4444,6 +4452,7 @@ async fn terminal_generations_do_not_enter_request_retirement_recovery() -> anyh
                                 Err(StartupOutcomeError::Failed {
                                     error: "authentication required".to_owned(),
                                     http_status: None,
+                                    retryable_since: None,
                                     is_authentication_required: true,
                                     is_ema_authentication_required: false,
                                     shutdown: None,

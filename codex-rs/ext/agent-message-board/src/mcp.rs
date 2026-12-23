@@ -39,7 +39,6 @@ fn board_server_config(server: &LocalServer) -> Option<McpServerConfig> {
     let authorization = server.authorization().to_str().ok()?;
     Some(McpServerConfig {
         transport: McpServerTransportConfig::StreamableHttp {
-            http_headers_helper_env_vars: None,
             url: server.url().into(),
             bearer_token_env_var: None,
             http_headers: Some([("Authorization".into(), authorization.into())].into()),
@@ -56,6 +55,7 @@ fn board_server_config(server: &LocalServer) -> Option<McpServerConfig> {
         tool_input_schema_max_bytes: None,
         omit_tools_from: None,
         disabled_reason: None,
+        upstream_url: None,
         startup_timeout_sec: None,
         tool_timeout_sec: None,
         default_tools_approval_mode: Some(AppToolApproval::Approve),

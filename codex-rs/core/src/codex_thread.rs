@@ -1142,19 +1142,6 @@ impl CodexThread {
         task.turn_context.turn_metadata_state.root_turn_id()
     }
 
-    /// Returns the explicit program captured for continuations of the named active turn.
-    pub async fn active_turn_continuation_program(
-        &self,
-        expected_turn_id: &str,
-    ) -> Option<Arc<ContinuationCyberAccessProgram>> {
-        let active = self.session.active_turn.lock().await;
-        let task = active.as_ref()?.task.as_ref()?;
-        if task.turn_context.sub_id != expected_turn_id {
-            return None;
-        }
-        task.turn_context.extension_data.get()
-    }
-
     pub async fn maybe_start_goal_supervisor_checkin(
         &self,
         goal_id: &str,
@@ -1539,7 +1526,7 @@ impl CodexThread {
                 .disable_native_tools
         {
             for item in &items {
-                validate_injected_response_item(&item.item)?;
+                self.session.validate_injected_response_item(&item.item)?;
             }
             // Resolve the recipient's history and policy before committing the batch.
             let turn = self.session.history_injection_context().await?;

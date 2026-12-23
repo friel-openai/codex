@@ -399,7 +399,7 @@ impl McpConnectionSet {
         let auth = auth.as_ref();
         let retry = previous.filter(|_| startup_policy == McpStartupPolicy::RetryFailedHttp);
         let retry_only = retry.is_some();
-        let mut servers = retry.map(|set| set.servers.clone()).unwrap_or_default();
+        let mut servers = HashMap::new();
         let mut event_stream_connection = retry.and_then(|set| set.event_stream_connection.clone());
         let disabled_servers = mcp_servers
             .iter()
@@ -472,8 +472,24 @@ impl McpConnectionSet {
             .into_iter()
             .filter(|(_, server)| server.enabled())
         {
-            let startup_retries = match servers.get(&server_key) {
+            let startup_retries = match retry.and_then(|set| set.servers.get(&server_key)) {
                 Some(view) if view.retry_due() => view.startup_retries.saturating_add(1),
+                Some(view) => {
+                    let Some(connection) = view.connection.retain_for_http_retry(&session_route)
+                    else {
+                        // Never publish a partial set if a retained server has shut down.
+                        startup_cancellation_token.cancel();
+                        break;
+                    };
+                    servers.insert(
+                        server_key,
+                        McpServerView {
+                            connection,
+                            ..view.clone()
+                        },
+                    );
+                    continue;
+                }
                 _ if retry_only => continue,
                 _ => 0,
             };
