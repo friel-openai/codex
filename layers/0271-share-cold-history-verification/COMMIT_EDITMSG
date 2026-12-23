@@ -1,0 +1,3 @@
+Share cold history verification across concurrent and repeated page requests
+
+Keep one index build per thread through overflow replay. Recheck source identities, the selected root and pending migrations before returning a certified page. Stream exact rollout files on blocking readers and hash at most four sources in parallel per verification, preserving both ordered SHA-256 comparisons.

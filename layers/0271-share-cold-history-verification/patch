@@ -1,0 +1,498 @@
+diff --git a/codex-rs/rollout/src/lib.rs b/codex-rs/rollout/src/lib.rs
+index 162eb196b9dc3cdc6cd211838969b669e45acd67..db3672e935d756dac30479737ee4506e62372f13 100644
+--- a/codex-rs/rollout/src/lib.rs
++++ b/codex-rs/rollout/src/lib.rs
+@@ -157,6 +157,15 @@ where
+ {
+     compression::read_rollout_lines(path, /*exact*/ false, /*byte_limit*/ None, read).await
+ }
++
++/// Streams the selected physical file on one worker without substituting a sibling.
++pub async fn read_rollout_lines_exact<T, F>(path: &std::path::Path, read: F) -> std::io::Result<T>
++where
++    T: Send + 'static,
++    F: FnOnce(&mut dyn Iterator<Item = std::io::Result<String>>) -> std::io::Result<T> + Send + 'static,
++{
++    compression::read_rollout_lines(path, /*exact*/ true, /*byte_limit*/ None, read).await
++}
+ pub use compression::spawn_rollout_compression_worker;
+ pub use seekable_reader::open_rollout_seekable_reader;
+ pub use seekable_reader::open_rollout_seekable_reader_with_exact_path;
+diff --git a/codex-rs/thread-store/src/local/mod.rs b/codex-rs/thread-store/src/local/mod.rs
+index b7562f0ba2057130c645a9268ba38449e67244e3..d82ed0c3d67c10efff8de68831ff0116fa5f73bc 100644
+--- a/codex-rs/thread-store/src/local/mod.rs
++++ b/codex-rs/thread-store/src/local/mod.rs
+@@ -224,6 +224,9 @@ pub struct LocalThreadStore {
+         Arc<Mutex<HashMap<ThreadId, Arc<Mutex<Option<Arc<thread_history::UncertifiedItemScan>>>>>>>,
+     /// Keep at most one temporary item database for overlapping history pages.
+     overflow_history: Arc<Mutex<Option<Arc<thread_history::OverflowHistory>>>>,
++    /// Readers of one thread share overflow verification even after its
++    /// in-memory predecessor scan has been discarded.
++    page_index_builds: Arc<Mutex<HashMap<ThreadId, std::sync::Weak<Mutex<()>>>>>,
+     /// Coordinates first-request rollout conversion with thread-specific reads.
+     rollout_migration_coordinator: Arc<rollout_migration::StartupMigrationCoordinator>,
+ }
+@@ -497,6 +500,7 @@ impl LocalThreadStore {
+             projection_rebuild_gate: Arc::new(Mutex::new(())),
+             uncertified_item_scans: Arc::new(Mutex::new(HashMap::new())),
+             overflow_history: Arc::new(Mutex::new(None)),
++            page_index_builds: Arc::default(),
+             rollout_migration_coordinator: Arc::new(
+                 rollout_migration::StartupMigrationCoordinator::default(),
+             ),
+diff --git a/codex-rs/thread-store/src/local/rollout_lineage.rs b/codex-rs/thread-store/src/local/rollout_lineage.rs
+index c95cee1acb757b6138f9efe51e29ebdcb2b408d9..0c7d30542aaf69af3b3206cd38f35412fa01f31d 100644
+--- a/codex-rs/thread-store/src/local/rollout_lineage.rs
++++ b/codex-rs/thread-store/src/local/rollout_lineage.rs
+@@ -131,19 +131,35 @@ impl RetrySourceStamp {
+     }
+
+     async fn read(path: &Path) -> ThreadStoreResult<Self> {
++        Self::read_file(path.to_owned()).await
++    }
++
++    async fn read_file(path: PathBuf) -> ThreadStoreResult<Self> {
++        let (cancel, receiver) = tokio::sync::oneshot::channel::<()>();
++        let result =
++            tokio::task::spawn_blocking(move || Self::read_blocking(&path, || cancel.is_closed()))
++                .await
++                .map_err(|err| lineage_io_error(io::Error::other(err)))?;
++        drop(receiver);
++        result
++    }
++
++    fn read_blocking(path: &Path, cancelled: impl Fn() -> bool) -> ThreadStoreResult<Self> {
+         use sha2::Digest;
+-        use tokio::io::AsyncReadExt;
+-        let mut file = tokio::fs::File::open(path)
+-            .await
+-            .map_err(lineage_io_error)?;
+-        let metadata = file.metadata().await.map_err(lineage_io_error)?;
++        let mut file = std::fs::File::open(path).map_err(lineage_io_error)?;
++        let metadata = file.metadata().map_err(lineage_io_error)?;
+         #[cfg(unix)]
+         use std::os::unix::fs::MetadataExt;
+         let mut digest = sha2::Sha256::new();
+         let mut buffer = vec![0_u8; 64 * 1024];
+         let mut bytes_read = 0_u64;
+         loop {
+-            let count = file.read(&mut buffer).await.map_err(lineage_io_error)?;
++            if cancelled() {
++                return Err(lineage_io_error(io::Error::other(
++                    "source hashing cancelled",
++                )));
++            }
++            let count = file.read(&mut buffer).map_err(lineage_io_error)?;
+             if count == 0 {
+                 break;
+             }
+@@ -155,7 +171,7 @@ impl RetrySourceStamp {
+                     })?;
+             digest.update(&buffer[..count]);
+         }
+-        let current = tokio::fs::metadata(path).await.map_err(lineage_io_error)?;
++        let current = std::fs::metadata(path).map_err(lineage_io_error)?;
+         let stamp = Self {
+             len: metadata.len(),
+             modified: metadata.modified().map_err(lineage_io_error)?,
+@@ -1618,11 +1634,21 @@ impl RolloutLineage {
+     pub(super) async fn projection_source_stamps(
+         &self,
+     ) -> ThreadStoreResult<Vec<RetrySourceStamp>> {
+-        let mut stamps = Vec::with_capacity(self.segments.len());
+-        for segment in &self.segments {
+-            stamps.push(RetrySourceStamp::read(segment.rollout_path()).await?);
+-        }
+-        Ok(stamps)
++        use futures::StreamExt;
++        use futures::TryStreamExt;
++
++        // The certificate pairs stamps with segments by position, not by
++        // completion order. Limit concurrent reads and stop them on error.
++        let files: Vec<_> = self
++            .segments
++            .iter()
++            .map(|s| s.rollout_path.clone())
++            .collect();
++        futures::stream::iter(files)
++            .map(RetrySourceStamp::read_file)
++            .buffered(4)
++            .try_collect()
++            .await
+     }
+
+     pub(super) async fn validate_retry_source(&self, path: &Path) -> ThreadStoreResult<()> {
+diff --git a/codex-rs/thread-store/src/local/thread_history/projection_certificate.rs b/codex-rs/thread-store/src/local/thread_history/projection_certificate.rs
+index 5cb1e90b022db04ee1324c6ae8c93f4f390fb1c7..44dec78f3c72391b127651a5c622eac9c5a25d5c 100644
+--- a/codex-rs/thread-store/src/local/thread_history/projection_certificate.rs
++++ b/codex-rs/thread-store/src/local/thread_history/projection_certificate.rs
+@@ -13,6 +13,7 @@ use sqlx::Transaction;
+ use tokio::io::AsyncReadExt;
+
+ use super::super::LocalThreadStore;
++use super::super::rollout_lineage::HistoryPageWalk;
+ use super::super::rollout_lineage::RetrySourceStamp;
+ use super::super::rollout_lineage::RolloutLineage;
+ use super::thread_history_error;
+@@ -627,11 +628,20 @@ async fn compare_existing(
+
+ /// A skipped or unordered source record cannot support an absence certificate.
+ async fn strict_source_records(path: &Path, end: Option<u64>) -> ThreadStoreResult<bool> {
+-    let mut reader = codex_rollout::open_rollout_line_reader_exact(path)
++    // A certificate can cover gigabytes. Keep decoding on the same blocking
++    // worker as the file reader instead of scheduling each buffer separately.
++    codex_rollout::read_rollout_lines_exact(path, move |lines| validate_records(lines, end))
+         .await
+-        .map_err(thread_history_error)?;
++        .map_err(thread_history_error)
++}
++
++fn validate_records(
++    lines: &mut dyn Iterator<Item = std::io::Result<String>>,
++    end: Option<u64>,
++) -> std::io::Result<bool> {
+     let mut previous = None;
+-    while let Some(line) = reader.next_line().await.map_err(thread_history_error)? {
++    for line in lines {
++        let line = line?;
+         if line.trim().is_empty() {
+             continue;
+         }
+@@ -1070,6 +1080,25 @@ pub(super) struct CertifiedItemBound {
+ }
+
+ impl CertifiedItemBound {
++    /// A migration journal can appear after certification. Check the paths
++    /// from the page's own SQLite snapshot, not a prior admission decision.
++    pub(super) async fn page_is_current(
++        &self,
++        store: &LocalThreadStore,
++        owner: codex_protocol::ThreadId,
++        walk: &HistoryPageWalk<'_>,
++    ) -> ThreadStoreResult<bool> {
++        let paths = self
++            .certificate
++            .sources
++            .iter()
++            .map(|source| source.path.clone())
++            .collect::<Vec<_>>();
++        crate::local::rollout_migration::ensure_no_pending_history_migration(store, owner, &paths)
++            .await?;
++        Ok(self.files_unchanged().await && walk.selected_is_current().await?)
++    }
++
+     pub(super) async fn files_unchanged(&self) -> bool {
+         self.certificate.files_unchanged().await
+     }
+@@ -1293,6 +1322,39 @@ mod tests {
+         assert_eq!(proof.source_for_ordinal(5), Some((second, second)));
+     }
+
++    #[tokio::test]
++    async fn certificate_scan_validates_exact_file_and_cutoff() {
++        let home = tempfile::tempdir().unwrap();
++        let plain = home.path().join("source.jsonl");
++        let compressed = plain.with_extension("jsonl.zst");
++        let line = |ordinal| {
++            serde_json::to_string(&RolloutLine {
++                timestamp: "2026-07-16T00:00:00.000Z".to_string(),
++                ordinal: Some(ordinal),
++                item: RolloutItem::SessionMeta(Box::new(SessionMetaLine {
++                    meta: SessionMeta::default(),
++                    git: None,
++                })),
++            })
++            .unwrap()
++        };
++        let valid = format!("{}\r\n\n{}\n", line(0), line(1));
++        let invalid = format!("{valid}{}\n", line(3));
++        std::fs::write(&plain, &valid).unwrap();
++        std::fs::write(
++            &compressed,
++            zstd::encode_all(invalid.as_bytes(), 0).unwrap(),
++        )
++        .unwrap();
++        assert!(strict_source_records(&plain, None).await.unwrap());
++        assert!(!strict_source_records(&compressed, None).await.unwrap());
++        assert!(strict_source_records(&compressed, Some(1)).await.unwrap());
++        std::fs::write(&plain, format!("{valid}not JSON\n")).unwrap();
++        assert!(!strict_source_records(&plain, None).await.unwrap());
++        std::fs::remove_file(&plain).unwrap();
++        assert!(strict_source_records(&plain, None).await.is_err());
++    }
++
+     #[tokio::test]
+     async fn reference_and_subagent_history_do_not_get_coverage_certificates() {
+         let home = tempfile::tempdir().unwrap();
+diff --git a/codex-rs/thread-store/src/local/thread_history/read_tests.rs b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+index 0f7c5b3aa2bd7971b65e5245bdc95a8adfbe5b5a..a6dd0949275ce6a47d5aaa8675c06c48baf28758 100644
+--- a/codex-rs/thread-store/src/local/thread_history/read_tests.rs
++++ b/codex-rs/thread-store/src/local/thread_history/read_tests.rs
+@@ -3780,6 +3780,123 @@ async fn same_owner_history_page_leaves_visible_prefix_validation_to_migration()
+     assert_eq!(item_ids(&items), ["item-0"]);
+ }
+
++#[cfg(target_os = "linux")]
++#[tokio::test]
++async fn concurrent_overflow_pages_share_verified_sources() {
++    use crate::local::thread_history::test_observation;
++
++    for inherited in [0, 2] {
++        let (home, store, id, _, paths) = source_scan_fixture(4, inherited, None, None).await;
++        // Start without a projection. A native chain can install one; a fork
++        // must use a private index and must not certify the other owner's rows.
++        sqlx::query("DELETE FROM thread_history_projection_state WHERE thread_id = ?")
++            .bind(id.to_string())
++            .execute(history_db(&store).await)
++            .await
++            .unwrap();
++        let params = turn_params(
++            id,
++            None,
++            3,
++            SortDirection::Desc,
++            StoredTurnItemsView::NotLoaded,
++        );
++        let spill = &uncertified_items::TEST_CACHED_ANCHORS;
++        let read = || spill.scope(0, store.list_turns(params.clone()));
++        let scans = &uncertified_items::TEST_PREDECESSOR_SCANS;
++        let ((first, second, third), count) = scans
++            .scope(std::cell::Cell::new(0), async {
++                let pages = tokio::join!(read(), read(), read());
++                (pages, scans.with(std::cell::Cell::get))
++            })
++            .await;
++        for page in [first, second, third] {
++            let page = page.unwrap();
++            let ids = page
++                .turns
++                .iter()
++                .map(|t| t.turn_id.as_str())
++                .collect::<Vec<_>>();
++            assert_eq!(ids, ["local", "turn-3", "turn-2"]);
++        }
++        let native = inherited == 0;
++        assert_eq!(
++            store.has_current_history_certificate(id).await.unwrap(),
++            native
++        );
++        // scan_predecessors runs once to detect overflow, and once more for
++        // the private fork index, irrespective of the number of readers.
++        assert_eq!(count, if native { 1 } else { 2 });
++        if native {
++            drop(store);
++            let reopened = reopen_history_store(home.path()).await;
++            test_observation::watch(id, &paths);
++            let page = reopened.list_turns(params.clone()).await.unwrap();
++            assert_eq!(page.turns.len(), 3);
++            assert_eq!(test_observation::take(id, &paths).1, vec![0; paths.len()]);
++            let items = item_params(id, Some("turn-3"), None, 1, SortDirection::Desc);
++            test_observation::watch(id, &paths);
++            spill
++                .scope(0, async {
++                    let turns = reopened
++                        .try_list_projected_source_turns(&params)
++                        .await
++                        .unwrap()
++                        .unwrap();
++                    assert_eq!(turns.turns[1].turn_id, "turn-3");
++                    let page = reopened
++                        .try_list_projected_source_items(&items)
++                        .await
++                        .unwrap()
++                        .unwrap();
++                    assert_eq!(page.items[0].item_id, "item-3");
++                    let cursors = reopened
++                        .try_projected_source_resume_backwards_cursors(id)
++                        .await
++                        .unwrap();
++                    assert!(cursors.is_some());
++                })
++                .await;
++            let batch = ["turn-3".to_string()];
++            let full = reopened
++                .try_source_backed_full_turn_items(id, &batch)
++                .await
++                .unwrap()
++                .unwrap();
++            assert_eq!(full["turn-3"][0].item_id, "item-3");
++            assert_eq!(test_observation::take(id, &paths).1, vec![0; paths.len()]);
++
++            // Even a current certificate must not bypass migration admission.
++            let directory = home.path().join("rollout-migrations");
++            fs::create_dir_all(&directory).unwrap();
++            let journal = directory.join(format!("{id}.pending"));
++            fs::write(&journal, b"invalid journal").unwrap();
++            reopened.start_automatic_rollout_migration();
++            let (turns, items, cursors, full) = tokio::join!(
++                reopened.try_list_projected_source_turns(&params),
++                reopened.try_list_projected_source_items(&items),
++                reopened.try_projected_source_resume_backwards_cursors(id),
++                reopened.try_source_backed_full_turn_items(id, &batch),
++            );
++            assert_eq!(
++                [
++                    turns.is_err(),
++                    items.is_err(),
++                    cursors.is_err(),
++                    full.is_err()
++                ],
++                [true; 4],
++            );
++
++            // The migration coordinator itself must still be able to recover
++            // a valid marker for a certified root before admitting readers.
++            fs::write(&journal, b"").unwrap();
++            reopened.prepare_paginated_resume_history(id).await.unwrap();
++            assert!(!journal.exists());
++        }
++    }
++}
++
+ #[cfg(target_os = "linux")]
+ #[tokio::test]
+ async fn same_owner_history_page_shares_one_cold_scan_and_preserves_warm_rows() {
+diff --git a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
+index f70f58dfbf906ae210a3526794a3024cea50be97..60df4952fdf842e6da64e7fe8f60d0663b2a5979 100644
+--- a/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
++++ b/codex-rs/thread-store/src/local/thread_history/segment_paging.rs
+@@ -101,7 +101,10 @@ pub(super) async fn certified_history_head(
+     }
+     let lineage = certified_root_lineage(&walk, params.thread_id);
+     let head = history_head_from_lineage(&mut transaction, &lineage, params).await?;
+-    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
++    if !proof
++        .page_is_current(store, params.thread_id, &walk)
++        .await?
++    {
+         return Ok(None);
+     }
+     transaction.commit().await.map_err(thread_history_error)?;
+@@ -148,7 +151,10 @@ pub(super) async fn page_certified_single_owner_turn_rows(
+     let page = page_turn_rows_with_connection(&mut transaction, &lineage, params, options).await?;
+     // An interrupted turn can have no prompt. The single-owner proof above
+     // excludes fork boundaries with a summary inherited from a different owner.
+-    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
++    if !proof
++        .page_is_current(store, params.thread_id, &walk)
++        .await?
++    {
+         drop(transaction);
+         return Ok(Some(LazyPage::Full(walk.resolve_full().await?)));
+     }
+@@ -197,7 +203,10 @@ pub(super) async fn certified_full_turn_items(
+             page.rows.into_iter().map(|row| row.item).collect(),
+         );
+     }
+-    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
++    if !proof
++        .page_is_current(store, params.thread_id, &walk)
++        .await?
++    {
+         return Ok(None);
+     }
+     transaction.commit().await.map_err(thread_history_error)?;
+@@ -296,7 +305,10 @@ pub(super) async fn page_certified_item_rows(
+             }
+         }
+     }
+-    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
++    if !proof
++        .page_is_current(store, params.thread_id, &walk)
++        .await?
++    {
+         drop(transaction);
+         return Ok(Some(LazyPage::Full(walk.resolve_full().await?)));
+     }
+@@ -484,7 +496,9 @@ pub(super) async fn page_lazy_item_rows(
+         return Err(invalid_cursor("position outside thread lineage"));
+     }
+     if let Some(proof) = &certificate
+-        && (!proof.files_unchanged().await || !walk.selected_is_current().await?)
++        && !proof
++            .page_is_current(store, params.thread_id, &walk)
++            .await?
+     {
+         drop(transaction);
+         return Ok(LazyPage::Full(walk.resolve_full().await?));
+@@ -554,7 +568,10 @@ pub(super) async fn page_certified_ascending_item_rows(
+     }
+     let lineage = walk.snapshot();
+     let page = page_item_rows_with_connection(&mut transaction, &lineage, params).await?;
+-    if !proof.files_unchanged().await || !walk.selected_is_current().await? {
++    if !proof
++        .page_is_current(store, params.thread_id, &walk)
++        .await?
++    {
+         drop(transaction);
+         return Ok(LazyPage::Full(walk.resolve_full().await?));
+     }
+diff --git a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+index 8d7f1342704c27cedcad723c9d824196245d7801..85f9e6aa2042ab4d1235b5e3f231970709a5ebda 100644
+--- a/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
++++ b/codex-rs/thread-store/src/local/thread_history/uncertified_items.rs
+@@ -188,6 +188,7 @@ const MAX_CACHED_ANCHORS: usize = 200_000;
+ #[cfg(test)]
+ tokio::task_local! {
+     pub(super) static TEST_CACHED_ANCHORS: usize;
++    pub(super) static TEST_PREDECESSOR_SCANS: std::cell::Cell<usize>;
+ }
+ const MAX_ANCHOR_BYTES: usize = 32 * 1024 * 1024;
+ const ANCHOR_LIMIT: &str = "rotated item index exceeds its source verification limit";
+@@ -1766,10 +1767,47 @@ pub(super) enum PageIndex {
+     Certified,
+ }
+
++#[expect(
++    clippy::await_holding_invalid_type,
++    reason = "only one reader per logical thread can build an overflow index at a time"
++)]
+ pub(super) async fn page_index(
+     store: &LocalThreadStore,
+     id: ThreadId,
+ ) -> ThreadStoreResult<Option<PageIndex>> {
++    // The scan slot cannot stay locked during replay (migration uses it).
++    // Coordinate readers separately, without holding a writer reservation
++    // or retaining idle threads. Waiters must recheck the current files.
++    let build = {
++        let mut builds = store.page_index_builds.lock().await;
++        if let Some(build) = builds.get(&id).and_then(std::sync::Weak::upgrade) {
++            build
++        } else {
++            builds.retain(|_, lock| lock.strong_count() != 0);
++            let build = Arc::new(tokio::sync::Mutex::new(()));
++            builds.insert(id, Arc::downgrade(&build));
++            build
++        }
++    };
++    let _guard = build.lock().await;
++    // Source-backed resume and page requests can arrive after the builder
++    // exits, including on a new process. Never substitute an uncertified
++    // checkpoint for a scan, even if the checkpoint points to EOF.
++    if store.state_db.is_some() {
++        let mut walk = HistoryPageWalk::new(store, id).await?;
++        if matches!(walk.next_older_deferred().await?, WalkStep::Segment)
++            && !walk.complete()
++            && super::certificate_is_current_for_single_owner(
++                store,
++                walk.root_rollout_id(),
++                walk.root_path(),
++                id,
++            )
++            .await?
++        {
++            return Ok(Some(PageIndex::Certified));
++        }
++    }
+     let previous = store.overflow_history.lock().await.clone();
+     if let Some(previous) = previous.filter(|p| p.id == id)
+         && let Some(current) = discover_cached(store, id, &previous.scan).await?
+@@ -2883,6 +2921,8 @@ async fn scan_predecessors(
+     require_sealed_cutoffs: bool,
+     disk: Option<AnchorIndex>,
+ ) -> ThreadStoreResult<Option<UncertifiedItemScan>> {
++    #[cfg(test)]
++    let _ = TEST_PREDECESSOR_SCANS.try_with(|n| n.set(n.get() + 1));
+     let segments = graph.lineage.segments();
+     let root = segments.last().expect("discover requires a root").clone();
+     let cancelled = ScanCancellation::default();
