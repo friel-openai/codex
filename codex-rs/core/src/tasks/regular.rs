@@ -9,11 +9,11 @@ use codex_protocol::protocol::SubAgentSource;
 use futures::future::BoxFuture;
 use tokio_util::sync::CancellationToken;
 
-use crate::client::ModelClientSession;
 use crate::session::TurnInput;
 use crate::session::session::Session;
 use crate::session::startup_prewarm::SessionStartupPrewarmResolution;
 use crate::session::turn::McpStartupRequirements;
+use crate::session::turn::RunTurnProviderStartup;
 use crate::session::turn::run_turn;
 use crate::session::turn_context::TurnContext;
 use crate::session::turn_recording::Recording;
@@ -72,7 +72,7 @@ impl SessionTask for RegularTask {
         input: Vec<TurnInput>,
         cancellation_token: CancellationToken,
     ) -> SessionTaskResult {
-        let prewarmed_client_session = async {
+        let provider_startup = async {
             sess.start_deferred_mcp_reprojection();
             // Regular-start contributors run once, after the task is visible and interruptible.
             let preparation = sess
@@ -84,30 +84,37 @@ impl SessionTask for RegularTask {
                 .or_cancel(&cancellation_token)
                 .await;
             if preparation.is_err() {
-                return SessionStartupPrewarmResolution::Cancelled;
+                return None;
             }
-            sess.consume_startup_prewarm_for_regular_turn(&cancellation_token)
+            if ctx.model_routing_retry_at.is_some() {
+                return Some(RunTurnProviderStartup::DeferredForRoutingCooldown);
+            }
+            match sess
+                .consume_startup_prewarm_for_regular_turn(&cancellation_token)
                 .await
+            {
+                SessionStartupPrewarmResolution::Cancelled => None,
+                SessionStartupPrewarmResolution::Unavailable { .. } => {
+                    Some(RunTurnProviderStartup::Ready(None))
+                }
+                SessionStartupPrewarmResolution::Ready(prewarmed_client_session) => Some(
+                    RunTurnProviderStartup::Ready(Some(prewarmed_client_session)),
+                ),
+            }
         }
         .instrument(trace_span!("regular_task.prepare_run_turn"))
         .await;
-        let prewarmed_client_session = match prewarmed_client_session {
-            SessionStartupPrewarmResolution::Cancelled => {
-                let _ = run_hooks_and_record_input_entries(
-                    &sess,
-                    &ctx,
-                    &ctx.capture_current_model_info(),
-                    Some(&input),
-                    /*pending_input*/ &[],
-                    Recording::Live(PersistContext::Standard),
-                )
-                .await;
-                return Ok(None);
-            }
-            SessionStartupPrewarmResolution::Unavailable { .. } => None,
-            SessionStartupPrewarmResolution::Ready(prewarmed_client_session) => {
-                Some(*prewarmed_client_session)
-            }
+        let Some(provider_startup) = provider_startup else {
+            let _ = run_hooks_and_record_input_entries(
+                &sess,
+                &ctx,
+                &ctx.capture_current_model_info(),
+                Some(&input),
+                /*pending_input*/ &[],
+                Recording::Live(PersistContext::Standard),
+            )
+            .await;
+            return Ok(None);
         };
         if let Some(resolution) = ctx.extension_data.get::<SavedProgramResolution>()
             && let Err(error) = resolution.validate()
@@ -128,7 +135,7 @@ impl SessionTask for RegularTask {
             ctx,
             input,
             McpStartupRequirements::default(),
-            prewarmed_client_session,
+            provider_startup,
             cancellation_token,
         )
         .await
@@ -142,7 +149,7 @@ impl RegularTask {
         ctx: Arc<TurnContext>,
         input: Vec<TurnInput>,
         mut mcp_startup_requirements: McpStartupRequirements,
-        prewarmed_client_session: Option<ModelClientSession>,
+        provider_startup: RunTurnProviderStartup,
         cancellation_token: CancellationToken,
     ) -> BoxFuture<'static, SessionTaskResult> {
         Box::pin(async move {
@@ -156,7 +163,7 @@ impl RegularTask {
                 ctx,
                 input,
                 &mut mcp_startup_requirements,
-                prewarmed_client_session,
+                provider_startup,
                 cancellation_token,
             ))
             .instrument(run_turn_span)

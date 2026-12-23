@@ -8,6 +8,7 @@ use super::admission;
 use crate::session::SamplingInterrupt;
 use crate::session::TurnInput;
 use crate::session::session::Session;
+use crate::session::turn::RunTurnProviderStartup;
 use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
 use codex_protocol::protocol::EventMsg;
@@ -118,7 +119,11 @@ impl Session {
                 Arc::clone(&ctx),
                 Vec::new(),
                 requirements,
-                /*prewarmed_client_session*/ None,
+                if ctx.model_routing_retry_at.is_some() {
+                    RunTurnProviderStartup::DeferredForRoutingCooldown
+                } else {
+                    RunTurnProviderStartup::Ready(None)
+                },
                 task_cancellation_token.child_token(),
             )
             .await;
