@@ -21,6 +21,7 @@ use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::protocol::TurnEnvironmentSelections;
 use codex_protocol::sandbox::SandboxType;
+use tokio_util::sync::CancellationToken;
 
 use crate::config::ConstraintError;
 use crate::config::ConstraintResult;
@@ -251,8 +252,97 @@ enum ConfigUpdateSource {
 }
 
 impl Session {
+    /// Install a selected executor only for the still-active turn's next model step.
+    pub(crate) async fn verify_requested_default_secondary(
+        &self,
+        turn: &Arc<TurnContext>,
+        rejection: &TurnEnvironmentSelection,
+        previous_environments: &TurnEnvironmentSnapshot,
+        prior_instructions: Option<&Arc<crate::agents_md::LoadedAgentsMd>>,
+        cancelled: &CancellationToken,
+    ) -> Result<bool, String> {
+        let current = || async {
+            self.turn_context_for_sub_id(&turn.sub_id)
+                .await
+                .is_some_and(|active| Arc::ptr_eq(&active, turn))
+        };
+        if !current().await {
+            return Ok(false);
+        }
+        let guard = self
+            .services
+            .turn_environments
+            .verify_requested_default_secondary(&turn.config, rejection, &turn.sub_id, cancelled)
+            .await;
+        let Some(guard) = guard else {
+            return Ok(false);
+        };
+        let snapshot = self
+            .services
+            .turn_environments
+            .snapshot_for_on_demand(&guard);
+        let expected = snapshot
+            .turn_environments()
+            .find(|environment| environment.selection.environment_id == rejection.environment_id)
+            .and_then(|environment| environment.verified_project_instructions.clone());
+        let Some(expected) = expected else {
+            return Ok(false);
+        };
+        let empty = crate::agents_md::LoadedAgentsMd::default();
+        if !prior_instructions
+            .map(Arc::as_ref)
+            .unwrap_or(&empty)
+            .can_include_project_entries(&expected, turn.config.project_doc_max_bytes)
+        {
+            return Err(crate::agents_md::VerifiedInstructionBudgetExceeded {
+                environment_id: rejection.environment_id.clone(),
+            }
+            .to_string());
+        }
+        if !self
+            .services
+            .agents_md_manager
+            .prime_verified_secondary(
+                &turn.config,
+                previous_environments,
+                prior_instructions,
+                &snapshot,
+                &rejection.environment_id,
+                &expected,
+            )
+            .await
+        {
+            return Ok(false);
+        }
+        if !self
+            .services
+            .turn_environments
+            .snapshot_for_on_demand(&guard)
+            .turn_environments()
+            .any(|environment| {
+                environment.selection.environment_id == rejection.environment_id
+                    && environment.environment().check_connected_view().is_ok()
+            })
+        {
+            return Ok(false);
+        }
+        if !current().await || cancelled.is_cancelled() {
+            return Ok(false);
+        }
+        if !guard.commit(cancelled) {
+            return Ok(false);
+        }
+        self.mark_mcp_runtime_dirty(McpRefreshReason::CurrentEnvironmentsChanged);
+        Ok(true)
+    }
+
     pub(crate) fn revoke_turn_initial_recovery(&self, turn_context: &TurnContext) {
-        if turn_context.initial_environments.revoke_initial_recovery() {
+        let initial = turn_context.initial_environments.revoke_initial_recovery();
+        let on_demand = self
+            .services
+            .turn_environments
+            .revoke_on_demand_for_turn(&turn_context.sub_id, None);
+        if initial || on_demand {
             self.mark_mcp_runtime_dirty(crate::McpRefreshReason::CurrentEnvironmentsChanged);
         }
     }
