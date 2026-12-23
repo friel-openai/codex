@@ -554,6 +554,8 @@ pub(super) async fn contains_convertible_rollout_reference(
                 let session_meta = codex_rollout::read_session_meta_line(path.as_path())
                     .await
                     .map_err(migration_error)?;
+                #[cfg(test)]
+                crate::local::thread_history::test_observation::opened(&path);
                 let rollout_id = codex_rollout::rollout_id_from_path(
                     codex_rollout::plain_rollout_path(path.as_path()).as_path(),
                 )
@@ -864,6 +866,8 @@ async fn inspect_predecessor(path: &Path) -> ThreadStoreResult<Option<LegacyLine
     let session_meta = codex_rollout::read_session_meta_line(path)
         .await
         .map_err(migration_error)?;
+    #[cfg(test)]
+    crate::local::thread_history::test_observation::opened(path);
     inspect_predecessor_with_metadata(path, session_meta).await
 }
 
@@ -877,6 +881,8 @@ async fn inspect_predecessor_with_metadata(
     let mut reader = codex_rollout::open_rollout_line_reader(path)
         .await
         .map_err(migration_error)?;
+    #[cfg(test)]
+    crate::local::thread_history::test_observation::opened(path);
     let mut saw_session_meta = false;
     while let Some(raw) = reader.next_line().await.map_err(migration_error)? {
         let Ok(line) = line_parser::parse_paginated_rollout_line(raw.as_bytes()) else {
