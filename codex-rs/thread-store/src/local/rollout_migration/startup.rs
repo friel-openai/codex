@@ -413,6 +413,8 @@ async fn no_pending_migration_journals(home: &Path, ids: &[ThreadId]) -> Option<
 /// Holds migration admission while a newly prepared source scan is checked for a native read.
 struct PreparedNativeLineage {
     _guard: codex_rollout::RolloutMaintenanceJobGuard,
+    /// Waiters may use the cutoffs only after successful publication.
+    index: Option<tokio::sync::OwnedMutexGuard<crate::local::PageIndexSlot>>,
     scan: crate::local::thread_history::PreparedNativeLineageScan,
     ids: Vec<ThreadId>,
     rollout_id: ThreadId,
@@ -459,6 +461,31 @@ async fn prepare_native_history_page(
         return None;
     }
     let single_owner_miss = metadata.forked_from_id.is_none();
+    // Acquire before reserving any migrations. Otherwise a competing reader
+    // can miss the reservation and repeat the full lineage resolution.
+    let index = if single_owner_miss {
+        let guard = store.page_index_build(thread_id).await.lock_owned().await;
+        if live_writer::rollout_path(store, thread_id).await.is_ok()
+            || store
+                .rollout_migration_coordinator
+                .state
+                .lock()
+                .await
+                .entries
+                .contains_key(&thread_id)
+        {
+            return None;
+        }
+        let current = thread_rollout_resolver::resolve_current_including_archived(store, thread_id)
+            .await
+            .ok()??;
+        if current.path != resolved.path || current.rollout_id != resolved.rollout_id {
+            return None;
+        }
+        Some(guard)
+    } else {
+        None
+    };
     // Do not parse a potentially large first local record just to republish an
     // existing scan. The ordinary decision rechecks the certificate or scan.
     if single_owner_miss
@@ -589,6 +616,7 @@ async fn prepare_native_history_page(
     }
     Some(NativeHistoryPreparation::Ready(PreparedNativeLineage {
         _guard: guard,
+        index,
         scan,
         ids,
         rollout_id: resolved.rollout_id,
@@ -954,6 +982,7 @@ async fn await_thread_migration_with_prepared(
             }
             let PreparedNativeLineage {
                 _guard,
+                mut index,
                 scan,
                 rollout_id,
                 path,
@@ -968,9 +997,11 @@ async fn await_thread_migration_with_prepared(
                     rollout_id,
                     &path,
                     scan,
+                    index.as_deref_mut(),
                 )
                 .await;
                 drop(_guard);
+                drop(index);
                 result
             })
             .await

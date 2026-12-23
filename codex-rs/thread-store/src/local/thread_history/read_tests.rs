@@ -3788,6 +3788,216 @@ async fn same_owner_history_page_leaves_visible_prefix_validation_to_migration()
 }
 
 #[cfg(target_os = "linux")]
+async fn unproven_overflow_fixture() -> (
+    TempDir,
+    LocalThreadStore,
+    ListTurnsParams,
+    TurnPage,
+    Vec<std::path::PathBuf>,
+) {
+    let (home, store, id, _, paths) = source_scan_fixture(4, 0, None, None).await;
+    let params = turn_params(
+        id,
+        None,
+        3,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let spill = &uncertified_items::TEST_CACHED_ANCHORS;
+    // Keep the exact rows and frontier from a prior process, but no proof.
+    sqlx::query("DELETE FROM thread_history_projection_state WHERE thread_id = ?")
+        .bind(id.to_string())
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+    let expected = spill
+        .scope(0, store.list_turns(params.clone()))
+        .await
+        .unwrap();
+    assert!(store.has_current_history_certificate(id).await.unwrap());
+    sqlx::query("DELETE FROM frodex_history_lineage_proofs WHERE root_id = ?")
+        .bind(id.to_string())
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+    drop(store);
+    let store = reopen_history_store(home.path()).await;
+    store.start_automatic_rollout_migration();
+    assert!(!store.has_current_history_certificate(id).await.unwrap());
+    (home, store, params, expected, paths)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn resume_verifies_overflow_before_settings_can_append() {
+    let (_home, store, params, expected, _) = unproven_overflow_fixture().await;
+    let id = params.thread_id;
+    let pause = crate::local::projection_rebuild::inject_projection_rebuild_pause(id);
+    let spill = &uncertified_items::TEST_CACHED_ANCHORS;
+    let mut resume = Box::pin(spill.scope(0, store.prepare_paginated_resume_history(id)));
+    tokio::select! {
+        result = &mut resume => panic!("resume skipped projection verification: {result:?}"),
+        entered = tokio::time::timeout(Duration::from_secs(30), pause.entered.notified()) => entered.unwrap(),
+    }
+    assert!(!store.has_current_history_certificate(id).await.unwrap());
+    let release = async {
+        pause.release.notify_one();
+        resume.await.unwrap();
+        assert!(store.has_current_history_certificate(id).await.unwrap());
+    };
+    let (page, ()) = tokio::join!(spill.scope(0, store.list_turns(params)), release);
+    assert_eq!(
+        serde_json::to_value(page.unwrap()).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+
+    // A second chat can evict the last scan after migration publishes
+    // but before the first chat resumes. Only its active slot survives.
+    let (_other_home, store, params, _, _) = unproven_overflow_fixture().await;
+    let id = params.thread_id;
+    let in_flight = store.page_index_build(id).await;
+    spill
+        .scope(0, store.read_thread_metadata_for_turn_page(id))
+        .await
+        .unwrap();
+    assert!(store.overflow_cutoffs.lock().await.take().is_some());
+    assert!(!store.has_current_history_certificate(id).await.unwrap());
+    let pinned = in_flight.lock().await;
+    super::super::verify_overflow_before_resume(&store, id, &pinned)
+        .await
+        .unwrap();
+    assert!(store.has_current_history_certificate(id).await.unwrap());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn migration_and_pages_share_overflow_verification() {
+    use crate::local::thread_history::test_observation;
+
+    let (_home, store, params, expected, paths) = unproven_overflow_fixture().await;
+    let id = params.thread_id;
+    let spill = &uncertified_items::TEST_CACHED_ANCHORS;
+    test_observation::watch(id, &paths);
+    let scans = &uncertified_items::TEST_PREDECESSOR_SCANS;
+    let (pages, count) = scans
+        .scope(
+            std::cell::Cell::new(0),
+            spill.scope(0, async {
+                let metadata = || store.read_thread_metadata_for_turn_page(id);
+                let (first, second, third) = tokio::join!(metadata(), metadata(), metadata());
+                for result in [first, second, third] {
+                    result.unwrap();
+                }
+                assert!(!store.has_current_history_certificate(id).await.unwrap());
+                let read = || store.list_turns(params.clone());
+                let (first, second, third) = tokio::join!(read(), read(), read());
+                ([first, second, third], scans.with(std::cell::Cell::get))
+            }),
+        )
+        .await;
+    let (stages, opens) = test_observation::take(id, &paths);
+    for page in pages {
+        assert_eq!(
+            serde_json::to_value(page.unwrap()).unwrap(),
+            serde_json::to_value(&expected).unwrap()
+        );
+    }
+    assert!(store.has_current_history_certificate(id).await.unwrap());
+    assert_eq!(
+        (count, stages),
+        (1, test_observation::Stages::default()),
+        "{opens:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn overflow_publication_rechecks_projection_after_reservation() {
+    let (_home, store, id, root, _) = source_scan_fixture(4, 0, None, None).await;
+    let prepared = uncertified_items::TEST_CACHED_ANCHORS
+        .scope(
+            0,
+            super::super::prepare_native_lineage_scan(&store, id, id, &root, true),
+        )
+        .await
+        .unwrap();
+    let pause = uncertified_items::inject_native_publication_pause(id);
+    let change = async {
+        tokio::time::timeout(Duration::from_secs(10), pause.entered.notified())
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE thread_history_projection_state SET next_rollout_byte_offset = -1 - next_rollout_byte_offset WHERE thread_id = ?",
+        )
+        .bind(id.to_string())
+        .execute(history_db(&store).await)
+        .await
+        .unwrap();
+        pause.release.notify_one();
+    };
+    let (published, ()) = tokio::join!(
+        super::super::publish_native_lineage_scan(&store, id, id, &root, prepared, None),
+        change,
+    );
+    assert!(!published.unwrap());
+    assert!(store.overflow_cutoffs.lock().await.is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn overflow_cutoffs_do_not_authorize_rows_or_changed_sources() {
+    use crate::local::thread_history::test_observation;
+
+    let (home, store, id, root, paths) = source_scan_fixture(4, 0, None, None).await;
+    store.start_automatic_rollout_migration();
+    let spill = &uncertified_items::TEST_CACHED_ANCHORS;
+    spill
+        .scope(0, store.read_thread_metadata_for_turn_page(id))
+        .await
+        .unwrap();
+    let current = || super::super::has_current_cached_native_lineage(&store, id, id, &root);
+    test_observation::watch(id, &paths);
+    assert!(current().await);
+    assert_eq!(test_observation::take(id, &paths).1, vec![0; paths.len()]);
+    assert!(!store.has_current_history_certificate(id).await.unwrap());
+    // The fixture has an EOF checkpoint but no projected rows.
+    let resume = spill
+        .scope(0, store.prepare_paginated_resume_history(id))
+        .await;
+    assert!(matches!(resume, Err(ThreadStoreError::Conflict { .. })));
+    let params = turn_params(
+        id,
+        None,
+        3,
+        SortDirection::Desc,
+        StoredTurnItemsView::NotLoaded,
+    );
+    let error = spill.scope(0, store.list_turns(params)).await.unwrap_err();
+    assert!(matches!(error, ThreadStoreError::Conflict { .. }));
+    assert!(!store.has_current_history_certificate(id).await.unwrap());
+
+    let directory = home.path().join("rollout-migrations");
+    fs::create_dir_all(&directory).unwrap();
+    let journal = directory.join(format!("{id}.pending"));
+    fs::write(&journal, b"invalid journal").unwrap();
+    assert!(!current().await);
+    fs::remove_file(&journal).unwrap();
+    assert!(current().await);
+
+    let replacement = paths[0].with_extension("replacement");
+    fs::copy(&paths[0], &replacement).unwrap();
+    fs::rename(replacement, &paths[0]).unwrap();
+    assert!(!current().await);
+    spill
+        .scope(0, store.read_thread_metadata_for_turn_page(id))
+        .await
+        .unwrap();
+    assert!(current().await);
+    append_timeline_record(&root, 15, timeline_user_item(id, "local", "other", "new"));
+    assert!(!current().await);
+}
+
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn concurrent_overflow_pages_share_verified_sources() {
     use crate::local::thread_history::test_observation;
