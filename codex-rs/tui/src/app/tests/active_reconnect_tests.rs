@@ -75,6 +75,7 @@ async fn automatic_daemon_reconnect_rejects_changed_release_without_resuming() -
         app.local_settings.clone(),
         /*statusline_enabled_at_startup*/ false,
         Some(thread_id),
+        /*interrupted_daybreak_switch*/ None,
         /*remote_cwd*/ None,
         crate::dynamic_tools_mcp::ThreadToolTransport::Dynamic,
         ReconnectPresentation::Conversation,
