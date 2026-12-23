@@ -448,11 +448,17 @@ impl Session {
                     .models_manager
                     .replace_custom_models(config.custom_models.clone());
             }
-            // Login can reapply MCP config during worker discovery. Mark a
-            // no-op only while the same policy is still current. Never treat
-            // a refused merge or a replacement publisher as a no-op.
-            let reapplied = matches!(scope, RuntimeConfigRefresh::Mcp)
-                && outcome == ConfigRefreshOutcome::Published
+            // User reloads retain the session's managed policy. Check that
+            // binding, not the host's, before allowing a fresh verification.
+            let retained_policy = matches!(scope, RuntimeConfigRefresh::User)
+                .then(|| config.config_layer_stack.cloud_config_binding())
+                .flatten()
+                .map(codex_config::CloudConfigBundleBinding::read);
+            let reapplied = outcome == ConfigRefreshOutcome::Published
+                && !matches!(scope, RuntimeConfigRefresh::UserFiles)
+                && retained_policy.as_ref().is_none_or(|guard| {
+                    matches!(guard.status, CloudConfigBundleBindingStatus::Current)
+                })
                 && same_worker_inputs(
                     &state.session_configuration.original_config_do_not_use,
                     &config,
@@ -460,7 +466,9 @@ impl Session {
             state.session_configuration.original_config_do_not_use = Arc::clone(&config);
             state.guardian_config_snapshots.clear();
             drop(policy_guard);
+            drop(retained_policy);
             self.mark_mcp_runtime_dirty(match scope {
+                RuntimeConfigRefresh::User if reapplied => McpRefreshReason::UserConfigReapplied,
                 RuntimeConfigRefresh::User => McpRefreshReason::UserConfigReloaded,
                 RuntimeConfigRefresh::Mcp if reapplied => McpRefreshReason::McpConfigReapplied,
                 RuntimeConfigRefresh::Mcp => McpRefreshReason::McpConfigReloaded,
@@ -506,9 +514,12 @@ fn same_worker_inputs(current: &Config, next: &Config) -> bool {
         _ => false,
     };
     same_policy
+        && current.active_project == next.active_project
         && current.mcp_servers.get() == next.mcp_servers.get()
+        && current.plugins == next.plugins
         && current.mcp_enterprise_managed_auth == next.mcp_enterprise_managed_auth
         && current.mcp_oauth_credentials_store_mode == next.mcp_oauth_credentials_store_mode
+        && current.mcp_optional_startup_grace == next.mcp_optional_startup_grace
         && current.features == next.features
         && current.runtime_feature_defaults == next.runtime_feature_defaults
         && before.requirements() == after.requirements()
