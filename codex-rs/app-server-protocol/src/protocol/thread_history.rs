@@ -499,12 +499,18 @@ impl ThreadHistoryBuilder {
             } else {
                 self.upsert_item_in_turn_id(&payload.turn_id, item);
             }
-            self.record_item_times(
-                &payload.turn_id,
-                &payload.item,
-                payload.started_at_ms,
-                (payload.completed_at_ms != 0).then_some(payload.completed_at_ms),
-            );
+            // Paginated replay upserts the persisted ID, even for messages
+            // whose legacy copies would have synthetic IDs.
+            if let Some(turn) = self.turn_mut(&payload.turn_id) {
+                turn.record_item_times(
+                    &payload.item.id(),
+                    ItemTimes {
+                        started_at_ms: payload.started_at_ms,
+                        completed_at_ms: (payload.completed_at_ms != 0)
+                            .then_some(payload.completed_at_ms),
+                    },
+                );
+            }
         } else if let RolloutItem::EventMsg {
             event:
                 event @ (EventMsg::TurnStarted(_)
