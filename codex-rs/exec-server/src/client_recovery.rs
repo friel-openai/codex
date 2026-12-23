@@ -2,6 +2,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -581,7 +582,8 @@ impl Inner {
         // to this connection during initialize. Drain them immediately so a
         // burst cannot fill the bounded event channel and block the initialize
         // response behind it.
-        client.spawn_rpc_reader(&rpc_client, events_rx);
+        let resume_confirmed = Arc::new(AtomicBool::new(false));
+        client.spawn_rpc_reader(&rpc_client, events_rx, Some(Arc::clone(&resume_confirmed)));
         *stage = "initialize";
         client
             .initialize_rpc(
@@ -591,6 +593,7 @@ impl Inner {
                 Some(registry_retry_attempt),
             )
             .await?;
+        resume_confirmed.store(true, Ordering::Release);
 
         Ok((rpc_client, attempt_permit, executor_registration_id))
     }
@@ -679,6 +682,7 @@ impl ExecServerClient {
         &self,
         rpc_client: &Arc<RpcClient>,
         mut events_rx: mpsc::Receiver<RpcClientEvent>,
+        resume_confirmed: Option<Arc<AtomicBool>>,
     ) {
         let inner = Arc::downgrade(&self.inner);
         let rpc_inbound_request_slots = Arc::clone(&self.inner.rpc_inbound_request_slots);
@@ -692,6 +696,12 @@ impl ExecServerClient {
                 else {
                     return;
                 };
+                // Drain the socket while initialize is pending, but never let an
+                // unconfirmed session publish output or use an existing approval.
+                // recover_processes reads from the last confirmed sequence.
+                let confirmed = resume_confirmed
+                    .as_ref()
+                    .is_none_or(|ready| ready.load(Ordering::Acquire));
                 match event {
                     RpcClientEvent::Request {
                         request,
@@ -784,7 +794,7 @@ impl ExecServerClient {
                             && request.host.len() <= MAX_NETWORK_POLICY_HOST_BYTES
                             && !request.host.chars().any(char::is_control)
                             && !request.host.chars().any(char::is_whitespace);
-                        let session = (process_id_valid && host_valid)
+                        let session = (confirmed && process_id_valid && host_valid)
                             .then(|| inner.get_session(&process_id))
                             .flatten();
                         let controller = session
@@ -912,6 +922,9 @@ impl ExecServerClient {
                         tokio::spawn(task.instrument(task_span));
                     }
                     RpcClientEvent::Notification(notification) => {
+                        if !confirmed {
+                            continue;
+                        }
                         if let Err(error) = handle_server_notification(&inner, notification).await {
                             rpc_client.close_transport().await;
                             inner.request_recovery(
