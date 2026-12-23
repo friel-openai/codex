@@ -5,6 +5,7 @@ use super::usage::AgentUsageAccounting;
 use crate::agent::api::AgentControl;
 use crate::agents_md_manager::SessionInstructions;
 use crate::exec_policy::ExecPolicyManager;
+use crate::inherited_thread_state::InheritedThreadState;
 use codex_execpolicy::Policy;
 use codex_execpolicy::RequirementsExecPolicy;
 use codex_protocol::SessionId;
@@ -93,6 +94,7 @@ pub(crate) struct PreparedChildInheritance {
     pub(crate) spawn_service_tier: Option<String>,
     pub(crate) instructions: SessionInstructions,
     pub(crate) exec_policy: Option<Arc<ExecPolicyManager>>,
+    pub(crate) inherited_thread_state: InheritedThreadState,
     pub(crate) originator: String,
     pub(crate) attachment_source: Option<ThreadId>,
 }
