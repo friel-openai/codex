@@ -30,7 +30,7 @@ pub(super) struct ResolvedThreadRollout {
     pub(super) rollout_id: ThreadId,
     pub(super) path: PathBuf,
     pub(super) location: RolloutLocation,
-    /// Session metadata authenticated while resolving a state-database path.
+    /// Session metadata whose owner was checked against the requested thread.
     pub(super) authenticated_session_meta: Option<SessionMeta>,
 }
 

@@ -148,15 +148,8 @@ pub(super) async fn page_certified_single_owner_turn_rows(
     }
     let lineage = certified_root_lineage(&walk, params.thread_id);
     let page = page_turn_rows_with_connection(&mut transaction, &lineage, params, options).await?;
-    if matches!(params.items_view, StoredTurnItemsView::Summary)
-        && page.rows.iter().any(|turn| {
-            matches!(turn.status, StoredTurnStatus::Interrupted)
-                && turn.first_user_item_id.is_none()
-                && turn.final_agent_item_id.is_none()
-        })
-    {
-        return Ok(None);
-    }
+    // An interrupted turn can have no prompt. The single-owner proof above
+    // excludes fork boundaries with a summary inherited from a different owner.
     if !proof.files_unchanged().await || !walk.selected_is_current().await? {
         drop(transaction);
         return Ok(Some(LazyPage::Full(walk.resolve_full().await?)));
