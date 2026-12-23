@@ -251,6 +251,7 @@ fn source_model_items(items: &[RolloutItem]) -> Option<Vec<SourceModelItem<'_>>>
                 event: EventMsg::ContextCompacted(_) | EventMsg::ThreadRolledBack(_),
                 ..
             }
+            | RolloutItem::RolloutReference(_)
             | RolloutItem::InterAgentCommunication(_)
             | RolloutItem::Compacted(_)
             | RolloutItem::TurnContext(_)
@@ -280,6 +281,7 @@ fn history_model_items(items: &[RolloutItem]) -> Option<Vec<&ResponseItem>> {
                 event: EventMsg::ContextCompacted(_) | EventMsg::ThreadRolledBack(_),
                 ..
             }
+            | RolloutItem::RolloutReference(_)
             | RolloutItem::InterAgentCommunication(_)
             | RolloutItem::Compacted(_)
             | RolloutItem::TurnContext(_)

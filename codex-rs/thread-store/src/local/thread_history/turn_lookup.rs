@@ -31,7 +31,7 @@ pub(in crate::local) async fn first_message_preview(
     prefix: &RolloutLineage,
 ) -> ThreadStoreResult<Option<String>> {
     let pool = store.thread_history_db().await?;
-    for segment in prefix.for_history_page().await?.segments() {
+    for segment in prefix.for_history_page(store).await?.segments() {
         // Keep the legacy fallback in sync with delivered_prompt_preview so Rust
         // only loads tool outputs that can supply a preview.
         let mut messages = sqlx::query_scalar::<_, String>(

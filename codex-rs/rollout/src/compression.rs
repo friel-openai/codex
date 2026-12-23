@@ -4,6 +4,7 @@ use std::io::Read;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -18,7 +19,7 @@ mod read_diagnostics;
 mod read_metrics;
 
 pub use blocking_reader::read_bounded_rollout_lines;
-pub use blocking_reader::read_rollout_lines;
+pub(crate) use blocking_reader::read_rollout_lines;
 use error_metrics::FailureMetric;
 pub(crate) use path_metadata::existing_rollout_with_metadata_sync;
 use read_metrics::ReadFailureSource;
@@ -27,6 +28,9 @@ use read_metrics::ReadMetrics;
 const COMPRESSED_SUFFIX: &str = ".zst";
 const MAX_NOT_FOUND_RETRIES: usize = 3;
 const OPEN_ROLLOUT_LINE_READER_RETRY_DELAY: Duration = Duration::from_millis(50);
+// Feedback and SQLite subscribers capture TRACE by default, so file-open events must be opt-in.
+static HISTORY_IO_OBSERVATION_ENABLED: LazyLock<bool> =
+    LazyLock::new(|| std::env::var_os("FRODEX_HISTORY_IO_TRACE").is_some_and(|value| value == "1"));
 
 /// The entry point that requested a compression pass, not a Statsig cohort.
 #[derive(Clone, Copy, Debug)]
@@ -94,6 +98,21 @@ async fn open_line_reader(path: &Path, max_bytes: Option<usize>) -> io::Result<R
         reader::open_once(path, &mut metrics, max_bytes).await
     }
     .await;
+    metrics.duration = started_at.elapsed();
+    match result {
+        Ok(inner) => Ok(RolloutLineReader { inner, metrics }),
+        Err(err) => {
+            metrics.failed("open", ReadFailureSource::Stream, &err);
+            Err(err)
+        }
+    }
+}
+
+/// Opens exactly the requested physical representation without plain-file precedence.
+pub async fn open_rollout_line_reader_exact(path: &Path) -> io::Result<RolloutLineReader> {
+    let started_at = Instant::now();
+    let mut metrics = ReadMetrics::default();
+    let result = reader::open_exact(path.to_path_buf(), &mut metrics, None).await;
     metrics.duration = started_at.elapsed();
     match result {
         Ok(inner) => Ok(RolloutLineReader { inner, metrics }),
@@ -1412,6 +1431,23 @@ mod reader {
                 .await
                 .unwrap_or_else(|| path.to_path_buf())
         };
+        open_exact(path, metrics, max_bytes).await
+    }
+
+    pub(super) async fn open_exact(
+        path: std::path::PathBuf,
+        metrics: &mut ReadMetrics,
+        max_bytes: Option<usize>,
+    ) -> io::Result<RolloutLineReaderInner> {
+        if *super::HISTORY_IO_OBSERVATION_ENABLED {
+            tracing::event!(
+                target: "codex_history_io",
+                tracing::Level::TRACE,
+                event.name = "codex.history.rollout.open",
+                rollout_path = %path.display(),
+                "opening rollout history file"
+            );
+        }
         let compressed = path::is_compressed_rollout_path(path.as_path());
         metrics.format = if compressed { "zstd" } else { "plain" };
         if compressed || max_bytes.is_some() {
