@@ -144,30 +144,45 @@ impl McpBinding {
         required_plugins_present: bool,
         allow_optional_target: bool,
     ) -> Result<()> {
+        Self::validate_target_requirements(
+            &self.config,
+            &self.connections,
+            target_environment_id,
+            required_names,
+            required_plugins_present,
+            allow_optional_target,
+        )?;
+        self.connections.validate_required_servers().await
+    }
+
+    /// Worker publication and step bindings must enforce the same catalog rules.
+    pub(crate) fn validate_target_requirements(
+        config: &McpConfig,
+        connections: &McpConnectionSet,
+        target_environment_id: &str,
+        required_names: &[String],
+        required_plugins_present: bool,
+        allow_optional_target: bool,
+    ) -> Result<()> {
+        let catalog = &config.mcp_server_catalog;
         anyhow::ensure!(
             !required_plugins_present,
             "plugin requirements need a complete target projection"
         );
         anyhow::ensure!(
-            self.config.mcp_server_catalog.conflicts().is_empty(),
+            catalog.conflicts().is_empty(),
             "conflicting MCP registrations prevent selected-worker admission"
         );
         anyhow::ensure!(
             allow_optional_target
-                || !self
-                    .config
-                    .mcp_server_catalog
-                    .has_registration_for_environment(target_environment_id),
+                || !catalog.has_registration_for_environment(target_environment_id),
             "configured MCP server targets the selected executor"
         );
         anyhow::ensure!(
-            !self
-                .config
-                .mcp_server_catalog
-                .has_required_registration_for_environment(target_environment_id),
+            !catalog.has_required_registration_for_environment(target_environment_id),
             "required target MCP server needs separate admission"
         );
-        for (key, server) in self.config.mcp_server_catalog.servers() {
+        for (key, server) in catalog.servers() {
             let config = server.config();
             anyhow::ensure!(
                 config.environment_id != target_environment_id || !config.required,
@@ -178,30 +193,26 @@ impl McpBinding {
                 "required MCP server is disabled or targets an executor"
             );
             anyhow::ensure!(
-                !config.required || self.connections.has_required_registration(key),
+                !config.required || connections.has_required_registration(key),
                 "required MCP server is absent from the current connection set"
             );
         }
         for name in required_names {
-            let key = self
-                .config
-                .mcp_server_catalog
+            let key = catalog
                 .resolve_server_name(name)
                 .ok_or_else(|| anyhow::anyhow!("required MCP server `{name}` is absent"))?;
-            let config = self
-                .config
-                .mcp_server_catalog
+            let config = catalog
                 .server(key)
                 .expect("resolved server has a registration")
                 .config();
             anyhow::ensure!(
                 config.enabled
                     && config.is_local_environment()
-                    && self.connections.has_required_registration(key),
+                    && connections.has_required_registration(key),
                 "required MCP server `{name}` is not an initialized local registration"
             );
         }
-        self.connections.validate_required_servers().await
+        Ok(())
     }
 
     pub fn plugins_available(&self) -> bool {

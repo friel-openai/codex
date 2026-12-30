@@ -818,46 +818,40 @@ impl Session {
             return McpPublishOutcome::NotPublished;
         }
         if !pending_recoveries.is_empty() {
-            let binding = tokio::time::timeout(
+            let Some(reservation) = completion_reservation.as_ref() else {
+                revoke_unpublished();
+                return McpPublishOutcome::NotPublished;
+            };
+            let optional_only_targets = pending_recoveries
+                .iter()
+                .filter(|(_, recovery)| recovery.requires_empty_mcp())
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>();
+            let Ok(valid) = tokio::time::timeout(
                 crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET,
-                async {
-                    let binding = self
-                        .services
-                        .mcp_runtime
-                        .current_binding()
-                        .await
-                        .ok_or_else(|| anyhow::anyhow!("MCP binding is unavailable"))?;
-                    for (environment_id, recovery) in &pending_recoveries {
-                        if recovery.requires_empty_mcp() {
-                            binding
-                                .validate_optional_target_recovery(environment_id, &[], false)
-                                .await?;
-                        }
-                    }
-                    anyhow::ensure!(
-                        self.services.mcp_runtime.is_current_binding(&binding),
-                        "MCP binding changed during selected-worker validation"
-                    );
-                    Ok::<_, anyhow::Error>(binding)
-                },
+                self.services.mcp_runtime.complete_worker_publication(
+                    reservation,
+                    &optional_only_targets,
+                    || {
+                        self.mcp_refresh.with_no_pending(|| {
+                            for (_, recovery) in &pending_recoveries {
+                                recovery.complete_initial_mcp_publication();
+                            }
+                            true
+                        })
+                    },
+                ),
             )
             .await
-            .ok()
-            .and_then(Result::ok);
-            let valid = binding.is_some_and(|binding| {
-                completion_reservation.as_ref().is_some_and(|reservation| {
-                    self.services
-                        .mcp_runtime
-                        .with_reserved_binding(reservation, &binding, || {
-                            self.mcp_refresh.with_no_pending(|| {
-                                for (_, recovery) in &pending_recoveries {
-                                    recovery.complete_initial_mcp_publication();
-                                }
-                                true
-                            })
-                        })
-                })
-            });
+            else {
+                // Required startup can outlast discovery. Let the guard retire
+                // the view for fresh verification only if this publication was
+                // not already superseded while waiting for validation.
+                if reservation.dispatch_admission().is_revoked() {
+                    revoke_unpublished();
+                }
+                return McpPublishOutcome::NotPublished;
+            };
             if !valid {
                 revoke_unpublished();
                 return McpPublishOutcome::NotPublished;
