@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::io;
 use std::io::BufRead;
 use std::io::Read;
@@ -2828,6 +2829,30 @@ fn padding_neighbor_ordinal(bytes: &[u8], stop: &AtomicBool) -> io::Result<Optio
     }))
 }
 
+fn warn_verified_padding(rollout_id: ThreadId, count: usize, last: (u64, u64)) {
+    // Paging can verify the same prefix many times. Suppress repeated warnings
+    // for recent gaps, without retaining a process-wide history of rollout IDs.
+    static RECENT: std::sync::Mutex<VecDeque<(ThreadId, u64, u64)>> =
+        std::sync::Mutex::new(VecDeque::new());
+    if let Ok(mut recent) = RECENT.lock() {
+        let key = (rollout_id, last.0, last.1);
+        if recent.contains(&key) {
+            return;
+        }
+        if recent.len() == 64 {
+            recent.pop_front();
+        }
+        recent.push_back(key);
+    }
+    tracing::warn!(
+        %rollout_id,
+        gaps = count,
+        last_start_byte = last.0,
+        last_end_byte_exclusive = last.1,
+        "skipped JSONL padding between verified consecutive rollout ordinals; source bytes retained"
+    );
+}
+
 /// Streams the exact selected prefix and validates both recorded boundary coordinates.
 fn scan_source(
     segment: &RolloutLineageSegment,
@@ -2906,6 +2931,7 @@ fn scan_source(
     // Keep both JSONL offsets so the immediate successor and the final cutoff
     // are checked even when frozen snapshots otherwise allow ordinal gaps.
     let mut padding = None;
+    let mut padding_count = 0;
     let padding_cutoff = root_guard.map(|guard| guard.identity.size()).or_else(|| {
         boundary
             .filter(|_| segment.byte_boundary_recorded)
@@ -3016,6 +3042,15 @@ fn scan_source(
             return Ok(None);
         }
         if bytes.last() != Some(&b'\n') {
+            if padding_cutoff == Some(next) && bytes.iter().all(|byte| *byte == 0) {
+                check_scan_cancelled(stop)?;
+                return Err(padding_conflict(
+                    offset,
+                    &format!(
+                        "unterminated zero bytes through exclusive offset {next}; no complete next ordinal to verify. Preserve the rollout and check for an interrupted write"
+                    ),
+                ));
+            }
             return Ok(None);
         }
         let (ordinal, record) = if record_index == 1 && has_canonical_compacted_header(&bytes) {
@@ -3096,6 +3131,7 @@ fn scan_source(
                         ));
                     }
                     padding = Some((offset, next));
+                    padding_count += 1;
                     offset = next;
                     continue;
                 }
@@ -3422,6 +3458,9 @@ fn scan_source(
     }
     result.items = items.into_values().collect();
     result.items.sort_by_key(|item| item.0);
+    if let Some(last) = padding {
+        warn_verified_padding(segment.rollout_id(), padding_count, last);
+    }
     Ok(Some(result))
 }
 
