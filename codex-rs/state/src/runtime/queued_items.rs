@@ -7,6 +7,16 @@ use sqlx::Connection;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+/// One attributed input in a native mailbox transaction. Only the receiver
+/// interprets the serialized payload; it is never a queued user request.
+pub struct NativeMail {
+    pub message_id: String,
+    pub submission_id: String,
+    /// Binds an ID to one sender, recipient session and message.
+    pub fingerprint: [u8; 32],
+    pub payload: String,
+}
+
 /// SQLite-backed persistence for durable, thread-scoped user messages.
 #[derive(Clone)]
 pub struct SqliteQueueStore {
@@ -15,6 +25,124 @@ pub struct SqliteQueueStore {
 }
 
 impl SqliteQueueStore {
+    /// Commit before reporting acceptance. Only the first insert publishes to
+    /// the live mailbox; retries must name the identical sender and envelope.
+    pub async fn accept_native_mail(
+        &self,
+        thread_id: ThreadId,
+        message_id: &str,
+        submission_id: &str,
+        fingerprint: &[u8; 32],
+        payload: &str,
+    ) -> anyhow::Result<Option<String>> {
+        let mail = NativeMail {
+            message_id: message_id.into(),
+            submission_id: submission_id.into(),
+            fingerprint: *fingerprint,
+            payload: payload.into(),
+        };
+        let mut prior = self.accept_native_mail_batch(thread_id, &[mail]).await?;
+        Ok(prior.pop().expect("one receipt per message"))
+    }
+
+    /// An injectItems request cannot publish an accepted prefix of a refused batch.
+    pub async fn accept_native_mail_batch(
+        &self,
+        thread_id: ThreadId,
+        messages: &[NativeMail],
+    ) -> anyhow::Result<Vec<Option<String>>> {
+        let mut conn = self.pool.acquire().await?;
+        // The ordinary user queue uses NORMAL. Do not change the durability
+        // of a pooled connection borrowed later by another caller.
+        conn.close_on_drop();
+        sqlx::query("PRAGMA synchronous = FULL")
+            .execute(&mut *conn)
+            .await?;
+        let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
+        let thread = thread_id.to_string();
+        let mut receipts = Vec::with_capacity(messages.len());
+        for NativeMail {
+            message_id,
+            submission_id,
+            fingerprint,
+            payload,
+        } in messages
+        {
+            let inserted = sqlx::query(
+            "INSERT INTO frodex_native_mail(thread_id, message_id, submission_id, fingerprint, payload)
+             VALUES (?, ?, ?, ?, ?) ON CONFLICT(thread_id, message_id) DO NOTHING",
+        )
+        .bind(&thread)
+        .bind(message_id)
+        .bind(submission_id)
+        .bind(fingerprint.as_slice())
+        .bind(payload)
+        .execute(tx.as_mut())
+        .await?
+        .rows_affected() == 1;
+            let existing = if inserted {
+                None
+            } else {
+                let (prior, id): (Vec<u8>, String) = sqlx::query_as(
+                "SELECT fingerprint, submission_id FROM frodex_native_mail WHERE thread_id = ? AND message_id = ?",
+            )
+            .bind(&thread)
+            .bind(message_id)
+            .fetch_one(tx.as_mut())
+            .await?;
+                anyhow::ensure!(prior == fingerprint.as_slice(), "native mail ID conflict");
+                Some(id)
+            };
+            receipts.push(existing);
+        }
+        tx.commit().await?;
+        Ok(receipts)
+    }
+
+    /// Reading does not claim delivery: a receiver can crash or be evicted.
+    pub async fn pending_native_mail(
+        &self,
+        thread_id: ThreadId,
+    ) -> anyhow::Result<Vec<(String, Vec<u8>, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT message_id, fingerprint, payload FROM frodex_native_mail
+             WHERE thread_id = ? AND payload IS NOT NULL ORDER BY sequence",
+        )
+        .bind(thread_id.to_string())
+        .fetch_all(self.pool.as_ref())
+        .await?)
+    }
+
+    /// A raw injected item can carry an arbitrary ID. Compare its contents
+    /// with the accepted message before letting it retire a receipt.
+    pub async fn unread_native_mail(
+        &self,
+        thread_id: ThreadId,
+        message_id: &str,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT payload FROM frodex_native_mail WHERE thread_id = ? AND message_id = ? AND payload IS NOT NULL"
+        ).bind(thread_id.to_string()).bind(message_id).fetch_optional(self.pool.as_ref()).await?)
+    }
+
+    /// A synced history item replaces its pending body. Keep the receipt so a
+    /// duplicate submission after restart cannot enqueue it a second time.
+    pub async fn confirm_native_mail(
+        &self,
+        thread_id: ThreadId,
+        message_id: &str,
+    ) -> anyhow::Result<()> {
+        sqlx::query(
+            "UPDATE frodex_native_mail SET payload = NULL
+             WHERE thread_id = ? AND message_id = ? AND payload IS NOT NULL",
+        )
+        .bind(thread_id.to_string())
+        .bind(message_id)
+        .execute_with_busy_retry(self.pool.as_ref())
+        .await?;
+        Ok(())
+    }
+
     pub(crate) fn new(pool: Arc<SqlitePool>) -> Self {
         Self {
             pool,
@@ -203,12 +331,19 @@ impl SqliteQueueStore {
     }
 
     pub(crate) async fn delete_thread_queue(&self, thread_id: ThreadId) -> anyhow::Result<bool> {
-        Ok(sqlx::query("DELETE FROM queued_items WHERE thread_id = ?")
+        let mut tx = self.pool.begin_immediate().await?;
+        sqlx::query("DELETE FROM frodex_native_mail WHERE thread_id = ?")
             .bind(thread_id.to_string())
-            .execute_with_busy_retry(self.pool.as_ref())
+            .execute(tx.as_mut())
+            .await?;
+        let deleted = sqlx::query("DELETE FROM queued_items WHERE thread_id = ?")
+            .bind(thread_id.to_string())
+            .execute(tx.as_mut())
             .await?
             .rows_affected()
-            > 0)
+            > 0;
+        tx.commit().await?;
+        Ok(deleted)
     }
 }
 

@@ -49,6 +49,13 @@ pub(super) async fn submit(
     }
     // Calling start-or-steer requests work.
     communication.trigger_turn = true;
+    if let Some(receipt) = session
+        .accept_native_mail(&mut communication, None, &submission_id)
+        .await?
+        && !receipt.inserted
+    {
+        return Ok(TurnInputSubmission::Accepted);
+    }
     // A hosted dispatch has no native receipt with the issuing response ID.
     let mut pending = PendingAgentMessage::from(communication);
     pending.predecessor = Some(crate::agent_communication::SamplingPredecessor(None));

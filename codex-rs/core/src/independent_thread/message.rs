@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseItem;
@@ -63,7 +64,8 @@ struct Args {
 struct Receipt {
     thread_id: ThreadId,
     source_thread_id: ThreadId,
-    turn_id: String,
+    message_id: String,
+    turn_id: Option<String>,
     status: Delivery,
 }
 
@@ -73,6 +75,17 @@ struct Receipt {
 enum Delivery {
     Started,
     Steered,
+    Accepted,
+}
+
+pub(super) fn message_id(invocation: &ToolInvocation, recipient: ThreadId) -> ResponseItemId {
+    let key = format!(
+        "{}:{}:{}:{recipient}",
+        invocation.session.thread_id(),
+        invocation.turn.sub_id,
+        invocation.call_id
+    );
+    ResponseItemId::with_suffix("fco_mail", &blake3::hash(key.as_bytes()).to_hex()[..40])
 }
 
 impl Handler {
@@ -128,9 +141,10 @@ impl Handler {
             None
         };
         // A standalone tool output is agent content, not a user request or a grant
-        // of the sender's authority. Runtime admission assigns its durable item ID.
+        // of the sender's authority. A retry of this call keeps its item ID.
+        let message_id = message_id(&invocation, thread_id);
         let message = ResponseItem::FunctionCallOutput {
-            id: None,
+            id: Some(message_id.clone()),
             call_id: None,
             name: Some("send_message_to_thread".to_string()),
             namespace: Some("frodex".to_string()),
@@ -153,11 +167,9 @@ impl Handler {
             .await
             .map_err(invalid)?;
         let (status, turn_id) = match submitted {
-            TurnInputSubmission::Started { turn_id, .. } => (Delivery::Started, turn_id),
-            TurnInputSubmission::Steered { turn_id, .. } => (Delivery::Steered, turn_id),
-            TurnInputSubmission::Accepted => {
-                unreachable!("response item input returns a turn outcome")
-            }
+            TurnInputSubmission::Started { turn_id, .. } => (Delivery::Started, Some(turn_id)),
+            TurnInputSubmission::Steered { turn_id, .. } => (Delivery::Steered, Some(turn_id)),
+            TurnInputSubmission::Accepted => (Delivery::Accepted, None),
             TurnInputSubmission::NotSubmitted { reason } => {
                 return Err(invalid(format!("message was not submitted: {reason:?}")));
             }
@@ -166,6 +178,7 @@ impl Handler {
             serde_json::to_value(Receipt {
                 thread_id,
                 source_thread_id,
+                message_id: message_id.to_string(),
                 turn_id,
                 status,
             })
