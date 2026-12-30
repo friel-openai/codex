@@ -20,6 +20,7 @@ use codex_protocol::models::ContentItemKind;
 use codex_protocol::models::ContentItemMetadata;
 use codex_protocol::models::ImageDetail;
 use codex_protocol::models::local_image_content_items;
+use codex_protocol::protocol::RolloutReferenceItem;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadMemoryMode;
@@ -35,6 +36,43 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::path::Path;
 use std::sync::Arc;
+
+#[tokio::test]
+async fn unresolved_reference_stops_capture_without_advancing_cursor() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let owner = ThreadId::new();
+    let store = create_store(dir.path(), owner).await?;
+    store
+        .persist_thread(owner, PersistContext::Standard)
+        .await?;
+    store.flush_thread(owner).await?;
+    let cursor = EvidenceCursor::from_now(&store, owner).await?;
+    let before = cursor.clone();
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id: owner,
+            items: vec![RolloutItem::RolloutReference(RolloutReferenceItem {
+                rollout_path: "old-rollout.jsonl".into(),
+                thread_id: None,
+                rollout_id: None,
+                rollout_timestamp: None,
+                segment_id: None,
+                max_depth: 1,
+                nth_user_message: None,
+                compacted_replacement_history_filter_texts: None,
+            })],
+        })
+        .await?;
+    store.flush_thread(owner).await?;
+    let error = match cursor.capture(&store).await {
+        Ok(_) => panic!("unresolved reference must stop evidence capture"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("evidence history was replaced"));
+    assert_eq!(cursor, before);
+    store.shutdown_thread(owner).await?;
+    Ok(())
+}
 
 async fn create_store(path: &Path, owner: ThreadId) -> anyhow::Result<LocalThreadStore> {
     let store = LocalThreadStore::new(
