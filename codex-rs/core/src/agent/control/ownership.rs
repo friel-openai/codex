@@ -50,21 +50,56 @@ impl LocalAgentControl {
         &self,
         thread_id: ThreadId,
     ) -> CodexResult<()> {
-        let loaded_mail = match self.upgrade()?.get_thread(thread_id).await {
+        let state = self.upgrade()?;
+        let (loaded_mail, db) = match state.get_thread(thread_id).await {
             Ok(thread) => {
                 if !is_unloadable(thread.as_ref()).await {
                     return Err(CodexErr::InvalidRequest(format!(
                         "thread {thread_id} started work during ownership transfer"
                     )));
                 }
-                thread.session.input_queue.has_pending_mailbox_items().await
+                (
+                    thread.session.input_queue.has_pending_mailbox_items().await,
+                    thread.session.native_mail_db().await?,
+                )
             }
-            Err(err) if matches!(err.details(), CodexErrorDetails::ThreadNotFound(_)) => false,
+            Err(err) if matches!(err.details(), CodexErrorDetails::ThreadNotFound(_)) => {
+                let db = if self.runtime.registry.evicted_ephemeral(thread_id) == Some(true) {
+                    None
+                } else if let Some(store) = state
+                    .thread_store
+                    .as_any()
+                    .downcast_ref::<codex_thread_store::LocalThreadStore>()
+                {
+                    Some(store.state_db().await.ok_or_else(|| {
+                        CodexErr::Fatal("Cannot verify the original thread's native inbox.".into())
+                    })?)
+                } else {
+                    None
+                };
+                (false, db)
+            }
             Err(err) => return Err(err),
         };
         if loaded_mail || self.runtime.mailboxes.has_pending(thread_id) {
             return Err(CodexErr::InvalidRequest(format!(
                 "cannot transfer thread {thread_id} with queued non-triggering messages"
+            )));
+        }
+        // A restart can leave the only copy in SQLite. The new owner cannot
+        // consume a message accepted for the original session.
+        if let Some(db) = db
+            && db
+                .thread_queue()
+                .has_pending_native_mail(thread_id)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "could not check native mail before ownership transfer");
+                    CodexErr::Fatal("Cannot verify the original thread's native inbox.".into())
+                })?
+        {
+            return Err(CodexErr::InvalidRequest(format!(
+                "cannot transfer thread {thread_id} with unread native mail; resume it with its original owner first"
             )));
         }
         Ok(())

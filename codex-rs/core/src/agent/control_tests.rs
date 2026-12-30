@@ -174,6 +174,9 @@ use toml::Value as TomlValue;
 #[path = "control/spawn_publication_tests.rs"]
 mod spawn_publication;
 
+#[path = "control/ownership_mail_tests.rs"]
+mod ownership_mail_tests;
+
 impl LocalAgentControl {
     async fn resume_agent_from_rollout(
         &self,
