@@ -531,12 +531,37 @@ impl SecondaryVerifier {
         }
         drop(captured);
         let mut retry_delay = Duration::from_secs(1);
+        let mut observed_pending_startup = false;
         loop {
             let Some(registration) = self.registration.get() else {
                 break;
             };
             if !registration.is_remote() || !self.is_current(&registration) {
                 break;
+            }
+            // The registry owns startup retries. A missing view while startup is
+            // pending is not a failed verification. Observe without dialing or
+            // retaining the registration, and never delay an explicit request.
+            if !registration.startup_finished()
+                && self
+                    .priority
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_none()
+            {
+                drop(registration);
+                if !observed_pending_startup {
+                    self.updated.notify_waiters();
+                    observed_pending_startup = true;
+                }
+                tokio::select! {
+                    _ = self.revoked.cancelled() => break,
+                    _ = self.urgent.notified() => {},
+                    _ = tokio::time::sleep(retry_delay) => {
+                        retry_delay = (retry_delay * 2).min(Duration::from_secs(5));
+                    }
+                }
+                continue;
             }
             let started = Instant::now();
             let attempt = self.revoked.child_token();
@@ -710,6 +735,69 @@ mod tests {
                 .is_none()
         );
         (config, selection, worker)
+    }
+
+    #[tokio::test]
+    async fn pending_startup_does_not_publish_optional_failure_or_hold_the_registration() {
+        use codex_exec_server::EnvironmentObservedStatus;
+        use tokio_tungstenite::tungstenite::handshake::server::ErrorResponse;
+        use tokio_tungstenite::tungstenite::handshake::server::Request;
+        use tokio_tungstenite::tungstenite::handshake::server::Response;
+        use tokio_tungstenite::tungstenite::http::StatusCode;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let manager = Arc::new(EnvironmentManager::default_for_tests());
+        manager
+            .upsert_environment(
+                "sample".into(),
+                format!("ws://{}", listener.local_addr().unwrap()),
+                None,
+            )
+            .unwrap();
+        let registration = manager.get_environment("sample").unwrap();
+        let (config, selection, worker) = optional_worker(&manager, 1).await;
+        let updated = {
+            let pending = worker.background.as_ref().unwrap().pending.lock().unwrap();
+            Arc::clone(&pending.as_ref().unwrap().updated)
+        };
+        tokio::time::timeout(Duration::from_secs(2), updated.notified())
+            .await
+            .expect("observe pending startup");
+        assert_eq!(
+            registration.status().await,
+            EnvironmentObservedStatus::Pending
+        );
+        let rejected = tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let _ = tokio_tungstenite::accept_hdr_async(stream, |_: &Request, _: Response| {
+                    let mut response = ErrorResponse::new(None);
+                    *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+                    Err(response)
+                })
+                .await;
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(12), updated.notified())
+            .await
+            .expect("startup failure was not published");
+        let status = registration.status().await;
+        assert!(
+            matches!(&status, EnvironmentObservedStatus::Disconnected { error } if error.contains("503")),
+            "{status:?}"
+        );
+        assert!(
+            worker
+                .take_verified_or_start(&config, &selection, None)
+                .is_none()
+        );
+        let weak = Arc::downgrade(&registration);
+        drop(registration);
+        drop(manager.remove_environment("sample"));
+        assert!(weak.upgrade().is_none());
+        worker.revoke();
+        rejected.abort();
+        let _ = rejected.await;
     }
 
     #[tokio::test]
