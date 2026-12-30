@@ -1234,6 +1234,7 @@ async fn live_writer_parts_for(
                 ),
             });
         }
+        entry.check_writer_failure()?;
         match entry.recovery.clone() {
             Some(recovery) => (recovery, Arc::clone(&entry.writer_lock)),
             None => {
