@@ -102,14 +102,26 @@ impl AgentsMdManager {
             return false;
         };
         let mut state = self.state.lock().await;
-        let previous_selections = previous
-            .turn_environments()
-            .map(|environment| environment.selection.clone())
-            .collect::<Vec<_>>();
-        let previous_verified = previous
-            .turn_environments()
-            .map(|environment| environment.verified_project_instructions.clone())
-            .collect::<Vec<_>>();
+        // Match the instructions disclosed at capture, not the subset of connections
+        // that are still alive. A captured selection never authorizes execution.
+        let mut previous_selections = Vec::new();
+        let mut previous_verified = Vec::new();
+        let mut replacing = None;
+        for slot in &previous.environments {
+            let crate::environment_selection::TurnEnvironmentState::Ready(environment) = slot
+            else {
+                continue;
+            };
+            if environment.selection.environment_id == environment_id {
+                if replacing.is_some() || slot.rejection_for_verification(environment_id).is_none()
+                {
+                    return false;
+                }
+                replacing = Some(&environment.selection);
+            }
+            previous_selections.push(environment.selection.clone());
+            previous_verified.push(environment.verified_project_instructions.clone());
+        }
         let next_selections = next
             .turn_environments()
             .map(|environment| environment.selection.clone())
@@ -120,22 +132,27 @@ impl AgentsMdManager {
             .collect::<Vec<_>>();
         let retained = next_selections
             .iter()
-            .filter(|selection| selection.environment_id != environment_id)
-            .cloned()
-            .collect::<Vec<_>>();
+            .filter(|selection| selection.environment_id != environment_id);
+        let previous_retained = previous_selections
+            .iter()
+            .filter(|selection| selection.environment_id != environment_id);
         let target_matches = next.turn_environments().any(|environment| {
             environment.selection.environment_id == environment_id
+                && replacing.is_none_or(|old| old == &environment.selection)
                 && environment.verified_project_instructions.as_deref() == Some(verified)
         });
         if state.instructions.project_snapshot.is_some()
             || !target_matches
-            || retained != previous_selections
+            || !retained.eq(previous_retained)
         {
             return false;
         }
-        let prior = previous_loaded
+        let mut prior = previous_loaded
             .map(|loaded| loaded.as_ref().clone())
             .unwrap_or_default();
+        if replacing.is_some() {
+            prior.remove_project_entries(environment_id);
+        }
         if !prior.can_include_project_entries(verified, config.project_doc_max_bytes) {
             return false;
         }

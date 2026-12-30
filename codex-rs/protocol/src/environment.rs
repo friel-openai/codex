@@ -294,7 +294,7 @@ impl EnvironmentConfigState {
         match self {
             Self::Failed(error) => Some(error),
             Self::StartupUnavailable => Some(
-                "Executor did not complete startup discovery. Start a new thread when it is responsive.",
+                "Executor did not complete startup discovery. If needed, request this worker by ID in this thread to check eligibility.",
             ),
             _ => None,
         }
