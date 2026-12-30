@@ -609,6 +609,8 @@ pub enum Feature {
     RuntimeAgentInstances,
     /// Enable workspace dependency support.
     WorkspaceDependencies,
+    /// Allow a root thread to adopt another linked Git worktree as its cwd.
+    WorkspaceCwdTool,
 
     // Removed
     /// Removed compatibility flag retained as a no-op so old configs can
@@ -3087,6 +3089,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::WorkspaceDependencies,
         audience: Audience::General,
         key: "workspace_dependencies",
+        stage: Stage::Stable,
+        default_enabled: true,
+    },
+    FeatureSpec {
+        id: Feature::WorkspaceCwdTool,
+        key: "workspace_cwd_tool",
         stage: Stage::Stable,
         default_enabled: true,
     },

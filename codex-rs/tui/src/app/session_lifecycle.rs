@@ -905,6 +905,9 @@ impl App {
         let is_replay_only = mode != SelectionMode::Live;
         if reattaching && !is_replay_only && session_verified {
             self.threads.pending_server_profiles.remove(&thread_id);
+            self.threads.overview
+                .requested_permission_profiles
+                .remove(&thread_id);
         }
         // Refresh updates this store in place. Seed the recap from its updated turns.
         let recap_progress = {
@@ -1186,6 +1189,7 @@ impl App {
             .realtime_replay_order
             .retain(|id| Some(*id) == replay);
         self.threads.pending_server_profiles.clear();
+        self.threads.overview.requested_permission_profiles.clear();
         self.threads.overview.activity.clear();
         let subscribed =
             |key: &crate::backend_id::ThreadKey| {
