@@ -44,6 +44,7 @@ use super::turn_lookup::find_source_turn;
 use super::uncertified_items;
 use super::uncertified_items::DiscoveredLineage;
 use super::uncertified_items::ItemPayloads;
+use super::uncertified_items::PageIndex;
 use super::uncertified_items::SourceItemAnchor;
 use super::uncertified_items::SourceScan;
 use super::uncertified_items::SourceTurnEvent;
@@ -552,16 +553,31 @@ fn normalize_inherited_fork_interruptions(
     true
 }
 
+fn changed_during_certified_read() -> ThreadStoreError {
+    ThreadStoreError::Conflict {
+        message: "could not revalidate the certified rotated history page".to_string(),
+    }
+}
+
 /// Pages canonical turn records when SQLite projections span multiple physical rollout IDs.
 async fn source_backed_turns(
     store: &LocalThreadStore,
     params: &ListTurnsParams,
     options: TurnReadOptions<'_>,
 ) -> ThreadStoreResult<Option<TurnPage>> {
-    let Some((graph, scan, root)) =
-        uncertified_items::indexed_sources_with_root(store, params.thread_id).await?
-    else {
-        return Ok(None);
+    let (graph, scan, root) = match uncertified_items::page_index(store, params.thread_id).await? {
+        None => return Ok(None),
+        Some(PageIndex::Sources(index)) => *index,
+        Some(PageIndex::Certified) => {
+            let Some(LazyPage::Page(page, lineage)) =
+                page_certified_single_owner_turn_rows(store, params, options).await?
+            else {
+                return Err(changed_during_certified_read());
+            };
+            return turns_from_page(store, params, options, &lineage, page)
+                .await
+                .map(Some);
+        }
     };
     let Some(page) = turns_from_sources(store, params, options, &graph, &scan, &root).await? else {
         return Ok(None);
@@ -818,18 +834,7 @@ pub(in crate::local) async fn read_history_head(
         /*project_unindexed*/ true,
     )
     .await?;
-    let item_params = ListItemsParams {
-        item_ids: None,
-        thread_id,
-        turn_id: None,
-        include_archived: true,
-        position: None,
-        page_size: 1,
-        sort_direction: crate::SortDirection::Desc,
-        sort_key: crate::ItemSortKey::CreatedAtOrdinal,
-        after_updated_at_ordinal: None,
-        before_updated_at_ordinal: None,
-    };
+    let item_params = history_head_params(thread_id);
     if let Some(head) = certified_history_head(store, &item_params).await? {
         return Ok(head);
     }
@@ -897,15 +902,38 @@ pub(in crate::local) async fn read_history_head(
     Ok(head)
 }
 
+fn history_head_params(thread_id: ThreadId) -> ListItemsParams {
+    ListItemsParams {
+        item_ids: None,
+        thread_id,
+        turn_id: None,
+        include_archived: true,
+        position: None,
+        page_size: 1,
+        sort_direction: crate::SortDirection::Desc,
+        sort_key: crate::ItemSortKey::CreatedAtOrdinal,
+        after_updated_at_ordinal: None,
+        before_updated_at_ordinal: None,
+    }
+}
+
 /// Derives both resume cursors from the same verified source lineage.
 async fn source_resume_cursors(
     store: &LocalThreadStore,
     thread_id: ThreadId,
 ) -> ThreadStoreResult<Option<(Option<String>, Option<String>)>> {
-    let Some((graph, scan, root)) =
-        uncertified_items::indexed_sources_with_root(store, thread_id).await?
-    else {
-        return Ok(None);
+    let (graph, scan, root) = match uncertified_items::page_index(store, thread_id).await? {
+        None => return Ok(None),
+        Some(PageIndex::Sources(index)) => *index,
+        Some(PageIndex::Certified) => {
+            let head = certified_history_head(store, &history_head_params(thread_id))
+                .await?
+                .ok_or_else(changed_during_certified_read)?;
+            return Ok(Some((
+                head.turns_backwards_cursor,
+                head.items_backwards_cursor,
+            )));
+        }
     };
     let mut events = scan.turn_events.clone();
     events.extend(root.turns);
@@ -1040,7 +1068,8 @@ async fn turns_from_page(
         let (ordinal, items) = match params.items_view {
             StoredTurnItemsView::NotLoaded => (None, Vec::new()),
             StoredTurnItemsView::Summary
-                if matches!(turn.status, StoredTurnStatus::Interrupted)
+                if lineage.segments().len() > 1
+                    && matches!(turn.status, StoredTurnStatus::Interrupted)
                     && turn.first_user_item_id.is_none()
                     && turn.final_agent_item_id.is_none() =>
             {
@@ -1351,6 +1380,8 @@ pub(in crate::local) async fn try_source_backed_full_turn_items(
     let request = SourceItemRequest::FullTurns(&selected_turns);
     let page = match read_source_items(store, &params, request).await {
         Ok(Some(page)) if page.next_cursor.is_none() => page,
+        // The first source lookup can certify an oversized same-owner history.
+        Ok(None) => return certified_full_turn_items(store, params, turn_ids).await,
         Ok(_) => return Ok(None),
         Err(ThreadStoreError::Internal { message })
             if message == uncertified_items::SUMMARY_SOURCE_SIZE_LIMIT_ERROR
@@ -1432,10 +1463,24 @@ async fn read_source_items(
         // Preserve the compatibility reader's request validation for malformed anchors.
         return Ok(None);
     }
-    let Some((graph, scan, root)) =
-        uncertified_items::indexed_sources_with_root(store, params.thread_id).await?
-    else {
-        return Ok(None);
+    let (graph, scan, root) = match uncertified_items::page_index(store, params.thread_id).await? {
+        None => return Ok(None),
+        Some(PageIndex::Sources(index)) => *index,
+        Some(PageIndex::Certified) => {
+            if matches!(request, SourceItemRequest::FullTurns(_)) {
+                // A full-turn batch needs a scoped query, not an unfiltered page.
+                return Ok(None);
+            }
+            let Some(LazyPage::Page(page, _)) = page_certified_item_rows(store, params).await?
+            else {
+                return Err(changed_during_certified_read());
+            };
+            return Ok(Some(ItemPage {
+                items: page.rows.into_iter().map(|row| row.item).collect(),
+                next_cursor: page.next_cursor,
+                backwards_cursor: page.backwards_cursor,
+            }));
+        }
     };
     items_from_sources(store, params, request, update_query, graph, scan, root).await
 }

@@ -4240,9 +4240,29 @@ async fn ephemeral_supervisor_context_does_not_open_older_predecessors() {
             .await
             .expect("check complete projection")
     );
+    assert_eq!(
+        watch.open_events(),
+        0,
+        "a loaded projection check must reuse its current certificate"
+    );
+
+    // A valid certificate now avoids the walk even with a live writer.
+    // Remove only the proof to exercise the watch against a real full walk.
+    let removed = sqlx::query("DELETE FROM frodex_history_lineage_proofs WHERE root_id = ?")
+        .bind(thread_id.to_string())
+        .execute(store.thread_history_db().await.expect("history database"))
+        .await
+        .expect("invalidate the test certificate");
+    assert_eq!(removed.rows_affected(), 1);
+    assert!(
+        store
+            .has_history_projection(thread_id)
+            .await
+            .expect("check projection without a certificate")
+    );
     assert!(
         watch.open_events() > 0,
-        "complete-projection control must open older predecessors"
+        "uncertified projection check must open older predecessors"
     );
 }
 

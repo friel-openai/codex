@@ -576,11 +576,36 @@ impl LocalThreadStore {
         thread_id: ThreadId,
         verified_native_lineage: Option<(ThreadId, &Path)>,
     ) -> ThreadStoreResult<bool> {
-        let Some(resolved) =
+        let Some(mut resolved) =
             thread_rollout_resolver::resolve_current_including_archived(self, thread_id).await?
         else {
             return Ok(false);
         };
+        // The live writer supplies only a path. Check its owner before the
+        // certificate lookup, or an ascending page walks every predecessor
+        // while the same page on a cold store uses the certified projection.
+        let physical_history_mode = match resolved.authenticated_session_meta.as_ref() {
+            Some(session_meta) => session_meta.history_mode,
+            None => {
+                let meta = codex_rollout::read_session_meta_line(resolved.path.as_path())
+                    .await
+                    .map_err(|error| ThreadStoreError::Internal {
+                        message: format!(
+                            "failed to read selected rollout metadata {}: {error}",
+                            resolved.path.display()
+                        ),
+                    })?
+                    .meta;
+                let mode = meta.history_mode;
+                if meta.id == thread_id {
+                    resolved.authenticated_session_meta = Some(meta);
+                }
+                mode
+            }
+        };
+        if physical_history_mode != ThreadHistoryMode::Paginated {
+            return Ok(false);
+        }
         if thread_history::has_complete_root_projection_for_resolved(
             self,
             thread_id,
@@ -589,24 +614,6 @@ impl LocalThreadStore {
         .await?
         {
             return Ok(true);
-        }
-        let physical_history_mode = match resolved.authenticated_session_meta.as_ref() {
-            Some(session_meta) => session_meta.history_mode,
-            None => {
-                codex_rollout::read_session_meta_line(resolved.path.as_path())
-                    .await
-                    .map_err(|error| ThreadStoreError::Internal {
-                        message: format!(
-                            "failed to read selected rollout metadata {}: {error}",
-                            resolved.path.display()
-                        ),
-                    })?
-                    .meta
-                    .history_mode
-            }
-        };
-        if physical_history_mode != ThreadHistoryMode::Paginated {
-            return Ok(false);
         }
         let Some(projection_state) =
             thread_history::projection_state(self, resolved.rollout_id).await?

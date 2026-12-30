@@ -449,6 +449,56 @@ impl ProjectionCertificate {
         }
     }
 
+    /// Install an absent index or certify a matching one. A source-only replay
+    /// must never erase an item that survived only in SQLite after a crash.
+    pub(in crate::local) async fn certify_existing(
+        &self,
+        store: &LocalThreadStore,
+        staging: codex_protocol::ThreadId,
+    ) -> ThreadStoreResult<()> {
+        let root = self.root_rollout_id.to_string();
+        let staging = staging.to_string();
+        let pool = store.thread_history_db().await?;
+        // As in publish_staged_projection, reserve the write only after
+        // staging. An unrelated append must not invalidate the comparison
+        // when this transaction publishes the proof.
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let root_size = super::sqlite_integer(
+            self.sources.last().expect("root source").identity.size,
+            "root size",
+        )?;
+        let staged_ordinal: Option<i64> = sqlx::query_scalar(
+            "SELECT next_rollout_ordinal FROM thread_history_projection_state
+             WHERE thread_id = ? AND next_rollout_byte_offset = ? AND next_rollout_ordinal >= 0",
+        )
+        .bind(&staging)
+        .bind(root_size)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(staged_ordinal) = staged_ordinal else {
+            return Err(ThreadStoreError::Conflict {
+                message: "replayed history does not cover the complete rollout".to_string(),
+            });
+        };
+        let empty: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS(SELECT 1 FROM thread_history_projection_state WHERE thread_id = ?1)
+                AND NOT EXISTS(SELECT 1 FROM thread_turns WHERE thread_id = ?1)
+                AND NOT EXISTS(SELECT 1 FROM thread_items WHERE thread_id = ?1)
+                AND NOT EXISTS(SELECT 1 FROM thread_realtime_items WHERE thread_id = ?1)",
+        )
+        .bind(&root)
+        .fetch_one(&mut *tx)
+        .await?;
+        if empty {
+            super::install_staged_rows(&mut tx, &root, &staging).await?;
+        } else {
+            compare_existing(&mut tx, &root, &staging, root_size, staged_ordinal).await?;
+        }
+        publish(&mut tx, self).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     async fn files_unchanged(&self) -> bool {
         for source in &self.sources {
             let Ok(metadata) = tokio::fs::symlink_metadata(&source.path).await else {
@@ -460,6 +510,119 @@ impl ProjectionCertificate {
         }
         true
     }
+}
+
+/// Verify the selected rows in the same transaction that publishes the proof.
+async fn compare_existing(
+    tx: &mut Transaction<'_, Sqlite>,
+    root: &str,
+    staging: &str,
+    root_size: i64,
+    staged_ordinal: i64,
+) -> ThreadStoreResult<()> {
+    // The writer generates a separate items_revision for each projection.
+    // Compare the committed frontier and all user-visible fields instead.
+    let same_frontier: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM thread_history_projection_state
+             WHERE thread_id = ? AND next_rollout_byte_offset = ? AND next_rollout_ordinal = ?)",
+    )
+    .bind(root)
+    .bind(root_size)
+    .bind(staged_ordinal)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !same_frontier {
+        return Err(ThreadStoreError::Conflict {
+            message: "selected history checkpoint disagrees with the replayed rollout".to_string(),
+        });
+    }
+    // Each table has a unique (thread_id, rollout_ordinal) index. Equal
+    // counts and an exact match for each row prove equality both ways
+    // without sorting payloads or collecting the lifetime set of item IDs.
+    let comparisons = [
+        (
+            "thread_items",
+            // Older payloads omit these fields when null. Compare every other byte.
+            "(a.turn_id, a.item_id, a.created_at_ms, a.item_type, a.updated_at_ordinal,
+              a.started_at_ms, a.completed_at_ms)
+             IS (b.turn_id, b.item_id, b.created_at_ms, b.item_type, b.updated_at_ordinal,
+                 b.started_at_ms, b.completed_at_ms)
+             AND (a.item_json = b.item_json
+                  OR (b.item_type = 'agentMessage' AND json_type(b.item_json, '$.moderation') = 'null'
+                      AND a.item_json = json_remove(b.item_json, '$.moderation'))
+                  OR (b.item_type = 'mcpToolCall' AND json_type(b.item_json, '$.environmentId') = 'null'
+                      AND a.item_json = json_remove(b.item_json, '$.environmentId')))",
+        ),
+        (
+            "thread_realtime_items",
+            "(a.item_id, a.created_at_ms, a.item_type, a.item_json)
+             IS (b.item_id, b.created_at_ms, b.item_type, b.item_json)",
+        ),
+        (
+            "thread_turns",
+            // A duplicate completion can replace a delivered prompt without
+            // changing its ID. Only infer a missing pointer for an unmodified item.
+            "(a.turn_id, a.status, a.error_json, a.started_at, a.completed_at, a.duration_ms,
+              a.final_agent_item_id, a.rollout_byte_offset, a.rollout_end_ordinal,
+              a.rollout_end_byte_offset, a.root_turn_id, a.client_turn_id)
+             IS (b.turn_id, b.status, b.error_json, b.started_at, b.completed_at, b.duration_ms,
+                 b.final_agent_item_id, b.rollout_byte_offset, b.rollout_end_ordinal,
+                 b.rollout_end_byte_offset, b.root_turn_id, b.client_turn_id)
+             AND (a.first_user_item_id IS b.first_user_item_id OR
+                  (a.first_user_item_id IS NULL AND EXISTS (
+                      SELECT 1 FROM thread_items i WHERE i.thread_id = b.thread_id
+                      AND i.turn_id = b.turn_id AND i.item_id = b.first_user_item_id
+                      AND i.item_type = 'functionCallOutput'
+                      AND i.updated_at_ordinal = i.rollout_ordinal)))",
+        ),
+    ];
+    for (table, matches) in comparisons {
+        let sql = format!(
+            "SELECT (SELECT COUNT(*) FROM {table} WHERE thread_id = ?1) =
+                    (SELECT COUNT(*) FROM {table} WHERE thread_id = ?2)
+                AND NOT EXISTS (SELECT 1 FROM {table} a WHERE a.thread_id = ?1
+                    AND NOT EXISTS (SELECT 1 FROM {table} b WHERE b.thread_id = ?2
+                        AND a.rollout_ordinal = b.rollout_ordinal AND {matches}))"
+        );
+        let equal: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(root)
+            .bind(staging)
+            .fetch_one(&mut **tx)
+            .await?;
+        if !equal {
+            return Err(ThreadStoreError::Conflict {
+                message: format!(
+                    "selected {table} disagree with the replayed rollout; preserve both stores"
+                ),
+            });
+        }
+    }
+    // Only apply_change_set can select a function output as the opening
+    // prompt, after TurnItemsView::is_delivered_prompt. Older projections
+    // left that pointer empty. Never rewrite the stored messages.
+    let repaired = sqlx::query(
+        "UPDATE thread_turns AS a SET first_user_item_id = b.first_user_item_id
+             FROM thread_turns AS b
+             WHERE a.thread_id = ? AND b.thread_id = ? AND a.turn_id = b.turn_id
+               AND a.first_user_item_id IS NULL AND b.first_user_item_id IS NOT NULL",
+    )
+    .bind(root)
+    .bind(staging)
+    .execute(&mut **tx)
+    .await?;
+    if repaired.rows_affected() > 0 {
+        // Updating the summary invalidates the checkpoint via the turn
+        // integrity trigger. Restore exactly the frontier verified above.
+        sqlx::query(
+            "UPDATE thread_history_projection_state SET next_rollout_byte_offset = ?
+             WHERE thread_id = ?",
+        )
+        .bind(root_size)
+        .bind(root)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
 }
 
 /// A skipped or unordered source record cannot support an absence certificate.
@@ -484,7 +647,11 @@ async fn strict_source_records(path: &Path, end: Option<u64>) -> ThreadStoreResu
             break;
         }
         match &record.item {
-            codex_rollout::RolloutItem::RolloutReference(_) => return Ok(false),
+            codex_rollout::RolloutItem::RolloutReference(_)
+            | codex_rollout::RolloutItem::EventMsg {
+                event: codex_protocol::protocol::EventMsg::ThreadRolledBack(_),
+                ..
+            } => return Ok(false),
             codex_rollout::RolloutItem::SessionMeta(meta)
                 if meta.meta.attached_thread
                     || meta.meta.subagent_history_start_ordinal.is_some() =>

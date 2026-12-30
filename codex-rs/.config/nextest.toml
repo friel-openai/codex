@@ -6,6 +6,11 @@ slow-timeout = { period = "30s", terminate-after = 2 }
 retries = 1
 
 [[profile.default.overrides]]
+# This fixture writes and independently replays over 200,000 item completions.
+filter = 'package(codex-thread-store) & test(=local::segment::tests::large_native_history_certifies_cold_page_and_retains_proof_across_rotation)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+[[profile.default.overrides]]
 # These cases cold-start a daemon before confirming a second launch with new settings.
 filter = 'package(codex-cli) & binary(daemon_startup) & test(requires_confirmation_to_disable_)'
 slow-timeout = { period = "1m", terminate-after = 2 }
