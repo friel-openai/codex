@@ -1102,6 +1102,7 @@ async fn handle_pending_thread_resume_request(
     replays: &mut JoinSet<()>,
     mut pending: crate::thread_state::PendingThreadResumeRequest,
 ) {
+    pending.timings.listener_started();
     let (mut active_turn, active_page_params, evicted_agent_ids, mut in_progress_items) = {
         let state = thread_state.lock().await;
         let projection = state.live_thread_projection();
@@ -1157,10 +1158,13 @@ async fn handle_pending_thread_resume_request(
         if let Err(error) =
             restore_evicted_payloads(store, conversation_id, turn, &evicted_agent_ids, stored).await
         {
+            pending.timings.listener_composing();
+            pending.timings.report(/*response_prepared*/ false);
             outgoing.send_error(pending.request_id, error).await;
             return;
         }
     }
+    pending.timings.listener_composing();
     tracing::debug!(
         thread_id = %conversation_id,
         request_id = ?pending.request_id,
@@ -1240,6 +1244,7 @@ async fn handle_pending_thread_resume_request(
         ) {
             Ok(page) => Some(page),
             Err(error) => {
+                pending.timings.report(/*response_prepared*/ false);
                 outgoing.send_error(request_id, error).await;
                 return;
             }
@@ -1289,6 +1294,7 @@ async fn handle_pending_thread_resume_request(
             || matches!(conversation.agent_status().await, AgentStatus::Shutdown)
         {
             drop(pending_thread_unloads);
+            pending.timings.report(/*response_prepared*/ false);
             outgoing
                 .send_error(request_id, thread_closing_for_resume(conversation_id))
                 .await;
@@ -1298,6 +1304,7 @@ async fn handle_pending_thread_resume_request(
             .try_add_connection_to_thread(conversation_id, connection_id)
             .await
         {
+            pending.timings.report(/*response_prepared*/ false);
             tracing::debug!(
                 thread_id = %conversation_id,
                 connection_id = ?connection_id,
@@ -1316,6 +1323,7 @@ async fn handle_pending_thread_resume_request(
         {
             Ok(history_head) => history_head,
             Err(error) => {
+                pending.timings.report(/*response_prepared*/ false);
                 outgoing.send_error(request_id, error).await;
                 return;
             }
@@ -1381,9 +1389,12 @@ async fn handle_pending_thread_resume_request(
     let stopped = thread_state_manager
         .begin_resume_replay(conversation_id, connection_id)
         .await;
-    outgoing
-        .send_response_with_thread_originator(request_id, response, originator)
-        .await;
+    crate::thread_state::ThreadResumeTimings::measure(
+        &mut pending.timings.response_send,
+        outgoing.send_response_with_thread_originator(request_id, response, originator),
+    )
+    .await;
+    pending.timings.report(/*response_prepared*/ true);
     for notification in in_progress_notifications {
         outgoing
             .send_server_notification_to_connections(&[connection_id], notification)
