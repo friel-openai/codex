@@ -31,6 +31,7 @@ use crate::McpServerPermissions;
 use crate::binding_clients::McpBindingClients;
 use crate::client_tool_catalog::ClientToolCatalog;
 use crate::connection_manager::McpConnectionSet;
+use crate::connection_pool::McpPooledBindingClient;
 use crate::rmcp_client::ManagedClient;
 use crate::server::McpServerMetadata;
 use crate::server::McpServerOrigin;
@@ -109,11 +110,9 @@ async fn test_step(
         client_supports_network_policy_meta_capability: false,
         codex_apps_tools_cache_context: None,
     });
+    let binding_client = McpPooledBindingClient::for_test(Arc::clone(&managed_client));
     let clients = Arc::new(McpBindingClients::new(
-        HashMap::from([(
-            McpServerKey::unscoped(SERVER_NAME),
-            Arc::clone(&managed_client),
-        )]),
+        HashMap::from([(McpServerKey::unscoped(SERVER_NAME), binding_client.clone())]),
         Vec::new(),
     ));
     let connections = Arc::new(McpConnectionSet::empty(/*prefix_mcp_tool_names*/ true));
