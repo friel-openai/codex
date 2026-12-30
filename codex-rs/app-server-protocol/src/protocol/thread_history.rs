@@ -504,7 +504,6 @@ impl ThreadHistoryBuilder {
                 &payload.item,
                 payload.started_at_ms,
                 (payload.completed_at_ms != 0).then_some(payload.completed_at_ms),
-                ThreadHistoryMode::Paginated,
             );
         } else if let RolloutItem::EventMsg {
             event:

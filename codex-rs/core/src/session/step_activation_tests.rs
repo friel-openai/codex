@@ -1614,7 +1614,7 @@ async fn submitted_sparse_updates_preserve_captured_steps_and_ordering() {
     for step in [&before, &during, &after] {
         let expected_context = step.to_turn_context_item();
         session
-            .record_context_updates_and_set_reference_context_item(step)
+            .record_step_context(step, /*with_input*/ false)
             .await
             .expect("record captured settings");
         assert_eq!(

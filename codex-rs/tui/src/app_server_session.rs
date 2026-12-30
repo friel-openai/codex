@@ -1796,7 +1796,9 @@ impl AppServerSession {
         let mut launch = LaunchOverrides::for_session(config, self.thread_params_mode());
         let tier = match config_source {
             ForkConfigSource::Local => launch_overrides::launch_tier(&config.config_layer_stack),
-            ForkConfigSource::Session { .. } => config.service_tier.clone(),
+            ForkConfigSource::Directory | ForkConfigSource::Session(_) => {
+                config.service_tier.clone()
+            }
         };
         // CLI forks have no destination tier yet. A model choice alone must not
         // replace the destination's configured tier with a catalog default.
@@ -1819,13 +1821,8 @@ impl AppServerSession {
         config: Config,
         thread_id: ThreadId,
     ) -> Result<PathBuf> {
-        let launch = self.fork_launch_overrides(
-            local_settings,
-            &config,
-            ForkConfigSource::Session {
-                workspace_roots: None,
-            },
-        );
+        let launch =
+            self.fork_launch_overrides(local_settings, &config, ForkConfigSource::Session(None));
         let mut params = thread_fork_params_from_config(
             launch,
             config.clone(),
@@ -1882,13 +1879,7 @@ impl AppServerSession {
             .then(|| response.thread.name.clone())
             .flatten();
         let mut started = self
-            .finish_fork_response(
-                response,
-                local_settings,
-                &config,
-                presentation,
-                /*selected_profile*/ None,
-            )
+            .finish_fork_response(response, local_settings, &config, presentation)
             .await?;
         started.session.fork_parent_title = parent_title;
         Ok(started)
@@ -2096,14 +2087,112 @@ impl AppServerSession {
                 ));
             }
         };
+        let cwd = decode_thread_cwd(&response.cwd, self.path_convention());
+        // A pending permission selection never changes the requested directory.
+        let mismatch = if let ForkConfigSource::Session(Some(parent)) = config_source {
+            let roots = decode_workspace_roots(
+                reported_workspace_roots(&response.thread, &response.runtime_workspace_roots),
+                /*local_start*/ false,
+            );
+            cwd.as_ref().ok() != Some(&parent.cwd)
+                || roots.as_ref() != Ok(&parent.roots)
+                || (selected_profile.is_none()
+                    && (response.active_permission_profile.clone().map(Into::into)
+                        != parent.active
+                        || response.approval_policy != parent.policy
+                        || response.approvals_reviewer.to_core() != parent.reviewer
+                        || !response
+                            .sandbox
+                            .permission_profile_for_cwd(&parent.cwd)
+                            .is_ok_and(|child| child == parent.profile)))
+        } else if let ForkPermissionMode::Launch(choices) = &permission_mode {
+            let layers = &config.config_layer_stack;
+            let requirements = layers.requirements();
+            let managed = layers.requirements_toml();
+            let allowed = &managed.allowed_permission_profiles;
+            let policy = response.approval_policy.to_core();
+            let reviewer = response.approvals_reviewer.to_core();
+            let active = response.active_permission_profile.as_ref().map(|p| &p.id);
+            let profile = response.sandbox.permission_profile_template();
+            let workspace = choices.workspace_write.as_ref();
+            // The legacy sandbox also lists the parent’s runtime roots, checked below.
+            let mut sandbox = response.sandbox.clone();
+            if let codex_app_server_protocol::SandboxPolicy::WorkspaceWrite {
+                writable_roots, ..
+            } = &mut sandbox
+                && let Some([env]) = fork_parent.as_ref().and_then(|p| p.environments.as_deref())
+            {
+                writable_roots.retain(|root| !env.runtime_workspace_roots.contains(root));
+            }
+            let auto_review = requirements.auto_review_required_for_model(&response.model);
+            // A matching reviewer alone doesn't prevent prefix rules from bypassing review.
+            let requires_ignore = managed
+                .auto_review
+                .as_ref()
+                .and_then(|r| r.ignore_rules.as_ref())
+                .is_some_and(|models| models.contains(&response.model));
+            let missing_rule = requires_ignore
+                && !self
+                    .request_handle()
+                    .request_typed::<ConfigRequirementsReadResponse>(
+                        ClientRequest::ConfigRequirementsRead {
+                            request_id: self.next_request_id(),
+                            params: None,
+                        },
+                    )
+                    .await
+                    .ok()
+                    .and_then(|r| r.requirements?.auto_review?.ignore_rules)
+                    .is_some_and(|models| models.contains(&response.model));
+            !profile.is_ok_and(|p| {
+                requirements.permission_profile.can_set(&p).is_ok()
+                    && !(auto_review && p.file_system_sandbox_policy().has_full_disk_write_access())
+            }) || missing_rule
+                || requirements.approval_policy.can_set(&policy).is_err()
+                || requirements.approvals_reviewer.can_set(&reviewer).is_err()
+                || (auto_review
+                    && reviewer != codex_protocol::config_types::ApprovalsReviewer::AutoReview)
+                || choices.approval_policy.is_some_and(|value| policy != value)
+                || choices.approvals_reviewer.is_some_and(|r| r != reviewer)
+                || (choices.profile_id.is_some() && choices.profile_id.as_ref() != active)
+                || allowed
+                    .as_ref()
+                    .is_some_and(|ids| active.and_then(|id| ids.get(id)) != Some(&true))
+                || workspace.is_some_and(|expected| &sandbox != expected)
+        } else {
+            false
+        };
+        // Locked views and CLI forks both rely on thread/read for per-executor roots.
+        let changed_environments = (matches!(config_source, ForkConfigSource::Session(None))
+            || matches!(permission_mode, ForkPermissionMode::Launch(_)))
+            && fork_parent
+                .as_ref()
+                .and_then(|parent| parent.environments.as_deref())
+                .is_some_and(|envs| response.thread.environments.as_deref() != Some(envs));
+        let changed_cwd = expected_cwd.is_some()
+            && cwd
+                .as_ref()
+                .ok()
+                .cloned()
+                .map(crate::config_update::directory_spelling)
+                != expected_cwd;
+        if mismatch || changed_environments || changed_cwd {
+            if let Ok(child) = ThreadId::from_string(&response.thread.id)
+                && child != thread_id
+            {
+                let _ = self.thread_unsubscribe(child).await;
+                if presentation == ForkPresentation::SideConversation(SideChatStorage::Attached) {
+                    let _ = self.thread_delete(child).await;
+                } else {
+                    let _ = self.thread_archive(child).await;
+                }
+            }
+            color_eyre::eyre::bail!(
+                "The server did not confirm the requested fork permissions or directories."
+            );
+        }
         let mut started = self
-            .finish_fork_response(
-                response,
-                local_settings,
-                &config,
-                presentation,
-                selected_profile,
-            )
+            .finish_fork_response(response, local_settings, &config, presentation)
             .await?;
         started.session.fork_parent_title = fork_parent.and_then(|thread| thread.name);
         if self.task_tools_available(thread_id) {
@@ -2119,7 +2208,6 @@ impl AppServerSession {
         local_settings: &LocalSettings,
         config: &Config,
         presentation: ForkPresentation,
-        selected_profile: Option<&PermissionProfileSelection>,
     ) -> Result<AppServerStartedThread> {
         if presentation == ForkPresentation::Regular
             && !response.thread.ephemeral
@@ -2140,22 +2228,8 @@ impl AppServerSession {
                 "preserving the created fork after bounded history hydration failed"
             );
         }
-        // Explicit selections use the server's effective policy, including on local daemons.
         let cwd = decode_thread_cwd(&response.cwd, self.path_convention())?;
-        let selected_permissions = selected_profile
-            .map(|_| response.sandbox.permission_profile_for_cwd(&cwd))
-            .transpose()?;
-        let mut started = started_thread_from_fork_response(
-            response,
-            local_settings,
-            config,
-            self.thread_params_mode(),
-            cwd,
-        )
-        .await?;
-        if let Some(permissions) = selected_permissions {
-            started.session.permission_profile = permissions;
-        }
+        let mut started = started_thread_from_fork_response(response, local_settings, cwd).await?;
         if presentation != ForkPresentation::Regular {
             started.session.daybreak_enabled = false;
         }
@@ -3154,7 +3228,7 @@ fn apply_selected_fork_permission_profile(
     config_source: ForkConfigSource<'_>,
 ) {
     let preserve_local_session_roots = thread_params_mode == ThreadParamsMode::Embedded
-        && matches!(config_source, ForkConfigSource::Session { .. })
+        && matches!(config_source, ForkConfigSource::Session(_))
         && matches!(
             selected_profile.profile_id.as_str(),
             BUILT_IN_PERMISSION_PROFILE_READ_ONLY
@@ -4228,7 +4302,12 @@ model = "gpt-5.1-codex"
     async fn fetch_custom_aliases(app_server: &AppServerSession) -> Result<Vec<String>> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let request_id = Uuid::new_v4();
-        app_server.fetch_models(request_id, /*provider*/ None, AppEventSender::new(tx));
+        app_server.fetch_models(
+            request_id,
+            /*provider*/ None,
+            /*timeout*/ None,
+            AppEventSender::new(tx),
+        );
         let event = tokio::time::timeout(Duration::from_secs(10), rx.recv())
             .await?
             .wrap_err("model/list did not return a TUI event")?;
@@ -5204,9 +5283,8 @@ model = "gpt-5.1-codex"
             LegacyAppPathString::from_abs_paths(&[test_path_buf("/workspace/destination").abs()]);
         for mode in [ThreadParamsMode::Embedded, ThreadParamsMode::Remote] {
             for source in [
-                ForkConfigSource::Session {
-                    workspace_roots: None,
-                },
+                ForkConfigSource::Session(None),
+                ForkConfigSource::Directory,
                 ForkConfigSource::Local,
             ] {
                 for (profile_id, builtin) in [
@@ -5246,7 +5324,7 @@ model = "gpt-5.1-codex"
                     apply_selected_fork_permission_profile(&mut params, &selection, mode, source);
 
                     let preserve_roots = mode == ThreadParamsMode::Embedded
-                        && matches!(source, ForkConfigSource::Session { .. })
+                        && matches!(source, ForkConfigSource::Session(_))
                         && builtin;
                     assert_eq!(
                         params.runtime_workspace_roots,

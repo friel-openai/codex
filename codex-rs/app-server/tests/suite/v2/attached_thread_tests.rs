@@ -231,6 +231,7 @@ async fn cold_attached_resume_repairs_incomplete_projection_without_exposing_par
     for expected in turn_ids.iter().rev() {
         let id = mcp
             .send_thread_turns_list_request(ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: children[0].0.clone(),
                 cursor,
                 limit: Some(1),
@@ -248,6 +249,7 @@ async fn cold_attached_resume_repairs_incomplete_projection_without_exposing_par
     loop {
         let id = mcp
             .send_thread_items_list_request(ThreadItemsListParams {
+                defer_images: false,
                 thread_id: children[0].0.clone(),
                 turn_id: None,
                 cursor: item_cursor.map(ThreadItemsListCursor::Opaque),

@@ -129,7 +129,7 @@ impl SidePaneFixture {
             .await?;
         assert!(side.ephemeral);
         assert_eq!(side.path, None);
-        assert_eq!(self.app.primary_thread_id, Some(self.parent));
+        assert_eq!(self.app.root_thread_id(), Some(self.parent));
         let key = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
         assert!(
             Box::pin(
@@ -193,11 +193,7 @@ async fn remote_side_pane_uses_inline_side_without_local_rollout() -> Result<()>
         },
     };
     // Remote session metadata need not name a rollout accessible to the TUI.
-    let mut session = fixture
-        .app
-        .primary_session_configured
-        .clone()
-        .expect("parent session");
+    let mut session = fixture.app.root_session().await.expect("parent session");
     session.rollout_path = None;
     fixture.app.chat_widget.handle_thread_session(session);
     let mut tui = crate::tui::test_support::make_test_tui()?;

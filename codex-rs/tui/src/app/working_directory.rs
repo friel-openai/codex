@@ -162,7 +162,8 @@ impl App {
             return;
         };
         let selected_profile = self
-            .threads.overview
+            .threads
+            .overview
             .requested_permission_profiles
             .get(&thread_id)
             .cloned();

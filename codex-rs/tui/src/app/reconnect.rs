@@ -219,6 +219,16 @@ impl App {
         self.reconnect.offline
     }
 
+    pub(super) fn retain_confirmed_runtime_permissions(&mut self, session: &ThreadSessionState) {
+        self.runtime_approval_policy_override = self
+            .runtime_approval_policy_override
+            .filter(|policy| policy.policy() == session.approval_policy);
+        self.runtime_approvals_reviewer_override = self
+            .runtime_approvals_reviewer_override
+            .filter(|reviewer| *reviewer == session.approvals_reviewer);
+        self.runtime_permission_profile_override = None;
+    }
+
     pub(super) fn thread_unavailable(&self, id: ThreadId) -> bool {
         !matches!(self.app_server_target, AppServerTarget::Embedded)
             && self
@@ -782,13 +792,7 @@ impl App {
         }
         if let Some(started) = thread {
             let id = started.session.thread_id;
-            self.runtime_approval_policy_override = self
-                .runtime_approval_policy_override
-                .filter(|policy| policy.policy() == started.session.approval_policy);
-            self.runtime_approvals_reviewer_override = self
-                .runtime_approvals_reviewer_override
-                .filter(|reviewer| *reviewer == started.session.approvals_reviewer);
-            self.runtime_permission_profile_override = None;
+            self.retain_confirmed_runtime_permissions(&started.session);
             self.threads.input_states.remove(&reconnecting.thread(id));
             if started
                 .turns

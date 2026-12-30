@@ -152,8 +152,13 @@ async fn step_preparation_for_token_budget_reset_is_visible_without_retention() 
     let world = session
         .build_world_state_for_step(&step, /*new_window*/ true)
         .await?;
-    crate::compact_token_budget::run_inline_auto_compact_task(session, step, Arc::new(world))
-        .await?;
+    crate::compact_token_budget::run_inline_auto_compact_task(
+        session,
+        step,
+        Arc::new(world),
+        crate::compact::CompactionReporting::CandidateEvaluation,
+    )
+    .await?;
     let logs = std::fs::read_to_string(capture.path())?;
     let key = format!("preparation_id={id}");
     for event in ["candidate_preparation_us", "world_state.build"] {

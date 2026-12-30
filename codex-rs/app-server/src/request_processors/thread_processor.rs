@@ -119,6 +119,13 @@ struct ProjectedLegacyThreadTurnsPageOptions {
     allow_running: bool,
 }
 
+/// Only ThreadStore pages support reloading an image by its stored turn and item IDs.
+/// Compatibility pages can include live items or IDs assigned during reconstruction.
+enum HistoryPageSource {
+    ThreadStore,
+    Compatibility,
+}
+
 /// Identifies one mutable active rollout without retaining conversation contents.
 #[derive(Clone, Eq, PartialEq)]
 struct LegacyRolloutGeneration {
@@ -1547,21 +1554,21 @@ impl ThreadRequestProcessor {
         let mut response = self
             .thread_turns_list_response_inner(params, experimental_api_enabled)
             .await?;
-        if include_full_items
-            && response.data.iter().any(|entry| {
-                SubagentHistoryProjection::applies_to(std::slice::from_ref(&entry.turn))
-            })
-            && let Ok(thread_id) = ThreadId::from_string(&thread_id)
-            && let Some(projection) = self.subagent_history_projection(thread_id).await
-        {
+        if include_full_items {
             let ClientResponsePayload::ThreadTurnsList(page) = &mut response else {
                 return Err(internal_error("expected thread turns"));
             };
             let codex_app_server_protocol::ThreadTurnRows::Original(rows) = &mut page.data else {
                 return Err(internal_error("expected unprojected full turns"));
             };
-            for row in rows {
-                projection.project_items(&mut row.turn.items);
+            if rows.iter().any(|entry| {
+                SubagentHistoryProjection::applies_to(std::slice::from_ref(&entry.turn))
+            }) && let Ok(thread_id) = ThreadId::from_string(&thread_id)
+                && let Some(projection) = self.subagent_history_projection(thread_id).await
+            {
+                for row in rows {
+                    projection.project_items(&mut row.turn.items);
+                }
             }
         }
         Ok(Some(response))
@@ -1601,7 +1608,7 @@ impl ThreadRequestProcessor {
         params.defer_images = params.defer_images && self.can_defer_images().await;
         let defer_images = params.defer_images;
         let result = self.thread_items_list_response_inner(params).await;
-        let page = result.as_ref().ok();
+        let page = result.as_ref().ok().map(|(page, _)| page);
         tracing::debug!(
             request_id = %request_id.request_id,
             cursor_kind,
@@ -1611,8 +1618,13 @@ impl ThreadRequestProcessor {
             success = result.is_ok(),
             "thread/items/list page load finished"
         );
-        let page = result?;
-        let data = self.thread_item_rows(page.data, defer_images).await?;
+        let (page, source) = result?;
+        let data = self
+            .thread_item_rows(
+                page.data,
+                defer_images && matches!(source, HistoryPageSource::ThreadStore),
+            )
+            .await?;
         let page = ThreadItemsListPage {
             data,
             next_cursor: page.next_cursor,
@@ -4458,7 +4470,7 @@ impl ThreadRequestProcessor {
                     } else {
                         None
                     };
-                let page = self
+                let (page, source) = self
                     .paginated_thread_turns_page(
                         thread_uuid,
                         cursor,
@@ -4469,6 +4481,7 @@ impl ThreadRequestProcessor {
                     )
                     .await?;
                 if summary_images == Some(ImageHydration::DeferDisplay)
+                    && matches!(source, HistoryPageSource::ThreadStore)
                     && page
                         .data
                         .iter()
@@ -4516,7 +4529,7 @@ impl ThreadRequestProcessor {
                     limit,
                     ProjectedLegacyThreadTurnsPageOptions {
                         sort_direction,
-                        items_view,
+                        items_view: Some(items_view),
                         allow_running: indexed_legacy_generation,
                     },
                 )
@@ -4531,7 +4544,8 @@ impl ThreadRequestProcessor {
                     thread_state
                         .lock()
                         .await
-                        .active_turn_snapshot_with_items_view(items_view)
+                        .live_thread_projection()
+                        .current_turn_snapshot(items_view)
                 };
                 if let Some(active_turn) = active_turn
                     && (matches!(sort_direction, SortDirection::Asc) || cursor.is_none())
@@ -4556,7 +4570,7 @@ impl ThreadRequestProcessor {
                             &ThreadResumeInitialTurnsPageParams {
                                 limit,
                                 sort_direction: Some(sort_direction),
-                                items_view,
+                                items_view: Some(items_view),
                             },
                         );
                         page.backwards_cursor = Some(serialize_thread_turns_cursor(
@@ -4579,7 +4593,7 @@ impl ThreadRequestProcessor {
                             &ThreadResumeInitialTurnsPageParams {
                                 limit,
                                 sort_direction: Some(sort_direction),
-                                items_view,
+                                items_view: Some(items_view),
                             },
                         );
                     }
@@ -4593,7 +4607,7 @@ impl ThreadRequestProcessor {
                     response = page;
                 }
             }
-            return Ok(response.into());
+            return Ok(ThreadTurnsListResponse::from(response).into());
         }
         let parsed_cursor = cursor
             .as_deref()
@@ -4622,7 +4636,9 @@ impl ThreadRequestProcessor {
             // so merge that in-memory snapshot before paginating.
             let thread_state = self.thread_state_manager.thread_state(thread_uuid).await;
             let state = thread_state.lock().await;
-            state.active_turn_snapshot_with_items_view(items_view)
+            state
+                .live_thread_projection()
+                .current_turn_snapshot(items_view)
         } else {
             None
         };
@@ -4654,7 +4670,7 @@ impl ThreadRequestProcessor {
             .lock()
             .await
             .stabilize(thread_uuid, &mut response.data);
-        Ok(response.into())
+        Ok(ThreadTurnsListResponse::from(response).into())
     }
 
     async fn thread_search_occurrences_response_inner(
@@ -4754,7 +4770,7 @@ impl ThreadRequestProcessor {
         sort_direction: Option<SortDirection>,
         items_view: TurnItemsView,
         summary_images: Option<ImageHydration>,
-    ) -> Result<ThreadTurnsListResponse, JSONRPCErrorError> {
+    ) -> Result<(ThreadTurnsListResponse, HistoryPageSource), JSONRPCErrorError> {
         let loaded_thread =
             get_loaded_thread_for_persistence(&self.thread_manager, thread_id).await?;
         let page_size = thread_turns_page_size(limit);
@@ -4819,10 +4835,10 @@ impl ThreadRequestProcessor {
                 )
                 .await?
             {
-                return Ok(response.into());
+                return Ok((response.into(), HistoryPageSource::Compatibility));
             }
         }
-        let metadata_store = summary_images.zip(self.local_store());
+        let metadata_store = summary_images.zip(self.local_store()).filter(|_| source_page.is_none());
         let page = if let Some(page) = source_page {
             page
         } else if let Some((images, store)) = metadata_store {
@@ -4836,7 +4852,6 @@ impl ThreadRequestProcessor {
                 .await
                 .map_err(paginated_history_list_error)?
         };
-        let mut cache = self.turn_cache.open_reader(&page.turns).await;
         let mut full_items = if matches!(items_view, TurnItemsView::Full)
             && page.turns.len() > 1
             && let Some(store) = self
@@ -4916,14 +4931,15 @@ impl ThreadRequestProcessor {
                 has_live_running_thread,
             );
         }
-        Ok(ThreadTurnsListResponse {
+        let response = ThreadTurnsListResponse {
             data: turns,
             items_revision: page
                 .items_revision
                 .filter(|_| items_view == TurnItemsView::NotLoaded || metadata_store.is_some()),
             next_cursor: page.next_cursor,
             backwards_cursor: page.backwards_cursor,
-        })
+        };
+        Ok((response, HistoryPageSource::ThreadStore))
     }
 
     async fn has_paginated_history_projection(
@@ -5109,7 +5125,9 @@ impl ThreadRequestProcessor {
         let active_turn = if loaded_thread.is_some() {
             let thread_state = self.thread_state_manager.thread_state(thread_id).await;
             let state = thread_state.lock().await;
-            state.active_turn_snapshot_with_items_view(items_view)
+            state
+                .live_thread_projection()
+                .current_turn_snapshot(items_view)
         } else {
             None
         };
@@ -5538,14 +5556,14 @@ impl ThreadRequestProcessor {
         let mut cursor = None;
         let mut turns = Vec::new();
         loop {
-            let page = self
-                .paginated_thread_turns_list_response(
+            let (page, _) = self
+                .paginated_thread_turns_page(
                     thread_id,
                     cursor.clone(),
                     Some(THREAD_TURNS_MAX_LIMIT as u32),
                     Some(SortDirection::Asc),
-                    Some(TurnItemsView::Full),
-                    /*experimental_api_enabled*/ false,
+                    TurnItemsView::Full,
+                    /*summary_images*/ None,
                 )
                 .await?;
             turns.extend(page.data.into_iter().map(|entry| entry.turn));
@@ -5575,7 +5593,7 @@ impl ThreadRequestProcessor {
             /*summary_images*/ None,
         )
         .await
-        .map(Into::into)
+        .map(|(page, _)| page.into())
     }
 
     async fn paginated_resume_initial_turns_page_with_active_slot(
@@ -5629,8 +5647,12 @@ impl ThreadRequestProcessor {
             )
             .await?
         else {
-            return Self::paginated_resume_backwards_cursors(self.thread_store.as_ref(), thread_id)
-                .await;
+            let head = self
+                .thread_store
+                .read_history_head(thread_id)
+                .await
+                .map_err(paginated_history_list_error)?;
+            return Ok((head.turns_backwards_cursor, head.items_backwards_cursor));
         };
         let items_page = self
             .unprojected_paginated_thread_items_list_response(
@@ -5662,7 +5684,7 @@ impl ThreadRequestProcessor {
     async fn thread_items_list_response_inner(
         &self,
         params: ThreadItemsListParams,
-    ) -> Result<ThreadItemsListResponse, JSONRPCErrorError> {
+    ) -> Result<(ThreadItemsListResponse, HistoryPageSource), JSONRPCErrorError> {
         let ThreadItemsListParams {
             thread_id,
             turn_id,
@@ -5777,7 +5799,7 @@ impl ThreadRequestProcessor {
                 )
                 .await?
         {
-            return Ok(response);
+            return Ok((response, HistoryPageSource::Compatibility));
         }
         let page = if let Some(page) = fast_page {
             page
@@ -5789,11 +5811,12 @@ impl ThreadRequestProcessor {
             )
             .await?
         };
-        Ok(ThreadItemsListResponse {
+        let response = ThreadItemsListResponse {
             data: stored_thread_items_to_entries(page.items, defer_output.as_ref()),
             next_cursor: page.next_cursor,
             backwards_cursor: page.backwards_cursor,
-        })
+        };
+        Ok((response, HistoryPageSource::ThreadStore))
     }
 
     pub(super) async fn read_thread_items(
@@ -7128,8 +7151,12 @@ impl ThreadRequestProcessor {
                         let result = if paginated_projection_was_missing {
                             self.unprojected_paginated_resume_backwards_cursors(thread_id)
                                 .await
-                                .map(|(turns_backwards_cursor, items_backwards_cursor)| ThreadHistoryHead {
-                                    turns_backwards_cursor, items_backwards_cursor, items_revision: None,
+                                .map(|(turns_backwards_cursor, items_backwards_cursor)| {
+                                    ThreadHistoryHead {
+                                        turns_backwards_cursor,
+                                        items_backwards_cursor,
+                                        items_revision: None,
+                                    }
                                 })
                         } else {
                             Self::read_history_head(self.thread_store.as_ref(), thread_id).await

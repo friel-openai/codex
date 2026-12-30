@@ -677,6 +677,7 @@ async fn unprojected_pages_refuse_unverified_zero_bytes() -> Result<()> {
                     let request = mcp
                         .send_thread_turns_list_request(ThreadTurnsListParams {
                             thread_id: id.clone(),
+                            defer_images: false,
                             cursor,
                             limit: Some(10),
                             sort_direction: Some(direction),
@@ -951,6 +952,7 @@ async fn paginated_stale_root_checkpoint_keeps_cursorless_turn_pages_complete() 
     let missing_request = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
             thread_id: thread_id.to_string(),
+            defer_images: false,
             cursor: None,
             limit: Some(7),
             sort_direction: Some(SortDirection::Desc),
@@ -968,6 +970,7 @@ async fn paginated_stale_root_checkpoint_keeps_cursorless_turn_pages_complete() 
     let invalid_cursor_request = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
             thread_id: thread_id.to_string(),
+            defer_images: false,
             cursor: Some("invalid-cursor".to_string()),
             limit: Some(7),
             sort_direction: Some(SortDirection::Desc),
@@ -1055,6 +1058,7 @@ async fn paginated_stale_root_checkpoint_keeps_cursorless_turn_pages_complete() 
     let request = mcp
         .send_thread_items_list_request(ThreadItemsListParams {
             thread_id: thread_id.to_string(),
+            defer_images: false,
             turn_id: Some("turn-91".to_string()),
             cursor: Some(ThreadItemsListCursor::Anchor(ThreadItemsListAnchor::Item {
                 item_id: "older-user".to_string(),
@@ -1478,6 +1482,7 @@ async fn paginated_segmented_history_without_index_returns_latest_five_turns() -
 
     let anchor_params = ThreadItemsListParams {
         thread_id: thread_id.to_string(),
+        defer_images: false,
         defer_output: None,
         turn_id: Some("turn-4".to_string()),
         cursor: None,
@@ -2621,6 +2626,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
     let corrupt_request_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
             thread_id: thread_id.to_string(),
+            defer_images: false,
             cursor: Some(corrupt_cursor),
             limit: Some(5),
             sort_direction: Some(SortDirection::Desc),
@@ -2660,10 +2666,7 @@ async fn frodex_running_legacy_resume_returns_newest_five_segments_only() -> Res
     } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
 
     assert!(thread.turns.is_empty());
-    assert_eq!(
-        initial_turns_page,
-        Some(codex_app_server_protocol::TurnsPage::from(expected_page))
-    );
+    assert_eq!(initial_turns_page, Some(expected_page));
     Ok(())
 }
 
@@ -2834,6 +2837,7 @@ async fn assert_thread_turns_list_same_thread_segment_limit(
     let request_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
             thread_id: thread_id.to_string(),
+            defer_images: false,
             cursor: None,
             limit: Some(1),
             sort_direction: Some(SortDirection::Desc),
@@ -2989,6 +2993,7 @@ async fn frodex_history_apis_ignore_deleted_sixth_segment() -> Result<()> {
     let turns_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
             thread_id: thread_id.to_string(),
+            defer_images: false,
             cursor: None,
             limit: Some(100),
             sort_direction: Some(SortDirection::Desc),
@@ -3738,6 +3743,7 @@ async fn thread_turns_list_reuses_legacy_reference_depths_without_changing_histo
     let read_id = app_server
         .send_thread_turns_list_request(ThreadTurnsListParams {
             thread_id: thread_id.to_string(),
+            defer_images: false,
             cursor: cached_continuation,
             limit: Some(1),
             sort_direction: Some(SortDirection::Desc),
@@ -4618,7 +4624,7 @@ async fn cold_resume_pages_inherited_history_when_active_ancestor_is_short() -> 
         SortDirection::Desc,
     )
     .await?;
-    assert_eq!(turns.data[0].turn.id, "turn-1");
+    assert_eq!(turns.data[0].id, "turn-1");
     assert_eq!(items.data[0].turn_id, "turn-1");
     assert_eq!(items.data[0].item.id(), "user-1");
     Ok(())
@@ -4691,6 +4697,7 @@ async fn thread_resume_initial_turns_page_matches_requested_turns_list_page() ->
     let post_resume_id = mcp
         .send_thread_turns_list_request(ThreadTurnsListParams {
             thread_id: conversation_id.clone(),
+            defer_images: false,
             cursor: None,
             limit: Some(2),
             sort_direction: Some(SortDirection::Asc),
@@ -5466,6 +5473,78 @@ async fn paginated_history_defers_and_reads_blob_backed_user_images() -> Result<
 }
 
 #[tokio::test]
+async fn compatibility_cursors_keep_images_inline_when_deferral_is_requested() -> Result<()> {
+    let server = create_mock_responses_server_repeating_assistant("Done").await;
+    let home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri())
+        .disable_feature(Feature::BackgroundPaginatedRolloutMigration)
+        .write(home.path())?;
+    let thread_id = codex_protocol::ThreadId::new();
+    let store = create_paginated_thread(home.path(), thread_id).await?;
+    let url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let photo = paginated_completed_item(
+        thread_id,
+        "turn",
+        CoreTurnItem::UserMessage(UserMessageItem {
+            id: "photo".to_string(),
+            client_id: Some("message".to_string()),
+            content: vec![codex_protocol::user_input::UserInput::Image {
+                image: codex_protocol::models::ImageReference::Inline {
+                    image_url: url.to_string(),
+                },
+                detail: None,
+            }],
+        }),
+    );
+    store
+        .append_items(AppendThreadItemsParams {
+            thread_id,
+            items: vec![
+                paginated_turn_started("turn"),
+                photo,
+                paginated_turn_completed("turn"),
+            ],
+        })
+        .await?;
+    store.shutdown_thread(thread_id).await?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+
+    // A compatibility cursor selects rollout reconstruction even when an index exists.
+    let item_cursor = json!({"turnId": "turn", "itemId": "photo", "includeAnchor": true});
+    let turn_cursor = json!({"turnId": "turn", "includeAnchor": true});
+    for (method, cursor, image_path) in [
+        ("thread/items/list", item_cursor, "/data/0/item/content/0"),
+        (
+            "thread/turns/list",
+            turn_cursor,
+            "/data/0/items/0/content/0",
+        ),
+    ] {
+        let id = mcp
+            .send_request(
+                method,
+                Some(json!({
+                    "threadId": thread_id,
+                    "cursor": cursor.to_string(),
+                    "deferImages": true,
+                })),
+            )
+            .await?;
+        let page: Value = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+        let returned: Value = serde_json::from_str(page["backwardsCursor"].as_str().unwrap())?;
+        assert_eq!(returned, cursor);
+        let image = page.pointer(image_path).expect("inline user image");
+        assert_eq!(image["url"], url);
+        assert!(image.get("imageRef").is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn thread_items_list_and_read_defer_requested_outputs_and_images() -> Result<()> {
     use codex_protocol::items::CommandExecutionStatus::Completed;
     use codex_protocol::items::CommandExecutionStatus::Declined;
@@ -6003,7 +6082,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
     };
     let expected_full_turns = vec![expected_turn_1_full.clone(), expected_turn_2_full.clone()];
 
-    let preview = read_turns_page(
+    let preview = read_turns_page_with_metadata(
         &mut mcp,
         thread_id,
         /*cursor*/ None,
@@ -6130,7 +6209,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         data,
         items_revision,
         ..
-    } = read_turns_page(
+    } = read_turns_page_with_metadata(
         &mut mcp,
         thread_id,
         Some(turns_backwards_cursor),
@@ -6179,7 +6258,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         vec!["agent-1", "steer-1"]
     );
 
-    let first_page = read_turns_page(
+    let first_page = read_turns_page_with_metadata(
         &mut mcp,
         thread_id,
         /*cursor*/ None,
@@ -6258,7 +6337,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
     )
     .await?;
     assert_eq!(
-        TurnsPage::from(second_page).data,
+        second_page.data,
         vec![Turn {
             id: "turn-2".to_string(),
             client_turn_id: None,
@@ -6282,7 +6361,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         Some(TurnItemsView::Full),
     )
     .await?;
-    assert_eq!(TurnsPage::from(full_page).data, vec![expected_turn_1_full]);
+    assert_eq!(full_page.data, vec![expected_turn_1_full]);
 
     let first_items_page = read_items_page(
         &mut mcp,
@@ -6789,6 +6868,19 @@ async fn read_single_turn_items_view(
 }
 
 async fn read_turns_page(
+    mcp: &mut TestAppServer,
+    thread_id: codex_protocol::ThreadId,
+    cursor: Option<String>,
+    limit: Option<u32>,
+    sort_direction: SortDirection,
+    items_view: Option<TurnItemsView>,
+) -> Result<TurnsPage> {
+    read_turns_page_with_metadata(mcp, thread_id, cursor, limit, sort_direction, items_view)
+        .await
+        .map(Into::into)
+}
+
+async fn read_turns_page_with_metadata(
     mcp: &mut TestAppServer,
     thread_id: codex_protocol::ThreadId,
     cursor: Option<String>,

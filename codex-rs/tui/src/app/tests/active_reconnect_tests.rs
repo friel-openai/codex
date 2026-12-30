@@ -30,19 +30,22 @@ async fn disconnect_releases_pending_editor_input() {
 }
 
 #[tokio::test]
-async fn reconnect_restores_launch_reviewer_without_a_profile_override() -> Result<()> {
+async fn reconnect_retains_only_a_confirmed_launch_reviewer() {
     let (mut app, _events, _ops) = make_test_app_with_channels().await;
-    let mut cached = test_thread_session(ThreadId::new(), app.config.cwd.to_path_buf());
-    cached.approvals_reviewer = ApprovalsReviewer::AutoReview;
-    app.bind_task_root(cached.thread_id);
+    let mut resumed = test_thread_session(ThreadId::new(), app.config.cwd.to_path_buf());
+    resumed.approvals_reviewer = ApprovalsReviewer::AutoReview;
+    app.bind_task_root(resumed.thread_id);
     app.config.approvals_reviewer = ApprovalsReviewer::AutoReview;
     app.harness_overrides.approvals_reviewer = Some(ApprovalsReviewer::AutoReview);
     app.remember_launch_permissions();
-    let mut resumed = cached.clone();
+    app.retain_confirmed_runtime_permissions(&resumed);
+    assert_eq!(
+        app.runtime_approvals_reviewer_override,
+        Some(ApprovalsReviewer::AutoReview)
+    );
     resumed.approvals_reviewer = ApprovalsReviewer::User;
-    app.restore_runtime_permissions(&mut resumed, &cached);
-    assert_eq!(resumed, cached);
-    Ok(())
+    app.retain_confirmed_runtime_permissions(&resumed);
+    assert_eq!(app.runtime_approvals_reviewer_override, None);
 }
 
 #[tokio::test]

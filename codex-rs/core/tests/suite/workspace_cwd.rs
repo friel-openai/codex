@@ -46,6 +46,7 @@ fn skills_extensions() -> std::sync::Arc<ExtensionRegistry<Config>> {
         bundled_skills_enabled: config.bundled_skills_enabled(),
         cloud_skill_enabled: false,
         catalog_deltas_enabled: config.features.enabled(Feature::SkillCatalogDeltas),
+        catalog_layout: config.skill_catalog_layout,
         omit_descriptions: false,
     });
     std::sync::Arc::new(extensions.build())

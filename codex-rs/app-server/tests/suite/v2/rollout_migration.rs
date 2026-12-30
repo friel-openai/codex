@@ -371,6 +371,7 @@ async fn automatic_migration_accepts_empty_terminal_turns_and_remains_interactiv
             assert_eq!(read.thread.history_mode, ThreadHistoryMode::Paginated);
             let turns_id = app
                 .send_thread_turns_list_request(ThreadTurnsListParams {
+                    defer_images: false,
                     thread_id: thread_id.to_string(),
                     cursor: None,
                     limit: Some(10),
@@ -1232,6 +1233,7 @@ async fn read_public_history_projection(
 ) -> Result<Vec<(String, String, Vec<u8>)>> {
     let turns_id = app_server
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: thread_id.to_string(),
             cursor: None,
             limit: Some(10),

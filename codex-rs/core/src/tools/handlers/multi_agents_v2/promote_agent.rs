@@ -16,9 +16,8 @@ impl ToolExecutor<ToolInvocation> for Handler {
 
     fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
         Box::pin(async move {
-            handle_promote_agent(invocation)
-                .await
-                .map(boxed_tool_output)
+            let result = handle_promote_agent(invocation).await?;
+            Ok(agent_tool_output("promote_agent", result))
         })
     }
 }
@@ -66,22 +65,4 @@ struct PromoteAgentArgs {
 #[derive(Debug, Serialize)]
 struct PromoteAgentResult {
     thread_id: ThreadId,
-}
-
-impl ToolOutput for PromoteAgentResult {
-    fn log_output(&self) -> String {
-        tool_output_json_text(self, "promote_agent")
-    }
-
-    fn success_for_logging(&self) -> bool {
-        true
-    }
-
-    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
-        tool_output_response_item(call_id, payload, self, Some(true), "promote_agent")
-    }
-
-    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
-        tool_output_code_mode_result(self, "promote_agent")
-    }
 }

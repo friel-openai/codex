@@ -2275,7 +2275,7 @@ fn model_reroute_reset_discards_provider_route_segment_state() {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_none()
     );
-    assert!(!client.state.disable_websockets.load(Ordering::Relaxed));
+    assert!(client.websocket_state().fallback.is_none());
 
     drop(session);
     let next_session = client.new_session();
@@ -3009,6 +3009,7 @@ async fn response_continuation_recording_requires_completion_without_bookkeeping
     if completed {
         events.push(Ok(ResponseEvent::Completed {
             response_id: "parent-resp".to_string(),
+            engine_timing: None,
             token_usage: None,
             usage_metadata: None,
             reasoning_removals: None,
@@ -3061,6 +3062,7 @@ async fn response_continuation_is_not_recorded_after_delivery_rejection() {
         Ok(ResponseEvent::OutputItemDone(user_message_item("output"))),
         Ok(ResponseEvent::Completed {
             response_id: "rejected-response".to_string(),
+            engine_timing: None,
             token_usage: None,
             usage_metadata: None,
             reasoning_removals: None,
@@ -3104,6 +3106,7 @@ async fn completed_response_publishes_continuation_before_delivery() {
         /*upstream_request_id*/ None,
         futures::stream::iter(vec![Ok(ResponseEvent::Completed {
             response_id: "accepted-response".to_string(),
+            engine_timing: None,
             token_usage: None,
             usage_metadata: None,
             reasoning_removals: None,

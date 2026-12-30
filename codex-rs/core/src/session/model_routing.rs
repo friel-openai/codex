@@ -63,6 +63,7 @@ impl Session {
     /// interruptible.
     pub(crate) async fn wait_for_model_routing_retry(
         &self,
+        turn_id: &str,
         retry_at: Option<DateTime<Utc>>,
         cancellation_token: &CancellationToken,
     ) -> bool {
@@ -80,7 +81,12 @@ impl Session {
             wait_seconds = wait.as_secs(),
             "waiting for the next model routing candidate cooldown"
         );
-        let provider_wait = self.services.time_provider.sleep(self.thread_id(), wait);
+        let provider_wait = self.services.time_provider.sleep(crate::SleepRequest {
+            thread_id: self.thread_id(),
+            turn_id: turn_id.to_owned(),
+            call_id: format!("model-routing-{}", uuid::Uuid::now_v7()),
+            duration: wait,
+        });
         let provider_result = tokio::select! {
             _ = cancellation_token.cancelled() => return false,
             result = provider_wait => result,
@@ -363,9 +369,9 @@ mod tests {
             Ok(self.wall_time + chrono::Duration::from_std(self.started_at.elapsed()).unwrap())
         }
 
-        fn sleep(&self, _thread_id: ThreadId, duration: Duration) -> SleepFuture<'_> {
+        fn sleep(&self, request: crate::SleepRequest) -> SleepFuture<'_> {
             Box::pin(async move {
-                tokio::time::sleep(duration).await;
+                tokio::time::sleep(request.duration).await;
                 Ok(())
             })
         }
@@ -442,6 +448,7 @@ mod tests {
         assert!(
             !session
                 .wait_for_model_routing_retry(
+                    &step.turn.sub_id,
                     Some(now + chrono::Duration::seconds(160)),
                     &cancelled
                 )

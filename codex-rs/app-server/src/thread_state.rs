@@ -48,7 +48,7 @@ use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::sync::watch;
-use tokio::time::Instant;
+use tokio::time::Instant as TokioInstant;
 use tracing::error;
 
 type PendingInterruptQueue = Vec<(String, ConnectionRequestId)>;
@@ -284,6 +284,7 @@ impl Default for ThreadState {
         Self {
             goal_resume_lock: Default::default(),
             pending_interrupts: Default::default(),
+            pending_thread_settings_confirmations: HashSet::new(),
             network_approvals: HashMap::new(),
             response_tasks: Default::default(),
             turn_summaries: HashMap::new(),
@@ -867,7 +868,7 @@ pub(crate) enum SubscriptionState {
 struct ThreadEntry {
     state: Arc<Mutex<ThreadState>>,
     subscriptions: HashMap<ConnectionId, ThreadSubscription>,
-    subscribers: watch::Sender<(SubscriptionState, Instant)>,
+    subscribers: watch::Sender<(SubscriptionState, TokioInstant)>,
 }
 
 impl Default for ThreadEntry {
@@ -881,7 +882,7 @@ impl ThreadEntry {
         Self {
             state,
             subscriptions: HashMap::new(),
-            subscribers: watch::channel((SubscriptionState::Unsubscribed, Instant::now())).0,
+            subscribers: watch::channel((SubscriptionState::Unsubscribed, TokioInstant::now())).0,
         }
     }
 
@@ -901,7 +902,7 @@ impl ThreadEntry {
             if current.0 == next {
                 return false;
             }
-            *current = (next, Instant::now());
+            *current = (next, TokioInstant::now());
             true
         });
     }
@@ -1313,7 +1314,7 @@ impl ThreadStateManager {
         connection_ids: &[ConnectionId],
         retention: SubscriptionRetention<'_>,
         install: impl FnOnce(bool) -> Result<T, E>,
-    ) -> Result<Option<(T, watch::Receiver<(SubscriptionState, Instant)>, bool)>, E> {
+    ) -> Result<Option<(T, watch::Receiver<(SubscriptionState, TokioInstant)>, bool)>, E> {
         let mut state = self.state.lock().await;
         let ThreadStateManagerInner {
             live_connections,

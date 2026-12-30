@@ -49,7 +49,7 @@ impl App {
                     .fork_side_thread(
                         local_settings,
                         config,
-                        /*workspace_roots*/ None,
+                        /*parent_permissions*/ None,
                         target_session.thread_id,
                         /*selected_profile*/ None,
                         SideChatStorage::Temporary,

@@ -174,6 +174,7 @@ sandbox = "unelevated"
     )
     .await;
     let current_thread_id = app.chat_widget.thread_id();
+    let root_session = app.root_session().await;
     let widget_config = app.chat_widget.config_ref();
     let observed = format!(
         "synthetic={synthetic_thread_id}, current={current_thread_id:?}, \
@@ -191,7 +192,7 @@ sandbox = "unelevated"
             widget_config.permissions.approval_policy.value(),
             &widget_config.workspace_roots,
         ),
-        app.primary_session_configured.as_ref().map(|session| (
+        root_session.as_ref().map(|session| (
             session.thread_id,
             &session.cwd,
             &session.active_permission_profile,
@@ -231,12 +232,12 @@ sandbox = "unelevated"
     );
     let current_thread_id = current_thread_id.expect("checked fresh thread ID");
     assert_eq!(
-        app.primary_thread_id,
+        app.root_thread_id(),
         Some(current_thread_id),
         "{observed}; errors={:?}",
         fixture_errors(),
     );
-    let attached = app.primary_session_configured.as_ref().unwrap_or_else(|| {
+    let attached = root_session.as_ref().unwrap_or_else(|| {
         panic!(
             "missing attached session: {observed}; errors={:?}",
             fixture_errors(),

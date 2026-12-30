@@ -15,7 +15,11 @@ impl ToolExecutor<ToolInvocation> for Handler {
     }
 
     fn handle(&self, invocation: ToolInvocation) -> codex_tools::ToolExecutorFuture<'_> {
-        Box::pin(async move { handle_snooze(invocation).await.map(boxed_tool_output) })
+        Box::pin(async move {
+            handle_snooze(invocation)
+                .await
+                .map(SupervisorSnoozeResult::into_output)
+        })
     }
 }
 
@@ -62,25 +66,9 @@ pub(crate) struct SupervisorSnoozeResult {
     delay_seconds: u64,
 }
 
-impl ToolOutput for SupervisorSnoozeResult {
-    fn log_output(&self) -> String {
-        tool_output_json_text(self, "snooze")
-    }
-
-    fn success_for_logging(&self) -> bool {
-        true
-    }
-
-    fn terminal_no_response(&self) -> bool {
-        true
-    }
-
-    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
-        tool_output_response_item(call_id, payload, self, Some(true), "snooze")
-    }
-
-    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
-        tool_output_code_mode_result(self, "snooze")
+impl SupervisorSnoozeResult {
+    fn into_output(self) -> Box<dyn ToolOutput> {
+        agent_tool_output_with_terminal("snooze", self, /*terminal_no_response*/ true)
     }
 }
 
@@ -92,6 +80,6 @@ mod tests {
     fn snooze_result_ends_the_supervisor_turn() {
         let result = SupervisorSnoozeResult { delay_seconds: 60 };
 
-        assert!(result.terminal_no_response());
+        assert!(result.into_output().terminal_no_response());
     }
 }

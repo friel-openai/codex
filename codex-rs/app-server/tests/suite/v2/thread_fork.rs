@@ -2720,6 +2720,7 @@ async fn paginated_thread_fork_preserves_completed_items_and_updated_item_snapsh
             .request(|request_id| ClientRequest::ThreadTurnsList {
                 request_id,
                 params: ThreadTurnsListParams {
+                    defer_images: false,
                     thread_id: source_thread_id.clone(),
                     cursor: cursor.clone(),
                     limit: Some(100),
@@ -3573,6 +3574,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                     .request(|request_id| ClientRequest::ThreadTurnsList {
                         request_id,
                         params: ThreadTurnsListParams {
+                            defer_images: false,
                             thread_id: forked_thread.id.clone(),
                             cursor: cursor.clone(),
                             limit: Some(100),
@@ -3597,6 +3599,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                         .request(|request_id| ClientRequest::ThreadTurnsList {
                             request_id,
                             params: ThreadTurnsListParams {
+                                defer_images: false,
                                 thread_id: forked_thread.id.clone(),
                                 cursor: next_cursor.clone(),
                                 limit: Some(1),
@@ -3640,6 +3643,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                         .request(|request_id| ClientRequest::ThreadTurnsList {
                             request_id,
                             params: ThreadTurnsListParams {
+                                defer_images: false,
                                 thread_id: forked_thread.id.clone(),
                                 cursor: cursor.clone(),
                                 limit: Some(1),
@@ -3658,6 +3662,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                         .request(|request_id| ClientRequest::ThreadTurnsList {
                             request_id,
                             params: ThreadTurnsListParams {
+                                defer_images: false,
                                 thread_id: forked_thread.id.clone(),
                                 cursor: Some(anchor),
                                 limit: Some(1),
@@ -3705,6 +3710,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                     .request(|request_id| ClientRequest::ThreadTurnsList {
                         request_id,
                         params: ThreadTurnsListParams {
+                            defer_images: false,
                             thread_id: forked_thread.id.clone(),
                             cursor: None,
                             limit: Some(1),
@@ -3721,6 +3727,7 @@ async fn paginated_fork_rollout_file_open_count_with_boundary(
                     .request(|request_id| ClientRequest::ThreadTurnsList {
                         request_id,
                         params: ThreadTurnsListParams {
+                            defer_images: false,
                             thread_id: forked_thread.id.clone(),
                             cursor: Some(resume_cursor),
                             limit: Some(1),

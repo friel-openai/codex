@@ -34,13 +34,15 @@ use crate::ListTurnsParams;
 use crate::SortDirection;
 use crate::StoredThreadItem;
 use crate::StoredTurnItemsView;
-use crate::ThreadHistoryHead;
 use crate::StoredTurnStatus;
+use crate::ThreadHistoryHead;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 
 pub(super) struct SegmentPage<T> {
     pub rows: Vec<T>,
+    /// Only standalone turn pages can certify the revision of all persisted items.
+    pub items_revision: Option<String>,
     pub next_cursor: Option<String>,
     pub backwards_cursor: Option<String>,
 }
@@ -79,10 +81,10 @@ fn certified_root_lineage(walk: &HistoryPageWalk<'_>, owner: ThreadId) -> Rollou
 }
 
 /// Reads both resume cursors from the same certified projection snapshot.
-pub(super) async fn certified_resume_backwards_cursors(
+pub(super) async fn certified_history_head(
     store: &super::super::LocalThreadStore,
     params: &ListItemsParams,
-) -> ThreadStoreResult<Option<(Option<String>, Option<String>)>> {
+) -> ThreadStoreResult<Option<ThreadHistoryHead>> {
     let walk = HistoryPageWalk::new(store, params.thread_id).await?;
     let pool = store.thread_history_db().await?;
     let mut transaction = pool.begin().await.map_err(thread_history_error)?;
@@ -100,26 +102,12 @@ pub(super) async fn certified_resume_backwards_cursors(
         return Ok(None);
     }
     let lineage = certified_root_lineage(&walk, params.thread_id);
-    let turns = page_turn_rows_with_connection(
-        &mut transaction,
-        &lineage,
-        &ListTurnsParams {
-            thread_id: params.thread_id,
-            include_archived: params.include_archived,
-            cursor: None,
-            page_size: 1,
-            sort_direction: SortDirection::Desc,
-            items_view: StoredTurnItemsView::NotLoaded,
-        },
-        TurnReadOptions::default(),
-    )
-    .await?;
-    let items = page_item_rows_with_connection(&mut transaction, &lineage, params).await?;
+    let head = history_head_from_lineage(&mut transaction, &lineage, params).await?;
     if !proof.files_unchanged().await || !walk.selected_is_current().await? {
         return Ok(None);
     }
     transaction.commit().await.map_err(thread_history_error)?;
-    Ok(Some((turns.backwards_cursor, items.backwards_cursor)))
+    Ok(Some(head))
 }
 
 /// Reads a complete same-owner projection in one SQLite snapshot when certified.
@@ -349,6 +337,7 @@ pub(super) async fn page_lazy_turn_rows(
     let mut found_cursor = cursor.is_none();
     let mut queried_segment = false;
     let mut rows = Vec::new();
+    let mut items_revision = None;
     loop {
         match walk.next_older().await? {
             WalkStep::FullResolution => return Ok(LazyPage::Full(walk.resolve_full().await?)),
@@ -389,6 +378,7 @@ pub(super) async fn page_lazy_turn_rows(
         )
         .await?;
         queried_segment = true;
+        items_revision = page.items_revision;
         rows.extend(page.rows);
         if rows.len() > page_size
             || ((!require_lookahead || options.turn_id.is_some()) && !rows.is_empty())
@@ -409,16 +399,15 @@ pub(super) async fn page_lazy_turn_rows(
     {
         return Ok(LazyPage::Full(walk.resolve_full().await?));
     }
-    Ok(LazyPage::Page(
-        finish_page(
-            requested_thread_id,
-            root_rollout_id,
-            CursorScope::Turns,
-            rows,
-            page_size,
-        )?,
-        walk.into_lineage(),
-    ))
+    let mut page = finish_page(
+        requested_thread_id,
+        root_rollout_id,
+        CursorScope::Turns,
+        rows,
+        page_size,
+    )?;
+    page.items_revision = items_revision;
+    Ok(LazyPage::Page(page, walk.into_lineage()))
 }
 
 /// Pages creation-ordered items across native history-base segments on demand.
@@ -671,28 +660,25 @@ fn push_items_revision(query: &mut QueryBuilder<Sqlite>, segment: &RolloutLineag
                     SELECT 1 FROM thread_realtime_items WHERE thread_id = s.thread_id
                 ) THEN ':r' ELSE '' END
                 FROM thread_history_projection_state AS s
-                WHERE items_revision_byte_offset = next_rollout_byte_offset AND thread_id = "#,
+                WHERE items_revision_byte_offset = next_rollout_byte_offset
+                  AND next_rollout_byte_offset >= 0 AND next_rollout_byte_offset < "#,
         )
+        .push_bind(super::INCOMPLETE_LEGACY_PROJECTION_BYTE_OFFSET)
+        .push(" AND thread_id = ")
         .push_bind(segment.rollout_id().to_string())
         .push(") AS items_revision");
 }
 
-/// Finds the newest visible turn and item independently. A fork can start a
-/// new turn before writing any items, leaving the newest item in the parent.
-///
-/// Returns a revision only if the leaf supplies the entire history.
-pub(super) async fn read_history_head_from_segments(
-    pool: &sqlx::SqlitePool,
-    lineage: &mut LineageWalk<'_>,
-    thread_id: ThreadId,
+/// Both cursors use one SQLite snapshot. Only a standalone rollout can use
+/// unfiltered ordinal seeks; shared sources need the page readers' visibility checks.
+pub(super) async fn history_head_from_lineage(
+    connection: &mut sqlx::SqliteConnection,
+    lineage: &RolloutLineage,
+    params: &ListItemsParams,
 ) -> ThreadStoreResult<ThreadHistoryHead> {
-    let mut segments =
-        PageSegments::from_cursor(lineage, SortDirection::Desc, /*cursor*/ None).await?;
-    let mut history_head = ThreadHistoryHead::default();
-    while let Some(range) = segments.next().await? {
-        let segment = range.segment;
-        // Both indexed seeks and the revision share one SQLite snapshot. No item JSON or
-        // pagination lookahead is needed to build an inclusive backwards cursor.
+    let thread_id = params.thread_id;
+    if standalone_metadata_source(lineage, thread_id).await {
+        let segment = &lineage.segments()[0];
         let mut query = QueryBuilder::new(
             "SELECT (SELECT MAX(rollout_ordinal) FROM thread_turns WHERE thread_id = ",
         );
@@ -706,41 +692,47 @@ pub(super) async fn read_history_head_from_segments(
         push_items_revision(&mut query, segment);
         let (turn, item, revision) = query
             .build_query_as::<(Option<i64>, Option<i64>, Option<String>)>()
-            .fetch_one(pool)
+            .fetch_one(&mut *connection)
             .await?;
-
-        // Walk newest first. A parent turn can only win if no newer segment has a turn.
-        if history_head.turns_backwards_cursor.is_none()
-            && let Some(ordinal) = turn
-        {
-            history_head.turns_backwards_cursor = Some(serialize_cursor(
+        let cursor = |scope, ordinal| {
+            serialize_cursor(
                 thread_id,
-                CursorScope::Turns,
+                lineage.root_rollout_id(),
+                scope,
                 ordinal,
                 /*include_anchor*/ true,
-            )?);
-            history_head.items_revision = revision;
-        }
-        if history_head.items_backwards_cursor.is_none()
-            && let Some(ordinal) = item
-        {
-            history_head.items_backwards_cursor = Some(serialize_cursor(
-                thread_id,
-                CursorScope::ItemsByCreatedAtOrdinal,
-                ordinal,
-                /*include_anchor*/ true,
-            )?);
-        }
-        if history_head.turns_backwards_cursor.is_some()
-            && history_head.items_backwards_cursor.is_some()
-        {
-            break;
-        }
+            )
+        };
+        return Ok(ThreadHistoryHead {
+            turns_backwards_cursor: turn
+                .map(|ordinal| cursor(CursorScope::Turns, ordinal))
+                .transpose()?,
+            items_backwards_cursor: item
+                .map(|ordinal| cursor(CursorScope::ItemsByCreatedAtOrdinal, ordinal))
+                .transpose()?,
+            items_revision: turn.and(revision),
+        });
     }
-    if !lineage.leaf_covers_history() {
-        history_head.items_revision = None;
-    }
-    Ok(history_head)
+    let turns = page_turn_rows_with_connection(
+        connection,
+        lineage,
+        &ListTurnsParams {
+            thread_id,
+            include_archived: params.include_archived,
+            cursor: None,
+            page_size: 1,
+            sort_direction: SortDirection::Desc,
+            items_view: StoredTurnItemsView::NotLoaded,
+        },
+        TurnReadOptions::default(),
+    )
+    .await?;
+    let items = page_item_rows_with_connection(connection, lineage, params).await?;
+    Ok(ThreadHistoryHead {
+        turns_backwards_cursor: turns.backwards_cursor,
+        items_backwards_cursor: items.backwards_cursor,
+        items_revision: None,
+    })
 }
 
 pub(super) async fn page_turn_rows(
@@ -757,8 +749,17 @@ pub(super) async fn page_turn_rows(
 /// Only expose a metadata position when the physical head itself is standalone.
 async fn standalone_metadata_source(lineage: &RolloutLineage, thread_id: ThreadId) -> bool {
     let path = lineage.leaf_path();
-    if lineage.segments().len() != 1
-        || lineage.root_rollout_id() != thread_id
+    let [segment] = lineage.segments() else {
+        return false;
+    };
+    if lineage.root_rollout_id() != thread_id
+        || segment.rollout_id() != thread_id
+        || lineage.has_attached_visibility
+        || segment.filters_items()
+        || segment.uses_fork_boundary
+        || segment.uses_history_base
+        || segment.start_ordinal() > 1
+        || segment.end_ordinal().is_some()
         || path.extension().is_none_or(|ext| ext != "jsonl")
     {
         return false;
@@ -771,6 +772,7 @@ async fn standalone_metadata_source(lineage: &RolloutLineage, thread_id: ThreadI
         && head.session_meta_ordinal == Some(0)
         && head.leading_reference.is_none()
         && meta.history_base.is_none()
+        && meta.forked_from_id.is_none()
         && !meta.attached_thread
         && meta.subagent_history_start_ordinal.is_none()
         && !matches!(
@@ -793,8 +795,10 @@ async fn page_turn_rows_with_connection(
         ..
     } = *params;
     let turn_id = options.turn_id;
-    let include_metadata =
-        options.include_sources && standalone_metadata_source(lineage, requested_thread_id).await;
+    let read_revision = (options.include_sources
+        || matches!(items_view, StoredTurnItemsView::NotLoaded))
+        && standalone_metadata_source(lineage, requested_thread_id).await;
+    let include_metadata = options.include_sources && read_revision;
     let ordinal_column = HistoryOrdinalColumn::Rollout;
     let root_rollout_id = lineage.root_rollout_id();
     let cursor = parse_cursor(
@@ -804,6 +808,7 @@ async fn page_turn_rows_with_connection(
         CursorScope::Turns,
     )?;
     let mut rows = Vec::new();
+    let mut items_revision = None;
     for (segment_index, segment, segment_cursor) in
         segments_from_cursor(lineage, direction, cursor.as_ref())?
     {
@@ -844,9 +849,6 @@ async fn page_turn_rows_with_connection(
             query.push("NULL");
         }
         query.push(" AS metadata_position");
-        let read_revision = (matches!(items_view, StoredTurnItemsView::NotLoaded)
-            || include_metadata)
-            && range.newer.is_empty();
         if read_revision {
             // SQLite evaluates this uncorrelated lookup once, in the turn rows' read snapshot.
             query.push(", ");
@@ -922,7 +924,7 @@ LEFT JOIN thread_items AS final_agent
             break;
         }
     }
-    finish_page(
+    let mut page = finish_page(
         requested_thread_id,
         root_rollout_id,
         CursorScope::Turns,
@@ -945,7 +947,9 @@ LEFT JOIN thread_items AS final_agent
                 .collect::<ThreadStoreResult<Vec<_>>>()?;
             Ok(turn)
         },
-    )
+    )?;
+    page.items_revision = items_revision;
+    Ok(page)
 }
 
 /// Reads a complete legacy projection without resolving its immutable predecessors.
@@ -1603,6 +1607,7 @@ fn finish_page<R, T: HasPosition>(
     };
     Ok(SegmentPage {
         rows,
+        items_revision: None,
         next_cursor,
         backwards_cursor,
     })

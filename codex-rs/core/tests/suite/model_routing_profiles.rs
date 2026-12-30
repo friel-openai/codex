@@ -9,6 +9,7 @@ use anyhow::Result;
 use chrono::DateTime;
 use chrono::Utc;
 use codex_core::SleepFuture;
+use codex_core::SleepRequest;
 use codex_core::TimeProvider;
 use codex_core::TurnInputRequest;
 use codex_core::config::CurrentTimeReminderConfig;
@@ -93,7 +94,8 @@ impl TimeProvider for RoutingTimeProvider {
         Ok(DateTime::<Utc>::from_timestamp(timestamp, 0).expect("test timestamp should be valid"))
     }
 
-    fn sleep(&self, _thread_id: ThreadId, duration: Duration) -> SleepFuture<'_> {
+    fn sleep(&self, request: SleepRequest) -> SleepFuture<'_> {
+        let duration = request.duration;
         Box::pin(async move {
             self.sleeps
                 .lock()
@@ -142,7 +144,8 @@ impl TimeProvider for BlockingRoutingTimeProvider {
         Ok(DateTime::<Utc>::from_timestamp(timestamp, 0).expect("test timestamp should be valid"))
     }
 
-    fn sleep(&self, _thread_id: ThreadId, duration: Duration) -> SleepFuture<'_> {
+    fn sleep(&self, request: SleepRequest) -> SleepFuture<'_> {
+        let duration = request.duration;
         Box::pin(async move {
             self.sleeps
                 .lock()

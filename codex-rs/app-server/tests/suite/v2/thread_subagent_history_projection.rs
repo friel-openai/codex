@@ -330,6 +330,7 @@ async fn long_paginated_history_pages_match_cold_resume() -> Result<()> {
     };
     let request_id = app_server
         .send_thread_turns_list_request(ThreadTurnsListParams {
+            defer_images: false,
             thread_id: fixture.thread_id.to_string(),
             cursor: None,
             limit: Some(1),
@@ -363,6 +364,7 @@ async fn long_paginated_history_pages_match_cold_resume() -> Result<()> {
     }
     let request_id = app_server
         .send_thread_items_list_request(ThreadItemsListParams {
+            defer_images: false,
             thread_id: fixture.thread_id.to_string(),
             turn_id: Some("turn-31".to_string()),
             cursor: None,
@@ -829,6 +831,7 @@ async fn compressed_348_fork_cutoff_materializer_and_cursor_diagnostic() -> Resu
         ] {
             let request_id = app_server
                 .send_thread_turns_list_request(ThreadTurnsListParams {
+                    defer_images: false,
                     thread_id: fixture.child_id.to_string(),
                     cursor: cursor.clone(),
                     limit: Some(5),
@@ -938,6 +941,7 @@ async fn measure_compressed_348_sources(
         }
         let request_id = app_server
             .send_thread_turns_list_request(ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread_id.to_string(),
                 cursor: None,
                 limit: Some(5),
@@ -966,6 +970,7 @@ async fn measure_compressed_348_sources(
         if let Some(cursor) = page.next_cursor {
             let request_id = app_server
                 .send_thread_turns_list_request(ThreadTurnsListParams {
+                    defer_images: false,
                     thread_id: thread_id.to_string(),
                     cursor: Some(cursor),
                     limit: Some(5),
@@ -1003,6 +1008,7 @@ async fn measure_compressed_348_sources(
             ] {
                 let request_id = app_server
                     .send_thread_items_list_request(ThreadItemsListParams {
+                        defer_images: false,
                         thread_id: thread_id.to_string(),
                         turn_id: Some(turn_id.to_string()),
                         cursor: None,
@@ -1130,6 +1136,7 @@ async fn uncertified_long_history_with_active_checkpoint_cold_resume_and_item_pa
             requests.push(
                 app_server
                     .send_thread_items_list_request(ThreadItemsListParams {
+                        defer_images: false,
                         thread_id: fixture.thread_id.to_string(),
                         turn_id: Some(format!("turn-{index}")),
                         cursor: cursor.clone().map(ThreadItemsListCursor::Opaque),
@@ -1526,6 +1533,7 @@ async fn read_all_turn_pages(
     loop {
         let request_id = app_server
             .send_thread_turns_list_request(ThreadTurnsListParams {
+                defer_images: false,
                 thread_id: thread_id.to_string(),
                 cursor: cursor.clone(),
                 limit: Some(1),

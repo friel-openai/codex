@@ -19,7 +19,7 @@ impl ToolExecutor<ToolInvocation> for Handler {
         Box::pin(async move {
             handle_compact_parent_context(invocation)
                 .await
-                .map(boxed_tool_output)
+                .map(CompactParentContextResult::into_output)
         })
     }
 }
@@ -98,25 +98,10 @@ impl From<SupervisorParentCompactionResult> for CompactParentContextResult {
     }
 }
 
-impl ToolOutput for CompactParentContextResult {
-    fn log_output(&self) -> String {
-        tool_output_json_text(self, "compact_parent_context")
-    }
-
-    fn success_for_logging(&self) -> bool {
-        true
-    }
-
-    fn terminal_no_response(&self) -> bool {
-        self.kind != "not_supervisor_helper"
-    }
-
-    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
-        tool_output_response_item(call_id, payload, self, Some(true), "compact_parent_context")
-    }
-
-    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
-        tool_output_code_mode_result(self, "compact_parent_context")
+impl CompactParentContextResult {
+    fn into_output(self) -> Box<dyn ToolOutput> {
+        let terminal_no_response = self.kind != "not_supervisor_helper";
+        agent_tool_output_with_terminal("compact_parent_context", self, terminal_no_response)
     }
 }
 
@@ -132,7 +117,7 @@ mod tests {
             submission_id: Some("submission".to_string()),
         };
 
-        assert!(result.terminal_no_response());
+        assert!(result.into_output().terminal_no_response());
     }
 
     #[test]
@@ -143,6 +128,6 @@ mod tests {
             submission_id: None,
         };
 
-        assert!(!result.terminal_no_response());
+        assert!(!result.into_output().terminal_no_response());
     }
 }

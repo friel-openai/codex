@@ -126,6 +126,7 @@ async fn hook_roots_use_owner_grants_and_cache_only_within_event(session_grant: 
     let event = EnvironmentCommandExecutor {
         environments: TurnEnvironmentSnapshot {
             environments: vec![TurnEnvironmentState::Ready(owner.clone())],
+            inherited_default_secondaries: Vec::new(),
         },
         session: Arc::clone(&session),
         turn: Arc::clone(&turn),

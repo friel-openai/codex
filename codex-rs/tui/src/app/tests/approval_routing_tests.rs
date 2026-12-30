@@ -8,8 +8,7 @@ async fn app_with_pending_approval(capacity: usize) -> Result<(Box<App>, ThreadI
     let agent_thread_id = ThreadId::new();
     let primary_session = test_thread_session(main_thread_id, test_path_buf("/tmp/main"));
 
-    app.primary_thread_id = Some(main_thread_id);
-    app.primary_session_configured = Some(primary_session.clone());
+    app.bind_task_root(main_thread_id);
     app.threads.thread_event_channels.insert(
         main_thread_id,
         ThreadEventChannel::new_with_session(/*capacity*/ 1, primary_session, Vec::new()),
@@ -53,7 +52,7 @@ async fn agent_message_delta_does_not_wait_for_unrelated_approval_store() -> Res
     let agent_thread_id = ThreadId::new();
     let unrelated_thread_id = ThreadId::new();
 
-    app.primary_thread_id = Some(main_thread_id);
+    app.bind_task_root(main_thread_id);
     app.threads
         .thread_event_channels
         .insert(main_thread_id, ThreadEventChannel::new(/*capacity*/ 1));

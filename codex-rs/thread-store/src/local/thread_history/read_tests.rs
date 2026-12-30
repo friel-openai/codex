@@ -97,9 +97,18 @@ async fn read_history_head_tracks_turn_and_item_cursors_independently() {
     let turns_only = assert_history_head_matches_pages(&store, thread_id).await;
     assert!(turns_only.turns_backwards_cursor.is_some());
     assert_eq!(turns_only.items_backwards_cursor, None);
+    // Direct fixture inserts invalidate the checkpoint until the writer publishes it.
+    assert_eq!(turns_only.items_revision, None);
 
     insert_item(db, thread_id, "first", "a", /*rollout_ordinal*/ 2).await;
     insert_item(db, thread_id, "first", "b", /*rollout_ordinal*/ 3).await;
+    sqlx::query(
+        "UPDATE thread_history_projection_state SET next_rollout_byte_offset = items_revision_byte_offset, items_revision = hex(randomblob(16)) WHERE thread_id = ?",
+    )
+    .bind(thread_id.to_string())
+    .execute(db)
+    .await
+    .expect("publish the seeded projection");
     let latest = assert_history_head_matches_pages(&store, thread_id).await;
     assert_eq!(
         latest.turns_backwards_cursor,
