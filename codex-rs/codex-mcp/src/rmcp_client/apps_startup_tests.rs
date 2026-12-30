@@ -135,8 +135,8 @@ async fn overlapping_apps_startups_share_tools_and_keep_their_own_connections() 
             "lookup".into(),
             /*arguments*/ None,
             |_| Ok(None),
-            ToolCallTimeout::from(Some(DEFAULT_TOOL_TIMEOUT)),
-            || Ok(()),
+            Some(DEFAULT_TOOL_TIMEOUT),
+            /*lease*/ None,
         )
         .await?;
     assert!(!reply.is_error.unwrap_or(false));
