@@ -54,6 +54,19 @@ use codex_rollout::RolloutLine;
 use sha2::Digest as _;
 use sha2::Sha256;
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static TEST_REPAIR_ROOT_SCANS: std::sync::Arc<std::sync::atomic::AtomicUsize>;
+    pub(super) static TEST_REPAIR_PREFLIGHT_PAUSE: std::sync::Arc<TestRepairPreflightPause>;
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct TestRepairPreflightPause {
+    pub(super) paused: tokio::sync::Notify,
+    pub(super) resume: tokio::sync::Notify,
+}
+
 /// Process-wide restart quarantine keyed by canonical `CODEX_HOME`.
 ///
 /// A replacement with unknown directory durability can disappear after a crash. Every store in
@@ -424,7 +437,12 @@ async fn repair_before_access(
     } else {
         ReferencePolicy::Complete
     };
-    if !matches!(access, RepairAccess::ActiveOnly) {
+    // A confirmed mutable root is checked again by `discover_scope` after ownership is acquired.
+    // Keep the earlier scan for immutable or unclassifiable roots so their pre-lock rejection and
+    // conservative error handling do not depend on acquiring a writer reservation.
+    if !matches!(access, RepairAccess::ActiveOnly)
+        && !matches!(is_immutable_segment(store, rollout_path).await, Ok(false))
+    {
         let (preflight, _) = scan_root_for_access(
             store,
             thread_id,
@@ -441,6 +459,11 @@ async fn repair_before_access(
                 ),
             });
         }
+    }
+    #[cfg(test)]
+    if let Ok(pause) = TEST_REPAIR_PREFLIGHT_PAUSE.try_with(std::sync::Arc::clone) {
+        pause.paused.notify_one();
+        pause.resume.notified().await;
     }
     let mut lock_ids = vec![thread_id];
     let mut exclusive = false;
@@ -750,6 +773,9 @@ async fn scan_root_for_access(
     access: RepairAccess,
     reference_policy: ReferencePolicy,
 ) -> ThreadStoreResult<(RepairRoot, Option<CertifiedActiveHistorySnapshot>)> {
+    #[cfg(test)]
+    let _ = TEST_REPAIR_ROOT_SCANS
+        .try_with(|count| count.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
     if matches!(access, RepairAccess::ActiveOnly)
         && let Some((root, snapshot)) =
             scan_clean_certified_active_root(thread_id, rollout_path, reference_policy).await?

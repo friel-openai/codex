@@ -461,6 +461,8 @@ fn assert_request_future_is_send(store: &LocalThreadStore, params: &ListItemsPar
 pub(in crate::local) struct UncertifiedItemScan {
     #[serde(default)]
     pub(super) attached: bool,
+    #[serde(default)]
+    reference_backed: bool,
     root: RolloutLineageSegment,
     ancestors: Vec<RolloutLineageSegment>,
     identities: Vec<FileIdentity>,
@@ -477,6 +479,7 @@ pub(in crate::local) struct UncertifiedItemScan {
 
 pub(super) struct DiscoveredLineage {
     attached: bool,
+    reference_backed: bool,
     pub(super) lineage: RolloutLineage,
     pub(super) identities: Vec<FileIdentity>,
 }
@@ -495,6 +498,13 @@ struct RootReadGuard {
     identity: FileIdentity,
     require_exact_identity: bool,
     expected_digest: Option<[u8; 32]>,
+}
+
+/// The selected file and preceding physical segment for a reference-backed scan.
+#[derive(Clone)]
+struct ReferenceSourceGuard {
+    identity: FileIdentity,
+    predecessor: Option<RolloutLineageSegment>,
 }
 
 fn supported_owner_order(graph: &DiscoveredLineage) -> bool {
@@ -559,6 +569,7 @@ async fn current_cached_native_lineage(
         return None;
     };
     if graph.attached
+        || graph.reference_backed
         || graph.lineage.root_rollout_id() != root_rollout_id
         || graph.lineage.leaf_path() != root_path
         || !supported_owner_order(&graph)
@@ -811,7 +822,9 @@ pub(super) async fn indexed_sources(
         ensure_sources_have_no_pending_migration(store, id, &graph).await?;
         *cached = Some(scan.clone());
         drop(cached);
-        persistent_scan::save(store, id, graph.lineage.root_rollout_id(), scan.clone()).await;
+        if !graph.reference_backed {
+            persistent_scan::save(store, id, graph.lineage.root_rollout_id(), scan.clone()).await;
+        }
         return Ok(Some((graph, scan)));
     }
     let Some(graph) = discover(store, id).await? else {
@@ -837,7 +850,9 @@ pub(super) async fn indexed_sources(
     // The predecessor index remains reusable if only the mutable root changes.
     *cached = Some(scan.clone());
     drop(cached);
-    persistent_scan::save(store, id, root_rollout_id, scan.clone()).await;
+    if !current.reference_backed {
+        persistent_scan::save(store, id, root_rollout_id, scan.clone()).await;
+    }
     Ok(Some((current, scan)))
 }
 
@@ -848,7 +863,7 @@ async fn extend_rotated_scan(
     walk: &mut HistoryPageWalk<'_>,
     cached: &UncertifiedItemScan,
 ) -> ThreadStoreResult<Option<(DiscoveredLineage, Arc<UncertifiedItemScan>)>> {
-    if cached.attached || cached.root.thread_id() != id {
+    if cached.attached || cached.reference_backed || cached.root.thread_id() != id {
         return Ok(None);
     }
     let same_rollout_id = walk.root_rollout_id() == cached.root.rollout_id();
@@ -927,6 +942,7 @@ async fn extend_rotated_scan(
         identities.extend(walk.deferred_identities().iter().rev().cloned());
         let graph = DiscoveredLineage {
             attached: false,
+            reference_backed: false,
             lineage: RolloutLineage::from_segments(
                 id,
                 walk.root_rollout_id(),
@@ -1058,7 +1074,9 @@ async fn index_uncached_sources(
         return Ok(None);
     }
     ensure_sources_have_no_pending_migration(store, id, &current).await?;
-    persistent_scan::save(store, id, current.lineage.root_rollout_id(), scan.clone()).await;
+    if !current.reference_backed {
+        persistent_scan::save(store, id, current.lineage.root_rollout_id(), scan.clone()).await;
+    }
     Ok(Some((current, scan)))
 }
 
@@ -1274,6 +1292,7 @@ pub(super) async fn scan_root_index(
             true,
             &stop,
             guard.as_ref(),
+            None,
         )
     })
     .await
@@ -1318,6 +1337,13 @@ pub(super) async fn scan_selected_items(
             let turns = turns.clone();
             let stop = stop.clone();
             let guard = (index == root_index).then(|| root_guard.clone()).flatten();
+            let source_guard =
+                (graph.reference_backed && index != root_index).then(|| ReferenceSourceGuard {
+                    identity: graph.identities[index].clone(),
+                    predecessor: index
+                        .checked_sub(1)
+                        .map(|previous| graph.lineage.segments()[previous].clone()),
+                });
             async move {
                 (
                     index,
@@ -1330,6 +1356,7 @@ pub(super) async fn scan_selected_items(
                             false,
                             &stop,
                             guard.as_ref(),
+                            source_guard.as_ref(),
                         )
                     })
                     .await,
@@ -1569,7 +1596,7 @@ async fn scan_root(
 ) -> ThreadStoreResult<Option<SourceScan>> {
     let stop = cancelled.0.clone();
     Ok(tokio::task::spawn_blocking(move || {
-        scan_source(&root, Some(&turn), false, None, false, &stop, None)
+        scan_source(&root, Some(&turn), false, None, false, &stop, None, None)
     })
     .await
     .map_err(thread_history_error)?
@@ -1586,7 +1613,7 @@ pub(super) async fn discover(
         match walk.next_older_deferred().await? {
             WalkStep::Segment => {}
             WalkStep::End => break,
-            WalkStep::FullResolution => return Ok(None),
+            WalkStep::FullResolution => return discover_reference_backed(store, id).await,
         }
     }
     let mut identities = walk.deferred_identities().to_vec();
@@ -1597,9 +1624,83 @@ pub(super) async fn discover(
     }
     Ok(Some(DiscoveredLineage {
         attached: false,
+        reference_backed: false,
         lineage,
         identities,
     }))
+}
+
+// A rollout ID can name many immutable segments. Resolve each recorded segment reference again
+// rather than using the native history-base filename index, which selects one path per rollout ID.
+async fn discover_reference_backed(
+    store: &LocalThreadStore,
+    id: ThreadId,
+) -> ThreadStoreResult<Option<DiscoveredLineage>> {
+    let Some(selected) =
+        super::super::thread_rollout_resolver::resolve_current_including_archived(store, id)
+            .await?
+    else {
+        return Ok(None);
+    };
+    let meta = codex_rollout::read_session_meta_line_exact(&selected.path)
+        .await
+        .map_err(thread_history_error)?;
+    if meta.meta.attached_thread
+        || meta.meta.forked_from_id.is_none()
+        || !meta
+            .meta
+            .history_base
+            .is_some_and(|base| base.thread_id != id)
+    {
+        return Ok(None);
+    }
+    let lineage = match store.resolve_rollout_lineage_for_history_page(id).await {
+        Ok(lineage) => lineage,
+        Err(error) if is_missing_reference_lineage_error(&error) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    if lineage.root_rollout_id() != selected.rollout_id
+        || lineage.leaf_path() != selected.path.as_path()
+        || lineage.segments().is_empty()
+        || !lineage
+            .segments()
+            .iter()
+            .any(|segment| segment.thread_id() != id)
+        || lineage
+            .segments()
+            .iter()
+            .any(|segment| segment.filters_items())
+    {
+        return Ok(None);
+    }
+    let mut identities = Vec::with_capacity(lineage.segments().len());
+    for segment in lineage.segments() {
+        let Some(identity) = leaf_identity(segment.rollout_path()).await else {
+            return Ok(None);
+        };
+        identities.push(identity);
+    }
+    Ok(Some(DiscoveredLineage {
+        attached: false,
+        reference_backed: true,
+        lineage,
+        identities,
+    }))
+}
+
+// The lineage resolver currently exposes missing source rollouts as an InvalidRequest message,
+// not a typed cause. Match only its exact format so other resolver failures remain unchanged.
+fn is_missing_reference_lineage_error(error: &ThreadStoreError) -> bool {
+    let ThreadStoreError::InvalidRequest { message } = error else {
+        return false;
+    };
+    message
+        .strip_prefix("invalid paginated history lineage for ")
+        .and_then(|value| value.strip_suffix(": missing source rollout"))
+        .and_then(|value| ThreadId::from_string(value).ok())
+        .is_some()
 }
 
 async fn discover_attached(
@@ -1642,6 +1743,7 @@ async fn discover_attached(
     }
     Ok(Some(DiscoveredLineage {
         attached: true,
+        reference_backed: false,
         lineage,
         identities,
     }))
@@ -1653,6 +1755,23 @@ pub(super) async fn discover_cached(
     id: ThreadId,
     cached: &UncertifiedItemScan,
 ) -> ThreadStoreResult<Option<DiscoveredLineage>> {
+    if cached.reference_backed {
+        #[cfg(test)]
+        pause_index_validation(id).await;
+        let Some(current) = discover_reference_backed(store, id).await? else {
+            return Ok(None);
+        };
+        let Some((root, ancestors)) = current.lineage.segments().split_last() else {
+            return Ok(None);
+        };
+        if root != &cached.root
+            || ancestors != cached.ancestors
+            || current.identities[..current.identities.len() - 1] != cached.identities
+        {
+            return Ok(None);
+        }
+        return Ok(Some(current));
+    }
     if cached.attached {
         let Some(current) = discover_attached(store, id).await? else {
             return Ok(None);
@@ -1780,6 +1899,7 @@ pub(super) async fn discover_cached(
         identities.push(identity);
         return Ok(Some(DiscoveredLineage {
             attached: false,
+            reference_backed: false,
             lineage: RolloutLineage::from_segments(
                 id,
                 walk.root_rollout_id(),
@@ -1842,15 +1962,33 @@ async fn scan_ancestors_with_prefix(
     let stop = cancelled.0.clone();
     let prefix_len = prefix.map_or(0, |scan| scan.ancestors.len());
     let ancestors = segments[prefix_len..segments.len() - 1].to_vec();
+    let reference_backed = graph.reference_backed;
+    let identities = graph.identities[prefix_len..segments.len() - 1].to_vec();
+    let preceding_segments = segments.to_vec();
     let mut scans = futures::stream::iter(ancestors)
         .enumerate()
         .map(move |(index, segment)| {
             let stop = stop.clone();
+            let source_guard = reference_backed.then(|| ReferenceSourceGuard {
+                identity: identities[index].clone(),
+                predecessor: (index + prefix_len)
+                    .checked_sub(1)
+                    .map(|previous| preceding_segments[previous].clone()),
+            });
             async move {
                 (
                     index + prefix_len,
                     tokio::task::spawn_blocking(move || {
-                        scan_source(&segment, None, true, None, true, &stop, None)
+                        scan_source(
+                            &segment,
+                            None,
+                            true,
+                            None,
+                            true,
+                            &stop,
+                            None,
+                            source_guard.as_ref(),
+                        )
                     })
                     .await,
                 )
@@ -1914,6 +2052,7 @@ async fn scan_ancestors_with_prefix(
     }
     Ok(Some(UncertifiedItemScan {
         attached: graph.attached,
+        reference_backed: graph.reference_backed,
         root,
         ancestors: segments[..segments.len() - 1].to_vec(),
         identities: graph.identities[..graph.identities.len() - 1].to_vec(),
@@ -2037,11 +2176,23 @@ fn scan_source(
     collect_anchors: bool,
     stop: &Arc<AtomicBool>,
     root_guard: Option<&RootReadGuard>,
+    source_guard: Option<&ReferenceSourceGuard>,
 ) -> io::Result<Option<SourceScan>> {
     let path = segment.rollout_path();
     let file = std::fs::File::open(path)?;
     #[cfg(test)]
     super::test_observation::opened(path);
+    let source_file = if let Some(guard) = source_guard {
+        let expected = &guard.identity;
+        if file_identity(&file.metadata()?).as_ref() != Some(expected)
+            || file_identity(&std::fs::symlink_metadata(path)?).as_ref() != Some(expected)
+        {
+            return Ok(None);
+        }
+        Some(file.try_clone()?)
+    } else {
+        None
+    };
     let root_file = if let Some(guard) = root_guard {
         let Some(opened) = file_identity(&file.metadata()?) else {
             return Ok(None);
@@ -2072,7 +2223,10 @@ fn scan_source(
         stop: stop.clone(),
     });
     let boundary = segment.end_ordinal().zip(segment.jsonl_end_byte_offset());
-    if requested_turn.is_none() && boundary.is_none() {
+    if requested_turn.is_none()
+        && boundary.is_none()
+        && !(source_guard.is_some() && segment.end_ordinal().is_some())
+    {
         return Ok(None);
     }
     let mut bytes = Vec::new();
@@ -2169,6 +2323,13 @@ fn scan_source(
                 return Ok(None);
             }
         }
+        if source_guard.is_some()
+            && boundary.is_none()
+            && segment.end_ordinal().is_some_and(|end| ordinal >= end)
+        {
+            io::copy(&mut reader, &mut io::sink())?;
+            break;
+        }
         if previous.is_some_and(|value: u64| value.checked_add(1) != Some(ordinal)) {
             return Ok(None);
         }
@@ -2183,7 +2344,27 @@ fn scan_source(
             continue;
         };
         if record.kind == "rollout_reference" || record.kind == "fork_reference" {
-            return Ok(None);
+            let Ok(codex_rollout::RolloutLine {
+                item: codex_rollout::RolloutItem::RolloutReference(reference),
+                ..
+            }) = codex_rollout::parse_rollout_line_bytes(&bytes)
+            else {
+                return Ok(None);
+            };
+            let Some(predecessor) = source_guard.and_then(|guard| guard.predecessor.as_ref())
+            else {
+                return Ok(None);
+            };
+            if record_index != 2
+                || reference.thread_id != Some(predecessor.thread_id())
+                || reference.rollout_id.unwrap_or(predecessor.thread_id())
+                    != predecessor.rollout_id()
+                || reference.segment_id != predecessor.segment_id
+            {
+                return Ok(None);
+            }
+            offset = next;
+            continue;
         }
         if record.kind == "event_msg" {
             let Ok(header) = serde_json::from_str::<EventHeader<'_>>(record.payload.get()) else {
@@ -2341,6 +2522,12 @@ fn scan_source(
     if pending_malformed_retry {
         return Ok(None);
     }
+    if let (Some(guard), Some(file)) = (source_guard, source_file)
+        && (file_identity(&file.metadata()?).as_ref() != Some(&guard.identity)
+            || file_identity(&std::fs::symlink_metadata(path)?).as_ref() != Some(&guard.identity))
+    {
+        return Ok(None);
+    }
     if let (Some(guard), Some(file), Some(digest)) = (root_guard, root_file, root_digest) {
         let Some(opened) = file_identity(&file.metadata()?) else {
             return Ok(None);
@@ -2377,6 +2564,203 @@ mod tests {
     use super::compare_item_json;
     use super::has_canonical_compacted_header;
     use super::truncated_record_ordinal;
+
+    #[test]
+    fn missing_reference_error_mapping_requires_exact_resolver_format() {
+        use crate::ThreadStoreError;
+        let id = codex_protocol::ThreadId::new();
+        let invalid = |message: String| ThreadStoreError::InvalidRequest { message };
+        assert!(super::is_missing_reference_lineage_error(&invalid(
+            format!("invalid paginated history lineage for {id}: missing source rollout")
+        )));
+        for error in [
+            invalid(format!(
+                "invalid paginated history lineage for {id}: corrupt source rollout"
+            )),
+            invalid(
+                "invalid paginated history lineage for not-a-thread: missing source rollout"
+                    .to_string(),
+            ),
+            invalid(format!(
+                "invalid paginated history lineage for {id}: missing source rollout extra"
+            )),
+            ThreadStoreError::Internal {
+                message: "history scan cancelled".to_string(),
+            },
+            ThreadStoreError::Retryable {
+                message: "history scan cancelled".to_string(),
+            },
+        ] {
+            assert!(
+                !super::is_missing_reference_lineage_error(&error),
+                "unexpected mapping: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reference_backed_scan_checks_descriptor_and_both_cutoffs() {
+        use codex_protocol::SegmentId;
+        use codex_protocol::ThreadId;
+        use codex_protocol::protocol::EventMsg;
+        use codex_protocol::protocol::RolloutReferenceItem;
+        use codex_protocol::protocol::SessionMeta;
+        use codex_protocol::protocol::SessionMetaLine;
+        use codex_protocol::protocol::TurnStartedEvent;
+        use codex_rollout::RolloutItem;
+        use codex_rollout::RolloutLine;
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+
+        let home = tempfile::tempdir().unwrap();
+        let id = ThreadId::new();
+        let meta = SessionMeta {
+            id,
+            segment_id: Some(SegmentId::new()),
+            ..Default::default()
+        };
+        let predecessor_id = SegmentId::new();
+        let reference = RolloutReferenceItem {
+            rollout_id: Some(id),
+            rollout_path: home.path().join("predecessor.jsonl"),
+            thread_id: Some(id),
+            rollout_timestamp: None,
+            segment_id: Some(predecessor_id),
+            max_depth: codex_protocol::protocol::DEFAULT_ROLLOUT_REFERENCE_DEPTH,
+            nth_user_message: None,
+            compacted_replacement_history_filter_texts: None,
+        };
+        let records = [
+            RolloutItem::SessionMeta(Box::new(SessionMetaLine { meta, git: None })),
+            RolloutItem::RolloutReference(reference),
+            RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                turn_id: "turn".to_string(),
+                root_turn_id: None,
+                turn_attribution: None,
+                trace_id: None,
+                started_at: None,
+                model_context_window: None,
+                collaboration_mode_kind: Default::default(),
+            })),
+        ];
+        let mut bytes = Vec::new();
+        let mut after_reference = 0_u64;
+        for (ordinal, item) in records.into_iter().enumerate() {
+            let line = RolloutLine {
+                timestamp: "2026-07-16T00:00:00Z".to_string(),
+                ordinal: Some(ordinal as u64),
+                item,
+            };
+            bytes.extend(serde_json::to_vec(&line).unwrap());
+            bytes.push(b'\n');
+            if ordinal == 1 {
+                after_reference = bytes.len() as u64;
+            }
+        }
+        let path = home.path().join("source.jsonl.zst");
+        std::fs::write(&path, zstd::encode_all(bytes.as_slice(), 0).unwrap()).unwrap();
+        let identity = super::file_identity(&std::fs::metadata(&path).unwrap()).unwrap();
+        let mut segment = super::RolloutLineageSegment {
+            thread_id: id,
+            rollout_id: id,
+            segment_id: None,
+            rollout_path: path.clone(),
+            start_ordinal: 0,
+            physical_start_ordinal: 0,
+            history_page_visible: true,
+            history_page_start: None,
+            end_ordinal_exclusive: Some(3),
+            jsonl_end_byte_offset: None,
+            end_byte_offset: None,
+            byte_boundary_recorded: false,
+            physical_size: Some(identity.size()),
+            filter_texts: Vec::new(),
+            goal_supervisor_provenance: Default::default(),
+            uses_history_base: false,
+            uses_fork_boundary: false,
+        };
+        let mut predecessor = segment.clone();
+        predecessor.segment_id = Some(predecessor_id);
+        let guard = super::ReferenceSourceGuard {
+            identity: identity.clone(),
+            predecessor: Some(predecessor),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let scan = super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
+            .unwrap()
+            .unwrap();
+        assert!(scan.turns.iter().any(|event| matches!(event, super::SourceTurnEvent::Turn(2, owner, turn) if *owner == id && turn.turn_id == "turn")));
+        let mut wrong = guard.clone();
+        wrong.predecessor.as_mut().unwrap().segment_id = Some(SegmentId::new());
+        assert!(
+            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&wrong))
+                .unwrap()
+                .is_none()
+        );
+        segment.jsonl_end_byte_offset = Some(after_reference);
+        assert!(
+            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
+                .unwrap()
+                .is_none()
+        );
+        segment.end_ordinal_exclusive = Some(2);
+        let scan = super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
+            .unwrap()
+            .unwrap();
+        assert!(scan.turns.is_empty());
+        segment.jsonl_end_byte_offset = None;
+        let mut corrupted = std::fs::read(&path).unwrap();
+        corrupted.extend_from_slice(b"not a zstd frame");
+        std::fs::write(&path, corrupted).unwrap();
+        let mut corrupted_guard = guard.clone();
+        corrupted_guard.identity =
+            super::file_identity(&std::fs::metadata(&path).unwrap()).unwrap();
+        assert!(
+            !matches!(
+                super::scan_source(
+                    &segment,
+                    None,
+                    true,
+                    None,
+                    true,
+                    &stop,
+                    None,
+                    Some(&corrupted_guard)
+                ),
+                Ok(Some(_))
+            ),
+            "corrupt compressed tail must not be accepted"
+        );
+        std::fs::rename(&path, home.path().join("old.zst")).unwrap();
+        std::fs::write(&path, zstd::encode_all(bytes.as_slice(), 0).unwrap()).unwrap();
+        assert!(
+            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn scan_reader_checks_cancellation_during_drain() {
+        use std::io::Read;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct CancelAfterFirstRead(Arc<AtomicBool>);
+        impl Read for CancelAfterFirstRead {
+            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                buffer[0] = 1;
+                self.0.store(true, Ordering::Relaxed);
+                Ok(1)
+            }
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut reader = super::ScanReader {
+            inner: CancelAfterFirstRead(stop.clone()),
+            stop,
+        };
+        let error = std::io::copy(&mut reader, &mut std::io::sink()).expect_err("cancelled drain");
+        assert!(error.to_string().contains("cancelled"));
+    }
 
     #[test]
     fn truncated_retry_requires_an_unambiguous_ordinal() {
@@ -2461,6 +2845,7 @@ mod tests {
                 true,
                 &Arc::new(AtomicBool::new(false)),
                 Some(&guard),
+                None,
             )
             .expect("scan root");
             assert_eq!(

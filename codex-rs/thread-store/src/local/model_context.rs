@@ -182,7 +182,7 @@ pub(super) async fn load_from_rollout_path(
                 .await?;
             let mut items = lineage
                 .read_with_fallback(store, |lineage| {
-                    scan_model_context_from_lineage(store.config.codex_home.as_path(), lineage, &session_meta)
+                    scan_model_context_with_source_validation(store.config.codex_home.as_path(), lineage, &session_meta)
                 })
                 .await?;
             items.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
@@ -886,6 +886,49 @@ async fn scan_lineage<T: Send + 'static>(
     scan.map_err(|err| ThreadStoreError::Internal {
         message: format!("failed to scan paginated model context lineage: {err}"),
     })
+}
+
+async fn scan_model_context_with_source_validation(
+    codex_home: &Path,
+    lineage: RolloutLineage,
+    session_meta: &SessionMetaLine,
+) -> ThreadStoreResult<Vec<RolloutItem>> {
+    if session_meta.meta.history_base.is_none() && session_meta.meta.forked_from_id.is_none() {
+        return scan_model_context_from_lineage(codex_home, lineage, session_meta).await;
+    }
+    let mut revisions = Vec::new();
+    for segment in lineage.segments() {
+        let revision = super::history_revision::read(&segment.rollout_path)
+            .await
+            .ok_or_else(|| ThreadStoreError::Internal {
+                message: format!(
+                    "cannot verify inherited rollout {}",
+                    segment.rollout_path.display()
+                ),
+            })?;
+        revisions.push((segment.rollout_path.clone(), revision));
+    }
+    let reads = lineage.reads.clone();
+    let items = scan_model_context_from_lineage(codex_home, lineage, session_meta).await?;
+    #[cfg(test)]
+    if let Ok(pause) = TEST_INHERITED_SCAN_PAUSE.try_with(std::sync::Arc::clone) {
+        pause.0.notify_one();
+        pause.1.notified().await;
+    }
+    for (path, revision) in revisions {
+        if super::history_revision::read(&path).await.as_ref() != Some(&revision) {
+            reads.prevent_retry();
+            return Err(ThreadStoreError::Internal {
+                message: format!("inherited rollout changed while reading {}", path.display()),
+            });
+        }
+    }
+    Ok(items)
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static TEST_INHERITED_SCAN_PAUSE: std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>;
 }
 
 #[allow(dead_code)]
