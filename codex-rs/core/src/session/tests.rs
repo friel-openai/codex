@@ -14146,6 +14146,9 @@ fn gate_host_admission(session: &mut Arc<Session>) -> async_channel::Receiver<on
     rx
 }
 
+#[path = "late_steer_tests.rs"]
+mod late_steer_tests;
+
 pub(super) async fn submit_steer_only(
     sess: &Arc<Session>,
     input: Vec<ResolvedUserInput>,
@@ -14801,9 +14804,18 @@ async fn tool_calls_reopen_mailbox_delivery_for_current_turn() {
     );
 }
 
+#[test_case::test_case(MultiAgentVersion::V1, "user", TurnAborted::INTERRUPTED_GUIDANCE; "v1")]
+#[test_case::test_case(MultiAgentVersion::V2, "developer", TurnAborted::INTERRUPTED_DEVELOPER_GUIDANCE; "v2")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn abort_review_task_emits_exited_then_aborted_and_records_history() {
-    let (sess, tc, rx) = make_session_and_context_with_rx().await;
+async fn abort_review_task_emits_exited_then_aborted_and_records_history(
+    version: MultiAgentVersion,
+    expected_role: &str,
+    expected_guidance: &str,
+) {
+    let (sess, mut tc, rx) = make_session_and_context_with_rx().await;
+    Arc::get_mut(&mut tc)
+        .expect("unshared test turn")
+        .multi_agent_version = version;
     sess.spawn_task(
         Arc::clone(&tc),
         Vec::new(),
@@ -14863,14 +14875,14 @@ async fn abort_review_task_emits_exited_then_aborted_and_records_history() {
             let ResponseItem::Message { role, content, .. } = item else {
                 return false;
             };
-            if role != "user" {
+            if role != expected_role {
                 return false;
             }
             content.iter().any(|content_item| {
                 let ContentItem::InputText { text } = content_item else {
                     return false;
                 };
-                TurnAborted::matches_text(text)
+                TurnAborted::matches_text(text) && text.contains(expected_guidance)
             })
         }),
         "expected a model-visible turn aborted marker in history after interrupt"

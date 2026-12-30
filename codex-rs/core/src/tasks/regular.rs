@@ -27,6 +27,7 @@ use super::SessionTask;
 use super::SessionTaskResult;
 
 /// The last answer and the MCP requirements needed if a steer reopens sampling.
+#[derive(Default)]
 pub(crate) struct RegularTaskOutput {
     pub(super) last_agent_message: Option<String>,
     pub(super) mcp_startup_requirements: McpStartupRequirements,
@@ -37,7 +38,7 @@ pub(crate) struct RegularTask;
 
 impl RegularTask {
     pub(crate) fn new() -> Self {
-        Self
+        Self::default()
     }
 }
 

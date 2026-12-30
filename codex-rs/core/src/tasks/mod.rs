@@ -37,6 +37,7 @@ use crate::session::SamplingInterrupt;
 use crate::session::TurnInput;
 use crate::session::session::Session;
 use crate::session::turn::McpStartupRequirements;
+use crate::session::turn::RunTurnProviderStartup;
 use crate::session::turn_context::NewTurnContextOptions;
 use crate::session::turn_context::TurnContext;
 use crate::session::turn_recording::Recording;
@@ -93,6 +94,13 @@ pub(crate) type SessionTaskResult = CodexResult<Option<regular::RegularTaskOutpu
 /// Whether task completion should publish an interrupted turn.
 pub(crate) fn ends_turn_as_interrupted(error: &CodexErr) -> bool {
     matches!(error.details(), CodexErrorDetails::TurnAborted)
+}
+
+/// Result of atomically closing a task to steering or retaining it for accepted input.
+pub(crate) enum TaskFinishAction {
+    Finish,
+    /// Settings and workspace replacements belong to the retained task, not its initial context.
+    Continue(Arc<TurnContext>, McpStartupRequirements),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +235,28 @@ pub(crate) trait SessionTask: Send + Sync + 'static {
         input: Vec<TurnInput>,
         cancellation_token: CancellationToken,
     ) -> impl std::future::Future<Output = SessionTaskResult> + Send;
+
+    /// Continue sampling accepted input without repeating admission or turn-start events.
+    fn run_pending_input_continuation(
+        session: Arc<Session>,
+        ctx: Arc<TurnContext>,
+        requirements: McpStartupRequirements,
+        cancellation_token: CancellationToken,
+    ) -> impl std::future::Future<Output = SessionTaskResult> + Send {
+        let provider_startup = if ctx.model_routing_retry_at.is_some() {
+            RunTurnProviderStartup::DeferredForRoutingCooldown
+        } else {
+            RunTurnProviderStartup::Ready(None)
+        };
+        RegularTask::sample(
+            session,
+            ctx,
+            Vec::new(),
+            requirements,
+            provider_startup,
+            cancellation_token,
+        )
+    }
 }
 
 impl Session {
@@ -763,7 +793,7 @@ impl Session {
         self: &Arc<Self>,
         turn_context: Arc<TurnContext>,
         task_result: SessionTaskResult,
-    ) -> Option<McpStartupRequirements> {
+    ) -> TaskFinishAction {
         let (regular_output, abort, task_error) = match task_result {
             Ok(output) => (output, None, None),
             Err(err) if ends_turn_as_interrupted(&err) => {
@@ -789,23 +819,35 @@ impl Session {
             sampling_interrupted,
         ) = {
             let mut active = self.active_turn.lock().await;
-            let active_turn = active.as_mut()?;
-            if !Arc::ptr_eq(&active_turn.task.as_ref()?.turn_context, &turn_context) {
-                return None;
+            let Some(active_turn) = active.as_mut() else {
+                return TaskFinishAction::Finish;
+            };
+            let Some(task) = active_turn.task.as_ref() else {
+                return TaskFinishAction::Finish;
+            };
+            if task.turn_context.sub_id != turn_context.sub_id {
+                return TaskFinishAction::Finish;
             }
             let sampling_interrupted = active_turn
                 .sampling_interrupt
                 .as_ref()
                 .is_some_and(SamplingInterrupt::is_requested);
-            if can_continue && !sampling_interrupted {
+            if can_continue && !sampling_interrupted && !task.cancellation_token.is_cancelled() {
                 let state = active_turn.turn_state.lock().await;
                 if state.accepts_mailbox_delivery_for_current_turn()
-                    && !state.pending_input.is_empty()
+                    && (!state.pending_input.is_empty()
+                        || self.input_queue.has_pending_mailbox_items().await)
+                    && let Some(output) = regular_output
                 {
-                    return regular_output.map(|output| output.mcp_startup_requirements);
+                    return TaskFinishAction::Continue(
+                        Arc::clone(&task.turn_context),
+                        output.mcp_startup_requirements,
+                    );
                 }
             }
-            let task = active_turn.task.take()?;
+            let Some(task) = active_turn.task.take() else {
+                return TaskFinishAction::Finish;
+            };
             task.handle.detach();
             active_turn.finishing = Some(finishing);
             let initial_input = turn_context.take_initial_input();
@@ -1100,7 +1142,7 @@ impl Session {
         if cleared_active_turn || recheck_deferred_mail {
             self.maybe_start_turn_for_pending_work().await;
         }
-        None
+        TaskFinishAction::Finish
     }
 
     async fn finish_turn_diff(&self, turn: &TurnContext, terminal_event: &EventMsg) {
