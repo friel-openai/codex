@@ -13,6 +13,17 @@ pub(crate) fn server_draining_error() -> JSONRPCErrorError {
     error
 }
 
+pub(crate) fn thread_control_busy(method: &'static str) -> JSONRPCErrorError {
+    let mut error = error(
+        OVERLOADED_ERROR_CODE,
+        format!(
+            "{method} did not start because an earlier thread request is still running. No input was submitted. Retry when the thread is ready."
+        ),
+    );
+    error.data = Some(serde_json::json!({ "reason": "threadRequestNotStarted" }));
+    error
+}
+
 pub(crate) fn auth_status_unavailable() -> JSONRPCErrorError {
     let mut error = error(
         OVERLOADED_ERROR_CODE,

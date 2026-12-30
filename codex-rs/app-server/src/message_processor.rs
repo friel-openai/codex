@@ -132,6 +132,7 @@ use crate::turn_admission::TurnAdmission;
 
 const CONNECTION_RPC_DRAIN_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 30);
 const AUTH_STATUS_RETRYABLE_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 3);
+const THREAD_CONTROL_QUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Erases a selected handler's future so the dispatcher does not retain every request variant.
 type InitializedRequestFuture = Pin<
@@ -1207,6 +1208,8 @@ impl MessageProcessor {
             _ => None,
         };
         let serialization_scope = codex_request.serialization_scope();
+        let control_id = connection_request_id.clone();
+        let control_gate = Arc::clone(&session.rpc_gate);
         let method = codex_request.method_name();
         let error_request_id = connection_request_id.clone();
         let rpc_gate = Arc::clone(&session.rpc_gate);
@@ -1249,9 +1252,21 @@ impl MessageProcessor {
 
         if let Some(scope) = serialization_scope {
             let (key, access) = RequestSerializationQueueKey::from_scope(connection_id, scope);
-            self.request_serialization_queues
-                .enqueue(key, access, request)
-                .await;
+            if request.is_thread_control() {
+                let outgoing = Arc::clone(&self.outgoing);
+                self.request_serialization_queues
+                    .enqueue_control(key, request, THREAD_CONTROL_QUEUE_TIMEOUT, async move {
+                        let error = crate::error_code::thread_control_busy(method);
+                        control_gate
+                            .run(outgoing.send_error(control_id, error))
+                            .await;
+                    })
+                    .await;
+            } else {
+                self.request_serialization_queues
+                    .enqueue(key, access, request)
+                    .await;
+            }
         } else {
             tokio::spawn(async move {
                 request.run().await;

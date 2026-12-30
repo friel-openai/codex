@@ -119,6 +119,10 @@ pub(crate) struct QueuedInitializedRequest {
 }
 
 impl QueuedInitializedRequest {
+    pub(crate) fn is_thread_control(&self) -> bool {
+        matches!(self.method, "thread/queue/list" | "turn/steer")
+    }
+
     pub(crate) fn new(
         gate: Arc<ConnectionRpcGate>,
         future: impl Future<Output = ()> + Send + 'static,
@@ -213,6 +217,50 @@ pub(crate) struct RequestSerializationQueues {
 }
 
 impl RequestSerializationQueues {
+    /// Bound only the wait for admission. Once a steer starts it may durably
+    /// record input, so its handler must own the only response from then on.
+    pub(crate) async fn enqueue_control(
+        &self,
+        key: RequestSerializationQueueKey,
+        mut request: QueuedInitializedRequest,
+        wait: std::time::Duration,
+        expired: impl Future<Output = ()> + Send + 'static,
+    ) {
+        let (started, mut admission) = tokio::sync::oneshot::channel();
+        let abandoned = tokio_util::sync::CancellationToken::new();
+        let work = request.future;
+        request.future = Box::pin(async move {
+            if started.send(()).is_ok() {
+                work.await;
+            }
+        });
+        let deadline = tokio::time::Instant::now() + wait;
+        self.enqueue(
+            key.clone(),
+            RequestSerializationAccess::Exclusive,
+            request.with_abandonment(abandoned.clone()),
+        )
+        .await;
+        let queues = self.clone();
+        tokio::spawn(async move {
+            if tokio::time::timeout_at(deadline, &mut admission)
+                .await
+                .is_ok()
+            {
+                return;
+            }
+            // Closing and checking the channel resolves a simultaneous start
+            // even if the drain has already popped the request from the queue.
+            admission.close();
+            if admission.try_recv().is_ok() {
+                return;
+            }
+            abandoned.cancel();
+            queues.discard_abandoned(&key).await;
+            expired.await;
+        });
+    }
+
     #[cfg(test)]
     pub(crate) async fn queued_count(&self, key: &RequestSerializationQueueKey) -> usize {
         self.inner
@@ -344,7 +392,14 @@ impl RequestSerializationQueues {
 
             if requests[0].access == RequestSerializationAccess::Exclusive {
                 for request in requests {
-                    request.request.run_serialized(&key).await;
+                    if matches!(key, RequestSerializationQueueKey::Thread { .. })
+                        && request.request.method == "thread/read"
+                    {
+                        self.read_with_controls(&key, &changed, request.request)
+                            .await;
+                    } else {
+                        request.request.run_serialized(&key).await;
+                    }
                 }
                 continue;
             }
@@ -383,6 +438,41 @@ impl RequestSerializationQueues {
                             running_reads.push(request.request.run_serialized(&key));
                         }
                     }
+                }
+            }
+        }
+    }
+    // A thread/read snapshot already races the running turn. It need not
+    // block input for that turn. Never skip over a resume, settings write,
+    // or any other request, and keep controls in submission order.
+    async fn read_with_controls(
+        &self,
+        key: &RequestSerializationQueueKey,
+        changed: &Notify,
+        request: QueuedInitializedRequest,
+    ) {
+        let read = request.run_serialized(key);
+        tokio::pin!(read);
+        loop {
+            let next = {
+                let mut queues = self.inner.lock().await;
+                let queue = queues.get_mut(key).expect("drain owns the thread queue");
+                queue
+                    .requests
+                    .pop_front_if(|entry| entry.request.is_thread_control())
+            };
+            if let Some(control) = next {
+                let run = control.request.run_serialized(key);
+                tokio::pin!(run);
+                tokio::select! {
+                    biased;
+                    () = &mut read => return run.await,
+                    () = &mut run => {}
+                }
+            } else {
+                tokio::select! {
+                    () = &mut read => return,
+                    () = changed.notified() => {}
                 }
             }
         }
@@ -460,6 +550,121 @@ mod tests {
                 SECOND_REQUEST_VALUE,
                 THIRD_REQUEST_VALUE
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn slow_thread_read_allows_ordered_controls_but_not_settings_changes() {
+        let queues = RequestSerializationQueues::default();
+        let key = RequestSerializationQueueKey::Thread {
+            thread_id: "thread".into(),
+        };
+        let (release, wait) = oneshot::channel();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        queues
+            .enqueue(
+                key.clone(),
+                RequestSerializationAccess::Exclusive,
+                QueuedInitializedRequest::new(gate(), async move {
+                    wait.await.unwrap();
+                })
+                .with_method("thread/read"),
+            )
+            .await;
+        for method in [
+            "thread/queue/list",
+            "turn/steer",
+            "thread/settings/update",
+            "turn/steer",
+        ] {
+            let tx = tx.clone();
+            queues
+                .enqueue(
+                    key.clone(),
+                    RequestSerializationAccess::Exclusive,
+                    QueuedInitializedRequest::new(gate(), async move {
+                        tx.send(method).unwrap();
+                    })
+                    .with_method(method),
+                )
+                .await;
+        }
+        for expected in ["thread/queue/list", "turn/steer"] {
+            assert_eq!(
+                timeout(queue_drain_timeout(), rx.recv()).await.unwrap(),
+                Some(expected)
+            );
+        }
+        assert_eq!(queues.queued_count(&key).await, 2);
+        release.send(()).unwrap();
+        for expected in ["thread/settings/update", "turn/steer"] {
+            assert_eq!(
+                timeout(queue_drain_timeout(), rx.recv()).await.unwrap(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn waiting_controls_expire_without_submission_but_running_steer_keeps_ownership() {
+        let queues = RequestSerializationQueues::default();
+        let key = RequestSerializationQueueKey::Thread {
+            thread_id: "thread".into(),
+        };
+        let (release, wait) = oneshot::channel();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (started, ready) = oneshot::channel();
+        let running = tx.clone();
+        let expired = tx.clone();
+        queues
+            .enqueue_control(
+                key.clone(),
+                QueuedInitializedRequest::new(gate(), async move {
+                    started.send(()).unwrap();
+                    wait.await.unwrap();
+                    running.send("submitted").unwrap();
+                })
+                .with_method("turn/steer"),
+                Duration::from_millis(50),
+                async move {
+                    expired.send("false timeout").unwrap();
+                },
+            )
+            .await;
+        ready.await.unwrap();
+        for method in ["turn/steer", "thread/queue/list"] {
+            let submitted = tx.clone();
+            let expired = tx.clone();
+            queues
+                .enqueue_control(
+                    key.clone(),
+                    QueuedInitializedRequest::new(gate(), async move {
+                        submitted.send("late submission").unwrap();
+                    })
+                    .with_method(method),
+                    Duration::from_millis(100),
+                    async move {
+                        expired.send("not started").unwrap();
+                    },
+                )
+                .await;
+        }
+        drop(tx);
+        for _ in 0..2 {
+            assert_eq!(
+                timeout(queue_drain_timeout(), rx.recv()).await.unwrap(),
+                Some("not started")
+            );
+        }
+        assert_eq!(queues.queued_count(&key).await, 0);
+        release.send(()).unwrap();
+        assert_eq!(
+            timeout(queue_drain_timeout(), rx.recv()).await.unwrap(),
+            Some("submitted")
+        );
+        assert_eq!(
+            timeout(queue_drain_timeout(), rx.recv()).await.unwrap(),
+            None
         );
     }
 

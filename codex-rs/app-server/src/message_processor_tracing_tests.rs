@@ -1300,6 +1300,93 @@ async fn retryable_auth_status_does_not_time_out_token_or_refresh_requests() -> 
 
 #[tokio::test(flavor = "current_thread")]
 #[serial(app_server_tracing)]
+async fn stalled_thread_write_refuses_waiting_controls_before_submission() -> Result<()> {
+    use crate::request_serialization::RequestSerializationAccess;
+    use crate::request_serialization::RequestSerializationQueueKey;
+    use codex_app_server_protocol::ThreadQueueListParams;
+    use codex_app_server_protocol::TurnSteerParams;
+
+    let mut harness = TracingHarness::new().await?;
+    let thread_id = codex_protocol::ThreadId::new().to_string();
+    let key = RequestSerializationQueueKey::Thread {
+        thread_id: thread_id.clone(),
+    };
+    let queues = harness.processor.request_serialization_queues.clone();
+    let (release, wait) = tokio::sync::oneshot::channel();
+    queues
+        .enqueue_background(
+            key.clone(),
+            RequestSerializationAccess::Exclusive,
+            async move {
+                wait.await.unwrap();
+            },
+        )
+        .await;
+    let active = harness.processor.turn_admission.subscribe_active();
+    for request in [
+        ClientRequest::ThreadQueueList {
+            request_id: RequestId::Integer(2),
+            params: ThreadQueueListParams {
+                thread_id: thread_id.clone(),
+                cursor: None,
+                limit: None,
+            },
+        },
+        ClientRequest::TurnSteer {
+            request_id: RequestId::Integer(3),
+            params: TurnSteerParams {
+                thread_id,
+                expected_turn_id: "active".into(),
+                input: vec![UserInput::Text {
+                    text: "queued".into(),
+                    text_elements: vec![],
+                }],
+                ..Default::default()
+            },
+        },
+    ] {
+        harness
+            .processor
+            .process_request(
+                TEST_CONNECTION_ID,
+                request_from_client_request(request),
+                &AppServerTransport::Stdio,
+                Arc::clone(&harness.session),
+            )
+            .await;
+    }
+    assert_eq!(*active.borrow(), 1);
+    let mut ids = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while ids.len() < 2 {
+            let envelope = harness.outgoing_rx.recv().await.expect("outgoing channel");
+            if let crate::outgoing_message::OutgoingEnvelope::ToConnection {
+                connection_id: TEST_CONNECTION_ID,
+                message: crate::outgoing_message::OutgoingMessage::Error(error),
+                ..
+            } = envelope
+            {
+                assert_eq!(error.error.code, crate::error_code::OVERLOADED_ERROR_CODE);
+                assert_eq!(
+                    error.error.data,
+                    Some(serde_json::json!({"reason":"threadRequestNotStarted"}))
+                );
+                ids.push(error.id);
+            }
+        }
+    })
+    .await?;
+    assert!(ids.contains(&RequestId::Integer(2)));
+    assert!(ids.contains(&RequestId::Integer(3)));
+    assert_eq!(queues.queued_count(&key).await, 0);
+    assert_eq!(*active.borrow(), 0);
+    release.send(()).unwrap();
+    harness.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial(app_server_tracing)]
 async fn fork_handoff_requests_are_rejected_after_drain_starts() -> Result<()> {
     let mut harness = TracingHarness::new().await?;
     harness.processor.turn_admission.begin_drain();
