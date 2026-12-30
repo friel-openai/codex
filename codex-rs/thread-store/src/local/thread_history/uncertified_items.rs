@@ -580,6 +580,9 @@ fn assert_request_future_is_send(store: &LocalThreadStore, params: &ListItemsPar
 pub(in crate::local) struct UncertifiedItemScan {
     #[serde(default)]
     pub(super) attached: bool,
+    /// The scan is restricted to a non-attached child's own ordinal range.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) subagent: bool,
     #[serde(default)]
     reference_backed: bool,
     root: RolloutLineageSegment,
@@ -598,6 +601,7 @@ pub(in crate::local) struct UncertifiedItemScan {
 
 pub(super) struct DiscoveredLineage {
     attached: bool,
+    pub(super) subagent: bool,
     reference_backed: bool,
     pub(super) lineage: RolloutLineage,
     pub(super) identities: Vec<FileIdentity>,
@@ -681,13 +685,14 @@ async fn current_cached_native_lineage(
     let Some(scan) = cached.as_ref() else {
         return None;
     };
-    if scan.attached {
+    if scan.attached || scan.subagent {
         return None;
     }
     let Ok(Some(graph)) = discover_cached(store, id, scan).await else {
         return None;
     };
     if graph.attached
+        || graph.subagent
         || graph.reference_backed
         || graph.lineage.root_rollout_id() != root_rollout_id
         || graph.lineage.leaf_path() != root_path
@@ -883,6 +888,7 @@ pub(in crate::local) async fn prepared_native_lineage_is_current(
         return false;
     };
     !graph.attached
+        && !graph.subagent
         && graph.lineage.root_rollout_id() == root_rollout_id
         && graph.lineage.leaf_path() == root_path
         && supported_owner_order(&graph)
@@ -911,6 +917,7 @@ pub(in crate::local) async fn prepare_native_lineage_scan(
         (current, scan)
     };
     if graph.attached
+        || graph.subagent
         || graph.lineage.root_rollout_id() != root_rollout_id
         || graph.lineage.leaf_path() != root_path
         || !supported_owner_order(&graph)
@@ -1029,6 +1036,21 @@ pub(super) async fn indexed_sources(
 ) -> ThreadStoreResult<Option<(DiscoveredLineage, Arc<UncertifiedItemScan>)>> {
     let mut walk = HistoryPageWalk::new(store, id).await?;
     if !matches!(walk.next_older_deferred().await?, WalkStep::Segment) {
+        if let Some(graph) = discover_subagent(store, id).await? {
+            let Some(scan) = scan_ancestors(&graph).await? else {
+                return Err(ThreadStoreError::Conflict {
+                    message: "could not verify subagent history sources".to_string(),
+                });
+            };
+            let scan = Arc::new(scan);
+            let Some(current) = discover_cached_after_scan(store, id, &scan, &graph).await? else {
+                return Err(ThreadStoreError::Conflict {
+                    message: "subagent history sources changed while indexing".to_string(),
+                });
+            };
+            ensure_sources_have_no_pending_migration(store, id, &current).await?;
+            return Ok(Some((current, scan)));
+        }
         return indexed_attached_sources(store, id).await;
     }
     if walk.complete() {
@@ -1113,7 +1135,11 @@ async fn extend_rotated_scan(
     walk: &mut HistoryPageWalk<'_>,
     cached: &UncertifiedItemScan,
 ) -> ThreadStoreResult<Option<(DiscoveredLineage, Arc<UncertifiedItemScan>)>> {
-    if cached.attached || cached.reference_backed || cached.root.thread_id() != id {
+    if cached.attached
+        || cached.subagent
+        || cached.reference_backed
+        || cached.root.thread_id() != id
+    {
         return Ok(None);
     }
     let same_rollout_id = walk.root_rollout_id() == cached.root.rollout_id();
@@ -1192,6 +1218,7 @@ async fn extend_rotated_scan(
         identities.extend(walk.deferred_identities().iter().rev().cloned());
         let graph = DiscoveredLineage {
             attached: false,
+            subagent: false,
             reference_backed: false,
             lineage: RolloutLineage::from_segments(
                 id,
@@ -1524,6 +1551,7 @@ pub(super) async fn scan_root_index(
         .clone();
     let cancelled = ScanCancellation::default();
     let stop = cancelled.0.clone();
+    let require_canonical = graph.subagent;
     let identity = graph.identities.last().expect("root has an identity");
     let guard = (root.rollout_path().extension().and_then(|s| s.to_str()) != Some("zst")
         && root.end_ordinal().is_none()
@@ -1543,6 +1571,7 @@ pub(super) async fn scan_root_index(
             &stop,
             guard.as_ref(),
             None,
+            require_canonical,
         )
     })
     .await
@@ -1576,6 +1605,7 @@ pub(super) async fn scan_selected_items(
     let stop = cancelled.0.clone();
     let turns = Arc::new(turns);
     let root_index = graph.lineage.segments().len() - 1;
+    let require_canonical = graph.subagent;
     let root_guard = root_snapshot.map(|snapshot| RootReadGuard {
         identity: snapshot.identity.clone(),
         require_exact_identity: false,
@@ -1607,6 +1637,7 @@ pub(super) async fn scan_selected_items(
                             &stop,
                             guard.as_ref(),
                             source_guard.as_ref(),
+                            require_canonical,
                         )
                     })
                     .await,
@@ -1846,7 +1877,17 @@ async fn scan_root(
 ) -> ThreadStoreResult<Option<SourceScan>> {
     let stop = cancelled.0.clone();
     Ok(tokio::task::spawn_blocking(move || {
-        scan_source(&root, Some(&turn), false, None, false, &stop, None, None)
+        scan_source(
+            &root,
+            Some(&turn),
+            false,
+            None,
+            false,
+            &stop,
+            None,
+            None,
+            false,
+        )
     })
     .await
     .map_err(thread_history_error)?
@@ -1874,6 +1915,7 @@ pub(super) async fn discover(
     }
     Ok(Some(DiscoveredLineage {
         attached: false,
+        subagent: false,
         reference_backed: false,
         lineage,
         identities,
@@ -1934,6 +1976,7 @@ async fn discover_reference_backed(
     }
     Ok(Some(DiscoveredLineage {
         attached: false,
+        subagent: false,
         reference_backed: true,
         lineage,
         identities,
@@ -1951,6 +1994,86 @@ fn is_missing_reference_lineage_error(error: &ThreadStoreError) -> bool {
         .and_then(|value| value.strip_suffix(": missing source rollout"))
         .and_then(|value| ThreadId::from_string(value).ok())
         .is_some()
+}
+
+pub(super) async fn selected_has_subagent_boundary(
+    store: &LocalThreadStore,
+    id: ThreadId,
+) -> ThreadStoreResult<bool> {
+    let Some(selected) =
+        super::super::thread_rollout_resolver::resolve_current_including_archived(store, id)
+            .await?
+    else {
+        return Ok(false);
+    };
+    let meta = codex_rollout::read_session_meta_line_exact(&selected.path)
+        .await
+        .map_err(thread_history_error)?;
+    Ok(!meta.meta.attached_thread && meta.meta.subagent_history_start_ordinal.is_some())
+}
+
+/// Verifies the child boundary and walks only native sources that can contain child records.
+async fn discover_subagent(
+    store: &LocalThreadStore,
+    id: ThreadId,
+) -> ThreadStoreResult<Option<DiscoveredLineage>> {
+    let Some(selected) =
+        super::super::thread_rollout_resolver::resolve_current_including_archived(store, id)
+            .await?
+    else {
+        return Ok(None);
+    };
+    let meta = codex_rollout::read_session_meta_line_exact(&selected.path)
+        .await
+        .map_err(thread_history_error)?;
+    if meta.meta.attached_thread || meta.meta.subagent_history_start_ordinal.is_none() {
+        return Ok(None);
+    }
+    let start = meta
+        .meta
+        .subagent_history_start_ordinal
+        .expect("checked above");
+    let mut walk =
+        HistoryPageWalk::new_subagent(store, id, start, meta.meta.forked_from_id).await?;
+    if walk.root_rollout_id() != selected.rollout_id || walk.root_path() != selected.path.as_path()
+    {
+        return Err(ThreadStoreError::Conflict {
+            message: "selected subagent rollout changed".to_string(),
+        });
+    }
+    loop {
+        match walk.next_older().await? {
+            WalkStep::Segment => {}
+            WalkStep::End => break,
+            WalkStep::FullResolution => {
+                return Err(ThreadStoreError::Conflict {
+                    message: "could not verify subagent history lineage".to_string(),
+                });
+            }
+        }
+    }
+    if !walk.selected_is_current().await? {
+        return Err(ThreadStoreError::Conflict {
+            message: "selected subagent rollout changed".to_string(),
+        });
+    }
+    let lineage = walk.into_lineage();
+    let mut identities = Vec::with_capacity(lineage.segments().len());
+    for segment in lineage.segments() {
+        let Some(identity) = leaf_identity(segment.rollout_path()).await else {
+            return Err(ThreadStoreError::Conflict {
+                message: "subagent history source is unavailable".to_string(),
+            });
+        };
+        identities.push(identity);
+    }
+    Ok(Some(DiscoveredLineage {
+        attached: false,
+        subagent: true,
+        reference_backed: false,
+        lineage,
+        identities,
+    }))
 }
 
 async fn discover_attached(
@@ -1993,6 +2116,7 @@ async fn discover_attached(
     }
     Ok(Some(DiscoveredLineage {
         attached: true,
+        subagent: false,
         reference_backed: false,
         lineage,
         identities,
@@ -2022,8 +2146,13 @@ pub(super) async fn discover_cached(
         }
         return Ok(Some(current));
     }
-    if cached.attached {
-        let Some(current) = discover_attached(store, id).await? else {
+    if cached.attached || cached.subagent {
+        let current = if cached.subagent {
+            discover_subagent(store, id).await?
+        } else {
+            discover_attached(store, id).await?
+        };
+        let Some(current) = current else {
             return Ok(None);
         };
         let Some((root, ancestors)) = current.lineage.segments().split_last() else {
@@ -2149,6 +2278,7 @@ pub(super) async fn discover_cached(
         identities.push(identity);
         return Ok(Some(DiscoveredLineage {
             attached: false,
+            subagent: false,
             reference_backed: false,
             lineage: RolloutLineage::from_segments(
                 id,
@@ -2213,6 +2343,7 @@ async fn scan_ancestors_with_prefix(
     let prefix_len = prefix.map_or(0, |scan| scan.ancestors.len());
     let ancestors = segments[prefix_len..segments.len() - 1].to_vec();
     let reference_backed = graph.reference_backed;
+    let require_canonical = graph.subagent;
     let identities = graph.identities[prefix_len..segments.len() - 1].to_vec();
     let preceding_segments = segments.to_vec();
     let mut scans = futures::stream::iter(ancestors)
@@ -2238,6 +2369,7 @@ async fn scan_ancestors_with_prefix(
                             &stop,
                             None,
                             source_guard.as_ref(),
+                            require_canonical,
                         )
                     })
                     .await,
@@ -2302,6 +2434,7 @@ async fn scan_ancestors_with_prefix(
     }
     Ok(Some(UncertifiedItemScan {
         attached: graph.attached,
+        subagent: graph.subagent,
         reference_backed: graph.reference_backed,
         root,
         ancestors: segments[..segments.len() - 1].to_vec(),
@@ -2427,6 +2560,7 @@ fn scan_source(
     stop: &Arc<AtomicBool>,
     root_guard: Option<&RootReadGuard>,
     source_guard: Option<&ReferenceSourceGuard>,
+    require_canonical: bool,
 ) -> io::Result<Option<SourceScan>> {
     let path = segment.rollout_path();
     let file = std::fs::File::open(path)?;
@@ -2620,6 +2754,18 @@ fn scan_source(
             let Ok(header) = serde_json::from_str::<EventHeader<'_>>(record.payload.get()) else {
                 return Ok(None);
             };
+            if require_canonical {
+                let Ok(event) = serde_json::from_str::<EventMsg>(record.payload.get()) else {
+                    return Ok(None);
+                };
+                let item = codex_rollout::RolloutItem::EventMsg(event);
+                if codex_rollout::persisted_rollout_item(&item, ThreadHistoryMode::Legacy).is_some()
+                    && codex_rollout::persisted_rollout_item(&item, ThreadHistoryMode::Paginated)
+                        .is_none()
+                {
+                    return Ok(None);
+                }
+            }
             if header.kind == "thread_rolled_back" {
                 return Ok(None);
             }
@@ -2936,27 +3082,67 @@ mod tests {
             predecessor: Some(predecessor),
         };
         let stop = Arc::new(AtomicBool::new(false));
-        let scan = super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
-            .unwrap()
-            .unwrap();
+        let scan = super::scan_source(
+            &segment,
+            None,
+            true,
+            None,
+            true,
+            &stop,
+            None,
+            Some(&guard),
+            false,
+        )
+        .unwrap()
+        .unwrap();
         assert!(scan.turns.iter().any(|event| matches!(event, super::SourceTurnEvent::Turn(2, owner, turn) if *owner == id && turn.turn_id == "turn")));
         let mut wrong = guard.clone();
         wrong.predecessor.as_mut().unwrap().segment_id = Some(SegmentId::new());
         assert!(
-            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&wrong))
-                .unwrap()
-                .is_none()
+            super::scan_source(
+                &segment,
+                None,
+                true,
+                None,
+                true,
+                &stop,
+                None,
+                Some(&wrong),
+                false
+            )
+            .unwrap()
+            .is_none()
         );
         segment.jsonl_end_byte_offset = Some(after_reference);
         assert!(
-            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
-                .unwrap()
-                .is_none()
+            super::scan_source(
+                &segment,
+                None,
+                true,
+                None,
+                true,
+                &stop,
+                None,
+                Some(&guard),
+                false
+            )
+            .unwrap()
+            .is_none()
         );
         segment.end_ordinal_exclusive = Some(2);
-        let scan = super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
-            .unwrap()
-            .unwrap();
+        let scan = super::scan_source(
+            &segment,
+            None,
+            true,
+            None,
+            true,
+            &stop,
+            None,
+            Some(&guard),
+            false,
+        )
+        .unwrap()
+        .unwrap();
         assert!(scan.turns.is_empty());
         segment.jsonl_end_byte_offset = None;
         let mut corrupted = std::fs::read(&path).unwrap();
@@ -2975,7 +3161,8 @@ mod tests {
                     true,
                     &stop,
                     None,
-                    Some(&corrupted_guard)
+                    Some(&corrupted_guard),
+                    false
                 ),
                 Ok(Some(_))
             ),
@@ -2984,9 +3171,19 @@ mod tests {
         std::fs::rename(&path, home.path().join("old.zst")).unwrap();
         std::fs::write(&path, zstd::encode_all(bytes.as_slice(), 0).unwrap()).unwrap();
         assert!(
-            super::scan_source(&segment, None, true, None, true, &stop, None, Some(&guard))
-                .unwrap()
-                .is_none()
+            super::scan_source(
+                &segment,
+                None,
+                true,
+                None,
+                true,
+                &stop,
+                None,
+                Some(&guard),
+                false
+            )
+            .unwrap()
+            .is_none()
         );
     }
 
@@ -3096,6 +3293,7 @@ mod tests {
                 &Arc::new(AtomicBool::new(false)),
                 Some(&guard),
                 None,
+                false,
             )
             .expect("scan root");
             assert_eq!(

@@ -34,6 +34,12 @@ pub(in crate::local) enum WalkStep {
     FullResolution,
 }
 
+/// A child's visible history starts at this ordinal in every included physical rollout.
+struct SubagentBoundary {
+    start: u64,
+    parent: Option<ThreadId>,
+}
+
 /// The selected root and the native history-base segments already opened, newest first.
 pub(in crate::local) struct HistoryPageWalk<'a> {
     store: &'a LocalThreadStore,
@@ -47,6 +53,7 @@ pub(in crate::local) struct HistoryPageWalk<'a> {
     fork_depth: usize,
     segments: Vec<RolloutLineageSegment>,
     deferred_identities: Vec<ProjectionLeafIdentity>,
+    subagent_boundary: Option<SubagentBoundary>,
 }
 
 impl<'a> HistoryPageWalk<'a> {
@@ -70,7 +77,19 @@ impl<'a> HistoryPageWalk<'a> {
             fork_depth: 0,
             segments: Vec::new(),
             deferred_identities: Vec::new(),
+            subagent_boundary: None,
         })
+    }
+
+    pub(in crate::local) async fn new_subagent(
+        store: &'a LocalThreadStore,
+        requested_thread_id: ThreadId,
+        start: u64,
+        parent: Option<ThreadId>,
+    ) -> ThreadStoreResult<Self> {
+        let mut walk = Self::new(store, requested_thread_id).await?;
+        walk.subagent_boundary = Some(SubagentBoundary { start, parent });
+        Ok(walk)
     }
 
     pub(in crate::local) fn root_rollout_id(&self) -> RolloutId {
@@ -217,9 +236,17 @@ impl<'a> HistoryPageWalk<'a> {
             },
         };
         let meta = &head.session_meta.meta;
+        let subagent_valid = match &self.subagent_boundary {
+            Some(boundary) => {
+                meta.id == self.requested_thread_id
+                    && meta.subagent_history_start_ordinal == Some(boundary.start)
+                    && meta.forked_from_id == boundary.parent
+            }
+            None => meta.subagent_history_start_ordinal.is_none(),
+        };
         if meta.history_mode != ThreadHistoryMode::Paginated
             || meta.attached_thread
-            || meta.subagent_history_start_ordinal.is_some()
+            || !subagent_valid
             || head.leading_reference.is_some()
             || (self.segments.is_empty() && meta.id != self.requested_thread_id)
         {
@@ -279,6 +306,16 @@ impl<'a> HistoryPageWalk<'a> {
         self.next = meta
             .history_base
             .map(|base| (base.thread_id, None, Some(base)));
+        if let Some(boundary) = &self.subagent_boundary
+            && (segment.start_ordinal <= boundary.start
+                || meta
+                    .history_base
+                    .is_none_or(|base| base.end_ordinal_exclusive <= boundary.start))
+        {
+            segment.start_ordinal = segment.start_ordinal.max(boundary.start);
+            segment.history_page_start = Some(boundary.start);
+            self.next = None;
+        }
         self.segments.push(segment);
         if let Some(identity) = identity {
             self.deferred_identities.push(identity);
