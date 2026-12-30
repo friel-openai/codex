@@ -352,6 +352,27 @@ pub(super) async fn delete_state_rows(
         })
 }
 
+fn internal_reference_counts(
+    reference_index: &RolloutReferenceIndex,
+    targeted_rollout_ids: &HashSet<RolloutId>,
+    child_rollout_ids: impl IntoIterator<Item = RolloutId>,
+) -> HashMap<RolloutId, usize> {
+    let mut counts = HashMap::new();
+    for child_rollout_id in child_rollout_ids {
+        let Some(direct_references) = reference_index.direct_references(child_rollout_id) else {
+            continue;
+        };
+        for referenced_rollout_id in direct_references {
+            if *referenced_rollout_id != child_rollout_id
+                && targeted_rollout_ids.contains(referenced_rollout_id)
+            {
+                *counts.entry(*referenced_rollout_id).or_default() += 1;
+            }
+        }
+    }
+    counts
+}
+
 async fn scan_reference_index(
     store: &LocalThreadStore,
 ) -> ThreadStoreResult<RolloutReferenceIndex> {
