@@ -80,7 +80,6 @@ async fn placement_uses_client_routing_and_reports_move_result(
     let invocation = ToolInvocation {
         session: Arc::clone(&session),
         step_context,
-        turn,
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
         call_id: "placement-test".into(),
@@ -414,7 +413,6 @@ async fn desktop_session(
         ToolInvocation {
             session,
             step_context,
-            turn,
             cancellation_token: CancellationToken::new(),
             tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
             call_id: "explicit-section-test".into(),
@@ -472,8 +470,7 @@ async fn timed_out_request_finishes_pending_dynamic_call() {
     *session.active_turn.lock().await = Some(ActiveTurn::default());
     let invocation = ToolInvocation {
         session: Arc::clone(&session),
-        step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
+        step_context: StepContext::for_test(turn),
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
         call_id: "timeout-test".into(),
@@ -525,8 +522,7 @@ async fn opt_out_makes_no_desktop_request() {
     *session.active_turn.lock().await = Some(ActiveTurn::default());
     let invocation = ToolInvocation {
         session,
-        step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
+        step_context: StepContext::for_test(turn),
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
         call_id: "opt-out-test".into(),
@@ -558,8 +554,7 @@ async fn missing_active_turn_returns_without_a_client_request() {
     assert!(session.active_turn.lock().await.is_none());
     let invocation = ToolInvocation {
         session,
-        step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
+        step_context: StepContext::for_test(turn),
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
         call_id: "ended-turn-test".into(),

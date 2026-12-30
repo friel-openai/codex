@@ -75,7 +75,7 @@ async fn verify_before_retry(
     match tokio::time::timeout(
         crate::environment_selection::ON_DEMAND_SECONDARY_DISCOVERY_BUDGET,
         invocation.session.verify_requested_default_secondary(
-            &invocation.turn,
+            &invocation.step_context.turn,
             rejection,
             &invocation.step_context,
             &invocation.cancellation_token,

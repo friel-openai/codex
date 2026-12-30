@@ -82,7 +82,7 @@ pub(super) fn message_id(invocation: &ToolInvocation, recipient: ThreadId) -> Re
     let key = format!(
         "{}:{}:{}:{recipient}",
         invocation.session.thread_id(),
-        invocation.turn.sub_id,
+        invocation.step_context.turn.sub_id,
         invocation.call_id
     );
     ResponseItemId::with_suffix("fco_mail", &blake3::hash(key.as_bytes()).to_hex()[..40])

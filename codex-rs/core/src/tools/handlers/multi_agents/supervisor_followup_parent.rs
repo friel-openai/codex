@@ -37,12 +37,13 @@ async fn handle_followup_parent(
 ) -> Result<SupervisorFollowupParentResult, FunctionCallError> {
     let ToolInvocation {
         session,
-        turn,
+        step_context,
         payload,
         call_id,
         source,
         ..
     } = invocation;
+    let turn = step_context.turn.clone();
     let arguments = function_arguments(payload)?;
     let args: SupervisorFollowupParentArgs = parse_arguments(&arguments)?;
     if args.message.trim().is_empty() {

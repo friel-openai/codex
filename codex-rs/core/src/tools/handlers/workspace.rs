@@ -109,11 +109,11 @@ impl ToolExecutor<ToolInvocation> for SetWorkspaceCwdHandler {
         Box::pin(async move {
             let ToolInvocation {
                 session,
-                turn,
                 step_context,
                 payload,
                 ..
             } = invocation;
+            let turn = step_context.turn.clone();
             let ToolPayload::Function { arguments } = payload else {
                 return Err(FunctionCallError::RespondToModel(format!(
                     "{NAMESPACE}.{TOOL_NAME} handler received unsupported payload"
@@ -460,11 +460,9 @@ mod tests {
         step_context: Arc<StepContext>,
         path: &AbsolutePathBuf,
     ) -> ToolInvocation {
-        let turn = Arc::clone(&step_context.turn);
         ToolInvocation {
             session,
             step_context,
-            turn,
             cancellation_token: tokio_util::sync::CancellationToken::new(),
             tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
             call_id: "workspace-call".into(),

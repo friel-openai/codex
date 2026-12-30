@@ -283,9 +283,9 @@ async fn request(
     step: &Arc<StepContext>,
     id: &str,
 ) -> Result<(), String> {
+    assert_eq!(step.turn.sub_id, turn.sub_id);
     let mut call = ToolInvocation {
         session: Arc::clone(session),
-        turn: Arc::clone(turn),
         step_context: Arc::clone(step),
         cancellation_token: CancellationToken::new(),
         tracker: Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),

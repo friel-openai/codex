@@ -209,7 +209,14 @@ impl McpConnectionSet {
             .test_client()
     }
 
-    fn rebind_test_connection(&mut self, name: &str, identity: McpServerConnectionIdentity) {
+    // The fixture reuses the same RmcpClient in a different slot. Keep the original lease
+    // until the test finishes so releasing its last owner cannot shut down that client.
+    #[must_use]
+    fn rebind_test_connection(
+        &mut self,
+        name: &str,
+        identity: McpServerConnectionIdentity,
+    ) -> McpConnectionLease {
         let mut client = self.test_client(name);
         client.cancel_token = CancellationToken::new();
         client.request_router = Default::default();
@@ -229,10 +236,11 @@ impl McpConnectionSet {
                 client
             },
         );
-        self.servers
+        let view = self
+            .servers
             .get_mut(&McpServerKey::unscoped(name))
-            .expect("test server exists")
-            .connection = connection;
+            .expect("test server exists");
+        std::mem::replace(&mut view.connection, connection)
     }
 
     fn set_test_server_metadata(&mut self, name: &str, metadata: McpServerMetadata) {
@@ -461,7 +469,7 @@ impl InProcessTransportFactory for RefreshTestTransportFactory {
 #[derive(Clone)]
 struct MutableToolsServer {
     tools: Arc<tokio::sync::RwLock<Vec<Tool>>>,
-    block_tool_listing: Arc<AtomicBool>,
+    completed_listings: Arc<AtomicUsize>,
 }
 
 impl ServerHandler for MutableToolsServer {
@@ -492,11 +500,10 @@ impl ServerHandler for MutableToolsServer {
         _request: Option<rmcp::model::PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, rmcp::ErrorData> {
-        if self.block_tool_listing.load(Ordering::Acquire) {
-            std::future::pending::<()>().await;
-        }
+        let tools = self.tools.read().await.clone();
+        self.completed_listings.fetch_add(1, Ordering::Release);
         Ok(ListToolsResult {
-            tools: self.tools.read().await.clone(),
+            tools,
             ..Default::default()
         })
     }
@@ -4283,6 +4290,7 @@ async fn catalog_readiness_preserves_failed_startup_cache_but_rejects_filtered_t
     client.client = futures::future::ready(Err(StartupOutcomeError::Failed {
         error: "catalog server startup failed".to_string(),
         http_status: None,
+        retryable_since: None,
         is_authentication_required: false,
         is_ema_authentication_required: false,
         shutdown: None,
@@ -4574,8 +4582,8 @@ async fn capture_binding_uses_cache_published_during_optional_startup() {
 
     // Startup can finish between the cache lookup and rebinding. The cached
     // server has no ready client for the per-client revision checks.
-    let revisions = manager
-        .stable_catalog_revisions(&[], &HashSet::new())
+    let identity = manager
+        .stable_binding_identity(&[], &HashSet::new())
         .await
         .expect("cached catalog");
     release.send(()).expect("finish startup");
@@ -4584,7 +4592,7 @@ async fn capture_binding_uses_cache_published_during_optional_startup() {
         manager
             .rebind_catalog(
                 Arc::clone(&binding.catalog),
-                &revisions,
+                &identity,
                 binding.config(),
                 binding.plugins_available(),
                 /*required_servers*/ &[],
@@ -7979,6 +7987,7 @@ async fn manager_with_recovering_apps_server(
         futures::future::ready(Err(StartupOutcomeError::Failed {
             error: "initial Apps startup failed".to_string(),
             http_status: None,
+            retryable_since: None,
             is_authentication_required: false,
             is_ema_authentication_required: false,
             shutdown: None,
@@ -8071,7 +8080,7 @@ async fn refreshed_catalog_follows_reused_client_without_mutating_old_bindings()
         "docs",
         create_ready_async_managed_client(vec![create_test_tool("docs", "unrelated")]).await,
     );
-    manager.rebind_test_connection(
+    let _original_lease = manager.rebind_test_connection(
         CODEX_APPS_MCP_SERVER_NAME,
         reusable_server_identity_for_name(CODEX_APPS_MCP_SERVER_NAME, &config, &runtime_context),
     );
@@ -8150,12 +8159,12 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
         "old search",
         Arc::new(JsonObject::default()),
     )]));
-    let block_tool_listing = Arc::new(AtomicBool::new(false));
+    let completed_listings = Arc::new(AtomicUsize::new(0));
     let client = Arc::new(
         RmcpClient::new_in_process_client(Arc::new(MutableToolsTransportFactory {
             server: MutableToolsServer {
                 tools: Arc::clone(&tools),
-                block_tool_listing: Arc::clone(&block_tool_listing),
+                completed_listings: Arc::clone(&completed_listings),
             },
         }))
         .await?,
@@ -8306,7 +8315,6 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
         "new search",
         Arc::new(JsonObject::default()),
     )];
-    block_tool_listing.store(true, Ordering::Release);
 
     let reconciled = Arc::new(
         tokio::time::timeout(
@@ -8317,6 +8325,7 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
         .expect("connection reuse must not wait for a tool-list request"),
     );
     let new_step = capture_binding(&reconciled).await;
+    assert_eq!(completed_listings.load(Ordering::Acquire), 1);
 
     assert!(previous.shares_test_connection_with(&reconciled, "docs"));
     assert_eq!(
@@ -8351,15 +8360,15 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
     });
     started.await?;
     // A notification can arrive between scanning revisions and rebinding a cached catalog.
-    let revisions = reconciled
-        .stable_catalog_revisions(&[], &HashSet::new())
+    let identity = reconciled
+        .stable_binding_identity(&[], &HashSet::new())
         .await
         .expect("stable before notification");
     let required_plugins = HashSet::new();
     let rebind = || {
         reconciled.rebind_catalog(
             Arc::clone(&new_step.catalog),
-            &revisions,
+            &identity,
             new_step.config(),
             new_step.plugins_available(),
             /*required_servers*/ &[],
@@ -8371,9 +8380,9 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
     // Pause the revision scan after the pending check but before the catalog read.
     let docs = reconciled.servers[&McpServerKey::unscoped("docs")]
         .connection
-        .client
-        .ready_client()
-        .expect("ready client");
+        .async_client()
+        .expect("current connection");
+    let docs = docs.ready_client().expect("ready client");
     let guard = docs.tool_catalog.block_catalog_reads().await;
     let mut scan = std::pin::pin!(reconciled.stable_catalog_revisions(&[], &required_plugins));
     assert!(futures::poll!(&mut scan).is_pending());
@@ -8404,9 +8413,26 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
         cache.current_tools_or(Some(old_step.tools().to_vec())),
         None
     );
+    // A wire timeout retires the shared transport. Let tools/list finish and instead
+    // block publication until the reconciled view's one-second refresh deadline.
+    let view = &reconciled.servers[&McpServerKey::unscoped("docs")];
+    let generation = view.connection.connection_id();
+    let guard = docs.tool_catalog.block_catalog_reads().await;
+    let refresh_started = tokio::time::Instant::now();
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        view.refresh_notified_catalog("docs", reconciled.session_route()),
+    )
+    .await
+    .expect("refresh must use the reconciled timeout");
+    assert!(refresh_started.elapsed() >= Duration::from_secs(1));
+    assert_eq!(completed_listings.load(Ordering::Acquire), 2);
+    assert_eq!(view.connection.connection_id(), generation);
+    assert!(!view.connection.tool_list_notifications_current());
+    drop(guard);
     let failed = tokio::time::timeout(Duration::from_secs(3), capture_binding(&reconciled))
         .await
-        .expect("refresh must use the reconciled timeout");
+        .expect("the previous catalog must remain available during the cooldown");
     assert_eq!(failed.tools(), old_step.tools());
     assert_eq!(
         failed.list_all_resources(|_| true).await.by_server,
@@ -8420,7 +8446,7 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
     let retry = capture_binding(&reconciled).await;
     assert_eq!(retry.tools(), old_step.tools());
     assert_eq!(retry_started.elapsed(), Duration::ZERO);
-    block_tool_listing.store(false, Ordering::Release);
+    assert_eq!(completed_listings.load(Ordering::Acquire), 2);
     tokio::time::advance(Duration::from_secs(5)).await;
     let (first, second) = tokio::time::timeout(Duration::from_secs(1), async {
         tokio::join!(capture_binding(&previous), capture_binding(&reconciled))
@@ -8429,6 +8455,7 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
     .expect("notification refresh must not wait for a running call");
     release.send(()).unwrap();
     call.await?.expect_err("test stops before dispatch");
+    assert_eq!(completed_listings.load(Ordering::Acquire), 3);
     assert_eq!(first.tools(), second.tools());
     assert_eq!(
         model_tool_names(first.tools()),
@@ -9400,7 +9427,7 @@ async fn reconciliation_replaces_closed_connections() -> anyhow::Result<()> {
                     "search",
                     Arc::new(JsonObject::default()),
                 )])),
-                block_tool_listing: Arc::new(AtomicBool::new(false)),
+                completed_listings: Arc::default(),
             },
             disconnect: disconnect.clone(),
         }))
@@ -9565,7 +9592,7 @@ async fn reconciliation_reconnects_when_host_plugin_root_changes() {
         crate::pagination::MAX_MCP_CATALOG_ITEMS,
     )
     .with_tool_list_change_tracking(true);
-    previous.rebind_test_connection("docs", original_identity);
+    let _original_lease = previous.rebind_test_connection("docs", original_identity);
     let key = McpServerKey::in_environment(&server_config.environment_id, "docs");
     let mut view = previous
         .servers

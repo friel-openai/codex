@@ -230,7 +230,8 @@ struct EventStreamCancellation {
 }
 
 struct PublishedMcpRuntime {
-    startup_input: Option<Arc<McpRuntimeInput>>,
+    // A retry uses the same guarded executors, never a new policy reservation.
+    startup_input: Option<(McpPublicationReservation, Arc<McpRuntimeInput>)>,
     connections: Arc<McpConnectionSet>,
     config: Option<Arc<McpConfig>>,
     auth: Option<CodexAuth>,
@@ -707,12 +708,15 @@ impl McpRuntime {
     /// Called under the host's refresh permit before the first model binding of a turn.
     pub async fn retry_failed_http_startups(&self) {
         let current = self.current.load_full();
-        if let Some(input) = &current.startup_input
+        if let Some((reservation, input)) = &current.startup_input
             && current.connections.has_due_http_retry()
+            && !reservation.dispatch.is_revoked()
         {
             let mut input = input.as_ref().clone();
             input.startup_policy = McpStartupPolicy::RetryFailedHttp;
-            self.publish(input, /*reuse_previous*/ true).await;
+            input.connection_pool_mode = McpConnectionPoolMode::Reuse;
+            self.publish_reserved(input, /*reuse_previous*/ true, reservation.clone())
+                .await;
         }
     }
 
@@ -733,16 +737,12 @@ impl McpRuntime {
         if !Arc::ptr_eq(&self.publication_identity, &reservation.runtime_identity) {
             return false;
         }
-        let generation = reservation.generation;
         loop {
             if input.startup_cancellation_token.is_cancelled() {
                 return false;
             }
-            let mut candidate = input.clone();
-            // Abandoning one candidate must not cancel a later retry.
-            candidate.startup_cancellation_token = input.startup_cancellation_token.child_token();
             match self
-                .publish_generation(candidate, reuse_previous, generation)
+                .publish_generation(&input, reuse_previous, &reservation)
                 .await
             {
                 PublicationOutcome::Published => return true,
@@ -760,12 +760,13 @@ impl McpRuntime {
 
     async fn publish_generation(
         &self,
-        input: McpRuntimeInput,
+        startup: &McpRuntimeInput,
         reuse_previous: bool,
-        generation: u64,
+        reservation: &McpPublicationReservation,
     ) -> PublicationOutcome {
+        let generation = reservation.generation;
         let reuse_previous =
-            reuse_previous && input.connection_pool_mode == McpConnectionPoolMode::Reuse;
+            reuse_previous && startup.connection_pool_mode == McpConnectionPoolMode::Reuse;
         if *self
             .catalog_publication
             .lock()
@@ -775,6 +776,28 @@ impl McpRuntime {
             return PublicationOutcome::Superseded;
         }
         let current = self.current.load_full();
+        // Observe sign-out even if the session has not yet invalidated its MCP runtime.
+        let retry_auth = if startup.startup_policy == McpStartupPolicy::RetryFailedHttp
+            && let Some(manager) = &current.auth_manager
+        {
+            let changes = manager.auth_change_state_receiver();
+            if !current.auth_matches(manager.auth_cached().as_ref())
+                || current.auth_owner.map(|owner| owner.generation)
+                    != current
+                        .auth
+                        .as_ref()
+                        .map(|_| changes.borrow().owner_generation)
+            {
+                return PublicationOutcome::Superseded;
+            }
+            Some((manager, changes))
+        } else {
+            None
+        };
+        // Dropping a superseded connection set cancels its token. Future HTTP
+        // attempts must be siblings, not children, of that cancelled attempt.
+        let mut input = startup.clone();
+        input.startup_cancellation_token = startup.startup_cancellation_token.child_token();
         let retain_ema = current.config.is_some();
         if input.config.xaa_enabled
             && input.mcp_servers.values().any(|server| {
@@ -832,7 +855,7 @@ impl McpRuntime {
         let startup_input = if input.startup_policy == McpStartupPolicy::RetryFailedHttp {
             current.startup_input.clone()
         } else {
-            Some(Arc::new(input.clone()))
+            Some((reservation.clone(), Arc::new(startup.clone())))
         };
         let resolved_environment_selections = input
             .runtime_context
@@ -908,7 +931,16 @@ impl McpRuntime {
                 .session_routes
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut routes_registered = *publication == generation
+            // Keep the observed revision stable through commit. A credential writer
+            // takes the cache before the watch, so never block on that cache here.
+            let _auth = retry_auth.as_ref().map(|(_, changes)| changes.borrow());
+            let superseded = reservation.dispatch.is_revoked()
+                || retry_auth.as_ref().is_some_and(|(manager, changes)| {
+                    !matches!(changes.has_changed(), Ok(false))
+                        || manager.with_cached_auth(|auth| current.auth_matches(auth)) != Some(true)
+                });
+            let mut routes_registered = !superseded
+                && *publication == generation
                 && Arc::ptr_eq(&self.current.load(), &current)
                 && !startup_cancellation_token.is_cancelled();
             for route in published.connections.routes_for_shutdown() {
@@ -947,7 +979,8 @@ impl McpRuntime {
                     }
                 }
                 PublicationOutcome::Published
-            } else if *publication != generation
+            } else if superseded
+                || *publication != generation
                 || !Arc::ptr_eq(&self.current.load(), &current)
                 || startup_cancellation_token.is_cancelled()
             {
