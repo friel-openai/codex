@@ -427,6 +427,7 @@ async fn ignores_session_prefix_messages_when_truncating_rollout_from_start() {
         .await
         .0;
     let mut items = crate::context_manager::updates::merge_world_state_updates(updates);
+    let prefix_len = items.len();
     items.push(user_msg("feature request"));
     items.push(assistant_msg("ack"));
     let second_user_index = items.len();
