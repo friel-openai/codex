@@ -396,6 +396,7 @@ fn history_base_rollout(
         panic!("expected SessionMeta");
     };
     meta.meta.history_base = Some(history_base);
+    lines[0].ordinal = Some(history_base.end_ordinal_exclusive);
     encode_rollout(&lines[..1])
 }
 
@@ -1279,21 +1280,34 @@ async fn compressed_history_base_repairs_only_the_consumed_jsonl_prefix() {
     let consumed_prefix = encode_rollout(&parent_lines[..4]);
     let parent_path = write_rollout(home.path(), parent_thread_id, parent.as_slice());
     let compressed_path = parent_path.with_extension("jsonl.zst");
-    std::fs::write(compressed_path.as_path(), compress(parent.as_slice()))
-        .expect("write compressed parent");
+    let original = compress(parent.as_slice());
+    std::fs::write(&compressed_path, &original).expect("write compressed parent");
     std::fs::remove_file(parent_path.as_path()).expect("remove plain parent");
-    let child = history_base_rollout(
-        child_thread_id,
-        SegmentId::new(),
-        HistoryPosition {
-            thread_id: parent_thread_id,
-            end_ordinal_exclusive: 3,
-            end_byte_offset: consumed_prefix.len() as u64,
-        },
-    );
-    let child_path = write_rollout(home.path(), child_thread_id, child.as_slice());
+    let child_segment = SegmentId::new();
+    let mut cutoff = HistoryPosition {
+        thread_id: parent_thread_id,
+        end_ordinal_exclusive: 3,
+        end_byte_offset: consumed_prefix.len() as u64,
+    };
+    let invalid = history_base_rollout(child_thread_id, child_segment, cutoff);
+    let child_path = write_rollout(home.path(), child_thread_id, &invalid);
     let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
 
+    let error = repair_compatibility_history_before_access(&store, child_thread_id, &child_path)
+        .await
+        .expect_err("the prefix includes the message at ordinal 3");
+    assert!(
+        error
+            .to_string()
+            .contains("cutoff byte offset does not match its ordinal boundary"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&compressed_path).unwrap(), original);
+    assert_eq!(std::fs::read(&child_path).unwrap(), invalid);
+
+    cutoff.end_ordinal_exclusive = 4;
+    let child = history_base_rollout(child_thread_id, child_segment, cutoff);
+    std::fs::write(&child_path, &child).expect("write exact cutoff");
     let access =
         repair_compatibility_history_before_access(&store, child_thread_id, child_path.as_path())
             .await
