@@ -21,7 +21,7 @@ use super::SourceTurnEvent;
 use super::UncertifiedItemScan;
 
 // Change the version whenever source-scan or cached-record semantics change.
-const SCAN_VERSION: i64 = 1;
+const SCAN_VERSION: i64 = 2;
 const MAX_PERSISTED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PERSISTED_SCANS: i64 = 8;
 const WRITE_TIMEOUT: Duration = Duration::from_millis(250);
