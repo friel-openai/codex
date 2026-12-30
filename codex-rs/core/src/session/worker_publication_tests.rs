@@ -12,6 +12,7 @@ use crate::session::tests::make_session_and_context_with_config;
 use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
 use crate::thread_manager::StartupEnvironmentDiscovery;
+use codex_config::CONFIG_TOML_FILE;
 use codex_features::Feature;
 use codex_protocol::config_types::TrustLevel;
 use codex_protocol::protocol::EnvironmentConfigState;
@@ -35,6 +36,8 @@ enum Interruption {
     ChangedPolicy,
     ChangedTrust,
     ChangedStartupGrace,
+    DisplayOnly,
+    DisplayAndHosts,
     SignedOut,
     ReplacedRegistration,
     NoOtherChange,
@@ -46,6 +49,8 @@ enum Interruption {
 #[test_case::test_case(Interruption::SignedOut, false; "signed_out_during_publication")]
 #[test_case::test_case(Interruption::ReplacedRegistration, false; "registration_replaced")]
 #[test_case::test_case(Interruption::NoOtherChange, true; "user_reload")]
+#[test_case::test_case(Interruption::DisplayOnly, true; "user_reload_display_only")]
+#[test_case::test_case(Interruption::DisplayAndHosts, true; "user_reload_display_and_hosts")]
 #[test_case::test_case(Interruption::SecondWorker, true; "user_reload_and_second_worker")]
 #[test_case::test_case(Interruption::ChangedPolicy, true; "user_reload_changed_worker_inputs")]
 #[test_case::test_case(Interruption::ChangedTrust, true; "user_reload_changed_project_trust")]
@@ -132,6 +137,25 @@ async fn interrupted_publication_requires_fresh_worker_verification(
             Interruption::ChangedStartupGrace => {
                 next.mcp_optional_startup_grace += std::time::Duration::from_millis(1);
             }
+            Interruption::DisplayOnly | Interruption::DisplayAndHosts => {
+                let mut user = toml::toml! {
+                    [tui]
+                    animations = false
+                    show_tooltips = false
+                    show_server_version_notice = false
+                    status_line_use_colors = false
+                };
+                if matches!(interruption, Interruption::DisplayAndHosts) {
+                    user["tui"].as_table_mut().unwrap().insert(
+                        "default_hosts".into(),
+                        toml::toml! { project = { user = "second" } }.into(),
+                    );
+                }
+                next.config_layer_stack = next
+                    .config_layer_stack
+                    .with_user_config(&next.codex_home.join(CONFIG_TOML_FILE), user.into())
+                    .unwrap();
+            }
             _ => {}
         }
         assert_eq!(
@@ -205,7 +229,10 @@ async fn interrupted_publication_requires_fresh_worker_verification(
     );
     let retry = verify(1).await;
     match interruption {
-        Interruption::Cancelled | Interruption::SecondWorker | Interruption::NoOtherChange => {
+        Interruption::Cancelled
+        | Interruption::SecondWorker
+        | Interruption::DisplayOnly
+        | Interruption::NoOtherChange => {
             // The new view must read its own catalog before the next step can use it.
             release.notify_one();
             assert_eq!(retry, Ok(true));
@@ -248,6 +275,7 @@ async fn interrupted_publication_requires_fresh_worker_verification(
             }
         }
         Interruption::ChangedPolicy
+        | Interruption::DisplayAndHosts
         | Interruption::ChangedTrust
         | Interruption::ChangedStartupGrace
         | Interruption::SignedOut

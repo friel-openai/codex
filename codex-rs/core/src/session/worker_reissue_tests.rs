@@ -43,6 +43,8 @@ struct Worker {
     connections: AtomicUsize,
     hold_next_read: AtomicBool,
     hold_config_read: AtomicBool,
+    discovery_v2: AtomicBool,
+    inventory_reads: AtomicUsize,
     reading: Notify,
     resume_read: Notify,
     disconnect: AtomicBool,
@@ -66,7 +68,7 @@ impl Worker {
             let worker = Arc::clone(&worker);
             async move {
                 let connection = worker.connections.fetch_add(1, Ordering::SeqCst);
-                let instructions = format!("instructions for {id} on connection {connection}");
+                let mut instructions = format!("instructions for {id} on connection {connection}");
                 let mut socket = accept_async(stream).await.unwrap();
                 while let Some(Ok(Message::Text(text))) = socket.next().await {
                     let request: Value = serde_json::from_str(&text).unwrap();
@@ -80,8 +82,22 @@ impl Worker {
                         "initialize" => json!({"result": {"sessionId": id}}),
                         "environment/info" => json!({"result": {
                             "shell": {"name": "bash", "path": "/bin/bash"},
-                            "capabilities": {"environmentConfigRead": true}
+                            "executorVersion": "0.164.0",
+                            "capabilities": {
+                                "environmentConfigRead": true,
+                                "capabilityDiscoveryV2": worker.discovery_v2.load(Ordering::SeqCst)
+                            }
                         }}),
+                        "capabilities/discoverV2" => {
+                            if worker.inventory_reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                                worker.reading.notify_one();
+                                worker.resume_read.notified().await;
+                                instructions.push_str(" revised");
+                                json!({"error": {"code": -32603, "message": "inventory unavailable"}})
+                            } else {
+                                json!({"result": {"plugins": [], "skills": []}})
+                            }
+                        }
                         "environmentConfig/read" => {
                             if worker.hold_config_read.swap(false, Ordering::SeqCst) {
                                 worker.reading.notify_one();
@@ -350,6 +366,12 @@ enum DuringPublication {
     DifferentBearer,
     SignedOut,
     PolicyChanged,
+    ConcurrentRefresh,
+    ConcurrentPolicyChange,
+    ClaimedPolicyChange,
+    ConcurrentReapply,
+    PublishedSibling,
+    PrewarmFirst,
 }
 
 #[test_case::test_case(DuringPublication::Identical; "identical")]
@@ -358,7 +380,32 @@ enum DuringPublication {
 #[test_case::test_case(DuringPublication::PolicyChanged; "policy_changed")]
 #[tokio::test]
 async fn upsert_during_worker_publication(change: DuringPublication) {
+    check_worker_publication(change, /*fork_inventory*/ false).await;
+}
+
+#[test_case::test_case(DuringPublication::Identical; "same_worker")]
+#[test_case::test_case(DuringPublication::ConcurrentRefresh; "concurrent_refresh")]
+#[test_case::test_case(DuringPublication::ConcurrentPolicyChange; "concurrent_policy_change")]
+#[test_case::test_case(DuringPublication::ClaimedPolicyChange; "claimed_policy_change")]
+#[test_case::test_case(DuringPublication::ConcurrentReapply; "concurrent_reapply")]
+#[test_case::test_case(DuringPublication::PublishedSibling; "published_sibling")]
+#[test_case::test_case(DuringPublication::PrewarmFirst; "prewarm_first")]
+#[test_case::test_case(DuringPublication::DifferentBearer; "different_bearer")]
+#[test_case::test_case(DuringPublication::SignedOut; "signed_out")]
+#[test_case::test_case(DuringPublication::PolicyChanged; "policy_changed")]
+#[tokio::test]
+async fn fork_rechecks_worker_after_inventory_failure(change: DuringPublication) {
+    check_worker_publication(change, /*fork_inventory*/ true).await;
+}
+
+async fn check_worker_publication(change: DuringPublication, fork_inventory: bool) {
     let (session, turn) = make_session_and_context_with_config(|config| {
+        if fork_inventory {
+            config
+                .features
+                .set_enabled(codex_features::Feature::ExecutorCapabilityDiscoveryV2, true)
+                .unwrap();
+        }
         config.ephemeral = true;
         config.active_project.trust_level = Some(TrustLevel::Trusted);
         config
@@ -371,6 +418,7 @@ async fn upsert_during_worker_publication(change: DuringPublication) {
     let session = Arc::new(session);
     let turn = Arc::new(turn);
     let worker = Arc::new(Worker::default());
+    worker.discovery_v2.store(fork_inventory, Ordering::SeqCst);
     let id = "selected";
     let _server = worker.register(&session, id).await;
     let mut selections = session.configured_environment_selections().await;
@@ -378,10 +426,51 @@ async fn upsert_during_worker_publication(change: DuringPublication) {
         environment_id: id.into(),
         ..selections[0].clone()
     });
+    let sibling = Arc::new(Worker::default());
+    let _sibling_server = if change == DuringPublication::PublishedSibling {
+        sibling.discovery_v2.store(true, Ordering::SeqCst);
+        // Only the selected worker should fail the first inventory request.
+        sibling.inventory_reads.store(1, Ordering::SeqCst);
+        selections.push(TurnEnvironmentSelection {
+            environment_id: "sibling".into(),
+            ..selections[0].clone()
+        });
+        Some(sibling.register(&session, "sibling").await)
+    } else {
+        None
+    };
+    let requests = selections
+        .iter()
+        .cloned()
+        .map(TurnEnvironmentSelection::into_request)
+        .collect::<Vec<_>>();
     let finish = begin_selected_turn(&session, &turn, &mut selections, /*cold_resume*/ false).await;
+    if fork_inventory {
+        let environments = &session.services.turn_environments;
+        let mut snapshot = environments.inherited_snapshot_now();
+        snapshot.retain_fork_selections(&requests);
+        let inherited = snapshot.child_default_secondaries(&environments.environment_manager());
+        assert_eq!(inherited.len(), selections.len() - 1);
+        assert!(inherited[0].owns_deferred_selection(&selections[1]));
+        environments
+            .begin_default_secondary_admissions_for_owner(
+                session.services.auth_manager.auth_owner(),
+                &selections,
+                &inherited,
+            )
+            .expect("fork eligibility");
+    }
     let cancelled = CancellationToken::new();
     let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
-    let step = capture().await.unwrap();
+    let mut step = capture().await.unwrap();
+    if change == DuringPublication::PublishedSibling {
+        let verified = request(&session, &turn, &step, "sibling")
+            .await
+            .unwrap_err();
+        assert!(verified.contains("is verified. The command was not run"));
+        step = capture().await.unwrap();
+        assert!(step.environments.resolve_env(Some("sibling")).is_ok());
+    }
     let message = request(&session, &turn, &step, id).await.unwrap_err();
     assert!(
         message.contains("is verified. The command was not run"),
@@ -390,43 +479,96 @@ async fn upsert_during_worker_publication(change: DuringPublication) {
     let environments = &session.services.turn_environments;
     let initial = environments.snapshot_now();
     let old = initial.resolve_env(Some(id)).unwrap();
-    worker.hold_config_read.store(true, Ordering::SeqCst);
+    worker
+        .hold_config_read
+        .store(!fork_inventory, Ordering::SeqCst);
     let publication = capture();
     tokio::pin!(publication);
-    tokio::select! {
-        _ = worker.reading.notified() => {}
-        _ = &mut publication => panic!("worker publication skipped the config read"),
+    let refresh = session.refresh_mcp_if_dirty();
+    tokio::pin!(refresh);
+    if change == DuringPublication::PrewarmFirst {
+        tokio::select! {
+            _ = worker.reading.notified() => {}
+            _ = &mut refresh => panic!("prewarm skipped discovery"),
+        }
+        assert!(futures::poll!(publication.as_mut()).is_pending());
+    } else {
+        tokio::select! {
+            _ = worker.reading.notified() => {}
+            _ = &mut publication => panic!("worker publication skipped discovery"),
+        }
     }
     let bearer = if change == DuringPublication::DifferentBearer {
         "Bearer changed"
     } else {
         "Bearer test"
     };
-    worker.upsert(&session, id, bearer);
-    assert!(old.environment().check_connected_view().is_err());
-    environments
-        .environment_manager()
-        .get_environment(id)
-        .unwrap()
-        .force_info()
-        .await
-        .unwrap();
+    if fork_inventory {
+        assert_eq!(worker.inventory_reads.load(Ordering::SeqCst), 1);
+    }
+    if !fork_inventory || change == DuringPublication::DifferentBearer {
+        worker.upsert(&session, id, bearer);
+        assert!(old.environment().check_connected_view().is_err());
+        environments
+            .environment_manager()
+            .get_environment(id)
+            .unwrap()
+            .force_info()
+            .await
+            .unwrap();
+    }
     if change == DuringPublication::SignedOut {
         let auth = &session.services.auth_manager;
         let owner = auth.auth_owner();
         auth.restrict_auth_modes(Vec::new()).unwrap();
         auth.reload().await;
         assert!(!owner.is_current());
-    } else if change == DuringPublication::PolicyChanged {
+    } else if matches!(
+        change,
+        DuringPublication::PolicyChanged | DuringPublication::ClaimedPolicyChange
+    ) {
         session.mark_mcp_runtime_dirty(crate::McpRefreshReason::McpConfigReloaded);
     }
-    worker.resume_read.notify_one();
-    let step = publication.await.unwrap();
+    let step = if change == DuringPublication::PrewarmFirst {
+        worker.resume_read.notify_one();
+        let ((), step) = tokio::join!(biased; refresh, publication);
+        step.unwrap()
+    } else if matches!(
+        change,
+        DuringPublication::ConcurrentRefresh
+            | DuringPublication::ConcurrentPolicyChange
+            | DuringPublication::ClaimedPolicyChange
+            | DuringPublication::ConcurrentReapply
+            | DuringPublication::PublishedSibling
+    ) {
+        // Prewarm can claim the pending refresh and wait on the same inventory
+        // as the next model step. Make the step observe the failure first.
+        assert!(futures::poll!(refresh.as_mut()).is_pending());
+        assert!(!session.mcp_refresh.is_pending());
+        if change == DuringPublication::ConcurrentPolicyChange {
+            session.mark_mcp_runtime_dirty(crate::McpRefreshReason::McpConfigReloaded);
+        } else if change == DuringPublication::ConcurrentReapply {
+            session.mark_mcp_runtime_dirty(crate::McpRefreshReason::UserConfigReapplied);
+        }
+        worker.resume_read.notify_one();
+        let (step, ()) = tokio::join!(biased; publication, refresh);
+        step.unwrap()
+    } else {
+        worker.resume_read.notify_one();
+        publication.await.unwrap()
+    };
     assert!(old.environment().check_connected_view().is_err());
     assert!(environments.snapshot_now().resolve_env(Some(id)).is_err());
     let retry = request(&session, &turn, &step, id).await.unwrap_err();
     assert_eq!(worker.starts.load(Ordering::SeqCst), 0);
-    if change == DuringPublication::Identical {
+    if matches!(
+        change,
+        DuringPublication::Identical
+            | DuringPublication::ConcurrentRefresh
+            | DuringPublication::ConcurrentReapply
+            | DuringPublication::PublishedSibling
+            | DuringPublication::PrewarmFirst
+    ) {
         assert!(
             retry.contains("is verified. The command was not run"),
             "{retry}"
@@ -434,12 +576,132 @@ async fn upsert_during_worker_publication(change: DuringPublication) {
         let step = capture().await.unwrap();
         let instructions = step.loaded_agents_md.as_ref().unwrap().text();
         assert_eq!(instructions.matches("instructions for selected").count(), 1);
-        assert!(instructions.contains("instructions for selected on connection 1"));
+        if fork_inventory {
+            assert!(instructions.contains("connection 0 revised"));
+            assert_eq!(worker.inventory_reads.load(Ordering::SeqCst), 2);
+        } else {
+            assert!(instructions.contains("instructions for selected on connection 1"));
+        }
         request(&session, &turn, &step, id).await.unwrap();
         assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
+        if change == DuringPublication::PublishedSibling {
+            let step = if step.environments.resolve_env(Some("sibling")).is_err() {
+                let retry = request(&session, &turn, &step, "sibling")
+                    .await
+                    .unwrap_err();
+                assert!(
+                    retry.contains("is verified. The command was not run"),
+                    "{retry}"
+                );
+                capture().await.unwrap()
+            } else {
+                step
+            };
+            assert_eq!(sibling.starts.load(Ordering::SeqCst), 0);
+            let instructions = step.loaded_agents_md.as_ref().unwrap().text();
+            assert_eq!(instructions.matches("instructions for sibling").count(), 1);
+            assert_eq!(instructions.matches("instructions for selected").count(), 1);
+            request(&session, &turn, &step, "sibling").await.unwrap();
+            assert_eq!(sibling.starts.load(Ordering::SeqCst), 1);
+            assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
+        }
     } else {
         assert!(retry.contains("was not admitted"), "{retry}");
         assert!(environments.snapshot_now().resolve_env(Some(id)).is_err());
+    }
+    finish.notify_one();
+}
+
+#[test_case::test_case(false; "unchanged")]
+#[test_case::test_case(true; "policy_changed")]
+#[tokio::test]
+async fn two_workers_after_cancelled_prewarm(change_policy: bool) {
+    let (session, turn) = make_session_and_context_with_config(|config| {
+        config.ephemeral = true;
+        config.active_project.trust_level = Some(TrustLevel::Trusted);
+        config
+            .permissions
+            .approval_policy
+            .set(AskForApproval::Never)
+            .unwrap();
+    })
+    .await;
+    let session = Arc::new(session);
+    let turn = Arc::new(turn);
+    let ids = ["first", "second"];
+    let workers = ids.map(|_| Arc::new(Worker::default()));
+    let mut servers = Vec::new();
+    let mut selections = session.configured_environment_selections().await;
+    for (id, worker) in ids.into_iter().zip(&workers) {
+        servers.push(worker.register(&session, id).await);
+        selections.push(TurnEnvironmentSelection {
+            environment_id: id.into(),
+            ..selections[0].clone()
+        });
+    }
+    let finish = begin_selected_turn(&session, &turn, &mut selections, /*cold_resume*/ false).await;
+    let cancelled = CancellationToken::new();
+    let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
+    let step = capture().await.unwrap();
+    for (id, worker) in ids.into_iter().zip(&workers) {
+        let notice = request(&session, &turn, &step, id).await.unwrap_err();
+        assert!(
+            notice.contains("is verified. The command was not run"),
+            "{notice}"
+        );
+        worker.hold_config_read.store(true, Ordering::SeqCst);
+    }
+    let old = session.services.turn_environments.snapshot_now();
+    let handles = ids.map(|id| old.resolve_env(Some(id)).unwrap());
+    {
+        // Drop the actual refresh while it owns both workers. A synthetic
+        // invalidation alone would not exercise the publication guard.
+        let refresh = session.refresh_mcp_if_dirty();
+        tokio::pin!(refresh);
+        tokio::select! {
+            _ = async { tokio::join!(workers[0].reading.notified(), workers[1].reading.notified()); } => {}
+            _ = &mut refresh => panic!("refresh did not wait for both workers"),
+        }
+        if change_policy {
+            session.mark_mcp_runtime_dirty(crate::McpRefreshReason::McpConfigReloaded);
+        }
+    }
+    for reason in [
+        crate::McpRefreshReason::RequestedWorkerVerified,
+        crate::McpRefreshReason::EnvironmentBindingsChanged,
+        crate::McpRefreshReason::PreviousRefreshUnpublished,
+    ] {
+        assert!(session.mcp_refresh.has_pending_reason(reason), "{reason:?}");
+    }
+    for (handle, worker) in handles.into_iter().zip(&workers) {
+        assert!(handle.environment().check_connected_view().is_err());
+        worker.resume_read.notify_one();
+    }
+    let step = capture().await.unwrap();
+    for (id, worker) in ids.into_iter().zip(&workers) {
+        assert!(step.environments.resolve_env(Some(id)).is_err());
+        let notice = request(&session, &turn, &step, id).await.unwrap_err();
+        let expected = if change_policy {
+            "was not admitted"
+        } else {
+            "is verified. The command was not run"
+        };
+        assert!(notice.contains(expected), "{notice}");
+        assert_eq!(worker.starts.load(Ordering::SeqCst), 0);
+    }
+    if !change_policy {
+        let step = capture().await.unwrap();
+        let instructions = step.loaded_agents_md.as_ref().unwrap().text();
+        for (id, worker) in ids.into_iter().zip(&workers) {
+            assert_eq!(
+                instructions
+                    .matches(&format!("instructions for {id}"))
+                    .count(),
+                1
+            );
+            request(&session, &turn, &step, id).await.unwrap();
+            assert_eq!(worker.starts.load(Ordering::SeqCst), 1);
+        }
     }
     finish.notify_one();
 }

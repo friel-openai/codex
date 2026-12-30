@@ -474,6 +474,46 @@ pub(crate) struct DefaultSecondaryAdmissions {
     pending: Vec<InheritedDefaultSecondary>,
 }
 
+impl DefaultSecondaryAdmissions {
+    fn requested_secondary(
+        &self,
+        state: &ThreadEnvironmentsState,
+        rejection: &TurnEnvironmentSelection,
+    ) -> Result<&Arc<InitialDefaultSecondary>, OnDemandFailure> {
+        let mut reason = "No saved worker request matches this selection.";
+        for admission in &self.secondaries {
+            let Some(attempt) = &admission.initial_recovery else {
+                continue;
+            };
+            if attempt.original.rejection != *rejection {
+                continue;
+            }
+            if admission.matches_initial_rejection(state) {
+                return Ok(&attempt.original);
+            }
+            reason = if attempt.authority.is_cancelled() {
+                "The worker's verification authority was revoked."
+            } else if attempt.revoked.is_cancelled() {
+                "The earlier worker verification is no longer valid."
+            } else {
+                "The worker selection or its configuration changed."
+            };
+        }
+        for pending in &self.pending {
+            if pending.original.rejection != *rejection {
+                continue;
+            }
+            if !pending.authority.is_cancelled()
+                && matches_initial_rejection(state, &pending.selection, &pending.original)
+            {
+                return Ok(&pending.original);
+            }
+            reason = "The pending worker selection is no longer current.";
+        }
+        Err(OnDemandFailure::Ineligible(reason))
+    }
+}
+
 /// Server-owned eligibility for a secondary selected by ordinary local conversation.
 #[derive(Clone)]
 pub(crate) enum DefaultSecondaryEnvironment {
@@ -835,7 +875,7 @@ enum SecondaryVerificationFailure {
 /// Reason the requested worker was not verified. Never retain backend error text.
 #[derive(Debug)]
 pub(crate) enum OnDemandFailure {
-    Ineligible,
+    Ineligible(&'static str),
     RegistrationChanged,
     InstructionIo(std::io::ErrorKind),
     Incomplete,
@@ -900,6 +940,8 @@ pub(crate) struct InitialTurnEnvironmentRecovery {
     rejection: TurnEnvironmentSelection,
     revoked: CancellationToken,
     requires_empty_mcp: bool,
+    // A failed discovery can retire this view while prewarm still owns its publication.
+    retired_for_retry: AtomicBool,
     // Only the first successful publication may reuse unrelated workers' empty-config evidence.
     reuse_unrelated_mcp_pending: AtomicBool,
 }
@@ -916,6 +958,7 @@ impl InitialTurnEnvironmentRecovery {
             rejection,
             revoked,
             requires_empty_mcp: true,
+            retired_for_retry: AtomicBool::new(false),
             reuse_unrelated_mcp_pending: AtomicBool::new(true),
         })
     }
@@ -927,6 +970,10 @@ impl InitialTurnEnvironmentRecovery {
     pub(crate) fn revoke_authority(&self) {
         self.authority.cancel();
         self.revoke();
+    }
+
+    pub(crate) fn retired_for_retry(&self) -> bool {
+        self.retired_for_retry.load(Ordering::Acquire) && self.turn.is_current()
     }
 
     pub(crate) fn revoke(&self) {
@@ -2792,6 +2839,9 @@ impl ThreadEnvironments {
                         && self.can_retry_worker_discovery(&state, &admissions.turn, admission)
                 })
             });
+        if eligible.is_some() {
+            recovery.retired_for_retry.store(true, Ordering::Release);
+        }
         recovery.revoke();
         if let Some(index) = eligible {
             let admission = &mut state
@@ -2848,40 +2898,19 @@ impl ThreadEnvironments {
         cancelled: &CancellationToken,
     ) -> Result<OnDemandGrantGuard, OnDemandFailure> {
         let deadline = Instant::now() + ON_DEMAND_SECONDARY_DISCOVERY_BUDGET;
-        let candidate = {
-            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            self.retry_rolled_back_grant(&mut state, rejection, turn_id);
-            state
-                .default_secondary_admissions
-                .as_ref()
-                .filter(|admissions| admissions.turn.is_current())
-                .and_then(|admissions| {
-                    admissions
-                        .secondaries
-                        .iter()
-                        .find_map(|admission| {
-                            let attempt = admission.initial_recovery.as_ref()?;
-                            (attempt.original.rejection == *rejection
-                                && admission.matches_initial_rejection(&state))
-                            .then(|| (Arc::clone(&admissions.turn), Arc::clone(&attempt.original)))
-                        })
-                        .or_else(|| {
-                            admissions.pending.iter().find_map(|pending| {
-                                (pending.original.rejection == *rejection
-                                    && !pending.authority.is_cancelled()
-                                    && matches_initial_rejection(
-                                        &state,
-                                        &pending.selection,
-                                        &pending.original,
-                                    ))
-                                .then(|| {
-                                    (Arc::clone(&admissions.turn), Arc::clone(&pending.original))
-                                })
-                            })
-                        })
-                })
-        };
-        let (turn, original) = candidate.ok_or(OnDemandFailure::Ineligible)?;
+        let (turn, original) =
+            {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                self.retry_rolled_back_grant(&mut state, rejection, turn_id);
+                let admissions = state.default_secondary_admissions.as_ref().ok_or(
+                    OnDemandFailure::Ineligible("This turn has no deferred workers."),
+                )?;
+                if !admissions.turn.is_current() {
+                    return Err(OnDemandFailure::Ineligible("The account changed."));
+                }
+                let original = admissions.requested_secondary(&state, rejection)?;
+                (Arc::clone(&admissions.turn), Arc::clone(original))
+            };
         // Never follow a second upsert while queued behind another verification.
         let requested_registration = original.verified_worker.get().and_then(|_| {
             self.environment_manager
@@ -3139,6 +3168,7 @@ impl ThreadEnvironments {
             rejection: original.rejection.clone(),
             revoked: revoked.clone(),
             requires_empty_mcp: !original.permits_execution(),
+            retired_for_retry: AtomicBool::new(false),
             reuse_unrelated_mcp_pending: AtomicBool::new(true),
         }));
         if original.permits_execution() {
@@ -3264,6 +3294,7 @@ impl ThreadEnvironments {
                                 rejection: attempt.original.rejection.clone(),
                                 revoked: attempt.revoked.clone(),
                                 requires_empty_mcp: false,
+                                retired_for_retry: AtomicBool::new(false),
                                 reuse_unrelated_mcp_pending: AtomicBool::new(false),
                             }));
                         environment

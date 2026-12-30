@@ -24,6 +24,24 @@ fn login_with_reapplied_config_still_reloads_workers() {
 
 #[test]
 fn directory_updates_cannot_erase_concurrent_mcp_refusals() {
+    let inventory = McpRefresh::new();
+    inventory.invalidate(McpRefreshReason::ExecutorCapabilityInventoryChanged);
+    assert!(inventory.blocks_workspace_recheck());
+    assert!(inventory.permits_inventory_retry());
+    assert!(!inventory.permits_worker_retry(true));
+    inventory.invalidate(McpRefreshReason::UserConfigReapplied);
+    assert!(inventory.permits_inventory_retry());
+    inventory.invalidate(McpRefreshReason::McpConfigReloaded);
+    assert!(!inventory.permits_inventory_retry());
+    let mut claim = inventory.claim(ThreadId::new()).unwrap();
+    assert!(!inventory.is_pending());
+    assert!(!inventory.permits_worker_retry(true));
+    inventory.invalidate(McpRefreshReason::ExecutorCapabilityInventoryChanged);
+    assert!(!inventory.permits_inventory_retry());
+    claim.mark_published();
+    drop(claim);
+    assert!(inventory.permits_inventory_retry());
+
     let refresh = McpRefresh::new();
     refresh.invalidate(McpRefreshReason::CurrentEnvironmentsChanged);
     refresh.invalidate(McpRefreshReason::EnvironmentBindingsChanged);
@@ -74,6 +92,31 @@ fn unchanged_user_reload_preserves_only_fresh_worker_verification() {
 
 #[test]
 fn worker_verification_never_masks_a_pending_policy_change() {
+    for (extra, retry) in [
+        (None, true),
+        (Some(McpRefreshReason::McpConfigReloaded), false),
+        (Some(McpRefreshReason::CurrentEnvironmentsChanged), false),
+        (Some(McpRefreshReason::PreviousRefreshUnpublished), false),
+        (Some(McpRefreshReason::AccountLoggedOut), false),
+    ] {
+        let refresh = McpRefresh::new();
+        refresh.invalidate(McpRefreshReason::RequestedWorkerVerified);
+        refresh.invalidate(McpRefreshReason::EnvironmentBindingsChanged);
+        refresh.invalidate(McpRefreshReason::ExecutorCapabilityInventoryChanged);
+        if let Some(reason) = extra {
+            refresh.invalidate(reason);
+        }
+        assert!(!refresh.permits_worker_retry(true));
+        let claim = refresh.claim(ThreadId::new()).unwrap();
+        assert_eq!(refresh.permits_worker_retry(true), retry);
+        refresh.invalidate(McpRefreshReason::ExecutorCapabilityInventoryChanged);
+        assert!(!refresh.permits_worker_retry(true));
+        refresh.invalidate(McpRefreshReason::EnvironmentBindingsChanged);
+        assert!(!refresh.permits_worker_retry(true));
+        drop(claim);
+        assert!(!refresh.permits_worker_retry(true));
+    }
+
     let refresh = McpRefresh::new();
     refresh.invalidate(McpRefreshReason::RequestedWorkerVerified);
     assert!(refresh.permits_worker_retry(/*interrupted*/ false));

@@ -122,6 +122,7 @@ impl Session {
         );
         let mut snapshots = Vec::new();
         let mut skipped_incompatible_executor = false;
+        let owner = self.services.auth_manager.auth_owner();
         for selected in environments.turn_environments() {
             if !selected.environment().is_remote() {
                 continue;
@@ -167,7 +168,7 @@ impl Session {
                 && skill_turn.is_none()
                 && let Some(recovery) = recovery
             {
-                recovery.revoke();
+                self.revoke_executor_discovery(recovery, &owner);
             }
             snapshots.push(ExecutorCapabilityDiscoveryV2Snapshot {
                 environment_id: environment_id.clone(),

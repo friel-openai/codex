@@ -466,6 +466,7 @@ impl Session {
                 && same_worker_inputs(
                     &state.session_configuration.original_config_do_not_use,
                     &config,
+                    scope,
                 );
             state.session_configuration.original_config_do_not_use = Arc::clone(&config);
             state.guardian_config_snapshots.clear();
@@ -509,7 +510,7 @@ impl Session {
 
 /// Equality permits a new verification request, never use of the old grant.
 /// The executor must still re-read its instructions and own MCP catalog.
-fn same_worker_inputs(current: &Config, next: &Config) -> bool {
+fn same_worker_inputs(current: &Config, next: &Config, scope: RuntimeConfigRefresh) -> bool {
     let before = &current.config_layer_stack;
     let after = &next.config_layer_stack;
     let same_policy = match (before.cloud_config_binding(), after.cloud_config_binding()) {
@@ -528,5 +529,30 @@ fn same_worker_inputs(current: &Config, next: &Config) -> bool {
         && current.runtime_feature_defaults == next.runtime_feature_defaults
         && before.requirements() == after.requirements()
         && before.requirements_toml() == after.requirements_toml()
-        && before.effective_config() == after.effective_config()
+        && worker_config(before.effective_config(), scope)
+            == worker_config(after.effective_config(), scope)
+}
+
+fn worker_config(mut config: toml::Value, scope: RuntimeConfigRefresh) -> toml::Value {
+    // A user reload can change the display while a worker is reading its
+    // configuration. Keep the rest of [tui], including host selection.
+    if matches!(scope, RuntimeConfigRefresh::User)
+        && let Some(root) = config.as_table_mut()
+        && let Some(tui) = root.get_mut("tui").and_then(toml::Value::as_table_mut)
+    {
+        for key in [
+            "animations",
+            "show_tooltips",
+            "show_server_version_notice",
+            "status_line_use_colors",
+        ] {
+            if tui.get(key).is_some_and(toml::Value::is_bool) {
+                tui.remove(key);
+            }
+        }
+        if tui.is_empty() {
+            root.remove("tui");
+        }
+    }
+    config
 }
