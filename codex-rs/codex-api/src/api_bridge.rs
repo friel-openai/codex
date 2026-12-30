@@ -2,6 +2,7 @@ use crate::TransportError;
 use crate::error::ApiError;
 use crate::error::STRONG_SESSION_GUIDANCE;
 use crate::error::STRONG_SESSION_REQUIRED;
+use crate::error::is_request_configuration_unavailable;
 use crate::error::parse_terminal_provider_error;
 use crate::rate_limits::parse_promo_message;
 use crate::rate_limits::parse_rate_limit_for_limit;
@@ -41,6 +42,7 @@ pub fn map_api_error(err: ApiError) -> CodexErr {
         | ApiError::QuotaExceeded
         | ApiError::UsageNotIncluded
         | ApiError::SessionBudgetExceeded
+        | ApiError::UsageLimitReached(_)
         | ApiError::FlexUnavailable
         | ApiError::RateLimit(_)
         | ApiError::InvalidRequest { .. }
@@ -51,6 +53,7 @@ pub fn map_api_error(err: ApiError) -> CodexErr {
         | ApiError::InvalidPrompt { .. }
         | ApiError::InferenceHookDenied { .. }
         | ApiError::ContentPolicyViolation { .. }
+        | ApiError::ModelUnavailable { .. }
         | ApiError::CyberPolicy { .. }
         | ApiError::BioPolicy { .. }
         | ApiError::MisalignmentPolicyViolation { .. } => None,
@@ -71,6 +74,7 @@ fn map_api_error_details(err: ApiError) -> CodexErr {
         ApiError::QuotaExceeded => CodexErr::QuotaExceeded,
         ApiError::UsageNotIncluded => CodexErr::UsageNotIncluded,
         ApiError::SessionBudgetExceeded => CodexErr::SessionBudgetExceeded,
+        ApiError::UsageLimitReached(error) => CodexErr::UsageLimitReached(error),
         ApiError::Retryable { message, .. } => CodexErr::Stream(message),
         ApiError::RateLimitExceeded { message, .. } => {
             CodexErr::new(CodexErrorDetails::RateLimitExceeded(message))
@@ -126,6 +130,7 @@ fn map_api_error_details(err: ApiError) -> CodexErr {
         ApiError::ContentPolicyViolation { message, status } => {
             CodexErrorDetails::ContentPolicyViolation { message, status }.into()
         }
+        ApiError::ModelUnavailable { message } => CodexErr::ModelUnavailable(message),
         ApiError::CyberPolicy { message } => {
             CodexErr::new(CodexErrorDetails::CyberPolicy { message })
         }
@@ -174,71 +179,7 @@ fn map_api_error_details(err: ApiError) -> CodexErr {
                     }
                 }
 
-                if (status == http::StatusCode::BAD_REQUEST
-                    || status == http::StatusCode::FORBIDDEN)
-                    && let Some(error) = provider_error
-                    && error.get("code").and_then(Value::as_str)
-                        == Some(MISALIGNMENT_POLICY_VIOLATION_ERROR_CODE)
-                {
-                    let message = error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .filter(|message| !message.trim().is_empty())
-                        .map(str::to_string)
-                        .unwrap_or_else(|| {
-                            MISALIGNMENT_POLICY_VIOLATION_FALLBACK_MESSAGE.to_string()
-                        });
-                    return CodexErr::new(CodexErrorDetails::MisalignmentPolicyViolation {
-                        message,
-                        misalignment: error.get("misalignment").cloned().and_then(|details| {
-                            serde_json::from_value::<MisalignmentErrorDetails>(details).ok()
-                        }),
-                    });
-                }
-
-                if status == http::StatusCode::BAD_REQUEST {
-                    if let Some(error) = provider_error
-                        && let Some(
-                            code @ (CYBER_POLICY_ERROR_CODE
-                            | BIO_POLICY_ERROR_CODE
-                            | INVALID_PROMPT_ERROR_CODE),
-                        ) = error.get("code").and_then(Value::as_str)
-                    {
-                        let fallback_message = if code == BIO_POLICY_ERROR_CODE {
-                            BIO_POLICY_FALLBACK_MESSAGE
-                        } else if code == INVALID_PROMPT_ERROR_CODE {
-                            INVALID_PROMPT_FALLBACK_MESSAGE
-                        } else {
-                            CYBER_POLICY_FALLBACK_MESSAGE
-                        };
-                        let message = error
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .filter(|message| !message.trim().is_empty())
-                            .map(str::to_string)
-                            .unwrap_or_else(|| fallback_message.to_string());
-                        if code == BIO_POLICY_ERROR_CODE {
-                            CodexErr::new(CodexErrorDetails::BioPolicy { message })
-                        } else if code == INVALID_PROMPT_ERROR_CODE {
-                            CodexErr::new(CodexErrorDetails::InvalidPrompt { message })
-                        } else {
-                            CodexErr::new(CodexErrorDetails::CyberPolicy { message })
-                        }
-                    } else if body_text
-                        .contains("The image data you provided does not represent a valid image")
-                    {
-                        CodexErr::InvalidImageRequest()
-                    } else {
-                        let subreason = provider_error.and_then(|error| {
-                            (error.get("type")?.as_str()? == "invalid_request_error"
-                                && error.get("code")?.as_str()? == "unsupported_value")
-                                .then_some(CodexErrorSubreason::UnsupportedValue)
-                        });
-                        CodexErr::InvalidRequest(body_text).with_subreason(subreason)
-                    }
-                } else if status == http::StatusCode::INTERNAL_SERVER_ERROR {
-                    CodexErr::InternalServerError
-                } else if status == http::StatusCode::TOO_MANY_REQUESTS {
+                if status == http::StatusCode::TOO_MANY_REQUESTS {
                     let code = provider_error.and_then(|error| error.get("code")?.as_str());
                     if let Some(error) = provider_error {
                         let error_type = error.get("type").and_then(Value::as_str);
@@ -305,7 +246,7 @@ fn map_api_error_details(err: ApiError) -> CodexErr {
 
                     let subreason = (code == Some("route_rate_limit_exceeded"))
                         .then_some(CodexErrorSubreason::RouteRateLimitExceeded);
-                    CodexErr::RetryLimit(RetryLimitReachedError {
+                    return CodexErr::RetryLimit(RetryLimitReachedError {
                         status,
                         request_id: response_headers
                             .and_then(|headers| {
@@ -313,7 +254,82 @@ fn map_api_error_details(err: ApiError) -> CodexErr {
                             })
                             .map(str::to_owned),
                     })
-                    .with_subreason(subreason)
+                    .with_subreason(subreason);
+                }
+
+                if (status == http::StatusCode::BAD_REQUEST
+                    || status == http::StatusCode::FORBIDDEN)
+                    && let Some(error) = provider_error
+                    && error.get("code").and_then(Value::as_str)
+                        == Some(MISALIGNMENT_POLICY_VIOLATION_ERROR_CODE)
+                {
+                    let message = error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .filter(|message| !message.trim().is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| {
+                            MISALIGNMENT_POLICY_VIOLATION_FALLBACK_MESSAGE.to_string()
+                        });
+                    return CodexErr::new(CodexErrorDetails::MisalignmentPolicyViolation {
+                        message,
+                        misalignment: error.get("misalignment").cloned().and_then(|details| {
+                            serde_json::from_value::<MisalignmentErrorDetails>(details).ok()
+                        }),
+                    });
+                }
+
+                if status == http::StatusCode::BAD_REQUEST
+                    && let Some(error) = provider_error
+                    && let Some(
+                        code @ (CYBER_POLICY_ERROR_CODE
+                        | BIO_POLICY_ERROR_CODE
+                        | INVALID_PROMPT_ERROR_CODE),
+                    ) = error.get("code").and_then(Value::as_str)
+                {
+                    let fallback_message = if code == BIO_POLICY_ERROR_CODE {
+                        BIO_POLICY_FALLBACK_MESSAGE
+                    } else if code == INVALID_PROMPT_ERROR_CODE {
+                        INVALID_PROMPT_FALLBACK_MESSAGE
+                    } else {
+                        CYBER_POLICY_FALLBACK_MESSAGE
+                    };
+                    let message = error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .filter(|message| !message.trim().is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| fallback_message.to_string());
+                    if code == BIO_POLICY_ERROR_CODE {
+                        return CodexErr::new(CodexErrorDetails::BioPolicy { message });
+                    }
+                    if code == INVALID_PROMPT_ERROR_CODE {
+                        return CodexErr::new(CodexErrorDetails::InvalidPrompt { message });
+                    }
+                    return CodexErr::new(CodexErrorDetails::CyberPolicy { message });
+                }
+
+                if let Some(message) =
+                    request_configuration_unavailable_message(&body_text, status.is_client_error())
+                {
+                    return CodexErr::ModelUnavailable(message);
+                }
+
+                if status == http::StatusCode::BAD_REQUEST {
+                    if body_text
+                        .contains("The image data you provided does not represent a valid image")
+                    {
+                        CodexErr::InvalidImageRequest()
+                    } else {
+                        let subreason = provider_error.and_then(|error| {
+                            (error.get("type")?.as_str()? == "invalid_request_error"
+                                && error.get("code")?.as_str()? == "unsupported_value")
+                                .then_some(CodexErrorSubreason::UnsupportedValue)
+                        });
+                        CodexErr::InvalidRequest(body_text).with_subreason(subreason)
+                    }
+                } else if status == http::StatusCode::INTERNAL_SERVER_ERROR {
+                    CodexErr::InternalServerError
                 } else {
                     let mut response = UnexpectedResponseError {
                         status,
@@ -398,6 +414,7 @@ const BIO_POLICY_FALLBACK_MESSAGE: &str = "This content was flagged for possible
 const MISALIGNMENT_POLICY_VIOLATION_ERROR_CODE: &str = "misalignment_policy_violation";
 const MISALIGNMENT_POLICY_VIOLATION_FALLBACK_MESSAGE: &str =
     "This request was blocked due to a misalignment policy violation.";
+const MODEL_UNAVAILABLE_FALLBACK_MESSAGE: &str = "The selected model is unavailable.";
 const CLOUDFLARE_BLOCKED_MESSAGE: &str =
     "Access blocked by Cloudflare. This usually happens when connecting from a restricted region";
 
@@ -414,6 +431,28 @@ fn api_error_user_message(status: http::StatusCode, body: &str) -> Option<String
     } else {
         None
     }
+}
+
+fn request_configuration_unavailable_message(
+    body: &str,
+    allow_parameter_match: bool,
+) -> Option<String> {
+    let parsed = serde_json::from_str::<Value>(body).ok()?;
+    let error = parsed.get("error")?;
+    let code = error.get("code").and_then(Value::as_str);
+    let param = error.get("param").and_then(Value::as_str);
+    if !is_request_configuration_unavailable(code, allow_parameter_match.then_some(param).flatten())
+    {
+        return None;
+    }
+    Some(
+        error
+            .get("message")
+            .and_then(Value::as_str)
+            .filter(|message| !message.trim().is_empty())
+            .unwrap_or(MODEL_UNAVAILABLE_FALLBACK_MESSAGE)
+            .to_string(),
+    )
 }
 
 fn extract_x_error_json_code(headers: &CodexHeaderMap) -> Option<String> {
