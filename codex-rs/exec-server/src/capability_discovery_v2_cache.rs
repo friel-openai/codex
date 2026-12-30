@@ -22,6 +22,7 @@ use crate::ExecServerError;
 use crate::FileSystemSandboxContext;
 
 const MIN_CACHED_DISCOVERY_CONTEXTS: usize = 16;
+const DISCOVERY_LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 const INITIAL_DISCOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_DISCOVERY_RETRY_DELAY: Duration = Duration::from_secs(30);
 
@@ -95,7 +96,18 @@ impl DiscoveryV2CacheEntry {
                         return Err(Arc::clone(&failure.error));
                     }
                 }
-                let result = discover().await;
+                // A session refresh can outlive the interrupted turn and keep the
+                // OnceCell locked. Time out the read, not its individual waiters,
+                // so later turns share the failure and the normal retry cooldown.
+                let result = tokio::time::timeout(DISCOVERY_LOAD_TIMEOUT, discover())
+                    .await
+                    .unwrap_or_else(|_| {
+                        tracing::warn!("executor discovery V2 timed out");
+                        Err(ExecServerError::RpcTimedOut {
+                            method: crate::CAPABILITIES_DISCOVER_V2_METHOD.to_string(),
+                            timeout: DISCOVERY_LOAD_TIMEOUT,
+                        })
+                    });
                 let mut failure_state = self
                     .failure
                     .lock()
