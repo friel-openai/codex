@@ -13,7 +13,7 @@ use serde_json::Value;
 
 const PINNED_RESPONSES_TOOLS: &str =
     include_str!("../fixtures/collaboration_responses_v2_root_b412ff32.json");
-const PINNED_ERROR_WIRE: &str = include_str!("../fixtures/collaboration_error_wire_657a993.json");
+const PINNED_ERROR_WIRE: &str = include_str!("../fixtures/collaboration_error_wire_0174.json");
 const COLLABORATION_NAMESPACE: &str = "collaboration";
 
 fn collaboration_tools(tools: &Value) -> Vec<Value> {
