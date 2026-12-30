@@ -1957,11 +1957,12 @@ async fn prepared_fork_uses_latest_checkpoint_environment_without_source_runtime
         /*interrupt_if_open*/ false,
         (),
     );
-    let manager = ThreadManager::with_models_provider_and_home_for_tests(
+    let manager = ThreadManager::with_models_provider_home_and_state_for_tests(
         CodexAuth::from_api_key("dummy"),
         config.model_provider.clone(),
         config.codex_home.to_path_buf(),
         Arc::new(codex_exec_server::EnvironmentManager::default_for_tests()),
+        init_state_db(&config).await,
     );
 
     let mut options = StartThreadOptions::new(config);

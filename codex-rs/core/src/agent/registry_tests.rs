@@ -573,6 +573,73 @@ fn lifecycle_survives_reregistering_thread_identity() {
 }
 
 #[test]
+fn transferred_rollout_owner_requires_the_exact_live_registration() {
+    let registry = Arc::new(AgentRegistry::default());
+    let worker = ThreadId::new();
+    let owner = RolloutOwner {
+        session_id: ThreadId::new().into(),
+        parent_thread_id: Some(ThreadId::new()),
+    };
+    let former = RolloutOwner {
+        session_id: ThreadId::new().into(),
+        parent_thread_id: None,
+    };
+    let transfer = TransferredRollout {
+        registered: owner,
+        original: former,
+    };
+    let lifecycle = Arc::new(AgentLifecycle::default());
+    let register = |transfer| {
+        registry
+            .reserve_spawn_slot(/*max_threads*/ None)
+            .expect("slot available")
+            .commit_with_transfer(agent_metadata(worker), Arc::clone(&lifecycle), transfer);
+    };
+    register(Some(transfer));
+    let saved = registry.check_rollout_owner(worker, owner, former).unwrap();
+    assert_eq!(saved, Some(transfer));
+    assert!(registry.check_rollout_owner(worker, owner, owner).is_ok());
+    let changed_parent = RolloutOwner {
+        parent_thread_id: Some(ThreadId::new()),
+        ..owner
+    };
+    for (worker, registered, original) in [
+        (ThreadId::new(), owner, former),
+        (worker, changed_parent, former),
+        (worker, owner, changed_parent),
+        (worker, former, former),
+        (
+            worker,
+            owner,
+            RolloutOwner {
+                parent_thread_id: owner.parent_thread_id,
+                ..former
+            },
+        ),
+    ] {
+        assert!(
+            registry
+                .check_rollout_owner(worker, registered, original)
+                .is_err()
+        );
+    }
+    registry.release_spawned_thread(worker);
+    register(None);
+    assert!(registry.check_rollout_owner(worker, owner, former).is_err());
+    assert!(
+        registry
+            .check_rollout_owner(worker, owner, changed_parent)
+            .is_err()
+    );
+    registry.release_spawned_thread(worker);
+    register(saved);
+    assert_eq!(
+        registry.check_rollout_owner(worker, owner, former).unwrap(),
+        saved
+    );
+}
+
+#[test]
 fn transferred_lifecycle_preserves_completion_watcher_registration() {
     let original_registry = Arc::new(AgentRegistry::default());
     let destination_registry = Arc::new(AgentRegistry::default());

@@ -194,7 +194,9 @@ impl LocalAgentControl {
                     Arc::downgrade(&state),
                     self.runtime.thread_id_generator.clone(),
                     original_config.rollout_budget.clone(),
-                );
+                )
+                .runtime
+                .control(thread_id.into());
                 (
                     OriginalRoot {
                         control: original_control,
@@ -500,7 +502,9 @@ impl LocalAgentControl {
             Arc::downgrade(&state),
             self.runtime.thread_id_generator.clone(),
             config.rollout_budget.clone(),
-        );
+        )
+        .runtime
+        .control(thread_id.into());
         let tree = self
             .snapshot_idle_owned_descendants(thread_id, &original_source, &config)
             .await?;

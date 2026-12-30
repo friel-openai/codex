@@ -3,6 +3,7 @@ use crate::agents_md_manager::SessionInstructions;
 use crate::config::Config;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use codex_protocol::AgentPath;
+use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
 use codex_protocol::error::AgentErrorContext;
 use codex_protocol::error::CodexErr;
@@ -58,6 +59,8 @@ pub(crate) struct EvictedEnvironments {
 /// Runtime state that survives unloading or changing an agent's registered path.
 struct RegisteredAgent {
     path: String,
+    /// Transfer authority belongs to this registry, not the shared transition lock.
+    transferred_rollout: Option<TransferredRollout>,
     /// Serializes loaded/cold transitions without exposing runtime state in public metadata.
     lifecycle: Arc<AgentLifecycle>,
     evicted_environments: Option<EvictedEnvironments>,
@@ -71,6 +74,7 @@ impl RegisteredAgent {
     fn new(path: String) -> Self {
         Self {
             path,
+            transferred_rollout: None,
             lifecycle: Arc::new(AgentLifecycle::default()),
             evicted_environments: None,
             evicted_ephemeral: None,
@@ -96,9 +100,51 @@ pub(crate) struct AgentLifecycle {
     completion_watcher_finished: Notify,
 }
 
+/// A session and immediate parent must both match before history can be normalized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RolloutOwner {
+    pub(super) session_id: SessionId,
+    pub(super) parent_thread_id: Option<ThreadId>,
+}
+
+/// Binds an immutable rollout owner to one transferred registration, not a stored graph edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TransferredRollout {
+    pub(super) registered: RolloutOwner,
+    pub(super) original: RolloutOwner,
+}
+
 /// Clears the active-watcher marker even when the watcher exits through an error path.
 pub(crate) struct CompletionWatcherRegistration {
     lifecycle: Arc<AgentLifecycle>,
+}
+
+impl AgentRegistry {
+    pub(super) fn check_rollout_owner(
+        &self,
+        thread_id: ThreadId,
+        registered: RolloutOwner,
+        original: RolloutOwner,
+    ) -> Result<Option<TransferredRollout>> {
+        let transfer = self
+            .active_agents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .thread_paths
+            .get(&thread_id)
+            .and_then(|agent| agent.transferred_rollout);
+        if transfer.is_some_and(|prior| prior.registered != registered)
+            || (registered != original
+                && transfer
+                    != Some(TransferredRollout {
+                        registered,
+                        original,
+                    }))
+        {
+            return Err(CodexErr::ThreadNotFound(thread_id));
+        }
+        Ok(transfer)
+    }
 }
 
 impl AgentLifecycle {
@@ -526,13 +572,18 @@ impl AgentRegistry {
     }
 
     fn register_spawned_thread(&self, agent_metadata: AgentMetadata) {
-        self.register_spawned_thread_with_lifecycle(agent_metadata, /*lifecycle*/ None);
+        self.register_spawned_thread_with_lifecycle(
+            agent_metadata,
+            /*lifecycle*/ None,
+            /*transfer*/ None,
+        );
     }
 
     fn register_spawned_thread_with_lifecycle(
         &self,
         agent_metadata: AgentMetadata,
         lifecycle: Option<Arc<AgentLifecycle>>,
+        transfer: Option<TransferredRollout>,
     ) {
         let Some(thread_id) = agent_metadata.agent_id else {
             return;
@@ -553,11 +604,13 @@ impl AgentRegistry {
             Entry::Occupied(mut entry) => {
                 if let Some(lifecycle) = lifecycle {
                     entry.get_mut().lifecycle = lifecycle;
+                    entry.get_mut().transferred_rollout = transfer;
                 }
                 Some(std::mem::replace(&mut entry.get_mut().path, key.clone()))
             }
             Entry::Vacant(entry) => {
                 let mut agent = RegisteredAgent::new(key.clone());
+                agent.transferred_rollout = transfer;
                 if let Some(lifecycle) = lifecycle {
                     agent.lifecycle = lifecycle;
                 }
@@ -711,14 +764,26 @@ impl SpawnReservation {
 
     /// Publishes transferred metadata with the original lock before other callers can find it.
     pub(crate) fn commit_with_lifecycle(
-        mut self,
+        self,
         agent_metadata: AgentMetadata,
         lifecycle: Arc<AgentLifecycle>,
     ) {
+        self.commit_with_transfer(agent_metadata, lifecycle, /*transfer*/ None);
+    }
+
+    pub(super) fn commit_with_transfer(
+        mut self,
+        agent_metadata: AgentMetadata,
+        lifecycle: Arc<AgentLifecycle>,
+        transfer: Option<TransferredRollout>,
+    ) {
         self.reserved_agent_nickname = None;
         self.reserved_agent_path = None;
-        self.state
-            .register_spawned_thread_with_lifecycle(agent_metadata, Some(lifecycle));
+        self.state.register_spawned_thread_with_lifecycle(
+            agent_metadata,
+            Some(lifecycle),
+            transfer,
+        );
         self.active = false;
     }
 }
