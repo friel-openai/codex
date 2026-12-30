@@ -408,6 +408,43 @@ async fn saved_restart_settings(path: &Path) -> Result<ThreadSettingsSnapshot> {
         .context("saved child settings")
 }
 
+/// Model a child saved before local-first explicit workers were deferred at startup.
+async fn seed_previously_verified_worker(
+    path: &Path,
+    thread_id: ThreadId,
+    environment_id: &str,
+) -> Result<()> {
+    let mut thread_settings = latest_owned_settings(path, thread_id).await?;
+    let selections = thread_settings
+        .environments
+        .as_mut()
+        .context("selections")?;
+    assert!(!selections.implicit_selection);
+    let worker = selections
+        .environments
+        .iter_mut()
+        .find(|selection| selection.environment_id == environment_id)
+        .context("explicit worker")?;
+    worker.config_source = Default::default();
+    worker.startup_unavailable = false;
+    let (lines, _, errors) = RolloutRecorder::load_rollout_lines(path).await?;
+    assert_eq!(errors, 0);
+    let last = lines.last().context("child rollout")?;
+    let line = codex_rollout::RolloutLine {
+        timestamp: last.timestamp.clone(),
+        ordinal: last.ordinal.map(|ordinal| ordinal + 1),
+        item: RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(
+            ThreadSettingsAppliedEvent {
+                thread_id: Some(thread_id),
+                thread_settings,
+            },
+        )),
+    };
+    let mut file = OpenOptions::new().append(true).open(path)?;
+    writeln!(file, "{}", serde_json::to_string(&line)?)?;
+    Ok(())
+}
+
 fn attach_child_metadata_predecessor(codex_home: &Path, child_path: &Path) -> Result<PathBuf> {
     let mut child = BufReader::new(std::fs::File::open(child_path)?);
     let mut child_header = Vec::new();
@@ -1948,7 +1985,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
             ..Default::default()
         })
         .await?;
-    if held_at_start {
+    if held_at_start && selection_order != 1 {
         timeout(
             DEFAULT_READ_TIMEOUT,
             requests.stalled_metadata_seen.notified(),
@@ -1958,6 +1995,11 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
     }
     let started: ThreadStartResponse =
         timeout(BOUNDED_RESUME_TIMEOUT, app.read_response(start_id)).await??;
+    if held_at_start && selection_order == 1 {
+        // A local-first selection must start without touching the held worker.
+        assert_eq!(requests.metadata_reads.load(Ordering::Relaxed), 0);
+        startup_gate.add_permits(1);
+    }
     let root = started.thread;
     if many_workers {
         assert_eq!(root.environments.as_ref().map(Vec::len), Some(39));
@@ -2758,7 +2800,13 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
             } else {
                 first_output.clone()
             };
-            if restart && phase == "resumed" && !late_registration_denied {
+            let denied_on_resume = late_registration_denied
+                || expected_default_denial
+                || named_parent_then_narrows
+                || named_disjoint_worker
+                || matches!(selection_order, 12 | 13 | 16 | 17 | 20);
+            // A policy denial can precede even the first connection to an on-demand worker.
+            if restart && phase == "resumed" && !denied_on_resume {
                 let connections = requests.connections.load(Ordering::Relaxed);
                 anyhow::ensure!(
                     connections >= 2,
@@ -2832,13 +2880,7 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                 }
                 continue;
             }
-            if phase == "resumed"
-                && (late_registration_denied
-                    || expected_default_denial
-                    || named_parent_then_narrows
-                    || named_disjoint_worker
-                    || matches!(selection_order, 12 | 13 | 16 | 17 | 20))
-            {
+            if phase == "resumed" && denied_on_resume {
                 if failed_required_mcp || healthy_required_mcp {
                     assert_eq!(requests.mcp_starts.load(Ordering::Relaxed), 0);
                     anyhow::ensure!(
@@ -3286,6 +3328,14 @@ async fn native_child_reverifies_inherited_worker_for_code_mode_after_unload(
                 }
                 if slow_workers {
                     stall_workers.store(true, Ordering::Relaxed);
+                }
+                if selection_order == 21 {
+                    seed_previously_verified_worker(
+                        child_path.as_path(),
+                        ThreadId::from_string(&id)?,
+                        REMOTE_ID,
+                    )
+                    .await?;
                 }
                 let (source, unavailable, implicit, order) =
                     saved_restart_worker(child_path.as_path(), REMOTE_ID).await?;
@@ -5065,7 +5115,8 @@ async fn unloading_thread_stops_optional_secondary_retries() -> Result<()> {
 }
 
 const VERIFICATION_INELIGIBLE: &str = "the current selection is not eligible for on-demand verification. No verification was attempted.";
-const REGISTRATION_CHANGED: &str = "the captured worker registration is no longer current. Fresh verification is required.";
+const REGISTRATION_CHANGED: &str =
+    "the captured worker registration is no longer current. Fresh verification is required.";
 const VERIFICATION_INCOMPLETE: &[&str] = &[
     "worker verification did not complete. Retry this worker when it is ready.",
     "verification timed out. Retry this worker when it is ready.",
@@ -5144,6 +5195,7 @@ async fn check_initial_default_secondary_admission(
     ]);
     if first_turn_after_recovery {
         replies.extend([
+            call("verify-explicit"),
             call(LATER_CALL),
             create_final_assistant_message_sse_response("explicit remote terminal opened")?,
         ]);
@@ -5389,7 +5441,7 @@ async fn check_initial_default_secondary_admission(
     let later_index = first_later_request + usize::from(!replace_registration);
     assert_eq!(
         requests.len(),
-        later_index + if explicit_thread_id.is_some() { 4 } else { 2 }
+        later_index + if explicit_thread_id.is_some() { 5 } else { 2 }
     );
     if !replace_registration {
         assert!(
@@ -5402,13 +5454,14 @@ async fn check_initial_default_secondary_admission(
     }
     let mut default_command = None;
     if let Some(explicit_thread_id) = &explicit_thread_id {
-        let explicit_input = requests[later_index + 2].message_input_texts("user");
+        assert_instruction_deferral(&requests[later_index + 3], "verify-explicit", REMOTE_ID)?;
+        let explicit_input = requests[later_index + 3].message_input_texts("user");
         assert!(
             explicit_input
                 .iter()
                 .any(|text| text.contains(REMOTE_INSTRUCTIONS))
         );
-        let (output, success) = requests[later_index + 3]
+        let (output, success) = requests[later_index + 4]
             .function_call_output_content_and_success(LATER_CALL)
             .context("exec output from the explicitly selected executor")?;
         assert_ne!(success, Some(false));
@@ -5885,11 +5938,11 @@ async fn cold_resume_and_sends_do_not_wait_for_saved_secondaries(by_path: bool) 
                 ..Default::default()
             })
             .await?;
-        requests.stalled_metadata_seen.notified().await;
         app.read_response(request_id).await
     })
     .await
-    .context("ordinary resume should return while the secondary's metadata RPC is held")??;
+    .context("ordinary resume should not need secondary metadata")??;
+    assert_eq!(requests.metadata_reads.load(Ordering::Relaxed), 0);
     assert_eq!(resumed.thread.id, thread_id);
     if let Some(path) = path {
         assert_eq!(resumed.thread.path.as_ref(), Some(&path));
@@ -6036,8 +6089,285 @@ async fn cold_resume_and_sends_do_not_wait_for_saved_secondaries(by_path: bool) 
 }
 
 #[tokio::test]
-async fn thread_fork_defers_disconnected_implicit_secondary_but_keeps_explicit_required()
+async fn local_first_explicit_selection_survives_stalled_discovery_resume_and_side_forks()
 -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let local_calls = ["parent-local", "resumed-local", "side-local"];
+    let mut replies = Vec::new();
+    for call_id in local_calls {
+        replies.push(responses::sse(vec![
+            responses::ev_response_created(call_id),
+            responses::ev_exec_command_call_with_args(
+                call_id,
+                &json!({"cmd": "echo local-executed", "environment_id": LOCAL_ENVIRONMENT_ID,
+                        "login": false}),
+            ),
+            responses::ev_completed(call_id),
+        ]));
+        replies.push(create_final_assistant_message_sse_response("done")?);
+    }
+    replies.push(request_secondary("verify-healthy", "healthy"));
+    replies.push(request_secondary("execute-healthy", "healthy"));
+    let rejected = ["missing", "stalled", "unreadable"];
+    let mut calls = vec![responses::ev_response_created("unavailable-workers")];
+    for id in rejected {
+        calls.push(responses::ev_exec_command_call_with_args(
+            id,
+            &json!({"cmd": "echo wrong-worker > unexpected-dispatch", "environment_id": id,
+                    "login": false}),
+        ));
+    }
+    calls.push(responses::ev_completed("unavailable-workers"));
+    replies.push(responses::sse(calls));
+    replies.push(create_final_assistant_message_sse_response("done")?);
+    let mock = responses::mount_sse_sequence(&server, replies).await;
+
+    let codex_home = TempDir::new()?;
+    let workspace_dir = TempDir::new()?;
+    let workspace = workspace_dir.path().to_path_buf().abs().canonicalize()?;
+    std::fs::write(workspace.join("AGENTS.md"), "local workspace instructions")?;
+    let source = PathUri::from_abs_path(&workspace).join("AGENTS.md")?;
+    let healthy = Arc::new(InstructionDiscoveryRequests::default());
+    let stalled = Arc::new(InstructionDiscoveryRequests::default());
+    let unreadable = Arc::new(InstructionDiscoveryRequests::default());
+    let gate = Arc::new(Semaphore::new(0));
+    let mut registrations = String::new();
+    let mut executors = Vec::new();
+    for (id, requests, executor) in [
+        ("stalled", &stalled, InstructionDiscoveryExecutor::Stalled),
+        (
+            "healthy",
+            &healthy,
+            InstructionDiscoveryExecutor::ReadyWithAnyProcess {
+                source: source.clone(),
+                instructions: Arc::new(std::sync::Mutex::new(AGENTS_INSTRUCTIONS.to_string())),
+                gate: Some(Arc::clone(&gate)),
+            },
+        ),
+        (
+            "unreadable",
+            &unreadable,
+            InstructionDiscoveryExecutor::Unreadable { source },
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        registrations.push_str(&format!(
+            "[[environments]]\nid = {id:?}\nurl = \"ws://{}\"\n\n",
+            listener.local_addr()?
+        ));
+        let (stop, receiver) = oneshot::channel();
+        let task = tokio::spawn(serve_instruction_discovery_executor(
+            listener,
+            executor,
+            Arc::clone(requests),
+            receiver,
+        ));
+        executors.push((stop, task));
+    }
+    std::fs::write(codex_home.path().join("environments.toml"), registrations)?;
+    MockResponsesConfig::new(&server.uri())
+        .with_model("gpt-5.4")
+        .with_sandbox_mode("danger-full-access")
+        .with_root_config("thread_unload_delay_secs = 1")
+        .enable_feature(Feature::UnifiedExec)
+        .with_provider_config("supports_websockets = false")
+        .write(codex_home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    let cwd = LegacyAppPathString::from_abs_path(&workspace);
+    let selections: Vec<_> = [
+        LOCAL_ENVIRONMENT_ID,
+        "stalled",
+        "healthy",
+        "unreadable",
+        "missing",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain((0..36).map(|index| format!("offline-{index:02}")))
+    .map(|environment_id| TurnEnvironmentParams {
+        environment_id,
+        cwd: cwd.clone(),
+        runtime_workspace_roots: Some(vec![cwd.clone()]),
+    })
+    .collect();
+    let request = app
+        .send_thread_start_request(ThreadStartParams {
+            cwd: Some(workspace.to_string_lossy().into_owned()),
+            runtime_workspace_roots: Some(vec![cwd.clone()]),
+            history_mode: Some(codex_app_server_protocol::ThreadHistoryMode::Paginated),
+            environments: Some(selections.clone()),
+            ..Default::default()
+        })
+        .await?;
+    let started: ThreadStartResponse =
+        timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
+    let parent = started.thread.id;
+    let reported = started.thread.environments.context("selected workers")?;
+    let echoed: Vec<_> = reported
+        .iter()
+        .map(|row| TurnEnvironmentParams {
+            environment_id: row.environment_id.clone(),
+            cwd: row.cwd.clone(),
+            runtime_workspace_roots: Some(row.runtime_workspace_roots.clone()),
+        })
+        .collect();
+    assert_eq!(echoed, selections);
+    let completed = timeout(
+        LOCAL_CONVERSATION_TIMEOUT,
+        app.start_turn_and_wait_for_completion(text_turn_params(parent.clone(), "Use local")),
+    )
+    .await??;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+
+    let request = app
+        .send_thread_unsubscribe_request(ThreadUnsubscribeParams {
+            thread_id: parent.clone(),
+        })
+        .await?;
+    let _: ThreadUnsubscribeResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(request)).await??;
+    let closed: ThreadClosedNotification =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_notification("thread/closed")).await??;
+    assert_eq!(closed.thread_id, parent);
+    let request = app
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: parent.clone(),
+            exclude_turns: true,
+            ..Default::default()
+        })
+        .await?;
+    let resumed: ThreadResumeResponse =
+        timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
+    assert_eq!(resumed.thread.environments.as_ref(), Some(&reported));
+    let request = app
+        .send_raw_request(
+            "thread/settings/update",
+            Some(json!({"threadId": parent, "environments": echoed})),
+        )
+        .await?;
+    let _: serde_json::Value =
+        timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
+    let completed = timeout(
+        LOCAL_CONVERSATION_TIMEOUT,
+        app.start_turn_and_wait_for_completion(TurnStartParams {
+            environments: Some(echoed.clone()),
+            ..text_turn_params(parent.clone(), "Use local after resume")
+        }),
+    )
+    .await??;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+
+    // thread/fork inherits the list. A client can omit or echo it on the first turn.
+    for environments in [None, Some(echoed)] {
+        let request = app
+            .send_thread_fork_request(codex_app_server_protocol::ThreadForkParams {
+                thread_id: parent.clone(),
+                attach_to_source: true,
+                exclude_turns: true,
+                ..Default::default()
+            })
+            .await?;
+        let fork: ThreadForkResponse =
+            timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
+        assert_ne!(fork.thread.id, parent);
+        assert_eq!(fork.thread.environments.as_ref(), Some(&reported));
+        let use_workers = environments.is_some();
+        let params = TurnStartParams {
+            environments,
+            ..text_turn_params(fork.thread.id, "Check selected workers")
+        };
+        let completed = if use_workers {
+            for worker in [&healthy, &unreadable, &stalled] {
+                assert_eq!(worker.metadata_reads.load(Ordering::Relaxed), 0);
+            }
+            let (completed, ()) = tokio::try_join!(
+                async {
+                    timeout(
+                        BOUNDED_RESUME_TIMEOUT,
+                        app.start_turn_and_wait_for_completion(params),
+                    )
+                    .await?
+                },
+                async {
+                    timeout(
+                        LOCAL_CONVERSATION_TIMEOUT,
+                        healthy.stalled_metadata_seen.notified(),
+                    )
+                    .await?;
+                    assert_eq!(mock.requests().len(), 7);
+                    assert_eq!(stalled.metadata_reads.load(Ordering::Relaxed), 0);
+                    assert_eq!(unreadable.metadata_reads.load(Ordering::Relaxed), 0);
+                    gate.add_permits(1);
+                    Ok(())
+                },
+            )?;
+            completed
+        } else {
+            timeout(
+                LOCAL_CONVERSATION_TIMEOUT,
+                app.start_turn_and_wait_for_completion(params),
+            )
+            .await??
+        };
+        assert_eq!(completed.turn.status, TurnStatus::Completed);
+    }
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 10);
+    for (index, call_id) in local_calls.into_iter().enumerate() {
+        let (output, success) = requests[index * 2 + 1]
+            .function_call_output_content_and_success(call_id)
+            .context("local result")?;
+        assert_ne!(success, Some(false));
+        assert!(output.context("local output")?.contains("local-executed"));
+    }
+    assert_instruction_deferral(&requests[7], "verify-healthy", "healthy")?;
+    assert!(
+        requests[7]
+            .message_input_texts("user")
+            .iter()
+            .any(|text| text.contains(AGENTS_INSTRUCTIONS))
+    );
+    let (output, success) = requests[8]
+        .function_call_output_content_and_success("execute-healthy")
+        .context("healthy result")?;
+    assert_ne!(success, Some(false));
+    assert!(output.context("healthy output")?.contains("parent_ok"));
+    assert_eq!(healthy.process_starts.load(Ordering::Relaxed), 1);
+    for id in rejected {
+        let (output, success) = requests[9]
+            .function_call_output_content_and_success(id)
+            .context("worker refusal")?;
+        assert_ne!(success, Some(true));
+        if id == "unreadable" {
+            assert_eq!(
+                output.as_deref(),
+                Some(
+                    "Environment `unreadable` was not admitted; the command was not run: project instruction discovery or read failed due to an I/O error"
+                )
+            );
+        } else {
+            assert_worker_refusal(output.as_deref(), id, VERIFICATION_INCOMPLETE);
+        }
+    }
+    assert!(unreadable.instruction_reads.load(Ordering::Relaxed) > 0);
+    assert!(stalled.metadata_reads.load(Ordering::Relaxed) > 0);
+    assert_eq!(unreadable.process_starts.load(Ordering::Relaxed), 0);
+    assert_eq!(stalled.process_starts.load(Ordering::Relaxed), 0);
+    assert!(!workspace.join("unexpected-dispatch").exists());
+    for (stop, task) in executors {
+        let _ = stop.send(());
+        timeout(DEFAULT_READ_TIMEOUT, task).await???;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_fork_defers_disconnected_secondaries_but_keeps_primary_required() -> Result<()> {
     const EARLY_CALL: &str = "fork-secondary-before-verification";
     let server = create_mock_responses_server_sequence(vec![
         responses::sse(vec![
@@ -6092,7 +6422,7 @@ async fn thread_fork_defers_disconnected_implicit_secondary_but_keeps_explicit_r
         true,
         None,
     )?;
-    let required_id = seed_resume_with_saved_environments(
+    let legacy_id = seed_resume_with_saved_environments(
         codex_home.path(),
         &workspace,
         &[LOCAL_ENVIRONMENT_ID, "secondary"],
@@ -6154,23 +6484,19 @@ async fn thread_fork_defers_disconnected_implicit_secondary_but_keeps_explicit_r
         fork.instruction_sources,
         [LegacyAppPathString::from_path(&workspace.join("AGENTS.md"))]
     );
-    for thread_id in [required_id, explicit_id, remote_primary_id] {
-        let request = app
-            .send_raw_request(
-                "thread/fork",
-                Some(json!({
-                    "threadId": thread_id, "excludeTurns": true,
-                })),
-            )
-            .await?;
-        let error = timeout(
-            BOUNDED_RESUME_TIMEOUT,
-            app.read_stream_until_error_message(RequestId::Integer(request)),
+    let request = app
+        .send_raw_request(
+            "thread/fork",
+            Some(json!({"threadId": remote_primary_id, "excludeTurns": true})),
         )
-        .await??;
-        assert_eq!(error.error.code, -32600);
-        assert!(error.error.message.contains("secondary"));
-    }
+        .await?;
+    let error = timeout(
+        BOUNDED_RESUME_TIMEOUT,
+        app.read_stream_until_error_message(RequestId::Integer(request)),
+    )
+    .await??;
+    assert_eq!(error.error.code, -32600);
+    assert!(error.error.message.contains("secondary"));
     let first = timeout(
         BOUNDED_RESUME_TIMEOUT,
         app.start_turn_and_wait_for_completion(text_turn_params(
@@ -6224,6 +6550,21 @@ async fn thread_fork_defers_disconnected_implicit_secondary_but_keeps_explicit_r
             .iter()
             .any(|text| text.contains(AGENTS_INSTRUCTIONS))
     );
+    recovered.store(false, Ordering::Relaxed);
+    for thread_id in [legacy_id, explicit_id] {
+        let request = app
+            .send_raw_request(
+                "thread/fork",
+                Some(json!({"threadId": thread_id, "excludeTurns": true})),
+            )
+            .await?;
+        let fork: ThreadForkResponse =
+            timeout(LOCAL_CONVERSATION_TIMEOUT, app.read_response(request)).await??;
+        assert_eq!(
+            fork.instruction_sources,
+            [LegacyAppPathString::from_path(&workspace.join("AGENTS.md"))]
+        );
+    }
     assert_eq!(requests.process_starts.load(Ordering::Relaxed), 0);
     let _ = stop.send(());
     timeout(DEFAULT_READ_TIMEOUT, executor).await???;
@@ -7124,7 +7465,6 @@ async fn thread_resume_bounds_saved_implicit_environment_discovery_and_keeps_req
     healthy_requests
         .instruction_reads
         .store(0, Ordering::Relaxed);
-    let previous_events = app_server.json_log_events()?;
     let request_id = app_server
         .send_thread_resume_request(ThreadResumeParams {
             thread_id: required_id.clone(),
@@ -7139,26 +7479,17 @@ async fn thread_resume_bounds_saved_implicit_environment_discovery_and_keeps_req
         [LegacyAppPathString::from(local_source.clone())]
     );
     assert_eq!(saved_user_item(&reopened.thread)?, &original_user_item);
-    wait_for_optional_secondary_verification(
-        &app_server,
-        "healthy",
-        &previous_events,
-        /*verified*/ true,
-    )
-    .await?;
-    assert_eq!(
-        healthy_requests.instruction_reads.load(Ordering::Relaxed),
-        1
-    );
-    healthy_requests
-        .allow_repeated_instruction_reads
-        .store(true, Ordering::Relaxed);
     let continued = timeout(
         DEFAULT_READ_TIMEOUT,
         app_server.start_turn_and_wait_for_completion(text_turn_params(required_id, "Keep going")),
     )
     .await??;
     assert_eq!(continued.turn.status, TurnStatus::Completed);
+    // Neither reopening the explicit selection nor continuing locally targets the worker.
+    assert_eq!(
+        healthy_requests.instruction_reads.load(Ordering::Relaxed),
+        0
+    );
     assert_eq!(executor_request_counts(false), excluded_before_repair);
 
     // Only the fake's filesystem changes; the server, registration, and websocket stay in place.
@@ -7359,6 +7690,9 @@ enum InstructionDiscoveryExecutor {
         process_call_id: &'static str,
     },
     Stalled,
+    Unreadable {
+        source: PathUri,
+    },
     Recoverable {
         source: PathUri,
         recovered: Arc<AtomicBool>,
@@ -7381,6 +7715,7 @@ struct InstructionDiscoveryRequests {
     held_read_baseline: AtomicUsize,
     connections: AtomicUsize,
     total: AtomicUsize,
+    metadata_reads: AtomicUsize,
     stalled_metadata_seen: Notify,
     metadata_released: Notify,
     instruction_reads: AtomicUsize,
@@ -7420,6 +7755,7 @@ async fn serve_instruction_discovery_executor(
         | InstructionDiscoveryExecutor::ReadyWithProcess { source, .. }
         | InstructionDiscoveryExecutor::ReadyWithAnyProcess { source, .. }
         | InstructionDiscoveryExecutor::HeldMetadata { source, .. }
+        | InstructionDiscoveryExecutor::Unreadable { source }
         | InstructionDiscoveryExecutor::Recoverable { source, .. } => serde_json::to_value(source)?,
         InstructionDiscoveryExecutor::Stalled => serde_json::Value::Null,
     };
@@ -7442,6 +7778,9 @@ async fn serve_instruction_discovery_executor(
             _ = &mut stop => return Ok(()),
         };
         requests.total.fetch_add(1, Ordering::Relaxed);
+        if request["method"] == "fs/getMetadata" {
+            requests.metadata_reads.fetch_add(1, Ordering::Relaxed);
+        }
         let id = &request["id"];
         if request["method"] == "environmentConfig/read" {
             requests.config_reads.fetch_add(1, Ordering::Relaxed);
@@ -7462,6 +7801,7 @@ async fn serve_instruction_discovery_executor(
             InstructionDiscoveryExecutor::ReadyWithProcess { .. } => false,
             InstructionDiscoveryExecutor::ReadyWithAnyProcess { .. } => false,
             InstructionDiscoveryExecutor::HeldMetadata { .. } => false,
+            InstructionDiscoveryExecutor::Unreadable { .. } => false,
             InstructionDiscoveryExecutor::Stalled => true,
             InstructionDiscoveryExecutor::Recoverable { recovered, .. } => {
                 !recovered.load(Ordering::Relaxed)
@@ -7512,6 +7852,15 @@ async fn serve_instruction_discovery_executor(
             }
             Some("fs/readFile") if is_instruction_path => {
                 let previous_reads = requests.instruction_reads.fetch_add(1, Ordering::Relaxed);
+                if matches!(executor, InstructionDiscoveryExecutor::Unreadable { .. }) {
+                    let response = json!({"id": id, "error": {
+                        "code": -32603, "message": "private backend read failure"
+                    }});
+                    websocket
+                        .send(Message::Text(response.to_string().into()))
+                        .await?;
+                    continue;
+                }
                 anyhow::ensure!(
                     previous_reads == 0
                         || requests

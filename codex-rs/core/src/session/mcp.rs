@@ -205,6 +205,7 @@ impl Session {
             .project_selected_environment_mcp_servers(
                 config,
                 environments,
+                /*reload_admitted_workers*/ false,
                 std::future::ready(mcp_projection).boxed(),
             )
             .await
@@ -333,7 +334,8 @@ impl Session {
             let auth = self.services.auth_manager.auth().await;
             // Keep current MCP authority even when reusing the step's executor inventory.
             let environments = self.services.turn_environments.snapshot().await;
-            let desired = self.latest_mcp_desired_state(auth, environments).await;
+            let mut desired = self.latest_mcp_desired_state(auth, environments).await;
+            desired.reload_admitted_workers = refresh_invalidation.reloads_admitted_workers();
             let outcome = self.publish_mcp_runtime(
                 &desired,
                 self.host_mcp_projection(&desired, captured_executor_discovery_v2)
@@ -492,6 +494,7 @@ impl Session {
             .project_selected_environment_mcp_servers(
                 &desired.config,
                 &desired.environments,
+                refresh_invalidation.reloads_admitted_workers(),
                 self.host_mcp_projection(&desired, /*captured_executor_discovery_v2*/ None)
                     .boxed(),
             )
@@ -1238,7 +1241,8 @@ impl Session {
                 &captured_environments,
             )
             .await;
-        let desired = self.latest_mcp_desired_state(auth, environments).await;
+        let mut desired = self.latest_mcp_desired_state(auth, environments).await;
+        desired.reload_admitted_workers = refresh_invalidation.reloads_admitted_workers();
         let outcome = self.publish_mcp_runtime(
             &desired,
             self.host_mcp_projection_with_roots(
