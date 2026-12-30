@@ -25,6 +25,7 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -37,6 +38,8 @@ use tokio_util::task::AbortOnDropHandle;
 /// A loopback worker that can lose its connection during an instruction read.
 #[derive(Default)]
 struct Worker {
+    url: OnceLock<String>,
+    connections: AtomicUsize,
     disconnect: AtomicBool,
     dropped_reads: AtomicUsize,
     starts: AtomicUsize,
@@ -49,25 +52,20 @@ impl Worker {
         id: &'static str,
     ) -> AbortOnDropHandle<()> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        session
-            .services
-            .turn_environments
-            .environment_manager()
-            .upsert_environment_with_options(
-                id.into(),
-                RemoteEnvironmentOptions {
-                    exec_server_url: format!("ws://{}", listener.local_addr().unwrap()),
-                    connect_timeout: None,
-                    http_headers: [("authorization".to_string(), "Bearer test".to_string())].into(),
-                },
-                Default::default(),
-            )
+        self.url
+            .set(format!("ws://{}", listener.local_addr().unwrap()))
             .unwrap();
+        self.upsert(session, id, "Bearer test");
         let worker = Arc::clone(self);
         AbortOnDropHandle::new(tokio::spawn(async move {
-            let instructions = format!("instructions for {id}");
+            // An upsert must invalidate grants even while the old socket is healthy.
+            let mut connections = tokio::task::JoinSet::new();
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
+                let worker = Arc::clone(&worker);
+                connections.spawn(async move {
+                let connection = worker.connections.fetch_add(1, Ordering::SeqCst);
+                let instructions = format!("instructions for {id} on connection {connection}");
                 let mut socket = accept_async(stream).await.unwrap();
                 while let Some(Ok(Message::Text(text))) = socket.next().await {
                     let request: Value = serde_json::from_str(&text).unwrap();
@@ -134,8 +132,26 @@ impl Worker {
                         break;
                     }
                 }
+                });
             }
         }))
+    }
+
+    fn upsert(&self, session: &Session, id: &str, bearer: &str) {
+        session
+            .services
+            .turn_environments
+            .environment_manager()
+            .upsert_environment_with_options(
+                id.into(),
+                RemoteEnvironmentOptions {
+                    exec_server_url: self.url.get().unwrap().clone(),
+                    connect_timeout: None,
+                    http_headers: [("authorization".to_string(), bearer.to_string())].into(),
+                },
+                Default::default(),
+            )
+            .unwrap();
     }
 }
 
@@ -251,5 +267,83 @@ async fn failed_verification_preserves_other_selected_workers(replace: bool) {
         );
         assert_eq!(replacement.starts.load(Ordering::SeqCst), 0);
     }
+    finish.notify_one();
+}
+
+#[test_case::test_case(false; "same_turn")]
+#[test_case::test_case(true; "next_admission")]
+#[tokio::test]
+async fn identical_upsert_requires_fresh_worker_verification(next_admission: bool) {
+    let (session, turn) = make_session_and_context_with_config(|config| {
+        config.ephemeral = true;
+        config.active_project.trust_level = Some(TrustLevel::Trusted);
+        config
+            .permissions
+            .approval_policy
+            .set(AskForApproval::Never)
+            .unwrap();
+    })
+    .await;
+    let session = Arc::new(session);
+    let turn = Arc::new(turn);
+    let worker = Arc::new(Worker::default());
+    let id = "selected";
+    let _server = worker.register(&session, id).await;
+    let mut selections = session.configured_environment_selections().await;
+    selections.push(TurnEnvironmentSelection {
+        environment_id: id.into(),
+        ..selections[0].clone()
+    });
+    let finish = begin_selected_turn(&session, &turn, &mut selections, /*cold_resume*/ false).await;
+    let cancelled = CancellationToken::new();
+    let capture = || session.capture_step_context(Arc::clone(&turn), &cancelled);
+    let environments = &session.services.turn_environments;
+    for connection in 0..=1 {
+        let step = capture().await.unwrap();
+        let message = request(&session, &turn, &step, id).await.unwrap_err();
+        assert!(
+            message.contains("is verified. The command was not run"),
+            "{message}"
+        );
+        assert_eq!(worker.starts.load(Ordering::SeqCst), connection);
+        let step = capture().await.unwrap();
+        let instructions = step.loaded_agents_md.as_ref().unwrap().text();
+        assert_eq!(instructions.matches("instructions for selected").count(), 1);
+        assert!(
+            instructions.contains(&format!("instructions for {id} on connection {connection}"))
+        );
+        request(&session, &turn, &step, id).await.unwrap();
+        assert_eq!(worker.starts.load(Ordering::SeqCst), connection + 1);
+        let old = step.environments.resolve_env(Some(id)).unwrap();
+        if connection == 1 {
+            worker.upsert(&session, id, "Bearer changed");
+        }
+        worker.upsert(&session, id, "Bearer test");
+        assert!(old.environment().check_connected_view().is_err());
+        if next_admission {
+            let defaults = session
+                .state
+                .lock()
+                .await
+                .session_configuration
+                .default_secondary_environments
+                .clone();
+            environments.activate_selections(&selections);
+            let admissions = environments
+                .begin_default_secondary_admissions_for_owner(
+                    session.services.auth_manager.auth_owner(),
+                    &selections,
+                    &defaults,
+                )
+                .unwrap();
+            environments
+                .verify_default_secondaries(&turn.config, admissions, environments.snapshot_now())
+                .await;
+        }
+    }
+    let step = capture().await.unwrap();
+    let message = request(&session, &turn, &step, id).await.unwrap_err();
+    assert!(!message.contains("is verified"), "{message}");
+    assert_eq!(worker.starts.load(Ordering::SeqCst), 2);
     finish.notify_one();
 }
