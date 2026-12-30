@@ -1726,7 +1726,9 @@ impl Session {
             &plugin_outcome,
             per_turn_config.codex_home.as_path(),
         );
-        let skill_discovery = if !full_context
+        let needs_host_skills =
+            full_context || matches!(build_mode, TurnContextBuildMode::WorkspaceRefresh);
+        let skill_discovery = if !needs_host_skills
             || self.isolation == SessionIsolation::Explicit
             || crate::guardian::is_basic_session_source(&session_configuration.session_source)
             || (per_turn_config
