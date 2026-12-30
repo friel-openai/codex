@@ -1782,8 +1782,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::BackgroundPaginatedRolloutMigration,
         audience: Audience::General,
         key: "background_paginated_rollout_migration",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
+        stage: Stage::Stable,
+        default_enabled: true,
     },
     FeatureSpec {
         id: Feature::RealtimeFramesLocal,

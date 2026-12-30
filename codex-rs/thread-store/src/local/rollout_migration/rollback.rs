@@ -15,6 +15,7 @@ use codex_protocol::protocol::APPS_INSTRUCTIONS_OPEN_TAG;
 use codex_protocol::protocol::CATALOG_APPS_INSTRUCTIONS_OPEN_TAG;
 use codex_protocol::protocol::InterAgentCommunication;
 use codex_rollout::ResponseItemEnvelope;
+use codex_rollout::RetainedInputSource;
 
 // Frozen legacy equivalent of core::compact::is_summary_message: the exact
 // codex_prompts::SUMMARY_PREFIX, including the required following newline.
@@ -73,7 +74,7 @@ pub(super) fn drop_last_n_user_turns(history: &mut Vec<ResponseItemEnvelope>, nu
     let user_positions = history
         .iter()
         .enumerate()
-        .filter_map(|(index, item)| counts_as_boundary(item).then_some(index))
+        .filter_map(|(index, item)| counts_as_boundary(&item.item).then_some(index))
         .collect::<Vec<_>>();
     let Some(&first_turn_index) = user_positions.first() else {
         return;
@@ -84,16 +85,22 @@ pub(super) fn drop_last_n_user_turns(history: &mut Vec<ResponseItemEnvelope>, nu
     } else {
         user_positions[user_positions.len() - count]
     };
-    while cut_index > first_turn_index
-        && !history[cut_index - 1]
-            .metadata
-            .as_ref()
-            .is_some_and(|metadata| metadata.realtime_session_end_input)
-        && is_pre_turn_context_update(&history[cut_index - 1].item)
-    {
+    let acceptance_boundary =
+        RetainedInputSource::from(history[cut_index].metadata.as_ref()).acceptance_order();
+    while cut_index > first_turn_index && is_pre_turn_context_update(&history[cut_index - 1].item) {
         cut_index -= 1;
     }
     history.truncate(cut_index);
+    if let Some(boundary) = acceptance_boundary {
+        // Match live rollback when assistant output precedes an earlier-accepted steer.
+        history.retain(|envelope| {
+            !(matches!(&envelope.item, ResponseItem::Message { role, .. } if role == "assistant")
+                || matches!(&envelope.item, ResponseItem::FunctionCall { .. }))
+                || RetainedInputSource::from(envelope.metadata.as_ref())
+                    .acceptance_order()
+                    .is_none_or(|order| order < boundary)
+        });
+    }
 }
 
 fn is_known_contextual_user_message_content(content: &[ContentItem]) -> bool {
@@ -106,6 +113,8 @@ fn is_known_contextual_user_message_content(content: &[ContentItem]) -> bool {
 }
 
 fn is_known_contextual_developer_message_content(content: &[ContentItem]) -> bool {
+    // Keep core/event_mapping.rs's persisted developer prefixes: trimming these records
+    // also supplies the source turn IDs used to remove retained verified answers.
     content.iter().any(|item| {
         let ContentItem::InputText { text } = item else {
             return false;
@@ -113,11 +122,14 @@ fn is_known_contextual_developer_message_content(content: &[ContentItem]) -> boo
         let text = text.trim_start();
         [
             "<permissions instructions>",
+            "Approved command prefix saved:",
             "<model_switch>",
             "<managed_developer_instructions>",
+            "<persistent_mode>",
             APPS_INSTRUCTIONS_OPEN_TAG,
             CATALOG_APPS_INSTRUCTIONS_OPEN_TAG,
             "<collaboration_mode>",
+            "<multi_agent_role>",
             "<multi_agent_mode>",
             "<environments_instructions>",
             "<git_attribution>",
@@ -141,7 +153,7 @@ fn is_known_contextual_developer_message_content(content: &[ContentItem]) -> boo
 
 // Keep this frozen alongside the legacy migration adapter. Core's live predicate also knows
 // about dynamically registered fragments, but legacy rollouts only need these persisted shapes.
-fn is_known_contextual_user_text(text: &str) -> bool {
+pub(super) fn is_known_contextual_user_text(text: &str) -> bool {
     let text = text.trim();
     parse_hook_prompt_fragment(text).is_some()
         || [

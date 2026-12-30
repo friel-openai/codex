@@ -92,10 +92,27 @@ impl LocalAgentRuntime {
                         }),
                     )
                     .await;
-                    let capture = || {
-                        let stored = stored.ok()?.ok()?;
-                        if stored.thread_id != source_thread_id {
-                            return None;
+                    match stored {
+                        Ok(Ok(stored)) if stored.thread_id == source_thread_id => {
+                            let meta = stored.items.iter().find_map(|item| match item {
+                                RolloutItem::SessionMeta(meta) => Some(&meta.meta),
+                                _ => None,
+                            });
+                            meta.filter(|meta| {
+                                meta.id == source_thread_id && !meta.source.is_internal()
+                            })
+                            .map(|meta| {
+                                fragment.from_storage = true;
+                                ContextManager::reconstruct_rollout(
+                                    &stored.items,
+                                    &meta.source,
+                                    ContextManager::new(Session::new_item_id_generator()),
+                                    // Tool bodies are not sender authorization evidence.
+                                    TruncationPolicy::Bytes(0),
+                                    /*restore_review_input*/ false,
+                                )
+                                .retained_context
+                            })
                         }
                         let RolloutItem::SessionMeta(meta) = stored.items.first()? else {
                             return None;

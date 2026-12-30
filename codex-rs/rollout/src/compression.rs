@@ -69,25 +69,42 @@ pub(crate) async fn file_modified_time(path: &Path) -> io::Result<Option<time::O
 /// If the requested path disappears during a representation transition, this briefly retries
 /// resolution so callers do not need to know which representation is on disk.
 pub async fn open_rollout_line_reader(path: &Path) -> io::Result<RolloutLineReader> {
-    open_line_reader(path, /*max_bytes*/ None).await
+    open_rollout_line_reader_with_capacity(path, /*capacity*/ 8 * 1024).await
 }
 
-/// Reads at most the given number of decoded bytes, including JSONL delimiters.
-/// An oversized rollout returns an error even if its last record has no newline.
-/// Only canonical rollouts can switch representations. A custom attachment names one file.
+/// Opens a rollout with explicit read-ahead for callers that consume the complete file.
+/// Small metadata reads should use [`open_rollout_line_reader`] instead.
+pub async fn open_rollout_line_reader_with_capacity(
+    path: &Path,
+    capacity: usize,
+) -> io::Result<RolloutLineReader> {
+    if capacity == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "rollout reader capacity must be positive",
+        ));
+    }
+    open_line_reader(path, capacity, None).await
+}
+
+/// Limit decoded bytes, including JSONL delimiters, even when the last record has no newline.
 pub async fn open_bounded_rollout_line_reader(
     path: &Path,
     max_bytes: usize,
 ) -> io::Result<RolloutLineReader> {
-    open_line_reader(path, Some(max_bytes)).await
+    open_line_reader(path, 8 * 1024, Some(max_bytes)).await
 }
 
-async fn open_line_reader(path: &Path, max_bytes: Option<usize>) -> io::Result<RolloutLineReader> {
+async fn open_line_reader(
+    path: &Path,
+    capacity: usize,
+    max_bytes: Option<usize>,
+) -> io::Result<RolloutLineReader> {
     let started_at = Instant::now();
     let mut metrics = ReadMetrics::default();
     let result = async {
         for _ in 0..MAX_NOT_FOUND_RETRIES {
-            match reader::open_once(path, &mut metrics, max_bytes).await {
+            match reader::open_once(path, capacity, &mut metrics, max_bytes).await {
                 Ok(reader) => return Ok(reader),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {
                     tokio::time::sleep(OPEN_ROLLOUT_LINE_READER_RETRY_DELAY).await;
@@ -95,7 +112,7 @@ async fn open_line_reader(path: &Path, max_bytes: Option<usize>) -> io::Result<R
                 Err(err) => return Err(err),
             }
         }
-        reader::open_once(path, &mut metrics, max_bytes).await
+        reader::open_once(path, capacity, &mut metrics, max_bytes).await
     }
     .await;
     metrics.duration = started_at.elapsed();
@@ -112,7 +129,7 @@ async fn open_line_reader(path: &Path, max_bytes: Option<usize>) -> io::Result<R
 pub async fn open_rollout_line_reader_exact(path: &Path) -> io::Result<RolloutLineReader> {
     let started_at = Instant::now();
     let mut metrics = ReadMetrics::default();
-    let result = reader::open_exact(path.to_path_buf(), &mut metrics, None).await;
+    let result = reader::open_exact(path.to_path_buf(), 8 * 1024, &mut metrics, None).await;
     metrics.duration = started_at.elapsed();
     match result {
         Ok(inner) => Ok(RolloutLineReader { inner, metrics }),
@@ -411,11 +428,24 @@ mod worker {
     const MAX_CONCURRENT_COMPRESSION_JOBS: usize = 2;
     const MAX_METADATA_WARNINGS_PER_RUN: usize = 5;
 
-    // Blocking jobs can outlive cancellation of the async worker. Keep ownership until
-    // every job has published or dropped its temporary file.
-    struct CompressionPass {
-        _maintenance: crate::RolloutMaintenanceGuard,
-        writer_locks: crate::WriterLockCoordinator,
+    #[cfg(test)]
+    type EncodingPause = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+    #[cfg(test)]
+    static ENCODING_PAUSES: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, EncodingPause>>,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+    #[cfg(test)]
+    pub(super) fn pause_encoding(
+        path: &Path,
+    ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        ENCODING_PAUSES
+            .lock()
+            .expect("encoding pauses")
+            .insert(path.to_path_buf(), (started_tx, resume_rx));
+        (started_rx, resume_tx)
     }
 
     #[derive(Default)]
@@ -450,7 +480,8 @@ mod worker {
                 CompressionOutcome::SkippedNotCold
                 | CompressionOutcome::SkippedBusy
                 | CompressionOutcome::SkippedChanged
-                | CompressionOutcome::SkippedAlreadyCompressed => {
+                | CompressionOutcome::SkippedAlreadyCompressed
+                | CompressionOutcome::SkippedMaintenance => {
                     self.skipped = self.skipped.saturating_add(1)
                 }
             }
@@ -496,8 +527,8 @@ mod worker {
         codex_home: PathBuf,
         trigger: RolloutCompressionTrigger,
     ) -> io::Result<()> {
-        let Some(maintenance_guard) =
-            crate::try_acquire_rollout_maintenance_lock(codex_home.as_path())
+        let Some(maintenance) =
+            crate::maintenance::try_acquire_compression_maintenance(codex_home.as_path())
                 .inspect_err(|err| FailureMetric::Run(trigger).record("maintenance_lock", err))?
         else {
             metrics::run(trigger, "skipped_maintenance");
@@ -507,9 +538,10 @@ mod worker {
             );
             return Ok(());
         };
-        let marker_path = codex_home.join(".tmp").join(RUN_MARKER_FILE_NAME);
-        match std::fs::metadata(&marker_path).and_then(|metadata| metadata.modified()) {
-            Ok(modified) if modified.elapsed().unwrap_or_default() < RUN_MARKER_STALE_AFTER => {
+        let maintenance = Arc::new(maintenance);
+        let marker = match CompressionRunMarker::try_claim(codex_home.as_path()) {
+            Ok(Some(marker)) => marker,
+            Ok(None) => {
                 metrics::run(trigger, "skipped_already_running");
                 debug!(
                     "rollout compression worker recently ran for {}",
@@ -535,7 +567,8 @@ mod worker {
                 writer_locks: crate::WriterLockCoordinator::new(&codex_home),
             });
             let mut stats = CompressionStats {
-                cleanup_errors: cleanup_stale_temps(codex_home.as_path(), trigger).await?,
+                cleanup_errors: cleanup_stale_temps(codex_home.as_path(), &maintenance, trigger)
+                    .await?,
                 ..Default::default()
             };
             stage = "scan";
@@ -547,8 +580,18 @@ mod worker {
                     stats.time_budget_exhausted = true;
                     break;
                 }
-                compress_rollouts_in_root(root.as_path(), started_at, &mut stats, &pass, trigger)
-                    .await?;
+                if maintenance.should_yield()? {
+                    break;
+                }
+                compress_rollouts_in_root(
+                    root.as_path(),
+                    started_at,
+                    &mut stats,
+                    &writer_locks,
+                    &maintenance,
+                    trigger,
+                )
+                .await?;
             }
 
             // Publish only completed passes, but keep measuring the cooldown from the start.
@@ -590,7 +633,10 @@ mod worker {
         );
         // Keep the existing completed outcome: it means the pass returned, not
         // that every directory was scanned or every file was compressed.
-        let completion = if stats.time_budget_exhausted {
+        let yielded = maintenance.should_yield()?;
+        let completion = if yielded {
+            "foreground_maintenance"
+        } else if stats.time_budget_exhausted {
             "time_budget"
         } else {
             "scan_finished"
@@ -618,6 +664,23 @@ mod worker {
         ];
         metrics::counter(metrics::RUN_COUNTER, &tags);
         metrics::duration_histogram(metrics::RUN_DURATION_HISTOGRAM, started_at.elapsed(), &tags);
+        if !yielded {
+            marker.persist();
+        }
+        Ok(())
+    }
+
+    fn create_run_marker_file(path: &Path) -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        writeln!(
+            file,
+            "pid={} started_at={:?}",
+            std::process::id(),
+            SystemTime::now()
+        )?;
         Ok(())
     }
 
@@ -625,7 +688,8 @@ mod worker {
         root: &Path,
         started_at: Instant,
         stats: &mut CompressionStats,
-        pass: &Arc<CompressionPass>,
+        writer_locks: &Arc<crate::WriterLockCoordinator>,
+        maintenance: &Arc<crate::maintenance::RolloutCompressionMaintenanceGuard>,
         trigger: RolloutCompressionTrigger,
     ) -> io::Result<()> {
         if !tokio::fs::try_exists(root)
@@ -643,6 +707,9 @@ mod worker {
         while let Some(dir) = stack.pop() {
             if started_at.elapsed() >= WORKER_MAX_RUNTIME {
                 stats.time_budget_exhausted = true;
+                break;
+            }
+            if maintenance.should_yield()? {
                 break;
             }
             let mut read_dir = match tokio::fs::read_dir(dir.as_path()).await {
@@ -668,6 +735,9 @@ mod worker {
                 };
                 if started_at.elapsed() >= WORKER_MAX_RUNTIME {
                     stats.time_budget_exhausted = true;
+                    break;
+                }
+                if maintenance.should_yield()? {
                     break;
                 }
                 let path = entry.path();
@@ -772,13 +842,16 @@ mod worker {
                 while jobs.len() >= MAX_CONCURRENT_COMPRESSION_JOBS {
                     collect_next_compression_job(&mut jobs, stats, trigger).await;
                 }
-                let pass = Arc::clone(pass);
+                let writer_locks = Arc::clone(writer_locks);
+                let maintenance = Arc::clone(maintenance);
                 jobs.spawn_blocking(move || {
                     let started_at = Instant::now();
+                    // Blocking work retains maintenance ownership even if the async worker exits.
                     let result = compress_rollout_if_cold_blocking(
                         path.as_path(),
                         &pass,
                         thread_id,
+                        &maintenance,
                         trigger,
                     );
                     let duration = started_at.elapsed();
@@ -799,6 +872,7 @@ mod worker {
         SkippedBusy,
         SkippedChanged,
         SkippedAlreadyCompressed,
+        SkippedMaintenance,
     }
 
     impl CompressionOutcome {
@@ -809,6 +883,7 @@ mod worker {
                 CompressionOutcome::SkippedBusy => "skipped_busy",
                 CompressionOutcome::SkippedChanged => "skipped_changed",
                 CompressionOutcome::SkippedAlreadyCompressed => "skipped_already_compressed",
+                CompressionOutcome::SkippedMaintenance => "skipped_maintenance",
             }
         }
     }
@@ -878,8 +953,16 @@ mod worker {
         path: &Path,
         pass: &CompressionPass,
         thread_id: codex_protocol::ThreadId,
+        maintenance: &crate::maintenance::RolloutCompressionMaintenanceGuard,
         trigger: RolloutCompressionTrigger,
     ) -> io::Result<CompressionMeasurement> {
+        if maintenance.should_yield()? {
+            return Ok(CompressionMeasurement::new(
+                CompressionOutcome::SkippedMaintenance,
+                /*source_bytes*/ None,
+                /*compressed_bytes*/ None,
+            ));
+        }
         let before = match cold_file_state(path)
             .inspect_err(|err| FailureMetric::File(trigger).record("read_metadata", err))?
         {
@@ -915,8 +998,26 @@ mod worker {
             .inspect_err(|err| FailureMetric::File(trigger).record("create_temp", err))?;
         let input = File::open(path)
             .inspect_err(|err| FailureMetric::File(trigger).record("open_source", err))?;
-        encode_zstd_to_writer(&input, temp_file.as_file_mut())
-            .inspect_err(|err| FailureMetric::File(trigger).record("encode_and_write", err))?;
+        #[cfg(test)]
+        {
+            let pause = ENCODING_PAUSES
+                .lock()
+                .expect("encoding pauses")
+                .remove(path);
+            if let Some((started, resume)) = pause {
+                let _ = started.send(());
+                let _ = resume.recv();
+            }
+        }
+        if !encode_zstd_to_writer(&input, temp_file.as_file_mut(), maintenance)
+            .inspect_err(|err| FailureMetric::File(trigger).record("encode_and_write", err))?
+        {
+            return Ok(CompressionMeasurement::new(
+                CompressionOutcome::SkippedMaintenance,
+                source_bytes,
+                /*compressed_bytes*/ None,
+            ));
+        }
         temp_file
             .as_file_mut()
             .flush()
@@ -934,8 +1035,15 @@ mod worker {
             .inspect_err(|err| FailureMetric::File(trigger).record("set_metadata", err))?;
         // Reopen after applying final access metadata: verifying the initial
         // owner-only temporary would miss an inaccessible published file.
-        verify_zstd(temp_file.path())
-            .inspect_err(|err| FailureMetric::File(trigger).record("verify", err))?;
+        if !verify_zstd(temp_file.path(), maintenance)
+            .inspect_err(|err| FailureMetric::File(trigger).record("verify", err))?
+        {
+            return Ok(CompressionMeasurement::new(
+                CompressionOutcome::SkippedMaintenance,
+                source_bytes,
+                /*compressed_bytes*/ None,
+            ));
+        }
         temp_file
             .as_file()
             .sync_all()
@@ -968,7 +1076,14 @@ mod worker {
                 /*compressed_bytes*/ None,
             ));
         }
-
+        if maintenance.should_yield()? {
+            return Ok(CompressionMeasurement::new(
+                CompressionOutcome::SkippedMaintenance,
+                source_bytes,
+                /*compressed_bytes*/ None,
+            ));
+        }
+        // Once publication starts, finish the representation switch before releasing either lock.
         match temp_file.persist_noclobber(compressed_path.as_path()) {
             Ok(_) => {}
             Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => {
@@ -1057,25 +1172,52 @@ mod worker {
         }
     }
 
-    fn encode_zstd_to_writer(mut input: &File, output: impl Write) -> io::Result<()> {
+    fn encode_zstd_to_writer(
+        mut input: &File,
+        output: impl Write,
+        maintenance: &crate::maintenance::RolloutCompressionMaintenanceGuard,
+    ) -> io::Result<bool> {
         let mut encoder = zstd::stream::write::Encoder::new(output, COMPRESSION_LEVEL)?;
         // Preserve fast byte-bound checks for paginated history without decoding the whole file.
         encoder.set_pledged_src_size(Some(input.metadata()?.len()))?;
-        io::copy(&mut input, &mut encoder)?;
+        if !copy_until_foreground(&mut input, &mut encoder, maintenance)? {
+            return Ok(false);
+        }
         encoder.finish()?;
-        Ok(())
+        Ok(true)
     }
 
-    fn verify_zstd(path: &Path) -> io::Result<()> {
+    fn verify_zstd(
+        path: &Path,
+        maintenance: &crate::maintenance::RolloutCompressionMaintenanceGuard,
+    ) -> io::Result<bool> {
         let input = File::open(path)?;
         let mut decoder = zstd::stream::read::Decoder::new(input)?;
         let mut sink = io::sink();
-        io::copy(&mut decoder, &mut sink)?;
-        Ok(())
+        copy_until_foreground(&mut decoder, &mut sink, maintenance)
+    }
+
+    fn copy_until_foreground(
+        input: &mut impl io::Read,
+        output: &mut impl Write,
+        maintenance: &crate::maintenance::RolloutCompressionMaintenanceGuard,
+    ) -> io::Result<bool> {
+        let mut buffer = vec![0; 256 * 1024];
+        loop {
+            if maintenance.should_yield()? {
+                return Ok(false);
+            }
+            let count = input.read(&mut buffer)?;
+            if count == 0 {
+                return Ok(true);
+            }
+            output.write_all(&buffer[..count])?;
+        }
     }
 
     async fn cleanup_stale_temps(
         codex_home: &Path,
+        maintenance: &crate::maintenance::RolloutCompressionMaintenanceGuard,
         trigger: RolloutCompressionTrigger,
     ) -> io::Result<bool> {
         let mut errors = false;
@@ -1083,13 +1225,17 @@ mod worker {
             codex_home.join(SESSIONS_SUBDIR),
             codex_home.join(ARCHIVED_SESSIONS_SUBDIR),
         ] {
-            errors |= cleanup_stale_temps_in_root(root.as_path(), trigger).await?;
+            if maintenance.should_yield()? {
+                break;
+            }
+            errors |= cleanup_stale_temps_in_root(root.as_path(), maintenance, trigger).await?;
         }
         Ok(errors)
     }
 
     async fn cleanup_stale_temps_in_root(
         root: &Path,
+        maintenance: &crate::maintenance::RolloutCompressionMaintenanceGuard,
         trigger: RolloutCompressionTrigger,
     ) -> io::Result<bool> {
         let mut errors = false;
@@ -1105,6 +1251,9 @@ mod worker {
         }
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
+            if maintenance.should_yield()? {
+                return Ok(errors);
+            }
             let mut read_dir = match tokio::fs::read_dir(dir.as_path()).await {
                 Ok(read_dir) => read_dir,
                 Err(err) => {
@@ -1118,6 +1267,9 @@ mod worker {
                 }
             };
             while let Some(entry) = read_dir.next_entry().await? {
+                if maintenance.should_yield()? {
+                    return Ok(errors);
+                }
                 let path = entry.path();
                 let file_type = match entry.file_type().await {
                     Ok(file_type) => file_type,
@@ -1421,6 +1573,7 @@ mod reader {
 
     pub(super) async fn open_once(
         path: &Path,
+        capacity: usize,
         metrics: &mut ReadMetrics,
         max_bytes: Option<usize>,
     ) -> io::Result<RolloutLineReaderInner> {
@@ -1431,11 +1584,12 @@ mod reader {
                 .await
                 .unwrap_or_else(|| path.to_path_buf())
         };
-        open_exact(path, metrics, max_bytes).await
+        open_exact(path, capacity, metrics, max_bytes).await
     }
 
     pub(super) async fn open_exact(
         path: std::path::PathBuf,
+        capacity: usize,
         metrics: &mut ReadMetrics,
         max_bytes: Option<usize>,
     ) -> io::Result<RolloutLineReaderInner> {
@@ -1461,7 +1615,7 @@ mod reader {
                 if let Some(max_bytes) = max_bytes {
                     source = Box::new(LimitedRead(source.take(max_bytes as u64)));
                 }
-                Ok::<_, io::Error>(io::BufReader::new(source).lines())
+                Ok::<_, io::Error>(io::BufReader::with_capacity(capacity, source).lines())
             })
             .await
             .map_err(io::Error::other)
@@ -1470,7 +1624,7 @@ mod reader {
         }
         let file = tokio::fs::File::open(path).await?;
         Ok(RolloutLineReaderInner::Plain(
-            tokio::io::BufReader::new(file).lines(),
+            tokio::io::BufReader::with_capacity(capacity, file).lines(),
         ))
     }
 }
