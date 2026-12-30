@@ -586,6 +586,48 @@ fn registry_protection_precedes_denied_parent_mask() {
 }
 
 #[test]
+fn inspection_errors_do_not_register_removable_mount_targets() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("loop");
+    std::os::unix::fs::symlink("loop", &root).unwrap();
+    let target = root.join(".git");
+    let writable = [root.clone()];
+    let mut args = BwrapArgs {
+        args: Vec::new(),
+        proc_self_fd_access: ProcAccess::Inherited,
+        preserved_files: Vec::new(),
+        synthetic_mount_targets: Vec::new(),
+    };
+    let mut masked = HashSet::new();
+    assert!(
+        append_read_only_subpath_args(
+            &mut args,
+            &target,
+            &writable,
+            &BTreeSet::new(),
+            &mut masked,
+        )
+        .is_err()
+    );
+    assert!(append_unreadable_root_args(&mut args, &target, &writable, &mut masked).is_err());
+    assert_eq!(
+        find_first_non_existent_component(&target)
+            .unwrap_err()
+            .raw_os_error(),
+        Some(libc::ELOOP)
+    );
+    assert_eq!(
+        mount_metadata_if_present(Err(io::Error::from_raw_os_error(libc::EIO)))
+            .unwrap_err()
+            .raw_os_error(),
+        Some(libc::EIO)
+    );
+    assert!(args.synthetic_mount_targets.is_empty());
+    assert!(args.args.is_empty());
+    assert!(root.is_symlink());
+}
+
+#[test]
 fn missing_read_only_subpath_uses_empty_file_bind_data() {
     let temp_dir = TempDir::new().expect("temp dir");
     let workspace = temp_dir.path().join("workspace");
