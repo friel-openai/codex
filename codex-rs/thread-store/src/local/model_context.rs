@@ -103,7 +103,7 @@ pub(super) async fn load_from_rollout_path(
                 .await?;
             let mut items = lineage
                 .read_with_fallback(store, |lineage| {
-                    scan_model_context_from_lineage(store.config.codex_home.as_path(), lineage)
+                    scan_model_context_from_lineage(store.config.codex_home.as_path(), lineage, &session_meta)
                 })
                 .await?;
             items.insert(0, RolloutItem::SessionMeta(Box::new(session_meta)));
@@ -157,7 +157,8 @@ pub(super) async fn next_fork_item_ordinal(
     lineage: RolloutLineage,
     base: HistoryPosition,
 ) -> ThreadStoreResult<u64> {
-    let (items, _) = scan_stored_context(lineage.truncate_at(base).await?).await?;
+    let meta = fork_source_meta(&lineage).await?;
+    let (items, _) = scan_stored_context(lineage.truncate_at(base).await?, &meta).await?;
     Ok(codex_rollout::next_model_id_ordinals(&items).0)
 }
 
@@ -320,7 +321,7 @@ pub(super) async fn load_for_fork(
     if session_meta.meta.multi_agent_version.is_none() {
         // Recover only the runtime version before applying the fork cutoff. Stop at the
         // newest version-bearing context instead of retaining the source's full replay.
-        let (version, _) = scan_lineage(lineage.clone(), /*state*/ None, |version, item| {
+        let (version, _) = scan_lineage(lineage.clone(), &session_meta, /*state*/ None, |version, item| {
             *version = codex_rollout::resume_multi_agent_version(&item);
             version.is_some()
         })
@@ -330,7 +331,7 @@ pub(super) async fn load_for_fork(
     let mut items = match history_base {
         Some(history_base) => {
             let lineage = lineage.truncate_at(history_base).await?;
-            scan_model_context_from_lineage(codex_home, lineage).await?
+            scan_model_context_from_lineage(codex_home, lineage, &session_meta).await?
         }
         None => Vec::new(),
     };
@@ -345,7 +346,7 @@ pub(super) async fn load_stored_fork_context(
     latest: HistoryPosition,
 ) -> ThreadStoreResult<Vec<RolloutItem>> {
     let mut meta = fork_source_meta(&lineage).await?;
-    let (mut items, _) = scan_stored_context(lineage.truncate_at(latest).await?).await?;
+    let (mut items, _) = scan_stored_context(lineage.truncate_at(latest).await?, &meta).await?;
     meta.meta.multi_agent_version = meta.meta.multi_agent_version.or_else(|| {
         items
             .iter()
@@ -435,9 +436,10 @@ pub(super) async fn load_full_for_fork(
 async fn scan_model_context_from_lineage(
     codex_home: &Path,
     lineage: RolloutLineage,
+    session_meta: &SessionMetaLine,
 ) -> ThreadStoreResult<Vec<RolloutItem>> {
     let reads = lineage.reads.clone();
-    let (mut items, segments) = scan_stored_context(lineage).await?;
+    let (mut items, segments) = scan_stored_context(lineage, session_meta).await?;
     let mut remaining = items.as_mut_slice();
     for (path, count) in segments.into_iter().rev() {
         let (batch, rest) = remaining.split_at_mut(count);
@@ -452,8 +454,9 @@ type ScannedSegments = Vec<(std::path::PathBuf, usize)>;
 
 async fn scan_stored_context(
     lineage: RolloutLineage,
+    session_meta: &SessionMetaLine,
 ) -> ThreadStoreResult<(Vec<RolloutItem>, ScannedSegments)> {
-    let (scan, segments) = scan_lineage(lineage, ModelContextScan::default(), |scan, item| {
+    let (scan, segments) = scan_lineage(lineage, session_meta, ModelContextScan::default(), |scan, item| {
         scan.push(item) == ModelContextScanProgress::Complete
     })
     .await?;
@@ -464,9 +467,12 @@ async fn scan_stored_context(
 /// Each scan honors the same frozen offsets and cancellation signal.
 async fn scan_lineage<T: Send + 'static>(
     lineage: RolloutLineage,
+    session_meta: &SessionMetaLine,
     mut state: T,
     mut visit: impl FnMut(&mut T, RolloutItem) -> bool + Send + 'static,
 ) -> ThreadStoreResult<(T, ScannedSegments)> {
+    let supervisor = (session_meta.meta.source.get_agent_role().as_deref() == Some("goal_supervisor"))
+        .then_some((session_meta.meta.id, session_meta.meta.multi_agent_version));
     let (stop, keep_running) = tokio::sync::oneshot::channel::<()>();
     let scan = tokio::task::spawn_blocking(move || {
         let mut segments = Vec::new();
@@ -490,6 +496,10 @@ async fn scan_lineage<T: Send + 'static>(
                 if line.ordinal.is_some_and(|ordinal| !segment.contains_ordinal(ordinal))
                     || matches!(item, RolloutItem::RolloutReference(_))
                     || !segment.filter_rollout_item(&mut item)
+                    || supervisor.is_some_and(|(id, version)| {
+                        segment.thread_id != id
+                            && !codex_history::retain_inherited_supervisor_rollout_item(&mut item, version)
+                    })
                 {
                     continue;
                 }
@@ -517,6 +527,8 @@ async fn scan_loaded_model_context_from_lineage(
     session_meta: SessionMetaLine,
 ) -> ThreadStoreResult<Vec<RolloutItem>> {
     let mut scan = ModelContextScan::default();
+    let is_goal_supervisor =
+        session_meta.meta.source.get_agent_role().as_deref() == Some("goal_supervisor");
     'segments: for segment in lineage.segments().iter().rev() {
         let (lines, _, parse_errors) =
             codex_rollout::RolloutRecorder::load_rollout_lines_exact(segment.rollout_path.as_path())
@@ -545,6 +557,12 @@ async fn scan_loaded_model_context_from_lineage(
             }
             if matches!(&item, RolloutItem::RolloutReference(_))
                 || !segment.filter_rollout_item(&mut item)
+                || (is_goal_supervisor
+                    && segment.thread_id != session_meta.meta.id
+                    && !codex_history::retain_inherited_supervisor_rollout_item(
+                        &mut item,
+                        session_meta.meta.multi_agent_version,
+                    ))
             {
                 continue;
             }
