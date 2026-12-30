@@ -70,7 +70,9 @@ mod publication_tests {
         let task = tokio::spawn({
             let dispatch = Arc::clone(&dispatch);
             async move {
+                let refresh = crate::session::mcp_refresh::McpRefresh::new();
                 let _guard = PendingExecutorMcpPublication {
+                    refresh: &refresh,
                     dispatch,
                     recoveries: vec![recovery],
                     completed: false,
@@ -95,18 +97,24 @@ pub(super) enum McpPublishOutcome {
 }
 
 /// Revokes a recovered executor if its MCP publication is abandoned before validation.
-struct PendingExecutorMcpPublication {
+struct PendingExecutorMcpPublication<'a> {
+    refresh: &'a super::mcp_refresh::McpRefresh,
     dispatch: Arc<codex_exec_server::DispatchAdmission>,
     recoveries: Vec<Arc<crate::environment_selection::InitialTurnEnvironmentRecovery>>,
     completed: bool,
 }
 
-impl Drop for PendingExecutorMcpPublication {
+impl Drop for PendingExecutorMcpPublication<'_> {
     fn drop(&mut self) {
         if !self.completed {
             self.dispatch.revoke();
+            let block_recheck = self.refresh.blocks_workspace_recheck();
             for recovery in &self.recoveries {
-                recovery.revoke();
+                if block_recheck {
+                    recovery.revoke_authority();
+                } else {
+                    recovery.revoke();
+                }
             }
         }
     }
@@ -726,6 +734,7 @@ impl Session {
             reservation
                 .as_ref()
                 .map(|reservation| PendingExecutorMcpPublication {
+                    refresh: &self.mcp_refresh,
                     dispatch: reservation.dispatch_admission(),
                     recoveries: guarded_recoveries.clone(),
                     completed: false,

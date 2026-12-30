@@ -134,10 +134,14 @@ impl AgentsMdManager {
             .unzip();
         // A retained worker can publish new instructions without changing
         // its selection. Never relabel the previous text as the new snapshot.
+        let revoked = previous.revoked_secondary_ids(next);
         let mut previous_retained = previous_selections
             .iter()
             .zip(&previous_verified)
-            .filter(|(selection, _)| selection.environment_id != environment_id)
+            .filter(|(selection, _)| {
+                selection.environment_id != environment_id
+                    && !revoked.contains(&selection.environment_id.as_str())
+            })
             .peekable();
         let mut targets = next_selections
             .iter()
@@ -155,6 +159,9 @@ impl AgentsMdManager {
             .unwrap_or_default();
         if replacing.is_some() {
             prior.remove_project_entries(environment_id);
+        }
+        for id in &revoked {
+            prior.remove_project_entries(id);
         }
         let ids = next_selections
             .iter()
@@ -596,7 +603,18 @@ mod tests {
         let combined = combined.unwrap().expect("both workers disclosed");
         assert!(combined.includes_project_entries(&first_text));
         assert!(combined.includes_project_entries(&second_text));
+        assert!(next.revoked_secondary_ids(&previous).is_empty());
         token.cancel();
+        assert_eq!(next.revoked_secondary_ids(&previous), ["first"]);
+        let mut different = previous.clone();
+        let TurnEnvironmentState::Failed { selection, .. } = &mut different.environments[1] else {
+            panic!("expected startup rejection");
+        };
+        selection.workspace_roots.clear();
+        selection
+            .workspace_roots
+            .push(selection.cwd.join("changed").expect("new root"));
+        assert!(next.revoked_secondary_ids(&different).is_empty());
         assert!(
             !manager
                 .prime_verified_secondary(

@@ -23,6 +23,21 @@ fn login_with_reapplied_config_still_reloads_workers() {
 }
 
 #[test]
+fn directory_updates_cannot_erase_concurrent_mcp_refusals() {
+    let refresh = McpRefresh::new();
+    refresh.invalidate(McpRefreshReason::CurrentEnvironmentsChanged);
+    refresh.invalidate(McpRefreshReason::EnvironmentBindingsChanged);
+    assert!(!refresh.blocks_workspace_recheck());
+    assert!(!refresh.permits_worker_retry(false));
+    refresh.invalidate(McpRefreshReason::McpConfigReapplied);
+    assert!(refresh.blocks_workspace_recheck());
+    refresh.invalidate(McpRefreshReason::AccountLoginCompleted);
+    assert!(!refresh.blocks_workspace_recheck());
+    refresh.invalidate(McpRefreshReason::McpConfigReloaded);
+    assert!(refresh.blocks_workspace_recheck());
+}
+
+#[test]
 fn retry_after_publication_requires_only_credential_invalidations() {
     let refresh = McpRefresh::new();
     assert!(!refresh.permits_worker_retry(/*discovery_failed*/ false));

@@ -274,6 +274,33 @@ fn update_secondary_directory(
     )
 }
 
+/// The local client may attach another output directory while the worker roots stay fixed.
+pub(super) fn only_appends_local_roots(
+    current: &SessionConfiguration,
+    next: &SessionConfiguration,
+) -> bool {
+    let Some((old, old_workers)) = current.environments.split_first() else {
+        return false;
+    };
+    let Some((new, new_workers)) = next.environments.split_first() else {
+        return false;
+    };
+    current.parent_thread_id.is_none()
+        && !current.session_source.is_non_root_agent()
+        && current.legacy_fallback_cwd == next.legacy_fallback_cwd
+        && current.runtime_workspace_roots == next.runtime_workspace_roots
+        && old.environment_id == LOCAL_ENVIRONMENT_ID
+        && old.config == EnvironmentConfigState::FromThread
+        && new.environment_id == old.environment_id
+        && new.cwd == old.cwd
+        && new.config == old.config
+        && new.selected_capability_roots == old.selected_capability_roots
+        && !old.workspace_roots.is_empty()
+        && new.workspace_roots.len() > old.workspace_roots.len()
+        && new.workspace_roots.starts_with(&old.workspace_roots)
+        && old_workers == new_workers
+}
+
 fn update_local_workspace(
     current: &SessionConfiguration,
     requested: &TurnEnvironmentSelections,
@@ -483,6 +510,9 @@ impl Session {
             prior
                 .to_mut()
                 .remove_project_entries(&rejection.environment_id);
+        }
+        for id in step.environments.revoked_secondary_ids(&snapshot) {
+            prior.to_mut().remove_project_entries(id);
         }
         if !prior.can_include_project_entries(&expected, turn.config.project_doc_max_bytes) {
             return Err(crate::agents_md::VerifiedInstructionBudgetExceeded {
@@ -792,7 +822,11 @@ impl Session {
                 admissions = self
                     .services
                     .turn_environments
-                    .begin_default_secondary_admissions(&environments, &defaults);
+                    .begin_default_secondary_admissions_for_owner(
+                        self.services.auth_manager.auth_owner(),
+                        &environments,
+                        &defaults,
+                    );
             }
             (self.services.turn_environments.snapshot_now(), admissions)
         };
