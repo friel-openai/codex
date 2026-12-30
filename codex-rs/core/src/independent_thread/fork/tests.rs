@@ -231,6 +231,9 @@ fn fork_runs_from_completed_history_without_a_goal(
         source
             .thread
             .append_rollout_items(&[
+                RolloutItem::EventMsg(
+                    crate::session::thread_settings_applied_event(&source.thread.session).await,
+                ),
                 user_message("completed-history-marker"),
                 turn_started("unfinished"),
                 user_message("unfinished-history-marker"),

@@ -143,6 +143,62 @@ fn same_deferred_workers(child: &ThreadSettingsSnapshot, owner: &ThreadSettingsS
             })
 }
 
+/// A worker's restricted profile cannot protect local execution. Reject a saved
+/// workspace child that could write through the owner's read-only subtree.
+fn conflicts_with_owner_read_only_paths(
+    child: &ThreadSettingsSnapshot,
+    owner: &ThreadSettingsSnapshot,
+) -> bool {
+    use codex_protocol::permissions::FileSystemAccessMode;
+    use codex_protocol::permissions::FileSystemPath;
+    use codex_protocol::permissions::FileSystemSandboxPolicyContext;
+    use codex_utils_path_uri::PathUri;
+
+    if owner.active_permission_profile.is_some()
+        || !child
+            .active_permission_profile
+            .as_ref()
+            .is_some_and(|active| {
+                active.id == BUILT_IN_PERMISSION_PROFILE_WORKSPACE && active.extends.is_none()
+            })
+    {
+        return false;
+    }
+    let policy = child.permission_profile.file_system_sandbox_policy();
+    let cwd = PathUri::from_abs_path(&child.cwd);
+    let roots: Vec<_> = child
+        .workspace_roots
+        .iter()
+        .flatten()
+        .map(PathUri::from_abs_path)
+        .collect();
+    let context = FileSystemSandboxPolicyContext {
+        cwd: &cwd,
+        workspace_roots: &roots,
+        user_home_dir: None,
+        temporary_directories: None,
+    };
+    owner
+        .permission_profile
+        .file_system_sandbox_policy()
+        .entries
+        .iter()
+        .any(|entry| {
+            let FileSystemPath::Path { path } = &entry.path else {
+                return false;
+            };
+            if entry.access != FileSystemAccessMode::Read || policy.entries.contains(entry) {
+                return false;
+            }
+            // Check the recorded path as well as native aliases and temporary roots.
+            let Ok(local) = path.to_abs_path() else {
+                return true;
+            };
+            policy.can_write_path(path, &context)
+                || policy.can_write_local_path_with_cwd(local.as_path(), child.cwd.as_path())
+        })
+}
+
 /// Keep the recorded profile only if the current owner still covers its worker grants.
 fn matching_inherited_child_permission_profile(
     live: &PermissionProfileSnapshot,
@@ -203,6 +259,7 @@ fn matching_inherited_child_permission_profile(
                 || !config.is_permission_profile_allowed(&active.id, stored)
                 || !same_deferred_workers(child_settings, parent_settings)
                 || !crate::environment_selection::has_workspace_defaults(live)
+                || conflicts_with_owner_read_only_paths(child_settings, parent_settings)
                 || PermissionProfile::workspace_write()
                     .materialize_project_roots_with_workspace_roots(
                         child_settings.workspace_roots.as_ref()?,
@@ -829,6 +886,12 @@ impl LocalAgentControl {
                         .inherited_environment_snapshot_and_settings()
                         .await;
                     captured_parent_environments = Some(bindings);
+                    // Discarding inherited workers alone still leaves the local executor.
+                    if conflicts_with_owner_read_only_paths(settings, &parent_settings) {
+                        return Err(CodexErr::InvalidRequest(format!(
+                            "cannot restore agent {thread_id}: its workspace permissions conflict with the parent's current read-only paths"
+                        )));
+                    }
                     match saved_child_permission_profile(
                         &stored_thread.permission_profile,
                         settings,
@@ -1568,6 +1631,47 @@ mod owner_resume_version_tests {
             assert_eq!(
                 resume(&child),
                 saved_child_permission_profile(&concrete, &child)
+            );
+            let protected = PathUri::from_abs_path(&child.cwd.join("protected"));
+            let mut restricted_fs = live.permission_profile().file_system_sandbox_policy();
+            restricted_fs
+                .entries
+                .push(codex_protocol::permissions::FileSystemSandboxEntry::new(
+                    protected.clone().into(),
+                    codex_protocol::permissions::FileSystemAccessMode::Read,
+                ));
+            let restricted_live =
+                PermissionProfileSnapshot::legacy(PermissionProfile::from_runtime_permissions(
+                    &restricted_fs,
+                    NetworkSandboxPolicy::Enabled,
+                ));
+            let mut restricted_owner = owner.clone();
+            restricted_owner.permission_profile = restricted_live
+                .permission_profile()
+                .clone()
+                .materialize_project_roots_with_workspace_roots(&roots);
+            let protected_file = protected.join("nested.txt").unwrap().to_abs_path().unwrap();
+            let can_write = |settings: &ThreadSettingsSnapshot| {
+                settings
+                    .permission_profile
+                    .file_system_sandbox_policy()
+                    .can_write_local_path_with_cwd(protected_file.as_path(), settings.cwd.as_path())
+            };
+            assert!(can_write(&child));
+            assert!(!can_write(&restricted_owner));
+            assert!(conflicts_with_owner_read_only_paths(
+                &child,
+                &restricted_owner
+            ));
+            assert!(
+                matching_inherited_child_permission_profile(
+                    &restricted_live,
+                    &concrete,
+                    &child,
+                    &restricted_owner,
+                    &config,
+                )
+                .is_none()
             );
             let mut restricted = child.clone();
             restricted.spawn_environment_ids = Some(vec!["local".into(), "worker".into()]);
