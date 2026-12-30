@@ -2,8 +2,7 @@
 //! Eviction transfers mail before releasing the recipient's residency guard.
 
 use crate::PendingAgentMessage;
-use crate::agent_communication::PENDING_MAILBOX_MESSAGES;
-use codex_diagnostics::GaugeGuard;
+use crate::agent_communication::PendingMailGuard;
 use codex_protocol::ThreadId;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
@@ -29,7 +28,7 @@ struct Mailbox {
 struct StoredMail {
     id: Option<String>,
     communication: PendingAgentMessage,
-    _diagnostics_guard: GaugeGuard,
+    _diagnostics_guard: PendingMailGuard,
 }
 
 impl Mailboxes {
@@ -56,8 +55,8 @@ impl Mailboxes {
             .or_default();
         let mail = messages.into_iter().map(|communication| StoredMail {
             id: id.clone(),
+            _diagnostics_guard: PendingMailGuard::track(communication.kind()),
             communication,
-            _diagnostics_guard: PENDING_MAILBOX_MESSAGES.track(),
         });
         if id.is_some() {
             mailbox.pending.extend(mail);
