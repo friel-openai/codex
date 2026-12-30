@@ -169,6 +169,9 @@ async fn interrupted_publication_requires_fresh_worker_verification(interruption
                 assert!(futures::poll!(publication.as_mut()).is_pending());
                 if matches!(interruption, Interruption::SignedOut) {
                     let owner = auth.auth_owner();
+                    // An empty test home does not exclude credentials supplied by the host.
+                    auth.restrict_auth_modes(Vec::new())
+                        .expect("disable sign-in");
                     auth.reload().await;
                     assert!(!owner.is_current());
                 }
