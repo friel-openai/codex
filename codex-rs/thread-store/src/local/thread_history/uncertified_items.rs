@@ -53,9 +53,128 @@ use crate::ThreadStoreResult;
 
 mod persistent_scan;
 #[cfg(test)]
+pub(super) use persistent_scan::SwapEncoderPause;
+#[cfg(test)]
+pub(super) use persistent_scan::SwapRestoreFault;
+#[cfg(test)]
 pub(super) use persistent_scan::inject_before_commit_pause;
+#[cfg(test)]
+pub(super) use persistent_scan::inject_swap_encoder_pause;
+#[cfg(test)]
+pub(super) use persistent_scan::inject_swap_restore_fault;
+#[cfg(test)]
+pub(super) use persistent_scan::inject_swap_restore_pause;
+#[cfg(test)]
+pub(super) use persistent_scan::swap_encoder_available;
 
 const MAX_CACHED_THREADS: usize = 8;
+const MAX_PROJECTION_SWAP_TASKS: usize = 2;
+static PROJECTION_SWAP_TASKS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> =
+    std::sync::LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(MAX_PROJECTION_SWAP_TASKS)));
+
+pub(super) fn try_reserve_projection_swap() -> Option<tokio::sync::OwnedSemaphorePermit> {
+    PROJECTION_SWAP_TASKS.clone().try_acquire_owned().ok()
+}
+
+#[cfg(test)]
+static SWAP_PREPARATION_PAUSES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ThreadId, Arc<IndexPause>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(super) fn inject_swap_preparation_pause(id: ThreadId) -> Arc<IndexPause> {
+    let pause = Arc::new(IndexPause {
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    SWAP_PREPARATION_PAUSES
+        .lock()
+        .unwrap()
+        .insert(id, pause.clone());
+    pause
+}
+
+#[cfg(test)]
+async fn pause_swap_preparation(id: ThreadId) {
+    let pause = SWAP_PREPARATION_PAUSES.lock().unwrap().remove(&id);
+    if let Some(pause) = pause {
+        pause.entered.notify_one();
+        pause.release.notified().await;
+    }
+}
+
+#[cfg(test)]
+static SWAP_DISCOVERY_PAUSES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ThreadId, Arc<IndexPause>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(super) fn inject_swap_discovery_pause(id: ThreadId) -> Arc<IndexPause> {
+    let pause = Arc::new(IndexPause {
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    SWAP_DISCOVERY_PAUSES
+        .lock()
+        .unwrap()
+        .insert(id, pause.clone());
+    pause
+}
+
+#[cfg(test)]
+async fn pause_swap_discovery(id: ThreadId) {
+    let pause = SWAP_DISCOVERY_PAUSES.lock().unwrap().remove(&id);
+    if let Some(pause) = pause {
+        pause.entered.notify_one();
+        pause.release.notified().await;
+    }
+}
+
+#[cfg(test)]
+static SWAP_CAPTURE_PAUSES: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ThreadId, Arc<IndexPause>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(super) fn inject_swap_capture_pause(id: ThreadId) -> Arc<IndexPause> {
+    let pause = Arc::new(IndexPause {
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    SWAP_CAPTURE_PAUSES
+        .lock()
+        .unwrap()
+        .insert(id, pause.clone());
+    pause
+}
+
+#[cfg(test)]
+pub(super) async fn pause_after_swap_capture(id: ThreadId) {
+    let pause = SWAP_CAPTURE_PAUSES.lock().unwrap().remove(&id);
+    if let Some(pause) = pause {
+        pause.entered.notify_one();
+        pause.release.notified().await;
+    }
+}
+
+#[cfg(test)]
+static SWAP_COMPLETIONS: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<ThreadId, Arc<tokio::sync::Notify>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(super) fn inject_swap_completion(id: ThreadId) -> Arc<tokio::sync::Notify> {
+    let notify = Arc::new(tokio::sync::Notify::new());
+    SWAP_COMPLETIONS.lock().unwrap().insert(id, notify.clone());
+    notify
+}
+
+#[cfg(test)]
+pub(super) fn notify_swap_completion(id: ThreadId) {
+    if let Some(notify) = SWAP_COMPLETIONS.lock().unwrap().remove(&id) {
+        notify.notify_one();
+    }
+}
 const MAX_ANCESTOR_TURNS: usize = 200_000;
 const MAX_ANCESTOR_TURN_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ANCHOR_BYTES: usize = 32 * 1024 * 1024;
@@ -578,6 +697,137 @@ async fn current_cached_native_lineage(
         return None;
     }
     Some((graph, scan.clone()))
+}
+
+/// Prepares an existing persistent row only while its in-memory source scan remains current.
+pub(super) async fn scan_for_projection_swap(
+    store: &LocalThreadStore,
+    root_rollout_id: ThreadId,
+) -> Option<persistent_scan::ProjectionSwapScan> {
+    let slots = {
+        let scans = store.uncertified_item_scans.lock().await;
+        scans
+            .iter()
+            .map(|(id, slot)| (*id, slot.clone()))
+            .collect::<Vec<_>>()
+    };
+    for (id, slot) in slots {
+        let scan = {
+            let Ok(cached) = slot.try_lock() else {
+                continue;
+            };
+            let Some(scan) = cached.as_ref() else {
+                continue;
+            };
+            if scan.attached || scan.reference_backed || scan.root.rollout_id() != root_rollout_id {
+                continue;
+            }
+            scan.clone()
+        };
+        if !persistent_scan::has_candidate_row(store, id, root_rollout_id).await {
+            continue;
+        }
+        #[cfg(test)]
+        pause_swap_preparation(id).await;
+        let Some(graph) = projection_swap_graph(store, id, root_rollout_id, &scan).await else {
+            continue;
+        };
+        let Some(root_identity) = graph.identities.last().cloned() else {
+            continue;
+        };
+        let Some(candidate) = persistent_scan::encode_for_projection_swap(
+            id,
+            root_rollout_id,
+            root_identity.clone(),
+            scan.clone(),
+        )
+        .await
+        else {
+            continue;
+        };
+        let Some(current_graph) = projection_swap_graph(store, id, root_rollout_id, &scan).await
+        else {
+            continue;
+        };
+        let Ok(cached) = slot.try_lock() else {
+            continue;
+        };
+        if cached
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(&scan, current))
+            && current_graph.identities.last() == Some(&root_identity)
+        {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+async fn projection_swap_scan_is_current(
+    store: &LocalThreadStore,
+    candidate: &persistent_scan::ProjectionSwapScan,
+) -> bool {
+    #[cfg(test)]
+    pause_swap_discovery(candidate.thread_id).await;
+    let slot = {
+        let scans = store.uncertified_item_scans.lock().await;
+        scans.get(&candidate.thread_id).cloned()
+    };
+    let Some(slot) = slot else {
+        return false;
+    };
+    let same = slot.try_lock().ok().is_some_and(|cached| {
+        cached
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &candidate.scan))
+    });
+    if !same {
+        return false;
+    }
+    projection_swap_graph(
+        store,
+        candidate.thread_id,
+        candidate.root_rollout_id,
+        &candidate.scan,
+    )
+    .await
+    .is_some_and(|graph| graph.identities.last() == Some(&candidate.root_identity))
+}
+
+pub(super) async fn restore_projection_swap_scan(
+    store: &LocalThreadStore,
+    candidate: persistent_scan::ProjectionSwapScan,
+    rowid: i64,
+) {
+    if !projection_swap_scan_is_current(store, &candidate).await {
+        return;
+    }
+    let inserted = candidate.restore_after_commit(store, rowid).await;
+    if inserted && !projection_swap_scan_is_current(store, &candidate).await {
+        candidate.remove_after_restore(store, rowid).await;
+    }
+}
+
+async fn projection_swap_graph(
+    store: &LocalThreadStore,
+    id: ThreadId,
+    root_rollout_id: ThreadId,
+    scan: &UncertifiedItemScan,
+) -> Option<DiscoveredLineage> {
+    let graph = discover_cached(store, id, scan).await.ok()??;
+    if graph.attached
+        || graph.reference_backed
+        || graph.lineage.root_rollout_id() != root_rollout_id
+        || graph.lineage.leaf_path() != scan.root.rollout_path()
+        || !supported_owner_order(&graph)
+        || !identities_unchanged(&graph).await
+        || ensure_sources_have_no_pending_migration(store, id, &graph)
+            .await
+            .is_err()
+    {
+        return None;
+    }
+    Some(graph)
 }
 
 /// An unpublished source scan and the identities its migration reservation must cover.
