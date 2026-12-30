@@ -47,7 +47,7 @@ impl LocalThreadStore {
         Ok(())
     }
 
-    async fn image_db_for_delete(
+    pub(super) async fn image_db_for_delete(
         &self,
         thread_ids: &[ThreadId],
     ) -> ThreadStoreResult<Option<codex_rollout::RolloutImageDb>> {
@@ -152,8 +152,8 @@ async fn checked_owned_rollouts(
 
 /// A physical rollout whose ownership has been checked before any deletion-side effects.
 #[derive(Clone)]
-struct OwnedRollout {
-    path: std::path::PathBuf,
+pub(super) struct OwnedRollout {
+    pub(super) path: std::path::PathBuf,
     rollout_id: RolloutId,
     /// Noncanonical files are authenticated individually and must not authorize sibling deletion.
     authenticated_noncanonical: bool,
@@ -288,7 +288,7 @@ where
 
     // Retain the retry graph until every rollout has been removed. Even if cleanup fails,
     // the caller needs to know which threads no longer have readable rollouts.
-    match finish_delete_threads(store, &lock_thread_ids, image_db, found).await {
+    match finish_delete_threads(store, &lock_thread_ids, image_db.as_ref(), found).await {
         Ok(found) => Ok((outcome, found)),
         Err(error) => {
             outcome.failure = Some(DeleteThreadsFailure {
@@ -300,10 +300,10 @@ where
     }
 }
 
-async fn finish_delete_threads(
+pub(super) async fn finish_delete_threads(
     store: &LocalThreadStore,
     thread_ids: &[ThreadId],
-    image_db: Option<codex_rollout::RolloutImageDb>,
+    image_db: Option<&codex_rollout::RolloutImageDb>,
     mut found: bool,
 ) -> ThreadStoreResult<bool> {
     // Keep saved threads and their incoming spawn edges discoverable until
@@ -389,7 +389,7 @@ fn referenced_thread_error(thread_id: codex_protocol::ThreadId) -> ThreadStoreEr
     }
 }
 
-async fn owned_rollouts_for_thread(
+pub(super) async fn owned_rollouts_for_thread(
     store: &LocalThreadStore,
     thread_id: ThreadId,
 ) -> ThreadStoreResult<Vec<OwnedRollout>> {
@@ -534,7 +534,7 @@ async fn owned_rollouts_for_thread(
     Ok(owned_rollouts)
 }
 
-async fn delete_thread_after_reference_check(
+pub(super) async fn delete_thread_after_reference_check(
     store: &LocalThreadStore,
     thread_id: codex_protocol::ThreadId,
     owned_rollouts: Vec<OwnedRollout>,
@@ -576,9 +576,9 @@ async fn delete_thread_after_reference_check(
 }
 
 /// Records whether a failed deletion has already removed the thread's readable rollout data.
-struct DeleteThreadFailure {
-    error: ThreadStoreError,
-    thread_unavailable: bool,
+pub(super) struct DeleteThreadFailure {
+    pub(super) error: ThreadStoreError,
+    pub(super) thread_unavailable: bool,
 }
 
 async fn owned_rollouts_have_readable_representation(owned_rollouts: &[OwnedRollout]) -> bool {
