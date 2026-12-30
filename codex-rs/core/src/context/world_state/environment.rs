@@ -23,6 +23,7 @@ use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
 use codex_protocol::models::input_text;
+use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::NetworkAccess;
 use codex_state::SessionModelIdMapping;
 use codex_utils_output_truncation::ErrorContextBudget;
@@ -50,6 +51,11 @@ static POWERSHELL_VERSIONS: LazyLock<Mutex<BTreeMap<PathBuf, Option<String>>>> =
     LazyLock::new(Mutex::default);
 
 const ENVIRONMENT_CONTEXT_KIND: &str = "environments.environment_context";
+// This includes the XML wrapper and escaped text. Keeping the complete element below 1,000 bytes
+// also keeps it below the model-context manual-review threshold of 1,000 tokens.
+const MAX_RENDERED_SUBAGENTS_BYTES: usize = 960;
+const OMITTED_SUBAGENTS_LINE: &str =
+    "    [additional current subagents omitted; use list_agents to inspect them]\n";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum EnvironmentContextMode {
@@ -74,6 +80,7 @@ pub(crate) struct EnvironmentsState {
     // TODO(anp): Render one filesystem context per selected environment in the shared layout.
     filesystem: Option<FileSystemContext>,
     subagents: Option<String>,
+    subagents_format: EnvironmentSubagentsFormat,
 }
 
 impl EnvironmentsState {
@@ -162,14 +169,35 @@ impl EnvironmentsState {
                 )
             }),
             subagents: None,
+            subagents_format: EnvironmentSubagentsFormat::default(),
         })
     }
 
     pub(crate) fn with_subagents(mut self, subagents: String) -> Self {
+        self.set_subagents(subagents, EnvironmentSubagentsFormat::EscapedText);
+        self
+    }
+
+    pub(crate) fn with_versioned_subagents(
+        mut self,
+        subagents: String,
+        multi_agent_version: MultiAgentVersion,
+    ) -> Self {
+        let format = match multi_agent_version {
+            MultiAgentVersion::Disabled | MultiAgentVersion::V1 => {
+                EnvironmentSubagentsFormat::EscapedText
+            }
+            MultiAgentVersion::V2 => EnvironmentSubagentsFormat::TrustedAgentXml,
+        };
+        self.set_subagents(subagents, format);
+        self
+    }
+
+    fn set_subagents(&mut self, subagents: String, format: EnvironmentSubagentsFormat) {
         if !subagents.is_empty() {
             self.subagents = Some(subagents);
+            self.subagents_format = format;
         }
-        self
     }
 
     fn rendered_network(&self) -> Option<String> {
@@ -218,6 +246,7 @@ impl EnvironmentsState {
             network: self.rendered_network(),
             filesystem: self.filesystem.as_ref().map(FileSystemContext::render),
             subagents: self.subagents.clone(),
+            subagents_format: self.subagents_format,
         }
     }
 
@@ -253,6 +282,9 @@ impl EnvironmentsState {
             timezone: self.timezone.clone(),
             network: self.rendered_network(),
             filesystem: self.filesystem.clone(),
+            subagents: self.subagents.clone(),
+            subagents_format: self.subagents_format,
+            include_subagents: self.subagents.is_some(),
         }
     }
 }
@@ -356,13 +388,15 @@ impl WorldStateSection for EnvironmentsState {
             || current.timezone != previous.timezone
             || current.network != previous.network
             || current.filesystem != previous.filesystem;
+        let subagents_changed = current.subagents != previous.subagents
+            || current.subagents_format != previous.subagents_format;
         let legacy_single = !self.per_environment
             && is_legacy_single(&self.environments)
             && updates
                 .values()
                 .all(|update| matches!(update, EnvironmentUpdate::Current(_)));
-        let fragment = (initial || !updates.is_empty() || turn_context_values_changed).then(|| {
-            update(EnvironmentBody::Inline(InlineEnvironments {
+        let fragment = (initial || !updates.is_empty() || turn_context_values_changed || subagents_changed).then(|| {
+            let environment = Box::new(RenderedEnvironments {
                 updates,
                 legacy_single,
                 legacy_labels: !self.per_environment
@@ -381,8 +415,15 @@ impl WorldStateSection for EnvironmentsState {
                 timezone: self.timezone.clone(),
                 network: current.network.clone(),
                 filesystem: self.filesystem.clone(),
-            }))
-        });
+                subagents: self.subagents.clone(),
+                    subagents_format: self.subagents_format,
+                    include_subagents: subagents_changed,
+                });
+                WorldStateUpdate {
+                    placement: Placement::Mergeable,
+                    content: WorldStateUpdateContent::Environment(environment),
+                }
+            });
         (Some(current), fragment.into_iter().collect())
     }
 }
@@ -443,9 +484,19 @@ struct InlineEnvironments {
     timezone: Option<String>,
     network: Option<String>,
     filesystem: Option<FileSystemContext>,
+    pub(crate) subagents: Option<String>,
+    subagents_format: EnvironmentSubagentsFormat,
+    /// Whether this fragment carries a current subagent value or an explicit empty tombstone.
+    include_subagents: bool,
 }
 
 impl RenderedEnvironments {
+    pub(super) fn set_host_roster(&mut self, roster: String) {
+        self.include_subagents = !roster.is_empty();
+        self.subagents = self.include_subagents.then_some(roster);
+        self.subagents_format = EnvironmentSubagentsFormat::TrustedAgentXml;
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         match &self.body {
             EnvironmentBody::Roster(_) => false,
@@ -464,6 +515,7 @@ impl InlineEnvironments {
             && self.timezone.is_none()
             && self.network.is_none()
             && self.filesystem.is_none()
+            && !self.include_subagents
     }
 }
 
@@ -584,7 +636,49 @@ impl InlineEnvironments {
             rendered.push_str(&filesystem.render());
             rendered.push('\n');
         }
-        rendered
+        if self.include_subagents {
+            if let Some(subagents) = &self.subagents {
+                let mut rendered_subagents = "  <subagents>\n".to_string();
+                match self.subagents_format {
+                    EnvironmentSubagentsFormat::EscapedText => {
+                        for line in subagents.lines() {
+                            let mut escaped_line = "    ".to_string();
+                            push_xml_escaped_text(&mut escaped_line, line);
+                            escaped_line.push('\n');
+                            if rendered_subagents
+                                .len()
+                                .saturating_add(escaped_line.len())
+                                .saturating_add("  </subagents>\n".len())
+                                > MAX_RENDERED_SUBAGENTS_BYTES
+                            {
+                                if rendered_subagents
+                                    .len()
+                                    .saturating_add(OMITTED_SUBAGENTS_LINE.len())
+                                    .saturating_add("  </subagents>\n".len())
+                                    <= MAX_RENDERED_SUBAGENTS_BYTES
+                                {
+                                    rendered_subagents.push_str(OMITTED_SUBAGENTS_LINE);
+                                }
+                                break;
+                            }
+                            rendered_subagents.push_str(&escaped_line);
+                        }
+                    }
+                    EnvironmentSubagentsFormat::TrustedAgentXml => {
+                        for line in subagents.lines() {
+                            rendered_subagents.push_str("    ");
+                            rendered_subagents.push_str(line);
+                            rendered_subagents.push('\n');
+                        }
+                    }
+                }
+                rendered_subagents.push_str("  </subagents>\n");
+                rendered.push_str(&rendered_subagents);
+            } else {
+                rendered.push_str("  <subagents />\n");
+            }
+        }
+        input_text(rendered)
     }
 }
 
@@ -688,6 +782,30 @@ pub(crate) struct EnvironmentsSnapshot {
     network: Option<String>,
     filesystem: Option<String>,
     subagents: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "EnvironmentSubagentsFormat::is_escaped_text"
+    )]
+    subagents_format: EnvironmentSubagentsFormat,
+}
+
+/// Controls how current-agent records are serialized inside the `subagents` XML element.
+///
+/// V1 records are model-facing text and must be escaped and bounded here. V2 records are XML
+/// generated from validated `AgentPath` values and are already bounded before they reach this
+/// renderer.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum EnvironmentSubagentsFormat {
+    #[default]
+    EscapedText,
+    TrustedAgentXml,
+}
+
+impl EnvironmentSubagentsFormat {
+    fn is_escaped_text(&self) -> bool {
+        *self == Self::EscapedText
+    }
 }
 
 #[derive(Deserialize, Serialize)]

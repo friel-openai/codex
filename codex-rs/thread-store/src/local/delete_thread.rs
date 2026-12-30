@@ -24,6 +24,8 @@ use super::LocalThreadStore;
 use super::helpers::matching_rollout_file_name;
 use super::helpers::scoped_rollout_path;
 use crate::DeleteThreadParams;
+use crate::DeleteThreadsFailure;
+use crate::DeleteThreadsOutcome;
 use crate::DeleteThreadsParams;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
@@ -162,7 +164,18 @@ pub(super) async fn delete_thread(
     params: DeleteThreadParams,
 ) -> ThreadStoreResult<()> {
     let thread_id = params.thread_id;
-    if delete_threads_inner(store, vec![thread_id]).await? {
+    let (outcome, found) = delete_threads_with_pre_delete(
+        store,
+        DeleteThreadsParams {
+            thread_ids: vec![thread_id],
+        },
+        |_| Ok(()),
+    )
+    .await?;
+    if let Some(failure) = outcome.failure {
+        return Err(failure.error);
+    }
+    if found {
         Ok(())
     } else {
         Err(ThreadStoreError::ThreadNotFound { thread_id })
@@ -173,17 +186,38 @@ pub(super) async fn delete_threads(
     store: &LocalThreadStore,
     params: DeleteThreadsParams,
 ) -> ThreadStoreResult<()> {
-    delete_threads_inner(store, params.thread_ids).await?;
-    Ok(())
+    let outcome = delete_threads_with_outcome(store, params).await?;
+    match outcome.failure {
+        Some(failure) => Err(failure.error),
+        None => Ok(()),
+    }
 }
 
-/// Returns whether any rollouts, image owners, or thread rows were found.
-async fn delete_threads_inner(
+pub(super) async fn delete_threads_with_outcome(
     store: &LocalThreadStore,
-    thread_ids: Vec<ThreadId>,
-) -> ThreadStoreResult<bool> {
+    params: DeleteThreadsParams,
+) -> ThreadStoreResult<DeleteThreadsOutcome> {
+    let (outcome, _) = delete_threads_with_pre_delete(store, params, |_| Ok(())).await?;
+    Ok(outcome)
+}
+
+/// Also report whether any rollout, image owner or state row existed. A single deletion
+/// distinguishes a missing thread from success, while a batch counts it as already deleted.
+async fn delete_threads_with_pre_delete<F>(
+    store: &LocalThreadStore,
+    params: DeleteThreadsParams,
+    mut pre_delete: F,
+) -> ThreadStoreResult<(DeleteThreadsOutcome, bool)>
+where
+    F: FnMut(ThreadId) -> ThreadStoreResult<()>,
+{
+    let thread_ids = params.thread_ids;
+    let mut outcome = DeleteThreadsOutcome {
+        deleted_thread_ids: Vec::new(),
+        failure: None,
+    };
     if thread_ids.is_empty() {
-        return Ok(false);
+        return Ok((outcome, false));
     }
 
     ensure_diagnostic_logs_available(store)?;
@@ -227,16 +261,55 @@ async fn delete_threads_inner(
     }
     let mut found = false;
     for &thread_id in &thread_ids {
-        if let Some(rollouts) = owned_rollouts_by_thread.remove(&thread_id) {
-            found |= !rollouts.is_empty();
-            delete_thread_after_reference_check(store, thread_id, rollouts).await?;
+        if let Err(error) = pre_delete(thread_id) {
+            outcome.failure = Some(DeleteThreadsFailure {
+                thread_id: Some(thread_id),
+                error,
+            });
+            return Ok((outcome, found));
         }
+        let rollouts = owned_rollouts_by_thread
+            .remove(&thread_id)
+            .unwrap_or_default();
+        found |= !rollouts.is_empty();
+        if let Err(failure) = delete_thread_after_reference_check(store, thread_id, rollouts).await
+        {
+            if failure.thread_unavailable {
+                outcome.deleted_thread_ids.push(thread_id);
+            }
+            outcome.failure = Some(DeleteThreadsFailure {
+                thread_id: Some(thread_id),
+                error: failure.error,
+            });
+            return Ok((outcome, found));
+        }
+        outcome.deleted_thread_ids.push(thread_id);
     }
 
+    // Retain the retry graph until every rollout has been removed. Even if cleanup fails,
+    // the caller needs to know which threads no longer have readable rollouts.
+    match finish_delete_threads(store, &lock_thread_ids, image_db, found).await {
+        Ok(found) => Ok((outcome, found)),
+        Err(error) => {
+            outcome.failure = Some(DeleteThreadsFailure {
+                thread_id: None,
+                error,
+            });
+            Ok((outcome, found))
+        }
+    }
+}
+
+async fn finish_delete_threads(
+    store: &LocalThreadStore,
+    thread_ids: &[ThreadId],
+    image_db: Option<codex_rollout::RolloutImageDb>,
+    mut found: bool,
+) -> ThreadStoreResult<bool> {
     // Keep saved threads and their incoming spawn edges discoverable until
     // their images are gone. Only an unindexed thread needs its last image
     // owner to survive a failure while cleaning up residual state.
-    let image_only = match (lock_thread_ids.as_slice(), &store.state_db) {
+    let image_only = match (thread_ids, &store.state_db) {
         ([id], Some(state)) if !found || image_db.is_some() => {
             let has_state = state.has_thread_deletion_state(*id).await.map_err(|err| {
                 ThreadStoreError::Internal {
@@ -249,18 +322,17 @@ async fn delete_threads_inner(
         _ => false,
     };
     if image_only {
-        found |= delete_state_rows(store, &thread_ids).await? > 0;
+        found |= delete_state_rows(store, thread_ids).await? > 0;
     }
     if let Some(db) = image_db {
-        found |= db
-            .delete_thread_images(&lock_thread_ids)
-            .await
-            .map_err(|err| ThreadStoreError::Internal {
+        found |= db.delete_thread_images(thread_ids).await.map_err(|err| {
+            ThreadStoreError::Internal {
                 message: format!("failed to delete thread images: {err}"),
-            })?;
+            }
+        })?;
     }
     if !image_only {
-        found |= delete_state_rows(store, &thread_ids).await? > 0;
+        found |= delete_state_rows(store, thread_ids).await? > 0;
     }
     Ok(found)
 }
@@ -324,14 +396,36 @@ async fn owned_rollouts_for_thread(
                 message: format!("failed to read selected rollout for {thread_id}: {err}"),
             })?
     {
-        let existing_path = codex_rollout::existing_rollout_path(selected_path.as_path())
-            .await
-            .ok_or_else(|| ThreadStoreError::InvalidRequest {
+        let Some(existing_path) =
+            codex_rollout::existing_rollout_path(selected_path.as_path()).await
+        else {
+            // A failed batch retains state rows for already-removed rollouts. Only a missing
+            // canonical selection with no remaining history can authorize that retry.
+            if owned_rollouts.is_empty()
+                && codex_rollout::thread_id_from_path(&selected_path) == Some(thread_id)
+                && let Some(parent) = selected_path.parent()
+            {
+                scoped_rollout_path(
+                    store.config.codex_home.join(SESSIONS_SUBDIR),
+                    parent,
+                    "sessions",
+                )
+                .or_else(|_| {
+                    scoped_rollout_path(
+                        store.config.codex_home.join(ARCHIVED_SESSIONS_SUBDIR),
+                        parent,
+                        "archived sessions",
+                    )
+                })?;
+                return Ok(owned_rollouts);
+            }
+            return Err(ThreadStoreError::InvalidRequest {
                 message: format!(
                     "selected rollout `{}` for thread {thread_id} does not exist",
                     selected_path.display()
                 ),
-            })?;
+            });
+        };
         let canonical_path = scoped_rollout_path(
             store.config.codex_home.join(SESSIONS_SUBDIR),
             existing_path.as_path(),
@@ -423,26 +517,59 @@ async fn delete_thread_after_reference_check(
     store: &LocalThreadStore,
     thread_id: codex_protocol::ThreadId,
     owned_rollouts: Vec<OwnedRollout>,
-) -> ThreadStoreResult<()> {
+) -> Result<(), DeleteThreadFailure> {
     let mut rollout_ids = owned_rollouts
         .iter()
         .map(|rollout| rollout.rollout_id)
         .collect::<HashSet<_>>();
     // Remove rows created before rollout replacement used the physical rollout ID as its key.
     rollout_ids.insert(thread_id);
-    for rollout in owned_rollouts {
-        delete_owned_rollout_file(store, &rollout, thread_id)?;
+    for rollout in &owned_rollouts {
+        if let Err(error) = delete_owned_rollout_file(store, rollout, thread_id) {
+            return Err(DeleteThreadFailure {
+                error,
+                thread_unavailable: !owned_rollouts_have_readable_representation(&owned_rollouts)
+                    .await,
+            });
+        }
     }
     // History readers can project while a thread is live. Unlink the rollouts before
     // clearing the projection checkpoint so queued batches cannot recreate deleted rows.
     super::thread_history::delete_threads(store, &rollout_ids.into_iter().collect::<Vec<_>>())
-        .await?;
+        .await
+        .map_err(|error| DeleteThreadFailure {
+            error,
+            thread_unavailable: true,
+        })?;
     remove_thread_name_entries(store.config.codex_home.as_path(), thread_id)
         .await
-        .map_err(|err| ThreadStoreError::Internal {
-            message: format!("failed to delete thread name index entries for {thread_id}: {err}"),
+        .map_err(|err| DeleteThreadFailure {
+            error: ThreadStoreError::Internal {
+                message: format!(
+                    "failed to delete thread name index entries for {thread_id}: {err}"
+                ),
+            },
+            thread_unavailable: true,
         })?;
     Ok(())
+}
+
+/// Records whether a failed deletion has already removed the thread's readable rollout data.
+struct DeleteThreadFailure {
+    error: ThreadStoreError,
+    thread_unavailable: bool,
+}
+
+async fn owned_rollouts_have_readable_representation(owned_rollouts: &[OwnedRollout]) -> bool {
+    for rollout in owned_rollouts {
+        if codex_rollout::existing_rollout_path(rollout.path.as_path())
+            .await
+            .is_some()
+        {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) fn delete_rollout_file(
@@ -594,6 +721,181 @@ mod tests {
             assert!(!path.exists());
         }
         assert!(!compressed_path.exists());
+    }
+
+    #[tokio::test]
+    async fn delete_threads_reports_removed_rollouts_when_image_cleanup_needs_retry()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let home = TempDir::new()?;
+        let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
+        let thread_id = ThreadId::from_u128(332);
+        let path = write_session_file(home.path(), "2025-01-03T12-00-00", Uuid::from_u128(332))?;
+        crate::local::test_support::store_image(
+            home.path(),
+            RolloutImageOwner::new(thread_id.into(), thread_id),
+            "data:image/png;base64,YQ==",
+        )
+        .await;
+        let db = store
+            .config
+            .sqlite
+            .open_read_write_pool(&codex_rollout::image_db_path(home.path()))
+            .await?;
+        sqlx::query(
+            "CREATE TRIGGER fail BEFORE DELETE ON image_owners
+             BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+        )
+        .execute(&db)
+        .await?;
+        let thread_ids = vec![thread_id, ThreadId::new()];
+        let outcome = store
+            .delete_threads_with_outcome(DeleteThreadsParams {
+                thread_ids: thread_ids.clone(),
+            })
+            .await?;
+        assert_eq!(outcome.deleted_thread_ids, thread_ids);
+        let failure = outcome.failure.expect("image cleanup failure");
+        assert_eq!(failure.thread_id, None);
+        assert!(failure.error.to_string().contains("blocked"));
+        assert!(!path.exists());
+        assert!(store.has_owned_thread_images(thread_id).await?);
+
+        sqlx::query("DROP TRIGGER fail").execute(&db).await?;
+        store
+            .delete_threads(DeleteThreadsParams { thread_ids })
+            .await?;
+        assert!(!store.has_owned_thread_images(thread_id).await?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn delete_threads_reports_exact_prefix_before_member_failure() {
+        let home = TempDir::new().expect("temp dir");
+        let config = test_config(home.path());
+        let state_db = codex_state::StateRuntime::init(
+            config.sqlite.clone(),
+            config.default_model_provider_id.clone(),
+        )
+        .await
+        .expect("initialize state database");
+        let store = LocalThreadStore::new(config, Some(state_db.clone()));
+        let first_uuid = Uuid::from_u128(320);
+        let first_thread_id =
+            ThreadId::from_string(&first_uuid.to_string()).expect("valid first thread id");
+        let first_path = write_session_file(home.path(), "2025-01-03T12-00-00", first_uuid)
+            .expect("first session file");
+        let failed_uuid = Uuid::from_u128(321);
+        let failed_thread_id =
+            ThreadId::from_string(&failed_uuid.to_string()).expect("valid failed thread id");
+        let failed_path = write_session_file(home.path(), "2025-01-03T12-00-01", failed_uuid)
+            .expect("failed session file");
+        let suffix_uuid = Uuid::from_u128(322);
+        let suffix_thread_id =
+            ThreadId::from_string(&suffix_uuid.to_string()).expect("valid suffix thread id");
+        let suffix_path = write_session_file(home.path(), "2025-01-03T12-00-02", suffix_uuid)
+            .expect("suffix session file");
+        let thread_ids = vec![first_thread_id, failed_thread_id, suffix_thread_id];
+        for (thread_id, path) in [
+            (first_thread_id, &first_path),
+            (failed_thread_id, &failed_path),
+            (suffix_thread_id, &suffix_path),
+        ] {
+            let mut metadata = codex_state::ThreadMetadataBuilder::new(
+                thread_id,
+                path.clone(),
+                chrono::Utc::now(),
+                codex_protocol::protocol::SessionSource::Cli,
+            )
+            .build("test-provider");
+            metadata.cwd = home.path().to_path_buf();
+            state_db
+                .upsert_thread(&metadata)
+                .await
+                .expect("insert thread");
+        }
+        for child_id in [first_thread_id, failed_thread_id] {
+            state_db
+                .upsert_thread_spawn_edge(
+                    suffix_thread_id,
+                    child_id,
+                    codex_state::DirectionalThreadSpawnEdgeStatus::Open,
+                )
+                .await
+                .expect("insert retry graph edge");
+        }
+        let descendants = state_db
+            .list_thread_spawn_descendants(suffix_thread_id)
+            .await
+            .expect("read retry graph");
+        assert_eq!(descendants.len(), 2);
+
+        let (outcome, _) = delete_threads_with_pre_delete(
+            &store,
+            DeleteThreadsParams {
+                thread_ids: thread_ids.clone(),
+            },
+            |thread_id| {
+                if thread_id == failed_thread_id {
+                    return Err(ThreadStoreError::Internal {
+                        message: "injected second-member failure".to_string(),
+                    });
+                }
+                Ok(())
+            },
+        )
+        .await
+        .expect("batch outcome");
+
+        assert_eq!(outcome.deleted_thread_ids, vec![first_thread_id]);
+        let failure = outcome.failure.expect("injected failure");
+        assert_eq!(failure.thread_id, Some(failed_thread_id));
+        assert!(matches!(failure.error, ThreadStoreError::Internal { .. }));
+        assert!(!first_path.exists());
+        assert!(failed_path.exists());
+        assert!(suffix_path.exists());
+        for &thread_id in &thread_ids {
+            assert!(
+                state_db
+                    .get_thread(thread_id)
+                    .await
+                    .expect("read retained metadata")
+                    .is_some()
+            );
+        }
+        assert_eq!(
+            state_db
+                .list_thread_spawn_descendants(suffix_thread_id)
+                .await
+                .expect("read retained retry graph"),
+            descendants
+        );
+
+        let retry = store
+            .delete_threads_with_outcome(DeleteThreadsParams {
+                thread_ids: thread_ids.clone(),
+            })
+            .await
+            .expect("retry batch including already-removed canonical rollout");
+        assert!(retry.failure.is_none());
+        assert_eq!(retry.deleted_thread_ids, thread_ids);
+        assert!(!failed_path.exists());
+        assert!(!suffix_path.exists());
+        for thread_id in thread_ids {
+            assert!(
+                state_db
+                    .get_thread(thread_id)
+                    .await
+                    .expect("read deleted metadata")
+                    .is_none()
+            );
+        }
+        assert!(
+            state_db
+                .list_thread_spawn_descendants(suffix_thread_id)
+                .await
+                .expect("read deleted retry graph")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -1055,7 +1357,7 @@ mod tests {
             .upsert_thread(&metadata)
             .await
             .expect("select missing rollout");
-        let store = LocalThreadStore::new(config, Some(state_db));
+        let store = LocalThreadStore::new(config, Some(state_db.clone()));
 
         let error = store
             .delete_thread(DeleteThreadParams { thread_id })
@@ -1063,6 +1365,53 @@ mod tests {
             .expect_err("missing selected rollout must fail before deletion");
         assert!(matches!(error, ThreadStoreError::InvalidRequest { .. }));
         assert!(rollout_path.exists());
+
+        let missing_canonical = write_session_file(home.path(), "2025-01-04T12-00-00", uuid)
+            .expect("canonical sibling");
+        std::fs::remove_file(&missing_canonical).expect("remove selected sibling");
+        metadata.rollout_path = missing_canonical;
+        state_db
+            .upsert_thread(&metadata)
+            .await
+            .expect("select missing sibling");
+        assert!(matches!(
+            store.delete_thread(DeleteThreadParams { thread_id }).await,
+            Err(ThreadStoreError::InvalidRequest { .. })
+        ));
+        assert!(rollout_path.exists());
+
+        std::fs::remove_file(&rollout_path).expect("remove remaining owned rollout");
+        std::fs::create_dir_all(home.path().join(ARCHIVED_SESSIONS_SUBDIR))
+            .expect("create archived sessions root");
+        let outside = TempDir::new().expect("outside temp dir");
+        let mismatched =
+            write_session_file(home.path(), "2025-01-04T12-00-00", Uuid::from_u128(330))
+                .expect("mismatched canonical rollout");
+        std::fs::remove_file(&mismatched).expect("remove mismatched rollout");
+        for selected_path in [
+            outside
+                .path()
+                .join(rollout_path.file_name().expect("canonical filename")),
+            mismatched,
+            rollout_path.with_file_name("rollout-missing.jsonl"),
+        ] {
+            metadata.rollout_path = selected_path;
+            state_db
+                .upsert_thread(&metadata)
+                .await
+                .expect("select untrusted missing rollout");
+            assert!(matches!(
+                store.delete_thread(DeleteThreadParams { thread_id }).await,
+                Err(ThreadStoreError::InvalidRequest { .. })
+            ));
+            assert!(
+                state_db
+                    .get_thread(thread_id)
+                    .await
+                    .expect("read retained thread")
+                    .is_some()
+            );
+        }
     }
 
     #[cfg(unix)]

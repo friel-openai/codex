@@ -22,8 +22,7 @@ impl LocalAgentControl {
         &self,
         agent_id: ThreadId,
     ) -> CodexResult<StatusSubscription> {
-        let manager = self.runtime.upgrade()?;
-        let thread = manager.get_thread(agent_id).await?;
+        let thread = self.owned_live_thread(agent_id).await?;
         Ok(self.subscribe_thread_status(thread).await)
     }
 
