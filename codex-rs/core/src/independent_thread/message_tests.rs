@@ -146,7 +146,7 @@ fn active_delivery_preserves_running_task(kind: TaskKind, steerable: bool) -> an
             .0;
         assert_eq!(pending.len(), usize::from(steerable));
         if steerable {
-            let crate::session::TurnInput::FunctionCallOutput(output) = &pending[0] else {
+            let crate::session::TurnInput::FunctionCallOutput(output) = &pending[0].input else {
                 panic!("steering must retain tool-output provenance");
             };
             assert!(

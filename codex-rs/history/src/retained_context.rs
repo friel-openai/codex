@@ -344,6 +344,11 @@ impl RetainedContext {
         }
     }
 
+    /// The recorder limits and their owning thread, or None for fixed retention.
+    pub fn message_retention(&self) -> Option<MessageRetention> {
+        self.message_retention
+    }
+
     /// Whether the recorder admits whole assistant messages using an Elastic entry limit.
     pub fn retains_original_assistant_messages(&self) -> bool {
         self.message_retention.is_some()

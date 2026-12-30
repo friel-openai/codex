@@ -213,7 +213,11 @@ impl Handler {
                 }
                 .map_err(invalid)?;
                 manager
-                    .fork_prepared_thread(options, prepared)
+                    .fork_prepared_thread(
+                        options,
+                        prepared,
+                        codex_thread_store::InheritedHistoryVisibility::Full,
+                    )
                     .await
                     .map(|(fork, _)| fork)
             }
@@ -283,7 +287,9 @@ impl Handler {
             match submitted {
                 TurnInputSubmission::Started { turn_id, .. } => Ok(Execution::Started { turn_id }),
                 TurnInputSubmission::Steered { turn_id, .. } => Ok(Execution::Steered { turn_id }),
-                TurnInputSubmission::Accepted => unreachable!("response item input returns a turn outcome"),
+                TurnInputSubmission::Accepted => {
+                    unreachable!("response item input returns a turn outcome")
+                }
                 TurnInputSubmission::NotSubmitted { reason } => {
                     Err(format!("initial assignment was not submitted: {reason:?}"))
                 }

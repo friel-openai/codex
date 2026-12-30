@@ -1337,6 +1337,7 @@ async fn handle_pending_thread_resume_request(
     let cwd = match thread_cwd_for_api(config_snapshot.cwd()) {
         Ok(cwd) => cwd,
         Err(error) => {
+            pending.timings.report(/*response_prepared*/ false);
             outgoing.send_error(request_id, error).await;
             return;
         }

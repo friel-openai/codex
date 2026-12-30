@@ -856,6 +856,7 @@ fn checkpoint_settings_item(
                     },
                 },
                 disabled_plugin_ids: Vec::new(),
+                guardian_retention: None,
             },
         },
     ))
@@ -1966,7 +1967,11 @@ async fn prepared_fork_uses_latest_checkpoint_environment_without_source_runtime
         options.environments = Some(vec![latest_environment.into_request()]);
     }
     let (forked, _) = manager
-        .fork_prepared_thread(options, prepared)
+        .fork_prepared_thread(
+            options,
+            prepared,
+            codex_thread_store::InheritedHistoryVisibility::Full,
+        )
         .await
         .expect("fork prepared checkpoint history");
 
@@ -5888,7 +5893,11 @@ async fn interrupted_fork_snapshot_does_not_synthesize_turn_id_for_legacy_histor
     );
     config.ephemeral = true;
     let (ephemeral_fork, ephemeral_response_history) = manager
-        .fork_prepared_thread(StartThreadOptions::new(config), prepared)
+        .fork_prepared_thread(
+            StartThreadOptions::new(config),
+            prepared,
+            codex_thread_store::InheritedHistoryVisibility::Full,
+        )
         .await
         .expect("fork context-only interrupted snapshot");
     assert!(ephemeral_fork.thread.rollout_path().is_none());

@@ -13,7 +13,6 @@ use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::config::Config;
 use codex_features::Feature;
-use codex_history::InitialHistory;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::ElicitationAction;
@@ -394,29 +393,10 @@ async fn api_spawned_descendant_shares_the_root_mcp_server_process() -> Result<(
         .spawn_legacy_subagent(
             test.session_configured.thread_id,
             StartThreadOptions {
-                config: test.config.clone(),
                 request_country: test.codex.config_snapshot().await.request_country,
                 prompt_cache_key: codex_core::PromptCacheKey::SessionDerived,
-                thread_instructions_provider: None,
-                allow_provider_model_fallback: false,
-                initial_history: InitialHistory::New,
-                resume_preparation: None,
-                internal_parent: None,
-                history_mode: None,
-                session_source: None,
-                thread_source: None,
-                attached_thread: false,
-                dynamic_tools: Vec::new(),
-                metrics_service_name: None,
-                parent_trace: None,
                 environments: Some(environments),
-                inherited_environments: None,
-                user_instructions: None,
-                thread_extension_init: Default::default(),
-                turn_extension_init: Default::default(),
-                client_mcp_extensions: Default::default(),
-                reserved_thread_id: None,
-                disabled_plugin_ids: None,
+                ..StartThreadOptions::new(test.config.clone())
             },
         )
         .await?;

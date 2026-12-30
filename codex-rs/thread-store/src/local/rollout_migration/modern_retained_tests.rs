@@ -91,7 +91,7 @@ fn persist_source(response: &mut ResponseItemEnvelope) -> codex_history::Retaine
         &response.item,
         response.metadata.as_ref(),
         RetainedMessageSource::Original,
-        &migration_item_id_generator(),
+        &codex_thread_context_ids_test_support::thread_context_ids(),
     )
     .expect("original fixture has a retained source");
     response.metadata.get_or_insert_default().retained_source = Some(source.clone());

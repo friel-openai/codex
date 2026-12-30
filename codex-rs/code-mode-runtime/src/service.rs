@@ -79,9 +79,19 @@ impl InProcessCodeModeSession {
         options: CodeModeSessionOptions,
         task_failure_handler: Option<TaskFailureHandler>,
     ) -> Self {
-        Self::with_options_and_retention(
+        Self::with_options_and_tool_preloads(options, task_failure_handler, &[])
+    }
+
+    /// Creates a session with trusted host helpers selected against each cell's tool catalog.
+    pub fn with_options_and_tool_preloads(
+        options: CodeModeSessionOptions,
+        task_failure_handler: Option<TaskFailureHandler>,
+        tool_preloads: &'static [ToolPreload],
+    ) -> Self {
+        Self::with_tool_preloads_and_retention(
             options,
             task_failure_handler,
+            tool_preloads,
             Arc::new(runtime::CompletedCellRetention::default()),
         )
     }
@@ -90,6 +100,16 @@ impl InProcessCodeModeSession {
     pub fn with_options_and_retention(
         options: CodeModeSessionOptions,
         task_failure_handler: Option<TaskFailureHandler>,
+        retention: Arc<runtime::CompletedCellRetention>,
+    ) -> Self {
+        Self::with_tool_preloads_and_retention(options, task_failure_handler, &[], retention)
+    }
+
+    /// Installs the host's tool helpers and shares its completed-result limits.
+    pub fn with_tool_preloads_and_retention(
+        options: CodeModeSessionOptions,
+        task_failure_handler: Option<TaskFailureHandler>,
+        tool_preloads: &'static [ToolPreload],
         retention: Arc<runtime::CompletedCellRetention>,
     ) -> Self {
         Self {

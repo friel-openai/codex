@@ -678,9 +678,7 @@ impl Session {
             )
             .await
             .ok_or(CodexErr::TurnAborted)?;
-        // A fork inherits the exact parent catalog so the shared prompt prefix remains stable.
-        // Automatic Reuse publications may finish while the child is starting; only an explicit
-        // replacement may discard the inherited catalog.
+        // Preserve the parent's prompt prefix without inheriting its connection authority.
         let inherited_tools = self
             .services
             .mcp_tool_snapshot

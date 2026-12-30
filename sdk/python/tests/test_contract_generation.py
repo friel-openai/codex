@@ -95,7 +95,7 @@ def test_schema_refresh_only_updates_python_for_repository_schemas(monkeypatch, 
     runpy.run_path(str(script), run_name="__main__")
 
     assert [args[0] for args, _kwargs in calls] == (
-        ["just", "uv"] if mode == "repository" else ["just"]
+        ["just", sys.executable] if mode == "repository" else ["just"]
     )
     assert all(kwargs["check"] for _args, kwargs in calls)
     if mode == "repository":

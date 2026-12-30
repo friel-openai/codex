@@ -540,7 +540,7 @@ impl Session {
             return true;
         }
         if !self.has_outstanding_durable_sleep() {
-            return false;
+            return self.should_wake_on_agent_messages().await;
         }
 
         let session_source = self.session_source().await;

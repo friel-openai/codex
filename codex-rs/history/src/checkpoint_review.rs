@@ -48,7 +48,9 @@ pub fn checkpoint_requires_parent_context(
                             })
                             .collect::<Vec<_>>()
                             .join("\n");
-                        truncate_text(&text, MAX_RETAINED_USER_MESSAGE_TOKENS) == message.text
+                        (message.complete && text == message.text)
+                            || truncate_text(&text, MAX_RETAINED_USER_MESSAGE_TOKENS)
+                                == message.text
                     })
                 })
         })

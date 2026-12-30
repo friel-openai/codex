@@ -69,6 +69,60 @@ fn selective_projection_matches_lifecycle_aliases_and_completed_items() {
 }
 
 #[test]
+fn projection_includes_realtime_frames_from_response_metadata() {
+    use super::candidate_spans;
+    use crate::local::rollout_migration::jsonl_spans::JsonlSpanKind;
+    use codex_protocol::ResponseItemId;
+    use codex_protocol::models::ContentItem;
+    use codex_protocol::models::ResponseItem;
+    use codex_rollout::ResponseItemEnvelope;
+
+    for metadata in [
+        json!({"realtime_handoff": {
+            "event_id": "event", "realtime_session_id": "session", "observed_at_ms": 1,
+            "handoff_id": "handoff", "mode": "start", "source_event_ids": []
+        }}),
+        json!({"realtime_session_input": {
+            "event_id": "event", "realtime_session_id": "session", "observed_at_ms": 1,
+            "source_event_ids": []
+        }}),
+    ] {
+        let mut item = ResponseItem::Message {
+            id: Some(ResponseItemId::from_server("msg_input".into())),
+            role: "user".into(),
+            content: vec![ContentItem::InputText {
+                text: "voice input".into(),
+            }],
+            encrypted_content: None,
+            status: None,
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        };
+        item.set_turn_id_if_missing("turn");
+        let line = RolloutLine {
+            timestamp: "2026-08-20T00:00:00Z".into(),
+            ordinal: Some(42),
+            item: RolloutItem::ResponseItem(ResponseItemEnvelope {
+                item,
+                metadata: Some(serde_json::from_value(metadata).unwrap()),
+            }),
+        };
+        let mut bytes = serde_json::to_vec(&line).unwrap();
+        bytes.push(b'\n');
+        let mut spans = candidate_spans(&bytes).unwrap();
+        assert!(matches!(
+            spans.next().unwrap().kind,
+            JsonlSpanKind::Candidate
+        ));
+        let projected = project_canonical_record(&bytes).unwrap();
+        assert_eq!(
+            projected.realtime_item.unwrap(),
+            line.item.realtime_item().unwrap().into_owned()
+        );
+    }
+}
+
+#[test]
 fn selective_projection_matches_large_ignored_payloads_and_numeric_events() {
     let text = "tool output\n".repeat(100_000);
     for (kind, payload) in [

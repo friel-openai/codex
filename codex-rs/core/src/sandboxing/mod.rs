@@ -14,7 +14,6 @@ use crate::exec::capture_sandbox_request;
 use crate::spawn::CODEX_SANDBOX_ENV_VAR;
 use crate::spawn::CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR;
 use codex_file_system::FileSystemSandboxContext;
-use codex_network_proxy::EnvironmentProxyLease;
 use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -53,8 +52,6 @@ pub struct ExecRequest {
     launch: SandboxExecRequest,
     pub(crate) exec_server_env_config: Option<ExecServerEnvConfig>,
     pub(crate) exec_server_shell_snapshot: Option<codex_exec_server::ShellSnapshotRequest>,
-    /// Keeps environment-specific proxy listeners alive for this execution.
-    pub(crate) environment_proxy_lease: Option<EnvironmentProxyLease>,
     pub expiration: ExecExpiration,
     pub capture_policy: ExecCapturePolicy,
     pub windows_sandbox_workspace_roots: Vec<AbsolutePathBuf>,
@@ -158,6 +155,7 @@ impl ExecRequest {
                 env,
                 network: None,
                 network_environment_id: None,
+                environment_proxy_lease: None,
                 sandbox,
                 sandbox_policy_cwd: windows_sandbox_policy_cwd,
                 windows_sandbox_level,
@@ -165,7 +163,6 @@ impl ExecRequest {
                 arg0,
                 sandbox_override: SandboxOverride::NoOverride,
             },
-            environment_proxy_lease: None,
             expiration,
             capture_policy,
             windows_sandbox_workspace_roots,
@@ -291,7 +288,6 @@ impl ExecRequest {
         }
         Ok(Self {
             launch: request,
-            environment_proxy_lease: None,
             expiration,
             capture_policy,
             windows_sandbox_workspace_roots,

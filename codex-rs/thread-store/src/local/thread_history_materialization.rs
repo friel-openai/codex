@@ -386,10 +386,10 @@ async fn materialize_legacy_to_sqlite_inner(
                             end_byte_offset: next_offset,
                             fallback_created_at_ms: Some(created_at_ms),
                             changes,
-                            realtime_item: match line.item {
-                                RolloutItem::RealtimeItem(item) => Some(item),
-                                _ => None,
-                            },
+                            realtime_item: line
+                                .item
+                                .realtime_item()
+                                .map(std::borrow::Cow::into_owned),
                         },
                     )));
                     next_rollout_ordinal =
