@@ -88,6 +88,23 @@ impl DesktopMcpUpdate {
         &self.next.config_layer_stack
     }
 
+    /// Both registrations passed desktop_registration. Its only variable
+    /// transport fields are the local URL and the literal Authorization header.
+    pub(crate) fn rotates_transport_only(&self) -> bool {
+        let Some(previous) = self.owner.mcp_servers.get().get(Self::SERVER) else {
+            return false;
+        };
+        let Some(desired) = self.next.mcp_servers.get().get(Self::SERVER) else {
+            return false;
+        };
+        if !previous.enabled || previous.transport == desired.transport {
+            return false;
+        }
+        let mut rotated = previous.clone();
+        rotated.transport = desired.transport.clone();
+        &rotated == desired
+    }
+
     pub(crate) fn validate_reload(&self, resolved: &Config) -> Result<(), &'static str> {
         session_registration(resolved)?;
         if resolved.mcp_servers.get().get(Self::SERVER)
