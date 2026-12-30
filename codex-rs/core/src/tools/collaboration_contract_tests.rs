@@ -33,7 +33,7 @@ use crate::session::turn_context::TurnContext;
 use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::router::ToolRouter;
 
-const PINNED_UPSTREAM: &str = "fcff6f6317b59220fa4a928b10c8f75cc706960d";
+const PINNED_UPSTREAM: &str = "68bee04c62461278e97c4b88a9b04770aaa8539b";
 const V1_NAMESPACE: &str = "multi_agent_v1";
 const V2_NAMESPACE: &str = "collaboration";
 const V1_TOOLS: &[&str] = &[
