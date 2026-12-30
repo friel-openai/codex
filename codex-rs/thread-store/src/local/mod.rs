@@ -185,6 +185,10 @@ pub use rollout_migration::RolloutMigrationReferenceDependency;
 pub use rollout_migration::RolloutMigrationReport;
 pub use rollout_migration::RolloutMigrationStatus;
 
+/// A resume keeps this slot alive through migration. Another thread can
+/// replace the shared cutoff cache but cannot evict an in-flight result.
+type PageIndexSlot = Option<Arc<thread_history::VerifiedCutoffs>>;
+
 /// Local filesystem/SQLite-backed implementation of [`ThreadStore`].
 ///
 /// Local storage has two compatibility surfaces. Rollout JSONL files are the
@@ -229,9 +233,12 @@ pub struct LocalThreadStore {
         Arc<Mutex<HashMap<ThreadId, Arc<Mutex<Option<Arc<thread_history::UncertifiedItemScan>>>>>>>,
     /// Keep at most one temporary item database for overlapping history pages.
     overflow_history: Arc<Mutex<Option<Arc<thread_history::OverflowHistory>>>>,
+    /// Last sealed single-owner history too large for the item index. Its
+    /// cutoffs cannot answer item queries or authorize SQLite rows.
+    overflow_cutoffs: Arc<Mutex<Option<Arc<thread_history::VerifiedCutoffs>>>>,
     /// Readers of one thread share overflow verification even after its
     /// in-memory predecessor scan has been discarded.
-    page_index_builds: Arc<Mutex<HashMap<ThreadId, std::sync::Weak<Mutex<()>>>>>,
+    page_index_builds: Arc<Mutex<HashMap<ThreadId, std::sync::Weak<Mutex<PageIndexSlot>>>>>,
     /// Coordinates first-request rollout conversion with thread-specific reads.
     rollout_migration_coordinator: Arc<rollout_migration::StartupMigrationCoordinator>,
 }
@@ -505,6 +512,7 @@ impl LocalThreadStore {
             projection_rebuild_gate: Arc::new(Mutex::new(())),
             uncertified_item_scans: Arc::new(Mutex::new(HashMap::new())),
             overflow_history: Arc::new(Mutex::new(None)),
+            overflow_cutoffs: Arc::default(),
             page_index_builds: Arc::default(),
             rollout_migration_coordinator: Arc::new(
                 rollout_migration::StartupMigrationCoordinator::default(),
@@ -570,6 +578,25 @@ impl LocalThreadStore {
             }
         }
         Ok(existing)
+    }
+
+    /// Migration and page reads share the work for a single thread. Keep
+    /// only active locks: idle threads should not retain a scan or waiter.
+    async fn page_index_build(&self, id: ThreadId) -> Arc<Mutex<PageIndexSlot>> {
+        let mut builds = self.page_index_builds.lock().await;
+        if let Some(build) = builds.get(&id).and_then(std::sync::Weak::upgrade) {
+            return build;
+        }
+        builds.retain(|_, lock| lock.strong_count() != 0);
+        let cached = self
+            .overflow_cutoffs
+            .lock()
+            .await
+            .clone()
+            .filter(|scan| scan.owner == id);
+        let build = Arc::new(Mutex::new(cached));
+        builds.insert(id, Arc::downgrade(&build));
+        build
     }
 
     /// Returns whether the projected visible history can satisfy paginated reads.
@@ -1394,8 +1421,8 @@ impl LocalThreadStore {
         git_info: Option<GitInfo>,
     ) -> ThreadStoreResult<(Option<chrono::DateTime<chrono::Utc>>, LocalWriterId)> {
         let thread_id = params.thread_id;
-        let writer = live_writer::create_thread(self, params, RolloutGitInfo::Captured(git_info))
-            .await?;
+        let writer =
+            live_writer::create_thread(self, params, RolloutGitInfo::Captured(git_info)).await?;
         let created_at = self
             .live_creation_timestamp(thread_id)
             .await
@@ -1788,8 +1815,11 @@ impl LocalThreadStore {
         &self,
         thread_id: ThreadId,
     ) -> ThreadStoreResult<()> {
+        let build = self.page_index_build(thread_id).await;
         self.await_automatic_rollout_migration_for_history_page(thread_id)
-            .await
+            .await?;
+        let cutoffs = build.lock().await;
+        thread_history::verify_overflow_before_resume(self, thread_id, &cutoffs).await
     }
 
     /// Read indexed segmented legacy turns without changing the legacy cursor.
